@@ -47,6 +47,7 @@ from galaxy.model.db.user import (
     get_user_by_email,
     get_user_by_username,
 )
+from galaxy.model.orm.now import now
 from galaxy.security.validate_user_input import (
     VALID_EMAIL_RE,
     validate_email,
@@ -501,6 +502,7 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
                 for other_galaxy_session in trans.sa_session.scalars(stmt):
                     other_galaxy_session.is_valid = False
                     trans.sa_session.add(other_galaxy_session)
+                self.expire_reset_tokens(trans, user)
                 trans.sa_session.add(user)
                 trans.sa_session.commit()
                 trans.log_event("User change password")
@@ -610,11 +612,24 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
             return urlparse(instance_access_url).netloc or None
         return None
 
+    def expire_reset_tokens(self, trans, user) -> None:
+        stmt = select(self.app.model.PasswordResetToken).where(
+            and_(
+                self.app.model.PasswordResetToken.user_id == user.id,
+                self.app.model.PasswordResetToken.expiration_time > now(),
+            )
+        )
+        for token in trans.sa_session.scalars(stmt):
+            token.expiration_time = now()
+            trans.sa_session.add(token)
+
     def get_reset_token(self, trans, email):
         reset_user = get_user_by_email(trans.sa_session, email, self.app.model.User)
         if not reset_user:
             reset_user = self._get_user_by_email_case_insensitive(trans.sa_session, email)
         if reset_user and not reset_user.deleted:
+            # Only the most recent link works, so repeated requests cannot pile up live tokens.
+            self.expire_reset_tokens(trans, reset_user)
             prt = self.app.model.PasswordResetToken(reset_user)
             trans.sa_session.add(prt)
             trans.sa_session.commit()
