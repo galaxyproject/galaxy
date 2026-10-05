@@ -29,7 +29,6 @@ from galaxy.celery import (
     galaxy_task,
 )
 from galaxy.config import GalaxyAppConfiguration
-from galaxy.datatypes import sniff
 from galaxy.datatypes.registry import Registry as DatatypesRegistry
 from galaxy.exceptions import ObjectNotFound
 from galaxy.gtn import GTNSearchDB
@@ -334,8 +333,7 @@ def change_datatype(
             sa_session.commit()
         return
     if datatype == "auto":
-        path = dataset_instance.dataset.get_file_name()
-        datatype = sniff.guess_ext(path, datatypes_registry.sniff_order)
+        datatype = datatypes_registry.redetect_ext(dataset_instance)
     datatypes_registry.change_datatype(dataset_instance, datatype)
     sa_session.commit()
     set_metadata(hda_manager, ldda_manager, sa_session, dataset_id, model_class)
