@@ -7,6 +7,16 @@ from galaxy.navigation.components import (
     ComponentBy,
     LocatorT,
 )
+from galaxy.navigation.data import load_root_component
+
+
+def test_sub_components_holds_child_components_only():
+    root = load_root_component()
+    assert "workflow_extract" in root.sub_components
+    assert root.sub_components.tool_panel is root.tool_panel
+    assert "tool_link" in root.tool_panel.selectors
+    assert "tool_link" not in root.tool_panel.sub_components
+
 
 TREE = Component.from_dict(
     "root",
