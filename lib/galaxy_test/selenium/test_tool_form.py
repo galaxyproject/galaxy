@@ -8,6 +8,7 @@ from selenium.webdriver.common.by import By
 
 from galaxy.model.unittest_utils.store_fixtures import one_hda_model_store_dict
 from galaxy.selenium.navigates_galaxy import retry_call_during_transitions
+from galaxy.selenium.upload_activity_helpers import UsesUploadActivity
 from galaxy_test.base import rules_test_data
 from galaxy_test.base.populators import (
     flakey,
@@ -20,7 +21,6 @@ from .framework import (
     SeleniumTestCase,
     UsesHistoryItemAssertions,
 )
-from .upload_activity_helpers import UsesUploadActivity
 
 APPLY_RULES_TUTORIAL_DATA_BASE_URL = (
     "https://raw.githubusercontent.com/jmchilton/galaxy/apply_rules_tutorials/test-data/rules"

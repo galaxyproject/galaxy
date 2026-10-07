@@ -1,10 +1,10 @@
+from galaxy.selenium.upload_activity_helpers import UsesUploadActivity
 from .framework import (
     managed_history,
     playwright_only,
     selenium_test,
     SeleniumTestCase,
 )
-from .upload_activity_helpers import UsesUploadActivity
 
 
 class TestAnotherGalaxyPicker(SeleniumTestCase, UsesUploadActivity):

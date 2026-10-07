@@ -1,5 +1,6 @@
 from typing import TYPE_CHECKING
 
+from galaxy.selenium.upload_activity_helpers import UsesUploadActivity
 from galaxy_test.base.populators import wait_on
 from galaxy_test.base.workflow_fixtures import WORKFLOW_SIMPLE_CAT_TWICE
 from galaxy_test.selenium.framework import (
@@ -7,7 +8,6 @@ from galaxy_test.selenium.framework import (
     RunsWorkflows,
     UsesHistoryItemAssertions,
 )
-from galaxy_test.selenium.upload_activity_helpers import UsesUploadActivity
 from .framework import (
     selenium_test,
     SeleniumIntegrationTestCase,

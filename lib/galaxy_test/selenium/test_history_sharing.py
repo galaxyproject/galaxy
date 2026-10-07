@@ -1,10 +1,10 @@
+from galaxy.selenium.upload_activity_helpers import UsesUploadActivity
 from galaxy.util.unittest_utils import transient_failure
 from galaxy_test.base.populators import DatasetPopulator
 from .framework import (
     selenium_test,
     SeleniumTestCase,
 )
-from .upload_activity_helpers import UsesUploadActivity
 
 # Remove hack when submit_login works more consistently.
 VALID_LOGIN_RETRIES = 3
