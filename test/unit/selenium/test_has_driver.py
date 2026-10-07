@@ -36,6 +36,7 @@ from galaxy.selenium.has_playwright_driver import (
     PlaywrightTimeoutException,
 )
 from galaxy.selenium.keys import Key
+from galaxy.selenium.smart_components import SmartTarget
 from .util import (
     check_playwright_cached,
     check_selenium_cached,
@@ -1013,6 +1014,32 @@ class TestUtilityMethods:
             )
             assert "New prefix:" in str(new_playwright_exception)
             assert "original message" in str(new_playwright_exception)
+
+
+class TestPlaywrightLocator:
+    """Test playwright_locator, the public Target/tuple to Playwright Locator bridge."""
+
+    def test_playwright_locator_with_target(self, playwright_driver_instance, base_url: str) -> None:
+        playwright_driver_instance.navigate_to(f"{base_url}/basic.html")
+        target = SimpleTarget(element_locator=(By.CLASS_NAME, "item"), description="items")
+        locator = playwright_driver_instance.playwright_locator(target)
+        assert locator.all_inner_texts() == ["Item 1", "Item 2", "Item 3"]
+
+    def test_playwright_locator_with_smart_target(self, playwright_driver_instance, base_url: str) -> None:
+        # A SmartTarget is not a Target, but click(), is_displayed() and friends are handed one.
+        playwright_driver_instance.navigate_to(f"{base_url}/basic.html")
+        target = SimpleTarget(element_locator=(By.CLASS_NAME, "item"), description="items")
+        smart_target = SmartTarget(target, playwright_driver_instance)
+        locator = playwright_driver_instance.playwright_locator(smart_target)
+        assert locator.all_inner_texts() == ["Item 1", "Item 2", "Item 3"]
+        assert playwright_driver_instance.is_displayed(smart_target)
+        assert len(playwright_driver_instance.find_elements(smart_target)) == 3
+        playwright_driver_instance.click(smart_target)
+
+    def test_playwright_locator_with_tuple(self, playwright_driver_instance, base_url: str) -> None:
+        playwright_driver_instance.navigate_to(f"{base_url}/basic.html")
+        locator = playwright_driver_instance.playwright_locator((By.ID, "test-div"))
+        assert locator.inner_text() == "Test Div"
 
 
 class TestJavaScriptExecution:
