@@ -251,6 +251,10 @@ class HistoriesService(ServiceBase, ConsumesModelStores, ServesExportStores):
             archive_file = payload.archive_file
             if archive_source:
                 archive_type = payload.archive_type
+                if archive_type == HistoryImportArchiveSourceType.file and not trans.user_is_admin:
+                    raise glx_exceptions.AdminRequiredException(
+                        "Only admins can import a history archive from a path on the Galaxy server."
+                    )
             elif archive_file is not None and hasattr(archive_file, "file"):
                 archive_source = archive_file.file.name
                 archive_type = HistoryImportArchiveSourceType.file
@@ -320,6 +324,8 @@ class HistoriesService(ServiceBase, ConsumesModelStores, ServesExportStores):
         payload: CreateHistoryFromStore,
     ) -> AsyncTaskResultSummary:
         self._ensure_can_create_history(trans)
+        # Before a store sent with the request becomes a temporary file:// URI.
+        self.ensure_store_source_allowed(trans, payload)
         source_uri = payload_to_source_uri(payload)
         request = ImportModelStoreTaskRequest(
             user=trans.async_request_user,
