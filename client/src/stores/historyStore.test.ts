@@ -1,23 +1,20 @@
 import { getFakeHistorySummary } from "@tests/test-data";
 import flushPromises from "flush-promises";
 import { http as rawHttp } from "msw";
-import { createPinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { HistorySummary } from "@/api";
 import { HttpResponse, useServerMock } from "@/api/client/__mocks__";
 import { ApiError, MAX_RETRIES } from "@/utils/simple-error";
 
-import { emitSse, sseMockFactory, useVisibilityPatch } from "./_testing/sseStoreSupport";
+import { emitSse, sseMockFactory, trackVisibilityListeners, useVisibilityPatch } from "./_testing/sseStoreSupport";
 import { useHistoryStore } from "./historyStore";
+import { setupTestPinia } from "./testUtils";
 import * as userQueries from "./users/queries";
 import { useUserStore } from "./userStore";
 
 const RETRY_BACKOFF_BASE_MS = 2000;
 const RETRY_BACKOFF_CAP_MS = 30_000;
 
-// ``vi.mock`` is hoisted above module-level ``const`` declarations, so the
-// capture-state has to be built via ``vi.hoisted`` to be visible to the factory.
 const sseState = vi.hoisted(() => {
     return {
         onEvent: null as ((event: MessageEvent) => void) | null,
@@ -28,9 +25,7 @@ const sseState = vi.hoisted(() => {
 
 vi.mock("@/composables/useNotificationSSE", () => sseMockFactory(sseState));
 
-// `watchHistory(app)` is the polling handler invoked on the short/long
-// interval. We mock it so each invocation is observable without pulling in
-// the history-items store, dataset store, and Galaxy app instance.
+// Observe refresh decisions without loading the history-items or dataset stores.
 const mockWatchHistory = vi.fn().mockResolvedValue(undefined);
 const mockRefreshHistoryFromPush = vi.fn().mockResolvedValue(undefined);
 vi.mock("@/watch/watchHistory", () => ({
@@ -48,12 +43,11 @@ const { server, http } = useServerMock();
 
 const CURRENT_USER = { id: "user-1", email: "user@example.org", total_disk_usage: 0, preferences: {} };
 
-function registerDefaultHandlers({ enableSse }: { enableSse: boolean }) {
+function registerSseConfiguration(enableSse: boolean) {
     server.use(
         rawHttp.get("/api/users/current", () => HttpResponse.json(CURRENT_USER)),
         http.get("/api/configuration", ({ response }) => {
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            return response(200).json({ enable_sse_updates: enableSse } as any);
+            return response.untyped(HttpResponse.json({ enable_sse_updates: enableSse }));
         }),
     );
 }
@@ -70,19 +64,20 @@ function countCurrentUserRequests() {
     return requests;
 }
 
-async function primeStore(startFn: () => void): Promise<void> {
-    startFn();
-    // Config load is async; let the watch fire and the initial fetch complete.
+async function startWatchingHistory(store: ReturnType<typeof useHistoryStore>) {
+    store.startWatchingHistory();
+    // Let configuration loading trigger the watcher and complete the initial fetch.
     await flushPromises();
     await vi.runOnlyPendingTimersAsync();
     await flushPromises();
 }
 
-describe("historyStore — config-driven SSE vs polling", () => {
+describe("history updates", () => {
     let visibility: ReturnType<typeof useVisibilityPatch>;
+    let visibilityListeners: ReturnType<typeof trackVisibilityListeners>;
 
     beforeEach(() => {
-        setActivePinia(createPinia());
+        setupTestPinia();
         sseState.connect.mockClear();
         sseState.disconnect.mockClear();
         sseState.onEvent = null;
@@ -90,29 +85,29 @@ describe("historyStore — config-driven SSE vs polling", () => {
         mockRefreshHistoryFromPush.mockClear();
         vi.useFakeTimers();
         visibility = useVisibilityPatch();
+        visibilityListeners = trackVisibilityListeners();
     });
 
     afterEach(() => {
+        useHistoryStore().stopWatchingHistory();
+        useHistoryStore().$dispose();
+        visibilityListeners.restore();
         visibility.restore();
         vi.useRealTimers();
     });
 
-    describe("when enable_sse_updates is true (SSE scenario)", () => {
+    describe("with SSE enabled", () => {
         beforeEach(() => {
-            registerDefaultHandlers({ enableSse: true });
+            registerSseConfiguration(true);
         });
 
         it("primes the store with one initial load, connects SSE, and does not keep polling", async () => {
             const store = useHistoryStore();
-            await primeStore(() => store.startWatchingHistory());
+            await startWatchingHistory(store);
 
             expect(sseState.connect).toHaveBeenCalledTimes(1);
-            // One-shot initial fetch so the history panel isn't empty before
-            // the first SSE event arrives.
             expect(mockWatchHistory).toHaveBeenCalledTimes(1);
 
-            // Advance past the short polling interval (3s) several times and
-            // confirm the polling handler is not invoked a second time in SSE mode.
             vi.advanceTimersByTime(30_000);
             await flushPromises();
             expect(mockWatchHistory).toHaveBeenCalledTimes(1);
@@ -120,14 +115,9 @@ describe("historyStore — config-driven SSE vs polling", () => {
 
         it("does not start polling when the tab regains visibility", async () => {
             const store = useHistoryStore();
-            await primeStore(() => store.startWatchingHistory());
+            await startWatchingHistory(store);
             expect(mockWatchHistory).toHaveBeenCalledTimes(1);
 
-            // Simulate a tab hide/show cycle. `useResourceWatcher` registers
-            // a `visibilitychange` listener whose handler calls
-            // `startWatchingResourceIfNeeded` — in SSE mode that would
-            // silently resume polling. Because we never instantiated the
-            // watcher, no listener should exist and no poll should fire.
             visibility.set("hidden");
             visibility.set("visible");
 
@@ -138,18 +128,9 @@ describe("historyStore — config-driven SSE vs polling", () => {
         });
 
         it("triggers refreshHistoryFromPush when an SSE event names the current history", async () => {
-            // This test asserts the store's *decision* to refresh, not the refresh
-            // itself — ``refreshHistoryFromPush`` is mocked so we can observe the
-            // dispatch. The real refresh is covered end-to-end in the Selenium
-            // SSE integration tests (see test/integration_selenium/test_history_sse.py).
             const store = useHistoryStore();
-            await primeStore(() => store.startWatchingHistory());
-            // Drive the store to a known current-history id so the handler has
-            // something to match against. ``currentHistoryId`` is a computed
-            // that only returns the stored id when the history is present in
-            // ``storedHistories``, so the history has to be registered too.
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            store.setHistory({ id: "hist-1" } as any);
+            await startWatchingHistory(store);
+            store.setHistory(getFakeHistorySummary({ id: "hist-1" }));
             store.setCurrentHistoryId("hist-1");
 
             mockRefreshHistoryFromPush.mockClear();
@@ -161,8 +142,10 @@ describe("historyStore — config-driven SSE vs polling", () => {
 
         it("ignores SSE history events that do not include the current history", async () => {
             const store = useHistoryStore();
-            await primeStore(() => store.startWatchingHistory());
+            await startWatchingHistory(store);
+            store.setHistory(getFakeHistorySummary({ id: "hist-1" }));
             store.setCurrentHistoryId("hist-1");
+            expect(store.currentHistoryId).toBe("hist-1");
 
             mockRefreshHistoryFromPush.mockClear();
             emitSse(sseState, "history_update", { history_ids: ["hist-2"] });
@@ -175,7 +158,7 @@ describe("historyStore — config-driven SSE vs polling", () => {
             // The server sends ``user_quota_update`` for usage changes, so history sizes don't matter here
             const store = useHistoryStore();
             await useUserStore().loadUser(false);
-            await primeStore(() => store.startWatchingHistory());
+            await startWatchingHistory(store);
             store.setHistory(getFakeHistorySummary({ id: "hist-1" }));
             store.setCurrentHistoryId("hist-1");
             store.setHistory({ ...getFakeHistorySummary({ id: "hist-2" }), user_id: CURRENT_USER.id, size: 100 });
@@ -194,20 +177,17 @@ describe("historyStore — config-driven SSE vs polling", () => {
         });
     });
 
-    describe("when enable_sse_updates is false (polling scenario)", () => {
+    describe("with SSE disabled", () => {
         beforeEach(() => {
-            registerDefaultHandlers({ enableSse: false });
+            registerSseConfiguration(false);
         });
 
         it("does not connect SSE and polls on the configured interval", async () => {
             const store = useHistoryStore();
-            await primeStore(() => store.startWatchingHistory());
+            await startWatchingHistory(store);
 
             expect(sseState.connect).not.toHaveBeenCalled();
 
-            // The resource watcher invokes the handler immediately on start
-            // and then re-schedules after each completion. Advance past the
-            // short interval and confirm repeated invocations.
             const initialCalls = mockWatchHistory.mock.calls.length;
             expect(initialCalls).toBeGreaterThanOrEqual(1);
 
@@ -216,9 +196,9 @@ describe("historyStore — config-driven SSE vs polling", () => {
             expect(mockWatchHistory.mock.calls.length).toBeGreaterThan(initialCalls);
         });
 
-        it("calling startWatchingHistory again is idempotent (no second SSE, polling tick count +1 only)", async () => {
+        it("keeps one polling loop when started twice", async () => {
             const store = useHistoryStore();
-            await primeStore(() => store.startWatchingHistory());
+            await startWatchingHistory(store);
 
             const pollsAfterFirst = mockWatchHistory.mock.calls.length;
 
@@ -226,22 +206,17 @@ describe("historyStore — config-driven SSE vs polling", () => {
             await flushPromises();
 
             expect(sseState.connect).not.toHaveBeenCalled();
-            // Calling again must not schedule a second independent polling loop.
-            // Advance past one interval and confirm only one handler tick fires,
-            // not two.
             await vi.advanceTimersByTimeAsync(3000);
             await flushPromises();
-            // Exactly one additional poll after the 3000ms advance — anything
-            // else means a second independent polling loop was scheduled.
             const deltaAfterSecond = mockWatchHistory.mock.calls.length - pollsAfterFirst;
             expect(deltaAfterSecond).toBe(1);
         });
     });
 });
 
-describe("historyStore — deleting histories", () => {
+describe("deleting histories", () => {
     beforeEach(() => {
-        setActivePinia(createPinia());
+        setupTestPinia();
         server.use(
             http.get("/api/histories/count", ({ response }) => response(200).json(0)),
             rawHttp.delete("/api/histories/:historyId", ({ params }) => HttpResponse.json({ id: params.historyId })),
@@ -275,16 +250,15 @@ describe("historyStore — deleting histories", () => {
     });
 });
 
-describe("historyStore — createNewHistory", () => {
+describe("creating the current history", () => {
     let requested: string[];
 
     beforeEach(() => {
-        setActivePinia(createPinia());
+        setupTestPinia();
         requested = [];
         server.use(
             http.get("/api/histories/count", ({ response }) => response(200).json(4)),
-            // the one request that both creates and selects; POSTing /api/histories
-            // instead would go unhandled here, which is the point
+            // This endpoint creates and selects atomically; a separate POST must go unhandled.
             rawHttp.get("/history/create_new_current", ({ request }) => {
                 const name = new URL(request.url).searchParams.get("name");
                 requested.push(`create ${name ?? "default"}`);
@@ -320,7 +294,10 @@ describe("historyStore — createNewHistory", () => {
         expect(store.totalHistoryCount).toBe(4);
     });
 
-    it.each([undefined, "RNA run"])("queues creation (%s) behind an in-flight switch", async (name) => {
+    it.each([
+        { name: undefined, description: "an unnamed history" },
+        { name: "RNA run", description: "a named history" },
+    ])("queues creation of $description behind an in-flight switch", async ({ name }) => {
         let releaseSwitch = () => {};
         const switchPending = new Promise<void>((resolve) => {
             releaseSwitch = resolve;
@@ -348,7 +325,10 @@ describe("historyStore — createNewHistory", () => {
         expect(store.changingCurrentHistory).toBe(false);
     });
 
-    it.each([undefined, "RNA run"])("queues a switch behind creation (%s)", async (name) => {
+    it.each([
+        { name: undefined, description: "an unnamed history" },
+        { name: "RNA run", description: "a named history" },
+    ])("queues a switch behind creation of $description", async ({ name }) => {
         let releaseCreate = () => {};
         const createPending = new Promise<void>((resolve) => {
             releaseCreate = resolve;
@@ -407,7 +387,7 @@ describe("historyStore — createNewHistory", () => {
     });
 });
 
-describe("historyStore — filling the own-history cache beside the paginated list", () => {
+describe("filling the own-history cache beside the paginated list", () => {
     const summaries = [
         { id: "h1", name: "one", update_time: "2026-01-02T00:00:00" },
         { id: "h2", name: "two", update_time: "2026-01-01T00:00:00" },
@@ -417,7 +397,7 @@ describe("historyStore — filling the own-history cache beside the paginated li
     let cacheFillPending: Promise<void>;
 
     beforeEach(() => {
-        setActivePinia(createPinia());
+        setupTestPinia();
         requestedLimits = [];
         cacheFillPending = new Promise<void>((resolve) => {
             releaseCacheFill = resolve;
@@ -426,18 +406,17 @@ describe("historyStore — filling the own-history cache beside the paginated li
             http.get("/api/histories", async ({ request, response }) => {
                 const limit = new URL(request.url).searchParams.get("limit");
                 requestedLimits.push(String(limit));
-                // the cache fill is held open so the paginated load lands while
-                // it is still running, which is the case the palette creates
+                // Hold the cache request open while the paginated list loads.
                 if (limit === "25") {
                     await cacheFillPending;
                 }
-                return response(200).json(summaries as never);
+                return response.untyped(HttpResponse.json(summaries));
             }),
             http.get("/api/histories/count", ({ response }) => response(200).json(40)),
         );
     });
 
-    it("leaves the scroll list's offset where it was", async () => {
+    it("preserves the scroll offset when filling the cache", async () => {
         const store = useHistoryStore();
         store.historiesOffset = 10;
 
@@ -449,7 +428,7 @@ describe("historyStore — filling the own-history cache beside the paginated li
         expect(store.histories.map((history) => history.id)).toContain("h1");
     });
 
-    it("does not swallow a paginated load started while it runs", async () => {
+    it("loads a paginated page while a cache fill is pending", async () => {
         const store = useHistoryStore();
 
         const filling = store.fetchOwnHistories({ limit: 25 });
@@ -459,7 +438,8 @@ describe("historyStore — filling the own-history cache beside the paginated li
 
         expect(requestedLimits).toContain("10");
     });
-    it("counts as the own listing only once an unfiltered page landed", async () => {
+
+    it("marks the own listing loaded only after an unfiltered cache fill", async () => {
         const store = useHistoryStore();
         releaseCacheFill();
 
@@ -470,19 +450,19 @@ describe("historyStore — filling the own-history cache beside the paginated li
         expect(store.hasLoadedOwnHistories).toBe(true);
     });
 
-    it("counts a scroll page as the own listing only once it reached the end", async () => {
+    it("marks the own listing loaded when pagination reaches a partial page", async () => {
         const fullPage = Array.from({ length: 10 }, (_, index) => ({
             id: `p${index}`,
             name: `page ${index}`,
             update_time: "2026-01-03T00:00:00",
         }));
-        server.use(http.get("/api/histories", ({ response }) => response(200).json(fullPage as never)));
+        server.use(http.get("/api/histories", ({ response }) => response.untyped(HttpResponse.json(fullPage))));
         const store = useHistoryStore();
 
         await store.loadHistories(true);
         expect(store.hasLoadedOwnHistories).toBe(false);
 
-        server.use(http.get("/api/histories", ({ response }) => response(200).json(summaries as never)));
+        server.use(http.get("/api/histories", ({ response }) => response.untyped(HttpResponse.json(summaries))));
         await store.loadHistories(true);
         expect(store.hasLoadedOwnHistories).toBe(true);
     });
@@ -505,7 +485,7 @@ describe("historyStore — filling the own-history cache beside the paginated li
                 if (++attempts === 1) {
                     return response("5XX").json({ err_msg: "listing failed", err_code: 500 }, { status: 500 });
                 }
-                return response(200).json(summaries as never);
+                return response.untyped(HttpResponse.json(summaries));
             }),
         );
         const store = useHistoryStore();
@@ -517,15 +497,11 @@ describe("historyStore — filling the own-history cache beside the paginated li
     });
 });
 
-function historySummary(id: string, name: string): HistorySummary {
-    return { id, name, archived: false, deleted: false, purged: false, update_time: "2026-01-01" } as HistorySummary;
-}
-
-describe("historyStore — content stats", () => {
+describe("updating content stats", () => {
     const CONTENT_STATS = { size: 10, contents_active: { active: 1 }, update_time: "2026-01-02" };
 
     beforeEach(() => {
-        setActivePinia(createPinia());
+        setupTestPinia();
     });
 
     it("does not re-add a deleted history when its content stats arrive late", async () => {
@@ -542,8 +518,8 @@ describe("historyStore — content stats", () => {
             }),
         );
         const historyStore = useHistoryStore();
-        historyStore.setHistory(historySummary("hist-1", "B"));
-        historyStore.setHistory(historySummary("hist-2", "A"));
+        historyStore.setHistory(getFakeHistorySummary({ id: "hist-1" }));
+        historyStore.setHistory(getFakeHistorySummary({ id: "hist-2" }));
         historyStore.setCurrentHistoryId("hist-1");
 
         const statsUpdate = historyStore.updateContentStats("hist-2");
@@ -552,13 +528,13 @@ describe("historyStore — content stats", () => {
         await statsUpdate;
 
         expect(historyStore.getHistoryById("hist-2", false)).toBeNull();
-        expect(historyStore.histories.map((h) => h.id)).toEqual(["hist-1"]);
+        expect(historyStore.histories.map((history) => history.id)).toEqual(["hist-1"]);
     });
 
     it("merges late content stats into a history that is still cached", async () => {
         server.use(rawHttp.get("/api/histories/hist-2", () => HttpResponse.json(CONTENT_STATS)));
         const historyStore = useHistoryStore();
-        historyStore.setHistory(historySummary("hist-2", "A"));
+        historyStore.setHistory(getFakeHistorySummary({ id: "hist-2", name: "A" }));
 
         await historyStore.updateContentStats("hist-2");
 
@@ -568,7 +544,7 @@ describe("historyStore — content stats", () => {
 
 describe("history loading failures during user initialization", () => {
     beforeEach(() => {
-        setActivePinia(createPinia());
+        setupTestPinia();
         vi.spyOn(userQueries, "getCurrentUser").mockResolvedValue(null);
     });
 
@@ -621,7 +597,7 @@ describe("history loading failures during user initialization", () => {
 
 describe("loading a single history", () => {
     beforeEach(() => {
-        setActivePinia(createPinia());
+        setupTestPinia();
     });
 
     afterEach(() => {
@@ -635,21 +611,21 @@ describe("loading a single history", () => {
         server.use(rawHttp.get("/api/histories/:history_id", () => HttpResponse.error()));
         const historyStore = useHistoryStore();
 
-        expect(historyStore.getHistoryById("history-1")).toBeNull();
+        expect(historyStore.getHistoryById("retryable-history")).toBeNull();
         await vi.waitFor(() => expect(warn).toHaveBeenCalled());
         await flushPromises();
         // Hidden while a retry is pending.
-        expect(historyStore.getHistoryLoadError("history-1")).toBeNull();
+        expect(historyStore.getHistoryLoadError("retryable-history")).toBeNull();
 
         server.use(
             rawHttp.get("/api/histories/:history_id", () =>
-                HttpResponse.json({ id: "history-1", name: "Test history" }),
+                HttpResponse.json({ id: "retryable-history", name: "Test history" }),
             ),
         );
         await vi.advanceTimersByTimeAsync(RETRY_BACKOFF_CAP_MS);
-        historyStore.getHistoryById("history-1");
-        await vi.waitFor(() => expect(historyStore.getHistoryById("history-1")?.name).toBe("Test history"));
-        expect(historyStore.getHistoryLoadError("history-1")).toBeNull();
+        historyStore.getHistoryById("retryable-history");
+        await vi.waitFor(() => expect(historyStore.getHistoryById("retryable-history")?.name).toBe("Test history"));
+        expect(historyStore.getHistoryLoadError("retryable-history")).toBeNull();
     });
 
     it("stops retrying a history that keeps failing to reach the server", async () => {
@@ -665,16 +641,16 @@ describe("loading a single history", () => {
         const historyStore = useHistoryStore();
 
         for (let i = 0; i < 10; i++) {
-            historyStore.getHistoryById("history-1");
+            historyStore.getHistoryById("exhausted-history");
             await flushPromises();
             await vi.waitFor(() => expect(warn).toHaveBeenCalledTimes(Math.min(i + 1, MAX_RETRIES + 1)));
             if (i < MAX_RETRIES) {
-                expect(historyStore.getHistoryLoadError("history-1")).toBeNull();
+                expect(historyStore.getHistoryLoadError("exhausted-history")).toBeNull();
             }
             await vi.advanceTimersByTimeAsync(RETRY_BACKOFF_CAP_MS);
         }
         expect(requests).toBe(MAX_RETRIES + 1);
-        expect(historyStore.getHistoryLoadError("history-1")).toBeInstanceOf(Error);
+        expect(historyStore.getHistoryLoadError("exhausted-history")).toBeInstanceOf(Error);
     });
 
     it("rejects an awaited load that fails to reach the server and backs off", async () => {
@@ -688,9 +664,9 @@ describe("loading a single history", () => {
         );
         const historyStore = useHistoryStore();
 
-        await expect(historyStore.loadHistoryById("history-1")).rejects.toThrow();
-        expect(historyStore.getHistoryLoadError("history-1")).toBeNull();
-        historyStore.getHistoryById("history-1");
+        await expect(historyStore.loadHistoryById("awaited-history")).rejects.toThrow();
+        expect(historyStore.getHistoryLoadError("awaited-history")).toBeNull();
+        historyStore.getHistoryById("awaited-history");
         await flushPromises();
         expect(requests).toBe(1);
     });
