@@ -1,3 +1,5 @@
+import { getFakeWorkflowSummary } from "@tests/test-data/workflows";
+import { deferred } from "@tests/vitest/deferred";
 import flushPromises from "flush-promises";
 import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -5,9 +7,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkflowSummary } from "@/api/workflows";
 import { loadWorkflows } from "@/api/workflows";
 import type { RecentPaletteItem } from "@/composables/useRecentPaletteItems";
-import { useUserStore } from "@/stores/userStore";
 
-import { makeCtx, renderedSections } from "../test-utils";
+import { makeCtx, renderedSections, signIn } from "../test-utils";
 import { PaletteFetchError } from "./errors";
 import { resetListRefreshTracking } from "./refresh";
 import type { ScopeDefinition } from "./scopes";
@@ -46,7 +47,7 @@ const PUBLISHED_SCOPE: ScopeDefinition = {
 };
 
 function workflow(id: string, name: string, owner = "me", updateTime = "2026-08-30T10:00:00"): WorkflowSummary {
-    return { id, name, owner, update_time: updateTime, tags: [] } as unknown as WorkflowSummary;
+    return getFakeWorkflowSummary({ id, name, owner, update_time: updateTime });
 }
 
 const RNA = workflow("wf1", "RNA-seq analysis", "me", "2026-08-30T10:00:00");
@@ -88,11 +89,6 @@ function mockWorkflowsApi() {
         const matched = query ? data.filter((entry) => entry.name.toLowerCase().includes(query)) : data;
         return { data: matched, totalMatches: matched.length };
     });
-}
-
-function signIn(username = "me") {
-    const userStore = useUserStore();
-    userStore.currentUser = { id: "user-1", email: "me@example.org", username, isAnonymous: false } as never;
 }
 
 async function scopedSections(scope: ScopeDefinition, query = "") {
@@ -205,17 +201,10 @@ describe("workflowsProvider", () => {
     it("hands the cached sections over only once the bookmarked rows are in", async () => {
         // a full page keeps the cache incomplete, so the backend search follows the early answer
         const page = Array.from({ length: 25 }, (_, index) => workflow(`filler-${index}`, `Assembly filler ${index}`));
-        let landBookmarked: () => void = () => {};
-        const bookmarkedHeld = new Promise<void>((resolve) => {
-            landBookmarked = resolve;
-        });
-        vi.mocked(loadWorkflows).mockImplementation(async ({ filterText = "" }: LoadArgs) => {
-            if (filterText.includes("is:bookmarked")) {
-                await bookmarkedHeld;
-                return { data: [BOOKMARKED], totalMatches: 1 };
-            }
-            return { data: page, totalMatches: page.length };
-        });
+        const bookmarks = deferred<{ data: WorkflowSummary[]; totalMatches: number }>();
+        vi.mocked(loadWorkflows).mockImplementation(async ({ filterText = "" }: LoadArgs) =>
+            filterText.includes("is:bookmarked") ? bookmarks.promise : { data: page, totalMatches: page.length },
+        );
         const early: string[][] = [];
 
         const answer = workflowsProvider.searchScoped?.(OWN_SCOPE, "assembly", makeCtx(), {
@@ -225,7 +214,7 @@ describe("workflowsProvider", () => {
         // the own rows are cached, the bookmarks are not: nothing may render above them later
         expect(early).toEqual([]);
 
-        landBookmarked();
+        bookmarks.resolve({ data: [BOOKMARKED], totalMatches: 1 });
         await answer;
 
         expect(early).toEqual([["Bookmarked", "Workflows"]]);
