@@ -1,7 +1,8 @@
+import { getFakeTool } from "@tests/test-data/tools";
 import axios from "axios";
 import { http as rawHttp } from "msw";
 import { createPinia, setActivePinia } from "pinia";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { HttpResponse, useServerMock } from "@/api/client/__mocks__";
 
@@ -19,29 +20,55 @@ vi.mock("@/components/ToolsList/utilities", () => ({
 
 const { server, http } = useServerMock();
 
+const FASTQC = getFakeTool({ id: "fastqc", name: "FastQC" });
+/** A version the bulk tool list leaves out, because it only has the latest one */
+const OLDER_FASTQC = getFakeTool({ id: "toolshed/repos/owner/fastqc/fastqc/0.1", name: "FastQC" });
+
+/** Serve `tools` from the tool entries endpoint, recording the ids each request asks for */
+function mockToolEntries(tools: Tool[]) {
+    const requestedToolIds: string[][] = [];
+    server.use(
+        http.get("/api/tools/entries", ({ request, response }) => {
+            const toolIds = new URL(request.url).searchParams.getAll("tool_ids");
+            requestedToolIds.push(toolIds);
+            return response(200).json(tools.filter((tool) => toolIds.includes(tool.id)).map((tool) => ({ ...tool })));
+        }),
+    );
+    return requestedToolIds;
+}
+
 describe("toolStore", () => {
     beforeEach(() => {
         setActivePinia(createPinia());
         vi.mocked(axios.get).mockReset();
     });
 
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
     it("retains the tag catalog when fetched before tools and attaches tags when tools arrive", async () => {
         vi.mocked(axios.get).mockResolvedValue({ data: { fastqc: ["Quality Control"] } });
         const store = useToolStore();
+
         await store.fetchToolTagsMapping();
         expect(store.toolTagsById).toEqual({ fastqc: ["Quality Control"] });
-        store.saveAllTools([{ id: "fastqc", name: "FastQC" } as Tool]);
+
+        store.saveAllTools([FASTQC]);
         expect(store.toolsById.fastqc?.tool_tags).toEqual(["Quality Control"]);
     });
 
     it("removes deleted categories from decorated tools and tag names on refresh", async () => {
+        vi.mocked(axios.get)
+            .mockResolvedValueOnce({ data: { fastqc: ["Old category"] } })
+            .mockResolvedValueOnce({ data: {} });
         const store = useToolStore();
-        store.saveAllTools([{ id: "fastqc", name: "FastQC" } as Tool]);
-        vi.mocked(axios.get).mockResolvedValueOnce({ data: { fastqc: ["Old category"] } });
+        store.saveAllTools([FASTQC]);
         await store.fetchToolTagsMapping();
         expect(store.toolTagNames).toEqual(["Old category"]);
-        vi.mocked(axios.get).mockResolvedValueOnce({ data: {} });
+
         await store.fetchToolTagsMapping(true);
+
         expect(store.toolTagsById).toEqual({});
         expect(store.toolsById.fastqc?.tool_tags).toEqual([]);
         expect(store.getToolForId("fastqc")?.tool_tags).toEqual([]);
@@ -49,13 +76,16 @@ describe("toolStore", () => {
     });
 
     it("shares pending mapping requests and preserves the catalog when tools load later", async () => {
-        const store = useToolStore();
         vi.mocked(axios.get).mockResolvedValue({ data: { fastqc: ["Quality Control"] } });
+        const store = useToolStore();
+
         await Promise.all([store.fetchToolTagsMapping(), store.fetchToolTagsMapping()]);
         expect(axios.get).toHaveBeenCalledTimes(1);
-        store.saveAllTools([{ id: "fastqc", name: "FastQC" } as Tool]);
-        store.saveToolForId("fastqc", { id: "fastqc", name: "Updated FastQC" } as Tool);
+
+        store.saveAllTools([FASTQC]);
+        store.saveToolForId("fastqc", { ...FASTQC, name: "Updated FastQC" });
         await store.fetchToolTagsMapping();
+
         expect(axios.get).toHaveBeenCalledTimes(1);
         expect(store.toolTagsLoaded).toBe(true);
         expect(store.toolsById.fastqc?.tool_tags).toEqual(["Quality Control"]);
@@ -65,11 +95,12 @@ describe("toolStore", () => {
     it("keeps decorated tools stable when an unrelated tool is saved", async () => {
         vi.mocked(axios.get).mockResolvedValue({ data: { fastqc: ["Quality Control"] } });
         const store = useToolStore();
-        store.saveAllTools([{ id: "fastqc", name: "FastQC" } as Tool, { id: "cat1", name: "Concatenate" } as Tool]);
+        store.saveAllTools([FASTQC, getFakeTool({ id: "cat1", name: "Concatenate" })]);
         await store.fetchToolTagsMapping();
-        const fastqc = store.toolsById.fastqc;
-        const cat1 = store.toolsById.cat1;
-        store.saveToolForId("cat1", { id: "cat1", name: "Concatenate datasets" } as Tool);
+        const { fastqc, cat1 } = store.toolsById;
+
+        store.saveToolForId("cat1", getFakeTool({ id: "cat1", name: "Concatenate datasets" }));
+
         expect(store.toolsById.fastqc).toBe(fastqc);
         expect(store.toolsById.cat1).not.toBe(cat1);
         expect(store.toolsById.cat1?.name).toBe("Concatenate datasets");
@@ -95,7 +126,7 @@ describe("toolStore", () => {
 
     it("settles a failed help request and retries it later", async () => {
         const error = new Error("request failed");
-        vi.spyOn(console, "error").mockImplementation(() => {});
+        const logError = vi.spyOn(console, "error").mockImplementation(() => {});
         vi.mocked(axios.get)
             .mockRejectedValueOnce(error)
             .mockResolvedValueOnce({ data: { help: "Recovered help", help_format: "markdown" } });
@@ -103,25 +134,25 @@ describe("toolStore", () => {
 
         await store.fetchHelpForId("test-tool");
         expect(store.helpDataCached["test-tool"]).toEqual({ help: "", failed: true });
+        expect(logError).toHaveBeenCalledExactlyOnceWith("Error fetching help:", error);
 
         await store.fetchHelpForId("test-tool");
         expect(axios.get).toHaveBeenCalledTimes(2);
-        expect(store.helpDataCached["test-tool"]).toMatchObject({ help: "Recovered help" });
+        expect(store.helpDataCached["test-tool"]).toMatchObject({ help: "Recovered help", helpFormat: "markdown" });
     });
 
     it("does not resolve an uncached query through the prototype chain", () => {
         const store = useToolStore();
-        store.saveToolForId("fastqc", { id: "fastqc", name: "FastQC" } as Tool);
+        store.saveToolForId("fastqc", FASTQC);
 
         expect(store.getToolsById("constructor")).toEqual({});
     });
 
     it("fetches the full tool list once even when a single tool was loaded first", async () => {
-        const fastqc = { id: "fastqc", name: "FastQC" } as Tool;
-        const igv = { id: "igv", name: "IGV", model_class: "InteractiveTool" } as Tool;
+        const igv = getFakeTool({ id: "igv", name: "IGV", model_class: "InteractiveTool" });
         vi.mocked(axios.get)
-            .mockResolvedValueOnce({ data: fastqc })
-            .mockResolvedValueOnce({ data: [fastqc, igv] });
+            .mockResolvedValueOnce({ data: FASTQC })
+            .mockResolvedValueOnce({ data: [FASTQC, igv] });
         const store = useToolStore();
 
         await store.fetchToolForId("fastqc");
@@ -136,126 +167,102 @@ describe("toolStore", () => {
         expect(store.getInteractiveTools()).toEqual([igv]);
     });
 
-    it("loads tool versions the bulk list leaves out in one request, once each", async () => {
-        const latest = { id: "toolshed/repos/owner/fastqc/fastqc/0.2", name: "FastQC" } as Tool;
-        const older = { id: "toolshed/repos/owner/fastqc/fastqc/0.1", name: "FastQC" } as Tool;
-        const requestedToolIds: string[][] = [];
-        server.use(
-            http.get("/api/tools/entries", ({ request, response }) => {
-                const toolIds = new URL(request.url).searchParams.getAll("tool_ids");
-                requestedToolIds.push(toolIds);
-                return response(200).json(toolIds.includes(older.id) ? [{ ...older }] : []);
-            }),
-        );
-        const store = useToolStore();
+    it("does not request missing tool versions before the bulk list arrives", async () => {
+        const requestedToolIds = mockToolEntries([OLDER_FASTQC]);
 
-        // Before the bulk list arrives every id would look missing.
-        await store.fetchMissingTools([older.id]);
+        // Until then every id would look missing.
+        await useToolStore().fetchMissingTools([OLDER_FASTQC.id]);
+
         expect(requestedToolIds).toEqual([]);
+    });
 
+    it("loads tool versions the bulk list leaves out in one request, once each", async () => {
+        const latest = getFakeTool({ id: "toolshed/repos/owner/fastqc/fastqc/0.2", name: "FastQC" });
+        const requestedToolIds = mockToolEntries([OLDER_FASTQC]);
         vi.mocked(axios.get).mockResolvedValueOnce({ data: [latest] });
+        const store = useToolStore();
         await store.fetchTools();
-        await store.fetchMissingTools([latest.id, older.id, "uninstalled"]);
-        await store.fetchMissingTools([older.id, "uninstalled"]);
 
-        expect(requestedToolIds).toEqual([[older.id, "uninstalled"]]);
-        expect(store.getToolForId(older.id)).toEqual(older);
+        await store.fetchMissingTools([latest.id, OLDER_FASTQC.id, "uninstalled"]);
+        await store.fetchMissingTools([OLDER_FASTQC.id, "uninstalled"]);
+
+        expect(requestedToolIds).toEqual([[OLDER_FASTQC.id, "uninstalled"]]);
+        expect(store.getToolForId(OLDER_FASTQC.id)).toEqual(OLDER_FASTQC);
         expect(store.getToolForId(latest.id)).toEqual(latest);
     });
 
     it("requests tool versions again after a network failure", async () => {
-        const older = { id: "toolshed/repos/owner/fastqc/fastqc/0.1", name: "FastQC" } as Tool;
         let requests = 0;
         server.use(
             rawHttp.get("/api/tools/entries", () => {
                 requests += 1;
-                return requests === 1 ? HttpResponse.error() : HttpResponse.json([older]);
+                return requests === 1 ? HttpResponse.error() : HttpResponse.json([OLDER_FASTQC]);
             }),
         );
         const store = useToolStore();
         store.saveAllTools([]);
 
-        await store.fetchMissingTools([older.id]);
-        expect(store.getToolForId(older.id)).toBeUndefined();
+        await store.fetchMissingTools([OLDER_FASTQC.id]);
+        expect(store.getToolForId(OLDER_FASTQC.id)).toBeUndefined();
 
-        await store.fetchMissingTools([older.id]);
+        await store.fetchMissingTools([OLDER_FASTQC.id]);
         expect(requests).toBe(2);
-        expect(store.getToolForId(older.id)).toEqual(older);
+        expect(store.getToolForId(OLDER_FASTQC.id)).toEqual(OLDER_FASTQC);
     });
 
     it("loads the names of tool versions the bulk list leaves out in one request", async () => {
-        const fastqc = { id: "toolshed/repos/owner/fastqc/fastqc/0.1", name: "FastQC" } as Tool;
-        const bwa = { id: "toolshed/repos/owner/bwa/bwa/0.1", name: "BWA" } as Tool;
-        const requestedToolIds: string[][] = [];
-        server.use(
-            http.get("/api/tools/entries", ({ request, response }) => {
-                const toolIds = new URL(request.url).searchParams.getAll("tool_ids");
-                requestedToolIds.push(toolIds);
-                return response(200).json(
-                    [fastqc, bwa].filter((tool) => toolIds.includes(tool.id)).map((tool) => ({ ...tool })),
-                );
-            }),
-        );
+        const bwa = getFakeTool({ id: "toolshed/repos/owner/bwa/bwa/0.1", name: "BWA" });
+        const requestedToolIds = mockToolEntries([OLDER_FASTQC, bwa]);
         const store = useToolStore();
         store.saveAllTools([]);
 
-        expect(store.getToolNameById(fastqc.id)).toBe("...");
+        expect(store.getToolNameById(OLDER_FASTQC.id)).toBe("...");
         expect(store.getToolNameById(bwa.id, "Job Details")).toBe("Job Details");
-        expect(store.getToolNameById(fastqc.id)).toBe("...");
+        expect(store.getToolNameById(OLDER_FASTQC.id)).toBe("...");
 
         await vi.waitFor(() => expect(store.getToolNameById(bwa.id)).toBe("BWA"));
-        expect(store.getToolNameById(fastqc.id)).toBe("FastQC");
-        expect(requestedToolIds).toEqual([[fastqc.id, bwa.id]]);
+        expect(store.getToolNameById(OLDER_FASTQC.id)).toBe("FastQC");
+        expect(requestedToolIds).toEqual([[OLDER_FASTQC.id, bwa.id]]);
     });
 
     it("loads a tool version the bulk list leaves out when it is looked up", async () => {
-        const older = { id: "toolshed/repos/owner/fastqc/fastqc/0.1", name: "FastQC" } as Tool;
-        server.use(http.get("/api/tools/entries", ({ response }) => response(200).json([{ ...older }])));
+        mockToolEntries([OLDER_FASTQC]);
         const store = useToolStore();
         store.saveAllTools([]);
 
-        expect(store.getToolForId(older.id)).toBeUndefined();
+        expect(store.getToolForId(OLDER_FASTQC.id)).toBeUndefined();
 
-        await vi.waitFor(() => expect(store.getToolForId(older.id)).toEqual(older));
+        await vi.waitFor(() => expect(store.getToolForId(OLDER_FASTQC.id)).toEqual(OLDER_FASTQC));
     });
 
     it("waits for a request another caller started for the same tool version", async () => {
-        const older = { id: "toolshed/repos/owner/fastqc/fastqc/0.1", name: "FastQC" } as Tool;
-        let requests = 0;
-        server.use(
-            http.get("/api/tools/entries", ({ response }) => {
-                requests += 1;
-                return response(200).json([{ ...older }]);
-            }),
-        );
+        const requestedToolIds = mockToolEntries([OLDER_FASTQC]);
         const store = useToolStore();
         store.saveAllTools([]);
-        const pending = store.fetchMissingTools([older.id]);
+        const pending = store.fetchMissingTools([OLDER_FASTQC.id]);
 
-        await store.fetchMissingTools([older.id]);
+        await store.fetchMissingTools([OLDER_FASTQC.id]);
 
-        expect(store.getToolForId(older.id)).toEqual(older);
-        expect(requests).toBe(1);
+        expect(store.getToolForId(OLDER_FASTQC.id)).toEqual(OLDER_FASTQC);
+        expect(requestedToolIds).toHaveLength(1);
         await pending;
     });
 
     it("shares one bulk tool request between concurrent callers", async () => {
-        const fastqc = { id: "fastqc", name: "FastQC" } as Tool;
-        vi.mocked(axios.get).mockResolvedValue({ data: [fastqc] });
+        vi.mocked(axios.get).mockResolvedValue({ data: [FASTQC] });
         const store = useToolStore();
 
         await Promise.all([store.fetchTools(), store.fetchTools()]);
 
         expect(axios.get).toHaveBeenCalledTimes(1);
-        expect(store.getToolForId("fastqc")).toEqual(fastqc);
+        expect(store.getToolForId("fastqc")).toEqual(FASTQC);
         expect(store.loading).toBe(false);
     });
 
     it("rejects every concurrent caller and retries after a failed bulk load", async () => {
-        const fastqc = { id: "fastqc", name: "FastQC" } as Tool;
         vi.mocked(axios.get)
             .mockRejectedValueOnce(new Error("Toolbox unavailable"))
-            .mockResolvedValueOnce({ data: [fastqc] });
+            .mockResolvedValueOnce({ data: [FASTQC] });
         const store = useToolStore();
 
         const results = await Promise.allSettled([store.fetchTools(), store.fetchTools()]);
@@ -264,21 +271,24 @@ describe("toolStore", () => {
 
         await store.fetchTools();
         expect(axios.get).toHaveBeenCalledTimes(2);
-        expect(store.getToolForId("fastqc")).toEqual(fastqc);
+        expect(store.getToolForId("fastqc")).toEqual(FASTQC);
     });
 
     it("keeps a single tool missing from the bulk list after the bulk load", async () => {
-        const converter = { id: "CONVERTER_bam_to_bigwig_0", name: "Convert BAM to BigWig", hidden: true } as Tool;
-        const fastqc = { id: "fastqc", name: "FastQC" } as Tool;
+        const converter = getFakeTool({
+            id: "CONVERTER_bam_to_bigwig_0",
+            name: "Convert BAM to BigWig",
+            hidden: true,
+        });
         vi.mocked(axios.get)
             .mockResolvedValueOnce({ data: converter })
-            .mockResolvedValueOnce({ data: [fastqc] });
+            .mockResolvedValueOnce({ data: [FASTQC] });
         const store = useToolStore();
 
         await store.fetchToolForId(converter.id);
         await store.fetchTools();
 
         expect(store.getToolForId(converter.id)).toEqual(converter);
-        expect(store.getToolForId("fastqc")).toEqual(fastqc);
+        expect(store.getToolForId("fastqc")).toEqual(FASTQC);
     });
 });
