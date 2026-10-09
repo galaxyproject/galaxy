@@ -1,10 +1,9 @@
 import { createTestingPinia } from "@pinia/testing";
 import { deferred } from "@tests/vitest/deferred";
-import { createTestRouter, emittedArg, getLocalVue } from "@tests/vitest/helpers";
-import { mount } from "@vue/test-utils";
+import { createTestRouter, emittedArg, getLocalVue, withPlugins } from "@tests/vitest/helpers";
+import { enableAutoUnmount, mount } from "@vue/test-utils";
 import flushPromises from "flush-promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { nextTick } from "vue";
 
 import { HttpResponse, useServerMock } from "@/api/client/__mocks__";
 import * as datasetCollectionsApi from "@/api/datasetCollections";
@@ -21,8 +20,8 @@ vi.mock("@/composables/toast");
 
 const { server, http } = useServerMock();
 
-const localVue = getLocalVue();
-const router = createTestRouter();
+afterEach(() => vi.restoreAllMocks());
+enableAutoUnmount(afterEach);
 
 vi.mock("vue-router", async (importOriginal) => ({
     ...(await importOriginal()),
@@ -30,20 +29,66 @@ vi.mock("vue-router", async (importOriginal) => ({
     useRouter: vi.fn(() => ({})),
 }));
 
-const item = {
-    id: "item_id",
-    history_id: "history_id",
-    history_content_type: "dataset",
-    some_data: "some_data",
-    tags: ["tag1", "tag2", "tag3"],
-    deleted: false,
-    visible: true,
-};
+function makeItem(overrides = {}) {
+    return {
+        id: "item_id",
+        history_id: "history_id",
+        history_content_type: "dataset",
+        some_data: "some_data",
+        tags: ["tag1", "tag2", "tag3"],
+        deleted: false,
+        visible: true,
+        ...overrides,
+    };
+}
+
+beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(updateContentFields)
+        .mockReset()
+        .mockImplementation(async (content, fields) => ({ ...content, ...fields }));
+});
+
+function mountContentItem(item = makeItem()) {
+    const localVue = getLocalVue();
+    const pinia = createTestingPinia({ createSpy: vi.fn, stubActions: false });
+    const router = createTestRouter();
+    server.use(
+        http.get("/api/object_stores", ({ response }) => {
+            return response(200).json([]);
+        }),
+
+        http.get("/api/datasets/{dataset_id}", ({ response }) => {
+            // We need to use untyped here because this endpoint is not
+            // described in the OpenAPI spec due to its complexity for now.
+            return response.untyped(HttpResponse.json(makeItem()));
+        }),
+    );
+
+    return mount(ContentItem, {
+        props: {
+            expandDataset: true,
+            item,
+            id: 1,
+            isDataset: item.history_content_type !== "dataset_collection",
+            isHistoryItem: true,
+            name: "name",
+            selected: false,
+            selectable: false,
+            filterable: true,
+            onTagChange: (content, tags) => (content.tags = tags),
+        },
+        global: withPlugins(localVue, pinia, router),
+        stubs: {
+            DatasetDetails: { template: '<pre class="dataset-peek">chr1\t100</pre>' },
+            vueTagsInput: false,
+        },
+    });
+}
 
 const deletedCollection = {
-    ...item,
+    ...makeItem({ history_content_type: "dataset_collection" }),
     collection_type: "list",
-    history_content_type: "dataset_collection",
     element_count: 2,
     elements_datatypes: [],
     elements_states: { ok: 2 },
@@ -52,57 +97,114 @@ const deletedCollection = {
     deleted: true,
 };
 
-function mountItem(content = { ...item, tags: [...item.tags] }) {
-    return mount(ContentItem, {
-        props: {
-            expandDataset: true,
-            item: content,
-            id: 1,
-            isDataset: content.history_content_type !== "dataset_collection",
-            isHistoryItem: true,
-            name: "name",
-            selected: false,
-            selectable: false,
-            filterable: true,
-            onTagChange: (content, tags) => (content.tags = tags),
-        },
-        global: localVue,
-        stubs: {
-            DatasetDetails: { template: '<pre class="dataset-peek">chr1\t100</pre>' },
-            vueTagsInput: false,
-        },
-        pinia: createTestingPinia({ createSpy: vi.fn, stubActions: false }),
-        router,
-    });
-}
-
 describe("ContentItem", () => {
-    let wrapper;
-
-    beforeEach(() => {
-        vi.clearAllMocks();
-        updateContentFields.mockReset().mockImplementation(async (content, fields) => ({ ...content, ...fields }));
-        server.use(
-            http.get("/api/object_stores", ({ response }) => {
-                return response(200).json([]);
-            }),
-
-            http.get("/api/datasets/{dataset_id}", ({ response }) => {
-                // We need to use untyped here because this endpoint is not
-                // described in the OpenAPI spec due to its complexity for now.
-                return response.untyped(HttpResponse.json(item));
-            }),
-        );
-
-        wrapper = mountItem();
+    it("renders the history item number, name, and all tags", () => {
+        const wrapper = mountContentItem();
+        expect(wrapper.attributes("data-hid")).toBe("1");
+        expect(wrapper.get(".content-title").text()).toBe("name");
+        expect(wrapper.findAll(".stateless-tags .tag").map((tag) => tag.text())).toEqual(["tag1", "tag2", "tag3"]);
     });
 
-    afterEach(() => {
-        wrapper.unmount();
-        vi.restoreAllMocks();
+    it("names the converted-item count with its action", async () => {
+        const wrapper = mountContentItem();
+        const item = makeItem();
+        await wrapper.setProps({ item: { ...item, sub_items: [{ id: "converted-1" }, { id: "converted-2" }] } });
+        const button = wrapper.get("button.display-btn");
+        expect(button.attributes("aria-label")).toBe("Show converted items (2)");
+        await button.trigger("click");
+        await wrapper.setProps({ item: { ...item, sub_items: [{ id: "converted-1" }] } });
+        expect(wrapper.get("button.display-btn").attributes("aria-label")).toBe("Show converted items (1)");
+    });
+
+    it("shows a collection as purged only when all its elements are purged", async () => {
+        const wrapper = mountContentItem();
+        await wrapper.setProps({ isDataset: false, item: { ...deletedCollection, elements_purged: 1 } });
+        expect(wrapper.find(".content-purged").exists()).toBe(false);
+
+        const emptyCounts = { element_count: 0, elements_states: {}, elements_deleted: 0, elements_purged: 0 };
+        await wrapper.setProps({ item: { ...deletedCollection, ...emptyCounts } });
+        expect(wrapper.find(".content-purged").exists()).toBe(false);
+
+        await wrapper.setProps({ item: deletedCollection });
+        expect(wrapper.find(".content-purged").exists()).toBe(true);
+        expect(wrapper.findComponent(ContentOptions).exists()).toBe(false);
+    });
+
+    it("keeps the options of a non-deleted collection whose elements are all purged", async () => {
+        const wrapper = mountContentItem();
+        await wrapper.setProps({ isDataset: false, item: { ...deletedCollection, deleted: false } });
+        expect(wrapper.find(".content-purged").exists()).toBe(true);
+        expect(wrapper.findComponent(ContentOptions).exists()).toBe(true);
+    });
+
+    it("hides the options of a purged collection element dataset", async () => {
+        const wrapper = mountContentItem();
+        await wrapper.setProps({ isHistoryItem: false, item: { id: "item_id", purged: true } });
+        expect(wrapper.find(".content-purged").exists()).toBe(true);
+        expect(wrapper.findComponent(ContentOptions).exists()).toBe(false);
+    });
+
+    it("exposes whether the converted items are shown", async () => {
+        const wrapper = mountContentItem();
+        await wrapper.setProps({ item: makeItem({ sub_items: [{ id: "converted-1" }] }) });
+        const button = wrapper.get("button.display-btn");
+        expect(button.attributes("aria-expanded")).toBe("false");
+
+        await button.trigger("click");
+        expect(button.attributes("aria-expanded")).toBe("true");
+
+        await button.trigger("click");
+        expect(button.attributes("aria-expanded")).toBe("false");
+    });
+
+    it("emits each tag when clicked", async () => {
+        const wrapper = mountContentItem();
+        const tags = wrapper.findAll(".stateless-tags .tag");
+        for (const [index, tag] of tags.entries()) {
+            await tag.trigger("click");
+            expect(emittedArg(wrapper, "tag-click", index)).toBe(`tag${index + 1}`);
+        }
+    });
+
+    it("emits tags with each removed tag excluded, then hides empty non-history tags", async () => {
+        const wrapper = mountContentItem();
+        for (const tag of ["tag1", "tag2", "tag3"]) {
+            await wrapper.get(`.tag[data-option=${tag}] button`).trigger("click");
+            expect(wrapper.emitted("tag-change").at(-1)[1]).not.toContain(tag);
+        }
+        await wrapper.setProps({ isHistoryItem: false, item: { tags: [] } });
+        expect(wrapper.find(".stateless-tags").exists()).toBe(false);
+    });
+
+    it("emits collapse when the expanded dataset header is clicked", async () => {
+        const wrapper = mountContentItem();
+        await wrapper.setProps({ isHistoryItem: false, item: { tags: [] } });
+        await wrapper.get(".cursor-pointer").trigger("click");
+        expect(emittedArg(wrapper, "update:expand-dataset")).toBe(false);
+    });
+
+    it("shows selection on demand and emits select then unselect", async () => {
+        const wrapper = mountContentItem();
+        await wrapper.setProps({ isHistoryItem: false, item: { tags: [] } });
+        expect(wrapper.find(".selector > svg").exists()).toBe(false);
+        await wrapper.setProps({ selectable: true });
+        expect(wrapper.classes()).toContain("alert-success");
+
+        const selector = wrapper.get(".selector > svg");
+        expect(selector.attributes("data-icon")).toBe("square");
+        await selector.trigger("click");
+        expect(emittedArg(wrapper, "update:selected")).toBe(true);
+
+        await wrapper.setProps({ selected: true });
+        const checkedSelector = wrapper.get(".selector > svg");
+        expect(checkedSelector.attributes("data-icon")).toBe("check-square");
+        await checkedSelector.trigger("click");
+        expect(emittedArg(wrapper, "update:selected", 1)).toBe(false);
+        expect(wrapper.classes()).toContain("alert-info");
     });
 
     it("keeps the item queue and updates the new editor across a row remount", async () => {
+        let wrapper = mountContentItem();
         const first = deferred();
         const second = deferred();
         updateContentFields.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
@@ -110,7 +212,7 @@ describe("ContentItem", () => {
             wrapper.getComponent(StatelessTags).vm.$emit("update:modelValue", ["first"]);
             await flushPromises();
             wrapper.unmount();
-            wrapper = mountItem({ ...item, tags: [] });
+            wrapper = mountContentItem(makeItem({ tags: [] }));
             const editor = wrapper.getComponent(StatelessTags);
             const pendingTags = editor.props("modelValue");
             editor.vm.$emit("update:modelValue", ["first", "group=two"]);
@@ -133,8 +235,9 @@ describe("ContentItem", () => {
     });
 
     it.each(["dataset", "dataset_collection"])("reloads a failed %s save into the remounted row", async (type) => {
+        let wrapper = mountContentItem();
         const isDataset = type === "dataset";
-        const content = { ...(isDataset ? item : deletedCollection), deleted: false, tags: [] };
+        const content = { ...(isDataset ? makeItem() : deletedCollection), deleted: false, tags: [] };
         await wrapper.setProps({ isDataset, item: content });
         await flushPromises();
         const reload = isDataset
@@ -147,14 +250,14 @@ describe("ContentItem", () => {
             wrapper.getComponent(StatelessTags).vm.$emit("update:modelValue", ["unsaved"]);
             await flushPromises();
             wrapper.unmount();
-            wrapper = mountItem({ ...content, tags: [] });
+            wrapper = mountContentItem({ ...content, tags: [] });
             await flushPromises();
             reload.mockClear();
 
             save.reject(new Error("save failed"));
             await flushPromises();
             expect(Toast.error).toHaveBeenCalledExactlyOnceWith("Failed to save tags: save failed");
-            expect(reload).toHaveBeenCalledExactlyOnceWith(isDataset ? { id: item.id } : { hdca_id: item.id });
+            expect(reload).toHaveBeenCalledExactlyOnceWith(isDataset ? { id: "item_id" } : { hdca_id: "item_id" });
             expect(wrapper.getComponent(StatelessTags).props("modelValue")).toEqual(["stored"]);
         } finally {
             save.resolve({ tags: [] });
@@ -163,6 +266,7 @@ describe("ContentItem", () => {
     });
 
     it("applies a recovery fetch to a row remounted while the fetch is pending", async () => {
+        let wrapper = mountContentItem();
         await flushPromises();
         const reload = deferred();
         vi.spyOn(datasetsApi, "fetchDatasetDetails").mockReturnValueOnce(reload.promise);
@@ -170,22 +274,23 @@ describe("ContentItem", () => {
         try {
             wrapper.getComponent(StatelessTags).vm.$emit("update:modelValue", ["unsaved"]);
             await flushPromises();
-            expect(datasetsApi.fetchDatasetDetails).toHaveBeenCalledWith({ id: item.id });
+            expect(datasetsApi.fetchDatasetDetails).toHaveBeenCalledWith({ id: "item_id" });
             wrapper.unmount();
-            wrapper = mountItem({ ...item, tags: [] });
+            wrapper = mountContentItem(makeItem({ tags: [] }));
             expect(wrapper.getComponent(StatelessTags).props("modelValue")).toEqual(["unsaved"]);
 
-            reload.resolve({ ...item, tags: ["stored"] });
+            reload.resolve(makeItem({ tags: ["stored"] }));
             await flushPromises();
             expect(wrapper.getComponent(StatelessTags).props("modelValue")).toEqual(["stored"]);
         } finally {
-            reload.resolve({ ...item, tags: ["stored"] });
+            reload.resolve(makeItem({ tags: ["stored"] }));
             await flushPromises();
         }
     });
 
     it("shares one queue and the saved tags between mounted editors of the same item", async () => {
-        const other = mountItem({ ...item, tags: [] });
+        const wrapper = mountContentItem();
+        const other = mountContentItem(makeItem({ tags: [] }));
         const first = deferred();
         const second = deferred();
         updateContentFields.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
@@ -208,11 +313,11 @@ describe("ContentItem", () => {
             first.resolve({ tags: [] });
             second.resolve({ tags: [] });
             await flushPromises();
-            other.unmount();
         }
     });
 
     it("serializes tag saves and keeps the newest tags visible across an item refresh", async () => {
+        const wrapper = mountContentItem();
         const first = deferred();
         const second = deferred();
         updateContentFields.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
@@ -222,27 +327,28 @@ describe("ContentItem", () => {
         await flushPromises();
 
         expect(updateContentFields).toHaveBeenCalledTimes(1);
-        expect(updateContentFields).toHaveBeenLastCalledWith(expect.objectContaining({ id: item.id }), {
+        expect(updateContentFields).toHaveBeenLastCalledWith(expect.objectContaining({ id: "item_id" }), {
             tags: ["first"],
         });
         expect(editor.props("modelValue")).toEqual(["first", "group=two"]);
         expect(wrapper.emitted("tag-change").map((args) => args[1])).toEqual([["first"], ["first", "group=two"]]);
 
-        await wrapper.setProps({ item: { ...item, tags: [] } });
-        first.resolve({ ...item, tags: ["first"] });
+        await wrapper.setProps({ item: makeItem({ tags: [] }) });
+        first.resolve(makeItem({ tags: ["first"] }));
         await flushPromises();
         expect(updateContentFields).toHaveBeenCalledTimes(2);
-        expect(updateContentFields).toHaveBeenLastCalledWith(expect.objectContaining({ id: item.id }), {
+        expect(updateContentFields).toHaveBeenLastCalledWith(expect.objectContaining({ id: "item_id" }), {
             tags: ["first", "group=two"],
         });
 
-        second.resolve({ ...item, tags: ["first", "group:two"] });
+        second.resolve(makeItem({ tags: ["first", "group:two"] }));
         await flushPromises();
         expect(editor.props("modelValue")).toEqual(["first", "group:two"]);
         expect(Toast.error).not.toHaveBeenCalled();
     });
 
     it("keeps the requested tags when a successful response omits them", async () => {
+        const wrapper = mountContentItem();
         updateContentFields.mockResolvedValueOnce({});
         const editor = wrapper.getComponent(StatelessTags);
         editor.vm.$emit("update:modelValue", ["saved"]);
@@ -254,15 +360,16 @@ describe("ContentItem", () => {
     it.each(["dataset", "dataset_collection"])(
         "reloads a %s and shows a toast after a failed tag save",
         async (type) => {
+            const wrapper = mountContentItem();
             await flushPromises();
             const isDataset = type === "dataset";
             const reload = isDataset
                 ? vi.spyOn(datasetsApi, "fetchDatasetDetails")
                 : vi.spyOn(datasetCollectionsApi, "fetchCollectionSummary");
-            reload.mockResolvedValue({ ...item, tags: ["stored"] });
+            reload.mockResolvedValue(makeItem({ tags: ["stored"] }));
             await wrapper.setProps({
                 isDataset,
-                item: { ...(isDataset ? item : deletedCollection), deleted: false, tags: [] },
+                item: { ...(isDataset ? makeItem() : deletedCollection), deleted: false, tags: [] },
             });
             await flushPromises();
             reload.mockClear();
@@ -272,12 +379,13 @@ describe("ContentItem", () => {
             await flushPromises();
 
             expect(Toast.error).toHaveBeenCalledExactlyOnceWith("Failed to save tags: save failed");
-            expect(reload).toHaveBeenCalledExactlyOnceWith(isDataset ? { id: item.id } : { hdca_id: item.id });
+            expect(reload).toHaveBeenCalledExactlyOnceWith(isDataset ? { id: "item_id" } : { hdca_id: "item_id" });
             expect(wrapper.getComponent(StatelessTags).props("modelValue")).toEqual(["stored"]);
         },
     );
 
     it("keeps dataset and collection queues separate when their ids match", async () => {
+        const wrapper = mountContentItem();
         const datasetSave = deferred();
         const collectionSave = deferred();
         updateContentFields.mockReturnValueOnce(datasetSave.promise).mockReturnValueOnce(collectionSave.promise);
@@ -293,7 +401,7 @@ describe("ContentItem", () => {
             "dataset_collection",
         ]);
 
-        datasetSave.resolve({ ...item, tags: ["saved dataset"] });
+        datasetSave.resolve(makeItem({ tags: ["saved dataset"] }));
         await flushPromises();
         expect(wrapper.getComponent(StatelessTags).props("modelValue")).toEqual(["collection"]);
 
@@ -303,6 +411,7 @@ describe("ContentItem", () => {
     });
 
     it("does not let a failed save's reload overwrite a newer edit", async () => {
+        const wrapper = mountContentItem();
         await flushPromises();
         const reload = deferred();
         vi.spyOn(datasetsApi, "fetchDatasetDetails").mockReturnValueOnce(reload.promise);
@@ -310,16 +419,17 @@ describe("ContentItem", () => {
         const editor = wrapper.getComponent(StatelessTags);
         editor.vm.$emit("update:modelValue", ["unsaved"]);
         await flushPromises();
-        expect(datasetsApi.fetchDatasetDetails).toHaveBeenCalledWith({ id: item.id });
+        expect(datasetsApi.fetchDatasetDetails).toHaveBeenCalledWith({ id: "item_id" });
 
         editor.vm.$emit("update:modelValue", ["newer"]);
         await flushPromises();
-        reload.resolve({ ...item, tags: ["old"] });
+        reload.resolve(makeItem({ tags: ["old"] }));
         await flushPromises();
         expect(editor.props("modelValue")).toEqual(["newer"]);
     });
 
     it("handles a failed reload without leaving an unhandled rejection", async () => {
+        const wrapper = mountContentItem();
         await flushPromises();
         vi.spyOn(datasetsApi, "fetchDatasetDetails").mockRejectedValueOnce(new Error("reload failed"));
         updateContentFields.mockRejectedValueOnce(new Error("save failed"));
@@ -333,55 +443,11 @@ describe("ContentItem", () => {
         ]);
     });
 
-    it("names the converted-item count with its action", async () => {
-        await wrapper.setProps({ item: { ...item, sub_items: [{ id: "converted-1" }, { id: "converted-2" }] } });
-        const button = wrapper.get("button.display-btn");
-        expect(button.attributes("aria-label")).toBe("Show converted items (2)");
-        await button.trigger("click");
-        await wrapper.setProps({ item: { ...item, sub_items: [{ id: "converted-1" }] } });
-        expect(wrapper.get("button.display-btn").attributes("aria-label")).toBe("Show converted items (1)");
-    });
-
-    it("shows a collection as purged only when all its elements are purged", async () => {
-        await wrapper.setProps({ isDataset: false, item: { ...deletedCollection, elements_purged: 1 } });
-        expect(wrapper.find(".content-purged").exists()).toBe(false);
-
-        const emptyCounts = { element_count: 0, elements_states: {}, elements_deleted: 0, elements_purged: 0 };
-        await wrapper.setProps({ item: { ...deletedCollection, ...emptyCounts } });
-        expect(wrapper.find(".content-purged").exists()).toBe(false);
-
-        await wrapper.setProps({ item: deletedCollection });
-        expect(wrapper.find(".content-purged").exists()).toBe(true);
-        expect(wrapper.findComponent(ContentOptions).exists()).toBe(false);
-    });
-
-    it("keeps the options of a non-deleted collection whose elements are all purged", async () => {
-        await wrapper.setProps({ isDataset: false, item: { ...deletedCollection, deleted: false } });
-        expect(wrapper.find(".content-purged").exists()).toBe(true);
-        expect(wrapper.findComponent(ContentOptions).exists()).toBe(true);
-    });
-
-    it("hides the options of a purged collection element dataset", async () => {
-        await wrapper.setProps({ isHistoryItem: false, item: { id: "item_id", purged: true } });
-        expect(wrapper.find(".content-purged").exists()).toBe(true);
-        expect(wrapper.findComponent(ContentOptions).exists()).toBe(false);
-    });
-
-    it("exposes whether the converted items are shown", async () => {
-        await wrapper.setProps({ item: { ...item, sub_items: [{ id: "converted-1" }] } });
-        const button = wrapper.get("button.display-btn");
-        expect(button.attributes("aria-expanded")).toBe("false");
-
-        await button.trigger("click");
-        expect(button.attributes("aria-expanded")).toBe("true");
-
-        await button.trigger("click");
-        expect(button.attributes("aria-expanded")).toBe("false");
-    });
-
     it("is a focusable group described by its name and state", async () => {
+        const wrapper = mountContentItem();
         // The description is looked up in the document.
         document.body.append(wrapper.element);
+
         expect(wrapper.attributes()).toMatchObject({ role: "group", tabindex: "0" });
         expect(wrapper.element).toHaveAccessibleName("1: name");
         expect(wrapper.element).toHaveAccessibleDescription("Expanded");
@@ -391,6 +457,7 @@ describe("ContentItem", () => {
     });
 
     it("offers its click action as a button outside the tab order", async () => {
+        const wrapper = mountContentItem();
         const toggle = wrapper.get("button[aria-label='Details of 1: name']");
         expect(toggle.attributes()).toMatchObject({ "aria-expanded": "true", tabindex: "-1" });
         await toggle.trigger("click");
@@ -407,6 +474,7 @@ describe("ContentItem", () => {
     });
 
     it("opens a converted item from the keyboard without opening the item around it", async () => {
+        const wrapper = mountContentItem();
         await wrapper.setProps({ isSubItem: true });
         await wrapper.trigger("keydown", { key: "Enter" });
         expect(wrapper.emitted("update:expand-dataset")).toEqual([[false]]);
@@ -419,6 +487,7 @@ describe("ContentItem", () => {
     });
 
     it("names the selection button and exposes whether the item is selected", async () => {
+        const wrapper = mountContentItem();
         await wrapper.setProps({ selectable: true });
         const selector = wrapper.get(".selector");
         expect(selector.attributes()).toMatchObject({ "aria-label": "Select 1: name", "aria-pressed": "false" });
@@ -428,6 +497,7 @@ describe("ContentItem", () => {
     });
 
     it("deletes a collection from a menu whose button is not nested in another button", async () => {
+        const wrapper = mountContentItem();
         await wrapper.setProps({ isDataset: false, item: { ...deletedCollection, deleted: false } });
         const deleteButton = wrapper.get(".delete-btn");
         expect(deleteButton.attributes()).toMatchObject({ "aria-label": "Delete", "aria-haspopup": "menu" });
@@ -442,65 +512,10 @@ describe("ContentItem", () => {
         expect(wrapper.emitted("delete").map((args) => args[1])).toEqual([true]);
     });
 
-    it("check basics", async () => {
-        expect(wrapper.attributes("data-hid")).toBe("1");
-        expect(wrapper.find(".content-title").text()).toBe("name");
-        const tags = wrapper.find(".stateless-tags").findAll(".tag");
-
-        // verify tags
-        expect(tags.length).toBe(3);
-
-        for (let i = 0; i < 3; i++) {
-            expect(tags.at(i).text()).toBe(`tag${i + 1}`);
-
-            await tags.at(i).trigger("click");
-            expect(emittedArg(wrapper, "tag-click", i)).toBe(`tag${i + 1}`);
-        }
-
-        // close all tags
-        for (let i = 0; i < 3; i++) {
-            const tagRemover = wrapper.find(`.tag[data-option=tag${i + 1}] button`);
-
-            await tagRemover.trigger("click");
-            expect(wrapper.emitted("tag-change").at(-1)[1]).not.toContain(`tag${i + 1}`);
-        }
-
-        await wrapper.setProps({ isHistoryItem: false, item: { tags: [] } });
-        expect(wrapper.find(".stateless-tags").exists()).toBe(false);
-
-        // expansion button
-        const $el = wrapper.find(".cursor-pointer");
-        $el.trigger("click");
-        expect(wrapper.emitted("update:expand-dataset")).toBeDefined();
-
-        // select and unselect
-        const noSelector = wrapper.find(".selector > svg");
-        expect(noSelector.exists()).toBe(false);
-
-        await wrapper.setProps({ selectable: true });
-        expect(wrapper.classes()).toEqual(expect.arrayContaining(["alert-success"]));
-
-        const selector = wrapper.find(".selector > svg");
-        expect(selector.attributes("data-icon")).toBe("square");
-        selector.trigger("click");
-
-        await nextTick();
-        expect(emittedArg(wrapper, "update:selected")).toBe(true);
-
-        await wrapper.setProps({ selected: true });
-        // The icon re-renders as a new <svg>, so look it up again.
-        const checkedSelector = wrapper.find(".selector > svg");
-        expect(checkedSelector.attributes("data-icon")).toBe("check-square");
-        checkedSelector.trigger("click");
-
-        await nextTick();
-        expect(emittedArg(wrapper, "update:selected", 1)).toBe(false);
-        expect(wrapper.classes()).toEqual(expect.arrayContaining(["alert-info"]));
-    });
-
     // A native <button> already turns Enter/Space into a click, so a keypress listener on
     // top of @click toggles twice per key press, and the two toggles cancel each other out.
     it("toggles the active highlight once per click", async () => {
+        const wrapper = mountContentItem();
         await wrapper.setProps({ highlight: "active" });
         const button = wrapper.get("button[title='Inputs/Outputs highlighted for this item']");
         await button.trigger("click");
@@ -508,6 +523,7 @@ describe("ContentItem", () => {
     });
 
     it("leaves keyboard activation to the button's own click", async () => {
+        const wrapper = mountContentItem();
         await wrapper.setProps({ highlight: "active" });
         const button = wrapper.get("button[title='Inputs/Outputs highlighted for this item']");
         await button.trigger("keypress", { key: "Enter" });
@@ -515,6 +531,8 @@ describe("ContentItem", () => {
     });
 
     it("lets the peek text be selected instead of dragging the item", async () => {
+        const wrapper = mountContentItem();
+        await flushPromises();
         expect(wrapper.attributes("draggable")).toBe("true");
 
         await wrapper.find(".dataset-peek").trigger("pointerover");
