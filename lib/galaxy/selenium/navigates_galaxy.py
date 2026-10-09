@@ -34,6 +34,7 @@ from typing import (
 from urllib.parse import (
     quote,
     urlencode,
+    urljoin,
 )
 
 import yaml
@@ -297,6 +298,11 @@ class ColumnDefinition:
     type: Literal["Text", "Integer", "Element Identifier"] = "Text"
     optional: bool = False
     default_value: str | None = None
+
+
+def galaxy_url(base: str, path: str = "") -> str:
+    """``path`` under the Galaxy at ``base``, keeping a path prefix such as ``/galaxy`` with or without its ``/``."""
+    return urljoin(base.rstrip("/") + "/", path) if path else base
 
 
 class NavigatesGalaxy(HasDriverProxy[WaitType]):

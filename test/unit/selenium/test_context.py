@@ -2,6 +2,8 @@
 
 from unittest.mock import Mock
 
+import pytest
+
 from galaxy.selenium import (
     driver_factory,
     jupyter_context,
@@ -46,3 +48,11 @@ def test_build_url_uses_the_browser_or_local_base(monkeypatch):
     assert context.build_url("workflows/list") == "http://galaxy:8080/workflows/list"
     assert context.build_url("api/version", for_selenium=False) == "http://localhost:8080/api/version"
     assert context.build_url("") == "http://galaxy:8080/"
+
+
+@pytest.mark.parametrize("base", ["https://example.org/galaxy", "https://example.org/galaxy/"])
+def test_build_url_keeps_a_galaxy_path_prefix(monkeypatch, base):
+    context = context_without_browser(monkeypatch, local_galaxy_url=base)
+    assert context.build_url("api/users/current") == "https://example.org/galaxy/api/users/current"
+    assert context.build_url("api/users/current", for_selenium=False) == "https://example.org/galaxy/api/users/current"
+    assert context.build_url("") == base
