@@ -2,14 +2,13 @@ import "@/composables/__mocks__/filter";
 
 import { emittedArg, getLocalVue, nth } from "@tests/vitest/helpers";
 import { mount } from "@vue/test-utils";
+import flushPromises from "flush-promises";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useServerMock } from "@/api/client/__mocks__";
 
 import InstallationSettings from "./InstallationSettings.vue";
 
-vi.mock("app");
-// Mock the useConfig composable
 vi.mock("@/composables/config", () => ({
     useConfig: () => ({
         config: {
@@ -24,6 +23,36 @@ vi.mock("@/composables/config", () => ({
 const localVue = getLocalVue();
 
 const { server, http } = useServerMock();
+
+async function mountInstallationSettings(attrs = {}) {
+    const wrapper = mount(InstallationSettings, {
+        global: localVue,
+        attrs,
+        props: {
+            repo: {
+                long_description: "long_description",
+                description: "description",
+                owner: "owner",
+                name: "name",
+            },
+            changesetRevision: "changesetRevision",
+            requiresPanel: true,
+            toolshedUrl: "toolshedUrl",
+            currentPanel: {},
+        },
+    });
+    await flushPromises();
+    return wrapper;
+}
+
+/** Each dependency checkbox's label, mapped to whether it is checked. */
+function dependencyOptions(wrapper) {
+    return Object.fromEntries(
+        wrapper
+            .findAll("input[type=checkbox]")
+            .map((checkbox) => [checkbox.element.closest("label").textContent.trim(), checkbox.element.checked]),
+    );
+}
 
 describe("InstallationSettings", () => {
     beforeEach(() => {
@@ -95,37 +124,15 @@ describe("InstallationSettings", () => {
         // An undeclared `ok` would fall through to the GModal root, so the parent's
         // handler would also run on GModal's own payload-less `ok`.
         const onOk = vi.fn();
-        const wrapper = mount(InstallationSettings, {
-            props: {
-                repo: { name: "name", owner: "owner" },
-                changesetRevision: "changesetRevision",
-                requiresPanel: false,
-                toolshedUrl: "toolshedUrl",
-            },
-            attrs: { onOk },
-            global: localVue,
-        });
+        const wrapper = await mountInstallationSettings({ onOk });
         await wrapper.find(".g-modal-confirm-buttons button:last-child").trigger("click");
         expect(onOk).toHaveBeenCalledTimes(1);
         expect(onOk.mock.calls[0][0].name).toBe("name");
     });
 
-    it("test tool repository installer interface", () => {
-        const wrapper = mount(InstallationSettings, {
-            propsData: {
-                repo: {
-                    long_description: "long_description",
-                    description: "description",
-                    owner: "owner",
-                    name: "name",
-                },
-                changesetRevision: "changesetRevision",
-                requiresPanel: true,
-                toolshedUrl: "toolshedUrl",
-                currentPanel: {},
-            },
-            localVue,
-        });
+    it("titles the dialog with the repository and shows its long description, owner and revision", async () => {
+        const wrapper = await mountInstallationSettings();
+
         expect(wrapper.find(".g-modal-title").text()).toBe("Installing 'name'");
         expect(wrapper.find(".description").text()).toBe("long_description");
         expect(wrapper.find(".revision").text()).toBe("owner rev. changesetRevision");
@@ -133,6 +140,16 @@ describe("InstallationSettings", () => {
         const sectionInput = wrapper.get("#install-tool-section");
         expect(wrapper.get('label[for="install-tool-section"]').text()).toBe("Target Section:");
         expect(sectionInput.element.closest('[role="combobox"]')).not.toBeNull();
+    });
+
+    it("checks the dependency options the server configuration enables", async () => {
+        const wrapper = await mountInstallationSettings();
+
+        expect(dependencyOptions(wrapper)).toEqual({
+            "Install resolvable dependencies": false,
+            "Install repository dependencies": true,
+            "Install tool dependencies": true,
+        });
     });
 
     describe("target section", () => {
