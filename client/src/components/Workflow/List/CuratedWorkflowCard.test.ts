@@ -1,12 +1,11 @@
 import { createTestingPinia } from "@pinia/testing";
-import { getFakeRegisteredUser } from "@tests/test-data";
+import { getFakeAnonymousUser, getFakeRegisteredUser } from "@tests/test-data";
 import { createTestRouter, getLocalVue, nth } from "@tests/vitest/helpers";
 import { mount } from "@vue/test-utils";
 import flushPromises from "flush-promises";
 import { setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { AnonymousUser } from "@/api";
 import type { CuratedWorkflow } from "@/api/curatedWorkflows";
 import { setMockConfig } from "@/composables/__mocks__/config";
 import { Toast } from "@/composables/toast";
@@ -49,11 +48,7 @@ const PINNED_TRS_URL = `${VELOCYTO_TRS}/v0.1`;
 const BRANCH_TRS_URL = `${VELOCYTO_TRS}/main`;
 
 const FAKE_USER = getFakeRegisteredUser();
-const ANONYMOUS_USER = {
-    isAnonymous: true,
-    total_disk_usage: 0,
-    nice_total_disk_usage: "0 bytes",
-} as AnonymousUser;
+const ANONYMOUS_USER = getFakeAnonymousUser();
 
 function iwcWorkflow(overrides: Partial<CuratedWorkflow> = {}): CuratedWorkflow {
     return {
