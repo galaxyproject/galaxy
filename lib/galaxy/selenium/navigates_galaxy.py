@@ -3108,6 +3108,11 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         self.components.workflow_extract.output_rename_cancel.wait_for_and_click()
         self.components.workflow_extract.output_rename_input.wait_for_absent()
 
+    def extract_workflow_rename_input(self, hid: int, new_name: str) -> None:
+        """Rename the workflow input built from dataset ``hid`` via its card's pencil and the rename modal."""
+        self.components.workflow_extract.input_rename_for_hid(hid=hid).wait_for_and_click()
+        self.rename_modal_rename("input", new_name)
+
     def click_history_option(self, option_label_or_component):
         # Open menu
         self.click_history_options()
