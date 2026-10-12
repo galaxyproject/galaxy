@@ -578,7 +578,7 @@ Vitest's default stacked hooks, `afterEach` runs in reverse registration order:
 register restoration first and `enableAutoUnmount(afterEach)` last, in the same
 scope. After overriding a shared mock such as `sanitizeHtml`, call `mockReset()` on
 it: that brings back the implementation it was created with, while `mockClear()`
-only clears its calls.
+only clears its calls. See `TrsTool.test.ts` for this ordering.
 
 #### Best Practices Summary
 
