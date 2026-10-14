@@ -1,14 +1,19 @@
-import { createTestingPinia } from "@pinia/testing";
+import { createTestingPinia, type TestingOptions } from "@pinia/testing";
+import { composeStories } from "@storybook/vue3-vite";
 import { getFakeTool } from "@tests/test-data/tools";
-import { createTestRouter, getLocalVue, withPlugins } from "@tests/vitest/helpers";
-import { enableAutoUnmount, mount } from "@vue/test-utils";
+import { createTestRouter, getLocalVue } from "@tests/vitest/helpers";
+import { useStoryMount } from "@tests/vitest/stories";
+import { mount, type VueWrapper } from "@vue/test-utils";
 import flushPromises from "flush-promises";
-import { disposePinia, setActivePinia } from "pinia";
+import { disposePinia, getActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type * as VueRouter from "vue-router";
 
-import toolsListUntyped from "@/components/ToolsView/testData/toolsList.json";
 import { useToolStore } from "@/stores/toolStore";
+import { ensureDefined } from "@/utils/assertions";
+
+import { CATALOG_TOOLS } from "./test_fixtures";
+import * as ToolsListStories from "./ToolsList.stories";
 
 import FilterMenu from "../Common/FilterMenu.vue";
 import ToolFilterChip from "./ToolFilterChip.vue";
@@ -16,6 +21,11 @@ import ToolsList from "./ToolsList.vue";
 import ToolsListSectionFilters from "./ToolsListSectionFilters.vue";
 import ToolsListTable from "./ToolsListTable.vue";
 import ToolsListTagFilter from "./ToolsListTagFilter.vue";
+
+type ToolsListProps = InstanceType<typeof ToolsList>["$props"];
+
+const stories = composeStories(ToolsListStories);
+const mountStory = useStoryMount();
 
 const FILTER_INPUTS = {
     "[placeholder='any name']": "name-filter",
@@ -52,14 +62,6 @@ const MIXED_TAG_AND_ONTOLOGY_FILTER_SETTINGS = {
 };
 const MIXED_TAG_AND_ONTOLOGY_WHOOSH_QUERY =
     '(tool_tags:("join, subtract and group") AND edam_operations:("operation_3695"))';
-const toolsList = toolsListUntyped.map((tool) => {
-    // JSON imports widen the empty-string hidden flag to string.
-    if (tool.hidden !== "" && typeof tool.hidden !== "boolean") {
-        throw new Error(`Invalid hidden flag in tool fixture: ${tool.id}`);
-    }
-    return getFakeTool({ ...tool, hidden: tool.hidden });
-});
-
 const routerPushMock = vi.fn();
 
 // Keep real router exports for mounted RouterLinks while observing useRouter pushes.
@@ -75,27 +77,18 @@ vi.mock("vue-router", async (importOriginal) => {
 
 const CLEAR_ALL_FILTERS = "[data-description='clear-all-tool-filters']";
 
-const localVue = getLocalVue();
+// Exact query/payload tests retain the original controlled actions.
+const CONTROLLED_ACTIONS = ["fetchTools", "fetchToolSections", "fetchToolTagsMapping", "fetchHelpForId"];
+
+/** The page chains on the promises of its requests, so controlled actions have to resolve. */
+const createSpy: TestingOptions["createSpy"] = (action) =>
+    action ? vi.fn(action) : vi.fn().mockResolvedValue(undefined);
+
 const router = createTestRouter();
 
 describe("ToolsList", () => {
     let fetchToolsMock: ReturnType<typeof useToolStore>["fetchTools"];
-    let pinia: ReturnType<typeof createTestingPinia>;
-
     beforeEach(() => {
-        pinia = createTestingPinia({ createSpy: vi.fn, stubActions: false });
-        const ownedPinia = pinia;
-        onTestFinished(() => disposePinia(ownedPinia));
-        setActivePinia(pinia);
-
-        const toolStore = useToolStore(pinia);
-        toolStore.saveAllTools(toolsList);
-        fetchToolsMock = vi.spyOn(toolStore, "fetchTools").mockResolvedValue();
-        vi.spyOn(toolStore, "fetchToolSections").mockResolvedValue();
-        vi.spyOn(toolStore, "fetchToolTagsMapping").mockResolvedValue();
-        vi.spyOn(toolStore, "fetchHelpForId").mockResolvedValue();
-
-        // Clear the router mock between tests
         routerPushMock.mockClear();
     });
 
@@ -107,28 +100,43 @@ describe("ToolsList", () => {
         vi.restoreAllMocks();
         routerPushMock.mockClear();
     });
-    enableAutoUnmount(afterEach);
     afterEach(async () => {
         // Settle child/store work before unmounting and disposing the stores it uses.
         await flushPromises();
     });
 
-    function mountToolsList(props: InstanceType<typeof ToolsList>["$props"] = {}) {
-        return mount(ToolsList, {
-            global: withPlugins(localVue, pinia, router),
-            props,
-        });
+    async function mountToolsList(
+        props: ToolsListProps = {},
+        { story = stories.ToolCatalog, stubActions = CONTROLLED_ACTIONS } = {},
+    ) {
+        const wrapper = mountStory(story, { props, router, pinia: { createSpy, stubActions } });
+        const pinia = ensureDefined(getActivePinia());
+        onTestFinished(() => disposePinia(pinia));
+        await vi.waitFor(() => expect(wrapper.findComponent(ToolsList).exists()).toBe(true));
+        fetchToolsMock = useToolStore(pinia).fetchTools;
+        await flushPromises();
+        return wrapper.getComponent(ToolsList);
     }
 
-    function searchText(wrapper: ReturnType<typeof mountToolsList>) {
+    /** Mounts the page itself, for tests whose route changes: a story can't change a live mount's props. */
+    async function mountToolsListRoute(query: ToolsListProps) {
+        const pinia = createTestingPinia({ createSpy, stubActions: CONTROLLED_ACTIONS });
+        onTestFinished(() => disposePinia(pinia));
+        const toolStore = useToolStore(pinia);
+        toolStore.saveAllTools(CATALOG_TOOLS);
+        fetchToolsMock = toolStore.fetchTools;
+        const wrapper = mount(ToolsList, { global: getLocalVue(), pinia, router, props: query });
+        onTestFinished(() => wrapper.unmount());
+        await flushPromises();
+        return wrapper;
+    }
+
+    function searchText(wrapper: Pick<VueWrapper, "get">) {
         return wrapper.get<HTMLInputElement>("input.search-query").element.value;
     }
 
     /** Lands a route on the mounted page, which the router passes its query to as props. */
-    async function landRoute(
-        wrapper: ReturnType<typeof mountToolsList>,
-        query: InstanceType<typeof ToolsList>["$props"],
-    ) {
+    async function landRoute(wrapper: Awaited<ReturnType<typeof mountToolsListRoute>>, query: ToolsListProps) {
         await wrapper.setProps(query);
         await flushPromises();
     }
@@ -136,8 +144,7 @@ describe("ToolsList", () => {
     it.each(["#favorites", "fastqc #favs", RAW_TAG_SEARCH, "tag:alpha OR tag:beta"])(
         "keeps unrepresentable search %s out of the structured pickers",
         async (search) => {
-            const wrapper = mountToolsList({ search });
-            await flushPromises();
+            const wrapper = await mountToolsList({ search });
             expect(wrapper.getComponent(ToolsListTagFilter).props("selectedTags")).toEqual([]);
             expect(wrapper.getComponent(ToolsListTagFilter).props("disabled")).toBe(true);
             expect(wrapper.get(".tool-tags-dropdown button.dropdown-toggle").attributes("disabled")).toBeDefined();
@@ -171,8 +178,7 @@ describe("ToolsList", () => {
     ])(
         "keeps the free text of %s when toggling a tag with the picker",
         async (search, selectedTags, expectedSearch, expectedQuery) => {
-            const wrapper = mountToolsList({ search });
-            await flushPromises();
+            const wrapper = await mountToolsList({ search });
             const selector = wrapper.getComponent(ToolsListTagFilter);
             expect(selector.props("disabled")).toBe(false);
             expect(selector.props("selectedTags")).toEqual(selectedTags);
@@ -190,16 +196,14 @@ describe("ToolsList", () => {
         ['fastqc help:"format: SAM"', 'fastqc help:"format: SAM" tag:"data cleanup"'],
         ['fastqc tag:"Data Cleanup" owner:devteam', "fastqc owner:devteam"],
     ])("keeps every other condition of %s when toggling a tag with the picker", async (search, expectedSearch) => {
-        const wrapper = mountToolsList({ search });
-        await flushPromises();
+        const wrapper = await mountToolsList({ search });
         wrapper.getComponent(ToolsListTagFilter).vm.$emit("toggle-tag", "data cleanup");
         await flushPromises();
         expect(searchText(wrapper)).toBe(expectedSearch);
     });
 
     it("keeps the free text when choosing an ontology with the picker", async () => {
-        const wrapper = mountToolsList({ search: "fastqc" });
-        await flushPromises();
+        const wrapper = await mountToolsList({ search: "fastqc" });
         expect(wrapper.get(".tool-section-dropdown button.dropdown-toggle").attributes("disabled")).toBeUndefined();
         wrapper.getComponent(ToolsListSectionFilters).vm.$emit("apply-filter", "ontology", '"operation_1"');
         await flushPromises();
@@ -208,8 +212,7 @@ describe("ToolsList", () => {
     });
 
     it("pushes each tag pick to the URL once and takes the route catching up as that push", async () => {
-        const wrapper = mountToolsList({ search: "fastqc" });
-        await flushPromises();
+        const wrapper = await mountToolsListRoute({ search: "fastqc" });
         routerPushMock.mockClear();
         vi.mocked(fetchToolsMock).mockClear();
         const selector = wrapper.getComponent(ToolsListTagFilter);
@@ -235,8 +238,7 @@ describe("ToolsList", () => {
     });
 
     it("pushes an unpick made before the pick's route lands", async () => {
-        const wrapper = mountToolsList({ search: "fastqc" });
-        await flushPromises();
+        const wrapper = await mountToolsList({ search: "fastqc" });
         routerPushMock.mockClear();
         const selector = wrapper.getComponent(ToolsListTagFilter);
 
@@ -254,8 +256,7 @@ describe("ToolsList", () => {
     });
 
     it("follows the route query back and forward without pushing it again", async () => {
-        const wrapper = mountToolsList({ tag: ["data cleanup"] });
-        await flushPromises();
+        const wrapper = await mountToolsListRoute({ tag: ["data cleanup"] });
         routerPushMock.mockClear();
         const firstSearch = searchText(wrapper);
 
@@ -277,8 +278,7 @@ describe("ToolsList", () => {
     });
 
     it("keeps a search as typed when the route catches up with it", async () => {
-        const wrapper = mountToolsList({ search: "fastqc" });
-        await flushPromises();
+        const wrapper = await mountToolsListRoute({ search: "fastqc" });
         routerPushMock.mockClear();
 
         wrapper.getComponent(FilterMenu).vm.$emit("update:filter-text", "tag:collection_ops owner:devteam");
@@ -294,8 +294,7 @@ describe("ToolsList", () => {
     });
 
     it("does not push a legacy section route it follows", async () => {
-        const wrapper = mountToolsList({ search: "fastqc" });
-        await flushPromises();
+        const wrapper = await mountToolsListRoute({ search: "fastqc" });
         routerPushMock.mockClear();
 
         await landRoute(wrapper, { search: "", section: "collection_ops" });
@@ -305,8 +304,7 @@ describe("ToolsList", () => {
     });
 
     it("labels the reset button by what it clears", async () => {
-        const wrapper = mountToolsList({ search: "fastqc" });
-        await flushPromises();
+        const wrapper = await mountToolsList({ search: "fastqc" });
         expect(wrapper.get(CLEAR_ALL_FILTERS).text()).toBe("Clear search");
         wrapper.getComponent(ToolsListTagFilter).vm.$emit("toggle-tag", "data cleanup");
         await flushPromises();
@@ -314,43 +312,43 @@ describe("ToolsList", () => {
     });
 
     it("reports a failed tag catalog request in the tag picker", async () => {
-        vi.spyOn(useToolStore(), "fetchToolTagsMapping").mockRejectedValue(new Error("boom"));
-        const wrapper = mountToolsList();
-        await flushPromises();
+        const wrapper = await mountToolsList(
+            {},
+            {
+                story: stories.TagCatalogUnavailable,
+                stubActions: CONTROLLED_ACTIONS.filter((action) => action !== "fetchToolTagsMapping"),
+            },
+        );
         const selector = wrapper.getComponent(ToolsListTagFilter);
-        expect(selector.props("loading")).toBe(false);
+        await vi.waitFor(() => expect(selector.props("loading")).toBe(false));
         await wrapper.get(".tool-tags-dropdown button.dropdown-toggle").trigger("click");
         expect(selector.text()).toContain("Could not load tags/categories.");
         expect(selector.text()).not.toContain("No tags available.");
     });
 
     it("only offers to favorite ontology filters that are EDAM terms", async () => {
-        const wrapper = mountToolsList({ ontology: "foo" });
-        await flushPromises();
+        const wrapper = await mountToolsList({ ontology: "foo" });
         const chip = wrapper.getComponent(ToolFilterChip);
         expect(chip.find('button[title="Remove ontology foo"]').exists()).toBe(true);
         expect(chip.findAll("button")).toHaveLength(1);
 
-        const edamWrapper = mountToolsList({ ontology: '"topic_0003"' });
-        await flushPromises();
+        const edamWrapper = await mountToolsList({ ontology: '"topic_0003"' });
         expect(edamWrapper.getComponent(ToolFilterChip).findAll("button")).toHaveLength(2);
     });
 
     it("supports a structured tag with AND in its quoted name", async () => {
-        const wrapper = mountToolsList({ tag: ["DNA AND RNA"] });
-        await flushPromises();
+        const wrapper = await mountToolsList({ tag: ["DNA AND RNA"] });
         expect(wrapper.getComponent(ToolsListTagFilter).props("selectedTags")).toEqual(["DNA AND RNA"]);
         expect(wrapper.getComponent(ToolsListTagFilter).props("disabled")).toBe(false);
         expect(fetchToolsMock).toHaveBeenCalledWith('(tool_tags:("dna and rna"))');
     });
 
     it("explains tag matching and clears all filters, chips, and URL parameters", async () => {
-        const wrapper = mountToolsList({
+        const wrapper = await mountToolsList({
             tag: ["data cleanup", "collection_ops"],
             ontology: '"operation_1"',
             owner: "devteam",
         });
-        await flushPromises();
         expect(wrapper.text()).toContain("Tools must match all selected tags.");
         expect(wrapper.find('button[title="Remove ontology operation_1"]').exists()).toBe(true);
         await wrapper.get(CLEAR_ALL_FILTERS).trigger("click");
@@ -364,9 +362,8 @@ describe("ToolsList", () => {
     });
 
     it("helps recover from empty results and hides the empty state while loading", async () => {
+        const wrapper = await mountToolsList({ owner: "missing" });
         const toolStore = useToolStore();
-        const wrapper = mountToolsList({ owner: "missing" });
-        await flushPromises();
         expect(wrapper.text()).toContain("No tools match your search.");
         toolStore.loading = true;
         await flushPromises();
@@ -382,9 +379,8 @@ describe("ToolsList", () => {
     });
 
     it("keeps the tag picker enabled while the results of a pick load", async () => {
+        const wrapper = await mountToolsList({ search: "fastqc" });
         const toolStore = useToolStore();
-        const wrapper = mountToolsList({ search: "fastqc" });
-        await flushPromises();
         toolStore.loading = true;
         await flushPromises();
         expect(wrapper.getComponent(ToolsListTagFilter).props("disabled")).toBe(false);
@@ -392,11 +388,10 @@ describe("ToolsList", () => {
     });
 
     it("keeps the ontology chip visible during ontology search and removes only that filter", async () => {
-        const toolStore = useToolStore();
-        toolStore.toolSections["ontology:edam_operations"] = {
+        const wrapper = await mountToolsList({ ontology: '"operation_1"', tag: ["data cleanup"] });
+        useToolStore().toolSections["ontology:edam_operations"] = {
             operation_1: { id: "operation_1", name: "Quality control", model_class: "ToolSection", tools: ["fastqc"] },
         };
-        const wrapper = mountToolsList({ ontology: '"operation_1"', tag: ["data cleanup"] });
         await flushPromises();
         await wrapper.get(".tool-section-dropdown button.dropdown-toggle").trigger("click");
         await wrapper.get('input[aria-label="Search ontologies"]').setValue("unrelated search");
@@ -409,17 +404,16 @@ describe("ToolsList", () => {
     });
 
     it("populates the selector from the tag mapping even if cached tools have no tags", async () => {
+        const wrapper = await mountToolsList();
         const toolStore = useToolStore();
         toolStore.saveAllTools([getFakeTool({ id: "fastqc", name: "FastQC" })]);
         toolStore.toolTagsById = { uncached_tool: ["Quality Control", "Get Data"] };
-        const wrapper = mountToolsList();
         await flushPromises();
         expect(wrapper.getComponent(ToolsListTagFilter).props("tags")).toEqual(["Get Data", "Quality Control"]);
     });
 
     it("round-trips picker tags containing quotes", async () => {
-        const wrapper = mountToolsList({ search: "fastqc" });
-        await flushPromises();
+        const wrapper = await mountToolsList({ search: "fastqc" });
         const selector = wrapper.getComponent(ToolsListTagFilter);
         selector.vm.$emit("toggle-tag", "it's");
         await flushPromises();
@@ -431,8 +425,7 @@ describe("ToolsList", () => {
     });
 
     it("synchronizes tag selection and removal with search text, URL, and backend queries", async () => {
-        const wrapper = mountToolsList({ owner: "devteam" });
-        await flushPromises();
+        const wrapper = await mountToolsList({ owner: "devteam" });
         const selector = wrapper.getComponent(ToolsListTagFilter);
         selector.vm.$emit("toggle-tag", "data cleanup");
         await flushPromises();
@@ -451,7 +444,7 @@ describe("ToolsList", () => {
     });
 
     it("performs an advanced search with a router push", async () => {
-        const wrapper = mountToolsList();
+        const wrapper = await mountToolsList();
 
         // By default, no search text, fetch tools is still called but without a query
         expect(fetchToolsMock).toHaveBeenCalledWith("");
@@ -481,21 +474,20 @@ describe("ToolsList", () => {
     });
 
     it("detects filters in the route and searches the backend", async () => {
-        mountToolsList(FILTER_SETTINGS);
+        await mountToolsList(FILTER_SETTINGS);
 
         expect(fetchToolsMock).toHaveBeenCalledWith(WHOOSH_QUERY);
     });
 
     it("detects repeated tag filters in the route and searches the backend", async () => {
-        mountToolsList(TAG_FILTER_SETTINGS);
+        await mountToolsList(TAG_FILTER_SETTINGS);
 
         expect(fetchToolsMock).toHaveBeenCalledWith(TAG_WHOOSH_QUERY);
     });
 
     it("emits repeated tag filters to the router query", async () => {
+        const wrapper = await mountToolsList();
         vi.useFakeTimers();
-
-        const wrapper = mountToolsList();
 
         routerPushMock.mockClear();
 
@@ -512,9 +504,8 @@ describe("ToolsList", () => {
     });
 
     it("autocompletes multi-word tags in the main search bar", async () => {
+        const wrapper = await mountToolsList();
         vi.useFakeTimers();
-
-        const wrapper = mountToolsList();
 
         routerPushMock.mockClear();
 
@@ -542,9 +533,8 @@ describe("ToolsList", () => {
     });
 
     it("does not re-open autocomplete for a complete multi-word tag missing only the closing quote", async () => {
+        const wrapper = await mountToolsList();
         vi.useFakeTimers();
-
-        const wrapper = mountToolsList();
 
         const input = wrapper.get<HTMLInputElement>("input.search-query");
         await input.setValue('tag:"data cleanup');
@@ -559,9 +549,8 @@ describe("ToolsList", () => {
     });
 
     it("quotes multi-word tag filters when a tool card tag is clicked", async () => {
+        const wrapper = await mountToolsList();
         vi.useFakeTimers();
-
-        const wrapper = mountToolsList();
 
         routerPushMock.mockClear();
 
@@ -582,7 +571,7 @@ describe("ToolsList", () => {
     });
 
     it("renders route-provided multi-word tags with quotes in the search bar", async () => {
-        const wrapper = mountToolsList({ tag: ["data cleanup"] });
+        const wrapper = await mountToolsList({ tag: ["data cleanup"] });
 
         await flushPromises();
 
@@ -595,7 +584,7 @@ describe("ToolsList", () => {
         // empty page. We fold `section=Get Data` into the tag filter; if no tag
         // exists with that name the result is empty (same as today), otherwise
         // the link keeps working.
-        const wrapper = mountToolsList({ section: "Get Data" });
+        const wrapper = await mountToolsList({ section: "Get Data" });
 
         await flushPromises();
 
@@ -604,9 +593,8 @@ describe("ToolsList", () => {
     });
 
     it("passes explicit boolean tag expressions through as raw search", async () => {
+        const wrapper = await mountToolsList();
         vi.useFakeTimers();
-
-        const wrapper = mountToolsList();
 
         routerPushMock.mockClear();
 
@@ -623,9 +611,8 @@ describe("ToolsList", () => {
     });
 
     it("preserves mixed quoted-tag and free-text input as raw search text", async () => {
+        const wrapper = await mountToolsList();
         vi.useFakeTimers();
-
-        const wrapper = mountToolsList();
 
         routerPushMock.mockClear();
 
@@ -642,9 +629,8 @@ describe("ToolsList", () => {
     });
 
     it("translates mixed tag and ontology search into a valid whoosh query", async () => {
+        const wrapper = await mountToolsList();
         vi.useFakeTimers();
-
-        const wrapper = mountToolsList();
 
         routerPushMock.mockClear();
 
