@@ -1,18 +1,19 @@
-import { enableAutoUnmount, mount } from "@vue/test-utils";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { composeStories } from "@storybook/vue3-vite";
+import { useStoryMount } from "@tests/vitest/stories";
+import { describe, expect, it, vi } from "vitest";
 
-import IdentifierDisplay from "./IdentifierDisplay.vue";
+import * as IdentifierDisplayStories from "./IdentifierDisplay.stories";
+
+const stories = composeStories(IdentifierDisplayStories);
+const mountStory = useStoryMount();
 
 describe("IdentifierDisplay", () => {
-    enableAutoUnmount(afterEach);
-
     // The rule builder highlights a mapping's columns while the pointer is over it.
     it("passes mouseenter and mouseleave on to the parent", async () => {
-        const onMouseenter = vi.fn();
-        const onMouseleave = vi.fn();
-        const wrapper = mount(IdentifierDisplay, {
-            props: { type: "list_identifiers", columns: [0], colHeaders: ["A"], onMouseenter, onMouseleave },
-        });
+        const { onMouseenter, onMouseleave } = IdentifierDisplayStories.default.args;
+        vi.mocked(onMouseenter).mockClear();
+        vi.mocked(onMouseleave).mockClear();
+        const wrapper = mountStory(stories.SampleIdentifiers);
 
         await wrapper.get("li").trigger("mouseenter");
         await wrapper.get("li").trigger("mouseleave");
