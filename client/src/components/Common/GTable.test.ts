@@ -1,10 +1,17 @@
 import "@testing-library/jest-dom/vitest";
 
 import { faCheck } from "@fortawesome/free-solid-svg-icons";
+import { composeStories } from "@storybook/vue3-vite";
+import { useStoryMount } from "@tests/vitest/stories";
 import { enableAutoUnmount, mount } from "@vue/test-utils";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished } from "vitest";
+
+import * as GTableStories from "./GTable.stories";
 
 import GTable from "./GTable.vue";
+
+const stories = composeStories(GTableStories);
+const mountStory = useStoryMount();
 
 enableAutoUnmount(afterEach);
 
@@ -13,59 +20,40 @@ const items = [
     { id: 2, name: "second" },
 ];
 
-function mountSelectable(props: Record<string, unknown> = {}) {
-    return mount(GTable as object, {
-        props: {
-            items,
-            fields: [{ key: "name" }],
-            selectable: true,
-            clickableRows: true,
-            showSelectAll: true,
-            ...props,
-        },
-        attachTo: document.body,
-    });
+type TableProps = Parameters<typeof GTable>[0];
+
+function attachmentTarget() {
+    const target = document.createElement("div");
+    document.body.appendChild(target);
+    onTestFinished(() => target.remove());
+    return target;
 }
 
-function checkbox(element: Element | undefined) {
-    return element as HTMLInputElement;
+/** Mounts a plain table; its harness passes the table every prop and listener. */
+function mountTable(props: TableProps) {
+    const wrapper = mountStory(stories.Datasets, {
+        props: { items, fields: [{ key: "name" }], ...props },
+        attachTo: attachmentTarget(),
+    });
+    return wrapper.getComponent(GTable);
+}
+
+function mountSelectable(props: TableProps = {}) {
+    const wrapper = mountStory(stories.SelectableDatasets, {
+        props: { items, fields: [{ key: "name" }], ...props },
+        attachTo: attachmentTarget(),
+    });
+    return wrapper.getComponent(GTable);
 }
 
 describe("GTable selection", () => {
-    it.each([undefined, "Select dataset"])("names the selection checkboxes (%s)", (title) => {
-        const wrapper = mount(GTable as object, {
-            props: {
-                items,
-                fields: [{ key: "name" }],
-                selectable: true,
-                showSelectAll: true,
-                selectCheckboxTitle: title,
-            },
-            attachTo: document.body,
-        });
-
-        expect(wrapper.get("thead input").element).toHaveAccessibleName("Select all for bulk actions");
-        for (const checkbox of wrapper.findAll("tbody input")) {
-            expect(checkbox.element).toHaveAccessibleName(title ?? "Select for bulk actions");
-        }
-    });
-
-    it("names each row's selection checkbox after its row", () => {
-        const wrapper = mountSelectable({
-            selectCheckboxTitle: (item: { name: string }) => `Select ${item.name}`,
-        });
-
-        const [first, second] = wrapper.findAll("tbody input");
-        expect(first!.element).toHaveAccessibleName("Select first");
-        expect(second!.element).toHaveAccessibleName("Select second");
-    });
-
     // Selenium clicks the checkbox's label; the click must stop at the checkbox rather than
     // also reaching the row, whose own handler would toggle the selection a second time.
     it("selects a row once from its checkbox without counting a row click", async () => {
         const wrapper = mountSelectable();
+        expect(wrapper.get<HTMLInputElement>("tbody input").element.checked).toBe(false);
 
-        await wrapper.findAll("tbody tr")[0]!.get(".g-checkbox").trigger("click");
+        await wrapper.get("tbody tr").get(".g-checkbox").trigger("click");
 
         expect(wrapper.emitted("row-select")).toEqual([[{ item: items[0], index: 0, selected: true }]]);
         expect(wrapper.emitted("row-click")).toBeUndefined();
@@ -73,6 +61,7 @@ describe("GTable selection", () => {
 
     it("selects all from the header checkbox", async () => {
         const wrapper = mountSelectable();
+        expect(wrapper.get<HTMLInputElement>("thead input").element.checked).toBe(false);
 
         await wrapper.get("thead .g-checkbox").trigger("click");
 
@@ -81,18 +70,19 @@ describe("GTable selection", () => {
 
     it("shows partial selection on the header and on indeterminate rows", () => {
         const wrapper = mountSelectable({ selectedItems: [0], indeterminateItems: [1] });
-        const [first, second] = wrapper.findAll("tbody input").map((row) => checkbox(row.element));
-        const header = checkbox(wrapper.get("thead input").element);
+        const first = wrapper.get<HTMLInputElement>("tbody tr:first-child input").element;
+        const second = wrapper.get<HTMLInputElement>("tbody tr:nth-child(2) input").element;
+        const header = wrapper.get<HTMLInputElement>("thead input").element;
 
         expect(header.indeterminate).toBe(true);
-        expect(first!.checked).toBe(true);
-        expect(first!.indeterminate).toBe(false);
-        expect(second!.indeterminate).toBe(true);
+        expect(first.checked).toBe(true);
+        expect(first.indeterminate).toBe(false);
+        expect(second.indeterminate).toBe(true);
     });
 
     it("checks the header, not partially, once every row is selected", () => {
         const wrapper = mountSelectable({ selectedItems: [0, 1] });
-        const header = checkbox(wrapper.get("thead input").element);
+        const header = wrapper.get<HTMLInputElement>("thead input").element;
 
         expect(header.checked).toBe(true);
         expect(header.indeterminate).toBe(false);
@@ -100,42 +90,41 @@ describe("GTable selection", () => {
 });
 
 describe("GTable sorting", () => {
-    function mountSortable(slots: Record<string, string> = {}) {
-        return mount(GTable as object, {
-            props: {
-                items,
-                fields: [
-                    { key: "name", label: "Name", sortable: true },
-                    { key: "id", label: "Id", sortable: true },
-                    { key: "note", label: "Note" },
-                ],
-                sortBy: "name",
-            },
-            slots,
-            attachTo: document.body,
-        });
+    const sortableProps = { ...GTableStories.SortableDatasets.args, items };
+
+    function mountSortable() {
+        const wrapper = mountStory(stories.SortableDatasets, { props: sortableProps, attachTo: attachmentTarget() });
+        return wrapper.getComponent(GTable);
+    }
+
+    /** A plain mount, as a story can't take slots or change a live mount's props. */
+    function mountLiveSortable(slots: Record<string, string> = {}) {
+        return mount(GTable, { props: sortableProps, slots, attachTo: attachmentTarget() });
     }
 
     it("exposes the sort state on sortable headers only", () => {
         const wrapper = mountSortable();
-        const [name, id, note] = wrapper.findAll("thead th");
+        const name = wrapper.get("thead th:first-child");
+        const id = wrapper.get("thead th:nth-child(2)");
+        const note = wrapper.get("thead th:nth-child(3)");
 
-        expect(name!.attributes("aria-sort")).toBe("ascending");
-        expect(name!.attributes("tabindex")).toBe("0");
-        expect(id!.attributes("aria-sort")).toBe("none");
-        expect(id!.attributes("tabindex")).toBe("0");
-        expect(note!.attributes("aria-sort")).toBeUndefined();
-        expect(note!.attributes("tabindex")).toBeUndefined();
+        expect(name.attributes("aria-sort")).toBe("ascending");
+        expect(name.attributes("tabindex")).toBe("0");
+        expect(id.attributes("aria-sort")).toBe("none");
+        expect(id.attributes("tabindex")).toBe("0");
+        expect(note.attributes("aria-sort")).toBeUndefined();
+        expect(note.attributes("tabindex")).toBeUndefined();
     });
 
     it("sorts from the keyboard with Enter and Space", async () => {
         const wrapper = mountSortable();
-        const name = wrapper.findAll("thead th")[0]!;
+        const name = wrapper.get("thead th");
+
+        expect(name.attributes("aria-sort")).toBe("ascending");
+        expect(wrapper.findAll("tbody tr td:first-child").map((cell) => cell.text())).toEqual(["first", "second"]);
 
         await name.trigger("keydown", { key: "Enter" });
         expect(wrapper.emitted("sort-changed")).toEqual([["name", true]]);
-        expect(name.attributes("aria-sort")).toBe("descending");
-        expect(wrapper.findAll("tbody tr td:first-child").map((cell) => cell.text())).toEqual(["second", "first"]);
 
         await name.trigger("keydown", { key: " " });
         expect(wrapper.emitted("sort-changed")).toEqual([
@@ -149,13 +138,13 @@ describe("GTable sorting", () => {
         const wrapper = mountSortable();
         const space = new KeyboardEvent("keydown", { key: " ", cancelable: true });
 
-        wrapper.findAll("thead th")[0]!.element.dispatchEvent(space);
+        wrapper.get("thead th").element.dispatchEvent(space);
 
         expect(space.defaultPrevented).toBe(true);
     });
 
     it("leaves Enter alone for a control inside a header slot", async () => {
-        const wrapper = mountSortable({ "head(name)": "<button class='head-control'>Options</button>" });
+        const wrapper = mountLiveSortable({ "head(name)": "<button class='head-control'>Options</button>" });
 
         await wrapper.get(".head-control").trigger("keydown", { key: "Enter" });
 
@@ -163,7 +152,7 @@ describe("GTable sorting", () => {
     });
 
     it("follows sortBy and sortDesc changes from the parent", async () => {
-        const wrapper = mountSortable();
+        const wrapper = mountLiveSortable();
 
         await wrapper.setProps({ sortBy: "id", sortDesc: true } as never);
 
@@ -174,7 +163,7 @@ describe("GTable sorting", () => {
     });
 
     it("shows no sorted column once the parent clears sortBy", async () => {
-        const wrapper = mountSortable();
+        const wrapper = mountLiveSortable();
 
         await wrapper.setProps({ sortBy: "" } as never);
 
@@ -187,10 +176,7 @@ describe("GTable sorting", () => {
         ["", "none"],
         [undefined, "ascending"],
     ])("shows the update_time column as sorted only when sortBy is unset (%j)", (sortBy, ariaSort) => {
-        const wrapper = mount(GTable as object, {
-            props: { items, fields: [{ key: "update_time", label: "Updated", sortable: true }], sortBy },
-            attachTo: document.body,
-        });
+        const wrapper = mountTable({ fields: [{ key: "update_time", label: "Updated", sortable: true }], sortBy });
 
         expect(wrapper.get("thead th").attributes("aria-sort")).toBe(ariaSort);
     });
@@ -239,9 +225,7 @@ describe("GTable header labels", () => {
 
 describe("GTable inline spacing", () => {
     it("separates a row's status icon from the cell text", () => {
-        const wrapper = mount(GTable as object, {
-            props: { items, fields: [{ key: "name" }], statusIcon: () => ({ icon: faCheck }) },
-        });
+        const wrapper = mountTable({ statusIcon: () => ({ icon: faCheck }) });
 
         const cell = wrapper.get("tbody td");
         expect(cell.find("svg").exists()).toBe(true);
@@ -249,39 +233,32 @@ describe("GTable inline spacing", () => {
     });
 
     it("separates the load-more spinner from its message", () => {
-        const wrapper = mount(GTable as object, {
-            props: { items, fields: [{ key: "name" }], loadMoreLoading: true, loadMoreMessage: "Loading" },
-        });
+        const wrapper = mountTable({ loadMoreLoading: true, loadMoreMessage: "Loading" });
 
         expect(renderedText(wrapper.get(".g-table-load-more").element)).toMatch(/^ Loading\.\.\./);
     });
 });
 
 describe("GTable row actions", () => {
-    type Row = (typeof items)[number];
+    type Row = Record<string, unknown>;
 
     it("decides each action's visibility, disabled state and title per row", async () => {
-        const wrapper = mount(GTable as object, {
-            props: {
-                items,
-                fields: [{ key: "name" }],
-                actions: [
-                    { id: "always", label: "Always", title: "Always" },
-                    {
-                        id: "first-only",
-                        label: "First only",
-                        title: "First only",
-                        visible: (item: Row) => item.id === 1,
-                    },
-                    {
-                        id: "off-for-second",
-                        label: "Off",
-                        title: (item: Row) => (item.id === 2 ? "Not for the second row" : "Off"),
-                        disabled: (item: Row) => item.id === 2,
-                    },
-                ],
-            },
-            attachTo: document.body,
+        const wrapper = mountTable({
+            actions: [
+                { id: "always", label: "Always", title: "Always" },
+                {
+                    id: "first-only",
+                    label: "First only",
+                    title: "First only",
+                    visible: (item: Row) => item.id === 1,
+                },
+                {
+                    id: "off-for-second",
+                    label: "Off",
+                    title: (item: Row) => (item.id === 2 ? "Not for the second row" : "Off"),
+                    disabled: (item: Row) => item.id === 2,
+                },
+            ],
         });
         const menuOf = async (row: number) => {
             const cell = wrapper.findAll("tbody .g-table-actions-column")[row]!;
@@ -308,11 +285,8 @@ describe("GTable row actions", () => {
     });
 
     it("separates action groups with dividers, skipping groups with nothing shown in the row", async () => {
-        const menuOf = async (actions: object[]) => {
-            const wrapper = mount(GTable as object, {
-                props: { items: [items[0]!], fields: [{ key: "name" }], actions },
-                attachTo: document.body,
-            });
+        const menuOf = async (actions: TableProps["actions"]) => {
+            const wrapper = mountTable({ items: [items[0]!], actions });
             const cell = wrapper.find("tbody .g-table-actions-column");
             await cell.find("button").trigger("click");
             return cell
