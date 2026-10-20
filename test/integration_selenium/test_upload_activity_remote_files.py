@@ -1,6 +1,5 @@
 import os
 
-from galaxy.selenium.upload_activity_helpers import UsesUploadActivity
 from galaxy_test.driver.integration_setup import PosixFileSourceSetup
 from .framework import (
     managed_history,
@@ -9,7 +8,7 @@ from .framework import (
 )
 
 
-class TestUploadActivityRemoteFiles(PosixFileSourceSetup, SeleniumIntegrationTestCase, UsesUploadActivity):
+class TestUploadActivityRemoteFiles(PosixFileSourceSetup, SeleniumIntegrationTestCase):
     run_as_admin = True
 
     def setup_with_driver(self) -> None:

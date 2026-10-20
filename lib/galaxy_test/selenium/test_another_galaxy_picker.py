@@ -1,4 +1,3 @@
-from galaxy.selenium.upload_activity_helpers import UsesUploadActivity
 from .framework import (
     managed_history,
     playwright_only,
@@ -7,7 +6,7 @@ from .framework import (
 )
 
 
-class TestAnotherGalaxyPicker(SeleniumTestCase, UsesUploadActivity):
+class TestAnotherGalaxyPicker(SeleniumTestCase):
     """Import from this Galaxy into itself under its other host name, so the popup is really cross-origin."""
 
     ensure_registered = True

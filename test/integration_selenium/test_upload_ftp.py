@@ -1,6 +1,5 @@
 import os
 
-from galaxy.selenium.upload_activity_helpers import UsesUploadActivity
 from .framework import (
     selenium_test,
     SeleniumIntegrationTestCase,
@@ -9,7 +8,7 @@ from .framework import (
 FTP_UPLOAD_SITE = "ftp://ftp.galaxyproject.com"
 
 
-class TestUploadFtpSeleniumIntegration(SeleniumIntegrationTestCase, UsesUploadActivity):
+class TestUploadFtpSeleniumIntegration(SeleniumIntegrationTestCase):
     ensure_registered = True
 
     @classmethod

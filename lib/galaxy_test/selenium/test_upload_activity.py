@@ -2,7 +2,6 @@
 
 import pytest
 
-from galaxy.selenium.upload_activity_helpers import UsesUploadActivity
 from galaxy_test.base.decorators import (
     requires_admin,
     requires_new_history,
@@ -17,7 +16,7 @@ from .framework import (
 )
 
 
-class TestUploadActivity(SeleniumTestCase, UsesUploadActivity, UsesHistoryItemAssertions):
+class TestUploadActivity(SeleniumTestCase, UsesHistoryItemAssertions):
     ensure_registered = True
 
     @selenium_test
@@ -140,7 +139,7 @@ class TestUploadActivity(SeleniumTestCase, UsesUploadActivity, UsesHistoryItemAs
                 assert len(source_contents) == 0
 
 
-class TestUploadActivityDataLibrary(SeleniumTestCase, UsesUploadActivity, UsesHistoryItemAssertions):
+class TestUploadActivityDataLibrary(SeleniumTestCase, UsesHistoryItemAssertions):
     run_as_admin = True
 
     def setup_with_driver(self) -> None:

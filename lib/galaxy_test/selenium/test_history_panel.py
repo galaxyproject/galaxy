@@ -1,6 +1,5 @@
 from galaxy.selenium.keys import Key
 from galaxy.selenium.navigates_galaxy import edit_details
-from galaxy.selenium.upload_activity_helpers import UsesUploadActivity
 from .framework import (
     managed_history,
     retry_assertion_during_transitions,
@@ -18,7 +17,7 @@ OPEN_DIALOG = "dialog.g-dialog[open]"
 TAG_OPTIONS = f"{OPEN_DIALOG} .headless-multiselect__options"
 
 
-class TestHistoryPanel(SeleniumTestCase, UsesUploadActivity):
+class TestHistoryPanel(SeleniumTestCase):
     ensure_registered = True
 
     @selenium_test

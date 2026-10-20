@@ -7,11 +7,11 @@ from .driver_factory import ConfiguredDriver
 from .navigates_galaxy import (
     galaxy_timeout_handler,
     galaxy_url,
-    NavigatesGalaxy,
 )
+from .upload_activity_helpers import UsesUploadActivity
 
 
-class GalaxySeleniumContext(NavigatesGalaxy):
+class GalaxySeleniumContext(UsesUploadActivity):
     url: str
     target_url_from_selenium: str
     configured_driver: ConfiguredDriver

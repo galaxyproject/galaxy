@@ -37,7 +37,6 @@ Example usage:
 from typing import (
     Literal,
     overload,
-    TYPE_CHECKING,
     TypedDict,
     TypeVar,
 )
@@ -48,12 +47,6 @@ from .smart_components import (
     SmartTarget,
 )
 from .web_element_protocol import WebElementProtocol
-
-# Runtime mixins stay independent to support multiple inheritance with Galaxy contexts.
-if TYPE_CHECKING:
-    NavigatesGalaxyMixin = NavigatesGalaxy
-else:
-    NavigatesGalaxyMixin = object
 
 T = TypeVar("T", bound="UploadItem")
 TUploadContext = TypeVar("TUploadContext", bound="BaseUploadContext")
@@ -1025,8 +1018,8 @@ _CONTEXT_CLASS_MAP: dict[UploadMethodId, type[BaseUploadContext]] = {
 }
 
 
-class UsesUploadActivity(NavigatesGalaxyMixin):
-    """Mixin for using the Upload Activity with a Galaxy navigation context."""
+class UsesUploadActivity(NavigatesGalaxy):
+    """A ``NavigatesGalaxy`` that can also drive the Upload Activity."""
 
     @overload
     def upload_context(self, method_id: Literal["local-file"]) -> LocalFileContext: ...
