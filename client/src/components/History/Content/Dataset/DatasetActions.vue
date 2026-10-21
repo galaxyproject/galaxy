@@ -97,7 +97,7 @@ function onRerun() {
                 <GButton
                     v-if="showError"
                     v-g-tooltip.hover
-                    class="px-1"
+                    class="error-btn px-1"
                     title="Error"
                     size="small"
                     transparent

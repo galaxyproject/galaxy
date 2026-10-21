@@ -240,6 +240,7 @@ const isFirstLoad = computed(() => isLoading.value && loadedDatasetId.value !== 
             </BNavItem>
             <BNavItem
                 v-if="showError"
+                class="dataset-error-tab"
                 title="View error information for this dataset"
                 :active="tab === 'error'"
                 :to="`/datasets/${datasetId}/error`">

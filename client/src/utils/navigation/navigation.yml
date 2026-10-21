@@ -223,6 +223,21 @@ citations:
     bibtex_tab: '[data-description="citations bibtex tab"]'
     reference: '${_} .formatted-reference'
 
+dataset_error:
+  selectors:
+    tab: '.dataset-error-tab > a.nav-link'
+    tool_id: '#dataset-error-tool-id'
+    job_messages: '#dataset-error-job-messages'
+    tool_stderr: '#dataset-error-tool-stderr'
+
+# Issue Report form on the dataset error page and invocation feedback
+email_report:
+  selectors:
+    _: '#email-report-form'
+    message: '#email-report-message'
+    submit: '#email-report-submit'
+    result: '.email-report-result'
+
 object_store_details:
   selectors:
     _: '[aria-labelledby="dataset-details-heading"]'
@@ -340,6 +355,8 @@ history_panel:
       # Action buttons...
       download_button: '${_} .download-btn'
       info_button: '${_} .info-btn'
+      # The bug icon on an error dataset
+      error_button: '${_} .error-btn'
       highlight_button: '${_} .highlight-btn'
       alltags: '${_} .stateless-tags .tag'
       tag_area_button: '${_} .stateless-tags .toggle-button'
