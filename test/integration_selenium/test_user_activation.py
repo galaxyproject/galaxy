@@ -37,3 +37,15 @@ class TestUserActivationSeleniumIntegration(SeleniumIntegrationTestCase, Configu
         # The banner only renders once the user has loaded, so wait for that first.
         self.wait_for_logged_in()
         inactivity_box._.assert_absent_or_hidden()
+
+    @selenium_test
+    def test_inactive_user_cannot_upload(self):
+        self.register(self._get_random_email(domain="example.org"))
+        self.components.inactivity_box._.wait_for_visible()
+        upload = self.upload_context("paste-content")
+        upload.stage_paste_content("hello")
+        upload.start()
+        error = self.components.upload_activity.progress_error.wait_for_text()
+        assert "Action requires account activation" in error, error
+        assert self.history_contents() == []
+        self.screenshot("user_activation_inactive_upload")

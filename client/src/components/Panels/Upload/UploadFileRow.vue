@@ -191,7 +191,7 @@ function onDismiss(event: Event) {
                     message="Link copied to clipboard"
                     title="Copy link" />
             </div>
-            <div v-if="props.file.error" class="error-message text-danger small mt-1">
+            <div v-if="props.file.error" class="error-message text-danger small mt-1" data-test-id="upload-file-error">
                 {{ props.file.error }}
             </div>
 
