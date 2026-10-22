@@ -29,9 +29,14 @@ class TestDataset(UsesUploadActivity, SeleniumTestCase):
     def _click_and_assert_success_alert(self, button):
         """Click an Edit Dataset Attributes ``button`` and assert its alert reports success."""
         button.wait_for_and_click()
+        self._assert_success_alert()
+
+    def _assert_success_alert(self) -> str:
+        """Assert the Edit Dataset Attributes alert reports success and return its text."""
         alert = self.components.edit_dataset_attributes.alert
-        alert.wait_for_visible()
-        assert alert.has_class("alert-success")
+        text = alert.wait_for_text()
+        assert alert.has_class("alert-success"), text
+        return text
 
     @selenium_test
     @managed_history
@@ -152,6 +157,29 @@ class TestDataset(UsesUploadActivity, SeleniumTestCase):
         datatypes_tab.wait_for_and_click()
 
         assert datatype_component.wait_for_text() == expected_datatype
+
+    @selenium_test
+    @managed_history
+    def test_history_dataset_change_datatype(self):
+        history_id = self.current_history_id()
+        self.dataset_populator.new_dataset(history_id, content="chr1\t100\t200\tr1\t0\t+\n", file_type="txt", wait=True)
+        self.home()
+        self.history_panel_wait_for_hid_ok(1)
+        self.history_panel_item_edit(hid=1)
+        edit_dataset_attributes = self.components.edit_dataset_attributes
+        # bed must be picked exactly; typing it also lists bedgraph, bigbed, ...
+        self.edit_dataset_datatype("bed")
+        assert self._assert_success_alert() == "Changed the type to bed."
+        self.history_panel_wait_for_hid_ok(1)
+        assert self.dataset_populator.get_history_dataset_details(history_id, hid=1)["extension"] == "bed"
+        self.screenshot("dataset_edit_change_datatype")
+
+        # reopen and check the Datatypes tab shows the new type
+        self.home()
+        self.history_panel_wait_for_hid_ok(1)
+        self.history_panel_item_edit(hid=1)
+        edit_dataset_attributes.datatypes_tab.wait_for_and_click()
+        assert edit_dataset_attributes.datatype_dropdown.wait_for_text() == "bed"
 
     @selenium_test
     @managed_history

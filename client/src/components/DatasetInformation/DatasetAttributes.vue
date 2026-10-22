@@ -166,7 +166,11 @@ onMounted(async () => {
                                 @onChange="onDatatype" />
 
                             <div class="mt-2">
-                                <GButton color="blue" class="mr-1" @click="submit('datatype', 'datatype')">
+                                <GButton
+                                    id="dataset-attributes-datatype-save"
+                                    color="blue"
+                                    class="mr-1"
+                                    @click="submit('datatype', 'datatype')">
                                     <FontAwesomeIcon :icon="faSave" class="mr-1" />
                                     {{ localize("Save") }}
                                 </GButton>
