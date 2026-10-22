@@ -355,6 +355,7 @@ history_panel:
       # Action buttons...
       download_button: '${_} .download-btn'
       info_button: '${_} .info-btn'
+      copy_link_button: '${_} .copy-link-btn'
       # The bug icon on an error dataset
       error_button: '${_} .error-btn'
       highlight_button: '${_} .highlight-btn'
