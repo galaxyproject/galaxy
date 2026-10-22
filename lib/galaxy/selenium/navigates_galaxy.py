@@ -1834,6 +1834,28 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         cleanup.confirm_enabled.wait_for_and_click()
         cleanup.success.wait_for_visible()
 
+    def navigate_to_datasets_list(self):
+        """Open the Datasets list (Activity Bar > Datasets): every dataset of the user."""
+        self.home()
+        self.components.datasets.activity.wait_for_and_click()
+        self.components.datasets.table.wait_for_visible()
+
+    def datasets_list_rows(self) -> list[dict[str, str]]:
+        """The Datasets list's rows as ``name``, ``history`` and ``extension`` texts."""
+        datasets = self.components.datasets
+        return [
+            {
+                "name": datasets.cell(field="name", index=index).wait_for_text(),
+                "history": datasets.history_name(index=index).wait_for_text(),
+                "extension": datasets.cell(field="extension", index=index).wait_for_text(),
+            }
+            for index in range(len(datasets.rows.all()))
+        ]
+
+    def datasets_list_search(self, text: str):
+        """Filter the Datasets list by name."""
+        self.components.datasets.search_input.wait_for_and_clear_and_send_keys(text)
+
     def navigate_to_saved_visualizations(self):
         self.home()
         visualizations = self.components.visualization

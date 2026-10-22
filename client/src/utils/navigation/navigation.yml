@@ -716,6 +716,17 @@ data_landing:
     execute: 'button#execute'
     success: '[data-description="fetch landing success"]'
 
+datasets:
+  selectors:
+    activity: '#activity-datasets'
+    table: '#g-table-dataset-table'
+    search_input: '.dataset-list-header [data-description="filter text input"]'
+    rows: '#g-table-dataset-table tbody tr[id^="g-table-row-"]'
+    cell: '#g-table-cell-${field}-${index}-dataset-table'
+    # the history's name alone; the link's text also holds its tooltip
+    history_name: '#g-table-cell-history_id-${index}-dataset-table .history-link-name'
+    no_match: '#no-dataset-found'
+
 histories:
   selectors:
     activity: '#activity-histories'
