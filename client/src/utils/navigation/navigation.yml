@@ -552,6 +552,9 @@ edit_dataset_attributes:
     auto_detect_metadata_button: '#dataset-attributes-autodetect-metadata'
     auto_detect_datatype_button: '#dataset-attributes-autodetect-datatype'
     datatype_save_button: '#dataset-attributes-datatype-save'
+    conversion_dropdown: '#target_type-container .multiselect'
+    conversion_option: '#target_type-container .multiselect__option [data-option-value="${datatype}"]'
+    convert_button: '#dataset-attributes-convert'
     alert: '.dataset-attributes-alert'
 
   dbkey_dropdown_results:

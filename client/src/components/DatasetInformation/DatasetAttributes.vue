@@ -204,7 +204,10 @@ onMounted(async () => {
                                 @onChange="onConversion" />
 
                             <div class="mt-2">
-                                <GButton color="blue" @click="submit('conversion', 'conversion')">
+                                <GButton
+                                    id="dataset-attributes-convert"
+                                    color="blue"
+                                    @click="submit('conversion', 'conversion')">
                                     <FontAwesomeIcon :icon="faExchangeAlt" class="mr-1" />
                                     {{ localize("Create Dataset") }}
                                 </GButton>

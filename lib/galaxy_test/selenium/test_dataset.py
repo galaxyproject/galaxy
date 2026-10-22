@@ -183,6 +183,21 @@ class TestDataset(UsesUploadActivity, SeleniumTestCase):
 
     @selenium_test
     @managed_history
+    def test_history_dataset_convert_datatype(self):
+        history_id = self.current_history_id()
+        self.dataset_populator.new_dataset(history_id, content="a\tb\n1\t2\n", file_type="tsv", wait=True)
+        self.home()
+        self.history_panel_wait_for_hid_ok(1)
+        self.history_panel_item_edit(hid=1)
+        self.edit_dataset_convert("csv")
+        self._assert_success_alert()
+        self.history_panel_wait_for_hid_ok(2)
+        assert self.dataset_populator.get_history_dataset_details(history_id, hid=2)["extension"] == "csv"
+        assert self.dataset_populator.get_history_dataset_content(history_id, hid=2).splitlines() == ["a,b", "1,2"]
+        self.screenshot("dataset_edit_convert_datatype")
+
+    @selenium_test
+    @managed_history
     def test_history_dataset_assign_interval_columns(self):
         history_id = self.current_history_id()
         self.dataset_populator.new_dataset(history_id, content="r1\tchr1\t100\t200\n", file_type="interval", wait=True)
