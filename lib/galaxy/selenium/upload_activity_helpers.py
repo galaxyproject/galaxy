@@ -211,6 +211,13 @@ class _UploadStaging:
         self.driver_wrapper.set_file_input(file_input, test_path)
         return self._create_item(LocalUploadItem, metadata)
 
+    def stage_local_files(self, test_paths: list[str]) -> list[LocalUploadItem]:
+        """Pick several local files in one file chooser selection."""
+        assert test_paths, "stage_local_files needs at least one file to select"
+        file_input = self.components.upload_activity.local_file_input.wait_for_present()
+        self.driver_wrapper.set_file_input(file_input, test_paths)
+        return [self._create_item(LocalUploadItem) for _ in test_paths]
+
     def stage_paste_content(self, content: str, metadata: UploadMetadata | None = None) -> PasteContentUploadItem:
         if self._item_count > 0:
             self.components.upload_activity.add_another_dataset_button.wait_for_and_click()
@@ -812,6 +819,9 @@ class BaseUploadContext:
 class LocalFileContext(BaseUploadContext):
     def stage_local_file(self, test_path: str, metadata: UploadMetadata | None = None) -> LocalUploadItem:
         return self._context.stage_local_file(test_path, metadata)
+
+    def stage_local_files(self, test_paths: list[str]) -> list[LocalUploadItem]:
+        return self._context.stage_local_files(test_paths)
 
 
 class PasteContentContext(BaseUploadContext):
