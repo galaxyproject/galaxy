@@ -3042,6 +3042,22 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         copy_modal.copy_button.wait_for_and_click()
         copy_modal._.wait_for_absent_or_hidden()
 
+    def history_panel_archive(self, screenshot_name: str | None = None) -> None:
+        """Archive the current history: History options > Archive History > Archive history."""
+        self.click_history_option(self.components.history_panel.options_archive_history)
+        archive = self.components.histories.archive
+        archive.archive_button.wait_for_visible()
+        self.screenshot_if(screenshot_name)
+        archive.archive_button.wait_for_and_click()
+        archive.archived_alert.wait_for_visible()
+
+    def navigate_to_archived_histories(self) -> None:
+        """Open Histories > Archived Histories."""
+        # not navigate_to_histories_page: that waits for a card, and My Histories may be empty
+        self.navigate_to_histories_activity()
+        self.components.histories.archived_tab.wait_for_and_click()
+        self.components.histories.archived_tab_active.wait_for_visible()
+
     def click_history_option_extract_workflow(self):
         self.use_bootstrap_dropdown(option="extract workflow", menu="history options")
 
