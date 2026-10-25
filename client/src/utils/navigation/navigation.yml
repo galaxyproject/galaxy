@@ -2171,6 +2171,8 @@ job_details:
       type: xpath
       selector: '//td[@id="galaxy-tool-id"][text()[normalize-space(.) = "${tool_id}"]]'
     tool_exit_code: '#exit-code'
+    tool_stdout: '#stdout pre'
+    tool_stderr: '#stderr pre'
 
 galaxyai:
   selectors:
