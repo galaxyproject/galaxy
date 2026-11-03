@@ -538,7 +538,8 @@ have that checked.
 Keep a unit test for logic without a component, and for what a user can't see, such
 as whether a click's navigation was cancelled. It can mount the same stories with
 `useStoryMount()`, which also installs their API handlers. Don't repeat a play's
-assertions there.
+assertions there. `GDropdownItem.stories.ts` and `GDropdownItem.test.ts` in
+`src/components/BaseComponents` show both.
 
 #### Useful Test Pattern Examples
 
