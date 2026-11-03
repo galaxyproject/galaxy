@@ -159,8 +159,8 @@ options. The various testing scripts are defined inside package.json within the
 client folder and are called with `pnpm` as demonstrated in the following
 commands.
 
-This is what CI is going to run, and also what 'make client-test' invokes,
-executing all the client unit tests:
+This is what 'make client-test' invokes, executing all the client unit tests. CI
+runs it too, along with the [stories](#run-the-stories-in-a-browser):
 
      pnpm test
 
@@ -181,7 +181,7 @@ terminal this starts for executing Vitest tests.
 
 ##### Run the stories in a browser
 
-This renders every Storybook story in headless Chromium, runs its play function
+CI also renders every Storybook story in headless Chromium, runs its play function
 and checks its accessibility. Install Chromium once, then run the stories:
 
     pnpm exec playwright install chromium
