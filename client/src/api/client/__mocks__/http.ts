@@ -1,5 +1,5 @@
-// Browser-safe half of the API mocks: typed request handlers, without the
-// node test server (./index.ts) that uses them.
+// Browser-safe half of the API mocks: typed request handlers, shared by the
+// node test server (./index.ts) and Storybook's service worker.
 import { HttpResponse } from "msw";
 import { createOpenApiHttp } from "openapi-msw";
 
@@ -48,10 +48,20 @@ export function missingHandlerResponse(request: Request, guidance: string) {
     );
 }
 
-/** Typed Galaxy API handlers. */
+/** Typed Galaxy API handlers, shared by the vitest mock server and stories. */
 export const http = stampingHandlers(createOpenApiHttp<GalaxyApiPaths>({ baseUrl: window.location.origin }));
 
 /** Answers `GET /api/configuration` with these settings, for components that read the config store. */
 export function configurationHandler(config: Record<string, unknown>) {
     return http.get("/api/configuration", ({ response }) => response.untyped(HttpResponse.json(config)));
 }
+
+/**
+ * Requests the app makes on any page, answered with empty defaults. Storybook's preview
+ * and `useStoryMount()` install these under their names, so a story overrides one by
+ * declaring a handler with the same name.
+ */
+export const appHandlers = {
+    configuration: configurationHandler({}),
+    datatypes: http.get("/api/datatypes", ({ response }) => response(200).json([])),
+};

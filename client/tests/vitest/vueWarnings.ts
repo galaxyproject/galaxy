@@ -1,5 +1,6 @@
-// Which of Vue's compat deprecation warnings Galaxy expects. The unit test setup
-// (./setup.ts) fails on any other console warning.
+// Which of Vue's compat deprecation warnings Galaxy expects. Shared by the unit
+// test setup (./setup.ts) and Storybook's preview, which both fail on any other
+// console warning.
 import type { ComponentPublicInstance } from "vue";
 
 import { GLOBAL_COMPAT_CONFIG } from "@/compat-config";

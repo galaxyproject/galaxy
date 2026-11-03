@@ -5,8 +5,8 @@ import "./legacy-bootstrap-vue";
 
 import { configureCompat } from "vue";
 
-// Shared by the app entry and the unit test setup, so components run the same
-// way in both.
+// Shared by the app entry, the unit test setup and Storybook, so components run
+// the same way in all of them.
 //
 // Galaxy code runs with Vue 3 semantics. The Vue 2 libraries (bootstrap-vue,
 // vue-json-pretty 1.x) are put back on MODE 2 for their own components by

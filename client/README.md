@@ -160,7 +160,7 @@ client folder and are called with `pnpm` as demonstrated in the following
 commands.
 
 This is what CI is going to run, and also what 'make client-test' invokes,
-executing all the client tests:
+executing all the client unit tests:
 
      pnpm test
 
@@ -178,6 +178,15 @@ terminal this starts for executing Vitest tests.
     pnpm test:watch Dialog
 
     pnpm test:watch workflow/run
+
+##### Run the stories in a browser
+
+This renders every Storybook story in headless Chromium, runs its play function
+and checks its accessibility. Install Chromium once, then run the stories:
+
+    pnpm exec playwright install chromium
+
+    pnpm test:browser
 
 ### Testing Best Practices and Patterns
 
@@ -512,6 +521,24 @@ await wrapper.setProps({ value: "new" });
 await nextTick();
 expect(wrapper.text()).toContain("new");
 ```
+
+#### Stories and Play Functions
+
+A `*.stories.ts` file next to a component in `src` sets up its states: `args` for
+props and listeners, `parameters.msw.handlers` for API responses. `pnpm storybook`
+shows them while you develop.
+
+Use a story's `play` function when the test follows what a user does and sees. Find
+elements by role and name, and assert visible results. `pnpm test:browser` fails a
+story that makes an API request without a handler, logs a console warning or error, or
+has an [accessibility](.storybook/README.md#accessibility) violation. Accessibility is
+checked once, after the play, so a play's starting state needs its own story only to
+have that checked.
+
+Keep a unit test for logic without a component, and for what a user can't see, such
+as whether a click's navigation was cancelled. It can mount the same stories with
+`useStoryMount()`, which also installs their API handlers. Don't repeat a play's
+assertions there.
 
 #### Useful Test Pattern Examples
 
