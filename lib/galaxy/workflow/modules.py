@@ -138,6 +138,7 @@ from galaxy.tools.parameters import (
 from galaxy.tools.parameters.basic import (
     BaseDataToolParameter,
     BooleanToolParameter,
+    ColorToolParameter,
     DataCollectionToolParameter,
     DataToolParameter,
     FloatToolParameter,
@@ -200,6 +201,7 @@ from galaxy.workflow.workflow_parameter_input_definitions import (
     split_numeric_bounds,
     validators_from_form,
     validators_to_form,
+    WORKFLOW_PARAMETER_VALUE_TYPE_CHECKS,
 )
 
 if TYPE_CHECKING:
@@ -1317,6 +1319,19 @@ class InputModule(WorkflowModule):
     def get_all_inputs(self, data_only=False, connectable_only=False) -> list[InputDescription]:
         return []
 
+    def validate_input_type(self, collection_type: str | None) -> None:
+        """Raise ``ParameterValueError`` if this step can't take a ``collection_type`` collection (None: a dataset)."""
+
+    def validate_input_content(self, content: model.DatasetInstance | HistoryDatasetCollectionAssociation) -> None:
+        """Raise ``ParameterValueError`` if ``content`` cannot be supplied to this input step."""
+        self.validate_input_type(
+            content.collection.collection_type if isinstance(content, HistoryDatasetCollectionAssociation) else None
+        )
+        if isinstance(content, model.HistoryDatasetAssociation) and (content.deleted or content.purged):
+            raise ParameterValueError("the selected dataset has been deleted", "input")
+        if isinstance(content, HistoryDatasetCollectionAssociation) and content.deleted:
+            raise ParameterValueError("the selected dataset collection has been deleted", "input")
+
     def execute(
         self,
         trans: "WorkRequestContext",
@@ -1510,6 +1525,10 @@ class InputDataCollectionModule(InputModule):
         # TODO: this needs to land up part of DataCollectionToolParameter
         input_param = DataCollectionToolParameter(None, collection_param_source, self.trans)
         return dict(input=input_param)
+
+    def validate_input_type(self, collection_type: str | None) -> None:
+        if collection_type is None:
+            raise ParameterValueError("a dataset collection is required but a dataset was supplied", "input")
 
     def get_all_outputs(self, data_only=False):
         parameter_def = self._parse_state_into_dict()
@@ -2044,6 +2063,33 @@ class InputParameterModule(WorkflowModule):
         if isinstance(input, SelectToolParameter):
             input.default_to_first_option = False
         return dict(input=input)
+
+    def validate_input_value(self, trans: "ProvidesHistoryContext", input_param: ToolParameter, value: Any) -> Any:
+        """Check a value supplied for this step's runtime ``input_param`` and return the value to record.
+
+        Raises ``ParameterValueError`` on a wrong type, a value outside the restrictions or a failed validator.
+        """
+        parameter_def = self._parse_state_into_dict()
+        parameter_type = parameter_def["parameter_type"]
+        if value in ("", None) and input_param.optional:
+            return value
+        multiple = bool(parameter_def.get("multiple"))
+        values = value if multiple and isinstance(value, list) else [value]
+        is_value_type, type_message = WORKFLOW_PARAMETER_VALUE_TYPE_CHECKS[parameter_type]
+        for v in values:
+            if not is_value_type(v):
+                raise ParameterValueError(f"{type_message}, got {v!r}", input_param.name, v)
+        if multiple and isinstance(input_param, TextToolParameter):
+            input_param.validate(value, trans)
+            return input_param.to_python(value, trans.app)
+        try:
+            if isinstance(input_param, (ColorToolParameter, SelectToolParameter)):
+                # a restriction's label is recorded as its value
+                value = input_param.from_json(value, trans)
+            input_param.validate(value, trans)
+        except TypeError as e:
+            raise ParameterValueError(str(e), input_param.name, value) from None
+        return value
 
     def get_runtime_state(self):
         state = DefaultToolState()

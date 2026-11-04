@@ -1,4 +1,6 @@
 import json
+from collections.abc import Callable
+from functools import partial
 from typing import (
     Any,
     Literal,
@@ -228,6 +230,35 @@ WORKFLOW_PARAMETER_VALIDATOR_TYPES: dict[INPUT_PARAMETER_TYPES, list[ValidatorTy
     "float": PARAMETER_VALIDATOR_TYPE_COMPATIBILITY["float"],
     "boolean": [],
     "color": [],
+}
+
+
+def _is_string_value(value: Any) -> bool:
+    return isinstance(value, str)
+
+
+def _is_numeric_value(parameter_type: Literal["integer", "float"], value: Any) -> bool:
+    if not isinstance(value, (int, float, str)) or numeric_default_changes_when_parsed(parameter_type, value):
+        return False
+    try:
+        int(value) if parameter_type == "integer" else float(value)
+    except ValueError:
+        return False
+    return True
+
+
+def _is_boolean_value(value: Any) -> bool:
+    return isinstance(value, bool) or (isinstance(value, str) and value.lower() in ("true", "false"))
+
+
+# Value checks for a run request's input to each workflow parameter type, with the error message.
+WORKFLOW_PARAMETER_VALUE_TYPE_CHECKS: dict[INPUT_PARAMETER_TYPES, tuple[Callable[[Any], bool], str]] = {
+    "text": (_is_string_value, "a string is required"),
+    "color": (_is_string_value, "a string is required"),
+    "directory_uri": (_is_string_value, "a string is required"),
+    "integer": (partial(_is_numeric_value, "integer"), "an integer is required"),
+    "float": (partial(_is_numeric_value, "float"), "a float is required"),
+    "boolean": (_is_boolean_value, "a boolean is required"),
 }
 
 
