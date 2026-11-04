@@ -299,7 +299,7 @@ class LandingRequestManager:
             select(WorkflowLandingRequestModel).where(WorkflowLandingRequestModel.uuid == str(uuid))
         ).one_or_none()
         if request is None:
-            raise ObjectNotFound()
+            raise ObjectNotFound(f"Workflow landing request {uuid} not found")
         return request
 
     def _get_claimed_tool_landing_request(self, trans: ProvidesUserContext, uuid: UUID4) -> ToolLandingRequestModel:
