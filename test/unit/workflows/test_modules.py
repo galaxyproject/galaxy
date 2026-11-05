@@ -111,7 +111,13 @@ def test_data_collection_input_default_state():
     module = modules.module_factory.from_dict(
         trans, {"type": "data_collection_input", "label": "Input Dataset Collection"}
     )
-    __assert_has_runtime_input(module, label="Input Dataset Collection", collection_type="list")
+    input_param = __assert_has_runtime_input(module, label="Input Dataset Collection")
+    assert input_param.collection_types is None
+    step = model.WorkflowStep()
+    module.save_to_step(step)
+    assert step.tool_inputs["collection_type"] is None
+    assert module.get_export_state()["collection_type"] is None
+    assert module.get_all_outputs()[0]["collection_type"] is None
 
 
 def test_data_input_collection_modified_state():
@@ -1001,6 +1007,19 @@ def test_subworkflow_map_over_type(test_case):
         test_case.step_output_def,
         new_steps[1]["outputs"][0].get("collection_type"),
     )
+
+
+@pytest.mark.parametrize("step_input_def,collection", [("dataset", True), ("dataset_multiple", None), ("list", None)])
+def test_subworkflow_map_over_untyped_collection_input(step_input_def, collection):
+    trans = MockTrans()
+    steps = {
+        0: _input_step(collection_type=None),
+        1: _output_step(step_input_def=step_input_def, step_output_def="dataset"),
+    }
+    new_steps = WorkflowContentsManager(app=trans.app, trs_proxy=trans.app.trs_proxy)._resolve_collection_type(steps)
+    output = new_steps[1]["outputs"][0]
+    assert output.get("collection") is collection
+    assert output.get("collection_type") is None
 
 
 def __populate_parameter_from_tool_form(multiple, default, parameter_type="integer"):

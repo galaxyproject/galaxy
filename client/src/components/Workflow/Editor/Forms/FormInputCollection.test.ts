@@ -78,7 +78,7 @@ describe("FormInputCollection", () => {
         select!.vm.$emit("update:modelValue", null);
         await wrapper.vm.$nextTick();
 
-        // the state is sent as JSON; a dropped key makes the server default to "list"
+        // the state is sent as JSON, which drops undefined values
         const sent = JSON.parse(JSON.stringify(lastEmittedState(wrapper)));
         expect(sent).toHaveProperty("collection_type", null);
     });

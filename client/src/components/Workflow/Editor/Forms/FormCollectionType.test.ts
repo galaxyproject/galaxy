@@ -88,7 +88,7 @@ describe("FormCollectionType", () => {
     });
 
     it("emits null when any collection type is picked", async () => {
-        // null keeps the key in the saved tool state; without it the server defaults to "list"
+        // null keeps the key in the saved tool state
         const wrapper = mountWithValue("list");
         await pick(wrapper, "Any collection type");
         expect(emittedTypes(wrapper)).toEqual([null]);
