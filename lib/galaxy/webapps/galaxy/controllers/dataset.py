@@ -22,6 +22,8 @@ from galaxy.datatypes.sniff import guess_ext
 from galaxy.exceptions import (
     InsufficientPermissionsException,
     MessageException,
+    ObjectInvalid,
+    ObjectNotFound,
     RequestParameterInvalidException,
 )
 from galaxy.managers.hdas import (
@@ -548,7 +550,9 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
             msg = []
             preparable_steps = []
             refresh = False
-            display_app = trans.app.datatypes_registry.display_applications.get(app_name)
+            # Look the app up on the dataset's datatype, not the global registry; otherwise any dataset
+            # can be pushed through an app whose params grant extra-files access.
+            display_app = data.datatype.get_display_application(app_name)
             if not display_app:
                 log.debug("Unknown display application has been requested: %s", app_name)
                 return paste.httpexceptions.HTTPNotFound(
@@ -606,12 +610,18 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
                                     assert (
                                         value.parameter.allow_extra_files_access
                                     ), f"Extra file content requested ({action_param_extra}), but allow_extra_files_access is False."
-                                    file_name = os.path.join(value.extra_files_path, action_param_extra)
+                                    # Resolve through the object store like the datasets display API; it raises
+                                    # ObjectInvalid for absolute paths and ../ escapes in alt_name.
+                                    file_name = trans.app.object_store.get_filename(
+                                        value.dataset,
+                                        extra_dir=value.dataset.extra_files_path_name,
+                                        alt_name=action_param_extra,
+                                    )
                                 else:
                                     file_name = value.get_file_name()
                                 content_length = os.path.getsize(file_name)
                                 rval = open(file_name, "rb")
-                            except OSError as e:
+                            except (OSError, ObjectInvalid, ObjectNotFound) as e:
                                 log.debug("Unable to access requested file in display application: %s", e)
                                 return paste.httpexceptions.HTTPNotFound("This file is no longer available.")
                         else:
