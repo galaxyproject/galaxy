@@ -300,16 +300,28 @@ class EditableObjects:
             raise MalformedContents("Model store may not link a dataset to an external file.")
         object_store_id = attributes.get("object_store_id")
         if dataset.id is not None:
-            # With ``object_store_store_by = uuid`` the uuid picks the dataset's file too.
-            new_uuid = attributes.get("uuid")
-            if new_uuid is not None and (dataset.uuid is None or UUID(str(new_uuid)) != UUID(str(dataset.uuid))):
-                raise MalformedContents("Model store may not change the uuid of an existing dataset.")
             changed = object_store_id is not None and object_store_id != dataset.object_store_id
         else:
             # Galaxy assigns the job its object stores before it runs, and new datasets use them.
             changed = object_store_id is not None and object_store_id not in self._object_store_ids
         if changed:
             raise MalformedContents(f"Model store may not move a dataset to object store {object_store_id}.")
+
+    def assert_dataset_uuid_editable(self, dataset: model.Dataset, uuid: Any, sa_session: scoped_session) -> None:
+        """Refuse a uuid that changes an existing dataset's, or that another dataset has.
+
+        With ``object_store_store_by = uuid`` the uuid picks the dataset's file. The import writes a new dataset's
+        file before the database refuses a uuid in use, so it would overwrite the other dataset's file.
+        """
+        try:
+            uuid = UUID(str(uuid))
+        except ValueError:
+            raise MalformedContents(f"Invalid uuid [{uuid}].")
+        if dataset.id is not None:
+            if dataset.uuid is None or uuid != UUID(str(dataset.uuid)):
+                raise MalformedContents("Model store may not change the uuid of an existing dataset.")
+        elif sa_session.scalars(select(model.Dataset.id).filter_by(uuid=uuid).limit(1)).first() is not None:
+            raise MalformedContents("Model store may not give a new dataset the uuid of another dataset.")
 
 
 class ImportOptions:
@@ -598,6 +610,11 @@ class ModelImportStore(metaclass=abc.ABCMeta):
         if self.import_options.editable_objects:
             self.import_options.editable_objects.assert_editable(model_class, object_id)
 
+    def _assert_dataset_uuid_editable(self, dataset: model.Dataset, uuid: Any) -> None:
+        editable_objects = self.import_options.editable_objects
+        if editable_objects and uuid is not None and not isinstance(self.sa_session, SessionlessContext):
+            editable_objects.assert_dataset_uuid_editable(dataset, uuid, self.sa_session)
+
     def _attach_dataset_hashes(
         self,
         dataset_or_file_attrs: dict[str, Any],
@@ -665,6 +682,7 @@ class ModelImportStore(metaclass=abc.ABCMeta):
                     self.import_options.editable_objects.assert_dataset_attributes_editable(
                         dataset_instance.dataset, dataset_attributes
                     )
+                self._assert_dataset_uuid_editable(dataset_instance.dataset, dataset_attributes.get("uuid"))
                 for attribute, value in dataset_attributes.items():
                     setattr(dataset_instance.dataset, attribute, value)
                 if dataset_instance.dataset.purged:
@@ -810,8 +828,10 @@ class ModelImportStore(metaclass=abc.ABCMeta):
                 # Older style...
                 if self.import_options.allow_edit:
                     if "uuid" in dataset_attrs:
+                        self._assert_dataset_uuid_editable(dataset_instance.dataset, dataset_attrs["uuid"])
                         dataset_instance.dataset.uuid = dataset_attrs["uuid"]
                     if "dataset_uuid" in dataset_attrs:
+                        self._assert_dataset_uuid_editable(dataset_instance.dataset, dataset_attrs["dataset_uuid"])
                         dataset_instance.dataset.uuid = dataset_attrs["dataset_uuid"]
 
                 self._session_add(dataset_instance)
