@@ -1085,6 +1085,7 @@ tool_form:
     output_rename: 'input#tool-form-output-${output}-rename'
     output_add_tags_button: '#tool-form-output-${output}-add-tags .stateless-tags .toggle-button'
     output_add_tags_input: '#tool-form-output-${output}-add-tags .stateless-tags .headless-multiselect input'
+    help_image: '[data-description="tool form help"] img'
 
   labels:
     generate_tour: 'Generate Tour'
