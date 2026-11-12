@@ -1,4 +1,5 @@
 import { createTestingPinia } from "@pinia/testing";
+import { getFakeRegisteredUser } from "@tests/test-data";
 import { getLocalVue } from "@tests/vitest/helpers";
 import { mount } from "@vue/test-utils";
 import flushPromises from "flush-promises";
@@ -7,6 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { useServerMock } from "@/api/client/__mocks__";
 import type { JobBaseModel } from "@/api/jobs";
+import { useUserStore } from "@/stores/userStore";
 
 import JobDetails from "./JobDetails.vue";
 
@@ -17,6 +19,26 @@ const JobInformationStub = {
     name: "JobInformation",
     template: "<div><slot name='extra-code-rows' /></div>",
 };
+
+async function mountJobDetails(isAdmin: boolean) {
+    server.use(
+        http.get("/api/jobs/{job_id}", ({ response }) =>
+            response.untyped(HttpResponse.json({ id: "job1", tool_id: "cat1", state: "ok" })),
+        ),
+    );
+    const pinia = createTestingPinia({ createSpy: vi.fn, stubActions: false });
+    useUserStore(pinia).currentUser = getFakeRegisteredUser({ is_admin: isAdmin });
+    const wrapper = mount(JobDetails as object, {
+        props: { jobId: "job1" },
+        global: {
+            ...localVue,
+            plugins: [pinia],
+            stubs: { JobInformation: true, JobParameters: true, JobMetrics: true, JobDestinationParams: true },
+        },
+    });
+    await flushPromises();
+    return wrapper;
+}
 
 describe("JobDetails", () => {
     it("shows the traceback of a job passed in from the admin job list", () => {
@@ -129,5 +151,15 @@ describe("JobDetails", () => {
         expect(wrapper.findComponent({ name: "JobParameters" }).vm).toBe(parameters.vm);
         wrapper.unmount();
         vi.useRealTimers();
+    });
+
+    it("shows destination parameters to admins", async () => {
+        const wrapper = await mountJobDetails(true);
+        expect(wrapper.findComponent({ name: "JobDestinationParams" }).exists()).toBe(true);
+    });
+
+    it("hides destination parameters from non-admins", async () => {
+        const wrapper = await mountJobDetails(false);
+        expect(wrapper.findComponent({ name: "JobDestinationParams" }).exists()).toBe(false);
     });
 });
