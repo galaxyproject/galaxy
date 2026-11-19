@@ -1991,6 +1991,8 @@ class PulsarComputeEnvironment(ComputeEnvironment):
         return remote_extra_files_path_rewrite
 
     def input_metadata_rewrite(self, dataset, metadata_name, metadata_file):
+        if metadata_file is None:
+            return None
         # A metadata file regenerated for a materialized deferred input has no object store identity.
         staged_by_identity = (
             self.object_store_staging in OBJECT_STORE_STAGING_MODES
