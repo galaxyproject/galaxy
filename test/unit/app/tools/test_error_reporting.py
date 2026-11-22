@@ -50,6 +50,26 @@ class TestErrorReporter(TestCase, UsesApp):
         assert "cat1" in email_json["html"]
         assert TEST_USER_EMAIL == email_json["reply_to"]
 
+    def test_links_use_instance_access_url(self):
+        self.app.config.instance_access_url = "https://galaxy.example.org"  # type: ignore[attr-defined]
+        user, hda = self._setup_model_objects()
+        EmailErrorReporter(hda, self.app).send_report(user, email=TEST_USER_SUPPLIED_EMAIL, message="My message")
+        email_json = json.loads(self.email_path.read_text())
+        for text in (email_json["body"], email_json["html"]):
+            assert "https://galaxy.example.org/histories/view?id=" in text
+            assert "https://galaxy.example.org/dataset/details?dataset_id=" in text
+            assert "/mock/url" not in text
+
+    def test_workflow_links_use_instance_access_url(self):
+        self.app.config.instance_access_url = "https://galaxy.example.org"  # type: ignore[attr-defined]
+        user, invocation, trans = self._setup_invocation_model_objects()
+        error_report = WorkflowEmailErrorReporter(invocation, self.app)
+        error_report.send_report(user, email=TEST_USER_SUPPLIED_EMAIL, message="My message", trans=trans)
+        html = json.loads(self.email_path.read_text())["html"]
+        assert 'href="https://galaxy.example.org/workflows/invocations/' in html
+        assert 'href="https://galaxy.example.org/published/workflow?id=' in html
+        assert "/mock/url" not in html
+
     def test_workflow_error_reporting(self):
         user, invocation, trans = self._setup_invocation_model_objects()
 
