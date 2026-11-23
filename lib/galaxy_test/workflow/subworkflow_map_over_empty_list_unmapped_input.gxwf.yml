@@ -1,0 +1,40 @@
+class: GalaxyWorkflow
+inputs:
+  input1: data
+  unmapped_list:
+    type: collection
+    collection_type: list
+outputs:
+  mapped_output:
+    outputSource: nested_workflow/workflow_output
+  count:
+    outputSource: count_list/out_file1
+steps:
+  empty_list:
+    tool_id: empty_list
+    in:
+      input1: input1
+  nested_workflow:
+    run:
+      class: GalaxyWorkflow
+      inputs:
+        mapped_input: data
+        list_input:
+          type: collection
+          collection_type: list
+      outputs:
+        workflow_output:
+          outputSource: inner_multi_data/out1
+      steps:
+        inner_multi_data:
+          tool_id: multi_data_param
+          in:
+            f1: list_input
+            f2: list_input
+    in:
+      mapped_input: empty_list/output
+      list_input: unmapped_list
+  count_list:
+    tool_id: count_list
+    in:
+      input1: nested_workflow/workflow_output

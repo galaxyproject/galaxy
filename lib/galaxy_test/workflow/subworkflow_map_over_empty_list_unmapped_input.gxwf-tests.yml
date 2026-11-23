@@ -1,0 +1,28 @@
+- doc: |
+    Test to verify a subworkflow mapped over an empty list runs no jobs for a non-empty list that
+    every iteration would share.
+  job:
+    input1:
+      class: File
+      filetype: txt
+      contents: "a"
+    unmapped_list:
+      class: Collection
+      collection_type: list
+      elements:
+      - identifier: el1
+        class: File
+        filetype: txt
+        contents: "1"
+      - identifier: el2
+        class: File
+        filetype: txt
+        contents: "2"
+  outputs:
+    mapped_output:
+      class: Collection
+      collection_type: list
+    count:
+      asserts:
+      - that: has_line
+        line: "0"

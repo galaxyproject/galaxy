@@ -1,4 +1,7 @@
-from galaxy.model.dataset_collections.structure import get_structure
+from galaxy.model.dataset_collections.structure import (
+    get_structure,
+    UninitializedTree,
+)
 from galaxy.model.dataset_collections.type_description import CollectionTypeDescriptionFactory
 from .test_matching import (
     list_instance,
@@ -101,3 +104,9 @@ def test_get_structure_list_of_lists_over_single_datasests():
     assert len(tree.children) == 2
     assert tree.children[0][0] == "outer1"
     assert not tree.children[0][1].is_leaf
+
+
+def test_unenumerated_tree_of_another_type_is_not_compatible():
+    unenumerated_pair = UninitializedTree(factory.for_collection_type("paired"))
+    enumerated_list = get_structure(list_instance().collection, factory.for_collection_type("list"))
+    assert not enumerated_list.compatible_shape(unenumerated_pair)

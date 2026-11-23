@@ -1,0 +1,32 @@
+class: GalaxyWorkflow
+inputs:
+  input1: data
+outputs:
+  mapped_output:
+    outputSource: nested_workflow/workflow_output
+steps:
+  empty_list:
+    tool_id: empty_list
+    in:
+      input1: input1
+  empty_nested_list:
+    tool_id: empty_list
+    in:
+      input1: empty_list/output
+  nested_workflow:
+    run:
+      class: GalaxyWorkflow
+      inputs:
+        inner_input:
+          type: collection
+          collection_type: paired_or_unpaired
+      outputs:
+        workflow_output:
+          outputSource: inner_paired_or_unpaired/out1
+      steps:
+        inner_paired_or_unpaired:
+          tool_id: collection_paired_or_unpaired
+          in:
+            f1: inner_input
+    in:
+      inner_input: empty_nested_list/output
