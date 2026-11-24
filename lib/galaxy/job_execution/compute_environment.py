@@ -307,10 +307,6 @@ class ProtectedInputsComputeEnvironment(ComputeEnvironment):
         self.base = base
         self.plan = plan
 
-    def __getattr__(self, name: str) -> Any:
-        # Runner specific attributes, e.g. Pulsar's path mapper.
-        return getattr(self.base, name)
-
     @property
     def materialized_objects(self) -> dict[str, DeferrableObjectsT]:
         return self.base.materialized_objects
@@ -329,6 +325,13 @@ class ProtectedInputsComputeEnvironment(ComputeEnvironment):
         base_path = self.base.input_extra_files_rewrite(dataset)
         protected_input = self.plan.staged_input(dataset.dataset.id)
         return protected_input.staged_extra_files_path if protected_input else base_path
+
+    def input_extra_files_path(self, dataset) -> str | None:
+        protected_input = self.plan.staged_input(dataset.dataset.id)
+        if protected_input is None:
+            return self.base.input_extra_files_path(dataset)
+        # Decrypted before the tool runs, when the input has extra files.
+        return protected_input.staged_extra_files_path if protected_input.extra_files else None
 
     def output_names(self):
         return self.base.output_names()

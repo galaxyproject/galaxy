@@ -17,7 +17,10 @@ from galaxy.datatypes.metadata import (
     MetadataElement,
 )
 from galaxy.datatypes.registry import example_datatype_registry_for_sample
-from galaxy.job_execution.compute_environment import ProtectedInputsComputeEnvironment
+from galaxy.job_execution.compute_environment import (
+    ComputeEnvironment,
+    ProtectedInputsComputeEnvironment,
+)
 from galaxy.job_execution.protection import (
     ProtectedFile,
     ProtectedInput,
@@ -194,6 +197,15 @@ class _BaseComputeEnvironment:
     def input_metadata_rewrite(self, dataset, metadata_name, metadata_file):
         return "rewritten by the runner"
 
+    def input_extra_files_path(self, dataset):
+        return "found by the runner"
+
+
+def test_protected_inputs_environment_defines_every_compute_environment_method():
+    # A method with a default body it didn't define would silently skip the base environment (e.g. Pulsar's).
+    methods = {name for name in dir(ComputeEnvironment) if not name.startswith("_")}
+    assert methods - set(vars(ProtectedInputsComputeEnvironment)) == set()
+
 
 def test_tools_read_the_decrypted_metadata_files_of_protected_inputs(tmp_path, service, user, registry):
     key_ref = service.get_compute_key_info(user.public)
@@ -214,6 +226,21 @@ def test_tools_read_the_decrypted_metadata_files_of_protected_inputs(tmp_path, s
     # The stored file is encrypted, never pass it to the tool.
     assert rewrite(decrypted_input, "bam_csi_index", stored_file) == "None"
     assert rewrite(unset_optional_input, "bam_index", stored_file) == "rewritten by the runner"
+
+
+def test_tools_find_the_decrypted_extra_files_of_protected_inputs(tmp_path, service, user):
+    key_ref = service.get_compute_key_info(user.public)
+    with_extra_files = _protected_input(tmp_path, service, user, key_ref, dataset_id=1, extra_files={"part.txt": b"a"})
+    without_extra_files = _protected_input(tmp_path, service, user, key_ref, dataset_id=2)
+    environment = ProtectedInputsComputeEnvironment(
+        _BaseComputeEnvironment(),  # type: ignore[arg-type]
+        _plan(tmp_path, service, key_ref, [with_extra_files, without_extra_files]),
+    )
+
+    extra_files_path = environment.input_extra_files_path
+    assert extra_files_path(Bunch(dataset=Bunch(id=1))) == with_extra_files.staged_extra_files_path
+    assert extra_files_path(Bunch(dataset=Bunch(id=2))) is None
+    assert extra_files_path(Bunch(dataset=Bunch(id=3))) == "found by the runner"
 
 
 def test_extra_files_can_use_another_compute_key(tmp_path, service, user):
