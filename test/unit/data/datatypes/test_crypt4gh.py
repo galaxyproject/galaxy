@@ -16,6 +16,7 @@ from galaxy.datatypes.sniff import (
     InappropriateDatasetContentError,
 )
 from galaxy.datatypes.upload_util import handle_upload
+from galaxy.exceptions import RequestParameterInvalidException
 from galaxy.util.bunch import Bunch
 from galaxy.util.crypt4gh import (
     check_crypt4gh,
@@ -160,6 +161,39 @@ def test_typed_wrapper_matches_wrapped_supertype(enabled_registry):
 )
 def test_typed_wrappers_have_the_metadata_files_of_their_inner_format(enabled_registry, ext, names):
     assert metadata_file_names(enabled_registry.get_datatype_by_extension(ext)) == names
+
+
+def _dataset_of(registry, ext):
+    return Bunch(extension=ext, datatype=registry.get_datatype_by_extension(ext), has_data=lambda: False)
+
+
+@pytest.mark.parametrize(
+    "current,ext,refused",
+    [
+        ("tabular", "txt", False),
+        ("tabular", "not_a_datatype", False),
+        ("tabular", "tabular.c4gh", True),
+        ("fastqsanger.c4gh", "c4gh", False),
+        ("fastqsanger.c4gh", "tabular", True),
+        ("fastqsanger.c4gh", "not_a_datatype", True),
+    ],
+)
+def test_datatype_changes_keep_datasets_encrypted_or_plain(enabled_registry, current, ext, refused):
+    dataset = _dataset_of(enabled_registry, current)
+    if refused:
+        with pytest.raises(RequestParameterInvalidException):
+            enabled_registry.change_datatype(dataset, ext)
+        assert dataset.extension == current
+    else:
+        enabled_registry.change_datatype(dataset, ext)
+        assert dataset.extension == ext
+
+
+def test_detected_datatypes_can_change_whether_datasets_are_encrypted(enabled_registry):
+    # E.g. a job decrypting its encrypted input into an output declared with the input's format.
+    dataset = _dataset_of(enabled_registry, "fastqsanger.c4gh")
+    enabled_registry.change_datatype(dataset, "fastqsanger", detected=True)
+    assert dataset.extension == "fastqsanger"
 
 
 def test_only_wrapped_composite_formats_download_as_archives(enabled_registry):

@@ -7,10 +7,6 @@ import re
 
 from markupsafe import escape
 
-from galaxy.datatypes.crypt4gh import (
-    Crypt4GH,
-    keeps_encryption,
-)
 from galaxy.model import (
     DatasetInstance,
     HistoryDatasetAssociation,
@@ -18,7 +14,6 @@ from galaxy.model import (
     PostJobAction,
     PostJobActionAssociation,
 )
-from galaxy.util.crypt4gh import wrap_crypt4gh_file_ext
 from galaxy.util.custom_logging import get_logger
 
 log = get_logger(__name__)
@@ -108,16 +103,10 @@ class ChangeDatatypeAction(DefaultJobAction):
 
     @classmethod
     def _change_datatype(cls, datatypes_registry, dataset_instance, newtype):
-        if isinstance(dataset_instance.datatype, Crypt4GH):
-            # Like outputs of tool steps, encrypted when the job ran: the datatype describes the plaintext.
-            newtype = wrap_crypt4gh_file_ext(newtype)
-        if not keeps_encryption(dataset_instance.datatype, datatypes_registry.get_datatype_by_extension(newtype)):
-            # Relabelling would try to decrypt plain data, or pass encrypted data of unknown type to tools.
-            log.warning(
-                "Not changing the datatype of dataset %s to %s, it would change whether it's encrypted",
-                dataset_instance.id,
-                newtype,
-            )
+        newtype = dataset_instance.datatype.ext_for_requested_datatype(newtype)
+        if refusal := datatypes_registry.datatype_change_refusal(dataset_instance, newtype):
+            # Failing here would fail the job or the workflow invocation.
+            log.warning("Not changing the datatype of dataset %s to %s: %s", dataset_instance.id, newtype, refusal)
             return
         datatypes_registry.change_datatype(dataset_instance, newtype)
 

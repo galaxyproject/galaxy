@@ -6178,9 +6178,14 @@ class DatasetInstance(RepresentById, UsesCreateAndUpdateTime, _HasTable):
     def _job_association_dataset_id_columns(self):
         return JobToInputDatasetAssociation.dataset_id, JobToOutputDatasetAssociation.dataset_id
 
-    def change_datatype(self, new_ext):
+    def change_datatype(self, new_ext, *, detected: bool = False):
+        """See :meth:`galaxy.datatypes.registry.Registry.change_datatype`."""
+        registry = _get_datatypes_registry()
+        if not detected:
+            # Before clearing the associated files.
+            registry.ensure_datatype_change_allowed(self, new_ext)
         self.clear_associated_files()
-        _get_datatypes_registry().change_datatype(self, new_ext)
+        registry.change_datatype(self, new_ext, detected=detected)
 
     def get_size(self, nice_size=False, calculate_size=True):
         """Returns the size of the data on disk"""

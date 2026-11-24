@@ -41,6 +41,7 @@ from galaxy.util.crypt4gh import (
     iter_relpaths,
     read_crypt4gh_header,
     unwrap_crypt4gh_file_ext,
+    wrap_crypt4gh_file_ext,
 )
 
 if TYPE_CHECKING:
@@ -59,6 +60,7 @@ class Crypt4GH(Binary):
 
     file_ext = CRYPT4GH_FILE_EXT
     display_behavior = "download"
+    encrypted = True
 
     # Set only on typed wrappers created by build_crypt4gh_datatype.
     crypt4gh_inner_datatype: Data | None = None
@@ -207,6 +209,18 @@ class Crypt4GH(Binary):
             return False
         return next(iter_relpaths(extra_files_path), None) is not None
 
+    # --- Datatype changes ---------------------------------------------------
+
+    def datatype_change_refusal(self, target: Data | None) -> str | None:
+        # Relabelling as plain would pass the encrypted data to tools as is.
+        if target is None or not target.encrypted:
+            return "This dataset is encrypted, its datatype can only be changed to another encrypted datatype."
+        return None
+
+    def ext_for_requested_datatype(self, ext: str) -> str:
+        # Like outputs of tool steps, encrypted when the job ran: the requested datatype describes the plaintext.
+        return wrap_crypt4gh_file_ext(ext)
+
     # --- Internal helpers ---------------------------------------------------
 
     def _infer_inner_ext(self, dataset: DatasetProtocol) -> str:
@@ -226,15 +240,6 @@ class Crypt4GH(Binary):
             if unwrapped_name is not None and "." in unwrapped_name:
                 return unwrapped_name.rsplit(".", 1)[-1]
         return "data"
-
-
-def keeps_encryption(current_datatype: Any, target_datatype: Any) -> bool:
-    """Whether changing between these datatypes keeps encrypted datasets encrypted, and others not.
-
-    Galaxy knows a dataset is encrypted from its datatype: relabelling it would pass the encrypted data
-    to tools as is, or try to decrypt data that isn't encrypted.
-    """
-    return isinstance(current_datatype, Crypt4GH) == isinstance(target_datatype, Crypt4GH)
 
 
 def metadata_file_names(datatype: Data) -> list[str]:
