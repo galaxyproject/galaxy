@@ -2,10 +2,6 @@ import hashlib
 import logging
 import os
 from collections.abc import Callable
-from datetime import (
-    datetime,
-    UTC,
-)
 from json import (
     dumps,
     loads,
@@ -89,10 +85,6 @@ from galaxy.tools.fetch.workbooks import (
 )
 from galaxy.tools.job_parameters import TARGET_DATATYPE
 from galaxy.tools.parameters.pagination import OptionsPaginationT
-from galaxy.util.hash_util import (
-    HashFunctionNameEnum,
-    memory_bound_hexdigest,
-)
 from galaxy.util.json import safe_dumps
 from galaxy.util.zipstream import ZipstreamWrapper
 from galaxy.web import (
@@ -101,6 +93,10 @@ from galaxy.web import (
     expose_api_anonymous_and_sessionless,
     expose_api_raw_anonymous_and_sessionless,
     format_return_as_json,
+)
+from galaxy.webapps.base.api import (
+    cached_file_response,
+    etag_matches,
 )
 from galaxy.webapps.base.controller import UsesVisualizationMixin
 from galaxy.webapps.base.webapp import GalaxyWebTransaction
@@ -132,6 +128,8 @@ log = logging.getLogger(__name__)
 SEARCH_RESERVED_TERMS_FAVORITES = ["#favs", "#favorites", "#favourites"]
 
 ICON_CACHE_MAX_AGE = 86400  # 1 day
+# The icon URL is not versioned, so the icon may change under the same URL.
+ICON_CACHE_CONTROL = f"public, max-age={ICON_CACHE_MAX_AGE}"
 
 # Tool listings depend on who is asking, so shared caches must not keep them,
 # but browsers may, provided they revalidate with the ETag on every use.
@@ -150,25 +148,12 @@ class PNGIconResponse(FileResponse):
     media_type = "image/png"
 
 
-def _etag_matches(if_none_match: str, file_hash: str) -> bool:
-    """Weak comparison of an If-None-Match header against an opaque tag."""
-    for candidate in if_none_match.split(","):
-        candidate = candidate.strip()
-        if candidate == "*":
-            return True
-        if candidate.startswith("W/"):
-            candidate = candidate[2:]
-        if candidate.strip('"') == file_hash:
-            return True
-    return False
-
-
 def _conditional_json_response(trans: GalaxyWebTransaction, etag: str, body: Callable[[], bytes]) -> bytes:
     """Answer with ``body()`` or, if the client holds this version already, a bodiless 304."""
     trans.response.headers["Cache-Control"] = TOOL_LISTING_CACHE_CONTROL
     trans.response.headers["ETag"] = etag
     if_none_match = trans.request.headers.get("If-None-Match")
-    if if_none_match is not None and _etag_matches(if_none_match, etag.strip('"')):
+    if if_none_match is not None and etag_matches(if_none_match, etag.strip('"')):
         trans.response.status = 304
         return b""
     return body()
@@ -323,32 +308,7 @@ class FetchTools:
         if tool_icon_path is None:
             raise exceptions.ObjectNotFound(f"Tool icon file not found or not provided by the tool: {tool_id}")
 
-        # Get file modification time
-        file_stat = os.stat(tool_icon_path)
-        last_modified = datetime.fromtimestamp(file_stat.st_mtime, tz=UTC).strftime("%a, %d %b %Y %H:%M:%S GMT")
-
-        # Generate ETag based on file content
-        file_hash = memory_bound_hexdigest(hash_func_name=HashFunctionNameEnum.md5, path=tool_icon_path)
-        etag = f'"{file_hash}"'
-        cache_headers = {
-            # The icon URL is not versioned, so the icon may change under the same URL.
-            "Cache-Control": f"public, max-age={ICON_CACHE_MAX_AGE}",
-            "ETag": etag,
-            "Last-Modified": last_modified,
-        }
-
-        # If-None-Match takes precedence over If-Modified-Since (RFC 9110, section 13.2.2)
-        if_none_match = request.headers.get("If-None-Match")
-        if if_none_match is not None:
-            if _etag_matches(if_none_match, file_hash):
-                return Response(status_code=304, headers=cache_headers)
-        elif request.headers.get("If-Modified-Since") == last_modified:
-            return Response(status_code=304, headers=cache_headers)
-
-        # Serve the file with caching headers
-        response = PNGIconResponse(tool_icon_path)
-        response.headers.update(cache_headers)
-        return response
+        return cached_file_response(request, tool_icon_path, PNGIconResponse.media_type, ICON_CACHE_CONTROL)
 
     @router.post("/api/file_landings", public=True, allow_cors=LandingCorsRoute)
     def create_file_landing(
