@@ -20,7 +20,6 @@ from galaxy.managers.context import (
     ProvidesHistoryContext,
     ProvidesUserContext,
 )
-from galaxy.managers.datasets import ensure_datatype_change_keeps_encryption
 from galaxy.managers.lddas import LDDAManager
 from galaxy.model import (
     LibraryDataset,
@@ -103,9 +102,7 @@ class LibraryDatasetsManager(ModelManager[LibraryDataset]):
         new_file_ext = new_data.get("file_ext", None)
         if new_file_ext is not None and new_file_ext not in ("auto", ldda.extension):
             # Before changing anything, refused requests don't leave the dataset partly updated.
-            ensure_datatype_change_keeps_encryption(
-                ldda, self.app.datatypes_registry.get_datatype_by_extension(new_file_ext)
-            )
+            self.app.datatypes_registry.ensure_datatype_change_allowed(ldda, new_file_ext)
         changed = False
         new_name = new_data.get("name", None)
         if new_name is not None and new_name != ldda.name:

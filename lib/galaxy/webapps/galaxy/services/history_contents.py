@@ -1699,9 +1699,7 @@ class HistoryItemOperator:
         self.hda_manager.ensure_can_change_datatype(item)
         self.hda_manager.ensure_can_set_metadata(item)
         if params.datatype != "auto":
-            datasets.ensure_datatype_change_keeps_encryption(
-                item, trans.app.datatypes_registry.get_datatype_by_extension(params.datatype)
-            )
+            trans.app.datatypes_registry.ensure_datatype_change_allowed(item, params.datatype)
 
     def _change_item_datatype(
         self, item: HistoryDatasetAssociation, params: ChangeDatatypeOperationParams, trans: ProvidesHistoryContext

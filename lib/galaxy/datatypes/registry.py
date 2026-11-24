@@ -20,6 +20,7 @@ import yaml
 
 import galaxy.util
 from galaxy.datatypes.protocols import DatasetProtocol
+from galaxy.exceptions import RequestParameterInvalidException
 from galaxy.tool_util.edam_util import load_edam_tree
 from galaxy.tool_util.toolbox.base import (
     AbstractToolBox,
@@ -762,8 +763,25 @@ class Registry:
                 ext = preserved_ext
         return ext
 
-    def change_datatype(self, data, ext):
+    def datatype_change_refusal(self, data, ext: str) -> str | None:
+        """Why the dataset instance ``data`` can't be relabelled as ``ext``, ``None`` if it can."""
+        refusal: str | None = data.datatype.datatype_change_refusal(self.get_datatype_by_extension(ext))
+        return refusal
+
+    def ensure_datatype_change_allowed(self, data, ext: str) -> None:
+        """Refuse relabelling ``data`` as ``ext`` early, before a request changes anything."""
+        if refusal := self.datatype_change_refusal(data, ext):
+            raise RequestParameterInvalidException(refusal)
+
+    def change_datatype(self, data, ext, *, detected: bool = False):
+        """Change the datatype of the dataset instance ``data`` to ``ext``.
+
+        ``detected`` means ``ext`` was found from the data itself (sniffed, or written by a job):
+        the content decides the datatype, so the change isn't refused.
+        """
         if data.extension != ext:
+            if not detected:
+                self.ensure_datatype_change_allowed(data, ext)
             data.extension = ext
             # call init_meta and copy metadata from itself.  The datatype
             # being converted *to* will handle any metadata copying and
