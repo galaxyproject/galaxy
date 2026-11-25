@@ -760,7 +760,8 @@ class ExecutionTracker:
         collection_info = self.collection_info
         assert collection_info
         trans = self.trans
-        params.update(collection_info.collections)  # Replace datasets with source collections for labelling outputs.
+        # Replace datasets with source collections for labelling outputs.
+        params = {**params, **collection_info.collections}
 
         # trying to guess these filters at the collection levell is tricky because
         # the filter condition could vary from element to element. Just do best we

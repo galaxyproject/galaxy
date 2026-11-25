@@ -19,7 +19,6 @@ from contextlib import (
     contextmanager,
     nullcontext,
 )
-from copy import deepcopy
 from datetime import datetime
 from itertools import (
     chain,
@@ -2587,7 +2586,7 @@ class Tool(AbstractTool, UsesDictVisibleKeys, MaybeToolParameterBundle):
             # Planned before the first job's planner adds to its params, as a run precreates them.
             mapping_params = MappingParameters(request_template, all_params, tool_state, job_tool_states)
             tracker = ToolExecutionTracker(request_context, self, mapping_params, collection_info)
-            implicit_plans = tracker.plan_implicit_outputs(history, deepcopy(request_template))
+            implicit_plans = tracker.plan_implicit_outputs(history, request_template)
         job_planner = None
         if all_params:
             job_planner = tool_action.preview_output_planner(
