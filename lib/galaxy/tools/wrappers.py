@@ -7,6 +7,7 @@ from collections.abc import (
     Iterable,
     Iterator,
     KeysView,
+    Mapping,
     Sequence,
 )
 from functools import (
@@ -395,7 +396,10 @@ class DatasetFilenameWrapper(ToolParameterValueWrapper):
         io_type: str = "input",
         formats: Sequence[Union[str, "Data"]] | None = None,
         tool_evaluator: Optional["ToolEvaluator"] = None,
+        input_extensions: Mapping[int, str] | None = None,
     ) -> None:
+        """``input_extensions`` are the extensions the tool reads inputs as, by dataset id, when it isn't their own,
+        for when there is no ``compute_environment`` yet (when the job is created)."""
         dataset_instance: DatasetInstance | None = None
         if not dataset:
             self.dataset = cast(
@@ -432,6 +436,7 @@ class DatasetFilenameWrapper(ToolParameterValueWrapper):
                 # May be a 'FakeDatasetAssociation'
                 self.groups = set()
         self.compute_environment = compute_environment
+        self._input_extensions = input_extensions
         self.tool_evaluator = tool_evaluator
         # TODO: lazy initialize this...
         self.__io_type = io_type
@@ -621,9 +626,13 @@ class DatasetFilenameWrapper(ToolParameterValueWrapper):
             return getattr(self.dataset, key)
 
     def _extension_rewrite(self) -> str | None:
-        if self.__io_type != "input" or not self.compute_environment or not self:
+        if self.__io_type != "input" or not self:
             return None
-        return self.compute_environment.input_extension_rewrite(self.unsanitized)
+        if self.compute_environment:
+            return self.compute_environment.input_extension_rewrite(self.unsanitized)
+        if self._input_extensions and self.unsanitized.dataset:
+            return self._input_extensions.get(self.unsanitized.dataset.id)
+        return None
 
     @property
     def input_extension(self) -> str:

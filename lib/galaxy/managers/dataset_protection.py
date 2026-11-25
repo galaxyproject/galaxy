@@ -187,6 +187,11 @@ def _unsupported_tool_message(tool: "Tool") -> str:
     return f"Tool '{tool.name}' can't be used with encrypted datasets."
 
 
+def _decrypted_ext(dataset_instance: DatasetInstance) -> str:
+    """The extension tools read a decrypted input as: its inner format, ``data`` for the generic wrapper."""
+    return unwrap_crypt4gh_file_ext(dataset_instance.extension) or "data"
+
+
 def _job_outputs(job: Job) -> list[DatasetInstance]:
     """Every dataset a job produced, including discovered datasets and collection elements."""
     # HDAs and LDDAs have separate id sequences.
@@ -559,6 +564,21 @@ class DatasetProtectionManager:
         """
         return self._protected_inputs(tool, param_values)[0]
 
+    def tool_input_extensions(self, tool: "Tool", param_values: dict[str, Any]) -> dict[int, str]:
+        """The extensions the tool reads the inputs it decrypts as, by dataset id, as in the protection plan.
+
+        Empty for jobs decrypting nothing, and for jobs the input checks refuse.
+        """
+        try:
+            to_decrypt = self.inputs_needing_decryption(tool, param_values)
+        except ProtectionError:
+            return {}
+        return {
+            dataset_instance.dataset.id: _decrypted_ext(dataset_instance)
+            for dataset_instance in to_decrypt
+            if dataset_instance.dataset
+        }
+
     def _protected_inputs(
         self, tool: "Tool", param_values: dict[str, Any]
     ) -> tuple[list[DatasetInstance], list[DatasetInstance]]:
@@ -683,7 +703,7 @@ class DatasetProtectionManager:
         dataset = dataset_instance.dataset
         assert dataset
         staged_directory = os.path.join(inputs_directory, str(dataset.id))
-        inner_ext = unwrap_crypt4gh_file_ext(dataset_instance.extension) or "data"
+        inner_ext = _decrypted_ext(dataset_instance)
         staged_extra_files_path = os.path.join(staged_directory, "plaintext_files")
         source_extra_files_path = None
         extra_files: dict[str, ProtectedFile] = {}
