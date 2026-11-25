@@ -2,7 +2,10 @@
 
 from galaxy import model
 from galaxy.schema.tool_outputs import ToolOutputActions
-from galaxy.tools.output_actions import output_actions_of_job
+from galaxy.tools.output_actions import (
+    is_requested_output_change,
+    output_actions_of_job,
+)
 
 
 def _job_with(*post_job_actions: model.PostJobAction) -> model.Job:
@@ -38,3 +41,17 @@ def test_leaves_out_actions_copied_from_a_workflow_step():
     )
 
     assert output_actions_of_job(job) == {}
+
+
+def test_leaves_out_actions_a_tool_run_cannot_ask_for():
+    # e.g. runtime actions of a workflow job, copied onto the job that reruns it with remap
+    tag_with_space = model.PostJobAction("TagDatasetAction", output_name="out_file1", action_arguments={"tags": "a b"})
+    job = _job_with(
+        tag_with_space,
+        model.PostJobAction("RenameDatasetAction", output_name="out_file1", action_arguments={"newname": "x" * 256}),
+        model.PostJobAction("HideDatasetAction", output_name="out_file2"),
+    )
+
+    assert output_actions_of_job(job) == {"out_file2": ToolOutputActions(hide=True)}
+    # not restored on the rerun form, so a remap of this job keeps it
+    assert is_requested_output_change(tag_with_space) is False

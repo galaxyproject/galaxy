@@ -7,6 +7,8 @@ from typing import (
     TYPE_CHECKING,
 )
 
+from pydantic import ValidationError
+
 from galaxy.exceptions import RequestParameterInvalidException
 from galaxy.model import (
     Job,
@@ -78,8 +80,20 @@ def form_restores_output_changes(tool: "Tool") -> bool:
 
 
 def is_requested_output_change(pja: PostJobAction) -> bool:
-    """Whether ``pja`` is a rename, tag or hide asked for a tool run, not one copied from a workflow step."""
-    return pja.action_type in FIELD_BY_ACTION_TYPE and pja.workflow_step is None
+    """Whether ``pja`` is a rename, tag or hide asked for a tool run, not one copied from a workflow step.
+
+    Only such actions are restored on the rerun form, which sends them again; a remap keeps all others.
+    Actions the ``output_actions`` of a run can't express, e.g. runtime actions of a workflow with a
+    tag that has a space, come from elsewhere.
+    """
+    if pja.action_type not in FIELD_BY_ACTION_TYPE or pja.workflow_step is not None or not pja.output_name:
+        return False
+    field = FIELD_BY_ACTION_TYPE[pja.action_type]
+    try:
+        ToolOutputActions.model_validate({field: _value(field, pja.action_arguments or {})})
+    except ValidationError:
+        return False
+    return True
 
 
 def job_belongs_to_workflow(job: Job) -> bool:
