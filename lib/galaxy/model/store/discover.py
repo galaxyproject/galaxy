@@ -9,6 +9,7 @@ corresponding to files in other contexts.
 import abc
 import logging
 import os
+import traceback
 from collections.abc import (
     Callable,
     Iterable,
@@ -54,7 +55,6 @@ if TYPE_CHECKING:
         DatasetCollector,
         ToolMetadataDatasetCollector,
     )
-    from galaxy.job_execution.protection.outputs import OutputProtector
     from galaxy.model import DatasetInstance
     from galaxy.model.dataset_collections.builder import CollectionBuilder
     from galaxy.model.dataset_collections.structure import UninitializedTree
@@ -134,6 +134,73 @@ def ensure_job_path_in_job_directory(path: StrPath, job_directory: StrPath) -> N
         ensure_path_in_directory(absolute_path, real_job_directory)
 
 
+class OutputPersistence:
+    """How the outputs of a job are persisted, at every step persisting them: as the tool wrote them.
+
+    Jobs decrypting protected inputs persist them encrypted instead, see
+    :class:`galaxy.job_execution.protection.outputs.OutputProtector`.
+    """
+
+    # Whether tool output (stdout and stderr in dataset info and in the job) may be stored.
+    stores_tool_output = True
+    # Whether outputs are validated against their datatype, validation errors may quote the data.
+    validates_outputs = True
+    # Whether extra files are collected from wherever tools write them, see collect_extra_files.
+    # Otherwise exactly the extra files the strategy saw are stored.
+    collects_extra_files = True
+    # Whether job metadata reading the outputs is written, see write_job_metadata.
+    writes_job_metadata = True
+
+    def start(self, extended_metadata_collection: bool) -> None:
+        """Called before collecting the outputs of the job."""
+
+    def check_unnamed_outputs(self, unnamed_outputs: list[dict[str, Any]], job_directory: str) -> None:
+        """Called with the outputs the tool wrote without declaring them, before anything is stored."""
+
+    def format_exc(self) -> str:
+        """The traceback of the error being handled, as the job's user may see it."""
+        return traceback.format_exc()
+
+    def before_storing(
+        self,
+        dataset_instance: "DatasetInstance",
+        path: str,
+        extra_files_path: str | None = None,
+        link_data: bool = False,
+    ) -> None:
+        """Called before the file of an output, and its extra files, are stored."""
+
+    def before_storing_all(self, outputs: list[tuple["DatasetInstance", str | None, bool, str | None]]) -> None:
+        """Called before storing several outputs: ``(dataset_instance, path, link_data, extra_files_path)``.
+
+        The path is ``None`` for deferred outputs.
+        """
+
+    def before_storing_declared(
+        self, dataset_instance: "DatasetInstance", external_filename: str | None, link_data_only: bool
+    ) -> bool:
+        """Called before a declared output is queued for the object store.
+
+        Returns whether it is stored already, e.g. while discovering outputs (assign_primary_output).
+        """
+        return False
+
+    def tool_provided_attributes(self, attributes: dict[str, Any]) -> dict[str, Any]:
+        """The attributes the tool provided for a declared output that may be set."""
+        return attributes
+
+    def discovered_attributes(self, dataset_instance: "DatasetInstance", attributes: dict[str, Any]) -> dict[str, Any]:
+        """The attributes of a discovered output that may be set."""
+        return attributes
+
+    def finish(self, dataset_instances: list["DatasetInstance"], job_directory: str) -> bool:
+        """Called once every output is stored, returns whether all of them were persisted as they must be."""
+        return True
+
+
+PLAIN_OUTPUT_PERSISTENCE = OutputPersistence()
+
+
 class ModelPersistenceContext(metaclass=abc.ABCMeta):
     """Class for creating datasets while finding files.
 
@@ -148,8 +215,7 @@ class ModelPersistenceContext(metaclass=abc.ABCMeta):
     allows_external_output_paths: bool = False
     # Directory a JSON MetadataTempFile in dataset attributes may be read from; None rejects them.
     metadata_tmp_files_dir: str | None = None
-    # Set for jobs reading protected datasets, protects outputs before they are persisted.
-    output_protector: Optional["OutputProtector"] = None
+    output_persistence: OutputPersistence = PLAIN_OUTPUT_PERSISTENCE
 
     def get_job(self) -> galaxy.model.Job | None:
         return getattr(self, "job", None)
@@ -338,8 +404,7 @@ class ModelPersistenceContext(metaclass=abc.ABCMeta):
             if isinstance(datatype, Directory):
                 # Settle the layout while the files are still in the job's directory.
                 datatype.groom_directory_content(extra_files)
-        if self.output_protector:
-            self.output_protector.protect(primary_data, filename, extra_files, link_data=link_data)
+        self.output_persistence.before_storing(primary_data, filename, extra_files, link_data=link_data)
         # Move data from temp location to dataset location
         if not link_data:
             dataset = primary_data.dataset
@@ -369,12 +434,7 @@ class ModelPersistenceContext(metaclass=abc.ABCMeta):
     def set_datasets_metadata(self, datasets, datasets_attributes=None, overwrite: bool = True):
         datasets_attributes = datasets_attributes or [{} for _ in datasets]
         for primary_data, dataset_attributes in zip(datasets, datasets_attributes):
-            if self.output_protector and (protected_ext := self.output_protector.protected_ext(primary_data)):
-                # The data is encrypted now: keep the protected datatype.
-                dataset_attributes = {
-                    **self.output_protector.without_tool_metadata(dataset_attributes),
-                    "ext": protected_ext,
-                }
+            dataset_attributes = self.output_persistence.discovered_attributes(primary_data, dataset_attributes)
             # add tool/metadata provided information
             if dataset_attributes:
                 # TODO: discover_files should produce a match that encorporates this -
@@ -595,15 +655,7 @@ class ModelPersistenceContext(metaclass=abc.ABCMeta):
             if extra_file:
                 extra_file = safe_path_from_directory(extra_file, self.job_working_directory)
             outputs.append((dataset, path, link_data_only, extra_file))
-        if self.output_protector:
-            # Protect the whole chunk first, nothing unprotected may reach the object store.
-            to_protect: list[tuple[DatasetInstance, str, str | None, bool]] = []
-            for dataset, path, link_data_only, extra_file in outputs:
-                if path:
-                    to_protect.append((dataset, path, extra_file, link_data_only))
-                else:
-                    self.output_protector.record_deferred(dataset)
-            self.output_protector.protect_all(to_protect)
+        self.output_persistence.before_storing_all(outputs)
         for dataset, path, link_data_only, extra_file in outputs:
             assert dataset.dataset
             object_store_id = self.override_object_store_id(output_name)

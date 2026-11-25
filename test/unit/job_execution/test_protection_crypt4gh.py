@@ -36,6 +36,7 @@ from galaxy.job_execution.protection.crypt4gh import (
 )
 from galaxy.job_execution.protection.metadata_files import create_metadata_files
 from galaxy.job_execution.protection.outputs import (
+    output_persistence_for_job,
     OutputProtector,
     SIDECAR_FILE,
 )
@@ -50,6 +51,7 @@ from galaxy.model import (
     set_datatypes_registry,
 )
 from galaxy.model.none_like import NoneDataset
+from galaxy.model.store.discover import PLAIN_OUTPUT_PERSISTENCE
 from galaxy.util import galaxy_directory
 from galaxy.util.bunch import Bunch
 from galaxy_test.base.crypt4gh import (
@@ -635,6 +637,13 @@ def registry(sample_registry):
     # loads another registry.
     set_datatypes_registry(sample_registry)
     return sample_registry
+
+
+def test_jobs_without_protection_plan_persist_outputs_as_written(tmp_path, registry):
+    assert output_persistence_for_job({}, registry) is PLAIN_OUTPUT_PERSISTENCE
+    # A protected job whose plan went missing must not store its outputs as written.
+    with pytest.raises(ProtectionError, match="protection plan of this job is missing"):
+        output_persistence_for_job({"protection_plan": str(tmp_path / "missing.json")}, registry)
 
 
 @pytest.mark.parametrize(

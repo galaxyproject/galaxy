@@ -13,6 +13,7 @@ further jobs.
 import logging
 import os
 import shutil
+import sys
 from typing import (
     Annotated,
     Any,
@@ -29,6 +30,10 @@ from pydantic import (
 
 from galaxy.datatypes import sniff
 from galaxy.datatypes.crypt4gh import metadata_file_names
+from galaxy.model.store.discover import (
+    OutputPersistence,
+    PLAIN_OUTPUT_PERSISTENCE,
+)
 from galaxy.util.crypt4gh import (
     check_crypt4gh,
     CRYPT4GH_FILE_EXT,
@@ -40,6 +45,8 @@ from . import (
     ProtectionError,
     ProtectionPlan,
     user_message,
+    user_traceback,
+    UserTracebackFilter,
     write_private_file,
 )
 from .crypt4gh import Crypt4GHJobRuntime
@@ -116,7 +123,21 @@ class ProtectionSidecar(BaseModel):
             return None
 
 
-class OutputProtector:
+def output_persistence_for_job(metadata_params: dict[str, Any], datatypes_registry: "Registry") -> OutputPersistence:
+    """How the metadata script persists the outputs of the job: protected for jobs with a protection plan."""
+    return OutputProtector.for_job(metadata_params, datatypes_registry) or PLAIN_OUTPUT_PERSISTENCE
+
+
+class OutputProtector(OutputPersistence):
+    """Persist the outputs of a job decrypting protected inputs encrypted, and nothing derived from the plaintext."""
+
+    # Tool output, validation errors and job metadata may hold decrypted data.
+    stores_tool_output = False
+    validates_outputs = False
+    writes_job_metadata = False
+    # Store exactly the extra files that were protected, not whatever directory collect_extra_files() would find.
+    collects_extra_files = False
+
     def __init__(self, runtime: Crypt4GHJobRuntime, datatypes_registry: "Registry"):
         self.runtime = runtime
         self.datatypes_registry = datatypes_registry
@@ -137,6 +158,56 @@ class OutputProtector:
     @property
     def verbose_errors(self) -> bool:
         return self.runtime.plan.recryptor.verbose_errors
+
+    def start(self, extended_metadata_collection: bool) -> None:
+        if not extended_metadata_collection:
+            raise ProtectionError("Outputs of protected jobs can only be protected with extended metadata collection.")
+        # The job's stderr is shown to users, and error messages may quote decrypted data. Protected jobs
+        # collect metadata in a process of their own (the 'extended' strategy), the filter goes away with it.
+        for handler in logging.getLogger().handlers:
+            handler.addFilter(UserTracebackFilter(self.verbose_errors))
+
+    def check_unnamed_outputs(self, unnamed_outputs: list[dict[str, Any]], job_directory: str) -> None:
+        if unnamed_outputs:
+            raise self.fail(job_directory, "Tools writing unnamed outputs can't be used with encrypted datasets.")
+
+    def format_exc(self) -> str:
+        error = sys.exc_info()[1]
+        assert error
+        return user_traceback(error, self.verbose_errors)
+
+    def before_storing(
+        self,
+        dataset_instance: "DatasetInstance",
+        path: str,
+        extra_files_path: str | None = None,
+        link_data: bool = False,
+    ) -> None:
+        self.protect(dataset_instance, path, extra_files_path, link_data=link_data)
+
+    def before_storing_all(self, outputs: list[tuple["DatasetInstance", str | None, bool, str | None]]) -> None:
+        # Protect them all first, nothing unprotected may reach the object store.
+        to_protect: list[tuple[DatasetInstance, str, str | None, bool]] = []
+        for dataset_instance, path, link_data, extra_files_path in outputs:
+            if path:
+                to_protect.append((dataset_instance, path, extra_files_path, link_data))
+            else:
+                self.record_deferred(dataset_instance)
+        self.protect_all(to_protect)
+
+    def before_storing_declared(
+        self, dataset_instance: "DatasetInstance", external_filename: str | None, link_data_only: bool
+    ) -> bool:
+        return self.protect_declared(dataset_instance, external_filename, link_data_only)
+
+    def tool_provided_attributes(self, attributes: dict[str, Any]) -> dict[str, Any]:
+        return self.without_tool_metadata(attributes)
+
+    def discovered_attributes(self, dataset_instance: "DatasetInstance", attributes: dict[str, Any]) -> dict[str, Any]:
+        if protected_ext := self.protected_ext(dataset_instance):
+            # The data is encrypted now: keep the protected datatype.
+            return {**self.without_tool_metadata(attributes), "ext": protected_ext}
+        return attributes
 
     def protect(
         self,
