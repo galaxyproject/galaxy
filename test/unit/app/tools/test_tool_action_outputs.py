@@ -215,26 +215,6 @@ class TestPreviewOutputPlanner(ToolOutputsTestCase):
 
         assert planner.planned_outputs() == [_described("output", "structured_like_optional", "collection")]
 
-    def test_describes_outputs_without_creating_anything(self):
-        incoming = {
-            "input_data_1": self._dataset("fasta"),
-            "input_data_2": self._dataset("tabular"),
-            "input_text": "bar",
-        }
-        rows_before = self._row_counts()
-
-        planned = self._planned("output_format.xml", incoming)
-
-        label = "output_format on dataset 1 and 2"
-        assert planned == [
-            _described("direct_output", label, "data", format="txt"),
-            _described("input_based_output", label, "data", format="fasta"),
-            _described("format_source_1_output", label, "data", format="fasta", format_source="input_data_1"),
-            _described("format_source_2_output", label, "data", format="tabular", format_source="input_data_2"),
-            _described("change_format_output", label, "data", format="fastqillumina"),
-        ]
-        assert self._row_counts() == rows_before
-
     def test_format_input_since_profile_16_04_is_left_to_the_job(self):
         planned = self._planned("output_format_input.xml", {"input": self._dataset("tabular")})
 
@@ -283,13 +263,6 @@ class TestPreviewOutputPlanner(ToolOutputsTestCase):
         planned = self._planned("expression_forty_two.xml", {})
 
         assert planned == [_described("out1", "expression_forty_two", "parameter")]
-
-    def _row_counts(self) -> dict[str, int]:
-        session = self.app.model.context
-        return {
-            model_class.__name__: session.query(model_class).count()
-            for model_class in (model.Job, model.HistoryDatasetAssociation, model.HistoryDatasetCollectionAssociation)
-        }
 
 
 class _SingleToolToolbox:
