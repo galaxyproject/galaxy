@@ -30,6 +30,7 @@ from galaxy.model import (
     DatasetCollectionElement,
     DatasetCollectionInstance,
     DatasetInstance,
+    datatype_for_extension,
     HasTags,
     HistoryDatasetCollectionAssociation,
     MetadataFile,
@@ -467,6 +468,8 @@ class DatasetFilenameWrapper(ToolParameterValueWrapper):
 
     @property
     def file_ext(self) -> str:
+        if extension := self._extension_rewrite():
+            return str(getattr(self._datatype, "file_ext_export_alias", extension))
         return str(
             getattr(
                 self.unsanitized.datatype,
@@ -559,7 +562,14 @@ class DatasetFilenameWrapper(ToolParameterValueWrapper):
                 log.warning(
                     f"Datatype class not found for extension '{e}', which is used as parameter of 'is_of_type()' method"
                 )
-        return self.dataset.datatype.matches_any(datatypes)
+        return self._datatype.matches_any(datatypes)
+
+    @property
+    def _datatype(self) -> "Data":
+        """The datatype of the dataset as the tool reads it, e.g. the inner format of a decrypted input."""
+        if extension := self._extension_rewrite():
+            return datatype_for_extension(extension, self.datatypes_registry)
+        return self.dataset.datatype
 
     def __str__(self) -> str:
         return self._path_or_uri()
@@ -599,8 +609,22 @@ class DatasetFilenameWrapper(ToolParameterValueWrapper):
             return getattr(self.dataset, key)
         elif key == "serialize":
             return self.serialize
+        elif key in ("ext", "extension") and (extension := self._extension_rewrite()):
+            return extension
+        elif key == "datatype":
+            return self._datatype
         else:
             return getattr(self.dataset, key)
+
+    def _extension_rewrite(self) -> str | None:
+        if self.__io_type != "input" or not self.compute_environment or not self:
+            return None
+        return self.compute_environment.input_extension_rewrite(self.unsanitized)
+
+    @property
+    def input_extension(self) -> str:
+        """The extension of the dataset as the tool reads it, e.g. the inner format of a decrypted input."""
+        return self._extension_rewrite() or self.unsanitized.extension
 
     def __bool__(self) -> bool:
         return bool(self.dataset)
@@ -837,7 +861,7 @@ class DatasetCollectionWrapper(ToolParameterValueWrapper, HasDatasets):
     ) -> list[list[Any]]:
         """Identifiers, extension, path and metadata files of each dataset, nested collections flattened."""
         return [
-            [row.identifiers, row.element.unsanitized.extension, row.path, row.element.all_metadata_files]
+            [row.identifiers, row.element.input_extension, row.path, row.element.all_metadata_files]
             for row in self._dataset_rows
         ]
 
@@ -873,7 +897,7 @@ class DatasetCollectionWrapper(ToolParameterValueWrapper, HasDatasets):
         name_allowance = len(self.name or "") + 1 if include_collection_name else 0
         safe_element_identifiers = []
         for row in self._dataset_rows:
-            extension = row.element.unsanitized.extension
+            extension = row.element.input_extension
             datatype = self.datatypes_registry.get_datatype_by_extension(extension)
             if datatype:
                 extension = getattr(datatype, "file_ext_export_alias", extension)
