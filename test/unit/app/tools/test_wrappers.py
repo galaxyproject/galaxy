@@ -35,6 +35,7 @@ from galaxy.tools.parameters.wrapped_json import data_collection_input_to_path
 from galaxy.tools.wrappers import (
     DatasetCollectionWrapper,
     DatasetFilenameWrapper,
+    DatasetListWrapper,
     InputValueWrapper,
     RawObjectWrapper,
     SelectToolParameterWrapper,
@@ -224,6 +225,19 @@ def test_dataset_wrapper():
     assert wrapper.file_name == MOCK_DATASET_PATH
 
     assert wrapper.ext == MOCK_DATASET_EXT
+
+
+def test_dataset_wrappers_read_inputs_as_given_before_the_job_has_a_compute_environment(sample_datatypes_registry):
+    # As when the job is created, for decrypted inputs read in their inner format.
+    hda = _hda_at("/galaxy/reads.dat", ext="txt")
+    hda.dataset.id = 7
+    input_extensions = {7: "bam"}
+    wrapper = DatasetFilenameWrapper(
+        hda, datatypes_registry=_sample_datatypes_registry(), input_extensions=input_extensions
+    )
+    list_wrapper = DatasetListWrapper(None, [hda], input_extensions=input_extensions)
+    assert (wrapper.ext, wrapper.datatype.file_ext, wrapper.is_of_type("bam")) == ("bam", "bam", True)
+    assert [element.ext for element in list_wrapper] == ["bam"]
 
 
 @pytest.mark.parametrize(

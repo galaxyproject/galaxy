@@ -34,6 +34,7 @@ PLAINTEXT_2 = b"@read2\nTTTT\n+\nIIII\n"
 SORTED_BAM = os.path.join(galaxy_directory(), "test-data", "1.bam")
 BAI_MAGIC = b"BAI\x01"
 BGZF_MAGIC = b"\x1f\x8b\x08\x04"
+OUTPUTS_FROM_BAM_INPUT_EXT = ["described", "described_by_template", "described_by_type", "only_for_bam"]
 
 
 class BaseCrypt4GHExecutionIntegrationTestCase(integration_util.IntegrationTestCase):
@@ -390,6 +391,57 @@ class TestCrypt4GHExecutionIntegration(BaseCrypt4GHExecutionIntegrationTestCase)
             # Created by the job when the BAM needs one, the tool can't tell which index it gets.
             "element0.bam.bam.csi missing",
         ]
+
+    def test_outputs_chosen_from_the_input_extension_match_the_command(self, history_id):
+        with open(SORTED_BAM, "rb") as f:
+            dataset = self._upload_authorized(history_id, f.read(), name="reads.bam.c4gh")
+        response = self._run_outputs_from_input_ext(history_id, {"src": "hda", "id": dataset["id"]})
+        self._assert_status_code_is(response, 200)
+        # Created with the job, like the command they see the decrypted input as a BAM.
+        outputs = {output["output_name"]: output for output in response.json()["outputs"]}
+        assert sorted(outputs) == OUTPUTS_FROM_BAM_INPUT_EXT
+        job, _ = self._wait_for_job(history_id, response)
+        assert job["state"] == "ok", job
+        for name in ("described", "described_by_template", "described_by_type"):
+            described = self.dataset_populator.get_history_dataset_details(history_id, content_id=outputs[name]["id"])
+            assert described["extension"] == "tabular.c4gh", name
+            assert self._decrypted_content(history_id, described) == b"bam\n"
+
+        # A reused job gets the outputs of the job it reuses.
+        response = self._run_outputs_from_input_ext(
+            history_id, {"src": "hda", "id": dataset["id"]}, use_cached_job=True
+        )
+        self._assert_status_code_is(response, 200)
+        assert sorted(output["output_name"] for output in response.json()["outputs"]) == OUTPUTS_FROM_BAM_INPUT_EXT
+        reused, _ = self._wait_for_job(history_id, response)
+        assert reused["copied_from_job_id"] == job["id"]
+
+    def test_outputs_chosen_from_the_input_extension_are_collected_when_mapping_over_a_list(self, history_id):
+        with open(SORTED_BAM, "rb") as f:
+            bam = f.read()
+        datasets = [self._upload_authorized(history_id, bam, name=f"reads{i}.bam.c4gh") for i in range(2)]
+        hdca = self._create_list(history_id, *datasets)
+        response = self._run_outputs_from_input_ext(
+            history_id, {"batch": True, "values": [{"src": "hdca", "id": hdca["id"]}]}
+        )
+        self._assert_status_code_is(response, 200)
+        implicit_collections = {c["output_name"]: c for c in response.json()["implicit_collections"]}
+        assert sorted(implicit_collections) == OUTPUTS_FROM_BAM_INPUT_EXT
+        for job in response.json()["jobs"]:
+            self.dataset_populator.wait_for_job(job["id"], assert_ok=True)
+        # Labels see the element identifiers, like for inputs the jobs don't decrypt.
+        described = self.dataset_populator.get_history_collection_details(
+            history_id, content_id=implicit_collections["described"]["id"]
+        )
+        assert [element["object"]["name"] for element in described["elements"]] == [
+            "element0 described",
+            "element1 described",
+        ]
+
+    def _run_outputs_from_input_ext(self, history_id: str, input1: dict, **kwds):
+        return self.dataset_populator.run_tool_raw(
+            "crypt4gh_outputs_from_input_ext", {"input1": input1}, history_id, **kwds
+        )
 
     def test_tools_writing_unnamed_outputs_are_refused(self, history_id):
         dataset = self._upload_authorized(history_id, PLAINTEXT_1)

@@ -627,6 +627,9 @@ class DefaultToolAction(ToolAction):
         if not skip and completed_job is None:
             # Skipped and reused jobs don't decrypt anything.
             app.dataset_protection.check_job_inputs(trans.user, tool, incoming)
+        # Outputs decided now (filters, formats, labels) see inputs as the tool's command does, also for skipped
+        # and reused jobs, so that they get the outputs of the jobs they stand for.
+        input_extensions = app.dataset_protection.tool_input_extensions(tool, incoming)
         # Build name for output datasets based on tool name and input names
         on_text = self._get_on_text(inp_data, inp_dataset_collections)
         if not completed_job:
@@ -652,6 +655,7 @@ class DefaultToolAction(ToolAction):
             job_params=job_params,
             mapping_over=dataset_collection_elements is not None,
             input_collection_parameters=input_collection_parameters,
+            input_extensions=input_extensions,
         )
         on_text = planner.on_text
         input_collections = planner.input_collections
@@ -1098,10 +1102,14 @@ class DefaultToolAction(ToolAction):
         mapping_over: bool = False,
         input_collection_parameters: dict[str, BaseDataToolParameter] | None = None,
         unconverted_inputs: Iterable[str] = (),
+        input_extensions: Mapping[int, str] | None = None,
     ) -> OutputPlanner:
-        """Return the planner of the outputs of a job with the prepared ``incoming`` and inputs."""
+        """Return the planner of the outputs of a job with the prepared ``incoming`` and inputs.
+
+        :param input_extensions: the extensions the tool reads inputs as (by dataset id) when it isn't their own
+        """
         # wrapped params are used by change_format action and by output.label; only perform this wrapping once, as needed
-        wrapped_params = self._wrapped_params(trans, tool, incoming, inp_data)
+        wrapped_params = self._wrapped_params(trans, tool, incoming, inp_data, input_extensions)
         return OutputPlanner(
             trans,
             tool,
@@ -1118,6 +1126,7 @@ class DefaultToolAction(ToolAction):
             mapping_over=mapping_over,
             input_collection_parameters=input_collection_parameters or {},
             unconverted_inputs=unconverted_inputs,
+            input_extensions=input_extensions,
         )
 
     def preview_output_planner(
@@ -1153,6 +1162,8 @@ class DefaultToolAction(ToolAction):
         input_ext = self._add_input_details(tool, incoming, inp_data)
         # Finding the chromosome lengths can convert the fasta of a custom build.
         incoming[CHROM_INFO] = None
+        # The preview sees inputs as the tool's command would, like a run.
+        input_extensions = trans.app.dataset_protection.tool_input_extensions(tool, incoming)
         return self._output_planner(
             trans,
             tool,
@@ -1166,6 +1177,7 @@ class DefaultToolAction(ToolAction):
             mapping_over=collection_info is not None,
             input_collection_parameters=input_collection_parameters,
             unconverted_inputs=input_conversions.names,
+            input_extensions=input_extensions,
         )
 
     def _wrapped_params(
@@ -1174,8 +1186,11 @@ class DefaultToolAction(ToolAction):
         tool: "Tool",
         incoming: "ToolStateJobInstancePopulatedT",
         input_datasets: LegacyUnprefixedDict | None = None,
+        input_extensions: Mapping[int, str] | None = None,
     ) -> WrappedParameters:
-        wrapped_params = WrappedParameters(trans, tool, incoming, input_datasets=input_datasets)
+        wrapped_params = WrappedParameters(
+            trans, tool, incoming, input_datasets=input_datasets, input_extensions=input_extensions
+        )
         return wrapped_params
 
     def _get_on_text(self, inp_data, inp_dataset_collections):

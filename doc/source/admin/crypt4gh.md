@@ -409,7 +409,8 @@ Limitations:
 - Tools see the inner format of decrypted inputs in `$input.ext`,
   `$input.file_ext`, `$input.datatype` and `$input.is_of_type()` (for example
   `fastqsanger` for a `fastqsanger.c4gh` dataset), and the decrypted file name
-  carries it too. Inputs passed encrypted keep the wrapper datatype.
+  carries it too. So do output filters, `change_format` and output labels when
+  the job is created. Inputs passed encrypted keep the wrapper datatype.
 - Encrypted datasets only have metadata about their encryption, and the metadata
   files of their format, such as BAM indexes (`$input.metadata.bam_index`),
   encrypted. Other metadata derived from their content is never stored: tools
