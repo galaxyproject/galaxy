@@ -693,7 +693,14 @@ class JobLike:
         job_stdout=None,
         job_stderr=None,
         job_messages: list[AnyJobMessage] | None = None,
+        *,
+        store_tool_output: bool,
     ):
+        """Store the streams of the job, without tool output if ``store_tool_output`` is false.
+
+        The tool output of jobs decrypting protected inputs may hold decrypted data.
+        """
+
         def shrink_and_unicodify(what, stream):
             if stream and len(stream) > galaxy.util.DATABASE_MAX_STRING_SIZE:
                 log.info(
@@ -705,7 +712,7 @@ class JobLike:
                 )
             return galaxy.util.shrink_and_unicodify(stream)
 
-        if getattr(self, "protection_scheme", None):
+        if not store_tool_output:
             tool_stdout = tool_stderr = PROTECTED_TOOL_STREAM
             if job_messages is not None:
                 job_messages = without_tool_output(job_messages)

@@ -79,6 +79,7 @@ from galaxy.job_execution.output_collect import (
 )
 from galaxy.job_execution.protection import (
     DATATYPES_CONFIG_FILENAME,
+    JobProtectionPolicy,
     PLAN_FILENAME,
     ProtectionDestination,
     ProtectionError,
@@ -1335,10 +1336,14 @@ class MinimalJobWrapper(HasResourceParameters):
         return self._dependency_shell_commands
 
     @property
+    def protection(self) -> JobProtectionPolicy:
+        """How the job keeps the data it decrypts safe, see :class:`JobProtectionPolicy`."""
+        return self.app.dataset_protection.job_policy(self.get_job())
+
+    @property
     def cleanup_job(self):
         """Remove the job after it is complete, should return "always", "onsuccess", or "never"."""
-        if self.get_job().protection_scheme:
-            # The job directory may hold decrypted data, never keep it around.
+        if not self.protection.keeps_job_directory:
             return "always"
         return self.get_destination_configuration("cleanup_job", DEFAULT_CLEANUP_JOB)
 
@@ -1356,12 +1361,6 @@ class MinimalJobWrapper(HasResourceParameters):
     @property
     def use_metadata_binary(self):
         return util.asbool(self.get_destination_configuration("use_metadata_binary", "False"))
-
-    def protection_setup_failure(self) -> str | None:
-        """Why decrypting the protected inputs of the job failed, if it did: the tool never ran."""
-        if not self.get_job().protection_scheme:
-            return None
-        return self.app.dataset_protection.setup_failure(self.working_directory)
 
     def can_split(self):
         # Should the job handler split this job up?
@@ -1545,8 +1544,7 @@ class MinimalJobWrapper(HasResourceParameters):
             and job.user
             and job.tool_id
             and not tool_evaluator.consumes_names
-            # Outputs of protected jobs are encrypted for the job's user, never reuse them.
-            and not job.protection_scheme
+            and self.protection.may_use_cached_job
         ):
             # search again, now we know tool doesn't require name match
             assert self.tool
@@ -1668,13 +1666,13 @@ class MinimalJobWrapper(HasResourceParameters):
             return
 
         jwd = JobWorkingDirectory(job, self.object_store)
-        if job.protection_scheme:
-            # An interrupted protected job may have left decrypted data behind, never keep it.
+        if not self.protection.keeps_job_directory:
+            # E.g. decrypted data an interrupted protected job left behind.
             if jwd.delete():
-                log.debug("(%s) Previous working directory of protected job deleted", self.job_id)
+                log.debug("(%s) Previous working directory deleted", self.job_id)
             else:
                 log.error(
-                    "(%s) Could not delete the previous working directory %s of a protected job",
+                    "(%s) Could not delete the previous working directory %s",
                     self.job_id,
                     self.working_directory,
                 )
@@ -1829,8 +1827,7 @@ class MinimalJobWrapper(HasResourceParameters):
                     self.outputs_to_working_directory
                     and not self.__link_file_check()
                     and working_directory_exists
-                    # Outputs of protected jobs are only stored once encrypted, what the tool wrote may be plaintext.
-                    and not job.protection_scheme
+                    and self.protection.stores_outputs_of_failed_jobs
                 ):
                     for dataset_path in self.job_io.get_output_fnames():
                         try:
@@ -1842,15 +1839,18 @@ class MinimalJobWrapper(HasResourceParameters):
                             log.warning("fail(): Not moving %s: %s", dataset_path.false_path, e)
             except Exception as e:
                 log.exception(str(e))
-            if job.protection_scheme:
+            protection = self.protection
+            if not protection.stores_outputs_of_failed_jobs:
+                # The policy cleans up what the tool wrote instead.
                 try:
-                    if protection_error := self.app.dataset_protection.fail_job(job, self.working_directory):
+                    if protection_error := protection.fail(job, self.working_directory):
                         # Keep why the job failed, the protection errors are a consequence of it.
                         message = f"{message} {protection_error}" if message else protection_error
                 except Exception:
                     log.exception(
                         "(%s) fail(): Could not remove the outputs of a failed protected job", self.get_id_tag()
                     )
+                # Before refreshing the outputs below, which would discard the removal of their data.
                 self.sa_session.flush()
             # finish() sets the total size of the outputs in the same transaction that charges them to the user,
             # so outputs without a total size haven't been charged yet
@@ -1891,7 +1891,13 @@ class MinimalJobWrapper(HasResourceParameters):
             job.info = message
             # TODO: Put setting the stdout, stderr, and exit code in one place
             # (not duplicated with the finish method).
-            job.set_streams(tool_stdout, tool_stderr, job_stdout=job_stdout, job_stderr=job_stderr)
+            job.set_streams(
+                tool_stdout,
+                tool_stderr,
+                job_stdout=job_stdout,
+                job_stderr=job_stderr,
+                store_tool_output=self.protection.stores_tool_output,
+            )
             # Let the exit code be Null if one is not provided:
             if exit_code is not None:
                 job.exit_code = exit_code
@@ -2409,8 +2415,7 @@ class MinimalJobWrapper(HasResourceParameters):
         dataset.blurb = "done"
         dataset.peek = "no peek"
         dataset.info = dataset.info or ""
-        # Tool output of protected jobs may contain decrypted data, keep it out of the dataset info.
-        if not job.protection_scheme:
+        if self.protection.stores_tool_output:
             if context["stdout"].strip():
                 # Ensure white space between entries
                 dataset.info = f"{dataset.info.rstrip()}\n{context['stdout'].strip()}"
@@ -2542,7 +2547,7 @@ class MinimalJobWrapper(HasResourceParameters):
             # the tasks failed. So include the stderr, stdout, and exit code:
             return fail()
 
-        if setup_failure := self.protection_setup_failure():
+        if setup_failure := self.protection.setup_failure(self.working_directory):
             # The tool never ran, there are no outputs to collect. Runners only staging back
             # outputs_populated (Pulsar with remote extended metadata) don't see missing tool streams.
             return self.fail(
@@ -2623,7 +2628,7 @@ class MinimalJobWrapper(HasResourceParameters):
         job_context = ExpressionContext(dict(stdout=tool_stdout, stderr=tool_stderr))
         assert self.tool is not None
         # Importing the compute host's report may purge outputs too, protected jobs check its claims against these.
-        purged_outputs = self.app.dataset_protection.purged_outputs(job) if job.protection_scheme else set()
+        purged_outputs = self.protection.purged_outputs(job)
         if extended_metadata:
             # Commit the tool's streams and messages first, so that a refused or failed import can roll back
             # everything it imported.
@@ -2785,9 +2790,7 @@ class MinimalJobWrapper(HasResourceParameters):
                 for existing in job_messages
             ):
                 job.job_messages = [*job_messages, message]
-        if job.protection_scheme and (
-            protection_error := self.app.dataset_protection.finish_job(job, self.working_directory, purged_outputs)
-        ):
+        if protection_error := self.protection.finish(job, self.working_directory, purged_outputs):
             log.warning("(%s) Protected job failed: %s", self.get_id_tag(), protection_error)
             final_job_state = job.states.ERROR
             job.info = protection_error
@@ -2997,7 +3000,12 @@ class MinimalJobWrapper(HasResourceParameters):
         # Store the modified stdout and stderr in the job:
         if job is not None:
             job.set_streams(
-                tool_stdout, tool_stderr, job_messages=job_messages, job_stdout=job_stdout, job_stderr=job_stderr
+                tool_stdout,
+                tool_stderr,
+                job_messages=job_messages,
+                job_stdout=job_stdout,
+                job_stderr=job_stderr,
+                store_tool_output=self.protection.stores_tool_output,
             )
 
         return state
@@ -3687,7 +3695,7 @@ class TaskWrapper(JobWrapper):
             task.state = task.states.ERROR
 
         # Save stdout and stderr
-        task.set_streams(stdout, stderr)
+        task.set_streams(stdout, stderr, store_tool_output=self.protection.stores_tool_output)
         self._collect_metrics(task)
         task.exit_code = tool_exit_code
         task.command_line = self.command_line

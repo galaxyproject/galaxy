@@ -6,6 +6,7 @@ import tempfile
 import time
 
 from galaxy import model
+from galaxy.job_execution.protection import NO_JOB_PROTECTION
 from galaxy.jobs.job_destination import JobDestination
 from galaxy.util import bunch
 
@@ -92,6 +93,10 @@ class MockJobWrapper:
 
     def prepare(self, compute_environment=None, protection_destination=None):
         self.prepare_called = True
+
+    @property
+    def protection(self):
+        return NO_JOB_PROTECTION
 
     def set_external_id(self, external_id, **kwd):
         self.job.job_runner_external_id = external_id

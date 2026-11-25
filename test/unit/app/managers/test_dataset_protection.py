@@ -35,11 +35,13 @@ from galaxy.managers.dataset_protection import (
     DatasetProtectionManager,
     JOB_TTL_MARGIN,
     KEY_SERVICE_EXPIRY_MARGIN,
+    ProtectedJobPolicy,
     validate_crypt4gh_grant,
 )
 from galaxy.model import (
     DatasetInstance,
     DatasetProtectionGrant,
+    Job,
     User,
 )
 from galaxy.schema.dataset_protection import Crypt4GHGrantPayload
@@ -163,6 +165,17 @@ def _manager(walltime=None):
     )
     manager.get_grant = mock.MagicMock(return_value=None)  # type: ignore[method-assign]
     return manager
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+@pytest.mark.parametrize("scheme", ["crypt4gh", None])
+def test_jobs_get_the_policy_of_their_recorded_protection_scheme(scheme, enabled):
+    manager = DatasetProtectionManager(cast(GalaxyAppConfiguration, Bunch(crypt4gh_enabled=enabled)), mock.MagicMock())
+    policy = manager.job_policy(cast(Job, Bunch(protection_scheme=scheme)))
+    # Jobs prepared before protection was disabled still decrypted their inputs.
+    assert isinstance(policy, ProtectedJobPolicy) is bool(scheme)
+    assert policy.stores_tool_output is not bool(scheme)
+    assert policy.keeps_job_directory is not bool(scheme)
 
 
 def _job(*outputs):

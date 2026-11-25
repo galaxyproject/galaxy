@@ -48,6 +48,8 @@ from galaxy.exceptions import (
 from galaxy.job_execution.protection import (
     CRYPT4GH_SCHEME,
     DATATYPES_CONFIG_FILENAME,
+    JobProtectionPolicy,
+    NO_JOB_PROTECTION,
     protected_inputs_directory,
     ProtectedFile,
     ProtectedInput,
@@ -397,6 +399,33 @@ def validate_crypt4gh_grant(payload: Crypt4GHGrantPayload, job_margin: timedelta
     )
 
 
+class ProtectedJobPolicy(JobProtectionPolicy):
+    """The policy of jobs decrypting protected inputs: what they decrypt never stays in Galaxy unprotected."""
+
+    # The job directory and the tool output may hold decrypted data.
+    keeps_job_directory = False
+    stores_tool_output = False
+    # Their outputs are encrypted for the job's user.
+    may_use_cached_job = False
+    # What the tool wrote may be plaintext, outputs are only stored once encrypted.
+    stores_outputs_of_failed_jobs = False
+
+    def __init__(self, manager: "DatasetProtectionManager"):
+        self.manager = manager
+
+    def setup_failure(self, job_directory: str) -> str | None:
+        return self.manager.setup_failure(job_directory)
+
+    def purged_outputs(self, job: Job) -> set[str]:
+        return self.manager.purged_outputs(job)
+
+    def fail(self, job: Job, job_directory: str) -> str | None:
+        return self.manager.fail_job(job, job_directory)
+
+    def finish(self, job: Job, job_directory: str, purged_outputs: set[str]) -> str | None:
+        return self.manager.finish_job(job, job_directory, purged_outputs)
+
+
 class DatasetProtectionManager:
     def __init__(
         self, config: GalaxyAppConfiguration, sa_session: galaxy_scoped_session, walltime: timedelta | None = None
@@ -405,6 +434,13 @@ class DatasetProtectionManager:
         self.enabled = bool(config.crypt4gh_enabled)
         # Outputs are encrypted after the job ran, the key service must still accept the keypair then.
         self.job_margin = KEY_SERVICE_EXPIRY_MARGIN + JOB_TTL_MARGIN + (walltime or timedelta(0))
+
+    def job_policy(self, job: Job) -> JobProtectionPolicy:
+        """The protection policy of ``job``, from the protection scheme recorded on it while preparing it.
+
+        Any recorded scheme gets the protected policy, even with protection disabled since.
+        """
+        return ProtectedJobPolicy(self) if job.protection_scheme else NO_JOB_PROTECTION
 
     def is_protected(self, dataset_instance: DatasetInstance) -> bool:
         return self.enabled and isinstance(dataset_instance.datatype, Crypt4GH)

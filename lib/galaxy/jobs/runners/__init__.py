@@ -897,7 +897,9 @@ class BaseJobRunner:
                 # When a step running before the tool fails (remote_tool_eval.py, decrypting protected inputs),
                 # the tool never runs, so its streams are never written.
                 eval_error = self._read_remote_tool_eval_error(job_wrapper)
-                if eval_error is None and (protection_failure := job_wrapper.protection_setup_failure()):
+                if eval_error is None and (
+                    protection_failure := job_wrapper.protection.setup_failure(job_wrapper.working_directory)
+                ):
                     # Its traceback, for unexpected errors only, is part of the job's stderr.
                     eval_error = {"message": protection_failure, "traceback": ""}
 
