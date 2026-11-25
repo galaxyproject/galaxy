@@ -229,6 +229,7 @@ class FetchTools:
         "/api/tools/outputs_preview",
         operation_id="tools__outputs_preview",
         summary="Describe the outputs a tool request would create, without running the tool",
+        unstable=True,
     )
     def outputs_preview(
         self,

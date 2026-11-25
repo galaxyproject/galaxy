@@ -5856,7 +5856,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Describe the outputs a tool request would create, without running the tool */
+        /**
+         * Describe the outputs a tool request would create, without running the tool
+         * @description **Warning**: This API is unstable and may change without notice.
+         */
         post: operations["tools__outputs_preview"];
         delete?: never;
         options?: never;
