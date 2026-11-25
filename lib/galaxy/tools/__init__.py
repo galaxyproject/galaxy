@@ -3407,6 +3407,7 @@ class Tool(AbstractTool, UsesDictVisibleKeys, MaybeToolParameterBundle):
                     if job and form_restores_output_changes(self)
                     else None
                 ),
+                "output_names": list(self.outputs),
                 "history_id": trans.security.encode_id(history.id) if history else None,
                 "display": self.display_interface,
                 "action": action,

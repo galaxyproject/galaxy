@@ -61,8 +61,10 @@ export interface ToolFormConfig extends Tool {
     job_remap: boolean | "job_produced_collection_elements" | null;
     /** Credentials context captured at the time the source job was created. */
     job_credentials_context: Record<string, unknown> | null;
-    /** Output changes asked for the source job, by output name, when built for rerun. */
+    /** Output changes asked for the source job, by output name, when built for rerun of a tool that shows them. */
     job_output_actions?: Record<string, ToolOutputActions> | null;
+    /** Names of all outputs of the tool, also of ones its filters can leave out. */
+    output_names?: string[];
     /** Encoded id of the history the form is bound to, else null. */
     history_id: string | null;
     /** Submission target URL. */

@@ -391,11 +391,11 @@ async function requestTool(newVersion?: string) {
         });
         currentVersion.value = data.version;
         formConfig.value = data;
-        // Only on the first load; switching versions keeps the changes made in the form. The rerun
-        // form only brings them along for tools that show the Outputs section.
-        if (!newVersion && data.job_output_actions) {
-            outputActions.value = data.job_output_actions;
-        }
+        // The rerun's changes only on the first load; switching versions keeps the changes made in the form,
+        // for the outputs the version has.
+        const actions = newVersion ? outputActions.value : (data.job_output_actions ?? {});
+        const outputNames = new Set(data.output_names ?? []);
+        outputActions.value = Object.fromEntries(Object.entries(actions).filter(([name]) => outputNames.has(name)));
         remapAllowed.value = (props.jobId && data.job_remap) || false;
         showForm.value = true;
         messageShow.value = false;

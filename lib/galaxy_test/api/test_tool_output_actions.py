@@ -172,6 +172,13 @@ class TestToolOutputActionsApi(ApiTestCase):
 
         rerun_form = self.dataset_populator.build_for_rerun(job["id"])
 
+        assert rerun_form["output_names"] == [
+            "direct_output",
+            "input_based_output",
+            "format_source_1_output",
+            "format_source_2_output",
+            "change_format_output",
+        ]
         assert rerun_form["job_output_actions"] == {
             "direct_output": {
                 "rename": "#{input_data_1} trimmed",
