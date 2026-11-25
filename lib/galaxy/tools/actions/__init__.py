@@ -65,6 +65,7 @@ from galaxy.tools.job_parameters import (
     is_element_identifier_parameter,
 )
 from galaxy.tools.output_actions import (
+    form_restores_output_changes,
     is_requested_output_change,
     job_belongs_to_workflow,
 )
@@ -827,6 +828,7 @@ class DefaultToolAction(ToolAction):
         if app.config.track_jobs_in_database and rerun_remap_job_id is not None:
             self._remap_job_on_rerun(
                 trans=trans,
+                tool=tool,
                 galaxy_session=galaxy_session,
                 rerun_remap_job_id=rerun_remap_job_id,
                 current_job=job,
@@ -870,6 +872,7 @@ class DefaultToolAction(ToolAction):
     def _remap_job_on_rerun(
         self,
         trans: ProvidesHistoryContext,
+        tool: "Tool",
         galaxy_session: model.GalaxySession | None,
         rerun_remap_job_id: int,
         current_job: Job,
@@ -917,10 +920,11 @@ class DefaultToolAction(ToolAction):
             # Start by hiding current job outputs before taking over the old job's (implicit) outputs.
             current_job.hide_outputs(flush=False)
             # Duplicate the PJAs of the old job before remap. The output changes asked for a tool
-            # run come with the rerun request; other actions, e.g. of a remapped workflow job, stay.
-            from_workflow = job_belongs_to_workflow(old_job)
+            # run come with the rerun request when the rerun form restores them; other actions,
+            # e.g. of a remapped workflow job, stay.
+            keep_all = job_belongs_to_workflow(old_job) or not form_restores_output_changes(tool)
             for pjaa in old_job.post_job_actions:
-                if from_workflow or not is_requested_output_change(pjaa.post_job_action):
+                if keep_all or not is_requested_output_change(pjaa.post_job_action):
                     current_job.add_post_job_action(pjaa.post_job_action)
             if old_job.workflow_invocation_step:
                 replacement_dict = {}

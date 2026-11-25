@@ -203,6 +203,7 @@ from galaxy.tools.job_parameters import (
     TEMPLATE_JOB_PARAMETERS,
 )
 from galaxy.tools.output_actions import (
+    form_restores_output_changes,
     output_actions_of_job,
     post_job_actions_for_outputs,
 )
@@ -3398,8 +3399,12 @@ class Tool(AbstractTool, UsesDictVisibleKeys, MaybeToolParameterBundle):
                 "job_remap": job.remappable() if job else None,
                 "job_credentials_context": job_credentials_context.model_dump() if job_credentials_context else None,
                 "job_output_actions": (
-                    {output_name: actions.model_dump() for output_name, actions in output_actions_of_job(job).items()}
-                    if job
+                    {
+                        output_name: actions.model_dump()
+                        for output_name, actions in output_actions_of_job(job).items()
+                        if output_name in self.outputs
+                    }
+                    if job and form_restores_output_changes(self)
                     else None
                 ),
                 "history_id": trans.security.encode_id(history.id) if history else None,

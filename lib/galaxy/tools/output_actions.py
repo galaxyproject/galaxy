@@ -68,6 +68,15 @@ def _value(field: str, arguments: dict[str, Any]) -> Any:
     return _split_tags(arguments.get("tags", ""))
 
 
+def form_restores_output_changes(tool: "Tool") -> bool:
+    """Whether the rerun form of ``tool`` restores the output changes of a run, so that the rerun sends them again.
+
+    Only tools with typed parameters show the Outputs section. For other tools a remap keeps the changes
+    of the job it replaces.
+    """
+    return tool.runs_post_job_actions and tool.parameters is not None
+
+
 def is_requested_output_change(pja: PostJobAction) -> bool:
     """Whether ``pja`` is a rename, tag or hide asked for a tool run, not one copied from a workflow step."""
     return pja.action_type in FIELD_BY_ACTION_TYPE and pja.workflow_step is None
