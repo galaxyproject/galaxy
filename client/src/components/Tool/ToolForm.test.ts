@@ -152,25 +152,85 @@ describe("ToolForm", () => {
         useConfigStore().setConfiguration({ ...useConfigStore().config, enable_notification_system: false });
     });
 
-    it("doesn't resend output changes of an earlier run that a tool without typed parameters can't show", async () => {
-        let submitted: { output_actions?: unknown } = {};
-        server.use(
-            http.untyped.post("/api/tools", async ({ request }) => {
-                submitted = (await request.json()) as typeof submitted;
-                return HttpResponse.json({ err_msg: "Submission captured" }, { status: 400 });
-            }),
-        );
-        useBuildResponse({
-            job_output_actions: { out_file1: { rename: "old", add_tags: [], remove_tags: [], hide: false } },
+    describe("output changes", () => {
+        const EARLIER_RUN = { out_file1: { rename: "earlier", add_tags: [], remove_tags: [], hide: false } };
+
+        /** Serve a build per tool version, as for the rerun of a job; returns what Run submits. */
+        function useRerun(buildsByVersion: Record<string, object>) {
+            const submitted: { output_actions?: unknown }[] = [];
+            server.use(
+                http.untyped.get("/api/tools/tool_id/build", ({ request }) => {
+                    const version = new URL(request.url).searchParams.get("tool_version") ?? "";
+                    return HttpResponse.json(buildResponse({ version, ...buildsByVersion[version] }));
+                }),
+                http.untyped.post("/api/tools/outputs_preview", () =>
+                    HttpResponse.json({
+                        supported: true,
+                        unsupported_reason: null,
+                        job_count: 1,
+                        outputs: [
+                            { name: "out_file1", output_type: "data", format: "txt", hidden: false, dynamic: false },
+                        ],
+                    }),
+                ),
+                http.untyped.post("/api/tools", async ({ request }) => {
+                    submitted.push((await request.json()) as { output_actions?: unknown });
+                    return HttpResponse.json({ err_msg: "Submission captured" }, { status: 400 });
+                }),
+            );
+            return submitted;
+        }
+
+        async function switchVersionAndRun(version: string | null) {
+            mountToolForm();
+            await flushPromises();
+            wrapper.findComponent(FormDisplay).vm.$emit("onChange", {}, false);
+            if (version) {
+                // The version switcher lives in a dropdown of ToolCard.
+                wrapper.findComponent(ToolCard).vm.$emit("onChangeVersion", version);
+                await flushPromises();
+            }
+            await wrapper.find("[data-description='run tool button']").trigger("click");
+            await flushPromises();
+        }
+
+        const rerunBuild = { has_parameters: true, output_names: ["out_file1"], job_output_actions: EARLIER_RUN };
+
+        it("sends the earlier run's changes again", async () => {
+            const submitted = useRerun({ version: rerunBuild });
+
+            await switchVersionAndRun(null);
+
+            expect(submitted.map((body) => body.output_actions)).toEqual([EARLIER_RUN]);
         });
-        mountToolForm();
-        await flushPromises();
 
-        wrapper.findComponent(FormDisplay).vm.$emit("onChange", {}, false);
-        await wrapper.find("[data-description='run tool button']").trigger("click");
-        await flushPromises();
+        it("keeps the changes in the form when switching versions", async () => {
+            const submitted = useRerun({
+                version: rerunBuild,
+                version2: {
+                    ...rerunBuild,
+                    job_output_actions: { out_file1: { ...EARLIER_RUN.out_file1, rename: "x" } },
+                },
+            });
 
-        expect(submitted.output_actions).toBeUndefined();
+            await switchVersionAndRun("version2");
+
+            expect(submitted.map((body) => body.output_actions)).toEqual([EARLIER_RUN]);
+        });
+
+        it.each([
+            { case: "a version without the output", version2: { has_parameters: true, output_names: ["other"] } },
+            {
+                case: "a version without typed parameters",
+                version2: { has_parameters: false, output_names: ["out_file1"] },
+            },
+        ])("doesn't send them after switching to $case", async ({ version2 }) => {
+            const submitted = useRerun({ version: rerunBuild, version2 });
+
+            await switchVersionAndRun("version2");
+
+            expect(submitted.map((body) => body.output_actions)).toEqual([undefined]);
+        });
     });
 
     it("adds the executed tool to recent tools", async () => {
