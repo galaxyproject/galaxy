@@ -1134,7 +1134,7 @@ def test_job_is_prepared_for_a_destination_that_can_stage_its_inputs(
     monkeypatch, destination_params, default_file_action
 ):
     prepared, fail_messages = _prepare_job(monkeypatch, destination_params, default_file_action)
-    assert prepared == [{"compute_environment": "compute environment"}]
+    assert [kwds["compute_environment"] for kwds in prepared] == ["compute environment"]
     assert fail_messages == []
 
 

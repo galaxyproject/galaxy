@@ -90,7 +90,7 @@ class MockJobWrapper:
     def enqueue(self):
         return True
 
-    def prepare(self):
+    def prepare(self, compute_environment=None, protection_destination=None):
         self.prepare_called = True
 
     def set_external_id(self, external_id, **kwd):

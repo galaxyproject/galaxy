@@ -11,7 +11,10 @@ import re
 import shutil
 import subprocess
 import threading
-from dataclasses import dataclass
+from dataclasses import (
+    dataclass,
+    replace,
+)
 from functools import partial
 from time import (
     sleep,
@@ -62,7 +65,10 @@ from galaxy.job_execution.compute_environment import (
     dataset_path_to_extra_path,
 )
 from galaxy.job_execution.datasets import DatasetPath
-from galaxy.job_execution.protection import ProtectionError
+from galaxy.job_execution.protection import (
+    ProtectionDestination,
+    ProtectionError,
+)
 from galaxy.job_metrics.instrumenters import INSTRUMENT_FILE_PREFIX
 from galaxy.job_metrics.instrumenters.pulsar import PulsarPlugin
 from galaxy.jobs.command_factory import build_command
@@ -591,6 +597,17 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
             job_state.job_wrapper.change_state(model.Job.states.RUNNING)
         return job_state
 
+    def __protection_capabilities(
+        self, job_wrapper: "MinimalJobWrapper", client, remote_command_line: bool
+    ) -> ProtectionDestination:
+        """See :meth:`protection_capabilities`, from the job's settings as the Pulsar client applies them."""
+        return replace(
+            self.protection_capabilities(job_wrapper, PulsarJobRunner.__remote_metadata(client)),
+            is_pulsar=True,
+            rewrite_parameters=PulsarJobRunner.__rewrite_parameters(client),
+            runs_tool_right_after_remote_evaluation=remote_command_line,
+        )
+
     def queue_job(self, job_wrapper: "MinimalJobWrapper") -> None:
         job_destination = job_wrapper.job_destination
         self._populate_parameter_defaults(job_destination)
@@ -744,7 +761,11 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
             needed_features = self.__needed_features(client)
             PulsarJobRunner.check_job_config(remote_job_config, check_features=needed_features)
             rewrite_parameters = PulsarJobRunner.__rewrite_parameters(client)
-            prepare_kwds = {}
+            prepare_kwds: dict[str, Any] = {
+                "protection_destination": partial(
+                    self.__protection_capabilities, job_wrapper, client, bool(remote_command_line)
+                )
+            }
             if rewrite_parameters:
                 compute_environment = PulsarComputeEnvironment(client, job_wrapper, remote_job_config)
                 prepare_kwds["compute_environment"] = compute_environment
@@ -850,11 +871,6 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
             fail_or_resubmit = True
         except ContainerRequiredException as e:
             log.info("failure running job %d: %s", job_wrapper.job_id, e)
-            fail_message = str(e)
-            fail_or_resubmit = True
-        except ProtectionError as e:
-            # The destination can't run jobs decrypting data, tell the user why.
-            log.info("protected job %d refused: %s", job_wrapper.job_id, unicodify(e))
             fail_message = str(e)
             fail_or_resubmit = True
         except Exception:

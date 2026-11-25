@@ -124,3 +124,25 @@ class TestCrypt4GHPulsarUnsafeDestinationIntegration(test_crypt4gh_execution.Bas
         assert "tools must write outputs into the job directory" in output["misc_info"]
         assert "Pulsar destinations must use rewrite_parameters" in output["misc_info"]
         assert self.service.requests == []
+
+
+class TestCrypt4GHPulsarRemoteToolEvaluationIntegration(
+    test_crypt4gh_execution.BaseCrypt4GHExecutionIntegrationTestCase
+):
+    @classmethod
+    def handle_galaxy_config_kwds(cls, config):
+        super().handle_galaxy_config_kwds(config)
+        _configure_pulsar(config)
+        config["job_config"] = _pulsar_job_config(
+            cls.service.url,
+            # Pulsar runs the tool right after evaluating it, the inputs couldn't be decrypted in between.
+            {"default_file_action": "copy", "tool_evaluation_strategy": "remote"},
+            {"load": "galaxy.jobs.runners.pulsar:PulsarEmbeddedJobRunner"},
+        )
+
+    def test_remote_tool_evaluation_is_refused(self, history_id):
+        dataset = self._upload_authorized(history_id, test_crypt4gh_execution.PLAINTEXT_1)
+        job, output = self._wait_for_job(history_id, self._run_cat(history_id, dataset))
+        assert job["state"] == "error"
+        assert "Pulsar destinations can't use remote tool evaluation" in output["misc_info"]
+        assert self.service.requests == []
