@@ -210,16 +210,23 @@ class UserTracebackFilter(logging.Filter):
 
 @dataclass
 class ProtectionDestination:
-    """What the job destination provides, as far as running protected jobs is concerned."""
+    """What the job's runner and destination provide, as far as running protected jobs is concerned.
+
+    Runners describe themselves, see ``BaseJobRunner.protection_capabilities``.
+    """
 
     metadata_strategy: str
-    has_tasks: bool
-    is_pulsar: bool
-    remote_metadata: bool
+    # Metadata, and so output encryption, is collected within the job, on the compute host.
+    metadata_in_job: bool
     rewrite_parameters: bool
     recryptor: RecryptorSettings | None
     live_tool_output_reporting: bool = False
     runs_job_script_in_container: bool = False
+    # The job is split into tasks, see TaskedJobRunner.
+    has_tasks: bool = False
+    is_pulsar: bool = False
+    # Pulsar runs the tool right after evaluating it remotely, its inputs can't be decrypted in between.
+    runs_tool_right_after_remote_evaluation: bool = False
 
     @classmethod
     def from_params(
@@ -227,16 +234,13 @@ class ProtectionDestination:
         params: Mapping[str, Any],
         *,
         metadata_strategy: str,
-        has_tasks: bool,
-        is_pulsar: bool,
+        metadata_in_job: bool,
         runs_job_script_in_container: bool,
     ) -> "ProtectionDestination":
-        """Read the parameters of a job destination, along with what Galaxy decided for the job."""
+        """Read the parameters of a job destination, along with what its runner decided for the job."""
         return cls(
             metadata_strategy=metadata_strategy,
-            has_tasks=has_tasks,
-            is_pulsar=is_pulsar,
-            remote_metadata=asbool(params.get("remote_metadata", False)),
+            metadata_in_job=metadata_in_job,
             rewrite_parameters=asbool(params.get("rewrite_parameters", False)),
             recryptor=RecryptorSettings.from_params(params),
             live_tool_output_reporting=asbool(params.get("live_tool_output_reporting", False)),
@@ -255,11 +259,16 @@ class ProtectionDestination:
             )
         if self.has_tasks:
             problems.append("jobs can't be split into tasks")
-        if self.is_pulsar and not self.remote_metadata:
-            problems.append("Pulsar destinations must use remote_metadata")
+        if not self.metadata_in_job:
+            # Runners collecting metadata afterwards can't encrypt the outputs before the protected data is removed.
+            problems.append(
+                "metadata must be collected within the job (embed_metadata_in_job, remote_metadata on Pulsar)"
+            )
         if self.is_pulsar and not self.rewrite_parameters:
             # Otherwise the protection plan would hold paths of the Galaxy server.
             problems.append("Pulsar destinations must use rewrite_parameters")
+        if self.runs_tool_right_after_remote_evaluation:
+            problems.append("Pulsar destinations can't use remote tool evaluation")
         if self.live_tool_output_reporting:
             # The API would serve the tool's live output, which may contain decrypted data.
             problems.append("live_tool_output_reporting must be disabled")

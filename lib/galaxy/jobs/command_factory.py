@@ -18,7 +18,6 @@ from galaxy.job_execution.output_collect import (
     escape_preserving_wildcards,
     rejected_work_dir_outputs_file,
 )
-from galaxy.job_execution.protection import insecure_destination_error
 from galaxy.jobs.runners.util.job_script import (
     INTEGRITY_INJECTION,
     ScriptIntegrityChecks,
@@ -161,13 +160,6 @@ def build_command(
 
     protected_stage_command = __protected_stage_command(job_wrapper, for_pulsar=for_pulsar)
     if protected_stage_command:
-        if not (include_metadata and job_wrapper.requires_setting_metadata):
-            # Outputs are encrypted while collecting metadata: that must happen in the job, on the compute host,
-            # before the protected data is removed. Runners collecting metadata afterwards can't do that.
-            raise insecure_destination_error(["metadata must be collected within the job (embed_metadata_in_job)"])
-        if for_pulsar and job_wrapper.remote_command_line:
-            # The tool script runs right after evaluating it there, the inputs couldn't be decrypted in between.
-            raise insecure_destination_error(["Pulsar destinations can't use remote tool evaluation"])
         # Decrypt protected inputs on the host, before (and outside of any container of) the tool.
         # The tool only runs if that worked.
         commands_builder.run_only_if(protected_stage_command("stage-in"))

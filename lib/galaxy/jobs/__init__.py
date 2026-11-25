@@ -1483,10 +1483,17 @@ class MinimalJobWrapper(HasResourceParameters):
                     raise
             paramfile_parameter.value = json.dumps(new)
 
-    def prepare(self, compute_environment=None):
+    def prepare(
+        self,
+        compute_environment=None,
+        protection_destination: Callable[[], ProtectionDestination] | None = None,
+    ):
         """
         Prepare the job to run by creating the working directory and the
         config files.
+
+        ``protection_destination`` describes what the job's runner provides for protected jobs, it is only
+        called for jobs decrypting protected inputs.
         """
         prepare_timer = util.ExecutionTimer()
 
@@ -1521,7 +1528,7 @@ class MinimalJobWrapper(HasResourceParameters):
 
         tool_evaluator = self._get_tool_evaluator(job)
         compute_environment = compute_environment or self.default_compute_environment(job)
-        if protection_plan := self._authorize_protected_job(job, compute_environment):
+        if protection_plan := self._authorize_protected_job(job, compute_environment, protection_destination):
             compute_environment = ProtectedInputsComputeEnvironment(compute_environment, protection_plan)
         tool_evaluator.set_compute_environment(compute_environment, get_special=get_special)
         (
@@ -1682,7 +1689,12 @@ class MinimalJobWrapper(HasResourceParameters):
         # that mark_as_resubmitted() performs at the end of the resubmit flow.
         self.sa_session.flush()
 
-    def _authorize_protected_job(self, job: Job, compute_environment) -> ProtectionPlan | None:
+    def _authorize_protected_job(
+        self,
+        job: Job,
+        compute_environment,
+        protection_destination: Callable[[], ProtectionDestination] | None,
+    ) -> ProtectionPlan | None:
         """Refuse jobs that may not decrypt their inputs, plan the decryption of the others."""
         protection = self.app.dataset_protection
         job.protection_scheme = None
@@ -1691,11 +1703,17 @@ class MinimalJobWrapper(HasResourceParameters):
             # Most jobs: don't look at their parameters and destination.
             return None
         assert self.tool
+        destination_id = self.job_destination.id
+
+        def unknown_destination() -> ProtectionDestination:
+            # Only asked for jobs decrypting their inputs, the runner didn't say what it provides for them.
+            raise ProtectionError(f"The job runner of destination '{destination_id}' can't run protected jobs.")
+
         plan = protection.authorize_job(
             job,
             self.tool,
             self.tool.get_param_values(job),
-            self._protection_destination,
+            protection_destination or unknown_destination,
             compute_environment,
         )
         if plan:
@@ -1715,20 +1733,6 @@ class MinimalJobWrapper(HasResourceParameters):
             self.app.datatypes_registry.to_xml_file(path=datatypes_config)
             paths.append(datatypes_config)
         return paths
-
-    def _protection_destination(self) -> ProtectionDestination:
-        dispatcher = getattr(self.app.job_manager.job_handler, "dispatcher", None)
-        runner = dispatcher.runner_of(self) if dispatcher else None
-        if dispatcher is None or runner is None:
-            # Pulsar destinations have more requirements, don't guess.
-            raise ProtectionError(f"Can't find the job runner of destination '{self.job_destination.id}'.")
-        return ProtectionDestination.from_params(
-            self.job_destination.params,
-            metadata_strategy=self.metadata_strategy or self.app.config.metadata_strategy,
-            has_tasks=dispatcher.splits_into_tasks(self, runner),
-            is_pulsar=dispatcher.is_pulsar(runner),
-            runs_job_script_in_container=runner.runs_job_script_in_container,
-        )
 
     def default_compute_environment(self, job=None):
         if not job:
@@ -3552,10 +3556,12 @@ class TaskWrapper(JobWrapper):
         # For compatibility with drmaa job runner and TaskWrapper, instead of using job_id directly
         return self.get_task().get_id_tag()
 
-    def prepare(self, compute_environment=None):
+    def prepare(self, compute_environment=None, protection_destination=None):
         """
         Prepare the job to run by creating the working directory and the
         config files.
+
+        Tasks don't check ``protection_destination``: jobs split into tasks can't decrypt protected inputs.
         """
         # Restore parameters from the database
         job = self._load_job()

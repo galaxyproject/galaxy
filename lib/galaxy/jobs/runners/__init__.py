@@ -13,6 +13,7 @@ import threading
 import time
 import traceback
 import uuid
+from functools import partial
 from queue import (
     Empty,
     Queue,
@@ -41,6 +42,7 @@ from galaxy.job_execution.output_collect import (
 )
 from galaxy.job_execution.protection import (
     PROTECTED_INPUTS_SUBDIRECTORY,
+    ProtectionDestination,
     ProtectionError,
 )
 from galaxy.jobs.command_factory import build_command
@@ -404,7 +406,8 @@ class BaseJobRunner:
 
         # Prepare the job
         try:
-            if job_wrapper.prepare() is False:
+            protection_destination = partial(self.protection_capabilities, job_wrapper, include_metadata)
+            if job_wrapper.prepare(protection_destination=protection_destination) is False:
                 # job cache
                 return False
             job_wrapper.runner_command_line = self.build_command_line(
@@ -428,6 +431,20 @@ class BaseJobRunner:
             return False
 
         return True
+
+    def protection_capabilities(
+        self, job_wrapper: "MinimalJobWrapper", include_metadata: bool
+    ) -> ProtectionDestination:
+        """What this runner and the job's destination provide for running jobs decrypting protected data.
+
+        ``include_metadata`` is whether the runner collects metadata within the job.
+        """
+        return ProtectionDestination.from_params(
+            job_wrapper.job_destination.params,
+            metadata_strategy=job_wrapper.metadata_strategy or self.app.config.metadata_strategy,
+            metadata_in_job=include_metadata and job_wrapper.requires_setting_metadata,
+            runs_job_script_in_container=self.runs_job_script_in_container,
+        )
 
     # Runners must override the job handling methods
     def queue_job(self, job_wrapper: "MinimalJobWrapper") -> None:
