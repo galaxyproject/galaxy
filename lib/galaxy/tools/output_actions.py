@@ -24,9 +24,7 @@ def post_job_actions_for_outputs(tool: "Tool", output_actions: Mapping[str, Tool
     Raises ``RequestParameterInvalidException`` for names that aren't outputs of the tool, for
     tags with a comma and for tools whose action does not run post job actions.
     """
-    from galaxy.tools.actions import DefaultToolAction
-
-    if output_actions and not isinstance(tool.tool_action, DefaultToolAction):
+    if output_actions and not tool.runs_post_job_actions:
         raise RequestParameterInvalidException(f"The outputs of tool '{tool.id}' can't be renamed, tagged or hidden.")
     if unknown := sorted(set(output_actions) - set(tool.outputs)):
         raise RequestParameterInvalidException(f"Tool '{tool.id}' has no output named {', '.join(unknown)}.")

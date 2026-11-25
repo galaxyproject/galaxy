@@ -2543,6 +2543,11 @@ class Tool(AbstractTool, UsesDictVisibleKeys, MaybeToolParameterBundle):
         return apply_output_actions
 
     @property
+    def runs_post_job_actions(self) -> bool:
+        """Whether runs of this tool apply post job actions, e.g. the changes asked for their outputs."""
+        return isinstance(self.tool_action, DefaultToolAction)
+
+    @property
     def can_preview_outputs(self) -> bool:
         """Whether ``preview_outputs`` can describe this tool's outputs before it runs.
 
@@ -2550,7 +2555,7 @@ class Tool(AbstractTool, UsesDictVisibleKeys, MaybeToolParameterBundle):
         inputs from another site, and tools without typed parameters can't take tool requests.
         """
         return (
-            isinstance(self.tool_action, DefaultToolAction)
+            self.runs_post_job_actions
             and not isinstance(self.tool_action, ModelOperationToolAction)
             and self.input_translator is None
             and self.parameters is not None
