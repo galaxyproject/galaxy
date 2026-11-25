@@ -72,6 +72,12 @@ const hideTitle = computed(() => {
     if (props.output.hidden) {
         return localize("The tool hides this output");
     }
+    // A mapped-over run hides its output collection when it creates it.
+    if (props.output.mapped_over) {
+        return hidden.value
+            ? localize("Hidden when the collection is created, click to show")
+            : localize("Hide the collection when it is created");
+    }
     return hidden.value
         ? localize("Hidden once the job finishes, click to show")
         : localize("Hide once the job finishes");
