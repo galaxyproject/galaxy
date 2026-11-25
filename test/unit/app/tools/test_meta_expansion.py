@@ -4,6 +4,7 @@ import copy
 from typing import Any
 
 import pytest
+from sqlalchemy import event
 
 from galaxy import (
     exceptions,
@@ -156,6 +157,12 @@ class TestMetaExpansion(TestCase, tools_support.UsesTools):
         assert len(expanded) == 5
         assert all(s["input1"]["src"] == "hda" for s in job_states)
 
+    def test_async_list_batch_queries_do_not_grow_with_its_elements(self):
+        small = self._hdca_batch_queries(2)
+        large = self._hdca_batch_queries(50)
+
+        assert large == small
+
     def test_async_dce_batch(self):
         outer = self._collection("list:list", [3, 2])
         state = {"input1": {"__class__": "Batch", "values": [{"src": "dce", "id": outer.elements[1].id}]}}
@@ -217,6 +224,24 @@ class TestMetaExpansion(TestCase, tools_support.UsesTools):
         before = copy.deepcopy(state)
         validate_matched_batch_lengths(self.tool, RequestInternalToolState(state))
         assert state == before
+
+    def _hdca_batch_queries(self, element_count: int) -> int:
+        """Count the queries of expanding a batch over a list, starting from an empty session."""
+        state = {"input1": {"__class__": "Batch", "values": [self._internal_hdca("list", element_count)]}}
+        self.session.expunge_all()
+        statements: list[str] = []
+
+        def record(conn, cursor, statement, *args):
+            statements.append(statement)
+
+        engine = self.app.model.engine
+        event.listen(engine, "before_cursor_execute", record)
+        try:
+            expanded, _, _ = self._expand_async(state)
+        finally:
+            event.remove(engine, "before_cursor_execute", record)
+        assert len(expanded) == element_count
+        return len(statements)
 
     def _assert_job_count(self, incoming, expected: int):
         assert len(self._expand(incoming)) == expected
