@@ -146,61 +146,30 @@ describe("ToolFormOutputs", () => {
         expect(lastEmitted(wrapper)).toEqual({});
     });
 
-    it("drops the changes of outputs the run no longer creates", async () => {
+    it("keeps the changes of outputs the settings filter out and lets them be cleared", async () => {
         usePreviewResponse([previewOutput("out_file1")]);
         const wrapper = mountOutputs({ out_file1: actions({ hide: true }), filtered: actions({ hide: true }) });
         await flushPromises();
+        expect(wrapper.emitted("update:modelValue")).toBeUndefined();
+        expect(wrapper.find("[data-description='outputs hidden change names']").text()).toBe("filtered");
+
+        await wrapper.find("[data-description='outputs clear changes']").trigger("click");
 
         expect(lastEmitted(wrapper)).toEqual({ out_file1: actions({ hide: true }) });
     });
 
-    it("drops the changes of outputs a changed form no longer creates while the section is closed", async () => {
+    it("doesn't ask for a preview while the section is closed, also with changes", async () => {
         usePreviewResponse([previewOutput("out_file1")]);
-        const wrapper = mountOutputs({ out_file1: actions({ hide: true }), out_file2: actions({ hide: true }) });
-        await flushPromises();
-        await openSection(wrapper);
-        await wrapper.setProps({ modelValue: { out_file2: actions({ hide: true }) } });
-        vi.useFakeTimers();
-        const changed = { ...REQUEST, tool_version: "2.0" };
-
-        await wrapper.setProps({ request: changed });
-        await vi.advanceTimersByTimeAsync(300);
-        await flushPromises();
-
-        expect(previewRequests).toEqual([REQUEST, changed]);
-        expect(lastEmitted(wrapper)).toEqual({});
-    });
-
-    it("keeps the changes when a preview arrives after the form changed back", async () => {
-        const filtered = { ...REQUEST, inputs: { input: { src: "hda", id: "hda2" } } };
-        let releaseFilteredPreview = () => {};
-        server.use(
-            http.post("/api/tools/outputs_preview", async ({ request, response }) => {
-                const body = (await request.json()) as ToolOutputsPreviewRequest;
-                if (JSON.stringify(body) === JSON.stringify(filtered)) {
-                    await new Promise<void>((resolve) => (releaseFilteredPreview = resolve));
-                    return response(200).json({ supported: true, unsupported_reason: null, job_count: 1, outputs: [] });
-                }
-                return response(200).json({
-                    supported: true,
-                    unsupported_reason: null,
-                    job_count: 1,
-                    outputs: [previewOutput("out_file1")],
-                });
-            }),
-        );
         const wrapper = mountOutputs({ out_file1: actions({ hide: true }) });
         await flushPromises();
+        await openSection(wrapper);
         vi.useFakeTimers();
 
-        await wrapper.setProps({ request: filtered });
-        await vi.advanceTimersByTimeAsync(300);
-        await wrapper.setProps({ request: REQUEST });
-        releaseFilteredPreview();
+        await wrapper.setProps({ request: { ...REQUEST, tool_version: "2.0" } });
         await vi.advanceTimersByTimeAsync(300);
         await flushPromises();
 
-        expect(wrapper.emitted("update:modelValue")).toBeUndefined();
+        expect(previewRequests).toEqual([REQUEST]);
     });
 
     it("asks again after the form changes, once it settles", async () => {
@@ -310,6 +279,20 @@ describe("ToolFormOutputs", () => {
         server.use(
             http.post("/api/tools/outputs_preview", ({ response }) =>
                 response(200).json({ supported: false, unsupported_reason: "Reason from the server.", job_count: 0 }),
+            ),
+        );
+        const wrapper = mountOutputs({ out_file1: actions({ hide: true }) });
+        await flushPromises();
+
+        await wrapper.find("[data-description='outputs clear changes']").trigger("click");
+
+        expect(lastEmitted(wrapper)).toEqual({});
+    });
+
+    it("lets the changes of a rerun be cleared when the preview fails", async () => {
+        server.use(
+            http.post("/api/tools/outputs_preview", () =>
+                HttpResponse.json({ err_msg: "Parameter 'input' is required.", err_code: 400008 }, { status: 400 }),
             ),
         );
         const wrapper = mountOutputs({ out_file1: actions({ hide: true }) });

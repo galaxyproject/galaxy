@@ -48,6 +48,8 @@ const unsupportedReason = computed(() =>
     preview.value && !preview.value.supported ? preview.value.unsupported_reason : null,
 );
 const outputs = computed(() => (preview.value?.supported ? (preview.value.outputs ?? []) : []));
+/** The outputs shown as rows; none while the preview fails. */
+const rows = computed(() => (errorMessage.value ? [] : outputs.value));
 const jobCountText = computed(() => {
     const jobCount = preview.value?.supported ? preview.value.job_count : 1;
     return jobCount === 1 ? "" : `${localize("Jobs this run creates:")} ${jobCount}`;
@@ -55,23 +57,24 @@ const jobCountText = computed(() => {
 const changedCount = computed(() => Object.keys(props.modelValue).length);
 const changedText = computed(() => `${changedCount.value} ${localize("changed")}`);
 const updating = computed(() => loading.value && preview.value !== null);
+/** Changes of outputs that have no row, e.g. ones the current settings filter out. */
+const hiddenChangeNames = computed(() => {
+    const shown = new Set(rows.value.map((output) => output.name));
+    return Object.keys(props.modelValue).filter((name) => !shown.has(name));
+});
+// Not while the first preview loads; the rows aren't known yet.
+const showHiddenChanges = computed(() => hiddenChangeNames.value.length > 0 && !(loading.value && !preview.value));
+const hiddenChangeNamesText = computed(() => hiddenChangeNames.value.join(", "));
 
 let fetchedKey: string | null = null;
 let controller: AbortController | null = null;
 let unmounted = false;
 
 async function fetchPreview() {
-    // Also while closed when there are changes, so changes of outputs the run no longer creates are dropped.
-    if (
-        unmounted ||
-        props.submitting ||
-        (!expanded.value && changedCount.value === 0) ||
-        requestKey.value === fetchedKey
-    ) {
+    if (unmounted || props.submitting || !expanded.value || requestKey.value === fetchedKey) {
         return;
     }
-    const key = requestKey.value;
-    fetchedKey = key;
+    fetchedKey = requestKey.value;
     controller?.abort();
     const currentController = new AbortController();
     controller = currentController;
@@ -80,10 +83,6 @@ async function fetchPreview() {
         const result = await previewToolOutputs(props.request, currentController.signal);
         preview.value = result;
         errorMessage.value = "";
-        // The form may have changed while the preview loaded; the next preview decides then.
-        if (requestKey.value === key) {
-            dropActionsOfMissingOutputs(result);
-        }
     } catch (e) {
         if (currentController.signal.aborted) {
             return;
@@ -95,17 +94,6 @@ async function fetchPreview() {
         if (controller === currentController) {
             loading.value = false;
         }
-    }
-}
-
-function dropActionsOfMissingOutputs(result: ToolOutputsPreview) {
-    if (!result.supported) {
-        return;
-    }
-    const names = new Set((result.outputs ?? []).map((output) => output.name));
-    const kept = Object.fromEntries(Object.entries(props.modelValue).filter(([name]) => names.has(name)));
-    if (Object.keys(kept).length !== Object.keys(props.modelValue).length) {
-        emit("update:modelValue", kept);
     }
 }
 
@@ -123,8 +111,12 @@ function onUpdateOutput(outputName: string, actions: ToolOutputActions) {
     emit("update:modelValue", updated);
 }
 
-function onClearChanges() {
-    emit("update:modelValue", {});
+function onClearHiddenChanges() {
+    const hidden = new Set(hiddenChangeNames.value);
+    emit(
+        "update:modelValue",
+        Object.fromEntries(Object.entries(props.modelValue).filter(([name]) => !hidden.has(name))),
+    );
 }
 
 function onToggle() {
@@ -175,12 +167,6 @@ onBeforeUnmount(() => {
             </GAlert>
             <GAlert v-else-if="unsupportedReason" variant="info" data-description="outputs preview unsupported">
                 {{ unsupportedReason }}
-                <div v-if="changedCount" class="mt-2">
-                    {{ localize("Changes to the outputs from the earlier run will still be applied.") }}
-                    <GButton size="small" data-description="outputs clear changes" @click="onClearChanges">
-                        {{ localize("Clear changes") }}
-                    </GButton>
-                </div>
             </GAlert>
             <div v-else>
                 <p v-if="outputs.length" class="text-muted small mb-1">
@@ -195,11 +181,20 @@ onBeforeUnmount(() => {
                     {{ localize("This run creates no outputs with the current settings.") }}
                 </p>
                 <ToolFormOutput
-                    v-for="output in outputs"
+                    v-for="output in rows"
                     :key="output.name"
                     :output="output"
                     :actions="props.modelValue[output.name]"
                     @update="onUpdateOutput" />
+            </div>
+            <div v-if="showHiddenChanges" class="mb-2" data-description="outputs hidden changes">
+                {{ localize("Changes to outputs not listed here are applied if the run creates them:") }}
+                <span class="text-monospace" data-description="outputs hidden change names">{{
+                    hiddenChangeNamesText
+                }}</span>
+                <GButton size="small" data-description="outputs clear changes" @click="onClearHiddenChanges">
+                    {{ localize("Clear changes") }}
+                </GButton>
             </div>
         </GCollapse>
     </div>

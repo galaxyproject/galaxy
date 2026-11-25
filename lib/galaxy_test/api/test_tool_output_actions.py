@@ -20,6 +20,9 @@ TRIM_DIRECT_OUTPUT = {
     }
 }
 
+# out_1 is left out unless produce_out_1 is set; out_3 is always created.
+FILTERED_OUT_1_AND_KEPT_OUT_3 = {"out_1": {"rename": "never", "hide": True}, "out_3": {"rename": "kept"}}
+
 
 class TestToolOutputActionsApi(ApiTestCase):
     def setUp(self):
@@ -89,6 +92,30 @@ class TestToolOutputActionsApi(ApiTestCase):
         self.dataset_populator.wait_for_history(self.history.id, assert_ok=True)
 
         assert self._only_implicit_collection()["name"] == "header.txt merged"
+
+    @skip_without_tool("output_filter_with_input")
+    def test_changes_of_a_filtered_out_output_do_nothing(self):
+        table = self.dataset_populator.new_dataset(self.history.id, content="1\n", wait=True)
+        inputs = {"input_1": {"src": "hda", "id": table["id"]}, "produce_out_1": False}
+
+        job = self._run_tool_request("output_filter_with_input", inputs, FILTERED_OUT_1_AND_KEPT_OUT_3)
+
+        assert sorted(job["outputs"]) == ["out_3"]
+        assert self._summary(job["outputs"]["out_3"])[0] == "kept"
+
+    @skip_without_tool("output_filter_with_input")
+    def test_changes_of_a_filtered_out_output_of_a_map_over_do_nothing(self):
+        hdca = self.history.with_list([("a", "1\n"), ("b", "2\n")])
+        inputs = {"input_1": {"__class__": "Batch", "values": [hdca.src_dict]}, "produce_out_1": False}
+
+        self.dataset_populator.wait_on_tool_request(
+            self._tool_request_raw("output_filter_with_input", inputs, FILTERED_OUT_1_AND_KEPT_OUT_3).json()[
+                "tool_request_id"
+            ]
+        )
+        self.dataset_populator.wait_for_history(self.history.id, assert_ok=True)
+
+        assert self._only_implicit_collection()["name"] == "kept"
 
     @skip_without_tool("output_format")
     def test_cached_job_without_changes_keeps_the_defaults(self):
