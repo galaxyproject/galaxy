@@ -218,7 +218,7 @@ class Crypt4GH(Binary):
         return None
 
     def ext_for_requested_datatype(self, ext: str) -> str:
-        # Like outputs of tool steps, encrypted when the job ran: the requested datatype describes the plaintext.
+        # Like outputs of jobs on encrypted data: the requested datatype describes the plaintext.
         return wrap_crypt4gh_file_ext(ext)
 
     # --- Internal helpers ---------------------------------------------------

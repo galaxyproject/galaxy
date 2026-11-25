@@ -44,6 +44,7 @@ def grant_payload(**overrides) -> dict:
 
 class TestCrypt4GHGrantsIntegration(integration_util.IntegrationTestCase):
     dataset_populator: DatasetPopulator
+    framework_tool_and_types = True
 
     @classmethod
     def handle_galaxy_config_kwds(cls, config):
@@ -137,6 +138,24 @@ class TestCrypt4GHGrantsIntegration(integration_util.IntegrationTestCase):
         response = self._post(f"folders/{library['root_folder_id']}/contents", {"from_hda_id": hda_id}, json=True)
         response.raise_for_status()
         return response.json()["id"]
+
+    def _pick_larger_file(self, history_id: str, input1: dict, input2: dict) -> dict:
+        # Its output is declared with the format of input1, and copies the larger input.
+        inputs = {"input1": {"src": "hda", "id": input1["id"]}, "input2": {"src": "hda", "id": input2["id"]}}
+        response = self.dataset_populator.run_tool("crypt4gh_pick_larger_file", inputs, history_id)
+        self.dataset_populator.wait_for_history(history_id)
+        return self.dataset_populator.get_history_dataset_details(history_id, content_id=response["outputs"][0]["id"])
+
+    def test_expression_tools_copying_an_encrypted_input_keep_it_encrypted(self, history_id):
+        plain = self.dataset_populator.new_dataset(history_id, content="small\n", file_type="txt", wait=True)
+        output = self._pick_larger_file(history_id, plain, self._upload_protected(history_id))
+        # The declared format describes the data as tools read it, its plaintext.
+        assert output["extension"] == "txt.c4gh"
+
+    def test_expression_tools_copying_a_plain_input_keep_it_plain(self, history_id):
+        larger_plain = self.dataset_populator.new_dataset(history_id, content="x" * 4096, file_type="txt", wait=True)
+        output = self._pick_larger_file(history_id, self._upload_protected(history_id), larger_plain)
+        assert output["extension"] == "txt"
 
     def test_library_datasets_keep_their_encryption(self, history_id):
         encrypted = self._to_library(self._upload_protected(history_id)["id"])

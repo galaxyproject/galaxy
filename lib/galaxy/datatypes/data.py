@@ -296,7 +296,10 @@ class Data(metaclass=DataMeta):
         return None
 
     def ext_for_requested_datatype(self, ext: str) -> str:
-        """The extension a workflow step asking for datatype ``ext`` gives outputs of this datatype."""
+        """The extension datasets of this datatype get for a requested datatype ``ext``.
+
+        See ``Registry.requested_datatype``.
+        """
         return ext
 
     @classmethod
