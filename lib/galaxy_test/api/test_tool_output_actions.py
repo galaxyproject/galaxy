@@ -70,10 +70,12 @@ class TestToolOutputActionsApi(ApiTestCase):
 
         implicit = self._only_implicit_collection()
         assert (implicit["name"], implicit["tags"], implicit["visible"]) == (f"merged {input_name}", ["group:x"], False)
-        # the datasets in the collection keep the names the jobs gave them
+        # the datasets in the collection get the tags but keep the names the jobs gave them
         input_hids = [element["object"]["hid"] for element in self._collection(hdca.id)["elements"]]
-        output_names = [element["object"]["name"] for element in self._collection(implicit["id"])["elements"]]
-        assert output_names == [f"Concatenate datasets (with sleep) on dataset {hid}" for hid in input_hids]
+        output_elements = [element["object"] for element in self._collection(implicit["id"])["elements"]]
+        assert [(element["name"], element["tags"]) for element in output_elements] == [
+            (f"Concatenate datasets (with sleep) on dataset {hid}", ["group:x"]) for hid in input_hids
+        ]
 
     @skip_without_tool("cat_data_and_sleep")
     def test_map_over_renames_with_an_input_in_a_repeat(self):
