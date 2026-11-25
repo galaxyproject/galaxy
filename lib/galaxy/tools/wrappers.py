@@ -509,6 +509,10 @@ class DatasetFilenameWrapper(ToolParameterValueWrapper):
             return ()
         # Only inputs are staged for the job; an output's metadata files don't exist yet.
         compute_environment = self.compute_environment if self.__io_type == "input" else None
+        if compute_environment:
+            rewrite = compute_environment.input_metadata_files_rewrite(self.unsanitized)
+            if rewrite is not None:
+                return tuple(rewrite)
         return tuple(
             (
                 file_ext,
