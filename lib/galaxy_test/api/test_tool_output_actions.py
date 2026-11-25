@@ -234,8 +234,13 @@ class TestToolOutputActionsApi(ApiTestCase):
             self.history.id,
             output_actions=json.dumps({"out_file1": {"rename": "fixed"}}),
         ).json()
+        rerun_job_id = rerun["jobs"][0]["id"]
+        self.dataset_populator.wait_for_job(rerun_job_id, assert_ok=True)
 
-        rerun_form = self.dataset_populator.build_for_rerun(rerun["jobs"][0]["id"])
+        rerun_outputs = self.dataset_populator.get_job_details(rerun_job_id).json()["outputs"]
+        # A remap hides the outputs of the rerun whatever it asks, so only the name tells.
+        assert self._summary(rerun_outputs["out_file1"])[0] == "fixed"
+        rerun_form = self.dataset_populator.build_for_rerun(rerun_job_id)
         assert rerun_form["job_output_actions"] == {
             "out_file1": {"rename": "fixed", "add_tags": [], "remove_tags": [], "hide": False}
         }
