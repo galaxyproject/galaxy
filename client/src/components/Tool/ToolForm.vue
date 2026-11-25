@@ -182,6 +182,11 @@ const outputsPreviewRequest = computed<ToolOutputsPreviewRequest | null>(() => {
     };
 });
 
+/** The output changes sent with the run; only tools that show the Outputs section take them. */
+const submittedOutputActions = computed(() =>
+    outputsPreviewRequest.value && Object.keys(outputActions.value).length ? outputActions.value : undefined,
+);
+
 const showNoToolParametersAlert = computed(() => !loading.value && formConfig.value?.inputs?.length === 0);
 
 const canMutateHistory = computed(() => (currentHistory.value ? canMutateHistoryMethod(currentHistory.value) : false));
@@ -445,7 +450,7 @@ async function onExecute() {
         rerun_remap_job_id: useJobRemapping.value ? props.jobId : undefined,
         preferred_object_store_id: preferredObjectStoreId.value || undefined,
         tags: tags.value?.length ? tags.value : undefined,
-        output_actions: Object.keys(outputActions.value).length ? outputActions.value : undefined,
+        output_actions: submittedOutputActions.value,
         data_manager_mode: dataManagerMode.value === "bundle" ? dataManagerMode.value : undefined,
         credentials_context: formConfig.value.credentials?.length
             ? (getCredentialsExecutionContextForTool(formConfig.value.id, formConfig.value.version) as unknown as {
