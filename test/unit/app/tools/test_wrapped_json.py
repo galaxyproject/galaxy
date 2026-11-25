@@ -34,6 +34,9 @@ class _ComputeEnvironment:
     def input_extension_rewrite(self, dataset):
         return None
 
+    def input_metadata_files_rewrite(self, dataset):
+        return None
+
 
 def _wrap(tmp_path, contents, extension, load_contents):
     path = tmp_path / "dataset_1.dat"

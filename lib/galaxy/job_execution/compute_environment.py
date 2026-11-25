@@ -77,6 +77,13 @@ class ComputeEnvironment(metaclass=ABCMeta):
         """The extension the tool sees for an input (``$input.ext``), ``None`` to keep the dataset's own."""
         return None
 
+    def input_metadata_files_rewrite(self, dataset) -> list[tuple[str, str]] | None:
+        """``(file extension, path)`` of the metadata files the tool reads for an input.
+
+        ``None`` to list the stored ones, each rewritten with :meth:`input_metadata_rewrite`.
+        """
+        return None
+
     @abstractmethod
     def unstructured_path_rewrite(self, path):
         """Rewrite loc file paths, etc.."""
@@ -366,6 +373,16 @@ class ProtectedInputsComputeEnvironment(ComputeEnvironment):
             return self.base.input_extension_rewrite(dataset)
         # Tools read decrypted inputs in their inner format, e.g. `bam` for a `bam.c4gh` dataset.
         return protected_input.ext
+
+    def input_metadata_files_rewrite(self, dataset) -> list[tuple[str, str]] | None:
+        if (protected_input := self._protected_input(dataset)) is None:
+            return self.base.input_metadata_files_rewrite(dataset)
+        # Decrypted, or created by the job when the input is stored without them (e.g. a BAM index).
+        return [
+            (dataset.metadata.spec[name].file_ext, path)
+            for name in dataset.metadata_file_types
+            if (path := protected_input.staged_metadata_file(name))
+        ]
 
     def unstructured_path_rewrite(self, path):
         return self.base.unstructured_path_rewrite(path)

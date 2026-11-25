@@ -557,6 +557,9 @@ class StagingComputeEnvironment:
     def input_extension_rewrite(self, dataset):
         return self.extension_rewrites.get(os.path.basename(dataset.get_file_name()))
 
+    def input_metadata_files_rewrite(self, dataset):
+        return None
+
     def input_metadata_rewrite(self, dataset, metadata_name, metadata_file):
         metadata_value = metadata_file.get_file_name()
         self.metadata_rewrites.append(metadata_value)
