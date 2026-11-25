@@ -18,7 +18,10 @@ from galaxy.model import (
 )
 
 if TYPE_CHECKING:
-    from galaxy.job_execution.protection import ProtectionPlan
+    from galaxy.job_execution.protection import (
+        ProtectedInput,
+        ProtectionPlan,
+    )
 
 
 def dataset_path_to_extra_path(path: str) -> str:
@@ -69,6 +72,10 @@ class ComputeEnvironment(metaclass=ABCMeta):
     @abstractmethod
     def input_metadata_rewrite(self, dataset, metadata_name: str, metadata_file: MetadataFile | None) -> str | None:
         """Path rewrite for the input dataset's metadata file of this name, ``metadata_file`` is ``None`` if unset."""
+
+    def input_extension_rewrite(self, dataset) -> str | None:
+        """The extension the tool sees for an input (``$input.ext``), ``None`` to keep the dataset's own."""
+        return None
 
     @abstractmethod
     def unstructured_path_rewrite(self, path):
@@ -342,14 +349,23 @@ class ProtectedInputsComputeEnvironment(ComputeEnvironment):
     def output_extra_files_rewrite(self, dataset):
         return self.base.output_extra_files_rewrite(dataset)
 
-    def input_metadata_rewrite(self, dataset, metadata_name: str, metadata_file: MetadataFile | None) -> str | None:
+    def _protected_input(self, dataset) -> "ProtectedInput | None":
+        """The decrypted input ``dataset`` is, ``None`` for inputs the tool reads as stored."""
         # Unset optional inputs (NoneDataset) have no dataset id.
         dataset_id = getattr(dataset.dataset, "id", None)
-        protected_input = self.plan.staged_input(dataset_id) if isinstance(dataset_id, int) else None
-        if protected_input is None:
+        return self.plan.staged_input(dataset_id) if isinstance(dataset_id, int) else None
+
+    def input_metadata_rewrite(self, dataset, metadata_name: str, metadata_file: MetadataFile | None) -> str | None:
+        if (protected_input := self._protected_input(dataset)) is None:
             return self.base.input_metadata_rewrite(dataset, metadata_name, metadata_file)
         # The stored metadata files of decrypted inputs are encrypted, the tool reads the decrypted ones.
         return protected_input.staged_metadata_file(metadata_name) or str(dataset.metadata.spec[metadata_name].no_value)
+
+    def input_extension_rewrite(self, dataset) -> str | None:
+        if (protected_input := self._protected_input(dataset)) is None:
+            return self.base.input_extension_rewrite(dataset)
+        # Tools read decrypted inputs in their inner format, e.g. `bam` for a `bam.c4gh` dataset.
+        return protected_input.ext
 
     def unstructured_path_rewrite(self, path):
         return self.base.unstructured_path_rewrite(path)

@@ -548,9 +548,14 @@ class StagingComputeEnvironment:
     """
 
     metadata_rewrites: list[str] = field(default_factory=list)
+    # Extensions the tool sees instead of the dataset's own, by file name, as for decrypted inputs.
+    extension_rewrites: dict[str, str] = field(default_factory=dict)
 
     def input_path_rewrite(self, dataset):
         return f"/job/inputs/{os.path.basename(dataset.get_file_name())}"
+
+    def input_extension_rewrite(self, dataset):
+        return self.extension_rewrites.get(os.path.basename(dataset.get_file_name()))
 
     def input_metadata_rewrite(self, dataset, metadata_name, metadata_file):
         metadata_value = metadata_file.get_file_name()
@@ -576,6 +581,27 @@ def test_collection_wrapper_path_accessors_follow_compute_environment():
     assert serialized[0]["metadata_files"] == [
         {"staging_path": "sample1/forward.bam.bai", "source_path": "/job/inputs/metadata_forward_bai.dat"}
     ]
+
+
+def test_collection_wrapper_staging_uses_the_extension_the_tool_sees():
+    compute_environment = StagingComputeEnvironment(extension_rewrites={"reverse.dat": "tabular"})
+    wrapper = _list_paired_wrapper(cast(ComputeEnvironment, compute_environment))
+    assert wrapper.sample1.reverse.ext == "tabular"
+    assert wrapper.get_all_staging_paths() == ["sample1/forward.bam", "sample1/reverse.tabular"]
+    assert [s["ext"] for s in wrapper.serialize()] == ["bam", "tabular"]
+
+
+def test_dataset_wrapper_datatype_is_the_one_the_tool_reads(sample_datatypes_registry):
+    # As for decrypted inputs, read in their inner format.
+    compute_environment = StagingComputeEnvironment(extension_rewrites={"input.dat": "tabular"})
+    wrapper = DatasetFilenameWrapper(
+        _hda_at("/galaxy/input.dat", ext="bam"),
+        compute_environment=cast(ComputeEnvironment, compute_environment),
+        datatypes_registry=_sample_datatypes_registry(),
+    )
+    assert wrapper.datatype.file_ext == "tabular"
+    assert wrapper.is_of_type("tabular")
+    assert not wrapper.is_of_type("bam")
 
 
 def test_output_dataset_wrapper_metadata_files_are_not_staged():
