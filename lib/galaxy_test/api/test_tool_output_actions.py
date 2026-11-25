@@ -292,6 +292,8 @@ class TestToolOutputActionsApi(ApiTestCase):
         assert self.dataset_populator.wait_on_tool_request(response.json()["tool_request_id"])
         self.dataset_populator.wait_for_history(self.history.id, assert_ok=True)
         (job_id,) = set(self._jobs(tool_id)) - jobs_before
+        # A cached job's outputs are ready before the job handler runs its post job actions.
+        self.dataset_populator.wait_for_job(job_id, assert_ok=True)
         return self.dataset_populator.get_job_details(job_id).json()
 
     def _jobs(self, tool_id: str) -> list[str]:
