@@ -110,6 +110,14 @@ describe("ToolFormOutputs", () => {
         expect(lastEmitted(wrapper)).toEqual({ out_file2: actions({ rename: "sorted" }) });
     });
 
+    it("limits a new name to the length a dataset name can have", async () => {
+        usePreviewResponse([previewOutput("out_file1")]);
+        const wrapper = mountOutputs();
+        await openSection(wrapper);
+
+        expect(wrapper.find("input#tool-form-output-out_file1-rename").attributes("maxlength")).toBe("255");
+    });
+
     it("hides an output with its hide button", async () => {
         usePreviewResponse([previewOutput("out_file1")]);
         const wrapper = mountOutputs();

@@ -147,6 +147,7 @@ function onReset() {
                 v-model="rename"
                 class="output-rename"
                 size="small"
+                maxlength="255"
                 :placeholder="localize('New name (optional)')"
                 :aria-label="renameLabel" />
             <div :id="addTagsId" :aria-label="localize('Tags to add')" role="group">
