@@ -638,7 +638,8 @@ requestTool();
                 <ToolFormOutputs
                     v-if="outputsPreviewRequest"
                     v-model="outputActions"
-                    :request="outputsPreviewRequest" />
+                    :request="outputsPreviewRequest"
+                    :submitting="showExecuting" />
             </div>
             <template v-slot:header-buttons>
                 <CompletionNotification

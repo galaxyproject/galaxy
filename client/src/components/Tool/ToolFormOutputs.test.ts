@@ -218,6 +218,38 @@ describe("ToolFormOutputs", () => {
         expect(previewRequests).toEqual([REQUEST, changed]);
     });
 
+    it("asks for a preview only once a run is no longer being submitted", async () => {
+        usePreviewResponse([previewOutput("out_file1")]);
+        const wrapper = mountOutputs();
+        await openSection(wrapper);
+        vi.useFakeTimers();
+        const changed = { ...REQUEST, tool_version: "2.0" };
+
+        await wrapper.setProps({ request: changed });
+        await wrapper.setProps({ submitting: true });
+        await vi.advanceTimersByTimeAsync(300);
+        await flushPromises();
+        expect(previewRequests).toEqual([REQUEST]);
+        await wrapper.setProps({ submitting: false });
+        await flushPromises();
+
+        expect(previewRequests).toEqual([REQUEST, changed]);
+    });
+
+    it("doesn't ask for a preview once the form is closed", async () => {
+        usePreviewResponse([previewOutput("out_file1")]);
+        const wrapper = mountOutputs();
+        await openSection(wrapper);
+        vi.useFakeTimers();
+
+        await wrapper.setProps({ request: { ...REQUEST, tool_version: "2.0" } });
+        wrapper.unmount();
+        await vi.advanceTimersByTimeAsync(300);
+        await flushPromises();
+
+        expect(previewRequests).toEqual([REQUEST]);
+    });
+
     it("says so when the settings filter out every output", async () => {
         usePreviewResponse([]);
         const wrapper = mountOutputs();

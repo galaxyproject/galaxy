@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { watchDebounced } from "@vueuse/core";
-import { computed, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 import {
     previewToolOutputs,
@@ -26,6 +26,8 @@ const props = defineProps<{
     request: ToolOutputsPreviewRequest;
     /** Changes asked for the outputs, by output name. */
     modelValue: OutputActionsByName;
+    /** Whether the run is being submitted; no preview is asked for meanwhile. */
+    submitting?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -53,10 +55,16 @@ const changedText = computed(() => `${changedCount.value} ${localize("changed")}
 
 let fetchedKey: string | null = null;
 let controller: AbortController | null = null;
+let unmounted = false;
 
 async function fetchPreview() {
     // Also while closed when there are changes, so changes of outputs the run no longer creates are dropped.
-    if ((!expanded.value && changedCount.value === 0) || requestKey.value === fetchedKey) {
+    if (
+        unmounted ||
+        props.submitting ||
+        (!expanded.value && changedCount.value === 0) ||
+        requestKey.value === fetchedKey
+    ) {
         return;
     }
     const key = requestKey.value;
@@ -124,6 +132,24 @@ function onToggle() {
 watchDebounced(requestKey, fetchPreview, { debounce: 300 });
 
 onMounted(fetchPreview);
+
+function cancelPreview() {
+    controller?.abort();
+    // Ask again for an aborted preview if the form stays open.
+    fetchedKey = null;
+    loading.value = false;
+}
+
+// A preview asked for just before Run isn't needed once the run is submitted; ask again if it fails.
+watch(
+    () => props.submitting,
+    (submitting) => (submitting ? cancelPreview() : fetchPreview()),
+);
+
+onBeforeUnmount(() => {
+    unmounted = true;
+    cancelPreview();
+});
 </script>
 
 <template>
