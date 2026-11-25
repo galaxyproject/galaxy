@@ -1,4 +1,5 @@
 import os
+from types import MethodType
 from unittest.mock import (
     MagicMock,
     Mock,
@@ -8,6 +9,7 @@ import pytest
 
 from galaxy.job_execution.setup import JobWorkingDirectory
 from galaxy.jobs import JobWrapper
+from galaxy.managers.dataset_protection import DatasetProtectionManager
 from galaxy.model import Job
 
 
@@ -23,6 +25,9 @@ def test_resubmitted_jobs_only_keep_unprotected_working_directories(tmp_path, pr
         f.write("decrypted")
     wrapper = Mock(working_directory=working_directory, object_store=MagicMock(), job_id=job.id)
     wrapper.get_job.return_value = job
+    type(wrapper).protection = JobWrapper.protection
+    dataset_protection = wrapper.app.dataset_protection
+    dataset_protection.job_policy = MethodType(DatasetProtectionManager.job_policy, dataset_protection)
 
     JobWrapper.clear_working_directory(wrapper)
 

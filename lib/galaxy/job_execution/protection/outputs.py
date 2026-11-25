@@ -37,7 +37,6 @@ from galaxy.util.crypt4gh import (
     wrap_crypt4gh_file_ext,
 )
 from . import (
-    CRYPT4GH_SCHEME,
     ProtectionError,
     ProtectionPlan,
     user_message,
@@ -118,9 +117,6 @@ class ProtectionSidecar(BaseModel):
 
 
 class OutputProtector:
-    # Recorded as the protection scheme of the job.
-    scheme = CRYPT4GH_SCHEME
-
     def __init__(self, runtime: Crypt4GHJobRuntime, datatypes_registry: "Registry"):
         self.runtime = runtime
         self.datatypes_registry = datatypes_registry

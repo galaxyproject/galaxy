@@ -25,6 +25,7 @@ from functools import cached_property
 from typing import (
     Any,
     Final,
+    TYPE_CHECKING,
 )
 
 from pydantic import (
@@ -33,6 +34,9 @@ from pydantic import (
 )
 
 from galaxy.util import asbool
+
+if TYPE_CHECKING:
+    from galaxy.model import Job
 
 PROTECTED_DIRECTORY_NAME = "_protected"
 # Relative to the job directory, tool containers mount it read-only.
@@ -172,6 +176,43 @@ def insecure_destination_error(problems: list[str]) -> ProtectionError:
         + "; ".join(problems)
         + ". Contact your Galaxy administrator."
     )
+
+
+class JobProtectionPolicy:
+    """How a job keeps the data it decrypts safe, asked at fixed points of every job's lifecycle.
+
+    This one is for jobs decrypting nothing, it changes nothing. Jobs decrypting protected inputs get
+    theirs from ``DatasetProtectionManager.job_policy``.
+    """
+
+    # Whether the job directory may be kept after the job, or archived when the job is resubmitted.
+    keeps_job_directory = True
+    # Whether tool output (streams, the job messages quoting them, dataset info) may be stored.
+    stores_tool_output = True
+    # Whether the job may use the outputs of an equivalent job instead of running.
+    may_use_cached_job = True
+    # Whether failed jobs store what the tool wrote into the job directory as their outputs, otherwise
+    # :meth:`fail` cleans up their outputs.
+    stores_outputs_of_failed_jobs = True
+
+    def setup_failure(self, job_directory: str) -> str | None:
+        """Why preparing the job on the compute host failed, if it did: the tool never ran."""
+        return None
+
+    def purged_outputs(self, job: "Job") -> set[str]:
+        """What :meth:`finish` needs to know of the outputs before importing what the compute host reports."""
+        return set()
+
+    def fail(self, job: "Job", job_directory: str) -> str | None:
+        """Clean up the outputs of the failed job, returns the errors explaining the failure."""
+        return None
+
+    def finish(self, job: "Job", job_directory: str, purged_outputs: set[str]) -> str | None:
+        """Check the outputs of the finished job, returns why the job must fail."""
+        return None
+
+
+NO_JOB_PROTECTION = JobProtectionPolicy()
 
 
 def user_message(error: BaseException) -> str:

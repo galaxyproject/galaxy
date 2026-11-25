@@ -14,6 +14,7 @@ from galaxy.jobs.runners import (
     BaseJobRunner,
     JobState,
 )
+from galaxy.managers.dataset_protection import DatasetProtectionManager
 from galaxy.tool_util.output_checker import AnyJobMessage
 from galaxy.tool_util.parser.stdio import StdioErrorLevel
 from galaxy.tool_util_models.runtime_environment import RuntimeEnvironmentVariable
@@ -52,7 +53,10 @@ def finishing_job(tmp_path, request):
     wrapper.tool.stdio_exit_codes = []
     wrapper.tool.runtime_environment_variables = []
     wrapper.check_tool_output = MethodType(JobWrapper.check_tool_output, wrapper)
-    wrapper.protection_setup_failure = MethodType(JobWrapper.protection_setup_failure, wrapper)
+    # The job's protection policy, from its protection scheme.
+    type(wrapper).protection = JobWrapper.protection
+    dataset_protection = wrapper.app.dataset_protection
+    dataset_protection.job_policy = MethodType(DatasetProtectionManager.job_policy, dataset_protection)
     wrapper.fail.side_effect = MethodType(JobWrapper.fail, wrapper)
     state = InMemoryJobState(wrapper, wrapper.job_destination)
     runner = object.__new__(BaseJobRunner)
@@ -189,6 +193,27 @@ def test_protection_setup_failure_fails_the_job(finishing_job):
         "Could not decrypt the protected inputs of this job: expired"
     )
     assert not job.traceback
+
+
+def test_failed_protected_jobs_dont_store_tool_output(finishing_job):
+    runner, state, job = finishing_job
+    job.protection_scheme = "crypt4gh"
+    state.job_wrapper.app.dataset_protection.fail_job.return_value = None
+
+    state.job_wrapper.fail("The job failed.", tool_stdout="decrypted data", tool_stderr="decrypted data")
+
+    assert job.state == job.states.ERROR
+    assert job.tool_stdout == job.tool_stderr == model.PROTECTED_TOOL_STREAM
+
+
+def test_failed_jobs_keep_discarding_unflushed_output_changes(finishing_job):
+    runner, state, job = finishing_job
+
+    state.job_wrapper.fail("The job failed.")
+
+    # Refreshing the outputs discards what finish() changed before failing, flushing first would keep it.
+    state.job_wrapper.sa_session.flush.assert_not_called()
+    state.job_wrapper.app.dataset_protection.fail_job.assert_not_called()
 
 
 def test_readable_empty_streams_finish_successfully(finishing_job, tmp_path):

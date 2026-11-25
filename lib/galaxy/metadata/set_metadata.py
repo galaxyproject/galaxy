@@ -464,10 +464,12 @@ def set_metadata_portable(
             job_messages.append(output_discovery_job_message())
 
         if job:
-            if output_protector:
-                # Exported jobs don't record it, Job.set_streams keeps decrypted data out of protected jobs.
-                job.protection_scheme = output_protector.scheme
-            job.set_streams(tool_stdout=tool_stdout, tool_stderr=tool_stderr, job_messages=job_messages)
+            job.set_streams(
+                tool_stdout=tool_stdout,
+                tool_stderr=tool_stderr,
+                job_messages=job_messages,
+                store_tool_output=output_protector is None,
+            )
             job.state = final_job_state
             if os.path.exists(tool_script_file):
                 with open(tool_script_file) as command_fh:
