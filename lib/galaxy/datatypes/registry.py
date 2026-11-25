@@ -768,6 +768,22 @@ class Registry:
         refusal: str | None = data.datatype.datatype_change_refusal(self.get_datatype_by_extension(ext))
         return refusal
 
+    def requested_datatype(self, data, ext: str) -> str:
+        """The extension a requested datatype ``ext`` gives the dataset instance ``data``, its own if refused.
+
+        For requests made without knowing what the data is, e.g. by workflow steps or the output format of a
+        tool copying an input: ``ext`` describes the data as tools read it, so encrypted data stays encrypted.
+        """
+        requested_ext: str = data.datatype.ext_for_requested_datatype(ext)
+        if refusal := self.datatype_change_refusal(data, requested_ext):
+            # Failing here would fail the job or the workflow invocation.
+            current_ext: str = data.extension
+            self.log.warning(
+                "Dataset %s keeps its datatype %s instead of %s: %s", data.id, current_ext, requested_ext, refusal
+            )
+            return current_ext
+        return requested_ext
+
     def ensure_datatype_change_allowed(self, data, ext: str) -> None:
         """Refuse relabelling ``data`` as ``ext`` early, before a request changes anything."""
         if refusal := self.datatype_change_refusal(data, ext):

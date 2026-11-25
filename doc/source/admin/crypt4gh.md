@@ -444,7 +444,9 @@ Limitations:
 - Workflow steps changing the datatype of encrypted outputs set the matching
   encrypted datatype (`tabular` becomes `tabular.c4gh`), like for outputs
   encrypted when the job ran. They don't change unencrypted datasets to
-  encrypted datatypes.
+  encrypted datatypes. Outputs of expression tools copying an input get the
+  datatype the same way, but a step asking for an encrypted datatype by name
+  (`tabular.c4gh`) for such a copy leaves it unchanged: ask for `tabular`.
 - With the job cache, jobs decrypting data are only reused from the same user's
   earlier jobs, since outputs are encrypted for the user who ran the job. Reused
   outputs keep the authorization recorded by the original job, so users authorize

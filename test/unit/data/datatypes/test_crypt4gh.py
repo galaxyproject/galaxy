@@ -164,7 +164,7 @@ def test_typed_wrappers_have_the_metadata_files_of_their_inner_format(enabled_re
 
 
 def _dataset_of(registry, ext):
-    return Bunch(extension=ext, datatype=registry.get_datatype_by_extension(ext), has_data=lambda: False)
+    return Bunch(id=1, extension=ext, datatype=registry.get_datatype_by_extension(ext), has_data=lambda: False)
 
 
 @pytest.mark.parametrize(
@@ -187,6 +187,21 @@ def test_datatype_changes_keep_datasets_encrypted_or_plain(enabled_registry, cur
     else:
         enabled_registry.change_datatype(dataset, ext)
         assert dataset.extension == ext
+
+
+@pytest.mark.parametrize(
+    "current,requested,expected",
+    [
+        ("tabular", "txt", "txt"),
+        ("fastqsanger.c4gh", "tabular", "tabular.c4gh"),
+        ("fastqsanger.c4gh", "tabular.c4gh", "tabular.c4gh"),
+        # Refused: the dataset keeps its datatype.
+        ("fastqsanger.c4gh", "not_a_datatype", "fastqsanger.c4gh"),
+        ("tabular", "tabular.c4gh", "tabular"),
+    ],
+)
+def test_requested_datatypes_describe_the_data_as_tools_read_it(enabled_registry, current, requested, expected):
+    assert enabled_registry.requested_datatype(_dataset_of(enabled_registry, current), requested) == expected
 
 
 def test_detected_datatypes_can_change_whether_datasets_are_encrypted(enabled_registry):

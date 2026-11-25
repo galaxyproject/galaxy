@@ -3718,8 +3718,9 @@ class ExpressionTool(Tool):
                 # if change_datatype PJA is associated with expression tool output the new output already has
                 # the desired datatype, so we use it. If the extension is "data" there's no change_dataset PJA and
                 # we want to use the existing extension.
-                new_ext = (
-                    output.extension if output.extension not in ("data", "expression.json") else copy_object.extension
+                new_ext = app.datatypes_registry.requested_datatype(
+                    copy_object,
+                    output.extension if output.extension not in ("data", "expression.json") else copy_object.extension,
                 )
                 require_metadata_regeneration = copy_object.extension != new_ext
                 visible = output.visible

@@ -103,12 +103,9 @@ class ChangeDatatypeAction(DefaultJobAction):
 
     @classmethod
     def _change_datatype(cls, datatypes_registry, dataset_instance, newtype):
-        newtype = dataset_instance.datatype.ext_for_requested_datatype(newtype)
-        if refusal := datatypes_registry.datatype_change_refusal(dataset_instance, newtype):
-            # Failing here would fail the job or the workflow invocation.
-            log.warning("Not changing the datatype of dataset %s to %s: %s", dataset_instance.id, newtype, refusal)
-            return
-        datatypes_registry.change_datatype(dataset_instance, newtype)
+        datatypes_registry.change_datatype(
+            dataset_instance, datatypes_registry.requested_datatype(dataset_instance, newtype)
+        )
 
     @classmethod
     def execute_on_mapped_over(
