@@ -25,6 +25,7 @@ const elementId = computed(() => `tool-form-output-${props.output.name}`);
 const renameId = computed(() => `${elementId.value}-rename`);
 const addTagsId = computed(() => `${elementId.value}-add-tags`);
 const removeTagsId = computed(() => `${elementId.value}-remove-tags`);
+const removeTagsHelpId = computed(() => `${removeTagsId.value}-help`);
 const hideId = computed(() => `${elementId.value}-hide`);
 
 const details = computed(() => {
@@ -51,6 +52,8 @@ const details = computed(() => {
     }
     return parts.join(" · ");
 });
+
+const removeTagsHelp = localize("Tags the output would get from its inputs, e.g. name: tags, that it should not keep");
 
 const renameLabel = computed(() => `${localize("New name for")} ${props.output.name}`);
 
@@ -160,9 +163,11 @@ function onReset() {
             <div
                 :id="removeTagsId"
                 v-g-tooltip.hover
-                :title="localize('Tags the output would get from its inputs, e.g. name: tags, that it should not keep')"
+                :title="removeTagsHelp"
                 :aria-label="localize('Tags to remove')"
+                :aria-describedby="removeTagsHelpId"
                 role="group">
+                <span :id="removeTagsHelpId" class="sr-only">{{ removeTagsHelp }}</span>
                 <StatelessTags
                     inline
                     :model-value="removeTags"
