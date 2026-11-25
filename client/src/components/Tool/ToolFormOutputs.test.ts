@@ -218,6 +218,38 @@ describe("ToolFormOutputs", () => {
         expect(previewRequests).toEqual([REQUEST, changed]);
     });
 
+    it("marks the outputs as updating while a new preview loads", async () => {
+        let releasePreview = () => {};
+        let previewCount = 0;
+        server.use(
+            http.post("/api/tools/outputs_preview", async ({ response }) => {
+                if (++previewCount > 1) {
+                    await new Promise<void>((resolve) => (releasePreview = resolve));
+                }
+                return response(200).json({
+                    supported: true,
+                    unsupported_reason: null,
+                    job_count: 1,
+                    outputs: [previewOutput("out_file1")],
+                });
+            }),
+        );
+        const wrapper = mountOutputs();
+        await openSection(wrapper);
+        vi.useFakeTimers();
+
+        await wrapper.setProps({ request: { ...REQUEST, tool_version: "2.0" } });
+        await vi.advanceTimersByTimeAsync(300);
+        const busy = () => wrapper.find(".g-collapse").attributes("aria-busy");
+        expect(busy()).toBe("true");
+        expect(wrapper.find("[data-description='outputs updating']").exists()).toBe(true);
+        releasePreview();
+        await flushPromises();
+
+        expect(busy()).toBe("false");
+        expect(wrapper.find("[data-description='outputs updating']").exists()).toBe(false);
+    });
+
     it("asks for a preview only once a run is no longer being submitted", async () => {
         usePreviewResponse([previewOutput("out_file1")]);
         const wrapper = mountOutputs();

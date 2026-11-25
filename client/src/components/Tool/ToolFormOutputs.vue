@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { faSpinner } from "@fortawesome/free-solid-svg-icons";
+import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
 import { watchDebounced } from "@vueuse/core";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
@@ -52,6 +54,7 @@ const jobCountText = computed(() => {
 });
 const changedCount = computed(() => Object.keys(props.modelValue).length);
 const changedText = computed(() => `${changedCount.value} ${localize("changed")}`);
+const updating = computed(() => loading.value && preview.value !== null);
 
 let fetchedKey: string | null = null;
 let controller: AbortController | null = null;
@@ -157,8 +160,15 @@ onBeforeUnmount(() => {
         <Heading h3 separator size="sm" :collapse="collapseState" @click="onToggle">
             {{ localize("Outputs") }}
             <GBadge v-if="changedCount" class="ml-1" data-description="outputs changed count">{{ changedText }}</GBadge>
+            <FontAwesomeIcon
+                v-if="updating"
+                class="ml-1 text-muted"
+                :icon="faSpinner"
+                spin
+                :title="localize('Updating the outputs')"
+                data-description="outputs updating" />
         </Heading>
-        <GCollapse v-model="expanded">
+        <GCollapse v-model="expanded" :aria-busy="loading">
             <LoadingSpan v-if="loading && !preview" :message="localize('Finding the outputs of this run')" />
             <GAlert v-else-if="errorMessage" variant="info" data-description="outputs preview error">
                 {{ localize("The outputs can be shown once the inputs are complete.") }} {{ errorMessage }}
