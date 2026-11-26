@@ -8,6 +8,7 @@ from galaxy_test.base.populators import (
     DatasetPopulator,
     skip_without_tool,
     TargetHistory,
+    WorkflowPopulator,
 )
 from ._framework import ApiTestCase
 
@@ -29,6 +30,7 @@ class TestToolOutputActionsApi(ApiTestCase):
         super().setUp()
         self.dataset_populator = DatasetPopulator(self.galaxy_interactor)
         self.dataset_collection_populator = DatasetCollectionPopulator(self.galaxy_interactor)
+        self.workflow_populator = WorkflowPopulator(self.galaxy_interactor)
         self.history = TargetHistory(
             self.dataset_populator, self.dataset_collection_populator, self.dataset_populator.new_history()
         )
@@ -244,6 +246,41 @@ class TestToolOutputActionsApi(ApiTestCase):
         assert rerun_form["job_output_actions"] == {
             "out_file1": {"rename": "fixed", "add_tags": [], "remove_tags": [], "hide": False}
         }
+
+    @skip_without_tool("job_properties")
+    def test_rerun_of_a_failed_workflow_step_renames_with_its_own_changes(self):
+        workflow_id = self.workflow_populator.upload_yaml_workflow("""
+class: GalaxyWorkflow
+steps:
+  job_props:
+    tool_id: job_properties
+    state:
+      thebool: true
+      failbool: true
+    out:
+      out_file1:
+        rename: "step name"
+        hide: true
+  cat:
+    tool_id: cat1
+    in:
+      input1: job_props/out_file1
+""")
+        invocation_id = self.workflow_populator.invoke_workflow(workflow_id, history_id=self.history.id).json()["id"]
+        self.workflow_populator.wait_for_workflow(workflow_id, invocation_id, self.history.id, assert_ok=False)
+        failed = self.dataset_populator.get_history_dataset_details(self.history.id, hid=1, wait=True, assert_ok=False)
+
+        rerun = self.dataset_populator.run_tool_raw(
+            "job_properties",
+            {"thebool": "false", "failbool": "false", "rerun_remap_job_id": failed["creating_job"]},
+            self.history.id,
+            output_actions=json.dumps({"out_file1": {"rename": "my name"}}),
+        ).json()
+        rerun_job_id = rerun["jobs"][0]["id"]
+        self.dataset_populator.wait_for_job(rerun_job_id, assert_ok=True)
+
+        rerun_outputs = self.dataset_populator.get_job_details(rerun_job_id).json()["outputs"]
+        assert self._summary(rerun_outputs["out_file1"])[0] == "my name"
 
     @skip_without_tool("upload1")
     def test_tool_that_does_not_run_post_job_actions_is_rejected(self):
