@@ -54,7 +54,6 @@ from galaxy.exceptions import (
     ToolInputsNotReadyException,
 )
 from galaxy.job_execution import output_collect
-from galaxy.job_execution.actions.post import ActionBox
 from galaxy.job_execution.compute_environment import dataset_path_to_extra_path
 from galaxy.job_execution.output_collect import (
     BaseJobContext,
@@ -1306,6 +1305,8 @@ class Tool(AbstractTool, UsesDictVisibleKeys, MaybeToolParameterBundle):
     default_tool_action = DefaultToolAction
     tool_action: ToolAction
     tool_type_local = False
+    # Jobs of the tool never reach the finish step, so their post job actions run when they are created.
+    runs_post_job_actions_at_creation = False
     # Files the tool writes to the job directory while the job is prepared; runners
     # that stage the job elsewhere (Pulsar) transfer them with the job.
     job_directory_files: tuple[str, ...] = ()
@@ -2513,34 +2514,9 @@ class Tool(AbstractTool, UsesDictVisibleKeys, MaybeToolParameterBundle):
             preferred_object_store_id=preferred_object_store_id,
             credentials_context=credentials_context,
             collection_info=collection_info,
-            job_callback=self._output_actions_job_callback(
-                request_context, post_job_actions, mapping_over=collection_info is not None
-            ),
+            post_job_actions=post_job_actions,
         )
-        execution_tracker.apply_mapped_over_post_job_actions(post_job_actions)
         return execution_tracker
-
-    def _output_actions_job_callback(
-        self, trans: "ProvidesHistoryContext", post_job_actions: list[model.PostJobAction], mapping_over: bool
-    ) -> JobCallbackT | None:
-        if mapping_over:
-            # A mapped-over run renames the collection of the output, not the datasets in it.
-            post_job_actions = [pja for pja in post_job_actions if pja.action_type != "RenameDatasetAction"]
-        if not post_job_actions:
-            return None
-
-        def apply_output_actions(job: Job) -> None:
-            # Attached to every job, also for the actions run now, so the job records what was asked.
-            ActionBox.apply_to_job(
-                trans.app,
-                trans.sa_session,
-                post_job_actions,
-                job,
-                execute_all_now=isinstance(self, DatabaseOperationTool),
-                record_executed=True,
-            )
-
-        return apply_output_actions
 
     @property
     def runs_post_job_actions(self) -> bool:
@@ -2644,13 +2620,8 @@ class Tool(AbstractTool, UsesDictVisibleKeys, MaybeToolParameterBundle):
             credentials_context=credentials_context,
             collection_info=collection_info,
             completed_jobs=completed_jobs,
-            job_callback=self._output_actions_job_callback(
-                trans, post_job_actions, mapping_over=collection_info is not None
-            ),
+            post_job_actions=post_job_actions,
         )
-        if post_job_actions and execution_tracker.implicit_collections:
-            execution_tracker.apply_mapped_over_post_job_actions(post_job_actions)
-            trans.sa_session.commit()
 
         if tags:
             execution_tracker.apply_tags(trans.tag_handler, trans.user, tags)
@@ -4117,6 +4088,7 @@ def _element_count(collection: model.DatasetCollection) -> int:
 
 class DatabaseOperationTool(Tool):
     default_tool_action = ModelOperationToolAction
+    runs_post_job_actions_at_creation = True
     require_terminal_states = True
     require_dataset_ok = True
     tool_type_local = True

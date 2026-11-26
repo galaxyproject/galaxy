@@ -196,6 +196,7 @@ def execute_async(
     job_callback: Callable | None = None,
     workflow_resource_parameters: dict[str, Any] | None = None,
     validate_outputs: bool = False,
+    post_job_actions: list[model.PostJobAction] | None = None,
 ) -> "ExecutionTracker":
     """The tool request/async version of execute."""
     completed_jobs = completed_jobs or {}
@@ -217,6 +218,7 @@ def execute_async(
         completed_jobs,
         workflow_resource_parameters,
         validate_outputs,
+        post_job_actions=post_job_actions,
     )
 
 
@@ -238,10 +240,13 @@ def execute(
     recorded_job_indexes: set[int] | None = None,
     workflow_resource_parameters: WorkflowResourceParametersT | None = None,
     validate_outputs: bool = False,
+    post_job_actions: list[model.PostJobAction] | None = None,
 ) -> "ExecutionTracker":
     """
     Execute a tool and return object containing summary (output data, number of
     failures, etc...).
+
+    :param post_job_actions: the changes asked for the outputs of the run
     """
     completed_jobs = completed_jobs or {}
     return _execute(
@@ -262,6 +267,7 @@ def execute(
         workflow_resource_parameters,
         validate_outputs,
         recorded_job_indexes,
+        post_job_actions=post_job_actions,
     )
 
 
@@ -283,6 +289,7 @@ def _execute(
     workflow_resource_parameters: dict[str, Any] | None,
     validate_outputs: bool,
     recorded_job_indexes: set[int] | None = None,
+    post_job_actions: list[model.PostJobAction] | None = None,
 ) -> "ExecutionTracker":
     if max_num_jobs is not None:
         assert invocation_step is not None
@@ -295,7 +302,12 @@ def _execute(
 
     if invocation_step is None:
         execution_tracker: ExecutionTracker = ToolExecutionTracker(
-            trans, tool, mapping_params, collection_info, completed_jobs=completed_jobs
+            trans,
+            tool,
+            mapping_params,
+            collection_info,
+            completed_jobs=completed_jobs,
+            post_job_actions=post_job_actions,
         )
     else:
         execution_tracker = WorkflowStepExecutionTracker(
@@ -308,6 +320,12 @@ def _execute(
             recorded_job_indexes=recorded_job_indexes,
         )
     execution_cache = ToolExecutionCache(trans)
+
+    def on_job_created(job: model.Job) -> None:
+        if job_callback:
+            job_callback(job)
+        # After the job callback, so the changes asked for the run win over those of a workflow step.
+        execution_tracker.apply_post_job_actions_to_job(job)
 
     def execute_single_job(execution_slice: "ExecutionSlice", completed_job: model.Job | None, skip: bool = False):
         job_timer = tool.app.execution_timer_factory.get_timer(
@@ -341,7 +359,7 @@ def _execute(
             execution_cache,
             completed_job,
             collection_info,
-            job_callback,
+            on_job_created,
             preferred_object_store_id,
             credentials_context=credentials_context,
             flush_job=False,
@@ -413,6 +431,7 @@ def _execute(
 
     if execution_slice and history:
         history.add_pending_items()
+    execution_tracker.apply_mapped_over_post_job_actions()
     tool_id = tool.id
     job_manager = tool.app.job_manager
     fetch_with_celery = tool_id == "__DATA_FETCH__" and tool.app.config.is_fetch_with_celery_enabled()
@@ -521,6 +540,7 @@ class ExecutionTracker:
         mapping_params: MappingParameters,
         collection_info: MatchingCollections | None,
         completed_jobs: CompletedJobsT | None = None,
+        post_job_actions: list[model.PostJobAction] | None = None,
     ):
         # Known ahead of time...
         self.trans = trans
@@ -528,6 +548,8 @@ class ExecutionTracker:
         self.mapping_params = mapping_params
         self.collection_info = collection_info
         self.completed_jobs = completed_jobs
+        # The changes asked for the outputs of the run
+        self.post_job_actions = post_job_actions or []
 
         self._on_text: str | None = None
 
@@ -578,8 +600,23 @@ class ExecutionTracker:
         for hdca in self.implicit_collections.values():
             tag_handler.apply_item_tags(user=user, item=hdca, tags_str=tags_str, flush=False)
 
-    def apply_mapped_over_post_job_actions(self, post_job_actions: list[model.PostJobAction]) -> None:
+    def apply_post_job_actions_to_job(self, job: model.Job) -> None:
+        """Apply the changes asked for the outputs of the run to one of its new jobs."""
+        post_job_actions = ActionBox.requested_for_jobs(
+            self.post_job_actions, mapping_over=self.collection_info is not None
+        )
+        if post_job_actions:
+            ActionBox.apply_requested_to_job(
+                self.trans.app,
+                self.trans.sa_session,
+                post_job_actions,
+                job,
+                execute_all_now=self.tool.runs_post_job_actions_at_creation,
+            )
+
+    def apply_mapped_over_post_job_actions(self) -> None:
         """Run the post job actions that apply to the implicit collections of a mapped-over run."""
+        post_job_actions = self.post_job_actions
         if not post_job_actions or not self.implicit_collections:
             return
         collection_info = self.collection_info
@@ -973,8 +1010,16 @@ class ToolExecutionTracker(ExecutionTracker):
         mapping_params: MappingParameters,
         collection_info: MatchingCollections | None,
         completed_jobs: CompletedJobsT | None = None,
+        post_job_actions: list[model.PostJobAction] | None = None,
     ):
-        super().__init__(trans, tool, mapping_params, collection_info, completed_jobs=completed_jobs)
+        super().__init__(
+            trans,
+            tool,
+            mapping_params,
+            collection_info,
+            completed_jobs=completed_jobs,
+            post_job_actions=post_job_actions,
+        )
 
         # New to track these things for tool output API response in the tool case,
         # in the workflow case we just write stuff to the database and forget about

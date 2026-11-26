@@ -12,13 +12,20 @@ import pytest
 
 from galaxy import model
 from galaxy.app_unittest_utils import tools_support
-from galaxy.job_execution.actions.post import ActionBox
 from galaxy.managers.collections import DatasetCollectionManager
 from galaxy.managers.context import ProvidesHistoryContext
 from galaxy.objectstore import BaseObjectStore
-from galaxy.schema.tool_outputs import ToolOutputPreview
+from galaxy.schema.tool_outputs import (
+    ToolOutputActions,
+    ToolOutputPreview,
+)
 from galaxy.tool_util.unittest_utils import functional_test_tool_path
 from galaxy.tools.actions import DefaultToolAction
+from galaxy.tools.execute import (
+    execute,
+    MappingParameters,
+)
+from galaxy.tools.output_actions import post_job_actions_for_outputs
 from galaxy.util.unittest import TestCase
 from .test_actions import (
     MockObjectStore,
@@ -336,22 +343,20 @@ class TestRerunRemap(ToolOutputsTestCase):
             "RenameDatasetAction", workflow_step, output_name="out_file1", action_arguments={"newname": "step name"}
         )
         self.app.model.context.commit()
-        requested = model.PostJobAction(
-            "RenameDatasetAction", output_name="out_file1", action_arguments={"newname": "my name"}
-        )
+        tool = self.app.toolbox.get_tool("any")
+        params = {"inttest": "2"}
 
-        def apply_requested(job: model.Job) -> None:
-            # As the job callback of a tool run attaches the rename asked for in the tool form
-            ActionBox.apply_to_job(self.app, self.app.model.context, [requested], job, record_executed=True)
-
-        _, out_data = self._execute(
-            "environment_variables.xml",
-            {"inttest": "2"},
+        # As a tool run executes the jobs of its request
+        tracker = execute(
+            cast(ProvidesHistoryContext, self.trans),
+            tool,
+            MappingParameters(params, [params]),
+            self.history,
             rerun_remap_job_id=old_job.id,
-            job_callback=apply_requested,
+            post_job_actions=post_job_actions_for_outputs(tool, {"out_file1": ToolOutputActions(rename="my name")}),
         )
 
-        assert out_data["out_file1"].name == "my name"
+        assert [(name, hda.name) for name, hda in tracker.output_datasets] == [("out_file1", "my name")]
 
     def _run_by_workflow_step(self, job: model.Job) -> model.WorkflowStep:
         workflow = model.Workflow()

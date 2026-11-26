@@ -81,7 +81,7 @@ def test_unknown_action_is_ignored(caplog):
 
 
 class _Session:
-    """Collects what ``apply_to_job`` adds."""
+    """Collects what applying actions to a job adds."""
 
     def __init__(self):
         self.added: list = []
@@ -90,7 +90,7 @@ class _Session:
         self.added.append(obj)
 
 
-def _apply_rename_and_hide(**kwds):
+def _apply_rename_and_hide(apply=ActionBox.apply_to_job):
     rename = PostJobAction("RenameDatasetAction", output_name="out1", action_arguments={"newname": "renamed"})
     hide = PostJobAction("HideDatasetAction", output_name="out1", action_arguments={})
     job = Job()
@@ -98,7 +98,7 @@ def _apply_rename_and_hide(**kwds):
     hda.dataset = Dataset()
     job.add_output_dataset("out1", hda)
     session = _Session()
-    ActionBox.apply_to_job(None, session, [rename, hide], job, **kwds)
+    apply(None, session, [rename, hide], job)
     attached = [pjaa.post_job_action.action_type for pjaa in session.added]
     return hda, attached
 
@@ -110,8 +110,8 @@ def test_apply_to_job_runs_immediate_actions_and_attaches_the_others():
     assert attached == ["HideDatasetAction"]
 
 
-def test_apply_to_job_can_also_attach_the_actions_it_runs():
-    hda, attached = _apply_rename_and_hide(record_executed=True)
+def test_apply_requested_to_job_also_attaches_the_actions_it_runs():
+    hda, attached = _apply_rename_and_hide(apply=ActionBox.apply_requested_to_job)
 
     assert (hda.name, hda.visible) == ("renamed", True)
-    assert attached == ["RenameDatasetAction", "HideDatasetAction"]
+    assert attached == ["HideDatasetAction", "RenameDatasetAction"]
