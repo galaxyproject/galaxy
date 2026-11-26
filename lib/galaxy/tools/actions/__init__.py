@@ -620,6 +620,18 @@ class DefaultToolAction(ToolAction):
             all_permissions,
         ) = self._collect_inputs(tool, trans, incoming, history, current_user_roles, collection_info)
         assert history  # tell type system we've set history and it is no longer optional
+        # Build name for output datasets based on tool name and input names
+        on_text = self._get_on_text(inp_data, inp_dataset_collections)
+        if not completed_job:
+            for name, data in list(inp_data.items()):
+                if isinstance(data, LibraryDatasetDatasetAssociation):
+                    inp_data[name] = data.to_history_dataset_association(None)
+        input_ext = self._add_input_details(tool, incoming, inp_data)
+        # Collect chromInfo dataset and add as parameters to incoming
+        chrom_info, db_dataset = execution_cache.get_chrom_info(tool.id, incoming[DBKEY])
+        if db_dataset:
+            inp_data.update({CHROM_INFO: db_dataset})
+        incoming[CHROM_INFO] = chrom_info
         planner = self._output_planner(
             trans,
             tool,
@@ -627,10 +639,11 @@ class DefaultToolAction(ToolAction):
             history,
             inp_data,
             inp_dataset_collections,
+            input_ext,
+            on_text,
             execution_cache,
             job_params=job_params,
             mapping_over=dataset_collection_elements is not None,
-            copy_library_datasets=not completed_job,
             input_collection_parameters=input_collection_parameters,
         )
         on_text = planner.on_text
@@ -1043,6 +1056,26 @@ class DefaultToolAction(ToolAction):
         jtid.dataset.hid = jtod.dataset.hid
         log.info(f"Job {job_to_remap.id} input HDA {jtod.dataset.id} remapped to new HDA {jtid.dataset.id}")
 
+    def _add_input_details(self, tool: "Tool", incoming: ToolStateJobInstancePopulatedT, inp_data) -> str:
+        """Add the dbkey, ``__input_ext`` and element identifiers of the inputs to ``incoming``.
+
+        Output filters and labels read them. Returns the datatype of the inputs that outputs with
+        ``format="input"`` take.
+        """
+        input_dbkey = incoming.get(DBKEY, "?")
+        for name, data in reversed(list(inp_data.items())):
+            if not data:
+                continue
+            if data.dbkey not in [None, "?"]:
+                input_dbkey = data.dbkey
+            identifier = getattr(data, "element_identifier", None)
+            if identifier is not None:
+                incoming[element_identifier_parameter(name)] = identifier
+        input_ext = input_ext_for(tool, inp_data)
+        incoming[DBKEY] = input_dbkey
+        incoming["__input_ext"] = input_ext
+        return input_ext
+
     def _output_planner(
         self,
         trans: ProvidesHistoryContext,
@@ -1051,55 +1084,15 @@ class DefaultToolAction(ToolAction):
         history: History,
         inp_data: LegacyUnprefixedDict,
         inp_dataset_collections: LegacyUnprefixedDict,
+        input_ext: str,
+        on_text: str,
         execution_cache: ToolExecutionCache,
         job_params=None,
         mapping_over: bool = False,
-        copy_library_datasets: bool = True,
         input_collection_parameters: dict[str, BaseDataToolParameter] | None = None,
         unconverted_inputs: Iterable[str] = (),
-        resolve_chrom_info: bool = True,
     ) -> OutputPlanner:
-        """Prepare ``incoming`` and the inputs for output decisions and return the planner.
-
-        Adds ``dbkey``, ``__input_ext``, ``chromInfo`` and element identifiers to ``incoming``,
-        which output filters and labels read.
-
-        :param resolve_chrom_info: whether to find the chromosome lengths of the input build, which
-            converts the fasta of a custom build when its lengths are missing
-        """
-        # Build name for output datasets based on tool name and input names
-        on_text = self._get_on_text(inp_data, inp_dataset_collections)
-
-        input_dbkey = incoming.get(DBKEY, "?")
-        for name, data in reversed(list(inp_data.items())):
-            if not data:
-                continue
-
-            # Convert LDDA to an HDA.
-            if isinstance(data, LibraryDatasetDatasetAssociation) and copy_library_datasets:
-                data = data.to_history_dataset_association(None)
-                inp_data[name] = data
-
-            if data.dbkey not in [None, "?"]:
-                input_dbkey = data.dbkey
-
-            identifier = getattr(data, "element_identifier", None)
-            if identifier is not None:
-                incoming[element_identifier_parameter(name)] = identifier
-
-        input_ext = input_ext_for(tool, inp_data)
-
-        # Collect chromInfo dataset and add as parameters to incoming
-        chrom_info = None
-        if resolve_chrom_info:
-            chrom_info, db_dataset = execution_cache.get_chrom_info(tool.id, input_dbkey)
-            if db_dataset:
-                inp_data.update({CHROM_INFO: db_dataset})
-        incoming[CHROM_INFO] = chrom_info
-
-        # Add the dbkey to the incoming parameters
-        incoming[DBKEY] = input_dbkey
-        incoming["__input_ext"] = input_ext
+        """Return the planner of the outputs of a job with the prepared ``incoming`` and inputs."""
         # wrapped params are used by change_format action and by output.label; only perform this wrapping once, as needed
         wrapped_params = self._wrapped_params(trans, tool, incoming, inp_data)
         return OutputPlanner(
@@ -1135,6 +1128,8 @@ class DefaultToolAction(ToolAction):
         resolved.
         """
         self._check_access(tool, trans)
+        # The planner reads what is added to the params; the request keeps its own.
+        incoming = dict(incoming)
         execution_cache = ToolExecutionCache(trans)
         inp_dataset_collections, input_collection_parameters = self.collect_input_dataset_collections(tool, incoming)
         input_conversions = RecordUnconvertedInputs()
@@ -1147,6 +1142,10 @@ class DefaultToolAction(ToolAction):
             collection_info=collection_info,
             input_conversions=input_conversions,
         )
+        on_text = self._get_on_text(inp_data, inp_dataset_collections)
+        input_ext = self._add_input_details(tool, incoming, inp_data)
+        # Finding the chromosome lengths can convert the fasta of a custom build.
+        incoming[CHROM_INFO] = None
         return self._output_planner(
             trans,
             tool,
@@ -1154,12 +1153,12 @@ class DefaultToolAction(ToolAction):
             history,
             inp_data,
             inp_dataset_collections,
+            input_ext,
+            on_text,
             execution_cache,
             mapping_over=collection_info is not None,
-            copy_library_datasets=False,
             input_collection_parameters=input_collection_parameters,
             unconverted_inputs=input_conversions.names,
-            resolve_chrom_info=False,
         )
 
     def _wrapped_params(
