@@ -178,9 +178,6 @@ importers:
       jquery:
         specifier: '3'
         version: 3.5.0
-      jquery-migrate:
-        specifier: ~1.4
-        version: 1.4.1
       jquery-mousewheel:
         specifier: ^3.1.13
         version: 3.2.2
@@ -3813,9 +3810,6 @@ packages:
   joycon@3.1.1:
     resolution: {integrity: sha512-34wB/Y7MW7bzjKRjUKTa46I2Z7eV62Rkhva+KkopW7Qvv/OSWBqvkSY7vusOPrNuZcUG3tApvdVgNB8POj3SPw==}
     engines: {node: '>=10'}
-
-  jquery-migrate@1.4.1:
-    resolution: {integrity: sha512-RwIqqAaEC1gQ9KFtdw69wse2bUGQnGNwbkZBkCwSCYkAICMlpVxAbHmfvWaS7SfLGJrYd13FZTuuQgZ6gBotJQ==}
 
   jquery-mousewheel@3.2.2:
     resolution: {integrity: sha512-JP71xTAg08ZY3hcs9ZbYUZ5i+dkSsz4yRl/zpWkAmtzc+kMs5EfPkpkINSidiLYMaR0MTo3DfFGF9WIezMsFQQ==}
@@ -9030,8 +9024,6 @@ snapshots:
       '@isaacs/cliui': 9.0.0
 
   joycon@3.1.1: {}
-
-  jquery-migrate@1.4.1: {}
 
   jquery-mousewheel@3.2.2:
     dependencies:
