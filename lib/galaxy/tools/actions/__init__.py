@@ -108,6 +108,77 @@ PreservedTagsT = dict[str | None, ItemTagAssociation]
 ToolActionExecuteResult = tuple[Job, OutputDatasetsT, History | None] | tuple[Job, OutputDatasetsT]
 
 
+class InputConversions:
+    """How collecting the inputs of a job handles inputs it can only use after a datatype conversion."""
+
+    def convert_dataset(
+        self, data: "DatasetInstance", target_ext: str, prefixed_name: str, param_values, history
+    ) -> "DatasetInstance":
+        """Return what the job gets for ``data``, which has no converted dataset in ``target_ext`` yet."""
+        raise NotImplementedError
+
+    def accepts_unconverted(self, data: "DatasetInstance", conversion_datatypes) -> bool:
+        """Whether an explicit conversion input may get ``data`` in a datatype the conversion can't take."""
+        raise NotImplementedError
+
+    def convert_collection(
+        self,
+        collection: "DatasetCollection | CollectionAdapter",
+        converted: dict["DatasetInstance", "DatasetInstance"],
+        prefixed_name: str,
+    ) -> "DatasetCollection | None":
+        """Return the collection the job gets instead of ``collection``, or ``None`` to keep it."""
+        raise NotImplementedError
+
+
+class ConvertInputs(InputConversions):
+    """Convert the inputs, creating the converted datasets and collections; what a run does."""
+
+    def __init__(self, trans: ProvidesHistoryContext):
+        self.trans = trans
+
+    def convert_dataset(self, data, target_ext, prefixed_name, param_values, history):
+        return data.get_converted_dataset(
+            self.trans,
+            target_ext,
+            target_context=param_values,
+            history=history,
+            use_cached_job=param_values.get("__use_cached_job__", False),
+        )
+
+    def accepts_unconverted(self, data, conversion_datatypes):
+        return False
+
+    def convert_collection(self, collection, converted, prefixed_name):
+        collection_type_description = (
+            self.trans.app.dataset_collection_manager.collection_type_descriptions.for_collection_type(
+                collection.collection_type
+            )
+        )
+        collection_builder = CollectionBuilder(collection_type_description)
+        collection_builder.replace_elements_in_collection(template_collection=collection, replacement_dict=converted)
+        return collection_builder.build()
+
+
+class RecordUnconvertedInputs(InputConversions):
+    """Leave the inputs unconverted and record their names, so nothing is created; what the outputs preview does."""
+
+    def __init__(self) -> None:
+        self.names: set[str] = set()
+
+    def convert_dataset(self, data, target_ext, prefixed_name, param_values, history):
+        self.names.add(prefixed_name)
+        return data
+
+    def accepts_unconverted(self, data, conversion_datatypes):
+        # A run converts it if a converter exists.
+        return bool(data.find_conversion_destination(conversion_datatypes)[1])
+
+    def convert_collection(self, collection, converted, prefixed_name):
+        self.names.add(prefixed_name)
+        return None
+
+
 class CollectedToolInputs(NamedTuple):
     history: History
     inp_data: LegacyUnprefixedDict
@@ -188,16 +259,17 @@ class DefaultToolAction(ToolAction):
         current_user_roles=None,
         dataset_collection_elements=None,
         collection_info=None,
-        unconverted_inputs: set[str] | None = None,
+        input_conversions: "InputConversions | None" = None,
     ):
         """
         Collect any dataset inputs from incoming. Returns a mapping from
         parameter name to Dataset instance for each tool parameter that is
         of the DataToolParameter type.
 
-        :param unconverted_inputs: if given, inputs needing a datatype conversion that does not
-            exist yet are left unconverted and their names are added to it, so nothing is created
+        :param input_conversions: how inputs that need a datatype conversion are handled; by default they
+            are converted, as for a run
         """
+        input_conversions = input_conversions or ConvertInputs(trans)
         if current_user_roles is None:
             current_user_roles = trans.get_current_user_roles()
         input_datasets = LegacyUnprefixedDict()
@@ -222,16 +294,8 @@ class DefaultToolAction(ToolAction):
                     element_identifier = getattr(data, "element_identifier", None)
                     if converted_dataset:
                         data = converted_dataset
-                    elif unconverted_inputs is not None:
-                        unconverted_inputs.add(prefixed_name)
                     else:
-                        data = data.get_converted_dataset(
-                            trans,
-                            target_ext,
-                            target_context=param_values,
-                            history=history,
-                            use_cached_job=param_values.get("__use_cached_job__", False),
-                        )
+                        data = input_conversions.convert_dataset(data, target_ext, prefixed_name, param_values, history)
                     if element_identifier is not None:
                         data.element_identifier = element_identifier
 
@@ -262,11 +326,8 @@ class DefaultToolAction(ToolAction):
                 return data
 
             def converted_or_convertible(data, conversion_datatypes) -> bool:
-                if data.datatype.matches_any(conversion_datatypes):
-                    return True
-                # Left unconverted on purpose; a run converts it if a converter exists.
-                return unconverted_inputs is not None and bool(
-                    data.find_conversion_destination(conversion_datatypes)[1]
+                return data.datatype.matches_any(conversion_datatypes) or input_conversions.accepts_unconverted(
+                    data, conversion_datatypes
                 )
 
             if isinstance(input, DataToolParameter):
@@ -389,8 +450,6 @@ class DefaultToolAction(ToolAction):
                         if not datatype.matches_any(input.formats):
                             conversion_required = True
                             break
-                if conversion_required and unconverted_inputs is not None:
-                    unconverted_inputs.add(prefixed_name)
                 processed_dataset_dict: dict[DatasetInstance, DatasetInstance] = {}
                 for i, v in enumerate(collection.dataset_instances):
                     processed_dataset = None
@@ -402,18 +461,12 @@ class DefaultToolAction(ToolAction):
                     input_datasets.set_legacy_alias(
                         new_key=prefixed_name + str(i + 1), old_key=prefix + input.name + str(i + 1)
                     )
-                if conversion_required and unconverted_inputs is None:
-                    collection_type_description = (
-                        trans.app.dataset_collection_manager.collection_type_descriptions.for_collection_type(
-                            collection.collection_type
-                        )
-                    )
-                    collection_builder = CollectionBuilder(collection_type_description)
-                    collection_builder.replace_elements_in_collection(
-                        template_collection=collection,
-                        replacement_dict=processed_dataset_dict,
-                    )
-                    new_collection = collection_builder.build()
+                new_collection = (
+                    input_conversions.convert_collection(collection, processed_dataset_dict, prefixed_name)
+                    if conversion_required
+                    else None
+                )
+                if new_collection is not None:
                     if child_collection:
                         value.child_collection = new_collection
                     else:
@@ -1084,7 +1137,7 @@ class DefaultToolAction(ToolAction):
         self._check_access(tool, trans)
         execution_cache = ToolExecutionCache(trans)
         inp_dataset_collections, input_collection_parameters = self.collect_input_dataset_collections(tool, incoming)
-        unconverted_inputs: set[str] = set()
+        input_conversions = RecordUnconvertedInputs()
         inp_data, _ = self._collect_input_datasets(
             tool,
             incoming,
@@ -1092,7 +1145,7 @@ class DefaultToolAction(ToolAction):
             history,
             current_user_roles=execution_cache.current_user_roles,
             collection_info=collection_info,
-            unconverted_inputs=unconverted_inputs,
+            input_conversions=input_conversions,
         )
         return self._output_planner(
             trans,
@@ -1105,7 +1158,7 @@ class DefaultToolAction(ToolAction):
             mapping_over=collection_info is not None,
             copy_library_datasets=False,
             input_collection_parameters=input_collection_parameters,
-            unconverted_inputs=unconverted_inputs,
+            unconverted_inputs=input_conversions.names,
             resolve_chrom_info=False,
         )
 
