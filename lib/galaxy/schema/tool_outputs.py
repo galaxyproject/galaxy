@@ -63,6 +63,13 @@ class ToolOutputPreview(Model):
 
 
 class ToolOutputsPreview(Model):
+    """The jobs and outputs a tool request would create.
+
+    Inputs that a run would first convert to another datatype are described in their current one: formats
+    that follow them are left unknown, but output filters, ``change_format`` checks and labels read the
+    current datatype.
+    """
+
     supported: bool = Field(description="Whether the outputs of this tool can be described before it runs.")
     unsupported_reason: str | None = Field(default=None, description="Why the outputs can't be described.")
     job_count: int = Field(default=0, description="The number of jobs the run would create.")

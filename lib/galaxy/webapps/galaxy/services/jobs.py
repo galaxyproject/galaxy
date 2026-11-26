@@ -100,8 +100,9 @@ class JobRequest(BaseModel):
     output_actions: ToolOutputActionsByName = Field(
         default_factory=dict,
         title="Output Actions",
-        description="Changes to make to the outputs the run creates, by tool output name. On a mapped-over run "
-        "they apply to the collections of the outputs.",
+        description="Changes to make to the outputs the run creates, by tool output name. Changes of outputs "
+        "the run doesn't create, e.g. ones its filters leave out, do nothing. On a mapped-over run they apply to the "
+        "collections of the outputs. Tags given in `tags` go to every output in addition.",
     )
     data_manager_mode: str | None = Field(default=None, title="Data Manager Mode")
     credentials_context: list[dict[str, Any]] | None = Field(default=None, title="Credentials Context")

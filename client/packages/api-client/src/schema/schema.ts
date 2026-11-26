@@ -19378,7 +19378,7 @@ export interface components {
             } | null;
             /**
              * Output Actions
-             * @description Changes to make to the outputs the run creates, by tool output name. On a mapped-over run they apply to the collections of the outputs.
+             * @description Changes to make to the outputs the run creates, by tool output name. Changes of outputs the run doesn't create, e.g. ones its filters leave out, do nothing. On a mapped-over run they apply to the collections of the outputs. Tags given in `tags` go to every output in addition.
              */
             output_actions?: {
                 [key: string]: components["schemas"]["ToolOutputActions"];
@@ -26880,7 +26880,14 @@ export interface components {
              */
             type: "text";
         };
-        /** ToolOutputsPreview */
+        /**
+         * ToolOutputsPreview
+         * @description The jobs and outputs a tool request would create.
+         *
+         *     Inputs that a run would first convert to another datatype are described in their current one: formats
+         *     that follow them are left unknown, but output filters, ``change_format`` checks and labels read the
+         *     current datatype.
+         */
         ToolOutputsPreview: {
             /**
              * Job Count
