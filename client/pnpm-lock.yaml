@@ -262,9 +262,6 @@ importers:
       timers-browserify:
         specifier: ^2.0.12
         version: 2.0.12
-      toastr:
-        specifier: ^2.1.4
-        version: 2.1.4
       tus-js-client:
         specifier: ^3.1.1
         version: 3.1.1
@@ -5024,9 +5021,6 @@ packages:
   to-regex-range@5.0.1:
     resolution: {integrity: sha512-65P7iz6X5yEr1cwcgvQxbbIw7Uk3gOy5dIdtZ4rDveLqhrdJP+Li/Hx6tyK0NEb+2GCyneCMJiGqrADCSNk8sQ==}
     engines: {node: '>=8.0'}
-
-  toastr@2.1.4:
-    resolution: {integrity: sha512-LIy77F5n+sz4tefMmFOntcJ6HL0Fv3k1TDnNmFZ0bU/GcvIIfy6eG2v7zQmMiYgaalAiUv75ttFrPn5s0gyqlA==}
 
   toidentifier@1.0.1:
     resolution: {integrity: sha512-o5sSPKEkg/DIQNmH43V0/uerLrpzVedkUh8tGNvaeXpfpuwjKenlSox/2O/BTlZUtEe+JG7s5YhEz608PlAHRA==}
@@ -10337,10 +10331,6 @@ snapshots:
   to-regex-range@5.0.1:
     dependencies:
       is-number: 7.0.0
-
-  toastr@2.1.4:
-    dependencies:
-      jquery: 3.5.0
 
   toidentifier@1.0.1: {}
 
