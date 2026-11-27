@@ -26,7 +26,10 @@ from sqlalchemy import (
     select,
     true,
 )
-from sqlalchemy.orm import aliased
+from sqlalchemy.orm import (
+    aliased,
+    selectinload,
+)
 
 from galaxy import model
 from galaxy.exceptions import (
@@ -155,10 +158,18 @@ class HistoryManager(sharable.SharableModelManager[model.History], deletable.Pur
             message = "Requires user to log in."
             raise RequestParameterInvalidException(message)
 
+        filter_own = show_own or (not show_published and not show_shared and not is_admin)
+        own_only = filter_own and not show_published and not show_shared
+        if payload.sort_by == "size" and not own_only:
+            # Sorting by size sums the datasets of every matching history, which is
+            # bounded only for a listing of the caller's own histories.
+            message = "Sorting by size requires listing only your own histories."
+            raise RequestParameterInvalidException(message)
+
         stmt = select(self.model_class).outerjoin(model.User)
 
         filters = []
-        if show_own or (not show_published and not show_shared and not is_admin):
+        if filter_own:
             filters = [self.model_class.user == user]
         if show_published:
             filters.append(self.model_class.published == true())
@@ -244,6 +255,11 @@ class HistoryManager(sharable.SharableModelManager[model.History], deletable.Pur
         sort_column: Any
         if payload.sort_by == "username":
             sort_column = model.User.username
+        elif payload.sort_by == "size":
+            # A correlated subquery that coalesces to 0, so it is never null. Postgres
+            # requires a SELECT DISTINCT to select every expression it orders by.
+            sort_column = model.History.disk_size
+            stmt = stmt.add_columns(sort_column)
         else:
             sort_column = getattr(model.History, payload.sort_by)
         stmt = apply_sort_column(stmt, sort_column, payload.sort_desc, model.History.id)
@@ -317,9 +333,25 @@ class HistoryManager(sharable.SharableModelManager[model.History], deletable.Pur
             result = purge_history_datasets.delay(request=request, task_user_id=user.id if user else None)
         else:
             result = None
-            for hda in item.datasets:
-                if not hda.purged:
-                    self.hda_manager.purge(hda, flush=True, **kwargs)
+            HDA = model.HistoryDatasetAssociation
+            stmt = (
+                select(HDA)
+                .where(HDA.history_id == item.id, HDA.purged.is_not(true()))
+                .options(selectinload(HDA.dataset))
+            )
+            hdas = self.session().scalars(stmt).all()
+            # A disk usage recalculation skips purged histories, so the datasets must be marked purged, and the
+            # user's usage decreased, before the history is.
+            hda_ids = {hda.id for hda in hdas}
+            self.hda_manager.mark_purged(
+                item.user, hdas, preserve_owner_update_time=kwargs.get("preserve_owner_update_time", False)
+            )
+            # Reload the HDAs, expired by the commit, in one query; by history, as an IN of every id overflows SQLite
+            stmt = select(HDA).where(HDA.history_id == item.id).options(selectinload(HDA.dataset))
+            hdas = [hda for hda in self.session().scalars(stmt) if hda.id in hda_ids]
+            # Then remove their files, and purge the outputs of jobs that haven't finished
+            for hda in hdas:
+                self.hda_manager.purge(hda, flush=True, **kwargs)
             for hdca in item.dataset_collections:
                 if not hdca.deleted:
                     hdca.deleted = True
@@ -718,9 +750,11 @@ class HistoryStorageCleanerManager(StorageCleanerManager):
             try:
                 history = self.history_manager.get_owned(history_id, user)
                 self._unarchive_if_needed(history)
+                # Purging the history marks its datasets purged, which leaves its size at 0
+                freed_bytes = int(history.disk_size)
                 self.history_manager.purge(history, flush=False, user=user)
                 success_item_count += 1
-                total_free_bytes += int(history.disk_size)
+                total_free_bytes += freed_bytes
             except Exception as e:
                 errors.append(StorageItemCleanupError(item_id=history_id, error=str(e)))
 

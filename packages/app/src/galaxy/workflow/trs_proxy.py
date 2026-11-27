@@ -15,7 +15,6 @@ from galaxy.exceptions import (
 from galaxy.files.uris import validate_non_local
 from galaxy.util import (
     asbool,
-    DEFAULT_SOCKET_TIMEOUT,
     requests,
 )
 from galaxy.util.config_parsers import IpAllowedListEntryT
@@ -34,6 +33,10 @@ DEFAULT_TRS_SERVERS = [
     },
 ]
 GA4GH_GALAXY_DESCRIPTOR = "GALAXY"
+# (connect, read) timeout in seconds for requests to TRS servers. Galaxy proxies these requests while
+# the user waits in the import form, so give up on an unresponsive server and report the failure.
+# These limit each connection attempt and each wait for data from the server, not the whole request.
+TRS_REQUEST_TIMEOUT = (10, 30)
 TRS_URL_REGEX = (
     r"(?P<trs_base_url>https?:\/\/.+)\/ga4gh\/trs\/v2\/tools\/(?P<tool_id>.+)\/versions\/(?P<version_id>[^\/]+).*"
 )
@@ -61,10 +64,11 @@ def parse_search_kwds(search_query):
 
 
 def parse_trs_url(url: str) -> dict[str, str] | None:
-    """Split a TRS version URL into trs_base_url, tool_id (unquoted) and version_id."""
+    """Split a TRS version URL into trs_base_url, tool_id and version_id, both unquoted."""
     if matches := re.match(TRS_URL_REGEX, url):
         match_dict = matches.groupdict()
         match_dict["tool_id"] = urllib.parse.unquote(match_dict["tool_id"])
+        match_dict["version_id"] = urllib.parse.unquote(match_dict["version_id"])
         return match_dict
     return None
 
@@ -136,17 +140,16 @@ class TrsServer:
         return self._get(trs_api_url)
 
     def get_version(self, tool_id, version_id, **kwd):
-        trs_api_url = f"{self._get_tool_api_endpoint(tool_id, **kwd)}/versions/{version_id}"
-        return self._get(trs_api_url)
+        return self._get(self._get_version_api_endpoint(tool_id, version_id, **kwd))
 
     def get_version_descriptor(self, tool_id, version_id, **kwd):
         trs_api_url = (
-            f"{self._get_tool_api_endpoint(tool_id, **kwd)}/versions/{version_id}/{GA4GH_GALAXY_DESCRIPTOR}/descriptor"
+            f"{self._get_version_api_endpoint(tool_id, version_id, **kwd)}/{GA4GH_GALAXY_DESCRIPTOR}/descriptor"
         )
         return self._get(trs_api_url)["content"]
 
     def get_trs_url(self, tool_id: str, version_id: str):
-        return f"{self._get_tool_api_endpoint(tool_id)}/versions/{version_id}"
+        return self._get_version_api_endpoint(tool_id, version_id)
 
     def _quote(self, tool_id, **kwd):
         if asbool(kwd.get("tool_id_b64_encoded", False)):
@@ -158,13 +161,18 @@ class TrsServer:
 
     def _get(self, url, params=None):
         try:
-            response = requests.get(url, params=params, timeout=DEFAULT_SOCKET_TIMEOUT)
+            response = requests.get(url, params=params, timeout=TRS_REQUEST_TIMEOUT)
         except requests.exceptions.Timeout as e:
+            log.warning("Request to TRS server %s timed out: %s", self._trs_url, e)
             raise GatewayTimeoutException(f"TRS server {self._trs_url} did not respond in time.") from e
         except requests.exceptions.ConnectionError as e:
+            log.warning("Request to TRS server %s failed: %s", self._trs_url, e)
             raise UpstreamProxyError(f"TRS server {self._trs_url} could not be reached.") from e
         if response.ok:
-            return response.json()
+            try:
+                return response.json()
+            except ValueError as e:
+                raise UpstreamProxyError(f"TRS server {self._trs_url} responded with a body that is not JSON.") from e
         try:
             trs_error_dict = response.json()
             code = int(trs_error_dict["code"])
@@ -184,3 +192,7 @@ class TrsServer:
         tool_id = self._quote(tool_id, **kwd)
         trs_api_url = f"{self._get_api_endpoint(**kwd)}/{tool_id}"
         return trs_api_url
+
+    def _get_version_api_endpoint(self, tool_id, version_id, **kwd):
+        # Version ids can be branch names, which may contain "/".
+        return f"{self._get_tool_api_endpoint(tool_id, **kwd)}/versions/{urllib.parse.quote(version_id, safe='')}"

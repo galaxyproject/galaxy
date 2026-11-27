@@ -9,7 +9,7 @@ import { browseRemoteFiles, fetchFileSources, type RemoteEntry } from "@/api/rem
 import type { BreadcrumbItem } from "@/components/Common";
 import type { TableField } from "@/components/Common/GTable.types";
 import { Model } from "@/components/FilesDialog/model";
-import { fileSourcePluginToItem, selectionToArray } from "@/components/FilesDialog/utilities";
+import { entryToSelectionItem, fileSourcePluginToItem, selectionToArray } from "@/components/FilesDialog/utilities";
 import { urlUploadOptionVisibility } from "@/components/Panels/Upload/shared/uploadOptionVisibility";
 import { getUploadSettingsColumnWidth } from "@/components/Panels/Upload/shared/uploadTableOptionsWidth";
 import type { SelectionItem } from "@/components/SelectionDialog/selectionTypes";
@@ -48,6 +48,7 @@ import GButton from "@/components/BaseComponents/GButton.vue";
 import GCheckbox from "@/components/BaseComponents/GCheckbox.vue";
 import BreadcrumbNavigation from "@/components/Common/BreadcrumbNavigation.vue";
 import GTable from "@/components/Common/GTable.vue";
+import FtpUploadHelp from "@/components/FilesDialog/FtpUploadHelp.vue";
 import DataDialogSearch from "@/components/SelectionDialog/DataDialogSearch.vue";
 
 interface Props {
@@ -232,17 +233,6 @@ function toggleSelectAll() {
         }
     });
     selectionCount.value = selectionModel.value.count();
-}
-
-function entryToSelectionItem(entry: RemoteEntry): SelectionItem {
-    return {
-        id: entry.uri,
-        label: entry.name,
-        url: entry.uri,
-        isLeaf: entry.class === "File",
-        details: "No details available",
-        entry: entry,
-    };
 }
 
 /**
@@ -643,12 +633,14 @@ defineExpose<UploadMethodComponent>({ prepareUpload, reset });
             </div>
 
             <!-- Search bar -->
-            <div class="search-bar-container mb-2">
+            <div class="search-bar-container mb-2" :data-search-query="searchQuery" :data-busy="isBusy || undefined">
                 <DataDialogSearch
-                    :value="searchQuery"
+                    :model-value="searchQuery"
                     :title="urlTracker.isAtRoot.value ? 'file sources' : 'files and folders'"
-                    @input="updateSearchQuery" />
+                    @update:model-value="updateSearchQuery" />
             </div>
+
+            <FtpUploadHelp :uri="currentFileSourceUri" />
 
             <!-- Error message -->
             <GAlert v-if="errorMessage" variant="danger" show dismissible @dismissed="errorMessage = undefined">
@@ -806,9 +798,9 @@ defineExpose<UploadMethodComponent>({ prepareUpload, reset });
                     <!-- Name column -->
                     <template v-slot:cell(name)="{ item }">
                         <UploadTableNameCell
-                            :value="item.name"
+                            :model-value="item.name"
                             :state="isNameValid(item.name)"
-                            @input="item.name = $event"
+                            @update:model-value="item.name = $event"
                             @blur="restoreOriginalName(item, item.name)" />
                     </template>
 
@@ -827,39 +819,39 @@ defineExpose<UploadMethodComponent>({ prepareUpload, reset });
                     <!-- Extension column with bulk operations -->
                     <template v-slot:head(extension)>
                         <UploadTableBulkExtensionHeader
-                            :value="bulk.bulkExtension.value"
+                            :model-value="bulk.bulkExtension.value"
                             :extensions="effectiveExtensions"
                             :warning="bulk.bulkExtensionWarning.value"
                             :disabled="!configurationsReady"
                             tooltip="Set file format for all files"
-                            @input="bulk.setAllExtensions" />
+                            @update:model-value="bulk.setAllExtensions" />
                     </template>
 
                     <template v-slot:cell(extension)="{ item }">
                         <UploadTableExtensionCell
-                            :value="item.extension"
+                            :model-value="item.extension"
                             :extensions="effectiveExtensions"
                             :warning="bulk.getExtensionWarning(item.extension)"
                             :disabled="!configurationsReady"
-                            @input="item.extension = $event" />
+                            @update:model-value="item.extension = $event" />
                     </template>
 
                     <!-- DbKey column with bulk operations -->
                     <template v-slot:head(dbKey)>
                         <UploadTableBulkDbKeyHeader
-                            :value="bulk.bulkDbKey.value"
+                            :model-value="bulk.bulkDbKey.value"
                             :db-keys="listDbKeys"
                             :disabled="!configurationsReady"
                             tooltip="Set database key for all files"
-                            @input="bulk.setAllDbKeys" />
+                            @update:model-value="bulk.setAllDbKeys" />
                     </template>
 
                     <template v-slot:cell(dbKey)="{ item }">
                         <UploadTableDbKeyCell
-                            :value="item.dbkey"
+                            :model-value="item.dbkey"
                             :db-keys="listDbKeys"
                             :disabled="!configurationsReady"
-                            @input="item.dbkey = $event" />
+                            @update:model-value="item.dbkey = $event" />
                     </template>
 
                     <!-- Options column with bulk checkboxes -->
@@ -964,6 +956,7 @@ defineExpose<UploadMethodComponent>({ prepareUpload, reset });
 
     .remote-files-browser-label {
         text-align: start;
+        @include upload-browser-label;
     }
 }
 

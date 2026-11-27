@@ -1,11 +1,10 @@
 import { createTestingPinia } from "@pinia/testing";
 import { getFakeRegisteredUser } from "@tests/test-data";
-import { getLocalVue, nth, suppressBootstrapVueWarnings } from "@tests/vitest/helpers";
+import { createTestRouter, getLocalVue, nth } from "@tests/vitest/helpers";
 import { mount } from "@vue/test-utils";
 import flushPromises from "flush-promises";
 import { setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createMemoryHistory, createRouter } from "vue-router";
 
 import type { AnonymousUser } from "@/api";
 import type { CuratedWorkflow } from "@/api/curatedWorkflows";
@@ -42,7 +41,7 @@ let toastError: ReturnType<typeof vi.spyOn>;
 let routerPush: ReturnType<typeof vi.spyOn>;
 
 const localVue = getLocalVue();
-const router = createRouter({ history: createMemoryHistory(), routes: [] });
+const router = createTestRouter();
 
 const VELOCYTO_TRS =
     "https://dockstore.org/api/ga4gh/trs/v2/tools/%23workflow%2Fgithub.com%2Fiwc-workflows%2Fvelocyto%2Fmain/versions";
@@ -159,7 +158,6 @@ function actionIds(wrapper: ReturnType<typeof mountCard>): string[] {
 
 describe("CuratedWorkflowCard", () => {
     beforeEach(() => {
-        suppressBootstrapVueWarnings();
         importTrsToolFromUrl.mockReset();
         copyWorkflow.mockReset();
         setMockConfig({});
@@ -355,6 +353,7 @@ describe("CuratedWorkflowCard", () => {
 
         const badge = wrapper.find("[id^='g-card-badge-curated-collection-']");
         expect(badge.text()).toContain("Single Cell");
+        expect(badge.attributes("aria-label")).toBe("Show collection Single Cell");
         await badge.trigger("click");
 
         expect(wrapper.emitted("collectionClick")).toEqual([["Single Cell"]]);
@@ -456,8 +455,10 @@ describe("CuratedWorkflowCard", () => {
         it("asks the list to request the tools, from the menu or the missing-tools note", async () => {
             const workflow = iwcWorkflow({ missing_tools: MISSING });
             const wrapper = mountCard(workflow);
+            const button = missingToolsOf(wrapper, workflow).find("button");
 
-            await missingToolsOf(wrapper, workflow).find("button").trigger("click");
+            expect(button.attributes("aria-label")).toBe("Needs 1 tool. Ask the admins to install it");
+            await button.trigger("click");
             extraActionById(wrapper, "curated-request-tools").handler!();
 
             expect(wrapper.emitted("requestTools")).toEqual([[workflow], [workflow]]);
@@ -472,6 +473,7 @@ describe("CuratedWorkflowCard", () => {
                 disabled: true,
             });
             expect(missingToolsOf(wrapper, workflow).find("button").exists()).toBe(false);
+            expect(missingToolsOf(wrapper, workflow).find("[aria-label]").exists()).toBe(false);
         });
 
         it("offers nothing when the workflow lacks no tools", () => {

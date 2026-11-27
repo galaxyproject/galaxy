@@ -4,6 +4,7 @@ from typing import Any
 from uuid import uuid4
 
 from galaxy.tool_util_models import UserToolSource
+from galaxy_test.base.api_asserts import assert_error_message_contains
 from galaxy_test.base.api_mixins import TestsTools
 from galaxy_test.base.populators import (
     DatasetCollectionPopulator,
@@ -12,6 +13,21 @@ from galaxy_test.base.populators import (
     TOOL_WITH_SHELL_COMMAND,
 )
 from ._framework import ApiTestCase
+
+TOOL_WITH_REFERENCE_DATA = {
+    "class": "GalaxyUserTool",
+    "id": "reference_data_tool",
+    "version": "1.0.0",
+    "name": "reference_data_tool",
+    "container": "busybox",
+    "shell_command": (
+        "echo '$(inputs.reference.class) $(inputs.reference.path) "
+        "$(inputs.reference.source.table) $(inputs.reference.source.value) $(inputs.reference.metadata.dbkey) "
+        "$(inputs.reference.metadata.name)' > output.txt"
+    ),
+    "inputs": [{"name": "reference", "type": "reference_data", "table": "test_fasta_indexes"}],
+    "outputs": [{"name": "output", "type": "data", "format": "txt", "from_work_dir": "output.txt"}],
+}
 
 
 class TestUnprivilegedToolsApi(ApiTestCase, TestsTools):
@@ -131,6 +147,81 @@ class TestUnprivilegedToolsApi(ApiTestCase, TestsTools):
             self.dataset_populator.wait_for_history(history_id, assert_ok=True)
             output_content = self.dataset_populator.get_history_dataset_content(history_id)
             assert output_content == "abc\n"
+
+    def test_run_with_reference_data(self):
+        with (
+            self.dataset_populator.test_history() as history_id,
+            self.dataset_populator.user_tool_execute_permissions(),
+        ):
+            dynamic_tool = self.dataset_populator.create_unprivileged_tool(UserToolSource(**TOOL_WITH_REFERENCE_DATA))
+            self._run(history_id=history_id, tool_uuid=dynamic_tool["uuid"], inputs={"reference": "hg19_value"})
+            self.dataset_populator.wait_for_history(history_id, assert_ok=True)
+            output_content = self.dataset_populator.get_history_dataset_content(history_id)
+            assert output_content == "ReferenceData hg19_path test_fasta_indexes hg19_value hg19 hg19_name\n"
+
+    def test_reference_data_needs_a_table_admins_opened_to_user_tools(self):
+        representation = {
+            **TOOL_WITH_REFERENCE_DATA,
+            "inputs": [{"name": "reference", "type": "reference_data", "table": "testalpha"}],
+        }
+        with (
+            self.dataset_populator.test_history() as history_id,
+            self.dataset_populator.user_tool_execute_permissions(),
+        ):
+            build = self.dataset_populator.build_unprivileged_tool(
+                UserToolSource(**representation), history_id=history_id
+            )
+            assert build["inputs"][0]["options"] == []
+            dynamic_tool = self.dataset_populator.create_unprivileged_tool(UserToolSource(**representation))
+            response = self.dataset_populator.run_tool_raw(
+                None, {"reference": "data1"}, history_id, tool_uuid=dynamic_tool["uuid"]
+            )
+            self._assert_status_code_is(response, 400)
+            assert_error_message_contains(response, "Parameter 'reference'")
+
+    def test_admin_yaml_tool_reads_a_table_closed_to_user_tools(self):
+        representation = {
+            **TOOL_WITH_REFERENCE_DATA,
+            "class": "GalaxyTool",
+            "id": "admin_reference_data_tool",
+            "shell_command": "echo '$(inputs.reference.basename) $(inputs.reference.metadata.name)' > output.txt",
+            "inputs": [{"name": "reference", "type": "reference_data", "table": "testalpha"}],
+        }
+        dynamic_tool = self.dataset_populator.create_tool(representation)
+        with self.dataset_populator.test_history() as history_id:
+            self._run(history_id=history_id, tool_uuid=dynamic_tool["uuid"], inputs={"reference": "data2"})
+            self.dataset_populator.wait_for_history(history_id, assert_ok=True)
+            output_content = self.dataset_populator.get_history_dataset_content(history_id)
+            assert output_content == "entry.txt data2name\n"
+
+    def test_queued_job_fails_when_execute_role_is_revoked(self):
+        with self.dataset_populator.test_history() as history_id:
+            dataset = self.dataset_populator.new_dataset(history_id=history_id, content="abc", wait=True)
+            slow_run = self.dataset_populator.run_tool(
+                "cat_data_and_sleep",
+                {"input1": {"src": "hda", "id": dataset["id"]}, "sleep_time": 10},
+                history_id,
+            )
+            with self.dataset_populator.user_tool_execute_permissions():
+                dynamic_tool = self.dataset_populator.create_unprivileged_tool(
+                    UserToolSource(**TOOL_WITH_SHELL_COMMAND)
+                )
+                # Waits on the slow job's output, so it is still queued when the role is revoked.
+                queued_run = self._run(
+                    history_id=history_id,
+                    tool_uuid=dynamic_tool["uuid"],
+                    inputs={"input": {"src": "hda", "id": slow_run["outputs"][0]["id"]}},
+                    assert_ok=True,
+                )
+            self.dataset_populator.wait_for_job(slow_run["jobs"][0]["id"], assert_ok=True)
+            queued_job_id = queued_run["jobs"][0]["id"]
+            self.dataset_populator.wait_for_job(queued_job_id)
+            job_details = self.dataset_populator.get_job_details(queued_job_id, full=True).json()
+            assert job_details["state"] == "error", job_details
+            output_details = self.dataset_populator.get_history_dataset_details(
+                history_id=history_id, dataset_id=queued_run["outputs"][0]["id"], assert_ok=False
+            )
+            assert output_details["misc_info"] == "User is not allowed to run unprivileged tools", output_details
 
     def test_run_mapped_over_writes_element_identifier(self):
         contents = self._run_mapped_over_list(TOOL_WITH_ELEMENT_IDENTIFIER, [("sample_a", "a"), ("sample_b", "b")])
@@ -376,6 +467,27 @@ class TestUnprivilegedToolsApi(ApiTestCase, TestsTools):
             assert not any(
                 dynamic_tool["uuid"] == t["uuid"] for t in dynamic_tools
             ), f"Dynamic tool {dynamic_tool['uuid']} still in dynamic tools list {dynamic_tools}"
+
+    def test_run_reports_expression_error(self):
+        representation = dict(TOOL_WITH_SHELL_COMMAND)
+        representation["shell_command"] = "cat '$(inputs.input.missing[0].path)' > output.fastq"
+        with (
+            self.dataset_populator.test_history() as history_id,
+            self.dataset_populator.user_tool_execute_permissions(),
+        ):
+            dynamic_tool = self.dataset_populator.create_unprivileged_tool(UserToolSource(**representation))
+            dataset = self.dataset_populator.new_dataset(history_id=history_id, content="abc")
+            self._run(
+                history_id=history_id,
+                tool_uuid=dynamic_tool["uuid"],
+                inputs={"input": {"src": "hda", "id": dataset["id"]}},
+            )
+            self.dataset_populator.wait_for_history(history_id, assert_ok=False)
+            output = self.dataset_populator.get_history_dataset_details(history_id, assert_ok=False)
+            assert output["state"] == "error"
+            # The JavaScript error, not just "Error occurred while building command line".
+            assert "Error occurred while building command line" in output["misc_info"], output["misc_info"]
+            assert ": TypeError" in output["misc_info"], output["misc_info"]
 
     def test_create_unprivileged_rejects_unparseable_shell_command(self):
         """A shell_command with an unbalanced '$(' is refused at create time.

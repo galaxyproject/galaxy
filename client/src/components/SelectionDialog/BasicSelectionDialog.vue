@@ -1,15 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, type Ref, ref } from "vue";
+import { computed, ref } from "vue";
 
 import type { TableField } from "@/components/Common/GTable.types";
-import type { SelectionItem } from "@/components/SelectionDialog/selectionTypes";
-import { errorMessageAsString } from "@/utils/simple-error";
+import { basicEntryToItem, type TimedSelectionItem } from "@/components/SelectionDialog/selectionAdapters";
+import type { SelectionItem, SelectItemsProvider } from "@/components/SelectionDialog/selectionTypes";
+import { useSelectItems } from "@/composables/useSelectItems";
 
 import SelectionDialog from "@/components/SelectionDialog/SelectionDialog.vue";
-
-interface BasicItem extends SelectionItem {
-    time: string | null;
-}
 
 interface Props {
     detailsKey?: string;
@@ -35,11 +32,16 @@ const emit = defineEmits<{
     (e: "onUpload"): void;
 }>();
 
-const errorMessage = ref("");
-const items: Ref<Array<SelectionItem>> = ref([]);
 const modalShow = ref(true);
-const optionsShow = ref(false);
-const showTime = ref(false);
+
+// getData() returns every entry, so paging and search run locally
+const provider: SelectItemsProvider<Record<string, any>> = {
+    load: async () => ({ items: (await props.getData()) ?? [] }),
+    map: (entry) => basicEntryToItem(entry, props),
+};
+const state = useSelectItems(provider);
+
+const showTime = computed(() => state.items.value.some((item) => (item as TimedSelectionItem).time));
 
 const fields = computed<TableField[]>(() => {
     const fields = [{ key: "label", label: "Name" }];
@@ -51,47 +53,15 @@ const fields = computed<TableField[]>(() => {
     }
     return fields;
 });
-
-async function load() {
-    optionsShow.value = false;
-    try {
-        // TODO: Consider supporting pagination here
-        // this could potentially load quite a lot of items
-        const incoming = await props.getData();
-        if (incoming) {
-            items.value = incoming.map((entry: any) => {
-                const timeStamp = entry[props.timeKey];
-                showTime.value = !!timeStamp;
-                const item: BasicItem = {
-                    id: entry.id,
-                    label: entry[props.labelKey] || null,
-                    details: entry[props.detailsKey] || null,
-                    time: timeStamp || null,
-                    entry: entry,
-                    isLeaf: true,
-                    url: "",
-                };
-                return item;
-            });
-        }
-        optionsShow.value = true;
-    } catch (err) {
-        errorMessage.value = errorMessageAsString(err);
-    }
-}
-
-onMounted(() => load());
 </script>
 
 <template>
     <SelectionDialog
-        :error-message="errorMessage"
         :fields="fields"
-        :options-show="optionsShow"
         :modal-show="modalShow"
         :is-encoded="isEncoded"
         :leaf-icon="leafIcon"
-        :items="items"
+        :state="state"
         :title="title"
         @onCancel="emit('onCancel')"
         @onClick="emit('onOk', $event)" />

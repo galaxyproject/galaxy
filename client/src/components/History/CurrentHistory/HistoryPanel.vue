@@ -3,7 +3,6 @@ import { storeToRefs } from "pinia";
 import { computed, onMounted, ref, unref, watch } from "vue";
 
 import { type HistoryItemSummary, type HistorySummaryExtended, userOwnsHistory } from "@/api";
-import { getGalaxyInstance } from "@/app";
 import ExpandedItems from "@/components/History/Content/ExpandedItems";
 import { getClientFilters, HistoryFilters, itemPassesFilters } from "@/components/History/HistoryFilters";
 import { deleteContent, updateContentFields } from "@/components/History/model/queries";
@@ -61,6 +60,10 @@ const props = withDefaults(defineProps<Props>(), {
     isMultiViewItem: false,
 });
 
+const emit = defineEmits<{
+    (e: "view-collection", item: HistoryItemSummary, currentOffset: number): void;
+}>();
+
 const filterClass = HistoryFilters;
 const filterText = ref("");
 const invisibleHistoryItems = ref<Record<string, any>>({});
@@ -73,7 +76,7 @@ const operationError = ref(null);
 const querySelectionBreak = ref(false);
 
 const { currentFilterText, currentHistoryId, pinnedHistories, storedHistories } = storeToRefs(useHistoryStore());
-const { lastCheckedTime, totalMatchesCount, isWatching } = storeToRefs(useHistoryItemsStore());
+const { lastCheckedTime, isWatching } = storeToRefs(useHistoryItemsStore());
 
 const historyStore = useHistoryStore();
 const historyItemsStore = useHistoryItemsStore();
@@ -82,6 +85,7 @@ const { currentUser } = storeToRefs(useUserStore());
 
 const historyIdComputed = computed(() => props.history.id);
 const { showDropZone, onDragEnter, onDragLeave, onDragOver, onDrop } = useHistoryDragDrop(historyIdComputed);
+const totalMatchesCount = computed(() => historyItemsStore.getTotalMatchesCount(props.history.id));
 
 const currentUserOwnsHistory = computed(() => {
     return userOwnsHistory(currentUser.value, props.history);
@@ -342,7 +346,7 @@ function reloadContents() {
     // once SSE/polling was already initialized. Force a refresh through the
     // same code path SSE pushes use so the user-initiated click actually
     // re-fetches the history and items.
-    refreshHistoryFromPush(getGalaxyInstance()).catch((err) => console.error("Manual history refresh failed:", err));
+    refreshHistoryFromPush().catch((err) => console.error("Manual history refresh failed:", err));
 }
 
 function setInvisible(item: HistoryItemSummary) {
@@ -568,7 +572,7 @@ const {
                                 @toggleHighlights="updateFilterValue('related', item.hid)"
                                 @update:expand-dataset="setExpanded(item, $event)"
                                 @update:selected="setSelected(item, $event)"
-                                @view-collection="$emit('view-collection', item, currentOffset)"
+                                @view-collection="emit('view-collection', item, currentOffset)"
                                 @delete="onDelete"
                                 @undelete="onUndelete(item)"
                                 @unhide="onUnhide(item)">

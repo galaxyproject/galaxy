@@ -61,6 +61,10 @@ ApiKey = Annotated[
     ),
 ]
 
+BEARER_TOKEN_HINT = (
+    f"A Bearer token must be an OIDC access token; send a Galaxy API key in an {API_KEY_HEADER_NAME} header instead."
+)
+
 
 def _resolve_credentials(api_key: str | None, headers: Mapping[str, str]) -> tuple[str | None, str | None]:
     """Pick an ``(api_key, access_token)`` pair: the ``x-api-key`` header, then a Bearer token, then ``api_key``.
@@ -242,13 +246,15 @@ def get_mcp_app(gx_app: StructuredApp):
                 "You can create an API key in Galaxy under User -> Preferences -> Manage API Key."
             )
 
-        user = user_manager.by_credentials(api_key, access_token)
+        try:
+            user = user_manager.by_credentials(api_key, access_token)
+        except AuthenticationFailed as e:
+            if not access_token:
+                raise
+            raise AuthenticationFailed(f"{e.err_msg} {BEARER_TOKEN_HINT}") from e
         if not user:
-            # Only an access token that no OIDC provider accepts gets here; a bad API key already raised.
-            raise AuthenticationFailed(
-                f"Invalid access token. A Bearer token must be an OIDC access token; send a Galaxy API key "
-                f"in an {API_KEY_HEADER_NAME} header instead."
-            )
+            # Only an access token no OIDC provider can process gets here.
+            raise AuthenticationFailed(f"Invalid access token. {BEARER_TOKEN_HINT}")
 
         url_builder = get_mcp_url_builder(base_url)
         trans = SessionRequestContext(
@@ -1005,8 +1011,11 @@ def get_mcp_app(gx_app: StructuredApp):
                 - id: tool identifier (lowercase, no spaces, 3-255 chars)
                 - version: version string (e.g. "0.1.0")
                 - name: display name shown in Galaxy tool menu
-                - container: container image as a STRING (e.g. "python:3.12-slim"),
-                  NOT a dict -- this is a common mistake
+                - container: container image as a STRING
+                  (e.g. "quay.io/biocontainers/python:3.13"), NOT a dict -- this
+                  is a common mistake. The server only allows the images in its
+                  user_defined_tool_allowed_containers setting (by default
+                  quay.io/biocontainers/*); use recommend_biocontainer to find one
                 - shell_command: the command to execute, with $(inputs.name.path)
                   for data inputs and $(inputs.name) for parameter inputs
                 - inputs: list of input dicts, each with "name" and "type"
@@ -1024,7 +1033,7 @@ def get_mcp_app(gx_app: StructuredApp):
                 "id": "my_filter",
                 "version": "0.1.0",
                 "name": "My Filter",
-                "container": "python:3.12-slim",
+                "container": "quay.io/biocontainers/python:3.13",
                 "shell_command": "python3 -c 'import sys; ...'",
                 "inputs": [{"name": "input1", "type": "data", "format": "tabular"}],
                 "outputs": [

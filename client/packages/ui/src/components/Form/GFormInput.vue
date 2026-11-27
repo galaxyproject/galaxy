@@ -3,11 +3,6 @@ import { computed, ref } from "vue";
 
 import { type ComponentSize, prefix } from "../componentVariants";
 
-defineOptions({
-    // Under @vue/compat: keep v-model on modelValue, and let undeclared listeners (@click, @keyup) fall through to the input
-    compatConfig: { COMPONENT_V_MODEL: false, INSTANCE_LISTENERS: false },
-});
-
 // state defaults to null: Vue would cast an absent boolean prop to false, i.e. invalid
 const props = withDefaults(
     defineProps<{
@@ -68,10 +63,13 @@ defineExpose({
 </template>
 
 <style scoped lang="scss">
+@use "../../styles/focus-ring" as *;
+
 // Colours stay scoped so the galaxy-ui tokens beat any field class a consumer adds
 .g-form-input {
     color: var(--color-grey-800);
-    border-color: var(--color-grey-400);
+    // Same border as GSelect, so side-by-side fields match
+    border-color: var(--color-grey-500);
 
     &::placeholder {
         color: var(--color-grey-600);
@@ -103,42 +101,28 @@ defineExpose({
     // Keep the token colours on focus when a consumer's field class sets its own
     &:focus {
         color: var(--color-grey-800);
-        border-color: var(--color-grey-400);
+        border-color: var(--color-grey-500);
         outline: none;
-        box-shadow: 0 0 0 0.2rem rgb(from var(--color-blue-400) r g b / 0.33);
     }
 
-    // Page-background gap keeps the ring clear of the field border; outline survives forced colors.
     &:focus-visible {
-        outline: 2px solid var(--color-blue-600);
-        outline-offset: 2px;
-        box-shadow: 0 0 0 2px var(--background-color);
+        @include focus-ring;
     }
 
     // Same shades as GSelect's state borders, which keep 3:1 contrast against the background
     &.g-valid {
         border-color: var(--color-green-700);
 
-        &:focus {
-            box-shadow: 0 0 0 0.2rem rgb(from var(--color-green-700) r g b / 0.33);
-        }
-
         &:focus-visible {
             outline-color: var(--color-green-700);
-            box-shadow: 0 0 0 2px var(--background-color);
         }
     }
 
     &.g-invalid {
         border-color: var(--color-red-600);
 
-        &:focus {
-            box-shadow: 0 0 0 0.2rem rgb(from var(--color-red-600) r g b / 0.33);
-        }
-
         &:focus-visible {
             outline-color: var(--color-red-600);
-            box-shadow: 0 0 0 2px var(--background-color);
         }
     }
 }

@@ -19,7 +19,6 @@ import {
     type UpdateHistoryPayload,
 } from "@/api/histories";
 import type { ArchivedHistoryDetailed } from "@/api/histories.archived";
-import { getGalaxyInstance } from "@/app";
 import { HistoryFilters } from "@/components/History/HistoryFilters";
 import { useResourceWatcher } from "@/composables/resourceWatcher";
 import { useRetryGate } from "@/composables/retryGate";
@@ -36,13 +35,14 @@ import {
     setCurrentHistoryOnServer,
     updateHistoryFields,
 } from "@/stores/services/history.services";
+import { useUserStore } from "@/stores/userStore";
 import { ApiError, isRetryableApiError, rethrowSimple } from "@/utils/simple-error";
 import { sortByObjectProp } from "@/utils/sorting";
 import {
     ACTIVE_POLLING_INTERVAL,
     INACTIVE_POLLING_INTERVAL,
-    refreshHistoryFromPush as refreshHistoryFromPushSuppliedApp,
-    watchHistory as watchHistorySuppliedApp,
+    refreshHistoryFromPush,
+    watchHistory,
 } from "@/watch/watchHistory";
 
 const PAGINATION_LIMIT = 10;
@@ -418,6 +418,10 @@ export const useHistoryStore = defineStore("historyStore", () => {
         await setNextAvailableHistoryId([deletedHistory.id]);
         delete storedHistories.value[deletedHistory.id];
         await handleTotalCountChange(1, true);
+        if (purge) {
+            // Purging frees the space of the histories' datasets
+            useUserStore().refreshStorageUsageUnlessLive();
+        }
     }
 
     async function deleteHistories(ids: string[], purge = false) {
@@ -436,6 +440,10 @@ export const useHistoryStore = defineStore("historyStore", () => {
             delete storedHistories.value[history.id];
         });
         await handleTotalCountChange(deletedHistories.length, true);
+        if (purge) {
+            // Purging frees the space of the histories' datasets
+            useUserStore().refreshStorageUsageUnlessLive();
+        }
     }
 
     async function restoreHistory(historyId: string) {
@@ -743,11 +751,6 @@ export const useHistoryStore = defineStore("historyStore", () => {
         listedHistoriesTotal.value[variant] = 0;
     }
 
-    function watchHistory() {
-        const app = getGalaxyInstance();
-        return watchHistorySuppliedApp(app);
-    }
-
     // SSE-driven history updates: when we receive a history_update event,
     // immediately trigger a refresh of the current history
     const SSE_HISTORY_EVENT_TYPES = ["history_update"] as const;
@@ -770,8 +773,7 @@ export const useHistoryStore = defineStore("historyStore", () => {
                 // SSE is itself the signal that the history changed — force the
                 // refresh so the update_time short-circuit in watchHistoryOnce
                 // can't suppress the contents fetch.
-                const app = getGalaxyInstance();
-                refreshHistoryFromPushSuppliedApp(app).catch((err) =>
+                refreshHistoryFromPush().catch((err) =>
                     console.error("Error refreshing current history from SSE push:", err),
                 );
             }
@@ -923,6 +925,9 @@ export const useHistoryStore = defineStore("historyStore", () => {
 
         const history = data as ArchivedHistoryDetailed;
         setHistory(history);
+        if (purgeHistory) {
+            useUserStore().refreshStorageUsageUnlessLive();
+        }
         if (!history.archived) {
             return;
         }

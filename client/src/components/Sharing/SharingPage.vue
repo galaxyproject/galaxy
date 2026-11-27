@@ -12,6 +12,7 @@ import { errorMessageAsString } from "@/utils/simple-error";
 
 import EditableUrl from "./EditableUrl.vue";
 import PageEmbed from "./Embeds/PageEmbed.vue";
+import VisualizationEmbed from "./Embeds/VisualizationEmbed.vue";
 import WorkflowEmbed from "./Embeds/WorkflowEmbed.vue";
 import ErrorMessages from "./ErrorMessages.vue";
 import UserSharing from "./UserSharing.vue";
@@ -25,6 +26,8 @@ const props = defineProps<{
     modelClass: string;
     noHeading?: boolean;
 }>();
+
+const resource = computed(() => (props.modelClass === "History" ? "histories" : `${props.modelClass.toLowerCase()}s`));
 
 const errors = ref<string[]>([]);
 
@@ -66,7 +69,7 @@ watch(
     { immediate: true },
 );
 
-const slugUrl = computed(() => `${getAppRoot()}api/${props.pluralName.toLowerCase()}/${props.id}/slug`);
+const slugUrl = computed(() => `${getAppRoot()}api/${resource.value}/${props.id}/slug`);
 
 function onChangeSlug(newValue: string) {
     itemUrl.slug = newValue;
@@ -83,7 +86,7 @@ async function onSubmitSlug(newValue: string) {
 }
 
 const itemStatus = computed(() => (item.value.published ? "accessible via link and published" : "accessible via link"));
-const publishedUrl = computed(() => `${getAppRoot()}${props.pluralName.toLocaleLowerCase()}/list_published`);
+const publishedUrl = computed(() => `${getAppRoot()}${resource.value}/list_published`);
 
 function onError(axiosError: unknown) {
     addError(errorMessageAsString(axiosError));
@@ -94,9 +97,7 @@ const ready = ref(false);
 async function getSharing() {
     ready.value = false;
     try {
-        const response = await axios.get(
-            `${getAppRoot()}api/${props.pluralName.toLocaleLowerCase()}/${props.id}/sharing`,
-        );
+        const response = await axios.get(`${getAppRoot()}api/${resource.value}/${props.id}/sharing`);
         assignItem(response.data, true);
     } catch (e) {
         onError(e);
@@ -141,10 +142,7 @@ async function setSharing(
     };
 
     try {
-        const response = await axios.put(
-            `${getAppRoot()}api/${props.pluralName.toLocaleLowerCase()}/${props.id}/${action}`,
-            data,
-        );
+        const response = await axios.put(`${getAppRoot()}api/${resource.value}/${props.id}/${action}`, data);
 
         errors.value = [];
         const userIdsSaved = userIds && !permissionsChangeRequired(response.data) && response.data.errors.length === 0;
@@ -210,9 +208,7 @@ async function setUsername() {
 }
 
 const embedable = computed(
-    () =>
-        item.value.importable &&
-        (props.modelClass.toLocaleLowerCase() === "workflow" || props.modelClass.toLocaleLowerCase() === "page"),
+    () => item.value.importable && ["workflow", "page", "visualization"].includes(props.modelClass.toLocaleLowerCase()),
 );
 </script>
 
@@ -277,6 +273,7 @@ const embedable = computed(
 
                 <WorkflowEmbed v-if="props.modelClass.toLowerCase() === 'workflow'" :id="id" />
                 <PageEmbed v-else-if="props.modelClass.toLowerCase() === 'page'" :id="id" />
+                <VisualizationEmbed v-else-if="props.modelClass.toLowerCase() === 'visualization'" :id="id" />
             </div>
 
             <Heading h2 size="md"> Share {{ modelClass }} with Individual Users </Heading>

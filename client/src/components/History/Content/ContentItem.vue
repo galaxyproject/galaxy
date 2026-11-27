@@ -20,7 +20,7 @@ import DATASET_STATES from "@/utils/datasetStates";
 import localize from "@/utils/localization";
 import { clearDrag } from "@/utils/setDrag";
 
-import { getContentItemState, type State, STATES } from "./model/states";
+import { getContentItemState, isContentItemPurged, type State, STATES } from "./model/states";
 
 import CollectionDescription from "./Collection/CollectionDescription.vue";
 import ContentExpirationIndicator from "./ContentExpirationIndicator.vue";
@@ -162,6 +162,18 @@ const tagsDisabled = computed(() => {
 
 const isCollection = computed(() => {
     return "collection_type" in props.item || props.item.element_type === "dataset_collection";
+});
+
+const isPurged = computed(() => isContentItemPurged(props.item));
+
+// Collection elements carry `purged` but not `deleted`, so a purged dataset hides its options on its own;
+// a collection whose datasets are all purged keeps them until the collection itself is deleted.
+const hideOptions = computed(() => isPurged.value && (!isCollection.value || props.item.deleted));
+
+const purgedTitle = computed(() => {
+    return isCollection.value
+        ? "All datasets in this collection have been permanently deleted"
+        : "This dataset has been permanently deleted";
 });
 
 const itemUrls = computed<ItemUrls>(() => {
@@ -347,8 +359,7 @@ function unexpandedClick(event: Event) {
                         icon-only
                         class="p-0"
                         title="Inputs/Outputs highlighted for this item"
-                        @click.stop="toggleHighlights"
-                        @keypress="toggleHighlights">
+                        @click.stop="toggleHighlights">
                         <FontAwesomeIcon :icon="faCheckCircle" />
                     </GButton>
                     <GButton
@@ -371,8 +382,8 @@ function unexpandedClick(event: Event) {
                     <span class="id hid">{{ id }}: </span>
                     <span class="content-title name font-weight-bold">{{ name }}</span>
                 </span>
-                <span v-if="item.purged" class="ml-auto align-self-start btn-group p-1">
-                    <BBadge variant="secondary" title="This dataset has been permanently deleted">
+                <span v-if="isPurged" class="content-purged ml-auto align-self-start btn-group p-1">
+                    <BBadge variant="secondary" :title="purgedTitle">
                         <FontAwesomeIcon :icon="faBurn" /> Purged
                     </BBadge>
                 </span>
@@ -381,6 +392,7 @@ function unexpandedClick(event: Event) {
                         v-if="item.sub_items?.length && !isSubItem"
                         v-g-tooltip.hover
                         title="Show converted items"
+                        :aria-expanded="String(subItemsVisible)"
                         :aria-label="`${localize('Show converted items')} (${item.sub_items.length})`"
                         tabindex="0"
                         class="display-btn px-1 align-items-center"
@@ -392,7 +404,7 @@ function unexpandedClick(event: Event) {
                         <span class="indicator">{{ item.sub_items?.length }}</span>
                     </GButton>
                     <ContentOptions
-                        v-if="!isPlaceholder && !item.purged"
+                        v-if="!isPlaceholder && !hideOptions"
                         :writable="writable"
                         :is-dataset="isDataset"
                         :is-deleted="item.deleted"
@@ -417,16 +429,20 @@ function unexpandedClick(event: Event) {
         <ContentExpirationIndicator :item="item" class="ml-auto align-self-start btn-group p-1" />
         <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -->
         <span @click.stop="unexpandedClick">
-            <CollectionDescription v-if="!isDataset" class="px-2 pb-2 cursor-pointer" :hdca="item" />
+            <CollectionDescription
+                v-if="!isDataset"
+                class="px-2 pb-2 cursor-pointer"
+                :hdca="item"
+                :hide-all-purged-count="isPurged" />
             <StatelessTags
                 v-if="!tagsDisabled || hasTags"
                 class="px-2 pb-2"
                 :class="{ 'cursor-pointer': !expandDataset }"
-                :value="tags"
+                :model-value="tags"
                 :disabled="tagsDisabled"
                 :clickable="filterable"
                 :use-toggle-link="false"
-                @input="onTags"
+                @update:model-value="onTags"
                 @tag-click="onTagClick" />
         </span>
         <!-- collections are not expandable, so we only need the DatasetDetails component here -->

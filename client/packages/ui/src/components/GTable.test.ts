@@ -49,6 +49,16 @@ describe("GTable selection", () => {
         }
     });
 
+    it("names each row's selection checkbox after its row", () => {
+        const wrapper = mountSelectable({
+            selectCheckboxTitle: (item: { name: string }) => `Select ${item.name}`,
+        });
+
+        const [first, second] = wrapper.findAll("tbody input");
+        expect(first!.element).toHaveAccessibleName("Select first");
+        expect(second!.element).toHaveAccessibleName("Select second");
+    });
+
     // Selenium clicks the checkbox's label; the click must stop at the checkbox rather than
     // also reaching the row, whose own handler would toggle the selection a second time.
     it("selects a row once from its checkbox without counting a row click", async () => {
@@ -149,5 +159,38 @@ describe("GTable sorting", () => {
         await wrapper.get(".head-control").trigger("keydown", { key: "Enter" });
 
         expect(wrapper.emitted("sort-changed")).toBeUndefined();
+    });
+
+    it("follows sortBy and sortDesc changes from the parent", async () => {
+        const wrapper = mountSortable();
+
+        await wrapper.setProps({ sortBy: "id", sortDesc: true } as never);
+
+        const [name, id] = wrapper.findAll("thead th");
+        expect(name!.attributes("aria-sort")).toBe("none");
+        expect(id!.attributes("aria-sort")).toBe("descending");
+        expect(wrapper.findAll("tbody tr td:first-child").map((cell) => cell.text())).toEqual(["second", "first"]);
+    });
+
+    it("shows no sorted column once the parent clears sortBy", async () => {
+        const wrapper = mountSortable();
+
+        await wrapper.setProps({ sortBy: "" } as never);
+
+        const [name, id] = wrapper.findAll("thead th");
+        expect(name!.attributes("aria-sort")).toBe("none");
+        expect(id!.attributes("aria-sort")).toBe("none");
+    });
+
+    it.each([
+        ["", "none"],
+        [undefined, "ascending"],
+    ])("shows the update_time column as sorted only when sortBy is unset (%j)", (sortBy, ariaSort) => {
+        const wrapper = mount(GTable as object, {
+            props: { items, fields: [{ key: "update_time", label: "Updated", sortable: true }], sortBy },
+            attachTo: document.body,
+        });
+
+        expect(wrapper.get("thead th").attributes("aria-sort")).toBe(ariaSort);
     });
 });

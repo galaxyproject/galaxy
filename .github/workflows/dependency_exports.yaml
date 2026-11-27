@@ -30,9 +30,10 @@ jobs:
         with:
           persist-credentials: false
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.3.0
+        uses: astral-sh/setup-uv@v10.4.0
         with:
           version-file: .tool-versions
-          python-version: '3.10'
+          python-version: '3.11'
+          prune-cache: true
       - name: Check lock and requirements exports
         run: sh packages/app/src/galaxy/dependencies/update.sh --check

@@ -1,18 +1,25 @@
 import { createTestingPinia } from "@pinia/testing";
 import { getFakeRegisteredUser } from "@tests/test-data";
-import { createTestRouter, getLocalVue, suppressBootstrapVueWarnings } from "@tests/vitest/helpers";
+import { createTestRouter, getLocalVue } from "@tests/vitest/helpers";
 import { mount } from "@vue/test-utils";
 import flushPromises from "flush-promises";
 import { setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useServerMock } from "@/api/client/__mocks__";
-import { type AnyHistoryEntry, getMyHistories, getSharedHistories } from "@/api/histories";
+import {
+    type AnyHistoryEntry,
+    getArchivedHistories,
+    getMyHistories,
+    getPublishedHistories,
+    getSharedHistories,
+} from "@/api/histories";
 import { raisedToasts } from "@/composables/__mocks__/toast";
 import { useUserStore } from "@/stores/userStore";
 
 import HistoryCard from "./HistoryCard.vue";
 import HistoryList from "./HistoryList.vue";
+import GOverlay from "@/components/BaseComponents/GOverlay.vue";
 import HistoryCardList from "@/components/History/HistoryCardList.vue";
 
 const { confirm } = vi.hoisted(() => ({ confirm: vi.fn() }));
@@ -23,7 +30,9 @@ vi.mock("@/composables/confirmDialog", () => ({
 vi.mock("@/composables/toast");
 vi.mock("@/api/histories", async (importOriginal) => ({
     ...(await importOriginal<object>()),
+    getArchivedHistories: vi.fn(),
     getMyHistories: vi.fn(),
+    getPublishedHistories: vi.fn(),
     getSharedHistories: vi.fn(),
 }));
 
@@ -51,7 +60,7 @@ const MINE = [history("mine_1", "Mine", "me")];
 
 let failSecond = false;
 
-async function mountHistoryList(activeList: "my" | "shared") {
+async function mountHistoryList(activeList: "my" | "shared" | "published" | "archived") {
     const pinia = createTestingPinia({ createSpy: vi.fn, stubActions: false });
     setActivePinia(pinia);
     useUserStore().currentUser = FAKE_USER;
@@ -104,7 +113,6 @@ function interceptRequests() {
 
 describe("HistoryList", () => {
     beforeEach(() => {
-        suppressBootstrapVueWarnings();
         vi.clearAllMocks();
         failSecond = false;
         vi.mocked(getSharedHistories).mockResolvedValue({ data: SHARED, total: 2 } as never);
@@ -188,5 +196,103 @@ describe("HistoryList", () => {
 
         expect(confirm).toHaveBeenCalledTimes(1);
         expect(confirm.mock.calls[0]?.[1]).toMatchObject({ title: "Delete History" });
+    });
+});
+
+type HistoriesResponse = { data: AnyHistoryEntry[]; total: number };
+
+function historiesResponse(names: string[]): HistoriesResponse {
+    return { data: names.map((name) => history(name, name, "me")), total: names.length };
+}
+
+function deferred() {
+    let resolve!: (value: HistoriesResponse) => void;
+    const promise = new Promise<HistoriesResponse>((r) => {
+        resolve = r;
+    });
+    return { promise, resolve };
+}
+
+type SortableWrapper = Awaited<ReturnType<typeof mountHistoryList>>;
+
+async function clickSortByNameTwice(wrapper: SortableWrapper) {
+    const descending = deferred();
+    const ascending = deferred();
+    vi.mocked(getMyHistories)
+        .mockReturnValueOnce(descending.promise as never)
+        .mockReturnValueOnce(ascending.promise as never);
+
+    await wrapper.find("#sortby-name").trigger("click");
+    await wrapper.find("#sortby-name").trigger("click");
+
+    expect(getMyHistories).toHaveBeenNthCalledWith(2, expect.objectContaining({ sortBy: "name", sortDesc: true }));
+    expect(getMyHistories).toHaveBeenNthCalledWith(3, expect.objectContaining({ sortBy: "name", sortDesc: false }));
+    return { descending, ascending };
+}
+
+function listedNames(wrapper: SortableWrapper) {
+    return cardList(wrapper)
+        .props("histories")
+        .map((h: { name: string }) => h.name);
+}
+
+function isBusy(wrapper: SortableWrapper) {
+    return wrapper.findComponent(GOverlay).props("show") === true;
+}
+
+describe("HistoryList sorting", () => {
+    beforeEach(() => {
+        vi.mocked(getMyHistories).mockReset();
+        vi.mocked(getMyHistories).mockResolvedValueOnce(historiesResponse(["b", "a"]) as never);
+    });
+
+    it("ignores a superseded sort response that arrives last", async () => {
+        const wrapper = await mountHistoryList("my");
+        const { descending, ascending } = await clickSortByNameTwice(wrapper);
+
+        ascending.resolve(historiesResponse(["a", "b"]));
+        await flushPromises();
+        descending.resolve(historiesResponse(["b", "a"]));
+        await flushPromises();
+
+        expect(listedNames(wrapper)).toEqual(["a", "b"]);
+        expect(isBusy(wrapper)).toBe(false);
+    });
+
+    it("sorts by size, largest first", async () => {
+        const wrapper = await mountHistoryList("my");
+        vi.mocked(getMyHistories).mockResolvedValueOnce(historiesResponse(["big", "small"]) as never);
+
+        await wrapper.find("#sortby-size").trigger("click");
+        await flushPromises();
+
+        expect(getMyHistories).toHaveBeenLastCalledWith(expect.objectContaining({ sortBy: "size", sortDesc: true }));
+        expect(listedNames(wrapper)).toEqual(["big", "small"]);
+    });
+
+    it.each(["shared", "published", "archived"] as const)("offers no size sort for %s histories", async (list) => {
+        for (const fetch of [getSharedHistories, getPublishedHistories, getArchivedHistories]) {
+            vi.mocked(fetch).mockResolvedValueOnce(historiesResponse([]) as never);
+        }
+        const wrapper = await mountHistoryList(list);
+
+        expect(wrapper.find("#sortby-update_time").exists()).toBe(true);
+        expect(wrapper.find("#sortby-size").exists()).toBe(false);
+    });
+
+    it("stays busy until the latest sort response arrives", async () => {
+        const wrapper = await mountHistoryList("my");
+        const { descending, ascending } = await clickSortByNameTwice(wrapper);
+
+        descending.resolve(historiesResponse(["b", "a"]));
+        await flushPromises();
+
+        expect(isBusy(wrapper)).toBe(true);
+
+        ascending.resolve(historiesResponse(["a", "b"]));
+        await flushPromises();
+
+        expect(listedNames(wrapper)).toEqual(["a", "b"]);
+        expect(isBusy(wrapper)).toBe(false);
     });
 });

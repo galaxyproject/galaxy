@@ -42,7 +42,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ['3.10', '3.14']
+        python-version: ['3.11', '3.14']
     defaults:
       run:
         shell: bash -l {0}
@@ -63,9 +63,10 @@ jobs:
           key: galaxy-static-${{ needs.build-client.outputs.commit-id }}
           path: 'galaxy root/static'
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.3.0
+        uses: astral-sh/setup-uv@v10.4.0
         with:
           version-file: galaxy root/.tool-versions
+          prune-cache: true
       - name: Install tox
         run: uv tool install tox --with tox-uv
       - name: Run tests

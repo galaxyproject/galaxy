@@ -33,6 +33,7 @@ from galaxy.model import (
     LandingRequestToWorkflowInvocationAssociation,
     Page,
     StoredWorkflow,
+    User,
     Workflow,
     WorkflowInvocation,
     WorkflowLandingRequest,
@@ -56,8 +57,14 @@ from galaxy.schema.workflows import (
     WorkflowExtractionPayload,
     WorkflowExtractionResult,
 )
+from galaxy.tool_util.toolbox.base import (
+    AbstractToolBox,
+    ToolLike,
+)
+from galaxy.tools import get_safe_version_tool
 from galaxy.util.sanitize_html import sanitize_html
 from galaxy.util.tool_shed.tool_shed_registry import Registry
+from galaxy.util.tool_version import remove_version_from_guid
 from galaxy.webapps.galaxy.services.base import ServiceBase
 from galaxy.webapps.galaxy.services.notifications import NotificationService
 from galaxy.webapps.galaxy.services.sharable import ShareableService
@@ -93,7 +100,7 @@ def _to_extraction_result(
 
 
 def _build_report_config(
-    trans: ProvidesHistoryContext, page: Page, title: str | None, index: ExtractionLabelIndex
+    trans: ProvidesHistoryContext, page: Page, title: str, index: ExtractionLabelIndex
 ) -> tuple[dict[str, Any], list[str]]:
     """Turn a notebook page into the extracted workflow's ``reports_config``.
 
@@ -171,6 +178,86 @@ def _describe_tool_references(tools: list[dict[str, Any]], require_exact_tool_ve
     else:
         descriptions = [tool["tool_id"] for tool in tools]
     return ", ".join(dict.fromkeys(descriptions))
+
+
+def _describe_missing_tools(
+    toolbox: AbstractToolBox, tools: list[dict[str, Any]], require_exact_tool_versions: bool, user: User | None
+) -> str:
+    """Like ``_describe_tool_references``, but an exact-version description also names
+    the versions installed under that id, so a version mismatch isn't mistaken for a
+    tool that isn't installed at all."""
+    if not require_exact_tool_versions:
+        return _describe_tool_references(tools, require_exact_tool_versions)
+    descriptions = []
+    for tool in tools:
+        named_version = _version_named_by_tool_id(toolbox, tool)
+        if named_version:
+            note = f", but the tool id names version {named_version}"
+        else:
+            installed = _installed_tool_versions(toolbox, tool, user)
+            note = f", installed: {', '.join(installed)}" if installed else ""
+        descriptions.append(f"{tool['tool_id']} (version {tool['tool_version']}{note})")
+    return ", ".join(dict.fromkeys(descriptions))
+
+
+def _version_named_by_tool_id(toolbox: AbstractToolBox, tool_reference: dict[str, Any]) -> str | None:
+    """The version a versioned Tool Shed guid names, when the step asks for another
+    installed version of the same tool, e.g. ``…/compose_text_param/0.1.1`` with
+    ``tool_version: 0.1.0``."""
+    tool_id = tool_reference["tool_id"]
+    tool_version = tool_reference["tool_version"]
+    if not tool_id or not tool_version or tool_reference["tool_uuid"]:
+        return None
+    named_tool = toolbox.get_tool(tool_id, exact=True)
+    if named_tool is None or not named_tool.id or str(named_tool.version) == str(tool_version):
+        return None
+    versionless_id = remove_version_from_guid(named_tool.id)
+    if versionless_id and toolbox.get_tool_at_version(versionless_id, tool_version):
+        return str(named_tool.version)
+    return None
+
+
+def _installed_tool_versions(toolbox: AbstractToolBox, tool_reference: dict[str, Any], user: User | None) -> list[str]:
+    """Versions installed under the referenced id (or its lineage) that ``user`` may access, oldest first."""
+    if not tool_reference["tool_id"] or tool_reference["tool_uuid"]:
+        return []
+    tools = toolbox.get_tool(tool_reference["tool_id"], get_all_versions=True) or []
+    return list(
+        dict.fromkeys(
+            str(tool.version)
+            for tool in tools
+            if tool.version and tool.allow_user_access(user, attempting_access=False)
+        )
+    )
+
+
+def _workflow_safe_update(toolbox: AbstractToolBox, tool_id: str, tool_version: str) -> ToolLike | None:
+    """The installed workflow-safe update of ``tool_id`` at ``tool_version``, the one ``ToolModule`` runs."""
+    tool_like = toolbox.get_tool(tool_id, exact=True)
+    if tool_like is None:
+        return None
+    return get_safe_version_tool(toolbox, toolbox.materialize_tool(tool_like, reason="validation"), tool_version)
+
+
+def _find_workflow_tool(
+    toolbox: AbstractToolBox, tool_reference: dict[str, Any], require_exact_tool_versions: bool, user: User | None
+) -> ToolLike | None:
+    tool_id = tool_reference["tool_id"]
+    tool_version = tool_reference["tool_version"]
+    tool_uuid = tool_reference["tool_uuid"]
+    if require_exact_tool_versions and tool_version and not tool_uuid:
+        return toolbox.get_tool_at_version(tool_id, tool_version) or _workflow_safe_update(
+            toolbox, tool_id, tool_version
+        )
+    # Availability comes from has_tool: for exact requests the cached
+    # toolbox's get_tool can resolve a different version of the tool.
+    if toolbox.has_tool(
+        tool_id, tool_version=tool_version, tool_uuid=tool_uuid, exact=require_exact_tool_versions, user=user
+    ):
+        return toolbox.get_tool(
+            tool_id, tool_version=tool_version, tool_uuid=tool_uuid, exact=require_exact_tool_versions, user=user
+        )
+    return None
 
 
 class WorkflowsService(ServiceBase):
@@ -366,6 +453,7 @@ class WorkflowsService(ServiceBase):
             raise exceptions.RequestParameterInvalidException(
                 f"Unknown workflow scheduler '{workflow_scheduler_id}' specified."
             )
+        self._workflows_manager.ensure_owns_user_defined_tools(trans.user, workflow)
         self._check_workflow_tools(trans, workflow, bool(payload.require_exact_tool_versions))
         self._check_on_complete(payload.on_complete)
         run_configs = build_workflow_run_configs(trans, workflow, payload.model_dump(exclude_unset=True))
@@ -431,7 +519,7 @@ class WorkflowsService(ServiceBase):
         build_report = None
         if payload.from_page_id is not None:
             page, _ = self._page_manager.get_accessible_notebook(trans, payload.from_page_id)
-            build_report = partial(_build_report_config, trans, page, payload.report_title or payload.workflow_name)
+            build_report = partial(_build_report_config, trans, page, payload.workflow_name)
         stored_workflow, report_warnings = extract_workflow_by_ids(
             trans,
             user=trans.user,
@@ -498,16 +586,16 @@ class WorkflowsService(ServiceBase):
         seen_step_keys: set[tuple[str, int]] = set()
         step_label_strings: list[str] = []
         for step_label in payload.step_labels:
-            step_key = (step_label.kind, step_label.id)
+            step_key = (step_label.src, step_label.id)
             if step_key in seen_step_keys:
                 raise exceptions.RequestParameterInvalidException(
-                    f"step_labels contains duplicate {step_label.kind} id {step_label.id}"
+                    f"step_labels contains duplicate {step_label.src} id {step_label.id}"
                 )
             seen_step_keys.add(step_key)
-            selected = selected_job_ids if step_label.kind == "job" else selected_icj_ids
+            selected = selected_job_ids if step_label.src == "job" else selected_icj_ids
             if step_label.id not in selected:
                 raise exceptions.RequestParameterInvalidException(
-                    f"step_labels includes {step_label.kind} id {step_label.id} "
+                    f"step_labels includes {step_label.src} id {step_label.id} "
                     "that is not a selected extraction step"
                 )
             step_label_strings.append(step_label.label)
@@ -526,18 +614,18 @@ class WorkflowsService(ServiceBase):
         for output_label in payload.output_labels:
             sanitized_label = _sanitize_output_label(output_label.label)
             output_label.label = sanitized_label
-            output_key = normalize_output_label_key(trans, output_label.kind, output_label.id)
+            output_key = normalize_output_label_key(trans, output_label.src, output_label.id)
             output_label.id = output_key[1]
             if output_key in seen_output_ids:
                 raise exceptions.RequestParameterInvalidException(
-                    f"output_labels contains duplicate {output_label.kind} id {output_label.id}"
+                    f"output_labels contains duplicate {output_label.src} id {output_label.id}"
                 )
             seen_output_ids.add(output_key)
 
             output_target = output_targets.get(output_key)
             if output_target is None:
                 raise exceptions.RequestParameterInvalidException(
-                    f"output_labels includes {output_label.kind} id {output_label.id} "
+                    f"output_labels includes {output_label.src} id {output_label.id} "
                     "that is not produced by a selected extraction step"
                 )
             if output_target.step_key in seen_resolved_outputs:
@@ -553,13 +641,11 @@ class WorkflowsService(ServiceBase):
             seen_labels.add(sanitized_label)
 
     def delete(self, trans: ProvidesUserContext, workflow_id):
-        workflow_to_delete = self._workflows_manager.get_stored_workflow(trans, workflow_id)
-        self._workflows_manager.check_security(trans, workflow_to_delete)
+        workflow_to_delete = self._workflows_manager.get_stored_owned_workflow(trans, workflow_id)
         self._workflows_manager.delete(workflow_to_delete)
 
     def undelete(self, trans: ProvidesUserContext, workflow_id):
-        workflow_to_undelete = self._workflows_manager.get_stored_workflow(trans, workflow_id)
-        self._workflows_manager.check_security(trans, workflow_to_undelete)
+        workflow_to_undelete = self._workflows_manager.get_stored_owned_workflow(trans, workflow_id)
         self._workflows_manager.undelete(workflow_to_undelete)
 
     def get_versions(self, trans: ProvidesUserContext, workflow_id, instance: bool):
@@ -592,18 +678,17 @@ class WorkflowsService(ServiceBase):
         payload: RefactorRequest,
         instance: bool,
     ) -> RefactorResponse:
-        stored_workflow = self._workflows_manager.get_stored_workflow(trans, workflow_id, by_stored_id=not instance)
+        stored_workflow = self._workflows_manager.get_stored_owned_workflow(
+            trans, workflow_id, by_stored_id=not instance
+        )
         return self._workflow_contents_manager.refactor(trans, stored_workflow, payload)
 
     def show_workflow(
         self, trans: ProvidesHistoryContext, workflow_id, instance, legacy, version
     ) -> StoredWorkflowDetailed:
-        stored_workflow = self._workflows_manager.get_stored_workflow(trans, workflow_id, by_stored_id=not instance)
-        if stored_workflow.importable is False and stored_workflow.user != trans.user and not trans.user_is_admin:
-            wf_count = 0 if not trans.user else trans.user.count_stored_workflow_user_assocs(stored_workflow)
-            if wf_count == 0:
-                message = "Workflow is neither importable, nor owned by or shared with current user"
-                raise exceptions.ItemAccessibilityException(message)
+        stored_workflow = self._workflows_manager.get_stored_accessible_workflow(
+            trans, workflow_id, by_stored_id=not instance
+        )
         if legacy:
             style = "legacy"
         else:
@@ -642,30 +727,16 @@ class WorkflowsService(ServiceBase):
         incompatible_tools = []
         toolbox = trans.app.toolbox
         for tool_reference in tools:
-            # Availability comes from has_tool: for exact requests the cached
-            # toolbox's get_tool can resolve a different version of the tool.
-            if not toolbox.has_tool(
-                tool_reference["tool_id"],
-                tool_version=tool_reference["tool_version"],
-                tool_uuid=tool_reference["tool_uuid"],
-                exact=require_exact_tool_versions,
-                user=trans.user,
-            ):
+            tool = _find_workflow_tool(toolbox, tool_reference, require_exact_tool_versions, trans.user)
+            if tool is None:
                 missing_tools.append(tool_reference)
                 continue
-            tool = toolbox.get_tool(
-                tool_reference["tool_id"],
-                tool_version=tool_reference["tool_version"],
-                tool_uuid=tool_reference["tool_uuid"],
-                exact=require_exact_tool_versions,
-                user=trans.user,
-            )
-            if tool and not tool.is_workflow_compatible:
+            if not tool.is_workflow_compatible:
                 incompatible_tools.append(tool_reference)
         if missing_tools:
             raise exceptions.MessageException(
                 "Workflow was not invoked; the following required tools are not installed: "
-                + _describe_tool_references(missing_tools, require_exact_tool_versions)
+                + _describe_missing_tools(toolbox, missing_tools, require_exact_tool_versions, trans.user)
             )
         if incompatible_tools:
             raise exceptions.MessageException(

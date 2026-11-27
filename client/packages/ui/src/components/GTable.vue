@@ -1,7 +1,7 @@
 <script setup lang="ts" generic="T extends Record<string, any>">
 import { faEllipsisV, faSort, faSortDown, faSortUp, faSpinner } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon, type FontAwesomeIconProps } from "@fortawesome/vue-fontawesome";
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 
 import { useUid } from "../composables/uid";
 import { vGTooltip } from "../directives/vGTooltip";
@@ -210,10 +210,11 @@ interface Props {
     selectable?: boolean;
 
     /**
-     * Title for the selection checkboxes (for accessibility and tooltips)
+     * Title for the selection checkboxes (for accessibility and tooltips).
+     * A function gets the row item, so each row's checkbox can carry its own name.
      * @default "Select for bulk actions"
      */
-    selectCheckboxTitle?: string;
+    selectCheckboxTitle?: string | ((item: T) => string);
 
     /**
      * Array of selected item indices
@@ -235,8 +236,8 @@ interface Props {
     showEmpty?: boolean;
 
     /**
-     * Current sort field key
-     * @default ""
+     * Current sort field key; "" for no sorted column. The table follows later changes.
+     * @default "update_time"
      */
     sortBy?: string;
 
@@ -313,7 +314,7 @@ const props = withDefaults(defineProps<Props>(), {
     indeterminateItems: () => [],
     showEmpty: false,
     showSelectAll: false,
-    sortBy: "",
+    sortBy: "update_time",
     sortDesc: false,
     striped: true,
     stacked: false,
@@ -357,8 +358,22 @@ const emit = defineEmits<{
     (e: "row-click", event: RowClickEvent<T>): void;
 }>();
 
-const sortBy = ref<string>(props.sortBy || "update_time");
-const sortDesc = ref<boolean>(props.sortDesc ?? false);
+const sortBy = ref<string>(props.sortBy);
+const sortDesc = ref<boolean>(props.sortDesc);
+
+// a parent that owns the sort (e.g. resets it on navigation) keeps the header in step
+watch(
+    () => props.sortBy,
+    (value) => {
+        sortBy.value = value;
+    },
+);
+watch(
+    () => props.sortDesc,
+    (value) => {
+        sortDesc.value = value;
+    },
+);
 const expandedRows = ref<Set<number>>(new Set());
 
 const stackedClass = computed(() => {
@@ -661,6 +676,11 @@ function isRowIndeterminate(index: number) {
     return props.indeterminateItems.includes(index);
 }
 
+function getSelectCheckboxTitle(item: T) {
+    const title = props.selectCheckboxTitle;
+    return typeof title === "function" ? title(item) : title;
+}
+
 /**
  * Get status icon for a row
  */
@@ -834,8 +854,8 @@ defineExpose({
                                             v-g-tooltip.hover
                                             :model-value="isRowSelected(getGlobalIndex(paginatedIndex))"
                                             :indeterminate="isRowIndeterminate(getGlobalIndex(paginatedIndex))"
-                                            :title="props.selectCheckboxTitle"
-                                            :aria-label="props.selectCheckboxTitle"
+                                            :title="getSelectCheckboxTitle(item)"
+                                            :aria-label="getSelectCheckboxTitle(item)"
                                             @update:model-value="onRowSelect(item, getGlobalIndex(paginatedIndex))" />
                                     </span>
                                 </td>

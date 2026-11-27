@@ -169,6 +169,7 @@ async function onCreate(payload: CreateNewCollectionPayload) {
     try {
         await createHistoryDatasetCollectionInstanceFull(payload);
         collectionCreated.value = true;
+        store.markCollectionCreated();
     } catch (e) {
         creationError.value = errorMessageAsString(e);
     }
@@ -280,7 +281,6 @@ function onRuleState(newRuleState: boolean) {
             <div v-else-if="wizard.isCurrent('rules')">
                 <RuleCollectionBuilder
                     ref="collectionCreator"
-                    grid-implementation="ag"
                     import-type="collections"
                     elements-type="datasets"
                     :initial-elements="selectedItems || []"

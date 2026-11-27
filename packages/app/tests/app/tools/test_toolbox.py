@@ -2,6 +2,7 @@ import logging
 import time
 from pathlib import Path
 from typing import (
+    Any,
     cast,
     TYPE_CHECKING,
 )
@@ -14,9 +15,15 @@ from uuid import (
 import pytest
 import routes
 
-from galaxy import model
+from galaxy import (
+    exceptions,
+    model,
+)
 from galaxy.app import UniverseApplication
+from galaxy.app_unittest_utils.galaxy_mock import MockTrans
 from galaxy.app_unittest_utils.toolbox_support import BaseToolBoxTestCase
+from galaxy.app_unittest_utils.tools_support import SIMPLE_CAT_TOOL_CONTENTS
+from galaxy.managers.context import ProvidesHistoryContext
 from galaxy.managers.tools import DynamicToolManager
 from galaxy.tool_util.ontologies import ontology_data
 from galaxy.tool_util.unittest_utils import mock_trans
@@ -24,7 +31,10 @@ from galaxy.tool_util.unittest_utils.sample_data import (
     SIMPLE_MACRO,
     SIMPLE_TOOL_WITH_MACRO,
 )
+from galaxy.tool_util_models.dynamic_tool_models import DynamicToolCreatePayload
 from galaxy.tools import ToolBox
+from galaxy.webapps.galaxy.services.tools import ToolsService
+from galaxy.workflow import modules
 
 if TYPE_CHECKING:
     from galaxy.tools import Tool
@@ -169,6 +179,52 @@ class TestToolBox(BaseToolBoxTestCase):
             assert tool.to_panel_entry(trans) == tool.to_dict(trans)
             assert ("config_file" in tool.to_panel_entry(trans)) is is_admin
 
+    def test_panel_entry_leaves_out_data_inputs(self):
+        self._init_tool(tool_contents=SIMPLE_CAT_TOOL_CONTENTS)
+        self._add_config("""<toolbox><section id="t" name="test"><tool file="tool.xml" /></section></toolbox>""")
+        tool = self.toolbox.get_tool("test_tool")
+        assert tool.data_inputs
+        assert "data_inputs" not in tool.to_panel_entry(mock_trans())
+
+    def test_data_inputs_by_tool_id(self):
+        self._init_tool(tool_contents=SIMPLE_CAT_TOOL_CONTENTS)
+        self._add_config("""<toolbox><section id="t" name="test"><tool file="tool.xml" /></section></toolbox>""")
+        data_inputs = self.toolbox.data_inputs_by_tool_id(mock_trans())
+        assert {tool_id: [i.model_dump() for i in inputs] for tool_id, inputs in data_inputs.items()} == {
+            "test_tool": [
+                {
+                    "name": "param1",
+                    "extensions": ["tabular"],
+                    "multiple": False,
+                    "type": "data",
+                    "collection_type": None,
+                },
+                {
+                    "name": "repeat1_0|param2",
+                    "extensions": ["tabular"],
+                    "multiple": False,
+                    "type": "data",
+                    "collection_type": None,
+                },
+            ]
+        }
+
+    def test_data_inputs_by_tool_id_restricted_to_tool_type(self):
+        self._init_tool(tool_contents=SIMPLE_CAT_TOOL_CONTENTS)
+        self._add_config("""<toolbox><section id="t" name="test"><tool file="tool.xml" /></section></toolbox>""")
+        assert list(self.toolbox.data_inputs_by_tool_id(mock_trans(), tool_type="default")) == ["test_tool"]
+        assert self.toolbox.data_inputs_by_tool_id(mock_trans(), tool_type="interactive") == {}
+
+    def test_data_inputs_by_tool_id_skips_tools_without_data_inputs(self):
+        self._init_tool_in_section()
+        assert self.toolbox.data_inputs_by_tool_id(mock_trans()) == {}
+
+    def test_data_inputs_by_tool_id_applies_panel_filters(self):
+        self._init_tool(tool_contents=SIMPLE_CAT_TOOL_CONTENTS)
+        self._add_config("""<toolbox><section id="t" name="test"><tool file="tool.xml" /></section></toolbox>""")
+        self.toolbox.get_tool("test_tool").allow_user_access = lambda user, attempting_access: False
+        assert self.toolbox.data_inputs_by_tool_id(mock_trans()) == {}
+
     def test_panel_entry_link_uses_url_prefix(self):
         self._init_tool_in_section()
         self.app.config.galaxy_url_prefix = "/galaxy/"
@@ -298,6 +354,27 @@ class TestToolBox(BaseToolBoxTestCase):
         as_dict = self.toolbox.to_dict(mock_trans(), in_panel=False)
         assert len(as_dict) == 0, as_dict
 
+    def test_curated_tool_tags_by_id_skips_tools_the_user_cannot_access(self):
+        tool = self._init_curated_tag_tool()
+        assert self.toolbox.curated_tool_tags_by_id(mock_trans()) == {"test_tool": ["curated_tag"]}
+
+        def deny_access(user, attempting_access: bool = True) -> bool:
+            return False
+
+        tool.allow_user_access = deny_access  # type: ignore[method-assign]
+        assert self.toolbox.curated_tool_tags_by_id(mock_trans()) == {}
+
+    def test_curated_tool_tags_by_id_skips_hidden_tools(self):
+        tool = self._init_curated_tag_tool()
+        tool.hidden = True
+        assert self.toolbox.curated_tool_tags_by_id(mock_trans()) == {}
+
+    def _init_curated_tag_tool(self) -> "Tool":
+        self._init_tool_in_section()
+        tool = self.toolbox.get_tool("test_tool")
+        tool.tool_tags = ["curated_tag"]
+        return tool
+
     def _setup_dynamic_tool_test(self) -> "Tool":
         self._init_tool()
         self._add_config("""<toolbox><tool file="tool.xml" /></toolbox>""")
@@ -405,6 +482,38 @@ class TestToolBox(BaseToolBoxTestCase):
         some_user = self._persist_user(with_user_tool_execute_role=True)
         assert tool.allow_user_access(some_user) is False
 
+    def _create_detached_dynamic_tool(self) -> tuple[UUID, int]:
+        assert self.toolbox
+        self.app.config.enable_beta_tool_formats = True
+        payload = DynamicToolCreatePayload(
+            representation={"class": "GalaxyTool", "name": "Test Tool", "version": "0.1", "shell_command": "echo 42"}
+        )
+        dynamic_tool = DynamicToolManager(self.app).create_tool(payload)
+        assert isinstance(dynamic_tool.uuid, UUID)
+        tool_uuid, dynamic_tool_id = dynamic_tool.uuid, dynamic_tool.id
+        # End of request: the commit expires the row, removing the scoped session detaches it.
+        session = self.app.model.context
+        session.commit()
+        session.remove()
+        return tool_uuid, dynamic_tool_id
+
+    def test_to_dict_with_detached_dynamic_tool(self):
+        tool_uuid, _ = self._create_detached_dynamic_tool()
+        tool = self.toolbox.get_tool(tool_uuid=tool_uuid)
+        assert tool.to_dict(mock_trans())["uuid"] == str(tool_uuid)
+        as_dict = self.toolbox.to_dict(mock_trans(), in_panel=False)
+        assert str(tool_uuid) in [t.get("uuid") for t in as_dict]
+
+    def test_save_to_step_with_detached_dynamic_tool(self):
+        tool_uuid, dynamic_tool_id = self._create_detached_dynamic_tool()
+        trans = cast(ProvidesHistoryContext, MockTrans(app=self.app))
+        module = modules.module_factory.from_dict(trans, {"type": "tool", "tool_uuid": str(tool_uuid)})
+        step = model.WorkflowStep()
+        module.save_to_step(step, detached=True)
+        # save_to_step sets the relationship; the foreign key is only filled in on flush.
+        assert step.dynamic_tool is not None
+        assert step.dynamic_tool.id == dynamic_tool_id
+
     def _find_section(self, as_dict, section_id):
         for elem in as_dict:
             if elem.get("id") == section_id:
@@ -448,6 +557,66 @@ class TestToolBox(BaseToolBoxTestCase):
         # there is no version 3, return newest version
         test_tool = self.toolbox.get_tool("test_tool", tool_version="3")
         assert test_tool.version == "0.2"
+
+    def test_tools_service_exact_lookup(self):
+        self._init_tool()
+        self._setup_two_versions_in_config(section=False)
+        self._setup_two_versions()
+        service = ToolsService(
+            config=self.app.config,
+            toolbox_search=cast(Any, None),
+            security=self.app.security,
+            history_manager=cast(Any, None),
+        )
+        trans = cast(Any, MagicMock(app=MagicMock(toolbox=self.toolbox)))
+        guid = "github.com/galaxyproject/example/test_tool/"
+
+        def exact_version(tool_id, tool_version=None):
+            return service._get_tool(trans, tool_id, tool_version=tool_version, exact=True).version
+
+        assert exact_version("test_tool", "0.1") == "0.1"
+        assert exact_version("test_tool") == "0.2"
+        assert exact_version(f"{guid}0.1") == "0.1"
+        assert exact_version(f"{guid}0.1", "0.1") == "0.1"
+        assert exact_version(guid.rstrip("/"), "0.1") == "0.1"
+        assert exact_version(guid.rstrip("/")) == "0.2"
+        for tool_id, tool_version in [
+            ("test_tool", "0.3"),
+            (f"{guid}0.3", None),
+            (f"{guid}0.1", "0.2"),
+            (guid.rstrip("/"), "0.3"),
+        ]:
+            with pytest.raises(exceptions.ObjectNotFound):
+                exact_version(tool_id, tool_version)
+
+    def test_exact_lookup_matches_tool_id_not_version(self):
+        self._init_tool()
+        self._setup_two_versions_in_config(section=False)
+        self._setup_two_versions()
+        unversioned = "github.com/galaxyproject/example/test_tool"
+
+        # Non-exact lookups resolve an unversioned guid through its lineage.
+        assert self.toolbox.get_tool(unversioned, tool_version="0.1").id == f"{unversioned}/0.1"
+        assert self.toolbox.has_tool(unversioned, tool_version="0.1")
+        assert self.toolbox.get_tool(unversioned, tool_version="0.1", exact=True) is None
+        assert not self.toolbox.has_tool(unversioned, tool_version="0.1", exact=True)
+        assert self.toolbox.has_tool(f"{unversioned}/0.1", tool_version="0.1", exact=True)
+
+    def test_get_tool_at_version(self):
+        self._init_tool()
+        self._setup_two_versions_in_config(section=False)
+        self._setup_two_versions()
+        unversioned = "github.com/galaxyproject/example/test_tool"
+
+        for tool_id in (unversioned, "test_tool"):
+            assert self.toolbox.get_tool_at_version(tool_id, "0.1").id == f"{unversioned}/0.1"
+            assert self.toolbox.get_tool_at_version(tool_id, "0.2").id == f"{unversioned}/0.2"
+            # A non-exact lookup falls back to the newest version; this doesn't.
+            assert self.toolbox.get_tool_at_version(tool_id, "3") is None
+        assert self.toolbox.get_tool_at_version(f"{unversioned}/0.2", "0.2").id == f"{unversioned}/0.2"
+        assert self.toolbox.get_tool_at_version(f"{unversioned}/0.2", "0.1") is None
+        assert self.toolbox.get_tool_at_version(f"{unversioned}/0.2", "3") is None
+        assert self.toolbox.get_tool_at_version("not_a_test_tool", "0.1") is None
 
     def test_load_file_in_section(self):
         self._init_tool_in_section()

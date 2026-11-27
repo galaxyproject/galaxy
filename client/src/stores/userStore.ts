@@ -1,11 +1,14 @@
+import { until, useDocumentVisibility, useThrottleFn } from "@vueuse/core";
 import { defineStore } from "pinia";
-import { computed, ref } from "vue";
+import { computed, effectScope, ref, watch } from "vue";
 
 import { type AnyUser, isAdminUser, isAnonymousUser, isRegisteredUser, type RegisteredUser } from "@/api";
 import { getGalaxyInstance } from "@/app";
 import { useHashedUserId } from "@/composables/hashedUserId";
 import { useKeyedCache } from "@/composables/keyedCache";
+import { useSSE } from "@/composables/useNotificationSSE";
 import { useUserLocalStorageFromHashId } from "@/composables/userLocalStorageFromHashedId";
+import { useConfigStore } from "@/stores/configurationStore";
 import { useHistoryStore } from "@/stores/historyStore";
 import { useQuotaUsageStore } from "@/stores/quotaUsageStore";
 import {
@@ -43,15 +46,26 @@ export type ListViewMode = "grid" | "list";
 
 type UserListViewPreferences = Record<string, ListViewMode>;
 
-interface LegacyGalaxyAppUserLike {
-    attributes: Record<string, unknown>;
-}
-
-interface LegacyGalaxyAppLike {
-    user?: LegacyGalaxyAppUserLike;
-}
-
 const RECENT_TOOLS_LIMIT = 10;
+
+/** Minimum time between storage usage refreshes triggered by frequent changes. */
+const STORAGE_REFRESH_THROTTLE_MS = 5000;
+/** Minimum time between storage usage refreshes when the user returns to the tab. */
+const FOCUS_REFRESH_THROTTLE_MS = 60_000;
+/** Upper bound of the random delay before refreshing after an event sent to every user. */
+const BROADCAST_REFRESH_MAX_DELAY_MS = 30_000;
+/** Upper bound of the random delay before catching up after live updates reconnect, e.g. when Galaxy restarts. */
+const RECONNECT_REFRESH_MAX_DELAY_MS = 10_000;
+/** How long to wait for live updates to reconnect when the user returns to the tab, before refreshing anyway. */
+const WAKE_RECONNECT_TIMEOUT_MS = 10_000;
+
+function isBroadcastEvent(event: MessageEvent): boolean {
+    try {
+        return JSON.parse(event.data)?.broadcast === true;
+    } catch {
+        return false;
+    }
+}
 
 export const useUserStore = defineStore("userStore", () => {
     const currentUser = ref<AnyUser>(null);
@@ -73,25 +87,8 @@ export const useUserStore = defineStore("userStore", () => {
     const recentTools = useUserLocalStorageFromHashId<string[]>("user-store-recent-tools", [], hashedUserId);
 
     let loadPromise: Promise<void> | null = null;
-
-    function requestQuotaRefreshForLoadedQuotaStore() {
-        const quotaUsageStore = useQuotaUsageStore();
-        if (quotaUsageStore.isLoaded) {
-            quotaUsageStore.requestRefreshDebounced();
-        }
-    }
-
-    function shouldRefreshQuotaAfterUserUpdate(previousUser: AnyUser, nextUser: RegisteredUser) {
-        if (!isRegisteredUser(previousUser)) {
-            return true;
-        }
-
-        return (
-            previousUser.total_disk_usage !== nextUser.total_disk_usage ||
-            previousUser.quota_percent !== nextUser.quota_percent ||
-            previousUser.quota !== nextUser.quota
-        );
-    }
+    let lastLoadRequest = 0;
+    let lastAppliedRequest = 0;
 
     function $reset() {
         currentUser.value = null;
@@ -134,13 +131,12 @@ export const useUserStore = defineStore("userStore", () => {
     }
 
     function setUserState(user: AnyUser) {
-        const previousUser = currentUser.value;
-
         if (isRegisteredUser(user)) {
             currentUser.value = user;
-            currentPreferences.value = processUserPreferences(user);
-            if (shouldRefreshQuotaAfterUserUpdate(previousUser, user)) {
-                requestQuotaRefreshForLoadedQuotaStore();
+            const preferences = processUserPreferences(user);
+            // Refreshes return the same preferences most of the time: don't wake their watchers for nothing
+            if (JSON.stringify(preferences) !== JSON.stringify(currentPreferences.value)) {
+                currentPreferences.value = preferences;
             }
         } else if (isAnonymousUser(user)) {
             currentUser.value = user;
@@ -149,35 +145,186 @@ export const useUserStore = defineStore("userStore", () => {
         }
     }
 
-    /**
-     * @deprecated
-     * This function bridges the Pinia user store with the legacy
-     * jQuery-based Galaxy app's `app.user.attributes` object. Once the legacy
-     * app and all its consumers are fully migrated to Vue/Pinia, this sync
-     * will no longer be needed and should be removed along with the
-     * `LegacyGalaxyAppLike` interface.
-     */
-    function syncLegacyAppUser(app?: LegacyGalaxyAppLike | null) {
-        if (!app?.user || !currentUser.value) {
-            return;
-        }
-
-        app.user.attributes = {
-            ...app.user.attributes,
-            ...currentUser.value,
-        };
-    }
-
     function refreshUser(includeHistories = false) {
         loadPromise = null;
         return loadUser(includeHistories);
     }
 
+    /**
+     * Reloads the user, which reports the usage and quota of the default storage, and the usage of
+     * every storage source if anything asked for it.
+     */
+    async function refreshStorageUsage() {
+        const quotaUsageStore = useQuotaUsageStore();
+        await Promise.all([refreshUser(), quotaUsageStore.wasRequested ? quotaUsageStore.loadQuotaUsages(true) : null]);
+    }
+
+    /** Like ``refreshStorageUsage``, without waiting for it; errors are logged. */
+    function refreshStorageUsageInBackground() {
+        refreshStorageUsage().catch((err) => console.error("Error refreshing the storage usage:", err));
+    }
+
+    const throttledRefresh = useThrottleFn(refreshStorageUsageInBackground, STORAGE_REFRESH_THROTTLE_MS, true, true);
+    const refreshOnFocus = useThrottleFn(refreshStorageUsageInBackground, FOCUS_REFRESH_THROTTLE_MS, false, true);
+
+    let delayedRefreshPending = false;
+
+    function refreshAfterDelay() {
+        delayedRefreshPending = false;
+        refreshStorageUsageThrottled();
+    }
+
+    /**
+     * Refreshes after a random delay, for changes that reach many browsers at once, so that their
+     * refetches are spread out. A refresh already scheduled runs after this change too.
+     */
+    function refreshAfterRandomDelay(maxDelayMs: number) {
+        if (!delayedRefreshPending) {
+            delayedRefreshPending = true;
+            setTimeout(refreshAfterDelay, Math.random() * maxDelayMs);
+        }
+    }
+
+    function onQuotaEvent(event: MessageEvent) {
+        if (isBroadcastEvent(event)) {
+            // A default quota changed for every user
+            refreshAfterRandomDelay(BROADCAST_REFRESH_MAX_DELAY_MS);
+        } else {
+            refreshStorageUsageThrottled();
+        }
+    }
+
+    const { connect: connectQuotaEvents, connected: sseConnected } = useSSE(onQuotaEvent, ["user_quota_update"]);
+    const documentVisibility = useDocumentVisibility();
+    let watchingStorageUsage = false;
+    let liveUpdatesEnabled = false;
+    let refreshSkippedWhileHidden = false;
+    let catchUpOnWakeReconnect = false;
+
+    /**
+     * Catches up without live updates if they haven't reconnected since the user returned, e.g. when
+     * a proxy blocks them.
+     */
+    function catchUpIfNotReconnected() {
+        if (catchUpOnWakeReconnect) {
+            catchUpOnWakeReconnect = false;
+            refreshStorageUsageThrottled();
+        }
+    }
+
+    /** Whether a refresh should wait until the user returns to the tab. */
+    function isWatchingHiddenTab() {
+        return watchingStorageUsage && documentVisibility.value === "hidden";
+    }
+
+    /** Whether the server announces this user's usage changes. Anonymous users get no usage events. */
+    function receivesUsageEvents() {
+        return liveUpdatesEnabled && sseConnected.value && isRegisteredUser(currentUser.value);
+    }
+
+    /** Whether live updates should be connected but aren't, e.g. after the tab was hidden. */
+    function liveUpdatesDisconnected() {
+        return liveUpdatesEnabled && !sseConnected.value;
+    }
+
+    /**
+     * Like ``refreshStorageUsageInBackground``, at most once per window: a workflow finishing many
+     * jobs changes the usage, and sends an event, for each. While the tab is hidden, it refreshes
+     * once the user returns.
+     */
+    function refreshStorageUsageThrottled() {
+        if (isWatchingHiddenTab()) {
+            refreshSkippedWhileHidden = true;
+            return;
+        }
+        void throttledRefresh();
+    }
+
+    /**
+     * Call it after anything that changes the storage usage, e.g. a purge or a history growing.
+     * It does nothing when the server announces the change itself.
+     */
+    function refreshStorageUsageUnlessLive() {
+        if (!receivesUsageEvents()) {
+            refreshStorageUsageThrottled();
+        }
+    }
+
+    /**
+     * Refreshes when the user returns, since quota events miss changes made outside Galaxy's code,
+     * e.g. by cleanup scripts.
+     */
+    function onVisibilityChange(visibility: DocumentVisibilityState) {
+        if (visibility !== "visible") {
+            return;
+        }
+        if (liveUpdatesDisconnected()) {
+            // Live updates reconnect when the user returns, and catch up then
+            catchUpOnWakeReconnect = true;
+            refreshSkippedWhileHidden = false;
+            setTimeout(catchUpIfNotReconnected, WAKE_RECONNECT_TIMEOUT_MS);
+        } else if (refreshSkippedWhileHidden) {
+            // A change is known to be missing: don't wait for the next focus refresh
+            refreshSkippedWhileHidden = false;
+            void throttledRefresh();
+        } else {
+            void refreshOnFocus();
+        }
+    }
+
+    let connectedBefore = false;
+
+    /** Catches up on the events lost while disconnected. The first connection has nothing to catch up on. */
+    function onLiveUpdatesConnectionChange(isConnected: boolean) {
+        if (!isConnected) {
+            return;
+        }
+        const isReconnect = connectedBefore;
+        connectedBefore = true;
+        if (catchUpOnWakeReconnect) {
+            catchUpOnWakeReconnect = false;
+            refreshStorageUsageThrottled();
+        } else if (isReconnect) {
+            // Every open tab reconnects at once when Galaxy restarts
+            refreshAfterRandomDelay(RECONNECT_REFRESH_MAX_DELAY_MS);
+        }
+    }
+
+    // Watchers created after an ``await`` belong to no scope; this one ends with the store
+    const storageUsageScope = effectScope();
+
+    /**
+     * Keeps the storage usage current: refresh when the user returns to the tab and, with live
+     * updates, on the server's ``user_quota_update`` events.
+     */
+    async function startWatchingStorageUsage() {
+        if (watchingStorageUsage) {
+            return;
+        }
+        watchingStorageUsage = true;
+        storageUsageScope.run(() => watch(documentVisibility, onVisibilityChange));
+        const configStore = useConfigStore();
+        await until(() => configStore.isLoaded).toBe(true);
+        if (!configStore.config?.enable_sse_updates) {
+            return;
+        }
+        liveUpdatesEnabled = true;
+        connectQuotaEvents();
+        connectedBefore = sseConnected.value;
+        storageUsageScope.run(() => watch(sseConnected, onLiveUpdatesConnectionChange));
+    }
+
     function loadUser(includeHistories = true) {
         if (!loadPromise) {
+            const request = ++lastLoadRequest;
             const promise = (async () => {
                 const user = await getCurrentUser();
-                setUserState(user);
+                // Overlapping requests can answer out of order. Apply any answer newer than the last one
+                // applied, even while a later request is pending, so that code awaiting this one sees a user.
+                if (request > lastAppliedRequest) {
+                    lastAppliedRequest = request;
+                    setUserState(user);
+                }
                 if (includeHistories) {
                     await useHistoryStore().loadHistories();
                 }
@@ -402,7 +549,9 @@ export const useUserStore = defineStore("userStore", () => {
         recentTools,
         loadUser,
         refreshUser,
-        syncLegacyAppUser,
+        refreshStorageUsage,
+        refreshStorageUsageUnlessLive,
+        startWatchingStorageUsage,
         matchesCurrentUsername,
         matchesCurrentUserId,
         setCurrentUser,

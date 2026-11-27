@@ -1,11 +1,12 @@
 <template>
     <div v-if="objectStore.quota.enabled">
-        <LoadingSpan v-if="isLoadingUsage" :message="loadingMessage" />
+        <!-- Keep showing the usage while it reloads -->
         <QuotaUsageBar
-            v-else-if="quotaUsage"
+            v-if="quotaUsage"
             :quota-usage="quotaUsage"
             :embedded="props.embedded"
             :compact="props.compact" />
+        <LoadingSpan v-else-if="isLoadingUsage" :message="loadingMessage" />
     </div>
 </template>
 
@@ -13,7 +14,7 @@
 import { computed, watch } from "vue";
 
 import type { ConcreteObjectStoreModel } from "@/api";
-import { useQuotaUsageStore } from "@/stores/quotaUsageStore";
+import { sourceLabelToKey, useQuotaUsageStore } from "@/stores/quotaUsageStore";
 
 import QuotaUsageBar from "./QuotaUsageBar.vue";
 import LoadingSpan from "@/components/LoadingSpan.vue";
@@ -34,7 +35,7 @@ const loadingMessage = "Loading Galaxy storage information";
 const quotaUsageStore = useQuotaUsageStore();
 
 const quotaSourceLabel = computed(() => props.objectStore.quota.source ?? null);
-const quotaSourceKey = computed(() => quotaSourceLabel.value ?? "__null__");
+const quotaSourceKey = computed(() => sourceLabelToKey(quotaSourceLabel.value));
 
 const quotaUsage = computed(() => quotaUsageStore.getQuotaUsageBySourceLabel(quotaSourceLabel.value) ?? null);
 const isLoadingUsage = computed(

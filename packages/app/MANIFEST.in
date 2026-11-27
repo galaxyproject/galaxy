@@ -1,6 +1,7 @@
 include src/galaxy/workflow/resources/example.py.sample
 include src/galaxy/dependencies/update.sh
 include src/galaxy/dependencies/conditional-constraints.txt
+include src/galaxy/dependencies/conditional-overrides.txt
 include src/galaxy/dependencies/pinned-requirements.txt
 include src/galaxy/dependencies/conditional-requirements.txt
 include src/galaxy/dependencies/update_lint_requirements.sh

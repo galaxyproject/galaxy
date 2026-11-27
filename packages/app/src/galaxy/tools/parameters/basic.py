@@ -60,6 +60,7 @@ from galaxy.tool_util.parser.util import (
     multiple_select_value_split,
     ParameterParseException,
 )
+from galaxy.tool_util_models.parameters import ensure_color_valid
 from galaxy.tool_util_models.tool_source import DrillDownOptionsDict
 from galaxy.tool_util_models.untrusted import is_loading_untrusted_tools
 from galaxy.tools.parameters.options import ParameterOption
@@ -449,11 +450,11 @@ class TextToolParameter(SimpleTextToolParameter):
     ...     p.validate([["ab"]])
     >>> with assert_throws_param_value_error("Parameter '_name': entries must be text"):
     ...     p.validate([True])
+    >>> with assert_throws_param_value_error("Parameter '_name': entries must be text"):
+    ...     p.validate([1])
     >>> with assert_throws_param_value_error("Parameter '_name': at least one value is required"):
     ...     p.validate(None)
     >>> TextToolParameter(None, {"name": "_name", "type": "text", "multiple": True, "optional": True}).validate(None)
-    >>> TextToolParameter(None, {"name": "_name", "type": "text", "multiple": True, "value": [1, 2]}).get_initial_value(None, {})
-    ['1', '2']
     >>> p.from_json("ab", trans)
     ['ab']
     >>> TextToolParameter(None, {"name": "_name", "type": "text", "multiple": True, "value": "ab"}).get_initial_value(None, {})
@@ -490,9 +491,8 @@ class TextToolParameter(SimpleTextToolParameter):
         values = self._multiple_values(value)
         if any(v is None or v == "" for v in values):
             raise ParameterValueError("entries cannot be empty", self.name, value)
-        if any(isinstance(v, bool) or not isinstance(v, (str, int, float)) for v in values):
+        if any(not isinstance(v, str) for v in values):
             raise ParameterValueError("entries must be text", self.name, value)
-        values = [str(v) for v in values]
         if any("\n" in v for v in values):
             message = "values cannot contain newlines"
             if not isinstance(value, list):
@@ -512,7 +512,7 @@ class TextToolParameter(SimpleTextToolParameter):
 
     def get_initial_value(self, trans: "ProvidesHistoryContext | None", other_values):
         if self.multiple and self.value is not None:
-            return [str(v) for v in self._multiple_values(self.value)]
+            return self._multiple_values(self.value)
         return super().get_initial_value(trans, other_values)
 
     def to_json(self, value, app, use_security):
@@ -1030,6 +1030,24 @@ class ColorToolParameter(ToolParameter):
     (255, 255, 255)
     >>> with assert_throws_param_value_error("Parameter '_name': Failed to convert 'None' to RGB."):
     ...      p.to_param_dict_string(None)
+    >>> p = ColorToolParameter(None, XML('<param name="_name" type="color" value="#ffffff"/>'))
+    >>> print(p.from_json("#AABBCC", trans), p.from_json("grey", trans), p.from_json("ff0000", trans))
+    #AABBCC grey ff0000
+    >>> with assert_throws_param_value_error("Parameter '_name': a color in the format #RRGGBB or a color name is required"):
+    ...      p.from_json("#fff'; id; '", trans)
+    >>> with assert_throws_param_value_error("Parameter '_name': a color in the format #RRGGBB or a color name is required"):
+    ...      p.to_param_dict_string("#fff'; id; '")
+    >>> p = ColorToolParameter(None, XML('<param name="_name" type="color" value="#ffffff" optional="true"/>'))
+    >>> assert p.from_json(None, trans) is None
+    >>> p = ColorToolParameter(None, XML('<param name="_name" type="color" value=""/>'))
+    >>> assert p.from_json(p.get_initial_value(trans, {}), trans) == ""
+    >>> with assert_throws_param_value_error("Parameter '_name': a color is required"):
+    ...      p.from_json(None, trans)
+    >>> p = ColorToolParameter(None, XML('<param name="_name" type="color" value="#ffffff" rgb="True"/>'))
+    >>> print(p.from_json("#AABBCC", trans), p.from_json("ff0000", trans))
+    #AABBCC ff0000
+    >>> with assert_throws_param_value_error("Parameter '_name': a color in the format #RRGGBB is required"):
+    ...      p.from_json("grey", trans)
     """
 
     def __init__(self, tool: Optional["Tool"], input_source):
@@ -1042,7 +1060,34 @@ class ColorToolParameter(ToolParameter):
         if self.value is not None:
             return self.value.lower()
 
+    def _ensure_color(self, value: Any) -> None:
+        if value in ("", None):
+            return
+        if self.rgb:
+            # to_param_dict_string converts six hex digits, a color name has no RGB form.
+            if isinstance(value, str) and re.fullmatch(r"#?[0-9a-fA-F]{6}", value):
+                return
+            raise ParameterValueError("a color in the format #RRGGBB is required", self.name, value)
+        # Tools declare color names ("grey") and bare hex ("ff0000") as defaults.
+        if isinstance(value, str) and value.isascii() and value.isalnum():
+            return
+        try:
+            ensure_color_valid(value.lower() if isinstance(value, str) else value)
+        except ValueError:
+            raise ParameterValueError(
+                "a color in the format #RRGGBB or a color name is required", self.name, value
+            ) from None
+
+    def from_json(self, value, trans, other_values=None):
+        if contains_workflow_parameter(value) and trans.workflow_building_mode is workflow_building_modes.ENABLED:
+            return value
+        if value is None and not self.optional:
+            raise ParameterValueError("a color is required", self.name, value)
+        self._ensure_color(value)
+        return value
+
     def to_param_dict_string(self, value, other_values=None):
+        self._ensure_color(value)
         if self.rgb:
             try:
                 return str(tuple(int(value.lstrip("#")[i : i + 2], 16) for i in (0, 2, 4)))
@@ -1101,6 +1146,14 @@ class SelectToolParameter(ToolParameter):
     """
     Parameter that takes on one (or many) or a specific set of values.
 
+    For ``multiple="true"`` parameters a single option provided as a scalar
+    (e.g. by legacy API clients, test cases or stored workflow step state) is
+    wrapped in a list, so that output filters and other consumers of the
+    parameter dict see the same type for one or several selected options. On a
+    plain string ``"A" in value`` would be a substring check, which is true for
+    a selection of ``"AA"``. An optional multiple select with nothing selected
+    is ``None``.
+
     >>> from galaxy.util.bunch import Bunch
     >>> from galaxy.util import XML
     >>> trans = Bunch(app=None, history=Bunch(), workflow_building_mode=False, security=lambda x: x)
@@ -1141,9 +1194,25 @@ class SelectToolParameter(ToolParameter):
     ['y']
     >>> print(one.to_param_dict_string(["y"]))
     y
+
+    >>> p.from_json("x", trans)
+    ['x']
+    >>> p.from_json(["x", "y"], trans)
+    ['x', 'y']
+    >>> one.from_json("y", trans)
+    ['y']
+    >>> p.to_python("x", None)
+    ['x']
+    >>> p.to_python(["x"], None)
+    ['x']
+    >>> p.to_python("None", None)
+    'None'
     """
 
     value_label: str
+    # A stored string is a single selected option. Subclasses that parse separated
+    # strings in from_json leave stored strings to from_json instead.
+    stored_string_is_single_option: bool = True
 
     def __init__(self, tool: Optional["Tool"], input_source, context=None):
         input_source = ensure_input_source(input_source)
@@ -1261,12 +1330,22 @@ class SelectToolParameter(ToolParameter):
                     self.name,
                     is_dynamic=self.is_dynamic,
                 )
-            if set(value).issubset(legal_values):
+            try:
+                value_set = set(value)
+            except TypeError:
+                # dicts or lists inside the list are unhashable and can never be legal options
+                raise ParameterValueError(
+                    f"invalid options ({value!r}) were selected (valid options: {','.join(iter_to_string(legal_values))})",
+                    self.name,
+                    value,
+                    is_dynamic=self.is_dynamic,
+                ) from None
+            if value_set.issubset(legal_values):
                 return value
-            elif set(value).issubset(set(fallback_values.keys())):
+            elif value_set.issubset(set(fallback_values.keys())):
                 return [fallback_values[v] for v in value]
             else:
-                invalid_options = iter_to_string(set(value) - set(legal_values))
+                invalid_options = iter_to_string(value_set - set(legal_values))
                 raise ParameterValueError(
                     f"invalid options ({','.join(invalid_options)!r}) were selected (valid options: {','.join(iter_to_string(legal_values))})",
                     self.name,
@@ -1296,11 +1375,11 @@ class SelectToolParameter(ToolParameter):
                     is_dynamic=self.is_dynamic,
                 )
             if value in legal_values:
-                return value
+                result = value
             elif value in fallback_values:
-                return fallback_values[value]
+                result = fallback_values[value]
             elif not require_legal_value:
-                return value
+                result = value
             else:
                 raise ParameterValueError(
                     f"an invalid option ({value!r}) was selected (valid options: {','.join(iter_to_string(legal_values))})",
@@ -1308,6 +1387,11 @@ class SelectToolParameter(ToolParameter):
                     value,
                     is_dynamic=self.is_dynamic,
                 )
+            # A multiple select is always a list, even if a single value was provided
+            # as a scalar (e.g. by legacy API clients or test cases). Otherwise output
+            # filters and other consumers of the parameter dict would have to deal
+            # with both strings and lists.
+            return [result] if self.multiple else result
 
     def to_param_dict_string(self, value, other_values=None):
         if value in (None, []):
@@ -1339,7 +1423,18 @@ class SelectToolParameter(ToolParameter):
     def to_python(self, value, app):
         if isinstance(value, MutableMapping) and "src" in value:
             return history_item_dict_to_python(value, app, self.name)
-        return super().to_python(value, app)
+        value = super().to_python(value, app)
+        # Stored state (e.g. a workflow step written by hand or uploaded via the API) may
+        # hold a single selected option as a scalar. "" and "None" mean nothing is selected
+        # and stay strings; from_json turns them into None or [] where it runs.
+        if (
+            self.multiple
+            and self.stored_string_is_single_option
+            and isinstance(value, str)
+            and value not in ("", "None")
+        ):
+            return [value]
+        return value
 
     def get_initial_value(self, trans: "ProvidesHistoryContext | None", other_values):
         options: list[ParameterOption]
@@ -1397,12 +1492,28 @@ class SelectToolParameter(ToolParameter):
         else:
             return []
 
+    def get_display_options(self, trans, other_values) -> list[ParameterOption]:
+        """Options to offer as choices; data table rows sharing a value collapse to the first."""
+        options = cast(list[ParameterOption], self.get_options(trans, other_values))
+        if not (isinstance(self.options, dynamic_options.DynamicOptions) and self.options.tool_data_table_name):
+            return options
+        # Raw options stay available for validation aliases and ambiguous field lookup warnings.
+        seen_values: set[str] = set()
+        display_options = []
+        for option in options:
+            if option.dataset is None:
+                if option.value in seen_values:
+                    continue
+                seen_values.add(option.value)
+            display_options.append(option)
+        return display_options
+
     def to_dict(self, trans: "ProvidesHistoryContext", other_values=None):
         other_values = other_values or {}
         d = super().to_dict(trans, other_values)
 
         # Get options, value.
-        options = cast(list[ParameterOption], self.get_options(trans, other_values))
+        options = self.get_display_options(trans, other_values)
         d["options"] = serialize_options(trans.security, options)
         d["display"] = self.display
         d["multiple"] = self.multiple
@@ -1494,6 +1605,8 @@ class SelectTagParameter(SelectToolParameter):
     """
     Select set that is composed of a set of tags available for an input.
     """
+
+    stored_string_is_single_option = False
 
     def __init__(self, tool: Optional["Tool"], input_source):
         input_source = ensure_input_source(input_source)
@@ -1608,7 +1721,12 @@ class ColumnListParameter(SelectToolParameter):
     >>> clp = ColumnListParameter(None, XML('<param name="numerical_column" type="data_column" data_ref="blah" numerical="true"/>'))
     >>> print(clp.name)
     numerical_column
+    >>> multi = ColumnListParameter(None, XML('<param name="columns" type="data_column" data_ref="blah" multiple="true"/>'))
+    >>> multi.to_python("2,3", None)
+    '2,3'
     """
+
+    stored_string_is_single_option = False
 
     def __init__(self, tool: Optional["Tool"], input_source):
         input_source = ensure_input_source(input_source)
@@ -1663,7 +1781,42 @@ class ColumnListParameter(SelectToolParameter):
         if not value and self.accept_default:
             value = self.default_value or "1"
             return [value] if self.multiple else value
+        value = self._labels_to_columns(value, trans, other_values)
+        self._require_column_numbers(value, trans, other_values)
         return super().from_json(value, trans, other_values)
+
+    _column_label = re.compile(r"c([0-9]+): ")
+
+    @staticmethod
+    def _is_column_number(value):
+        return value.isascii() and value.isdigit()
+
+    def _require_column_numbers(self, value, trans, other_values):
+        """
+        Reject values that are not column numbers when the referenced dataset has no
+        columns to check them against, e.g. while it is empty, deferred or not yet created.
+        """
+        if trans.workflow_building_mode or self.data_ref not in other_values:
+            return
+        invalid = [v for v in util.listify(value) if isinstance(v, str) and not self._is_column_number(v)]
+        if invalid and self.is_file_empty(trans, other_values):
+            raise ParameterValueError(
+                f"invalid columns ({','.join(invalid)!r}), only column numbers are accepted while the columns of the dataset are unknown",
+                self.name,
+                value,
+            )
+
+    def _labels_to_columns(self, value, trans, other_values):
+        """
+        Replace option labels ("c2: name") by their column number when the referenced
+        dataset has no columns to match the label against.
+        """
+        values = value if isinstance(value, list) else [value]
+        matches = [self._column_label.match(v) if isinstance(v, str) else None for v in values]
+        if not any(matches) or self.data_ref not in other_values or not self.is_file_empty(trans, other_values):
+            return value
+        columns = [m.group(1) if m else v for m, v in zip(matches, values)]
+        return columns if isinstance(value, list) else columns[0]
 
     @staticmethod
     def _strip_c(column):
@@ -1772,7 +1925,8 @@ class ColumnListParameter(SelectToolParameter):
             # that it is converted into a list, with extra whitespace around items removed.
             value = util.listify(value, do_strip=True)
             if not set(value).issubset(set(legal_values)) and self.is_file_empty(trans, other_values):
-                legal_values.extend(value)
+                # The columns of the referenced dataset are unknown, so any column number is accepted.
+                legal_values.extend(v for v in value if isinstance(v, str) and self._is_column_number(v))
 
         return set(legal_values)
 
@@ -1806,6 +1960,39 @@ class ColumnListParameter(SelectToolParameter):
         d["data_ref"] = self.data_ref
         d["numerical"] = self.numerical
         return d
+
+
+class ReferenceDataToolParameter(SelectToolParameter):
+    """
+    An entry of a tool data table that a YAML tool consumes like a dataset.
+
+    On the tool form this is a select over the table's installed entries. A
+    user-defined tool only sees tables the administrator marked ``user_accessible``.
+    """
+
+    def __init__(self, tool: Optional["Tool"], input_source, context=None):
+        input_source = ensure_input_source(input_source)
+        if (reference_data := input_source.parse_reference_data()) is None:
+            raise ParameterValueError(
+                "reference_data is only supported in GalaxyTool and GalaxyUserTool YAML tools",
+                input_source.parse_name(),
+            )
+        super().__init__(tool, input_source, context)
+        self.table_name: str = reference_data.table
+        self.trusted = input_source.trusted
+        # The tool form and the workflow editor render this as a plain select.
+        self.type = "select"
+
+    def get_options(self, trans: "ProvidesHistoryContext", other_values) -> Sequence[ParameterOption]:
+        table = self.options.tool_data_table if self.options else None
+        if table is None or not table.readable_by(trusted=self.trusted):
+            return []
+        # A history data bundle offered as an entry of the table is not an installed row.
+        return [
+            option
+            for option in cast(list[ParameterOption], super().get_options(trans, other_values))
+            if not option.dataset
+        ]
 
 
 class DrillDownSelectToolParameter(SelectToolParameter):
@@ -1854,6 +2041,8 @@ class DrillDownSelectToolParameter(SelectToolParameter):
     >>> assert d['options'][1]['name'] == 'Option 5'
     >>> assert d['options'][1]['value'] == 'option5'
     >>> assert p.from_json(['option5'], trans) == ['option5']
+    >>> p.to_python("option5", None)
+    'option5'
     >>> single = DrillDownSelectToolParameter(tool, XML(
     ... '''
     ... <param name="_name" type="drill_down" display="checkbox" hierarchy="exact">
@@ -1867,6 +2056,8 @@ class DrillDownSelectToolParameter(SelectToolParameter):
     >>> assert single.get_initial_value(trans, {}) == 'option1'
     >>> assert single.to_param_dict_string('option1') == 'option1'
     """
+
+    stored_string_is_single_option = False
 
     def __init__(self, tool: Optional["Tool"], input_source, context=None):
         input_source = ensure_input_source(input_source)
@@ -2255,6 +2446,14 @@ class BaseDataToolParameter(ToolParameter):
         if self.tool is not None and getattr(self.tool, "tool_type", None) == "data_destination":
             return True
         return False
+
+    @property
+    def default_location(self) -> str | None:
+        """Location of a ``File`` default, used when no dataset is selected."""
+        default = getattr(self, "default_object", None)
+        if isinstance(default, dict) and default.get("class") == "File":
+            return default.get("location") or None
+        return None
 
     def get_initial_value(self, trans: "ProvidesHistoryContext | None", other_values):
         assert trans is not None
@@ -2781,6 +2980,8 @@ class DataToolParameter(BaseDataToolParameter):
         other_values = other_values or {}
         d = super().to_dict(trans)
         self._fill_to_dict_static(d)
+        if default_location := self.default_location:
+            d["default_location"] = default_location
 
         builder = DataOptionsBuilder(trans.security, pagination)
         builder.write_into(d)
@@ -3459,6 +3660,7 @@ parameter_types: dict[str, type[ToolParameter]] = dict(
     boolean=BooleanToolParameter,
     genomebuild=GenomeBuildParameter,
     select=SelectToolParameter,
+    reference_data=ReferenceDataToolParameter,
     color=ColorToolParameter,
     group_tag=SelectTagParameter,
     data_column=ColumnListParameter,

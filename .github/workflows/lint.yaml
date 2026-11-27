@@ -44,7 +44,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python-version: ['3.10', '3.14']
+        python-version: ['3.11', '3.14']
     env:
       LINT_PATH: 'requirements/pinned-lint-requirements.txt'
       TYPE_PATH: 'requirements/pinned-typecheck-requirements.txt'
@@ -54,10 +54,11 @@ jobs:
         with:
           persist-credentials: false
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.3.0
+        uses: astral-sh/setup-uv@v10.4.0
         with:
           version-file: .tool-versions
           python-version: ${{ matrix.python-version }}
+          prune-cache: true
       - name: Install tox
         run: uv tool install tox --with tox-uv
       - name: Run linting

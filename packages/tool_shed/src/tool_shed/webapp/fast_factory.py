@@ -7,7 +7,7 @@ The Galaxy Tool Shed can be launched with uvicorn using the following invocation
 
 ::
 
-    uvicorn --app-dir lib --factory tool_shed.webapp.fast_factory:factory
+    uvicorn --factory tool_shed.webapp.fast_factory:factory
 
 Use the environment variable ``TOOL_SHED_CONFIG_FILE`` to specify a Tool Shed
 configuration file.

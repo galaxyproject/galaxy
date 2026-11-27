@@ -11,6 +11,7 @@ from typing import (
     Any,
     cast,
     Literal,
+    NotRequired,
     Optional,
     TYPE_CHECKING,
     Union,
@@ -18,7 +19,6 @@ from typing import (
 
 import packaging.version
 from typing_extensions import (
-    NotRequired,
     TypedDict,
 )
 
@@ -65,6 +65,7 @@ if TYPE_CHECKING:
         ToolOutputBase,
         ToolOutputCollection,
     )
+    from galaxy.tool_util_models.yaml_parameters import YamlReferenceDataParameter
     from .stdio import (
         ToolStdioExitCode,
         ToolStdioRegex,
@@ -170,6 +171,11 @@ class ToolSource(metaclass=ABCMeta):
     def allows_tool_provided_metadata(self) -> bool:
         """Return whether this source may enable tool-provided metadata."""
         return False
+
+    @property
+    def trusted(self) -> bool:
+        """False for a source any user may write, which can only read what an admin opened to user tools."""
+        return True
 
     def is_yaml_origin(self) -> bool:
         """Return whether this is a GalaxyTool/GalaxyUserTool source, following the canonical parameter contract."""
@@ -531,6 +537,7 @@ class DrillDownDynamicOptions(metaclass=ABCMeta):
 
 class InputSource(metaclass=ABCMeta):
     default_optional = False
+    trusted: bool = True
 
     @property
     def input_class(self) -> INPUT_CLASS_T:
@@ -614,6 +621,10 @@ class InputSource(metaclass=ABCMeta):
     def parse_text_optional(self) -> tuple[bool, bool]:
         """Return text optionality and whether it was inferred from validators accepting ""."""
         return text_input_is_optional(self)
+
+    def parse_reference_data(self) -> Optional["YamlReferenceDataParameter"]:
+        """Return the validated ``reference_data`` definition; only YAML tools declare one."""
+        return None
 
     def parse_dynamic_options(self) -> DynamicOptions | None:
         """Return an optional element describing dynamic options.
@@ -929,7 +940,7 @@ def resolve_element_tests(as_dict):
 class TestCollectionOutputDef:
     __test__ = False  # Prevent pytest from discovering this class (issue #12071)
 
-    def __init__(self, name, attrib, element_tests, element_count: int | None = None):
+    def __init__(self, name, attrib, element_tests, element_count: int | None = None, metadata: dict | None = None):
         self.name = name
         self.collection_type = attrib.get("type", None)
         if element_count is not None:
@@ -943,6 +954,7 @@ class TestCollectionOutputDef:
         self.max = int(max) if max is not None else None
         self.attrib = attrib
         self.element_tests = element_tests
+        self.metadata = metadata or {}
 
     @staticmethod
     def from_dict(as_dict):
@@ -951,6 +963,7 @@ class TestCollectionOutputDef:
             attrib=as_dict.get("attributes", {}),
             element_tests=as_dict.get("element_tests"),
             element_count=as_dict.get("element_count"),
+            metadata=as_dict.get("metadata"),
         )
 
     @staticmethod
@@ -966,4 +979,10 @@ class TestCollectionOutputDef:
         return TestCollectionOutputDef.from_dict(as_dict)
 
     def to_dict(self):
-        return dict(name=self.name, attributes=self.attrib, element_tests=self.element_tests, element_count=self.count)
+        return dict(
+            name=self.name,
+            attributes=self.attrib,
+            element_tests=self.element_tests,
+            element_count=self.count,
+            metadata=self.metadata,
+        )

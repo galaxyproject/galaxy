@@ -1,8 +1,7 @@
-import { getLocalVue, wait } from "@tests/vitest/helpers";
+import { createTestRouter, getLocalVue, wait } from "@tests/vitest/helpers";
 import { mount } from "@vue/test-utils";
 import flushPromises from "flush-promises";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { createMemoryHistory, createRouter } from "vue-router";
 
 import { useServerMock } from "@/api/client/__mocks__";
 import { waitOnJob } from "@/components/JobStates/wait";
@@ -10,7 +9,7 @@ import { waitOnJob } from "@/components/JobStates/wait";
 import HistoryImport from "./HistoryImport.vue";
 
 const localVue = getLocalVue();
-const router = createRouter({ history: createMemoryHistory(), routes: [] });
+const router = createTestRouter();
 
 const TEST_JOB_ID = "job123789";
 const TEST_SOURCE_URL = "http://galaxy.example/import";
@@ -106,6 +105,25 @@ describe("HistoryImport.vue", () => {
         expect(wrapper.vm.complete).toBeTruthy();
     });
 
+    it("posts the import when the form is submitted, without leaving the page", async () => {
+        await wrapper.get("input[type=url]").setValue(TEST_SOURCE_URL);
+        let formData;
+        server.use(
+            http.post("/api/histories", async ({ response, request }) => {
+                formData = await request.formData();
+                return response(200).json({ job_id: TEST_JOB_ID });
+            }),
+        );
+        vi.mocked(waitOnJob).mockReturnValue(new Promise(() => {}));
+
+        const submit = new Event("submit", { cancelable: true });
+        wrapper.get("form").element.dispatchEvent(submit);
+        await flushPromises();
+
+        expect(submit.defaultPrevented).toBe(true);
+        expect(formData.get("archive_source")).toBe(TEST_SOURCE_URL);
+    });
+
     it("switches the import source from a labelled radio group", async () => {
         const group = wrapper.find("[role=radiogroup]");
         const legend = group.find("legend");
@@ -118,6 +136,14 @@ describe("HistoryImport.vue", () => {
         await radios[1].setValue(true);
         expect(wrapper.find("input[type=file]").exists()).toBe(true);
         expect(wrapper.find("input[type=url]").exists()).toBe(false);
+    });
+
+    it("enables import when an archive URL is typed into the URL GFormInput", async () => {
+        const input = wrapper.get("input[type=url]");
+        expect(input.classes()).toContain("g-form-input");
+        await input.setValue(TEST_SOURCE_URL);
+        expect(wrapper.vm.sourceURL).toBe(TEST_SOURCE_URL);
+        expect(wrapper.find(".import-button").attributes("aria-disabled")).toBeFalsy();
     });
 
     it("warns about shared history imports", async () => {

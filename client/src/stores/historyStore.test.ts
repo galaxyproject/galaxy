@@ -1,3 +1,4 @@
+import { getFakeHistorySummary } from "@tests/test-data";
 import flushPromises from "flush-promises";
 import { http as rawHttp } from "msw";
 import { createPinia, setActivePinia } from "pinia";
@@ -34,8 +35,8 @@ const mockRefreshHistoryFromPush = vi.fn().mockResolvedValue(undefined);
 vi.mock("@/watch/watchHistory", () => ({
     ACTIVE_POLLING_INTERVAL: 3000,
     INACTIVE_POLLING_INTERVAL: 60_000,
-    watchHistory: (app: unknown) => mockWatchHistory(app),
-    refreshHistoryFromPush: (app: unknown) => mockRefreshHistoryFromPush(app),
+    watchHistory: () => mockWatchHistory(),
+    refreshHistoryFromPush: () => mockRefreshHistoryFromPush(),
 }));
 
 vi.mock("@/app", () => ({
@@ -44,13 +45,28 @@ vi.mock("@/app", () => ({
 
 const { server, http } = useServerMock();
 
+const CURRENT_USER = { id: "user-1", email: "user@example.org", total_disk_usage: 0, preferences: {} };
+
 function registerDefaultHandlers({ enableSse }: { enableSse: boolean }) {
     server.use(
+        rawHttp.get("/api/users/current", () => HttpResponse.json(CURRENT_USER)),
         http.get("/api/configuration", ({ response }) => {
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             return response(200).json({ enable_sse_updates: enableSse } as any);
         }),
     );
+}
+
+/** Counts the requests that refresh the current user, which carries the user's disk usage. */
+function countCurrentUserRequests() {
+    const requests = { count: 0 };
+    server.use(
+        rawHttp.get("/api/users/current", () => {
+            requests.count++;
+            return HttpResponse.json(CURRENT_USER);
+        }),
+    );
+    return requests;
 }
 
 async function primeStore(startFn: () => void): Promise<void> {
@@ -153,6 +169,28 @@ describe("historyStore — config-driven SSE vs polling", () => {
 
             expect(mockRefreshHistoryFromPush).not.toHaveBeenCalled();
         });
+
+        it("doesn't refresh the user when another own history changes size", async () => {
+            // The server sends ``user_quota_update`` for usage changes, so history sizes don't matter here
+            const store = useHistoryStore();
+            await useUserStore().loadUser(false);
+            await primeStore(() => store.startWatchingHistory());
+            store.setHistory(getFakeHistorySummary({ id: "hist-1" }));
+            store.setCurrentHistoryId("hist-1");
+            store.setHistory({ ...getFakeHistorySummary({ id: "hist-2" }), user_id: CURRENT_USER.id, size: 100 });
+            server.use(
+                rawHttp.get("/api/histories/:historyId", () => HttpResponse.json({ size: 200, contents_active: {} })),
+                rawHttp.get("/api/histories/:historyId/contents", () =>
+                    HttpResponse.json({ stats: { total_matches: 0 }, contents: [] }),
+                ),
+            );
+            const userRequests = countCurrentUserRequests();
+
+            emitSse(sseState, "history_update", { history_ids: ["hist-2"] });
+            await flushPromises();
+
+            expect(userRequests.count).toBe(0);
+        });
     });
 
     describe("when enable_sse_updates is false (polling scenario)", () => {
@@ -197,6 +235,42 @@ describe("historyStore — config-driven SSE vs polling", () => {
             const deltaAfterSecond = mockWatchHistory.mock.calls.length - pollsAfterFirst;
             expect(deltaAfterSecond).toBe(1);
         });
+    });
+});
+
+describe("historyStore — deleting histories", () => {
+    beforeEach(() => {
+        setActivePinia(createPinia());
+        server.use(
+            http.get("/api/histories/count", ({ response }) => response(200).json(0)),
+            rawHttp.delete("/api/histories/:historyId", ({ params }) => HttpResponse.json({ id: params.historyId })),
+            rawHttp.put("/api/histories/batch/delete", () => HttpResponse.json([{ id: "hist-2" }])),
+            rawHttp.post("/api/histories/:historyId/archive", ({ params }) =>
+                HttpResponse.json({ id: params.historyId, archived: false }),
+            ),
+        );
+    });
+
+    const deletions = {
+        deleteHistory: (purge: boolean) => useHistoryStore().deleteHistory("hist-2", purge),
+        deleteHistories: (purge: boolean) => useHistoryStore().deleteHistories(["hist-2"], purge),
+        archiveHistoryById: (purge: boolean) => useHistoryStore().archiveHistoryById("hist-2", undefined, purge),
+    };
+
+    it.each([
+        ["deleteHistory", true],
+        ["deleteHistory", false],
+        ["deleteHistories", true],
+        ["deleteHistories", false],
+        ["archiveHistoryById", true],
+        ["archiveHistoryById", false],
+    ] as const)("%s with purge=%s refreshes the user only when purging", async (operation, purge) => {
+        const userRequests = countCurrentUserRequests();
+
+        await deletions[operation](purge);
+        await flushPromises();
+
+        expect(userRequests.count).toBe(purge ? 1 : 0);
     });
 });
 

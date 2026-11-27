@@ -69,6 +69,7 @@
 
         <GModal
             v-model:show="showChangeDbKeyModal"
+            data-description="change database build modal"
             title="Change Database/Build?"
             confirm
             size="small"
@@ -87,6 +88,7 @@
         </GModal>
         <GModal
             v-model:show="showChangeDatatypeModal"
+            data-description="change data type modal"
             title="Change data type?"
             confirm
             size="small"
@@ -119,10 +121,10 @@
             <p v-localize>Apply the following tags to {{ numSelected }} items:</p>
             <StatelessTags
                 :key="showAddTagsModal"
-                :value="selectedTags"
+                :model-value="selectedTags"
                 class="tags"
                 list-in-flow
-                @input="(tags) => (selectedTags = tags)" />
+                @update:model-value="(tags) => (selectedTags = tags)" />
             <GTip class="mt-2" :tips="['Press Enter after typing each tag.']" />
         </GModal>
         <GModal
@@ -136,10 +138,10 @@
             <p v-localize>Remove the following tags from {{ numSelected }} items:</p>
             <StatelessTags
                 :key="showRemoveTagsModal"
-                :value="selectedTags"
+                :model-value="selectedTags"
                 class="tags"
                 list-in-flow
-                @input="(tags) => (selectedTags = tags)" />
+                @update:model-value="(tags) => (selectedTags = tags)" />
             <GTip class="mt-2" :tips="['Press Enter after typing each tag.']" />
         </GModal>
         <StorageOperationWizardModal
@@ -155,6 +157,7 @@
             v-model:show="collectionModalShow"
             :history-id="history.id"
             :collection-type="collectionModalType"
+            :extended-collection-type="extendedCollectionType"
             :file-sources-configured="config.file_sources_configured"
             :filter-text="filterText"
             :selected-items="collectionSelection"
@@ -165,6 +168,7 @@
 </template>
 
 <script>
+import { storeToRefs } from "pinia";
 import { ref } from "vue";
 
 import { HistoryFilters } from "@/components/History/HistoryFilters";
@@ -223,11 +227,13 @@ export default {
         isMultiViewItem: { type: Boolean, required: true },
         totalItemsInQuery: { type: Number, default: 0 },
     },
+    emits: ["update:show-selection", "update:operation-running", "operation-error"],
     setup() {
         const { config, isConfigLoaded } = useConfig();
         const { confirm } = useConfirmDialog();
         const objectStoreStore = useObjectStoreStore();
         const { isAnonymous } = useUserStore();
+        const { collectionsCreated } = storeToRefs(useCollectionBuilderItemSelection());
 
         // Modals for selection operations
         const showChangeDbKeyModal = ref(false);
@@ -247,6 +253,7 @@ export default {
         }
 
         return {
+            collectionsCreated,
             config,
             confirm,
             isAnonymous,
@@ -268,6 +275,8 @@ export default {
             collectionModalShow: false,
             collectionModalType: null,
             collectionSelection: undefined,
+            // Only sample sheet builders read it, and the selection builds plain lists.
+            extendedCollectionType: {},
             selectedTags: [],
         };
     },
@@ -385,6 +394,9 @@ export default {
                 this.$emit("update:show-selection", true);
             }
         },
+        collectionsCreated() {
+            this.createdCollection();
+        },
     },
     methods: {
         listWizard(advanced) {
@@ -399,6 +411,9 @@ export default {
             } else {
                 this.$router.push(`/collection/new_list?advanced=${advanced}`);
             }
+        },
+        createdCollection() {
+            this.$emit("update:show-selection", false);
         },
         // Selected content manipulation, hide/show/delete/purge (using the confirm dialog)
         async confirmAndRun(operation, message, options = {}) {

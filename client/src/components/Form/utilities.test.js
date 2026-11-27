@@ -190,6 +190,10 @@ describe("form component utilities", () => {
         values.input_a = undefined;
         result = validateInputs(index, values);
         expect(JSON.stringify(result)).toEqual('["input_a","Please provide a value for this option."]');
+        index.input_a.default_location = "https://example.org/reference.tsv";
+        result = validateInputs(index, values);
+        expect(result).toEqual(null);
+        delete index.input_a.default_location;
         index.input_a.optional = true;
         result = validateInputs(index, values);
         expect(result).toEqual(null);
@@ -213,6 +217,40 @@ describe("form component utilities", () => {
         index.multi.optional = true;
         result = validateInputs(index, { multi: [] });
         expect(result).toEqual(null);
+    });
+
+    it("accepts an empty string for a required select only when it is the default option", () => {
+        const index = {
+            choice: {
+                type: "select",
+                options: [
+                    ["A", "a", false],
+                    ["Empty", "", true],
+                ],
+            },
+            text: { type: "text" },
+        };
+        expect(validateInputs(index, { choice: "", text: "x" }, true)).toEqual(null);
+
+        index.choice.options = [
+            ["Empty", "", false],
+            ["A", "a", false],
+        ];
+        expect(validateInputs(index, { choice: "", text: "x" }, true)).toEqual([
+            "choice",
+            "Please provide a value for this option.",
+        ]);
+
+        index.choice.options = [["A", "a", false]];
+        expect(validateInputs(index, { choice: "", text: "x" }, true)).toEqual([
+            "choice",
+            "Please provide a value for this option.",
+        ]);
+
+        expect(validateInputs(index, { choice: "a", text: "" }, true)).toEqual([
+            "text",
+            "Please provide a value for this option.",
+        ]);
     });
 
     it("test error matching", () => {

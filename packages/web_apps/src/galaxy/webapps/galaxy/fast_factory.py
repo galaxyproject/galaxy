@@ -7,7 +7,7 @@ Galaxy can be launched with uvicorn using the following invocation:
 
 ::
 
-    uvicorn --app-dir lib --factory galaxy.webapps.galaxy.fast_factory:factory
+    uvicorn --factory galaxy.webapps.galaxy.fast_factory:factory
 
 Use the environment variable ``GALAXY_CONFIG_FILE`` to specify a Galaxy
 configuration file. Galaxy configuration can be loading from a YAML

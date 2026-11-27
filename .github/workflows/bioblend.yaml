@@ -36,7 +36,7 @@ jobs:
       fail-fast: false
       matrix:
         tox_env: [py314]
-        galaxy_python_version: ['3.10']
+        galaxy_python_version: ['3.11']
     steps:
       - name: Checkout Galaxy
         uses: actions/checkout@v7.0.1
@@ -54,9 +54,10 @@ jobs:
         id: get_bioblend_python_version
         run: echo "bioblend_python_version=$(echo "${{ matrix.tox_env }}" | sed -e 's/^py\([3-9]\)\([0-9]\+\)/\1.\2/')" >> $GITHUB_OUTPUT
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.3.0
+        uses: astral-sh/setup-uv@v10.4.0
         with:
           version-file: galaxy/.tool-versions
+          prune-cache: true
       - name: Install tox
         run: uv tool install --python ${BIOBLEND_PYTHON_VERSION} tox --with tox-uv
         env:
@@ -71,6 +72,8 @@ jobs:
           PGPASSWORD: postgres
           PGPORT: 5432
           PGHOST: localhost
+          # BioBlend's user-defined tool tests use busybox.
+          GALAXY_CONFIG_OVERRIDE_USER_DEFINED_TOOL_ALLOWED_CONTAINERS: '*'
         run: |
           # Create a PostgreSQL database for Galaxy. The default SQLite3 database makes test fail randomly because of "database locked" error.
           createdb -U postgres galaxy

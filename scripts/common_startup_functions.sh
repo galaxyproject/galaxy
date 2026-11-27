@@ -189,8 +189,7 @@ find_server() {
         run_server="gunicorn"
         export GUNICORN_CMD_ARGS
         # Workers resolve galaxy/tool_shed from installed workspace packages
-        # (uv sync in common_startup.sh); no --pythonpath lib needed since
-        # lib/galaxy has moved (lib/ only retains galaxy_test leftovers).
+        # (uv sync in common_startup.sh); no source --pythonpath is needed.
         if [ "$server_app" = "tool_shed" ]; then
             server_args="'${server_app}.webapp.fast_factory:factory()' -k ${gunicorn_worker:-$default_gunicorn_worker} $gunicorn_args"
         else

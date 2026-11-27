@@ -13,13 +13,15 @@ class TestManageInformation(SeleniumTestCase):
         'Not available.'
         """
         new_api_key = self._create_api_key()
-        api_key_input = self.components.preferences.api_key_input.wait_for_visible()
-        input_value = api_key_input.get_attribute("value")
-        assert new_api_key == input_value
-        # Hover the input to view the key
-        self.hover(api_key_input)
-        hover_value = api_key_input.get_attribute("value")
-        assert new_api_key == hover_value
+        preferences = self.components.preferences
+        assert preferences.api_key_input.wait_for_value() == new_api_key
+        # The key is masked until the show/hide button reveals it
+        preferences.api_key_input_of_type(type="password").wait_for_visible()
+        self.screenshot("preferences_api_key_masked")
+        preferences.api_key_show_hide_button.wait_for_and_click()
+        assert preferences.api_key_input_of_type(type="text").wait_for_value() == new_api_key
+        preferences.api_key_show_hide_button.wait_for_and_click()
+        preferences.api_key_input_of_type(type="password").wait_for_visible()
 
     @selenium_test
     def test_copy_api_key(self):
@@ -35,7 +37,6 @@ class TestManageInformation(SeleniumTestCase):
         assert not self.get_api_key()
         self.navigate_to_user_preferences()
         self.components.preferences.manage_api_key.wait_for_and_click()
-        self.sleep_for(self.wait_types.UX_TRANSITION)
         # When there is no API key the create button is visible
         self.components.preferences.get_new_key.wait_for_and_click()
         self.components.preferences.api_key_input.wait_for_visible()
@@ -51,24 +52,14 @@ class TestManageInformation(SeleniumTestCase):
         email = self._get_random_email()
         self.register(email)
         self.navigate_to_user_preferences()
-        self.sleep_for(self.wait_types.UX_RENDER)
 
         # rendered email should be equal
         assert_email(email)
 
-        self.components.preferences.manage_information.wait_for_and_click()
-        self.sleep_for(self.wait_types.UX_RENDER)
-
         new_email = self._get_random_email()
         # new email should be different from initially registered
         assert email != new_email
-        email_input_field = self.components.preferences.email_input.wait_for_visible()
-
-        self.clear_input_field_and_write(email_input_field, new_email)
-        self.components.change_user_email.submit.wait_for_and_click()
-
-        # UX_RENDER time sometimes is not enough
-        self.sleep_for(self.wait_types.UX_TRANSITION)
+        self.manage_information_save(email=new_email)
 
         # email should be changed
         assert_email(new_email)
@@ -81,24 +72,19 @@ class TestManageInformation(SeleniumTestCase):
         def assert_public_name(expected_name):
             assert expected_name == get_name_input_field().get_attribute("value")
 
-        public_name = "user-public-name"
+        public_name = self._get_random_name(prefix="user-public-name-")
         self.register(username=public_name)
         self.navigate_to_manage_information()
-        self.sleep_for(self.wait_types.UX_RENDER)
 
         # make sure that public name is the same as registered
         assert_public_name(public_name)
-        new_public_name = "new-public-name"
-        # change public name
-        self.clear_input_field_and_write(get_name_input_field(), new_public_name)
-        self.components.change_user_email.submit.wait_for_and_click()
-
-        self.sleep_for(self.wait_types.UX_TRANSITION)
+        new_public_name = self._get_random_name(prefix="new-public-name-")
+        self.manage_information_save(username=new_public_name)
 
         self.navigate_to_manage_information()
-        self.sleep_for(self.wait_types.UX_RENDER)
         # public name field should render new public name
         assert_public_name(new_public_name)
+        self.screenshot("manage_information_public_name_saved")
 
     @selenium_test
     def test_user_address(self):
@@ -173,10 +159,6 @@ class TestManageInformation(SeleniumTestCase):
         roles = self.edit_dataset_permission_roles()
         details = self.dataset_populator.get_history_dataset_details(history_id, dataset_id=hda["id"])
         return details["permissions"], roles
-
-    def navigate_to_manage_information(self):
-        self.navigate_to_user_preferences()
-        self.components.preferences.manage_information.wait_for_and_click()
 
     def clear_input_field_and_write(self, element, new_input_text):
         element.clear()

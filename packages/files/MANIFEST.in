@@ -1,4 +1,5 @@
 include src/galaxy/files/templates/examples/s3fs_by_host_and_port.yml
+include src/galaxy/files/templates/examples/production_hal.yml
 include src/galaxy/files/templates/examples/production_huggingface.yml
 include src/galaxy/files/templates/examples/production_ipfs.yml
 include src/galaxy/files/templates/examples/production_webdav.yml

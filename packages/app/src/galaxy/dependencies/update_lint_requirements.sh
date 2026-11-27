@@ -12,11 +12,11 @@ THIS_DIRECTORY="$(cd "$(dirname "$0")" > /dev/null && pwd)"
 REQUIREMENTS_DIRECTORY="$(cd "${THIS_DIRECTORY}/../../../../../requirements" > /dev/null && pwd)"
 
 if command -v uv >/dev/null; then
-    VENV_CMD="$(command -v uv) venv --python python3.10"
+    VENV_CMD="$(command -v uv) venv --python python3.11"
     PIP_CMD="$(command -v uv) pip"
     FREEZE_OPTIONS=''
 else
-    VENV_CMD='python3.10 -m venv'
+    VENV_CMD='python3.11 -m venv'
     PIP_CMD='python -m pip'
     FREEZE_OPTIONS='-l'
 fi

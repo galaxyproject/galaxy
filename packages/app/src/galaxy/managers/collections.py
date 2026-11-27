@@ -419,12 +419,12 @@ class DatasetCollectionManager:
         dataset_collection_instance = self.get_dataset_collection_instance(
             trans, id=id, instance_type=instance_type, check_ownership=True
         )
-        dbkeys_and_extensions = dataset_collection_instance.dataset_dbkeys_and_extensions_summary
+        summary = dataset_collection_instance.dataset_dbkeys_and_extensions_summary
         suitable_converters = set()
         first_extension = True
         most_recent_datatype = None
         # TODO error checking
-        for datatype in dbkeys_and_extensions[1]:
+        for datatype in summary.extensions:
             new_converters = datatypes_registry.get_converters_by_datatype(datatype)
             set_of_new_converters = set()
             for tgt_type, tgt_val in new_converters.items():
@@ -559,7 +559,9 @@ class DatasetCollectionManager:
             dataset_instance_attributes=dataset_instance_attributes,
             target_user=trans.get_user(),
         )
-        if not copy_elements:
+        if copy_elements:
+            parent.charge_added_datasets(new_hdca.dataset_instances)
+        else:
             parent.add_dataset_collection(new_hdca)
         trans.sa_session.commit()
         return new_hdca
