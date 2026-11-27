@@ -17,7 +17,7 @@ class TestChatExchangesApi(ApiTestCase):
     def _save(self, document: dict, turns=None, exchange_id=None, agent_type="olit"):
         payload = {"agent_type": agent_type, "messages": TURNS if turns is None else turns, "document": document}
         if exchange_id is None:
-            return self._post("chat/exchanges", data=payload, json=True)
+            return self._post("chat/exchange", data=payload, json=True)
         return self._put(f"chat/exchange/{exchange_id}", data=payload, json=True)
 
     def _create(self, document: dict) -> str:

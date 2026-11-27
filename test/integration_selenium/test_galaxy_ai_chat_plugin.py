@@ -22,7 +22,7 @@ CHAT = {
 def _create_chat(test):
     raw = test.execute_script(
         "const request = new XMLHttpRequest();"
-        "request.open('POST', '/api/chat/exchanges', false);"
+        "request.open('POST', '/api/chat/exchange', false);"
         "request.setRequestHeader('Content-Type', 'application/json');"
         "request.send(arguments[0]);"
         "return request.responseText;",

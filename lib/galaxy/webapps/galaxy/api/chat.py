@@ -481,7 +481,7 @@ class ChatAPI:
         """Get all messages for a specific chat exchange."""
         return self.chat_manager.get_exchange_messages(trans, exchange_id)
 
-    @router.post("/api/chat/exchanges", unstable=True)
+    @router.post("/api/chat/exchange", unstable=True)
     def create_document_exchange(
         self,
         payload: ChatExchangeSavePayload,
