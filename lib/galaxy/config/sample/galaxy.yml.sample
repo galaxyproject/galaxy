@@ -3313,6 +3313,7 @@ galaxy:
   #ai_model: gpt-4o
 
   # Visualization plugin shown as Galaxy AI's chat. Unset by default.
+  # The plugin is then left out of the visualization list.
   #ai_chat_plugin: null
 
   # Configuration for AI inference services used by agents and

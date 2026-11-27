@@ -6048,6 +6048,7 @@
 
 :Description:
     Visualization plugin shown as Galaxy AI's chat. Unset by default.
+    The plugin is then left out of the visualization list.
 :Default: ``None``
 :Type: str
 
