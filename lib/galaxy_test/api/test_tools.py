@@ -660,6 +660,15 @@ class TestToolsApi(ApiTestCase, TestsTools):
             "element_identifier\treplicate\ttreatment\tcontrol\nsample1\t1\ttreatment1\tyes\nsample2\t2\tnone\tFALSE\n"
         )
 
+    @skip_without_tool("__SAMPLE_SHEET_TO_TABULAR__")
+    def test_sample_sheet_to_tabular_keeps_one_row_per_element(self, history_id):
+        hdca_id = self._build_sample_sheet(
+            history_id,
+            column_definitions=[{"type": "string", "name": "treatment", "optional": False}],
+            rows={"sample\none": ["a"], "sample\ttwo": ["b"]},
+        )
+        assert self._sample_sheet_to_tabular(history_id, hdca_id) == "sample one\ta\nsample two\tb\n"
+
     def _build_sample_sheet(self, history_id, column_definitions, rows):
         contents = [(identifier, "1\t2\t3") for identifier in rows]
         create_response = self.dataset_collection_populator.create_sample_sheet(
