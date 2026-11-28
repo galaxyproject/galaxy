@@ -641,6 +641,39 @@ class TestToolsApi(ApiTestCase, TestsTools):
             )
             assert unzipped_hdca["elements"][0]["element_type"] == "hda", unzipped_hdca
 
+    @skip_without_tool("__SAMPLE_SHEET_TO_TABULAR__")
+    def test_sample_sheet_to_tabular(self, history_id):
+        hdca_id = self._build_sample_sheet(
+            history_id,
+            column_definitions=[
+                {"type": "int", "name": "replicate", "optional": False},
+                {"type": "string", "name": "treatment", "optional": False},
+                {"type": "boolean", "name": "control", "optional": False},
+            ],
+            rows={"sample1": [1, "treatment1", True], "sample2": [2, "none", False]},
+        )
+        assert (
+            self._sample_sheet_to_tabular(history_id, hdca_id)
+            == "sample1\t1\ttreatment1\tTRUE\nsample2\t2\tnone\tFALSE\n"
+        )
+        assert self._sample_sheet_to_tabular(history_id, hdca_id, include_headers=True, bool_true_replace="yes") == (
+            "element_identifier\treplicate\ttreatment\tcontrol\nsample1\t1\ttreatment1\tyes\nsample2\t2\tnone\tFALSE\n"
+        )
+
+    def _build_sample_sheet(self, history_id, column_definitions, rows):
+        contents = [(identifier, "1\t2\t3") for identifier in rows]
+        create_response = self.dataset_collection_populator.create_sample_sheet(
+            history_id, contents=contents, column_definitions=column_definitions, rows=rows
+        )
+        assert_status_code_is(create_response, 200)
+        return create_response.json()["id"]
+
+    def _sample_sheet_to_tabular(self, history_id, hdca_id, **params):
+        inputs = {"input": {"src": "hdca", "id": hdca_id}, **params}
+        response = self._run("__SAMPLE_SHEET_TO_TABULAR__", history_id, inputs, assert_ok=True)
+        self.dataset_populator.wait_for_job(response["jobs"][0]["id"], assert_ok=True)
+        return self.dataset_populator.get_history_dataset_content(history_id, dataset=response["outputs"][0])
+
     def test_zip_inputs(self):
         with self.dataset_populator.test_history(require_new=False) as history_id:
             hda1 = dataset_to_param(self.dataset_populator.new_dataset(history_id, content="1\t2\t3"))
