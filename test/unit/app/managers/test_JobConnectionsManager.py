@@ -399,3 +399,22 @@ def test_related_hids_same_hid_across_item_types(sa_session):
     )
     sa_session.commit()
     assert sorted(JobConnectionsManager(sa_session).get_related_hids(history.id, 1)) == [1, 2, 3]
+
+    copied_history = history.copy()
+    sa_session.add(copied_history)
+    sa_session.commit()
+    copied_history_id = copied_history.id
+    statements = []
+
+    def record_statement(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    engine = sa_session.get_bind()
+    event.listen(engine, "before_cursor_execute", record_statement)
+    try:
+        result = JobConnectionsManager(sa_session).get_related_hids(copied_history_id, 1)
+    finally:
+        event.remove(engine, "before_cursor_execute", record_statement)
+    assert sorted(result) == [1, 2, 3]
+    # One metadata query, then one combined related-items query, or one per item type on SQLite.
+    assert len(statements) <= 3
