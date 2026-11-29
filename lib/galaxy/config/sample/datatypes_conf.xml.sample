@@ -402,6 +402,7 @@
     <datatype extension="psms" type="galaxy.datatypes.proteomics:PSMS" display_in_upload="true"/>
     <datatype extension="pepxml.tsv" type="galaxy.datatypes.proteomics:PepXmlReport" display_in_upload="true"/>
     <datatype extension="protxml.tsv" type="galaxy.datatypes.proteomics:ProtXmlReport" display_in_upload="true"/>
+    <datatype extension="sdrf.tsv" type="galaxy.datatypes.proteomics:Sdrf" display_in_upload="true" description="SDRF-Proteomics (Sample and Data Relationship Format) is a tab-delimited metadata format that relates the samples of a proteomics experiment to their data files." description_url="https://github.com/bigbio/proteomics-sample-metadata"/>
     <datatype extension="mascotdat" type="galaxy.datatypes.proteomics:MascotDat" display_in_upload="false"/>
     <datatype extension="mzid" type="galaxy.datatypes.proteomics:MzIdentML" mimetype="application/xml" display_in_upload="true"/>
     <datatype extension="idxml" type="galaxy.datatypes.proteomics:IdXML" mimetype="application/xml" display_in_upload="true"/>
@@ -1393,6 +1394,7 @@
     <sniffer type="galaxy.datatypes.proteomics:Kroenik"/>
     <sniffer type="galaxy.datatypes.proteomics:PepList"/>
     <sniffer type="galaxy.datatypes.proteomics:PSMS"/>
+    <sniffer type="galaxy.datatypes.proteomics:Sdrf"/>
     <sniffer type="galaxy.datatypes.proteomics:PepXml"/>
     <sniffer type="galaxy.datatypes.proteomics:ProtXML"/>
     <sniffer type="galaxy.datatypes.proteomics:SPLib"/>
