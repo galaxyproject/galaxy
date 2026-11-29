@@ -24,14 +24,35 @@ state["lazy_imports"] = sys.get_lazy_imports() if hasattr(sys, "get_lazy_imports
 print(json.dumps(state))
 """
 
+MAPPER_PROBE = """
+import json
+
+from sqlalchemy import event
+from sqlalchemy.orm import Mapper
+
+import galaxy.job_execution.set_metadata as entry_point
+from galaxy import model
+
+entry_point._configure_mappers_on_first_use()
+dataset = model.Dataset()
+hda = model.HistoryDatasetAssociation(dataset=dataset)
+state = {"related": dataset.history_associations == [hda]}
+configure_runs = []
+event.listen(Mapper, "before_configured", lambda: configure_runs.append(1))
+model.Dataset()
+state["configure_runs"] = len(configure_runs)
+state["configured"] = sorted(mapper.class_.__name__ for mapper in model.mapper_registry.mappers if mapper.configured)
+print(json.dumps(state))
+"""
+
 requires_lazy_imports = pytest.mark.skipif(sys.version_info < (3, 15), reason="needs lazy imports (PEP 810)")
 
 
-def probe_entry_point(**environ):
+def probe_entry_point(probe=PROBE, **environ):
     env = {key: value for key, value in os.environ.items() if key not in (LAZY_IMPORTS_ENV, "PYDANTIC_DISABLE_PLUGINS")}
     env["PYTHONPATH"] = os.pathsep.join(path for path in sys.path if path)
     env.update(environ)
-    output = subprocess.check_output([sys.executable, "-c", PROBE], env=env, text=True)
+    output = subprocess.check_output([sys.executable, "-c", probe], env=env, text=True)
     return json.loads(output.splitlines()[-1])
 
 
@@ -62,3 +83,13 @@ def test_lazy_imports_can_be_switched_off():
     state = probe_entry_point(**{LAZY_IMPORTS_ENV: "normal"})
     assert state["lazy_imports"] == "normal"
     assert "galaxy.model" in state["before"]
+
+
+def test_mappers_are_configured_on_first_use():
+    state = probe_entry_point(MAPPER_PROBE)
+    assert state["related"]
+    assert "Dataset" in state["configured"]
+    assert "HistoryDatasetAssociation" in state["configured"]
+    assert "User" not in state["configured"]
+    # Creating more objects does not walk the mappers that were left out again.
+    assert state["configure_runs"] == 0
