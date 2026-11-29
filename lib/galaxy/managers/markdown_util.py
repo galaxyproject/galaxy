@@ -1200,7 +1200,10 @@ def _write_pdf_in_pool(
     try:
         future.result()
     except TimeoutError:
-        raise InternalServerError(f"Rendering the PDF did not finish within the configured limit of {timeout} seconds.")
+        raise InternalServerError(
+            f"Rendering the PDF did not finish within the configured limit of {timeout} seconds. "
+            "A Galaxy administrator can raise the limit with the markdown_export_pdf_timeout option."
+        )
     except pebble.ProcessExpired as e:
         raise InternalServerError(f"The process rendering the PDF exited unexpectedly ({e}).")
 
