@@ -389,8 +389,6 @@ class Sdrf(Tabular):
         if not header:
             return False
         columns = header.rstrip("\r\n").split("\t")
-        # spreadsheets and some exports prefix the header with a BOM
-        columns[0] = columns[0].lstrip("\ufeff")
         columns = [column.strip().lower() for column in columns]
         if not all(column in columns for column in self.required_columns):
             return False
