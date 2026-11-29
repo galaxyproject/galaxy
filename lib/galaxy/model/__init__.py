@@ -8,6 +8,7 @@ the relationship cardinalities are obvious (e.g. prefer Dataset to Data)
 import abc
 import base64
 import errno
+import functools
 import json
 import logging
 import numbers
@@ -410,9 +411,10 @@ class Base(DeclarativeBase, _HasTable):
     mapper_registry.metadata = metadata
     registry = mapper_registry
 
-    @classmethod
-    def __declare_last__(cls):
-        cls.table = cls.__table__
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        if not cls.__dict__.get("__abstract__", False):
+            cls.table = cls.__table__
 
 
 class RepresentById:
@@ -13946,21 +13948,34 @@ Workflow.step_count = column_property(  # type: ignore[assignment]
 # <user_obj>.preferences[pref_name] = pref_value
 User.preferences = association_proxy("_preferences", "value", creator=UserPreference)
 
+
 # Optimized version of getting the current Galaxy session.
 # See https://github.com/sqlalchemy/sqlalchemy/discussions/7638 for approach
-session_partition = select(
-    GalaxySession,
-    func.row_number()
-    .over(
-        order_by=(GalaxySession.update_time.desc().nulls_last(), GalaxySession.id.desc()),
-        partition_by=GalaxySession.user_id,
-    )
-    .label("index"),
-).alias()
-partitioned_session = aliased(GalaxySession, session_partition)
+@functools.cache
+def _partitioned_galaxy_session():
+    # aliased() configures every mapper, which takes about half a second. The
+    # relationship calls this when mappers are configured, so that importing
+    # this module does not pay for it.
+    session_partition = select(
+        GalaxySession,
+        func.row_number()
+        .over(
+            order_by=(GalaxySession.update_time.desc().nulls_last(), GalaxySession.id.desc()),
+            partition_by=GalaxySession.user_id,
+        )
+        .label("index"),
+    ).alias()
+    return session_partition, aliased(GalaxySession, session_partition)
+
+
+def _current_galaxy_session_primaryjoin():
+    session_partition, partitioned_session = _partitioned_galaxy_session()
+    return and_(partitioned_session.user_id == User.id, session_partition.c.index < 2)
+
+
 User.current_galaxy_session = relationship(
-    partitioned_session,
-    primaryjoin=and_(partitioned_session.user_id == User.id, session_partition.c.index < 2),
+    lambda: _partitioned_galaxy_session()[1],
+    primaryjoin=_current_galaxy_session_primaryjoin,
     uselist=False,
     viewonly=True,
 )
