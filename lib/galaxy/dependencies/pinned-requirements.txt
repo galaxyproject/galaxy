@@ -184,7 +184,7 @@ proto-plus==1.29.0
 protobuf==7.36.2
 prov==1.5.1
 psutil==7.2.2
-pulsar-galaxy-lib==0.16.3
+pulsar-galaxy-lib @ https://github.com/mvdbeek/pulsar/releases/download/usegalaxy_0.16-45e14b1/pulsar_galaxy_lib-0.16.4.dev0-py3-none-any.whl#sha256=a40e50a7b2c20f18af0669708ea19a95c9fbeb86f08cd8b8b076259cd698905a
 pulsar-relay-client==0.2.2
 py-key-value-aio==0.4.6
 pyasn1==0.6.4
