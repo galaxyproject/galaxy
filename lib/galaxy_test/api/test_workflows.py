@@ -500,6 +500,31 @@ class TestWorkflowsApi(BaseWorkflowsApiTestCase, ChangeDatatypeTests):
         self._assert_status_code_is(replace("http://169.254.169.254/ga4gh/trs/v2/tools/a/versions/b"), 403)
         assert workflow_count() == count + 2
 
+    def test_replace_subworkflow_from_url_with_user_tool_saves_tool_only_with_refactor(self):
+        replacement = {
+            "class": "GalaxyWorkflow",
+            "inputs": {"inner_input": {"type": "data"}},
+            "outputs": {"workflow_output": {"outputSource": "user_tool/output"}},
+            "steps": {"user_tool": {"run": TOOL_WITH_SHELL_COMMAND, "in": {"input": "inner_input"}}},
+        }
+        url = "base64://" + base64.b64encode(yaml.safe_dump(replacement).encode()).decode()
+        replace = {"action_type": "upgrade_subworkflow", "step": {"label": "nested_workflow"}, "url": url}
+        missing_version = {"action_type": "upgrade_subworkflow", "step": {"label": "nested_workflow"}, "version": 99}
+        with self.dataset_populator.user_tool_execute_permissions():
+            workflow_id = self.workflow_populator.upload_yaml_workflow(WORKFLOW_NESTED_SIMPLE)
+            tools_before = len(self.dataset_populator.get_unprivileged_tools())
+
+            dry_run = self.workflow_populator.refactor_workflow(workflow_id, [replace], dry_run=True)
+            self._assert_status_code_is(dry_run, 200)
+            assert len(self.dataset_populator.get_unprivileged_tools()) == tools_before
+
+            failed = self.workflow_populator.refactor_workflow(workflow_id, [replace, missing_version])
+            self._assert_status_code_is(failed, 400)
+            assert len(self.dataset_populator.get_unprivileged_tools()) == tools_before
+
+            self.workflow_populator.refactor_workflow(workflow_id, [replace]).raise_for_status()
+            assert len(self.dataset_populator.get_unprivileged_tools()) == tools_before + 1
+
     def test_replace_subworkflow_targets(self):
         workflow_id = self.workflow_populator.upload_yaml_workflow(WORKFLOW_NESTED_SIMPLE)
         my_email = self.dataset_populator.user_email()
