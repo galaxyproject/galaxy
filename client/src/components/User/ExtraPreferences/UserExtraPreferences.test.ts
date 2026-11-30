@@ -537,6 +537,15 @@ describe("UserExtraPreferences with defaults in two sections", () => {
         expect(putBodies).toEqual([{ first: { a: "mine", b: "def-b" } }]);
     });
 
+    it("keeps removal enabled when an input with a default is emptied, as unset already means the default", async () => {
+        serve(DEFAULTS, UNSET_DEFAULTS);
+        const wrapper = await mountPage();
+        await input(wrapper, "first|a").setValue("");
+        await flushPromises();
+        expect(saveDisabled(wrapper)).toBe(true);
+        expect(remove(wrapper).attributes("aria-disabled")).not.toBe("true");
+    });
+
     it("is clean again when the edit is reverted", async () => {
         serve(DEFAULTS, UNSET_DEFAULTS);
         const wrapper = await mountPage();

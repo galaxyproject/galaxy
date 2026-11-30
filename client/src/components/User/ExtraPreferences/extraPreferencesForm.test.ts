@@ -337,6 +337,69 @@ describe("sections with defaults", () => {
         expect(buildPayload(two, unset, data)).toEqual({});
     });
 
+    it("does not count an emptied input as an edit when unset already means its default", () => {
+        const data = form({ [formKey("first", "a")]: "" });
+        expect(dirtySections(two, unset, data).size).toBe(0);
+        expect(buildPayload(two, unset, data)).toEqual({});
+    });
+
+    it('keeps Save and Remove usable for {"s|url": ""} on an unset url with a default', () => {
+        const s: ExtraPreferenceSection[] = [
+            {
+                name: "s",
+                description: "S",
+                inputs: [
+                    {
+                        name: "url",
+                        label: "Url",
+                        type: "text",
+                        required: false,
+                        multiple: false,
+                        value: "https://default",
+                    },
+                ],
+            },
+        ];
+        const data = { [formKey("s", "url")]: "" };
+        expect(dirtySections(s, { s: { url: null } }, data).size).toBe(0);
+        expect(buildPayload(s, { s: { url: null } }, data)).toEqual({});
+    });
+
+    it("counts an emptied required input with a default as an edit, so it is marked as missing", () => {
+        const s: ExtraPreferenceSection[] = [
+            {
+                name: "s",
+                description: "S",
+                inputs: [
+                    {
+                        name: "url",
+                        label: "Url",
+                        type: "text",
+                        required: true,
+                        multiple: false,
+                        value: "https://default",
+                    },
+                ],
+            },
+        ];
+        const data = { [formKey("s", "url")]: "" };
+        expect([...dirtySections(s, { s: { url: null } }, data)]).toEqual(["s"]);
+        expect(missingRequiredInputs(s, { s: { url: null } }, data)).toEqual([formKey("s", "url")]);
+    });
+
+    it("leaves an emptied input with a default unset when its section is saved", () => {
+        const data = form({ [formKey("first", "a")]: "", [formKey("first", "b")]: "mine" });
+        expect([...dirtySections(two, unset, data)]).toEqual(["first"]);
+        expect(buildPayload(two, unset, data)).toEqual({ first: { b: "mine" } });
+    });
+
+    it("clears a stored value that was emptied, so its default applies again", () => {
+        const stored: ExtraPreferenceValues = { ...unset, first: { a: "mine", b: null } };
+        const data = { ...form(), [formKey("first", "a")]: "" };
+        expect([...dirtySections(two, stored, data)]).toEqual(["first"]);
+        expect(buildPayload(two, stored, data)).toEqual({ first: { a: null, b: "def-b" } });
+    });
+
     it("counts a typed secret as an edit and an empty one as none", () => {
         expect(dirtySections(definition, values, { [formKey("cloud", "token")]: "x" }).has("cloud")).toBe(true);
         expect(dirtySections(definition, values, { [formKey("cloud", "token")]: "" }).size).toBe(0);
