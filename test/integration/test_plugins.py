@@ -472,3 +472,23 @@ class TestPluginsInferenceServicesDefault(FakeAIProviderTestCase):
             assert (sent["temperature"], sent["top_p"]) == (0.5, 0.6)
             assert sent["max_tokens"] == max_tokens
             assert float(self.fake_ai_provider.last_request().headers["x-stainless-read-timeout"]) == 30.0
+
+
+class TestPluginsGovernance(FakeAIProviderTestCase):
+    @classmethod
+    def handle_galaxy_config_kwds(cls, config) -> None:
+        config["ai_api_key"] = "ai_api_key"
+        config["ai_api_base_url"] = cls.fake_ai_provider.base_url()
+        config["ai_model"] = "ai_model"
+        config["visualization_plugins_directory"] = TEST_VISUALIZATION_PLUGINS_DIR
+        config["inference_services"] = {"jupyterlite": {"rate_limit": "2/minute"}}
+
+    def test_rate_limit_per_user(self):
+        self.fake_ai_provider.respond_completion()
+        for _ in range(2):
+            self._assert_status_code_is(self._post_payload(_create_chat_payload()), 200)
+        response = self._post_payload(_create_chat_payload())
+        self._assert_status_code_is(response, 429)
+        assert 1 <= int(response.headers["Retry-After"]) <= 60
+        with self._different_user("plugin-rate-limit@galaxy.test"):
+            self._assert_status_code_is(self._post_payload(_create_chat_payload()), 200)

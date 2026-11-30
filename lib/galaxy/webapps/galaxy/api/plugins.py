@@ -16,7 +16,6 @@ from fastapi import (
     Body,
     Path,
     Query,
-    Request,
 )
 from fastapi.responses import JSONResponse
 from openai import (
@@ -45,6 +44,10 @@ from galaxy.managers import (
     hdas,
     histories,
 )
+from galaxy.managers.inference import (
+    InferenceGovernance,
+    PLUGIN,
+)
 from galaxy.model import (
     HistoryDatasetAssociation,
     User,
@@ -63,7 +66,6 @@ from galaxy.webapps.galaxy.api import (
     DependsOnUser,
     Router,
 )
-from galaxy.webapps.galaxy.fast_app import limiter
 from galaxy.work.context import SessionRequestContext
 
 log = logging.getLogger(__name__)
@@ -141,12 +143,11 @@ class FastAPIPlugins:
     config: GalaxyAppConfiguration = depends(GalaxyAppConfiguration)
     hda_manager: hdas.HDAManager = depends(hdas.HDAManager)
     history_manager: histories.HistoryManager = depends(histories.HistoryManager)
+    inference_governance: InferenceGovernance = depends(InferenceGovernance)
 
     @router.post("/api/plugins/{plugin_name}/chat/completions", unstable=True)
-    @limiter.limit("30/minute")
     async def plugins_chat_adapter(
         self,
-        request: Request,
         payload: ChatCompletionRequest = Body(...),
         user: User = DependsOnUser,
         trans: SessionRequestContext = DependsOnTrans,
@@ -166,6 +167,7 @@ class FastAPIPlugins:
             plugin_specs = plugin and plugin.config.get("specs")
             plugin_ai_prompt = plugin_specs and plugin_specs.get("ai_prompt")
             if plugin_ai_prompt:
+                self.inference_governance.check(user, PLUGIN, plugin_name)
                 return await self._open_ai_adapter(trans, payload, plugin_ai_prompt, plugin_name)
             else:
                 return self._create_error("Selected plugin has no AI prompt.")

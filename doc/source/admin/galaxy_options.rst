@@ -6057,9 +6057,11 @@
     enabled by default. Example: inference_services: { default: {
     model: gpt-4o-mini, temperature: 0.7 }, custom_tool: { enabled:
     false }, jupyterlite: { model: gpt-4o } } Plugins also accept
-    top_p and timeout, and use max_tokens as an upper limit. Set
-    static_responses to a YAML file path to replace all LLM calls with
-    deterministic responses for testing: inference_services: {
+    top_p and timeout, and use max_tokens as an upper limit. Plugins
+    and agents accept rate_limit, requests per user and web worker
+    process (e.g. 30/minute, the plugin default; null disables it).
+    Set static_responses to a YAML file path to replace all LLM calls
+    with deterministic responses for testing: inference_services: {
     static_responses: test/integration/static_agents.yml } Per-agent
     or default-block ``structured_output_override: true|false`` beats
     the model capability table -- see
