@@ -308,7 +308,15 @@ if [ "$SKIP_CLIENT_BUILD" -eq 0 ]; then
         cd client
         # shellcheck disable=SC2086
         if pnpm install $PNPM_INSTALL_OPTS; then
-            if ! (export GALAXY_PLUGIN_PATH="$GALAXY_PLUGIN_PATH"; pnpm run build-production-maps;) then
+            # Cap Node's heap for the client build unless the caller already set one (same default as the Makefile).
+            if ! (
+                export GALAXY_PLUGIN_PATH="$GALAXY_PLUGIN_PATH"
+                case "$NODE_OPTIONS" in
+                    *--max-old-space-size*|*--max_old_space_size*) ;;
+                    *) export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=4096" ;;
+                esac
+                pnpm run build-production-maps
+            ) then
                 echo "ERROR: Galaxy client build failed. See ./client/README.md for more information, including how to get help."
                 exit 1
             fi
