@@ -183,6 +183,14 @@ toolbox_filters:
       selector: "//span[contains(., '${description}')]/../div/label[contains(@class, 'g-checkbox')]"
     submit: '#submit:not([aria-disabled])'
 
+extra_preferences:
+  selectors:
+    # key is "<section>|<input>"
+    input: "[id='${key}']"
+    element: "[id='form-element-${key}']"
+    save: '#save-extra-preferences:not([aria-disabled="true"])'
+    saved: '#user-extra-preferences .alert-success'
+
 change_user_email:
   selectors:
     submit: '#submit:not([aria-disabled])'
