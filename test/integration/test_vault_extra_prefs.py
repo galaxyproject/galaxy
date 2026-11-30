@@ -248,6 +248,23 @@ class TestExtraUserPreferences(integration_util.IntegrationTestCase, integration
         self._assert_status_code_is(response, 200)
         assert self._get(url, admin=True).json()["typed_section"]["note"] == "set by admin"
 
+    def test_admin_sees_another_users_secrets_masked(self):
+        email = "extra-prefs-admin-masked@test.gx"
+        owner = self._setup_user(email)
+        with self._different_user(email):
+            self._put_prefs(
+                {
+                    "vaulttestsection": {"client_secret": "owner_vault_secret"},
+                    "typed_section": {"plain_password": "owner_db_secret"},
+                }
+            )
+        response = self._get(f"users/{owner['id']}/extra_preferences", admin=True)
+        self._assert_status_code_is(response, 200)
+        assert response.json()["vaulttestsection"]["client_secret"] == {"is_set": True}
+        assert response.json()["typed_section"]["plain_password"] == {"is_set": True}
+        assert "owner_vault_secret" not in response.text
+        assert "owner_db_secret" not in response.text
+
     def test_legacy_required_input_cannot_be_emptied(self):
         email = "extra-prefs-legacy-required@test.gx"
         user = self._setup_user(email)

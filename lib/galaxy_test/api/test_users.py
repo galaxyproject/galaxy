@@ -293,6 +293,10 @@ class TestUsersApi(ApiTestCase):
         with self._different_user(email="extra_prefs_other@bx.psu.edu"):
             response = self._get(f"users/{user['id']}/extra_preferences")
             self._assert_status_code_is(response, 403)
+            response = self._put(
+                f"users/{user['id']}/extra_preferences", data={"a_section": {"an_input": "x"}}, json=True
+            )
+            self._assert_status_code_is(response, 403)
 
     @requires_admin
     @requires_new_user
