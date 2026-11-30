@@ -454,6 +454,31 @@ class Sakura(Image):
     display_behavior = "download"  # Proprietary microscopy format, not browser-displayable
 
 
+class Czi(Image):
+    file_ext = "czi"
+    display_behavior = "download"  # Proprietary microscopy format (Carl Zeiss Image format), not browser-displayable
+
+
+class Lif(Image):
+    file_ext = "lif"
+    display_behavior = "download"  # Proprietary microscopy format (Leica Image File format), not browser-displayable
+
+
+class Obf(Image):
+    file_ext = "obf"
+    display_behavior = "download"  # Proprietary microscopy format (Abberior/Imspector OBF format), not browser-displayable
+
+
+class Nd2(Image):
+    file_ext = "nd2"
+    display_behavior = "download"  # Proprietary microscopy format (Nikon NIS-Elements ND2 format), not browser-displayable
+
+
+class Oib(Image):
+    file_ext = "oib"
+    display_behavior = "download"  # Proprietary microscopy format (Olympus FluoView OIB format), not browser-displayable
+
+
 class Nrrd(Image):
     file_ext = "nrrd"
     display_behavior = "download"  # Medical imaging format, not browser-displayable
