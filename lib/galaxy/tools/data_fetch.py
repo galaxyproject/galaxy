@@ -33,6 +33,7 @@ from galaxy.util import (
     safe_contains,
     safe_makedirs,
     safe_relpath,
+    url_without_userinfo,
 )
 from galaxy.util.bunch import Bunch
 from galaxy.util.compression_utils import CompressedFile
@@ -583,7 +584,7 @@ def _has_src_to_path(
                 file_source_opts=file_source_options,
             )
         except Exception as e:
-            raise Exception(f"Failed to fetch url {url}. {str(e)}")
+            raise Exception(f"Failed to fetch url {url_without_userinfo(url)}. {str(e)}")
 
         if not is_dataset:
             # Actual target dataset will validate and put results in dict
