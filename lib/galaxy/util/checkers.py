@@ -163,7 +163,7 @@ def check_zip(file_path: str, check_content: bool = True, files=1) -> tuple[bool
     try:
         with open(file_path, "rb") as temp:
             magic_check = temp.read(4)
-        if magic_check not in (b"PK\x03\x04", b"PK\x05\x06"):
+        if magic_check not in (b"PK\x03\x04", b"PK\x05\x06", b"PK\x06\x06"):
             return (False, False)
     except Exception:
         return (False, False)
