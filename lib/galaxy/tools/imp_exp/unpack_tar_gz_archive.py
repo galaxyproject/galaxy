@@ -10,13 +10,11 @@ import json
 import math
 import optparse
 import os
-import tarfile
 import zipfile
 from base64 import b64decode
 
 from galaxy.files import ConfiguredFileSources
 from galaxy.files.uris import stream_url_to_file
-from galaxy.util.checkers import is_zip
 from galaxy.util.compression_utils import CompressedFile
 
 # Set max size of archive/file that will be handled to be 100 GB. This is
@@ -35,20 +33,19 @@ def get_file_sources(file_sources_path) -> ConfiguredFileSources:
 
 def check_archive(archive_file, dest_dir):
     """
-    Ensure that a tar archive has no absolute paths or relative paths outside
-    the archive.
+    Ensure that a tar or zip archive has no absolute paths or relative paths
+    outside the archive.
     """
-    # Pick the format the way CompressedFile does, so the paths checked here are the ones extracted.
-    if is_zip(archive_file):
-        with zipfile.ZipFile(archive_file, "r") as archive_fp:
-            for arc_path in archive_fp.namelist():
+    # Open the archive the same way main() extracts it, so the checks look at the same members.
+    with CompressedFile(archive_file) as cf:
+        if isinstance(cf.archive, zipfile.ZipFile):
+            for arc_path in cf.archive.namelist():
                 assert not os.path.isabs(arc_path), f"Archive member has absolute path: {arc_path}"
                 assert not os.path.relpath(arc_path).startswith(
                     ".."
                 ), f"Archive member would extract outside target directory: {arc_path}"
-    else:
-        with tarfile.open(archive_file, mode="r") as archive_fp:
-            for arc_path in archive_fp.getnames():
+        else:
+            for arc_path in cf.archive.getnames():
                 assert os.path.normpath(os.path.join(dest_dir, arc_path)).startswith(
                     dest_dir.rstrip(os.sep) + os.sep
                 ), f"Archive member would extract outside target directory: {arc_path}"
