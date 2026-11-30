@@ -237,15 +237,16 @@ class TestAgentsApiFakeProvider(UsesFakeAIProvider, AgentIntegrationTestCase):
         assert self.fake_ai_provider.last_request().headers["Authorization"] == "Bearer fake_api_key"
         assert any("exit code 137" in str(message.get("content")) for message in sent["messages"])
         assert [tool["function"]["name"] for tool in sent["tools"]] == ["final_result"]
+        assert "user" not in sent
 
 
 class TestAgentsApiGovernance(UsesFakeAIProvider, AgentIntegrationTestCase):
     @classmethod
     def handle_galaxy_config_kwds(cls, config):
         cls._configure_fake_ai_provider(config)
-        config["inference_services"] = {"error_analysis": {"rate_limit": "1/minute"}}
+        config["inference_services"] = {"error_analysis": {"rate_limit": "1/minute", "user_attribution_enabled": True}}
 
-    def test_rate_limit(self):
+    def test_rate_limit_and_user_attribution(self):
         self.fake_ai_provider.respond_tool_call(
             "final_result",
             {
@@ -258,6 +259,7 @@ class TestAgentsApiGovernance(UsesFakeAIProvider, AgentIntegrationTestCase):
         )
         payload = {"query": "Killed, exit code 137"}
         self._assert_status_code_is_ok(self._post("ai/agents/error-analysis", data=payload, json=True))
+        assert self.fake_ai_provider.last_body()["user"] == self._get("users/current").json()["id"]
         response = self._post("ai/agents/error-analysis", data=payload, json=True)
         self._assert_status_code_is(response, 429)
         assert 1 <= int(response.headers["Retry-After"]) <= 60

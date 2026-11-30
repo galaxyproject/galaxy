@@ -221,6 +221,14 @@ class TestAgentUnitMocked:
         assert router_agent._get_agent_config("temperature", 0.5) == 0.5
         assert router_agent._get_agent_config("max_tokens", 1500) == 1500
 
+    def test_user_attribution(self):
+        self.mock_trans.security.encode_id.return_value = "encoded_user_id"
+        self.mock_config.inference_services = None
+        assert QueryRouterAgent(self.deps)._get_model().settings is None
+        self.mock_config.inference_services = {"default": {"user_attribution_enabled": True}}
+        assert QueryRouterAgent(self.deps)._get_model().settings == {"openai_user": "encoded_user_id"}
+        self.mock_trans.security.encode_id.assert_called_with(1)
+
     def test_get_retries_resolution(self):
         # Unset -> builtin default (bumped above pydantic-ai's default of 1).
         self.mock_config.inference_services = None

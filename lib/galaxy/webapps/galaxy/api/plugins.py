@@ -223,6 +223,8 @@ class FastAPIPlugins:
         timeout = float(self._get_plugin_config(plugin_name, "timeout", TIMEOUT))
         tokens_max = int(self._get_plugin_config(plugin_name, "max_tokens", TOKENS_MAX))
         top_p = float(self._get_plugin_config(plugin_name, "top_p", TOP_P))
+        user_attribution = self._get_plugin_config(plugin_name, "user_attribution_enabled", False)
+        upstream_user = trans.security.encode_id(trans.user.id) if user_attribution and trans.user else omit
 
         # Limit max tokens
         max_tokens = min(payload.max_tokens or TOKENS_DEFAULT, tokens_max)
@@ -302,6 +304,7 @@ class FastAPIPlugins:
                 tool_choice=payload.tool_choice or omit,
                 tools=tools or omit,
                 top_p=top_p,
+                user=upstream_user,
             )
         except APIError as e:
             log.debug("Failed to complete OpenAI request.", exc_info=e)
