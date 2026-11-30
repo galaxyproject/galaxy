@@ -142,7 +142,10 @@ function displayedValue(values: ExtraPreferenceValues, section: string, input: E
     return isSensitive(input) ? "" : normalize(input, initialValue(values, section, input));
 }
 
-/** Whether the current form value of an input is not what the form displayed on load. */
+/**
+ * Whether the current form value of an input is not what the form displayed on load; for an optional input,
+ * also not what is stored.
+ */
 function isEdited(
     values: ExtraPreferenceValues,
     section: string,
@@ -152,7 +155,12 @@ function isEdited(
     if (isSensitive(input)) {
         return typeof raw === "string" && raw !== "";
     }
-    return JSON.stringify(normalize(input, raw)) !== JSON.stringify(displayedValue(values, section, input));
+    const value = JSON.stringify(normalize(input, raw));
+    if (value === JSON.stringify(displayedValue(values, section, input))) {
+        return false;
+    }
+    // an emptied optional input with a default is what an unset one holds; a required one must be marked as missing
+    return input.required || value !== JSON.stringify(storedValue(values, section, input));
 }
 
 /** The sections with an input the user changed, which is not the same as one that differs from what is stored. */
