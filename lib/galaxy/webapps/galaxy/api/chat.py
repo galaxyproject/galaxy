@@ -22,8 +22,10 @@ from pydantic import Field
 from galaxy.config import GalaxyAppConfiguration
 from galaxy.exceptions import (
     ConfigurationError,
+    InsufficientPermissionsException,
     MessageException,
     ObjectNotFound,
+    TooManyRequestsException,
 )
 from galaxy.managers.agents import AgentService
 from galaxy.managers.chat import ChatManager
@@ -31,6 +33,7 @@ from galaxy.managers.configuration import ensure_llm_api_configured
 from galaxy.managers.context import (
     ProvidesUserContext,
 )
+from galaxy.managers.inference import AGENT
 from galaxy.managers.jobs import JobManager
 from galaxy.managers.markdown_util import ready_galaxy_markdown_for_export
 from galaxy.managers.workflows import WorkflowsManager
@@ -288,6 +291,8 @@ class ChatAPI:
 
             result["processing_time"] = time.time() - start_time
 
+        except (InsufficientPermissionsException, TooManyRequestsException):
+            raise
         except Exception as e:
             log.error(f"Error getting AI response: {e}")
             result["response"] = "Sorry, there was an error processing your query. Please try again later."
@@ -405,6 +410,7 @@ class ChatAPI:
         if not HAS_AGENTS:
             raise ConfigurationError("AI agent system is not available.")
         assert WorkflowReportAgent is not None
+        self.agent_service.inference_governance.check(user, AGENT, WorkflowReportAgent.agent_type)
 
         stored = self.workflow_manager.get_stored_accessible_workflow(trans, workflow_id, by_stored_id=not instance)
         if not stored:

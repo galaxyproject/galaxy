@@ -76,6 +76,7 @@ from galaxy.agents.custom_tool import (
 from galaxy.agents.registry import build_default_registry
 from galaxy.agents.tools import SimplifiedToolRecommendationResult
 from galaxy.managers.agents import AgentService
+from galaxy.managers.inference import InferenceGovernance
 from galaxy.tool_util.deps.mulled.recommend import (
     ContainerRecommendation,
     MatchQuality,
@@ -473,7 +474,12 @@ class TestAgentUnitMocked:
         Guards against the silent default-None seam: if the wiring is dropped, deps fall
         back to no capability lookups and the router renders an empty list with no error.
         """
-        service = AgentService(config=self.mock_config, job_manager=self.mock_job_manager, registry=agent_registry)
+        service = AgentService(
+            config=self.mock_config,
+            job_manager=self.mock_job_manager,
+            registry=agent_registry,
+            inference_governance=InferenceGovernance(self.mock_config),
+        )
         deps = service.create_dependencies(self.mock_trans, self.mock_user)
         assert deps.get_capability_blurb is not None
         assert deps.get_capability_blurb("history") == HistoryAgent.capability_blurb
@@ -2744,6 +2750,7 @@ class TestAgentUnitMocked:
             config=self.mock_config,
             job_manager=self.mock_job_manager,
             registry=build_default_registry(),
+            inference_governance=InferenceGovernance(self.mock_config),
         )
 
         sentinel = object()
@@ -2773,6 +2780,7 @@ class TestAgentUnitMocked:
             config=self.mock_config,
             job_manager=self.mock_job_manager,
             registry=build_default_registry(),
+            inference_governance=InferenceGovernance(self.mock_config),
         )
 
         with mock.patch.object(service, "execute_agent", new_callable=AsyncMock) as mock_exec:
