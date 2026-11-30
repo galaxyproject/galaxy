@@ -34,12 +34,27 @@ const STARTUP_SECTIONS = ["localization", "sentry_replay"];
 
 const MISSING_MESSAGE = "Please provide a value for this option.";
 
-const breadcrumbItems = [{ title: "User Preferences", to: "/user" }, { title: "Extra Configurations" }];
+interface Props {
+    /**
+     * Id of the user whose values are edited; admins pass another user's id
+     * @default the current user
+     */
+    id?: string;
+}
+
+const props = defineProps<Props>();
 
 const { confirm } = useConfirmDialog();
 const { currentUser } = storeToRefs(useUserStore());
 
-const userId = computed(() => (isRegisteredUser(currentUser.value) && currentUser.value.id) || "");
+const currentUserId = computed(() => (isRegisteredUser(currentUser.value) && currentUser.value.id) || "");
+const userId = computed(() => props.id || currentUserId.value);
+const isOtherUser = computed(() => Boolean(props.id) && props.id !== currentUserId.value);
+
+const breadcrumbItems = computed(() => [
+    isOtherUser.value ? { title: "Users", to: "/admin/users" } : { title: "User Preferences", to: "/user" },
+    { title: "Extra Configurations" },
+]);
 
 const definition = ref<ExtraPreferenceSection[]>([]);
 const values = ref<ExtraPreferenceValues>({});
@@ -101,7 +116,8 @@ async function send(update: ExtraPreferencesPayload) {
         values.value = data;
         formId.value++;
         saved.value = true;
-        if (Object.keys(update).some((section) => STARTUP_SECTIONS.includes(section))) {
+        // another user's values do not change what this browser loaded at startup
+        if (!isOtherUser.value && Object.keys(update).some((section) => STARTUP_SECTIONS.includes(section))) {
             window.location.reload();
         }
     }

@@ -48,13 +48,20 @@ const VALUES: Values = {
 };
 
 const putBodies: unknown[] = [];
+// "<method> <path>" of every request for a user's values
+const userRequests: string[] = [];
 
 function serve(definition: Definition = DEFINITION, values: Values = VALUES, putStatus = 200) {
     putBodies.length = 0;
+    userRequests.length = 0;
     server.use(
         http.get("/api/configuration/extra_preferences", ({ response }) => response(200).json(definition)),
-        http.get("/api/users/{user_id}/extra_preferences", ({ response }) => response(200).json(values)),
+        http.get("/api/users/{user_id}/extra_preferences", ({ request, response }) => {
+            userRequests.push(`GET ${new URL(request.url).pathname}`);
+            return response(200).json(values);
+        }),
         http.put("/api/users/{user_id}/extra_preferences", async ({ request, response }) => {
+            userRequests.push(`PUT ${new URL(request.url).pathname}`);
             const body = (await request.json()) as Record<string, Record<string, unknown>>;
             putBodies.push(body);
             if (putStatus !== 200) {
@@ -78,8 +85,8 @@ function serve(definition: Definition = DEFINITION, values: Values = VALUES, put
     );
 }
 
-async function mountPage() {
-    const wrapper = mount(UserExtraPreferences as object, { global: localVue, pinia: createPinia() });
+async function mountPage(props: { id?: string } = {}) {
+    const wrapper = mount(UserExtraPreferences as object, { props, global: localVue, pinia: createPinia() });
     useUserStore().currentUser = getFakeRegisteredUser({ id: "user1" });
     await flushPromises();
     return wrapper;
@@ -312,6 +319,58 @@ describe("UserExtraPreferences", () => {
             await field(wrapper, "endpoint").setValue("https://other.example.org");
             await flushPromises();
             await save(wrapper);
+            expect(reload).not.toHaveBeenCalled();
+        } finally {
+            vi.unstubAllGlobals();
+        }
+    });
+
+    it("loads and saves the values of the user it is given, for admins", async () => {
+        serve(DEFINITION, { cloud: { ...VALUES.cloud!, api_key: { is_set: true } } });
+        const wrapper = await mountPage({ id: "user2" });
+        expect(wrapper.text()).toContain("A value is stored");
+        expect(wrapper.html()).not.toContain("is_set");
+        await field(wrapper, "endpoint").setValue("https://other.example.org");
+        await flushPromises();
+        await save(wrapper);
+        expect(userRequests).toEqual([
+            "GET /api/users/user2/extra_preferences",
+            "PUT /api/users/user2/extra_preferences",
+        ]);
+    });
+
+    it("works on the current user when it is given no id", async () => {
+        serve(DEFINITION, { cloud: { ...VALUES.cloud!, api_key: { is_set: true } } });
+        await mountPage();
+        expect(userRequests).toEqual(["GET /api/users/user1/extra_preferences"]);
+    });
+
+    it("leads back to the users list, not the admin's own preferences, when editing another user", async () => {
+        serve();
+        const wrapper = await mountPage({ id: "user2" });
+        expect(wrapper.text()).toContain("Users");
+        expect(wrapper.text()).not.toContain("User Preferences");
+    });
+
+    it("does not reload after saving a startup section of another user", async () => {
+        const reload = vi.fn();
+        vi.stubGlobal("location", { ...window.location, reload });
+        try {
+            serve(
+                [
+                    {
+                        name: "localization",
+                        description: "Language",
+                        inputs: [{ name: "locale", label: "Locale", type: "text", required: false, multiple: false }],
+                    },
+                ],
+                { localization: { locale: null } },
+            );
+            const wrapper = await mountPage({ id: "user2" });
+            await wrapper.find("[id='localization|locale']").setValue("de");
+            await flushPromises();
+            await save(wrapper);
+            expect(putBodies).toEqual([{ localization: { locale: "de" } }]);
             expect(reload).not.toHaveBeenCalled();
         } finally {
             vi.unstubAllGlobals();
