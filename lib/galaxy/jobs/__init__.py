@@ -1520,6 +1520,7 @@ class MinimalJobWrapper(HasResourceParameters):
                 param_dump=json_internal,
                 require_name_match=False,
                 element_identifiers=element_identifiers,
+                dynamic_tool_id=job.dynamic_tool_id,
             )
             if job_to_copy and isinstance(job_to_copy, Job):
                 job.copy_from_job(job_to_copy, copy_outputs=True)
@@ -1641,7 +1642,7 @@ class MinimalJobWrapper(HasResourceParameters):
     def _get_tool_evaluator(self, job):
         if self.remote_command_line:
             klass = PartialToolEvaluator
-        elif self.tool.base_command or self.tool.shell_command:
+        elif self.tool.uses_user_tool_evaluator:
             klass = UserToolEvaluator
         else:
             klass = ToolEvaluator

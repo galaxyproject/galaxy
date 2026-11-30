@@ -187,6 +187,7 @@ from galaxy.model.pending_changes import (
     record_job_change,
 )
 from galaxy.model.tag_filter import build_tag_filter
+from galaxy.model.user_quota_updates import queue_user_quota_update
 from galaxy.objectstore import (
     ObjectStoreAuth,
     USER_OBJECTS_SCHEME,
@@ -464,6 +465,11 @@ def set_datatypes_registry(d_registry):
     _datatypes_registry = d_registry
 
 
+def tag_strings(tags: Iterable["ItemTagAssociation"]) -> list[str]:
+    """Render each tag as ``name`` or ``name:value``."""
+    return [f"{tag.user_tname}" if tag.value is None else f"{tag.user_tname}:{tag.user_value}" for tag in tags]
+
+
 class HasTags(Dictifiable):
     dict_collection_visible_keys = ["tags"]
     dict_element_visible_keys = ["tags"]
@@ -474,14 +480,7 @@ class HasTags(Dictifiable):
         return rval
 
     def make_tag_string_list(self):
-        # add tags string list
-        tags_str_list = []
-        for tag in self.tags:
-            tag_str = tag.user_tname
-            if tag.value is not None:
-                tag_str += f":{tag.user_value}"
-            tags_str_list.append(tag_str)
-        return tags_str_list
+        return tag_strings(self.tags)
 
     def copy_tags_from(self, target_user, source):
         existing = {(t.tag_id, t.value) for t in self.tags}
@@ -1268,6 +1267,9 @@ WHERE user_id = :user_id and quota_source_label = :label
     def adjust_total_disk_usage(self, amount, quota_source_label, preserve_update_time: bool = False):
         assert amount is not None
         if amount != 0:
+            # A user that isn't in the database yet has no browser to tell
+            if self.id is not None and (session := object_session(self)):
+                queue_user_quota_update(session, [self.id])
             if quota_source_label is None:
                 if not inspect(self).has_identity:
                     # Not in the database yet, the usage is written when the user is flushed
@@ -1385,6 +1387,8 @@ ON CONFLICT
         """
         Calculates and sets user disk usage.
         """
+        # Queued first, since the calculation commits
+        queue_user_quota_update(required_object_session(self), [self.id])
         self._calculate_or_set_disk_usage(object_store=object_store)
 
     def _calculate_or_set_disk_usage(self, object_store: "BaseObjectStore"):
@@ -8834,6 +8838,10 @@ class HistoryDatasetCollectionAssociation(
             )
         if implicit_input_collections:
             rval["implicit_input_collections"] = implicit_input_collections
+        if self.implicit_collection_jobs:
+            rval["implicit_collection_jobs"] = serialization_options.get_identifier(
+                id_encoder, self.implicit_collection_jobs
+            )
 
         # Handle copied_from_history_dataset_association information...
         copied_from_history_dataset_collection_association_chain = []
@@ -9156,7 +9164,8 @@ class DatasetCollectionElement(Base, Dictifiable, Serializable):
     def first_dataset_instance(self):
         element_object = self.element_object
         if isinstance(element_object, DatasetCollection):
-            return element_object.dataset_instances[0]
+            dataset_instances = element_object.dataset_instances
+            return dataset_instances[0] if dataset_instances else None
         else:
             return element_object
 
@@ -9865,6 +9874,15 @@ class WorkflowStep(Base, RepresentById, UsesCreateAndUpdateTime):
             step_input.name: {"default": step_input.default_value}
             for step_input in self.inputs
             if step_input.name is not None and step_input.default_value_set
+        }
+
+    @property
+    def input_defaults(self) -> dict[str, Any]:
+        """Step input defaults by input name."""
+        return {
+            step_input.name: step_input.default_value
+            for step_input in self.inputs
+            if step_input.name and step_input.default_value_set
         }
 
     @property

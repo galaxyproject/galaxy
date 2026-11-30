@@ -1,5 +1,5 @@
 import { createTestingPinia } from "@pinia/testing";
-import { getLocalVue } from "@tests/vitest/helpers";
+import { getLocalVue, withPlugins } from "@tests/vitest/helpers";
 import { mount } from "@vue/test-utils";
 import flushPromises from "flush-promises";
 import { setActivePinia } from "pinia";
@@ -59,10 +59,7 @@ function mountStep(stepOverrides: Record<string, unknown> = {}) {
             validationScrollTo: [],
             historyId: "history_id",
         },
-        global: {
-            ...globalConfig,
-            plugins: [...(globalConfig.plugins ?? []), pinia],
-        },
+        global: withPlugins(globalConfig, pinia),
     });
 }
 
@@ -158,6 +155,19 @@ describe("WorkflowRunDefaultStep", () => {
             { id: "d1", src: "hda" },
             { id: "d2", src: "hda" },
         ]);
+    });
+
+    it("keeps both entries of a collection loaded on the same page", async () => {
+        const listed = { id: "hdca1", hid: 1, name: "listed", src: "hdca" };
+        const nested = { id: "hdca9", hid: 9, name: "nested", src: "hdca" };
+        const nestedMapped = { ...nested, map_over_type: "list" };
+        const collectionInput = (hdca: object[]) => ({ name: "f1", type: "data_collection", options: { hdca } });
+        vi.mocked(getTool).mockResolvedValue({ inputs: [collectionInput([nested, nestedMapped])] });
+        const wrapper = mountStep({ inputs: [collectionInput([listed])] });
+        const form = wrapper.findComponent({ name: "FormDisplay" });
+        form.vm.$emit("load-more", { name: "f1", src: "hdca", offset: 1, limit: 2 });
+        await flushPromises();
+        expect(form.props("inputs")[0].options.hdca).toEqual([listed, nested, nestedMapped]);
     });
 
     it("debounces option searches and cancels them when unmounted", async () => {
