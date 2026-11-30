@@ -170,7 +170,6 @@ include src/galaxy/webapps/base/static/user_disabled.html
 include src/galaxy/webapps/base/static/style/masthead.css
 include src/galaxy/webapps/base/static/style/question-octagon-frame.png
 include src/galaxy/webapps/base/static/style/data_running.gif
-include src/galaxy/webapps/base/static/style/jquery.rating.css
 include src/galaxy/webapps/base/static/style/circster.css
 include src/galaxy/webapps/base/static/style/library.css
 include src/galaxy/webapps/base/static/style/ok_small.png
@@ -197,12 +196,6 @@ include src/galaxy/webapps/base/static/style/info_icon.svg
 include src/galaxy/webapps/base/static/style/reports.css
 include src/galaxy/webapps/base/static/style/embed_item.css
 include src/galaxy/webapps/base/static/style/trackster.css
-include src/galaxy/webapps/base/static/style/dynatree_skin/loading.gif
-include src/galaxy/webapps/base/static/style/dynatree_skin/icons-rtl.gif
-include src/galaxy/webapps/base/static/style/dynatree_skin/vline-rtl.gif
-include src/galaxy/webapps/base/static/style/dynatree_skin/vline.gif
-include src/galaxy/webapps/base/static/style/dynatree_skin/ui.dynatree.css
-include src/galaxy/webapps/base/static/style/dynatree_skin/icons.gif
 include src/galaxy/webapps/base/static/erricon.ico
 include src/galaxy/webapps/base/static/welcome.sample.html
 include src/galaxy/webapps/base/templates/js-app.mako
