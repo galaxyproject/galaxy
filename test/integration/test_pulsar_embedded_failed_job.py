@@ -11,6 +11,9 @@ from galaxy_test.driver import integration_util
 
 SCRIPT_DIRECTORY = os.path.abspath(os.path.dirname(__file__))
 EMBEDDED_PULSAR_FAILED_JOB_CONFIG_FILE = os.path.join(SCRIPT_DIRECTORY, "embedded_pulsar_failed_job_conf.yml")
+EMBEDDED_PULSAR_FAILED_JOB_RESUBMIT_CONFIG_FILE = os.path.join(
+    SCRIPT_DIRECTORY, "embedded_pulsar_failed_job_resubmit_conf.yml"
+)
 OOM_KILL_MESSAGE = "slurmstepd: error: Detected 1 oom-kill event(s)"
 
 # Runs the batch script in the background and, like Slurm's cgroup OOM killer, reports a job that
@@ -49,8 +52,9 @@ fi
 FAKE_SCANCEL = "#!/bin/sh\n"
 
 
-class TestEmbeddedPulsarFailedJobIntegration(integration_util.IntegrationTestCase):
+class EmbeddedPulsarFakeSlurmTestCase(integration_util.IntegrationTestCase):
     framework_tool_and_types = True
+    job_config_file: str
     dataset_populator: DatasetPopulator
     fake_slurm_directory: str
     original_path: str
@@ -91,8 +95,12 @@ class TestEmbeddedPulsarFailedJobIntegration(integration_util.IntegrationTestCas
     @classmethod
     def handle_galaxy_config_kwds(cls, config):
         super().handle_galaxy_config_kwds(config)
-        config["job_config_file"] = EMBEDDED_PULSAR_FAILED_JOB_CONFIG_FILE
+        config["job_config_file"] = cls.job_config_file
         config["job_metrics"] = [{"type": "core"}]
+
+
+class TestEmbeddedPulsarFailedJobIntegration(EmbeddedPulsarFakeSlurmTestCase):
+    job_config_file = EMBEDDED_PULSAR_FAILED_JOB_CONFIG_FILE
 
     def test_failed_job_keeps_streams_and_metrics(self):
         with self.dataset_populator.test_history() as history_id:
@@ -119,3 +127,16 @@ class TestEmbeddedPulsarFailedJobIntegration(integration_util.IntegrationTestCas
             assert "Killing the job script" in job["tool_stderr"]
             output = self.dataset_populator.get_history_dataset_details(history_id, assert_ok=False)
             assert MISSING_EXIT_CODE_REMOTE_ERROR in output["misc_info"]
+
+
+class TestEmbeddedPulsarFailedJobResubmitIntegration(EmbeddedPulsarFakeSlurmTestCase):
+    job_config_file = EMBEDDED_PULSAR_FAILED_JOB_RESUBMIT_CONFIG_FILE
+
+    def test_job_without_exit_code_is_resubmitted_on_unknown_error(self):
+        with self.dataset_populator.test_history() as history_id:
+            result = self.dataset_populator.run_tool("kill_job_script", {"input": 5}, history_id)
+            job_id = result["jobs"][0]["id"]
+            # Wait on the output: job waits stop at the non-terminal "resubmitted" state.
+            self.dataset_populator.wait_for_dataset(history_id, result["outputs"][0]["id"])
+            destination = self._get(f"jobs/{job_id}/destination_params", admin=True).json()
+            assert destination["Runner"] == "local"
