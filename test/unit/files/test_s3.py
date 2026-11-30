@@ -33,6 +33,14 @@ def test_config_kwargs_defaults_when_required_for_non_aws_endpoint():
     assert S3FsFilesSource._config_kwargs(config) == {"request_checksum_calculation": "when_required"}
 
 
+def test_config_kwargs_adds_addressing_style():
+    config = _s3fs_config(endpoint_url="https://global.datastorage.nrw", addressing_style="virtual")
+    assert S3FsFilesSource._config_kwargs(config) == {
+        "request_checksum_calculation": "when_required",
+        "s3": {"addressing_style": "virtual"},
+    }
+
+
 def test_config_kwargs_none_for_aws_endpoint():
     # No endpoint -> AWS -> no botocore override (None means "don't pass config_kwargs").
     assert S3FsFilesSource._config_kwargs(_s3fs_config()) is None
