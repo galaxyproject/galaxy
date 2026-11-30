@@ -492,8 +492,11 @@ def test_hdas_url_error_shows_url_without_userinfo(test_http_server):
         execute_context.execute_request(request)
         output = _unnamed_output(execute_context)
         error = output["elements"][0]["error_message"]
-        assert error.startswith("Failed to fetch url: ")
+        assert error.startswith("Failed to fetch url: 404 Client Error")
+        # requests quotes the URL it requested in the HTTPError text.
+        assert f"for url: {url_12_bed}" in error
         assert error.endswith(f"({url_12_bed})")
+        assert "secret" not in error
 
 
 def test_hdca_collection_element_failed(test_http_server):
