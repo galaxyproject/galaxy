@@ -955,11 +955,14 @@ execution:
        # Serve Pulsar's inputs straight from the object store, so Pulsar needs
        # no object store credentials. Requires rewrite_parameters and a
        # default_file_action of remote_transfer or remote_transfer_tus.
-       #   stream:   Galaxy streams each input from the store, with
-       #             passthrough caching.
+       #   stream:   Galaxy streams each input from the store, caching it on
+       #             the way as dataset downloads do.
        #   redirect: Galaxy redirects Pulsar (0.15.16 or later) to a presigned
        #             URL if the store has enable_direct_download set, and
-       #             streams otherwise. Pulsar must be able to reach the store.
+       #             streams otherwise. Pulsar must be able to reach the store,
+       #             whose presigned URLs must expire (not irods or pithos).
+       # Input URLs are bearer credentials in the query string, valid until the
+       # job finishes, so keep query strings out of access logs.
        #object_store_staging: stream
 
        # The non-legacy Pulsar runners will attempt to resolve Galaxy
