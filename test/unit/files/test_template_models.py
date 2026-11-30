@@ -346,6 +346,24 @@ def test_production_dcache():
         assert configuration_obj.login is None
 
 
+def test_production_coscine_s3():
+    coscine_template = _get_example_template("production_coscine_s3.yml")
+    configuration_obj = template_to_configuration(
+        coscine_template,
+        {"bucket": "my-resource", "access_key": "abc"},
+        {"secret_key": "s3cr3t"},
+        user_details={},
+        environment={},
+    )
+    assert isinstance(configuration_obj, S3FSFileSourceConfiguration)
+    assert configuration_obj.endpoint_url == "https://global.datastorage.nrw"
+    assert configuration_obj.addressing_style == "virtual"
+    assert configuration_obj.bucket == "my-resource"
+    assert configuration_obj.key == "abc"
+    assert configuration_obj.secret == "s3cr3t"
+    assert configuration_obj.writable is False
+
+
 def test_production_github_oauth():
     github_template = _get_example_template("production_github.yml")
     assert github_template.variables is not None

@@ -1,0 +1,27 @@
+- id: coscine_s3
+  version: 0
+  name: Coscine S3 resource
+  description: |
+    Browse and import files from an S3 or WORM resource in [Coscine](https://coscine.rwth-aachen.de),
+    stored on DataStorage.nrw. Use the read access key and its secret key from the Resource Configuration
+    tab of the resource ([how to find them](https://docs.coscine.de/en/resources/types/s3/)).
+  variables:
+    bucket:
+      label: Bucket name
+      type: string
+      help: The bucket name of the resource, as shown in Coscine.
+    access_key:
+      label: Read access key
+      type: string
+      help: The read-only access key of the resource.
+  secrets:
+    secret_key:
+      label: Read secret key
+      help: The read-only secret key that belongs to the read access key.
+  configuration:
+    type: s3fs
+    endpoint_url: https://global.datastorage.nrw
+    addressing_style: virtual
+    bucket: "{{ variables.bucket }}"
+    key: "{{ variables.access_key }}"
+    secret: "{{ secrets.secret_key }}"
