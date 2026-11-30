@@ -52,6 +52,7 @@ from galaxy.jobs.runners.pulsar import (  # type: ignore[attr-defined]
     effective_dependency_resolution,
     FAILED_REMOTE_ERROR,
     LOST_REMOTE_ERROR,
+    MISSING_EXIT_CODE_REMOTE_ERROR,
     PulsarFinishJobResult,
     PulsarJobRunner,
 )
@@ -777,3 +778,89 @@ def test_lost_job_fails_without_staging(tmp_path, monkeypatch):
     assert staged == []
     assert job_state.job_wrapper.fail.call_args.args == (LOST_REMOTE_ERROR,)
     runner.stop_job.assert_called_once_with(job_state.job_wrapper)
+
+
+COMPLETE_JOB_FULL_STATUS = {
+    **FAILED_JOB_FULL_STATUS,
+    "status": "complete",
+    "returncode": 0,
+    "stdout": "tool output",
+    "stderr": "",
+    "job_stderr": "",
+    "system_properties": {"separator": "/"},
+}
+JOB_WITHOUT_EXIT_CODE_FULL_STATUS = {
+    **COMPLETE_JOB_FULL_STATUS,
+    "returncode": None,
+    "stdout": "",
+    "stderr": "Input/output error",
+    "job_stderr": "mkdir: cannot create directory '/cvmfs': Stale file handle",
+}
+
+
+def _finish_job(tmp_path, monkeypatch, full_status, state=model.Job.states.RUNNING):
+    runner, staged_job_state, staged = _staged_failure(tmp_path, monkeypatch, cleanup_job="onsuccess")
+    runner.get_client_from_state = lambda job_state: SimpleNamespace(
+        full_status=lambda: full_status, destination_params={}
+    )
+    runner._complete_staged_job = MagicMock()
+    job_state = cast(Any, object.__new__(AsynchronousJobState))
+    job_state.job_id = "1"
+    job_state.job_wrapper = staged_job_state.job_wrapper
+    job_state.job_wrapper.get_state.return_value = state
+    job_state.runner_state = None
+    job_state.runner_state_handled = False
+    job_state.stop_job = True
+    runner.finish_job(job_state)
+    return runner, job_state, staged
+
+
+def test_complete_job_without_exit_code_is_failed_with_its_streams(tmp_path, monkeypatch):
+    runner, job_state, staged = _finish_job(tmp_path, monkeypatch, JOB_WITHOUT_EXIT_CODE_FULL_STATUS)
+    runner._complete_staged_job.assert_not_called()
+    job_state.job_wrapper.fail.assert_not_called()
+    _run_queued(runner)
+    runner.stop_job.assert_not_called()
+    assert job_state.runner_state == JobState.runner_states.UNKNOWN_ERROR
+    # The remote job directory holds the only other clues, it is kept like that of any failed job.
+    assert [kwargs["cleanup_job"] for kwargs in staged] == ["never"]
+    job_state.job_wrapper.fail.assert_called_once()
+    args, kwargs = job_state.job_wrapper.fail.call_args
+    assert args == (MISSING_EXIT_CODE_REMOTE_ERROR,)
+    assert kwargs["tool_stderr"] == JOB_WITHOUT_EXIT_CODE_FULL_STATUS["stderr"]
+    assert kwargs["job_stderr"] == JOB_WITHOUT_EXIT_CODE_FULL_STATUS["job_stderr"]
+    assert kwargs["exit_code"] is None
+    assert kwargs["job_metrics_directory"] == str(tmp_path / "metadata")
+
+
+@pytest.mark.parametrize(
+    "full_status",
+    [
+        pytest.param(COMPLETE_JOB_FULL_STATUS, id="exit_code_reported"),
+        pytest.param(
+            {**JOB_WITHOUT_EXIT_CODE_FULL_STATUS, "system_properties": {"separator": "\\"}}, id="windows_server"
+        ),
+        pytest.param({"status": "complete", "complete": "true"}, id="status_from_container_platform"),
+    ],
+)
+def test_complete_job_is_finished(tmp_path, monkeypatch, full_status):
+    runner, job_state, staged = _finish_job(tmp_path, monkeypatch, full_status)
+    job_state.job_wrapper.fail.assert_not_called()
+    assert [kwargs["cleanup_job"] for kwargs in staged] == ["onsuccess"]
+    result = runner._complete_staged_job.call_args.args[1]
+    assert result.exit_code == full_status.get("returncode")
+
+
+@pytest.mark.parametrize(
+    "state,exit_code",
+    [
+        (model.Job.states.STOPPED, 0),
+        (model.Job.states.STOPPING, None),
+        (model.Job.states.DELETING, None),
+    ],
+)
+def test_job_ended_by_its_user_without_exit_code_is_finished(tmp_path, monkeypatch, state, exit_code):
+    runner, job_state, _ = _finish_job(tmp_path, monkeypatch, JOB_WITHOUT_EXIT_CODE_FULL_STATUS, state=state)
+    assert runner.work_queue.empty()
+    job_state.job_wrapper.fail.assert_not_called()
+    assert runner._complete_staged_job.call_args.args[1].exit_code == exit_code
