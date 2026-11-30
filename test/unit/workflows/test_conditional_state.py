@@ -1,7 +1,6 @@
 import json
 from copy import deepcopy
 from typing import cast
-from unittest import mock
 
 import pytest
 
@@ -41,17 +40,20 @@ class TestConditionalState(tools_support.UsesTools):
         </tool>""")
 
     def _module(self, state, **kwds):
-        with mock.patch.object(self.app.toolbox, "get_tool", return_value=self.tool):
-            module = ToolModule(self.trans, self.tool.id)
-        module.recover_state(deepcopy(state), **kwds)
+        cast(MockToolbox, self.app.toolbox).tools[self.tool.id] = self.tool
+        module = ToolModule(self.trans, self.tool.id)
+        original = deepcopy(state)
+        module.recover_state(state, **kwds)
+        assert state == original
         return module
 
     @pytest.mark.parametrize("checked", [False, True])
     @pytest.mark.parametrize("nested", [False, True])
-    def test_missing_boolean_selector_warns_after_round_trip(self, checked, nested):
+    @pytest.mark.parametrize("selector", [{}, {"test_parameter": None}])
+    def test_missing_boolean_selector_warns_after_round_trip(self, checked, nested, selector):
         inputs = CONDITIONAL.replace('type="boolean" />', f'type="boolean" checked="{checked}" />', 1)
         self._init_inputs(inputs)
-        state = {"conditional_parameter": {"integer_parameter": 5}}
+        state = {"conditional_parameter": {**selector, "integer_parameter": 5}}
         imported = self._module(state)
         saved = json.loads(json.dumps(imported.get_state(nested=nested)))
         stored_conditional = saved["conditional_parameter"]
@@ -64,13 +66,16 @@ class TestConditionalState(tools_support.UsesTools):
 
         message = messages["conditional_parameter|test_parameter"]
         assert "conditional_parameter|integer_parameter" in message
-        assert "missing" in message.lower()
+        assert "missing or null" in message.lower()
         assert "conditional_parameter|test_parameter" not in loaded.filled_defaults
-        assert state == {"conditional_parameter": {"integer_parameter": 5}}
         # Loading the stored definition again must still require review.
         assert self._module(saved).check_and_update_state() == messages
-        # Saving the reviewed correction must clear the warning.
-        assert not self._module(loaded.get_state()).check_and_update_state()
+        # Checking warnings must not silently accept the proposed correction on export.
+        assert loaded.get_state(nested=nested) == saved
+        assert loaded.check_and_update_state() == messages
+        assert self._module(loaded.get_state()).check_and_update_state() == messages
+        # Saving the reviewed form correction must clear the warning.
+        assert not self._module(loaded.get_tool_state(), from_tool_form=True).check_and_update_state()
 
     @pytest.mark.parametrize(
         "state",
@@ -104,6 +109,11 @@ class TestConditionalState(tools_support.UsesTools):
                 "repeat_0|conditional_parameter|",
             ),
             (
+                f'<repeat name="repeat" title="Repeat">{CONDITIONAL}</repeat>',
+                {"repeat": [{"__index__": 4, "conditional_parameter": {"integer_parameter": 5}}]},
+                "repeat_4|conditional_parameter|",
+            ),
+            (
                 (
                     '<conditional name="outer"><param name="enabled" type="boolean" />'
                     f'<when value="true">{CONDITIONAL}</when><when value="false" /></conditional>'
@@ -128,19 +138,48 @@ class TestConditionalState(tools_support.UsesTools):
 
         assert "conditional_parameter|test_parameter" in loaded.check_and_update_state()
 
-    def test_missing_select_selector_reports_lost_values(self):
+    @pytest.mark.parametrize("fill_defaults", [False, True])
+    def test_missing_select_selector_reports_lost_values(self, fill_defaults):
         inputs = CONDITIONAL.replace(
             '<param name="test_parameter" type="boolean" />',
             '<param name="test_parameter" type="select">'
             '<option value="true">True</option><option value="false">False</option></param>',
         )
         self._init_inputs(inputs)
-        imported = self._module({"conditional_parameter": {"integer_parameter": 5}})
+        imported = self._module({"conditional_parameter": {"integer_parameter": 5}}, fill_defaults=fill_defaults)
         loaded = self._module(imported.get_state())
 
         message = loaded.check_and_update_state()["conditional_parameter|test_parameter"]
 
         assert "conditional_parameter|integer_parameter" in message
+        assert "The selected case is unavailable/invalid. Using default: 'true'." in message
+        assert "no valid case" not in message
+
+    @pytest.mark.parametrize("selector", [{}, {"test_parameter": None}, {"test_parameter": False}])
+    def test_removed_parameter_does_not_gain_conditional_warning(self, selector):
+        self._init_inputs()
+        module = self._module({"conditional_parameter": {**selector, "removed_parameter": 5}})
+
+        assert not module.check_and_update_state()
+
+    def test_only_affected_groups_are_preserved(self):
+        self._init_inputs(
+            CONDITIONAL
+            + '<section name="section" title="Section"><param name="number" type="integer" value="7" /></section>'
+            + '<repeat name="repeat" title="Repeat"><param name="number" type="integer" value="8" /></repeat>'
+            + CONDITIONAL.replace('name="conditional_parameter"', 'name="unaffected"')
+        )
+        module = self._module(
+            {"conditional_parameter": {"integer_parameter": 5}, "section": {}, "repeat": [{}], "unaffected": {}},
+            fill_defaults=True,
+        )
+
+        saved = module.get_state()
+
+        assert saved["conditional_parameter"] == {"integer_parameter": 5}
+        assert saved["section"] == {"number": "7"}
+        assert saved["repeat"] == [{"__index__": 0, "number": "8"}]
+        assert saved["unaffected"] == {"test_parameter": False, "__current_case__": 1, "boolean_parameter": False}
 
     def test_explicit_form_correction_clears_warning(self):
         self._init_inputs()
