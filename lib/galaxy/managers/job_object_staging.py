@@ -131,7 +131,9 @@ class JobObjectStagingManager:
             )
         ):
             return StagedInput(size=size, redirect_url=redirect_url)
-        if (stream := self._object_store.get_data_stream(obj, **path_kwargs)) is not None:
+        # Cached as downloads are, except extra files: a directory cached in part looks complete to its readers.
+        write_cache = kind != "extra_file"
+        if (stream := self._object_store.get_data_stream(obj, write_cache=write_cache, **path_kwargs)) is not None:
             return StagedInput(size=size, stream=stream)
         return StagedInput(size=size, path=self._object_store.get_filename(obj, **path_kwargs))
 

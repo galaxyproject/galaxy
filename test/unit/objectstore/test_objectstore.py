@@ -1131,6 +1131,24 @@ METADATA_FILE_PATH = dict(extra_dir="_metadata_files", extra_dir_at_root=True, a
 
 
 @patch_object_stores_to_skip_initialize
+def test_get_data_stream_can_leave_the_cache_untouched():
+    # For a file whose cached copy alone would mislead, such as one of a directory's files.
+    with TestConfig(BOTO3_TEE_STREAMING_TEST_CONFIG_YAML) as (directory, object_store):
+        dataset = MockDataset(1)
+        with (
+            patch.object(object_store, "_stream_remote", return_value=_remote_stream([b"chunk1", b"chunk2"])),
+            patch.object(object_store, "_get_remote_size", return_value=12),
+        ):
+            stream = object_store.get_data_stream(dataset, write_cache=False)
+            assert stream is not None
+            assert b"".join(stream) == b"chunk1chunk2"
+
+        cache_path = _cache_path_for(object_store, dataset)
+        assert not os.path.exists(cache_path)
+        assert _leftover_temp_files(cache_path) == []
+
+
+@patch_object_stores_to_skip_initialize
 def test_get_data_stream_reads_an_object_at_a_path_within_the_object():
     with TestConfig(BOTO3_TEE_STREAMING_TEST_CONFIG_YAML) as (directory, object_store):
         dataset = MockDataset(1)
