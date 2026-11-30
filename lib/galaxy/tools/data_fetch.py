@@ -36,6 +36,7 @@ from galaxy.util import (
     safe_contains,
     safe_makedirs,
     safe_relpath,
+    url_without_userinfo,
 )
 from galaxy.util.bunch import Bunch
 from galaxy.util.compression_utils import CompressedFile
@@ -713,7 +714,7 @@ def _has_src_to_path(
             )
         except Exception as e:
             # Reason before URL: the HDA info column keeps only the first 255 characters.
-            raise Exception(f"Failed to fetch url: {str(e)} ({url})") from e
+            raise Exception(f"Failed to fetch url: {str(e)} ({url_without_userinfo(url)})") from e
 
         if not is_dataset:
             # Actual target dataset will validate and put results in dict
