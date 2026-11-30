@@ -177,6 +177,7 @@ class S3FSFileSourceTemplateConfiguration(S3FSConfigMixin, StrictModel):
     key: str | TemplateExpansion | None = None
     bucket: str | TemplateExpansion | None = None
     writable: bool | TemplateExpansion = False
+    addressing_style: Literal["auto", "virtual", "path"] | None = None
     template_start: str | None = None
     template_end: str | None = None
 
@@ -189,6 +190,7 @@ class S3FSFileSourceConfiguration(S3FSConfigMixin, StrictModel):
     key: str | None = None
     bucket: str | None = None
     writable: bool = False
+    addressing_style: Literal["auto", "virtual", "path"] | None = None
 
 
 class FtpConfigMixin:
