@@ -273,13 +273,14 @@ class TestVisualizationPluginsApi(FakeAIProviderTestCase):
     def test_top_level_extensions_not_forwarded(self):
         self.fake_ai_provider.respond_completion()
         payload = _create_chat_payload(
-            {"x_vendor": 1, "model": "client-model", "n": 4, "temperature": 1.5, "top_p": 0.1}
+            {"x_vendor": 1, "model": "client-model", "n": 4, "temperature": 1.5, "top_p": 0.1, "user": "client-user"}
         )
         response = self._post_payload(payload)
         self._assert_status_code_is(response, 200)
         sent = self.fake_ai_provider.last_body()
         assert "x_vendor" not in sent
         assert "n" not in sent
+        assert "user" not in sent
         assert sent["model"] == "ai_model"
         assert (sent["temperature"], sent["top_p"]) == (0.3, 0.9)
 
@@ -481,12 +482,14 @@ class TestPluginsGovernance(FakeAIProviderTestCase):
         config["ai_api_base_url"] = cls.fake_ai_provider.base_url()
         config["ai_model"] = "ai_model"
         config["visualization_plugins_directory"] = TEST_VISUALIZATION_PLUGINS_DIR
-        config["inference_services"] = {"jupyterlite": {"rate_limit": "2/minute"}}
+        config["inference_services"] = {"jupyterlite": {"rate_limit": "2/minute", "user_attribution_enabled": True}}
 
-    def test_rate_limit_per_user(self):
+    def test_rate_limit_per_user_and_attribution(self):
         self.fake_ai_provider.respond_completion()
+        user_id = self._get("users/current").json()["id"]
         for _ in range(2):
-            self._assert_status_code_is(self._post_payload(_create_chat_payload()), 200)
+            self._assert_status_code_is(self._post_payload(_create_chat_payload({"user": "client-user"})), 200)
+            assert self.fake_ai_provider.last_body()["user"] == user_id
         response = self._post_payload(_create_chat_payload())
         self._assert_status_code_is(response, 429)
         assert 1 <= int(response.headers["Retry-After"]) <= 60

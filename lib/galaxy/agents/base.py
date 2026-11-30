@@ -58,7 +58,10 @@ from pydantic_ai.messages import (
     TextPart,
     UserPromptPart,
 )
-from pydantic_ai.models.openai import OpenAIChatModel
+from pydantic_ai.models.openai import (
+    OpenAIChatModel,
+    OpenAIChatModelSettings,
+)
 from pydantic_ai.providers.openai import OpenAIProvider
 from pydantic_ai.settings import ModelSettings
 
@@ -973,7 +976,10 @@ class BaseGalaxyAgent(ABC):
             model_name = model_spec
 
         openai_provider = OpenAIProvider(api_key=api_key, base_url=base_url)
-        return OpenAIChatModel(model_name, provider=openai_provider)
+        settings: OpenAIChatModelSettings | None = None
+        if self._get_agent_config("user_attribution_enabled", False) and self.deps.user:
+            settings = OpenAIChatModelSettings(openai_user=self.deps.trans.security.encode_id(self.deps.user.id))
+        return OpenAIChatModel(model_name, provider=openai_provider, settings=settings)
 
     def _get_temperature(self) -> float:
         return self._get_agent_config("temperature", 0.7)
