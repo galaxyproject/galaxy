@@ -855,6 +855,22 @@ def mask_password_from_url(url):
     return url
 
 
+# The authority ends at the first "/", "?" or "#"; its userinfo runs up to the last "@" in it.
+URL_USERINFO_RE = re.compile(r"^([^:/?#]*://)[^/?#]*@")
+
+
+def url_without_userinfo(url: str) -> str:
+    """
+    Remove the userinfo (``user:password@``) from the authority of ``url``, for messages that show the URL.
+
+    >>> url_without_userinfo('https://user:secret@example.org/a.bed')
+    'https://example.org/a.bed'
+    >>> url_without_userinfo('https://example.org/a.bed?mail=a@b.org')
+    'https://example.org/a.bed?mail=a@b.org'
+    """
+    return URL_USERINFO_RE.sub(r"\1", url, count=1)
+
+
 def ready_name_for_url(raw_name):
     """General method to convert a string (i.e. object name) to a URL-ready
     slug.
