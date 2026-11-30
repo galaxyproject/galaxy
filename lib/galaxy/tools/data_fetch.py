@@ -584,7 +584,10 @@ def _has_src_to_path(
                 file_source_opts=file_source_options,
             )
         except Exception as e:
-            raise Exception(f"Failed to fetch url {url_without_userinfo(url)}. {str(e)}")
+            shown_url = url_without_userinfo(url)
+            # The http file source quotes the URL, userinfo included, when it has unencoded characters.
+            reason = str(e).replace(url, shown_url)
+            raise Exception(f"Failed to fetch url {shown_url}. {reason}")
 
         if not is_dataset:
             # Actual target dataset will validate and put results in dict

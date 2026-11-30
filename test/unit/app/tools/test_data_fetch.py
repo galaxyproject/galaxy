@@ -338,6 +338,34 @@ def test_hdas_url_error_shows_url_without_userinfo(mock_http_server):
         output = _unnamed_output(execute_context)
         error = output["elements"][0]["error_message"]
         assert error.startswith(f"Failed to fetch url {url_12_bed}. ")
+        assert "secret" not in error
+
+
+def test_hdas_url_error_reason_shows_url_without_userinfo(mock_http_server):
+    url_12_bed = mock_http_server.get_url(
+        remote_url="https://raw.githubusercontent.com/galaxyproject/galaxy/dev/test-data/12.bed",
+        status=404,
+        body="Not Found",
+    )
+    scheme, rest = url_12_bed.split("://", 1)
+    # The unencoded space makes the http file source quote the whole URL in its error.
+    shown_url = f"{url_12_bed} x"
+    with _execute_context(allow_localhost=True) as execute_context:
+        request = {
+            "targets": [
+                {
+                    "destination": {"type": "hdas"},
+                    "elements": [{"src": "url", "url": f"{scheme}://user:secret@{rest} x"}],
+                }
+            ]
+        }
+        execute_context.execute_request(request)
+        output = _unnamed_output(execute_context)
+        error = output["elements"][0]["error_message"]
+        assert error.startswith(
+            f"Failed to fetch url {shown_url}. URL contains unencoded characters (e.g. spaces): {shown_url}. "
+        )
+        assert "secret" not in error
 
 
 def test_hdca_collection_element_failed(mock_http_server):
