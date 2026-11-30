@@ -10,6 +10,10 @@ from galaxy.util.bunch import Bunch
 
 UPLOAD_TOOL_PATH = os.path.join(galaxy_directory(), "tools", "data_source", "upload.py")
 URL = "https://user:secret@example.org/missing.bed"
+EXPECTED_ERROR = (
+    "Unable to fetch https://example.org/missing.bed\n"
+    "404 Client Error: Not Found for url: https://example.org/missing.bed"
+)
 
 
 @pytest.fixture
@@ -22,7 +26,8 @@ def upload_tool(monkeypatch):
     spec.loader.exec_module(module)
 
     def failing_stream_url_to_file(path, **kwargs):
-        raise OSError("Connection refused")
+        # Like the HTTPError text of requests, which quotes the requested URL.
+        raise OSError(f"404 Client Error: Not Found for url: {path}")
 
     monkeypatch.setattr(sniff, "stream_url_to_file", failing_stream_url_to_file)
     monkeypatch.setattr(module, "get_file_sources", lambda: None)
@@ -33,11 +38,11 @@ def test_url_fetch_error_hides_userinfo(upload_tool, tmp_path):
     dataset = Bunch(type="url", path=URL, file_type="auto", dataset_id=1)
     with pytest.raises(UploadProblemException) as exc_info:
         upload_tool.add_file(dataset, None, str(tmp_path / "out.dat"))
-    assert str(exc_info.value) == "Unable to fetch https://example.org/missing.bed\nConnection refused"
+    assert str(exc_info.value) == EXPECTED_ERROR
 
 
 def test_composite_url_fetch_error_hides_userinfo(upload_tool, tmp_path):
     dataset = Bunch(file_type=None, composite_files={}, composite_file_paths={}, primary_file=URL, dataset_id=1)
     with pytest.raises(UploadProblemException) as exc_info:
         upload_tool.add_composite_file(dataset, None, str(tmp_path / "out.dat"), str(tmp_path / "files"))
-    assert str(exc_info.value) == "Unable to fetch https://example.org/missing.bed\nConnection refused"
+    assert str(exc_info.value) == EXPECTED_ERROR
