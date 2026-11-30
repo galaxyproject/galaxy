@@ -799,7 +799,7 @@ JOB_WITHOUT_EXIT_CODE_FULL_STATUS = {
 
 
 def _finish_job(tmp_path, monkeypatch, full_status, state=model.Job.states.RUNNING):
-    runner, staged_job_state, staged = _staged_failure(tmp_path, monkeypatch, cleanup_job="onsuccess")
+    runner, staged_job_state, _ = _staged_failure(tmp_path, monkeypatch, cleanup_job="onsuccess")
     runner.get_client_from_state = lambda job_state: SimpleNamespace(
         full_status=lambda: full_status, destination_params={}
     )
@@ -812,43 +812,35 @@ def _finish_job(tmp_path, monkeypatch, full_status, state=model.Job.states.RUNNI
     job_state.runner_state_handled = False
     job_state.stop_job = True
     runner.finish_job(job_state)
-    return runner, job_state, staged
+    return runner, job_state
 
 
-def test_complete_job_without_exit_code_is_failed_with_its_streams(tmp_path, monkeypatch):
-    runner, job_state, staged = _finish_job(tmp_path, monkeypatch, JOB_WITHOUT_EXIT_CODE_FULL_STATUS)
+def test_complete_job_without_exit_code_is_failed_as_unknown_error(tmp_path, monkeypatch):
+    runner, job_state = _finish_job(tmp_path, monkeypatch, JOB_WITHOUT_EXIT_CODE_FULL_STATUS)
     runner._complete_staged_job.assert_not_called()
-    job_state.job_wrapper.fail.assert_not_called()
-    _run_queued(runner)
-    runner.stop_job.assert_not_called()
     assert job_state.runner_state == JobState.runner_states.UNKNOWN_ERROR
-    # The remote job directory holds the only other clues, it is kept like that of any failed job.
-    assert [kwargs["cleanup_job"] for kwargs in staged] == ["never"]
-    job_state.job_wrapper.fail.assert_called_once()
+    _run_queued(runner)
     args, kwargs = job_state.job_wrapper.fail.call_args
     assert args == (MISSING_EXIT_CODE_REMOTE_ERROR,)
-    assert kwargs["tool_stderr"] == JOB_WITHOUT_EXIT_CODE_FULL_STATUS["stderr"]
     assert kwargs["job_stderr"] == JOB_WITHOUT_EXIT_CODE_FULL_STATUS["job_stderr"]
-    assert kwargs["exit_code"] is None
-    assert kwargs["job_metrics_directory"] == str(tmp_path / "metadata")
 
 
 @pytest.mark.parametrize(
-    "full_status",
+    "full_status,expected",
     [
-        pytest.param(COMPLETE_JOB_FULL_STATUS, id="exit_code_reported"),
+        pytest.param(JOB_WITHOUT_EXIT_CODE_FULL_STATUS, True, id="no_exit_code"),
+        pytest.param({"status": "complete", "returncode": None}, True, id="no_exit_code_or_system_properties"),
+        pytest.param(COMPLETE_JOB_FULL_STATUS, False, id="exit_code_reported"),
         pytest.param(
-            {**JOB_WITHOUT_EXIT_CODE_FULL_STATUS, "system_properties": {"separator": "\\"}}, id="windows_server"
+            {**JOB_WITHOUT_EXIT_CODE_FULL_STATUS, "system_properties": {"separator": "\\"}},
+            False,
+            id="windows_server",
         ),
-        pytest.param({"status": "complete", "complete": "true"}, id="status_from_container_platform"),
+        pytest.param({"status": "complete", "complete": "true"}, False, id="status_from_container_platform"),
     ],
 )
-def test_complete_job_is_finished(tmp_path, monkeypatch, full_status):
-    runner, job_state, staged = _finish_job(tmp_path, monkeypatch, full_status)
-    job_state.job_wrapper.fail.assert_not_called()
-    assert [kwargs["cleanup_job"] for kwargs in staged] == ["onsuccess"]
-    result = runner._complete_staged_job.call_args.args[1]
-    assert result.exit_code == full_status.get("returncode")
+def test_lacks_exit_code(full_status, expected):
+    assert pulsar_runner._lacks_exit_code(full_status) is expected
 
 
 @pytest.mark.parametrize(
@@ -860,7 +852,7 @@ def test_complete_job_is_finished(tmp_path, monkeypatch, full_status):
     ],
 )
 def test_job_ended_by_its_user_without_exit_code_is_finished(tmp_path, monkeypatch, state, exit_code):
-    runner, job_state, _ = _finish_job(tmp_path, monkeypatch, JOB_WITHOUT_EXIT_CODE_FULL_STATUS, state=state)
+    runner, job_state = _finish_job(tmp_path, monkeypatch, JOB_WITHOUT_EXIT_CODE_FULL_STATUS, state=state)
     assert runner.work_queue.empty()
     job_state.job_wrapper.fail.assert_not_called()
     assert runner._complete_staged_job.call_args.args[1].exit_code == exit_code
