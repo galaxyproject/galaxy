@@ -176,6 +176,7 @@ def galaxy_api(app, routers: list[APIRouter], services: dict[type, object] | Non
             anonymous=False,
             user=USER,
             user_is_admin=False,
+            galaxy_session=None,
             sa_session=app.model.session,
             app=SimpleNamespace(config=SimpleNamespace(fetch_url_allowlist_ips=parse_allowlist_ips(["127.0.0.1"]))),
         )
@@ -600,7 +601,13 @@ async def test_proxy_gives_its_slot_up_while_it_waits_for_the_upstream(gx_app, t
 
 
 async def test_plugin_chat_gives_its_slot_up_while_it_waits_for_the_model(gx_app, thread_limit):
-    governance = SimpleNamespace(check=lambda user, kind, service: None)
+    async def admit(user, kind, service):
+        pass
+
+    async def record(*args, **kwargs):
+        pass
+
+    governance = SimpleNamespace(admit=admit, record=record)
     app = gx_app(pool_size=3)  # a single slot
     app.visualizations_registry = SimpleNamespace(
         get_plugin=lambda name: SimpleNamespace(config={"specs": {"ai_prompt": "Help with notebooks."}})

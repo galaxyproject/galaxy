@@ -3312,6 +3312,12 @@ galaxy:
   # AI model to enable the wizard. Global fallback for all AI agents.
   #ai_model: gpt-4o
 
+  # Maximum number of input and output tokens per user and UTC day
+  # across all AI agents and browser plugins. Checked before each
+  # request, so concurrent requests can exceed it. Set to 0 for no
+  # limit.
+  #ai_user_daily_token_budget: 0
+
   # Configuration for AI inference services used by agents and
   # visualization plugins. Supports per-agent or per-plugin model,
   # temperature, max_tokens, retries, api_key, api_base_url, and enabled

@@ -50,6 +50,9 @@ class AgentService:
             toolbox=toolbox,
             get_agent=self.registry.get_agent,
             get_capability_blurb=self.registry.get_capability_blurb,
+            record_usage=partial(
+                self.inference_governance.record, user.id, AGENT, "session" if trans.galaxy_session else "api_key"
+            ),
         )
 
     async def execute_agent(
@@ -61,7 +64,7 @@ class AgentService:
         context: dict[str, Any] | None = None,
     ) -> AgentResponse:
         """Execute a specific agent and return response."""
-        self.inference_governance.check(user, AGENT, agent_type)
+        await self.inference_governance.admit(user, AGENT, agent_type)
         deps = self.create_dependencies(trans, user)
 
         if context is None:
