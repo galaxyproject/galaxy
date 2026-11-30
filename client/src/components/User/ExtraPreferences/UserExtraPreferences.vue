@@ -30,6 +30,7 @@ import FormDisplay from "@/components/Form/FormDisplay.vue";
 import LoadingSpan from "@/components/LoadingSpan.vue";
 
 // The app reads these sections at startup, so a change only shows after a reload.
+// Keep in sync with the readers: app/galaxy.js, utils/localization.js and app/addons/sentry.ts.
 const STARTUP_SECTIONS = ["localization", "sentry_replay"];
 
 const MISSING_MESSAGE = "Please provide a value for this option.";
