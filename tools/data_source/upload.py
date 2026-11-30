@@ -53,6 +53,13 @@ def get_file_sources():
     return _file_sources
 
 
+def fetch_problem(url: str, e: Exception) -> UploadProblemException:
+    shown_url = url_without_userinfo(url)
+    # HTTP errors from requests quote the URL they requested, userinfo included.
+    reason = unicodify(e).replace(url, shown_url)
+    return UploadProblemException(f"Unable to fetch {shown_url}\n{reason}")
+
+
 def file_err(msg, dataset):
     # never remove a server-side upload
     if dataset.type not in ("server_dir", "path_paste"):
@@ -127,7 +134,7 @@ def add_file(dataset, registry, output_path: str) -> dict[str, str]:
         try:
             dataset.path = sniff.stream_url_to_file(dataset.path, file_sources=get_file_sources())
         except Exception as e:
-            raise UploadProblemException(f"Unable to fetch {url_without_userinfo(dataset.path)}\n{unicodify(e)}")
+            raise fetch_problem(dataset.path, e)
 
     # See if we have an empty file
     if not os.path.exists(dataset.path):
@@ -200,7 +207,7 @@ def add_composite_file(dataset, registry, output_path, files_path):
             try:
                 temp_name = sniff.stream_url_to_file(path_or_url, file_sources=file_sources)
             except Exception as e:
-                raise UploadProblemException(f"Unable to fetch {url_without_userinfo(path_or_url)}\n{unicodify(e)}")
+                raise fetch_problem(path_or_url, e)
 
             return temp_name, isa_url
 
