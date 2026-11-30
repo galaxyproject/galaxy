@@ -678,6 +678,9 @@ export function getRouter(Galaxy) {
                     {
                         path: "user/extra_preferences",
                         component: UserExtraPreferences,
+                        props: (route) => ({
+                            id: route.query.id,
+                        }),
                         redirect: redirectAnon(),
                     },
                     {
