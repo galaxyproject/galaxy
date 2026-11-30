@@ -29,6 +29,9 @@ HTML_REGEXPS = (
     re.compile(r"<SCRIPT[^>]*>", re.I),
 )
 
+# A local file header, or the (ZIP64) end record of an empty archive.
+ZIP_LEADING_SIGNATURES = (b"PK\x03\x04", b"PK\x05\x06", b"PK\x06\x06")
+
 
 class CompressionChecker(Protocol):
     def __call__(self, file_path: str, check_content: bool = True) -> tuple[bool, bool]: ...
@@ -163,7 +166,7 @@ def check_zip(file_path: str, check_content: bool = True, files=1) -> tuple[bool
     try:
         with open(file_path, "rb") as temp:
             magic_check = temp.read(4)
-        if magic_check not in (b"PK\x03\x04", b"PK\x05\x06", b"PK\x06\x06"):
+        if magic_check not in ZIP_LEADING_SIGNATURES:
             return (False, False)
     except Exception:
         return (False, False)
