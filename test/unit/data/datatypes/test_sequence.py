@@ -6,6 +6,7 @@ import sys
 import pytest
 
 from galaxy.datatypes.sequence import (
+    _toc_count,
     Fasta,
     FastqSanger,
     FastqSolexa,
@@ -54,6 +55,8 @@ def test_fastqsanger_set_meta(fastq_type, input_file):
 
 
 class _SplitDataset:
+    """The shared dataset mocks don't implement get_converted_files_by_type(), needed by the FQTOC path."""
+
     def __init__(self, file_name, sequences=None, fqtoc=None):
         self.file_name = file_name
         self.metadata = Bunch(sequences=sequences)
@@ -112,10 +115,18 @@ def test_fastq_split_with_fqtoc(tmp_path, legacy_float_count, parts):
     else:
         converter = os.path.join(galaxy_directory(), "lib/galaxy/datatypes/converters/fastq_to_fqtoc.py")
         subprocess.check_call([sys.executable, converter, str(input_file), str(toc_file)])
+        with open(toc_file) as f:
+            section = json.load(f)["sections"][0]
+        assert isinstance(section["sequences"], int)
     toc = _SplitDataset(str(toc_file))
     output = _split_and_extract(tmp_path, _SplitDataset(str(input_file), sequences=10, fqtoc=toc), parts)
     assert len(output) == parts
     assert "".join(output) == "".join(READS)
+
+
+@pytest.mark.parametrize("value,expected", [(10, 10), ("10", 10), ("10.0", 10)])
+def test_toc_count(value, expected):
+    assert _toc_count(value) == expected
 
 
 def test_fqtoc_sniffer(tmp_path):

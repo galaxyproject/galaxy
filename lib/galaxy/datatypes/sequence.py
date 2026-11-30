@@ -54,7 +54,11 @@ log = logging.getLogger(__name__)
 
 
 def _toc_count(value: str | int) -> int:
-    """Parse an FQTOC sequence count, which older converters wrote as a float string (e.g. "10.0")."""
+    """Parse an FQTOC sequence count.
+
+    Current converters write an integer, but older ones serialized it as a float string
+    (e.g. "10.0"), which int() cannot read directly.
+    """
     return int(float(value))
 
 
@@ -67,9 +71,11 @@ class SequenceSplitLocations(data.Text):
     The format of the file is JSON::
 
       { "sections" : [
-              { "start" : "x", "end" : "y", "sequences" : "z" },
+              { "start" : "x", "end" : "y", "sequences" : z },
               ...
       ]}
+
+    Older FQTOC files may quote ``sequences`` as a string (sometimes a float like ``"10.0"``).
 
     """
 
@@ -153,7 +159,6 @@ class Sequence(data.Text):
         >>> Sequence.get_sequences_per_file(10, dict(split_mode="to_size", split_size=4))
         [4, 4, 2]
         """
-        total_sequences = int(total_sequences)
         if split_params["split_mode"] == "number_of_parts":
             # legacy basic mode - split into a specified number of parts
             parts = int(split_params["split_size"])
@@ -178,7 +183,8 @@ class Sequence(data.Text):
         # count the sequences so we can split
         # TODO: if metadata is present, take the number of lines / 4
         if input_datasets[0].metadata is not None and input_datasets[0].metadata.sequences is not None:
-            total_sequences = input_datasets[0].metadata.sequences
+            # metadata values can be stored as strings; normalize before the typed helper
+            total_sequences = int(input_datasets[0].metadata.sequences)
         else:
             with compression_utils.get_fileobj(input_datasets[0].get_file_name()) as in_file:
                 total_sequences = sum(1 for line in in_file)

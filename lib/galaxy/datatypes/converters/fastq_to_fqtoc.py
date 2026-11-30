@@ -10,7 +10,7 @@ def main():
     The format of the file is JSON::
 
         { "sections" : [
-                { "start" : "x", "end" : "y", "sequences" : "z" },
+                { "start" : "x", "end" : "y", "sequences" : z },
                 ...
         ]}
 
@@ -33,12 +33,12 @@ def main():
             current_line += 1
             if 0 == current_line % lines_per_chunk:
                 chunk_end = in_file.tell()
-                out_file.write(f'{{"start":"{chunk_begin}","end":"{chunk_end}","sequences":"{sequences}"}},')
+                out_file.write(f'{{"start":"{chunk_begin}","end":"{chunk_end}","sequences":{sequences}}},')
                 chunk_begin = chunk_end
 
         chunk_end = in_file.tell()
         out_file.write(
-            f'{{"start":"{chunk_begin}","end":"{chunk_end}","sequences":"{current_line % lines_per_chunk // 4}"}}'
+            f'{{"start":"{chunk_begin}","end":"{chunk_end}","sequences":{current_line % lines_per_chunk // 4}}}'
         )
         out_file.write("]}\n")
 
