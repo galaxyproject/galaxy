@@ -38,8 +38,8 @@ export const getUserPreferencesModel: (user_id?: string) => UserPreferencesModel
                 config.value.enable_account_interface &&
                 !config.value.use_remote_user &&
                 !config.value.disable_local_accounts
-                    ? localize("Edit your email, addresses and custom parameters or change your public name.")
-                    : localize("Edit your addresses and custom parameters."),
+                    ? localize("Edit your email and addresses or change your public name.")
+                    : localize("Edit your addresses."),
             url: `/api/users/${user_id}/information/inputs`,
             icon: faUser,
             redirect: "/user",
