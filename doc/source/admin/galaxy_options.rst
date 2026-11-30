@@ -6045,6 +6045,19 @@
 :Type: str
 
 
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+``ai_user_daily_token_budget``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+:Description:
+    Maximum number of input and output tokens per user and UTC day
+    across all AI agents and browser plugins. Checked before each
+    request, so concurrent requests can exceed it. Set to 0 for no
+    limit.
+:Default: ``0``
+:Type: int
+
+
 ~~~~~~~~~~~~~~~~~~~~~~
 ``inference_services``
 ~~~~~~~~~~~~~~~~~~~~~~

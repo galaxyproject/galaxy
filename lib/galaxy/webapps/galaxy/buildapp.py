@@ -79,7 +79,7 @@ def app_pair(global_conf, load_app_kwds=None, wsgi_preflight=True, **kwargs):
     # is only built for the web app, which serves the agent API.
     agent_registry = build_agent_registry(app.config)
     app[AgentRegistry] = agent_registry
-    inference_governance = InferenceGovernance(app.config)
+    inference_governance = InferenceGovernance(app.config, app.model)
     app[InferenceGovernance] = inference_governance
     app[AgentService] = AgentService(
         app.config, JobQueryManager(app, app.history_manager), agent_registry, inference_governance

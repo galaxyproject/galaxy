@@ -410,7 +410,7 @@ class ChatAPI:
         if not HAS_AGENTS:
             raise ConfigurationError("AI agent system is not available.")
         assert WorkflowReportAgent is not None
-        self.agent_service.inference_governance.check(user, AGENT, WorkflowReportAgent.agent_type)
+        await self.agent_service.inference_governance.admit(user, AGENT, WorkflowReportAgent.agent_type)
 
         stored = self.workflow_manager.get_stored_accessible_workflow(trans, workflow_id, by_stored_id=not instance)
         if not stored:

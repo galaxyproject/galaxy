@@ -12,9 +12,12 @@ from abc import (
     abstractmethod,
 )
 from collections.abc import (
+    AsyncGenerator,
+    Awaitable,
     Callable,
     Sequence,
 )
+from contextlib import asynccontextmanager
 from dataclasses import (
     dataclass,
     field,
@@ -48,7 +51,10 @@ if TYPE_CHECKING:
     from galaxy.tools import ToolBox
     from galaxy.tools.cache import ToolCache
 
-from pydantic_ai import Agent
+from pydantic_ai import (
+    Agent,
+    RunContext,
+)
 from pydantic_ai.exceptions import UnexpectedModelBehavior
 from pydantic_ai.messages import (
     ModelMessage,
@@ -58,10 +64,16 @@ from pydantic_ai.messages import (
     TextPart,
     UserPromptPart,
 )
+from pydantic_ai.models import (
+    Model,
+    ModelRequestParameters,
+    StreamedResponse,
+)
 from pydantic_ai.models.openai import (
     OpenAIChatModel,
     OpenAIChatModelSettings,
 )
+from pydantic_ai.models.wrapper import WrapperModel
 from pydantic_ai.providers.openai import OpenAIProvider
 from pydantic_ai.settings import ModelSettings
 
@@ -434,6 +446,45 @@ class GalaxyAgentDependencies:
     tool_cache: Optional["ToolCache"] = None
     toolbox: Optional["ToolBox"] = None
     model_factory: Callable[[], Any] | None = None
+    # Records a model call's usage: agent type, model name, input tokens, output tokens.
+    record_usage: Callable[[str, str, int, int], Awaitable[None]] | None = None
+
+
+class UsageRecordingModel(WrapperModel):
+    """Passes each model call's token usage to ``record_usage``; a failed call counts with no tokens."""
+
+    def __init__(self, wrapped: Model, record_usage: Callable[[str, int, int], Awaitable[None]]):
+        super().__init__(wrapped)
+        self._record_usage = record_usage
+
+    async def request(
+        self,
+        messages: list[ModelMessage],
+        model_settings: ModelSettings | None,
+        model_request_parameters: ModelRequestParameters,
+    ) -> ModelResponse:
+        try:
+            response = await super().request(messages, model_settings, model_request_parameters)
+        except Exception:
+            await self._record_usage(self.model_name, 0, 0)
+            raise
+        await self._record_usage(self.model_name, response.usage.input_tokens, response.usage.output_tokens)
+        return response
+
+    @asynccontextmanager
+    async def request_stream(
+        self,
+        messages: list[ModelMessage],
+        model_settings: ModelSettings | None,
+        model_request_parameters: ModelRequestParameters,
+        run_context: RunContext[Any] | None = None,
+    ) -> AsyncGenerator[StreamedResponse]:
+        async with super().request_stream(messages, model_settings, model_request_parameters, run_context) as stream:
+            try:
+                yield stream
+            finally:
+                usage = stream.usage
+                await self._record_usage(self.model_name, usage.input_tokens, usage.output_tokens)
 
 
 class BaseGalaxyAgent(ABC):
@@ -944,6 +995,13 @@ class BaseGalaxyAgent(ABC):
         return self._get_agent_config("model", "gpt-4o-mini")
 
     def _get_model(self):
+        """Get the configured model, recording the usage of each model call when configured."""
+        model = self._build_model()
+        if self.deps.record_usage:
+            model = UsageRecordingModel(model, partial(self.deps.record_usage, self.agent_type))
+        return model
+
+    def _build_model(self):
         """Get the configured model with explicit provider setup.
 
         Supported prefixes: 'anthropic:', 'google:', 'openai:' (or no prefix for OpenAI-compatible).

@@ -2,8 +2,10 @@ import os
 from unittest.mock import patch
 
 import pytest
+from sqlalchemy import select
 
 from galaxy.app_unittest_utils.fake_ai_provider import completion_chunk
+from galaxy.model import InferenceUsage
 from galaxy_test.driver.integration_util import (
     IntegrationTestCase,
     UsesFakeAIProvider,
@@ -124,7 +126,7 @@ class TestVisualizationPluginsApi(FakeAIProviderTestCase):
         stream_options = {"include_usage": True}
         for extra, expected in (
             ({"stream": True, "stream_options": stream_options}, stream_options),
-            ({"stream": True}, None),
+            ({"stream": True}, stream_options),
             ({"stream": False, "stream_options": stream_options}, None),
         ):
             self.fake_ai_provider.clear()
@@ -482,16 +484,53 @@ class TestPluginsGovernance(FakeAIProviderTestCase):
         config["ai_api_base_url"] = cls.fake_ai_provider.base_url()
         config["ai_model"] = "ai_model"
         config["visualization_plugins_directory"] = TEST_VISUALIZATION_PLUGINS_DIR
-        config["inference_services"] = {"jupyterlite": {"rate_limit": "2/minute", "user_attribution_enabled": True}}
+        config["inference_services"] = {"jupyterlite": {"rate_limit": "3/minute", "user_attribution_enabled": True}}
+        config["ai_user_daily_token_budget"] = 5000
 
     def test_rate_limit_per_user_and_attribution(self):
         self.fake_ai_provider.respond_completion()
         user_id = self._get("users/current").json()["id"]
-        for _ in range(2):
+        for _ in range(3):
             self._assert_status_code_is(self._post_payload(_create_chat_payload({"user": "client-user"})), 200)
             assert self.fake_ai_provider.last_body()["user"] == user_id
         response = self._post_payload(_create_chat_payload())
         self._assert_status_code_is(response, 429)
         assert 1 <= int(response.headers["Retry-After"]) <= 60
         with self._different_user("plugin-rate-limit@galaxy.test"):
+            self._assert_status_code_is(self._post_payload(_create_chat_payload()), 200)
+
+    def test_usage_recorded(self):
+        usage = {"prompt_tokens": 11, "completion_tokens": 2, "total_tokens": 13}
+        with self._different_user("plugin-usage@galaxy.test"):
+            user_id = self._app.security.decode_id(self._get("users/current").json()["id"])
+            self.fake_ai_provider.respond_completion(usage=usage)
+            self._assert_status_code_is(self._post_payload(_create_chat_payload()), 200)
+            self.fake_ai_provider.clear()
+            self.fake_ai_provider.respond_stream(
+                completion_chunk("hello"), completion_chunk("", choices=[], usage=usage)
+            )
+            response = self._post_payload(_create_chat_payload({"stream": True}))
+            self._assert_status_code_is(response, 200)
+            assert self.fake_ai_provider.last_body()["stream_options"] == {"include_usage": True}
+            assert "prompt_tokens" not in response.text
+            assert response.text.count("data:") == 2
+            self.fake_ai_provider.clear()
+            self.fake_ai_provider.respond_stream(completion_chunk("hello world"))
+            self._assert_status_code_is(self._post_payload(_create_chat_payload({"stream": True})), 200)
+            with self._app.model.new_session() as session:
+                row = session.scalars(select(InferenceUsage).where(InferenceUsage.user_id == user_id)).one()
+                assert row.scope == "plugin:jupyterlite"
+                assert (row.requests, row.output_tokens, row.estimated) == (3, 2 + 2 + len("hello world") // 4, 1)
+                assert row.input_tokens > 22
+
+    def test_daily_budget(self):
+        with self._different_user("plugin-budget@galaxy.test"):
+            self.fake_ai_provider.respond_completion(
+                usage={"prompt_tokens": 5000, "completion_tokens": 1, "total_tokens": 5001}
+            )
+            self._assert_status_code_is(self._post_payload(_create_chat_payload()), 200)
+            response = self._post_payload(_create_chat_payload())
+            self._assert_status_code_is(response, 429)
+            assert "budget" in response.json()["err_msg"]
+        with self._different_user("plugin-budget-other@galaxy.test"):
             self._assert_status_code_is(self._post_payload(_create_chat_payload()), 200)

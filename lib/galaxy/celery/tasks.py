@@ -759,6 +759,12 @@ def prune_history_audit_table(sa_session: galaxy_scoped_session):
     model.HistoryAudit.prune(sa_session)
 
 
+@galaxy_task(action="pruning inference usage table")
+def prune_inference_usage(sa_session: galaxy_scoped_session):
+    """Remove inference usage older than 90 days."""
+    model.InferenceUsage.prune(sa_session)
+
+
 @galaxy_task(action="cleaning up Kombu SQLAlchemy transport")
 def prune_kombu_sqla_transport(config: GalaxyAppConfiguration):
     """Delete fully-consumed rows from the Kombu SQLAlchemy transport tables.
