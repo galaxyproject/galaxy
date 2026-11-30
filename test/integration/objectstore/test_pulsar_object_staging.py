@@ -222,7 +222,9 @@ class TestPulsarObjectStagingStream(BaseObjectStoreIntegrationTestCase):
         output = self.dataset_populator.get_history_dataset_content(history_id, dataset=run["outputs"][0])
         assert output == SEQUENCES_CONTENT
         self._assert_transferred_as_the_mode_says()
-        assert bool(self._cached_files_of(hda)) is self.caches_staged_inputs
+        assert os.path.exists(self._cache_path(hda)) is self.caches_staged_inputs
+        # Never cached one at a time: a partly cached directory would look complete to later readers.
+        assert self._cached_extra_files_of(hda) == []
 
     def _assert_transferred_as_the_mode_says(self):
         """Inputs were transferred by redirect in redirect mode, and streamed from the store in stream mode."""
@@ -242,12 +244,13 @@ class TestPulsarObjectStagingStream(BaseObjectStoreIntegrationTestCase):
     def _cache_path(self, hda_dict):
         return self._app.object_store.get_filename(self._hda(hda_dict).dataset, sync_cache=False)
 
-    def _cached_files_of(self, hda_dict):
-        """Cached files of the dataset, its primary file and extra files alike (stored by uuid)."""
+    def _cached_extra_files_of(self, hda_dict):
+        """Cached files in the dataset's extra files directory."""
         dataset = self._hda(hda_dict).dataset
         assert dataset is not None
+        directory = f"{os.sep}{dataset.extra_files_path_name}{os.sep}"
         cached = (os.path.join(root, f) for root, _, files in os.walk(self.object_store_cache_path) for f in files)
-        return [path for path in cached if str(dataset.uuid) in path]
+        return [path for path in cached if directory in path]
 
     def _reset_cache(self):
         for root, _, files in os.walk(self.object_store_cache_path):
