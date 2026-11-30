@@ -270,25 +270,6 @@ $ui-margin-horizontal-large: $margin-v * 2;
         -webkit-appearance: none;
         -moz-border-radius: $border-radius-base;
     }
-    .select2-container {
-        width: 100%;
-        .select2-choice {
-            @extend .ui-input;
-            background-image: none;
-            background: transparent;
-            -webkit-appearance: none;
-            -moz-border-radius: $border-radius-base;
-            line-height: 1.5rem;
-            .select2-arrow {
-                display: none;
-            }
-        }
-    }
-    .select2-container-multi {
-        .select2-choices {
-            @extend .ui-input;
-        }
-    }
 }
 
 .ui-select-multiple {
