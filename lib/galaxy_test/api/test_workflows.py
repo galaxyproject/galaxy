@@ -1590,7 +1590,8 @@ steps:
             self._assert_status_code_is(response, 400)
             assert "upgrade messages" in response.json()["err_msg"]
             request["allow_tool_state_corrections"] = True
-            self.workflow_populator.invoke_workflow_raw(workflow_id, request, assert_ok=True)
+            invocation = self.workflow_populator.invoke_workflow_raw(workflow_id, request, assert_ok=True).json()
+            self.workflow_populator.wait_for_invocation_and_completion(invocation["id"])
 
             self._change_editor_tool_form(
                 editor["steps"]["0"],
@@ -1603,7 +1604,11 @@ steps:
             assert state["test_parameter"] is True
             assert state["integer_parameter"] == "5"
             assert not self._download_workflow(workflow_id, style="run", history_id=history_id)["has_upgrade_messages"]
-            self.workflow_populator.invoke_workflow_raw(workflow_id, {"history_id": history_id}, assert_ok=True)
+            invocation = self.workflow_populator.invoke_workflow_raw(
+                workflow_id, {"history_id": history_id}, assert_ok=True
+            ).json()
+            self.workflow_populator.wait_for_invocation_and_completion(invocation["id"])
+            self.dataset_populator.wait_for_history_jobs(history_id, assert_ok=True)
 
     def test_refactor(self):
         workflow_id = self.workflow_populator.upload_yaml_workflow("""
