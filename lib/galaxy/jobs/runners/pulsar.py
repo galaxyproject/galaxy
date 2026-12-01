@@ -1024,7 +1024,7 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
             completed_normally = state not in [model.Job.states.ERROR, model.Job.states.DELETED]
             if completed_normally and state == model.Job.states.STOPPED:
                 # Discard pulsar exit code (probably -9), we know the user stopped the job
-                log.debug("Setting exit code for stopped job {job_wrapper.job_id} to 0 (was {exit_code})")
+                log.debug(f"Setting exit code for stopped job {job_wrapper.job_id} to 0 (was {exit_code})")
                 exit_code = 0
             elif (
                 completed_normally
