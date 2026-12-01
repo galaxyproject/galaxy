@@ -22,6 +22,7 @@ from galaxy.job_execution.compute_environment import (
     ProtectedInputsComputeEnvironment,
 )
 from galaxy.job_execution.protection import (
+    PLAN_FILENAME,
     ProtectedFile,
     ProtectedInput,
     ProtectionError,
@@ -112,6 +113,19 @@ def _protected_input(tmp_path, service, user, key_ref, dataset_id=1, plaintext=P
     )
 
 
+def _write_plan(plan: ProtectionPlan) -> str:
+    """Write ``plan`` where Galaxy does, in the job's configs directory."""
+    configs_directory = os.path.join(plan.job_directory, "configs")
+    os.makedirs(configs_directory, exist_ok=True)
+    plan_path = os.path.join(configs_directory, PLAN_FILENAME)
+    plan.write(plan_path)
+    return plan_path
+
+
+def _stage_inputs(runtime: Crypt4GHJobRuntime) -> None:
+    runtime.stage_inputs(_write_plan(runtime.plan))
+
+
 def _plan(tmp_path, service, key_ref, inputs, **recryptor) -> ProtectionPlan:
     (tmp_path / "job").mkdir(exist_ok=True)
     return ProtectionPlan(
@@ -130,7 +144,7 @@ def test_stage_inputs_decrypts_with_a_job_key(tmp_path, service, user):
     ]
     plan = _plan(tmp_path, service, key_ref, inputs)
 
-    Crypt4GHJobRuntime(plan).stage_inputs()
+    _stage_inputs(Crypt4GHJobRuntime(plan))
 
     assert open(inputs[0].primary.staged_path, "rb").read() == PLAINTEXT
     assert open(inputs[1].primary.staged_path, "rb").read() == b"second input"
@@ -149,7 +163,7 @@ def test_stage_inputs_decrypts_extra_files(tmp_path, service, user):
     protected_input = _protected_input(
         tmp_path, service, user, key_ref, extra_files={"index.html": b"<html/>", "sub/part.txt": b"part"}
     )
-    Crypt4GHJobRuntime(_plan(tmp_path, service, key_ref, [protected_input])).stage_inputs()
+    _stage_inputs(Crypt4GHJobRuntime(_plan(tmp_path, service, key_ref, [protected_input])))
     staged_extra = protected_input.staged_extra_files_path
     assert open(os.path.join(staged_extra, "index.html"), "rb").read() == b"<html/>"
     assert open(os.path.join(staged_extra, "sub", "part.txt"), "rb").read() == b"part"
@@ -172,7 +186,7 @@ def test_stage_inputs_decrypts_stored_metadata_files(tmp_path, service, user):
         )
     }
 
-    Crypt4GHJobRuntime(_plan(tmp_path, service, key_ref, [protected_input])).stage_inputs()
+    _stage_inputs(Crypt4GHJobRuntime(_plan(tmp_path, service, key_ref, [protected_input])))
 
     assert open(protected_input.staged_metadata_file("bam_index"), "rb").read() == b"index"
 
@@ -187,7 +201,7 @@ def test_stage_inputs_creates_the_metadata_files_of_inputs_stored_without(tmp_pa
     plan.datatypes_config = str(tmp_path / "datatypes.xml")
     registry.to_xml_file(path=plan.datatypes_config)
 
-    Crypt4GHJobRuntime(plan).stage_inputs()
+    _stage_inputs(Crypt4GHJobRuntime(plan))
 
     staged_metadata_files = os.path.dirname(_staged_metadata_file(protected_input, "bam_index"))
     # BAMs store any index, CSI included, as bam_index.
@@ -255,7 +269,7 @@ def test_extra_files_can_use_another_compute_key(tmp_path, service, user):
     protected_input.key_ref = renewed_key_ref
     protected_input.extra_files["part.txt"].key_ref = job_key_ref
 
-    Crypt4GHJobRuntime(_plan(tmp_path, service, renewed_key_ref, [protected_input])).stage_inputs()
+    _stage_inputs(Crypt4GHJobRuntime(_plan(tmp_path, service, renewed_key_ref, [protected_input])))
 
     assert open(protected_input.primary.staged_path, "rb").read() == PLAINTEXT
     assert open(os.path.join(protected_input.staged_extra_files_path, "part.txt"), "rb").read() == b"part"
@@ -273,7 +287,7 @@ def test_missing_tls_files_are_reported_by_setting(tmp_path, service, user):
         ca_cert=str(tmp_path / "missing-ca.pem"),
     )
     with pytest.raises(ProtectionError, match="crypt4gh_recryptor_ca_cert doesn't exist on the compute host"):
-        Crypt4GHJobRuntime(plan).stage_inputs()
+        _stage_inputs(Crypt4GHJobRuntime(plan))
     assert service.requests == []
 
 
@@ -282,8 +296,7 @@ def test_stage_command_errors_dont_reveal_the_service_address(tmp_path, service,
     plan = _plan(tmp_path, service, key_ref, [_protected_input(tmp_path, service, user, key_ref)], retries=0)
     # Nothing listens there.
     plan.recryptor.url = "https://127.0.0.1:9"
-    plan_path = str(tmp_path / "plan.json")
-    plan.write(plan_path)
+    plan_path = _write_plan(plan)
 
     assert run("stage-in", plan_path) == 1
 
@@ -296,13 +309,12 @@ def test_stage_command_errors_dont_reveal_the_service_address(tmp_path, service,
 def test_unexpected_stage_errors_dont_reveal_their_message(tmp_path, service, user, capsys, monkeypatch):
     key_ref = service.get_compute_key_info(user.public)
     plan = _plan(tmp_path, service, key_ref, [_protected_input(tmp_path, service, user, key_ref)])
-    plan_path = str(tmp_path / "plan.json")
-    plan.write(plan_path)
+    plan_path = _write_plan(plan)
 
     # Not in the source line the traceback shows.
     data = "decrypted content"
 
-    def fail(self):
+    def fail(self, plan_path):
         raise OSError(data)
 
     monkeypatch.setattr(Crypt4GHJobRuntime, "stage_inputs", fail)
@@ -327,8 +339,7 @@ def test_verbose_errors_show_the_cause(tmp_path, service, user, capsys):
         verbose_errors=True,
     )
     plan.recryptor.url = "https://127.0.0.1:9"
-    plan_path = str(tmp_path / "plan.json")
-    plan.write(plan_path)
+    plan_path = _write_plan(plan)
 
     assert run("stage-in", plan_path) == 1
 
@@ -379,7 +390,7 @@ def test_unlisted_extra_files_are_refused(tmp_path, service, user):
         f.write(b"cannot be decrypted")
     runtime = Crypt4GHJobRuntime(_plan(tmp_path, service, key_ref, [protected_input]))
     with pytest.raises(ProtectionError, match="extra files"):
-        runtime.stage_inputs()
+        _stage_inputs(runtime)
     assert service.requests == []
 
 
@@ -417,7 +428,7 @@ def test_stage_inputs_failures_leave_no_plaintext(tmp_path, service, user, setup
     plan = _plan(tmp_path, service, plan_key_ref, [good_input, bad_input], retries=1)
 
     with pytest.raises(ProtectionError, match=message):
-        Crypt4GHJobRuntime(plan).stage_inputs()
+        _stage_inputs(Crypt4GHJobRuntime(plan))
     assert not os.path.exists(os.path.join(plan.protected_directory, "inputs"))
 
 
@@ -430,7 +441,7 @@ def test_inputs_can_use_different_compute_keys(tmp_path, service, user):
         _protected_input(tmp_path, service, user, new_key_ref, dataset_id=2, plaintext=b"newer"),
     ]
     plan = _plan(tmp_path, service, new_key_ref, inputs)
-    Crypt4GHJobRuntime(plan).stage_inputs()
+    _stage_inputs(Crypt4GHJobRuntime(plan))
     assert open(inputs[1].primary.staged_path, "rb").read() == b"newer"
     state = json.load(open(os.path.join(plan.protected_directory, STATE_FILENAME)))
     assert state["key_ref"] == new_key_ref
@@ -441,7 +452,7 @@ def test_transient_errors_are_retried(tmp_path, service, user):
     key_ref = service.get_compute_key_info(user.public)
     protected_input = _protected_input(tmp_path, service, user, key_ref)
     service.failures["recrypt_header_to_job_key"] = [503, 502]
-    Crypt4GHJobRuntime(_plan(tmp_path, service, key_ref, [protected_input], retries=2)).stage_inputs()
+    _stage_inputs(Crypt4GHJobRuntime(_plan(tmp_path, service, key_ref, [protected_input], retries=2)))
     assert open(protected_input.primary.staged_path, "rb").read() == PLAINTEXT
     assert len(service.requests) == 3
 
@@ -451,7 +462,7 @@ def test_key_material_is_never_logged(tmp_path, service, user, caplog):
     protected_input = _protected_input(tmp_path, service, user, key_ref)
     with caplog.at_level(logging.DEBUG):
         logging.getLogger().setLevel(logging.DEBUG)
-        Crypt4GHJobRuntime(_plan(tmp_path, service, key_ref, [protected_input])).stage_inputs()
+        _stage_inputs(Crypt4GHJobRuntime(_plan(tmp_path, service, key_ref, [protected_input])))
     assert not [record for record in caplog.records if record.name.startswith("crypt4gh")]
     assert protected_input.primary.compute_header not in caplog.text
 
@@ -461,8 +472,7 @@ def test_stage_command_reports_failures(tmp_path, service, user):
     protected_input = _protected_input(tmp_path, service, user, key_ref)
     protected_input.key_ref = "cnk:unknown"
     plan = _plan(tmp_path, service, key_ref, [protected_input])
-    plan_path = str(tmp_path / "plan.json")
-    plan.write(plan_path)
+    plan_path = _write_plan(plan)
     assert os.stat(plan_path).st_mode & 0o777 == 0o600
 
     assert run("stage-in", plan_path) == 1
@@ -482,11 +492,39 @@ def test_stage_command_reports_missing_plan(tmp_path):
     assert not (job_directory / "metadata" / "outputs_populated" / "traceback.txt").exists()
 
 
+def test_stage_in_moves_the_plan_out_of_reach_of_the_tool(tmp_path, service, user):
+    key_ref = service.get_compute_key_info(user.public)
+    plan = _plan(tmp_path, service, key_ref, [_protected_input(tmp_path, service, user, key_ref)])
+    plan_path = _write_plan(plan)
+
+    assert run("stage-in", plan_path) == 0
+
+    # The tool can read the configs directory, not the protected one.
+    assert not os.path.exists(plan_path)
+    staged_path = os.path.join(plan.protected_directory, PLAN_FILENAME)
+    assert ProtectionPlan.read(staged_path) == plan
+    assert os.stat(staged_path).st_mode & 0o777 == 0o600
+
+
+def test_stage_in_keeps_the_plan_in_place_when_it_fails(tmp_path, service, user):
+    key_ref = service.get_compute_key_info(user.public)
+    protected_input = _protected_input(tmp_path, service, user, key_ref)
+    protected_input.key_ref = "cnk:unknown"
+    plan = _plan(tmp_path, service, key_ref, [protected_input])
+    plan_path = _write_plan(plan)
+
+    assert run("stage-in", plan_path) == 1
+
+    assert ProtectionPlan.read(plan_path) == plan
+    # The tool doesn't run, the cleanup still finds the plan.
+    assert run("cleanup", plan_path) == 0
+    assert not os.path.exists(plan.protected_directory)
+
+
 def test_cleanup_removes_plaintext(tmp_path, service, user):
     key_ref = service.get_compute_key_info(user.public)
     plan = _plan(tmp_path, service, key_ref, [_protected_input(tmp_path, service, user, key_ref)])
-    plan_path = str(tmp_path / "plan.json")
-    plan.write(plan_path)
+    plan_path = _write_plan(plan)
 
     assert run("stage-in", plan_path) == 0
     assert run("cleanup-inputs", plan_path) == 0
@@ -500,8 +538,7 @@ def test_cleanup_removes_plaintext(tmp_path, service, user):
 def test_cleanup_keeps_outputs_linked_to_inputs(tmp_path, service, user):
     key_ref = service.get_compute_key_info(user.public)
     plan = _plan(tmp_path, service, key_ref, [_protected_input(tmp_path, service, user, key_ref)])
-    plan_path = str(tmp_path / "plan.json")
-    plan.write(plan_path)
+    plan_path = _write_plan(plan)
     assert run("stage-in", plan_path) == 0
     staged_path = plan.inputs[0].primary.staged_path
     outputs = tmp_path / "job" / "outputs"
@@ -530,8 +567,7 @@ def test_cleanup_keeps_outputs_linked_to_inputs(tmp_path, service, user):
 def test_cleanup_removes_links_to_metadata_files_the_job_did_not_create(tmp_path, service, user):
     key_ref = service.get_compute_key_info(user.public)
     plan = _plan(tmp_path, service, key_ref, [_protected_input(tmp_path, service, user, key_ref)])
-    plan_path = str(tmp_path / "plan.json")
-    plan.write(plan_path)
+    plan_path = _write_plan(plan)
     assert run("stage-in", plan_path) == 0
     working = tmp_path / "job" / "working"
     working.mkdir()
@@ -548,7 +584,7 @@ def _staged_runtime(tmp_path, service, user):
     key_ref = service.get_compute_key_info(user.public)
     plan = _plan(tmp_path, service, key_ref, [_protected_input(tmp_path, service, user, key_ref)])
     runtime = Crypt4GHJobRuntime(plan)
-    runtime.stage_inputs()
+    _stage_inputs(runtime)
     service.requests.clear()
     return runtime, key_ref
 

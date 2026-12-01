@@ -49,7 +49,10 @@ which runs in two modes:
    re-encrypt each input header to that key, and decrypts the inputs into
    `<job directory>/_protected/inputs/`, with a `umask` of `077`. Metadata files
    of the inner format, such as BAM indexes, are decrypted with the input when it
-   has them (see below), and otherwise created there from the decrypted input. The tool's
+   has them (see below), and otherwise created there from the decrypted input. It
+   then moves the protection plan, which holds the compute headers, from `configs`,
+   which tools read, into `_protected`, where the steps after the tool read it (see
+   [Deployment requirements](#deployment-requirements) for the containers). The tool's
    command line points at these plaintext copies. If this step fails, the tool
    does not run and the job fails with "Galaxy failed to prepare this job, so
    the tool was not run".
@@ -124,8 +127,11 @@ decrypts and encrypts the data. The following are **outside** the protection:
 - **Direct calls to the compute service.** The compute service does not
   authenticate its callers. A process on a host allowed to reach its re-encryption
   routes, holding a header encrypted to a compute key, can re-encrypt it to a key
-  of its choice. Restrict which hosts can reach these routes (see
-  [Compute service](#compute-service)) and isolate jobs from each other.
+  of its choice. With the encrypted dataset, that's the plaintext of the whole
+  dataset, until the compute keypair expires. Restrict which hosts can reach these
+  routes (see [Compute service](#compute-service)) and isolate jobs from each other.
+  Without containers, tools can read the compute headers of their inputs in the job
+  directory.
 
 ## Deployment requirements
 
@@ -135,8 +141,10 @@ Singularity). Other destinations can run protected jobs when they meet the
 requirements below, for example for development or evaluation, but aren't
 covered by that support.
 
-- **Job isolation.** Jobs must not be able to read each other's job directories:
-  run jobs as the real user, in containers, or on Pulsar.
+- **Job isolation.** Jobs must not be able to read each other's job directories,
+  including the protection plans and decrypted inputs in them: run jobs as the real
+  user, in containers, or on Pulsar. The job files are only readable by their owner,
+  which doesn't separate jobs running as the same system user.
 - **No network egress** from jobs, and a vetted set of tools on the destinations
   that run protected jobs. Use [TPV](https://total-perspective-vortex.readthedocs.io/)
   or tool destination rules to route jobs reading encrypted datasets to them.
@@ -146,7 +154,13 @@ covered by that support.
 - **Job destinations** need extended metadata and outputs written to the job
   directory. See [Job destinations](#job-destinations).
 - **Containers.** Custom `docker_volumes` or `singularity_volumes` must still
-  include `$defaults`, which mounts the decrypted inputs of protected jobs.
+  include `$defaults`, which mounts the decrypted inputs of protected jobs. On
+  destinations other than Pulsar, `$defaults` also mounts the Galaxy root
+  directory, the directories of disk object stores and, unless the destination
+  sets `tmp_dir`, the host's `$TMPDIR`: keep `job_working_directory` outside all
+  of them (by default it is under the Galaxy root, in `database/jobs_directory`),
+  or tools can read the job directories, including the protection plans with their
+  compute headers and the files of other jobs.
 - **The `crypt4gh` Python package** must be installed wherever jobs run. See
   [Installation](#installation).
 - **A private object store** for encrypted data is recommended. It is not

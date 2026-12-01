@@ -4,7 +4,8 @@ Galaxy authorizes a protected job when preparing it and writes a
 :class:`ProtectionPlan` into the job's configs directory. On the compute host,
 outside of any tool container, the plan is used to decrypt the inputs into the
 job's ``_protected`` directory before the tool runs, and to remove that plaintext
-again afterwards.
+again afterwards. Once the inputs are decrypted, the plan moves into ``_protected``
+too: it holds the compute headers of the inputs, and tools read the configs directory.
 
 Crypt4GH is the only protection scheme: the plan, :mod:`.crypt4gh` and the grants of
 :mod:`galaxy.managers.dataset_protection` are Crypt4GH's. The scheme recorded on jobs
@@ -158,6 +159,22 @@ def write_private_file(path: str, content: str) -> None:
 def protected_directory(job_directory: str) -> str:
     # Next to working/ rather than inside it, so output discovery never sees decrypted inputs.
     return os.path.join(job_directory, PROTECTED_DIRECTORY_NAME)
+
+
+def plan_job_directory(plan_path: str) -> str:
+    """The job directory of the plan at ``plan_path``, in the job's configs directory."""
+    return os.path.dirname(os.path.dirname(os.path.abspath(plan_path)))
+
+
+def protected_plan_path(plan_path: str) -> str:
+    """Where the plan at ``plan_path`` is moved to once the inputs are decrypted, out of the tool's reach."""
+    return os.path.join(protected_directory(plan_job_directory(plan_path)), PLAN_FILENAME)
+
+
+def read_plan(plan_path: str) -> "ProtectionPlan":
+    """The plan of the job, wherever it is: moved once the inputs are decrypted, still at ``plan_path`` otherwise."""
+    moved_path = protected_plan_path(plan_path)
+    return ProtectionPlan.read(moved_path if os.path.exists(moved_path) else plan_path)
 
 
 def protected_inputs_directory(job_directory: str) -> str:

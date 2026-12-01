@@ -1,8 +1,9 @@
 """Entry point run on the compute host to stage and clean up protected job inputs.
 
 ``galaxy-protected-stage stage-in <plan>`` runs before the tool, outside of any tool
-container. ``cleanup-inputs`` runs right after the tool, and ``cleanup`` once the
-outputs have been collected.
+container, and moves the plan out of the tool's reach once the inputs are decrypted.
+``cleanup-inputs`` runs right after the tool, and ``cleanup`` once the outputs have been
+collected, both with the moved plan.
 """
 
 import argparse
@@ -11,8 +12,10 @@ import os
 import sys
 
 from galaxy.job_execution.protection import (
+    plan_job_directory,
     ProtectionError,
     ProtectionPlan,
+    read_plan,
     user_message,
     user_traceback,
 )
@@ -36,15 +39,15 @@ def _report(job_directory: str, relative_path: str, message: str) -> None:
 
 
 def run(command: str, plan_path: str) -> int:
-    # The plan lives in <job directory>/configs/, failures are reported even when it can't be read.
-    job_directory = os.path.dirname(os.path.dirname(os.path.abspath(plan_path)))
+    # Failures are reported even when the plan can't be read.
+    job_directory = plan_job_directory(plan_path)
     plan: ProtectionPlan | None = None
     try:
-        plan = ProtectionPlan.read(plan_path)
+        plan = ProtectionPlan.read(plan_path) if command == "stage-in" else read_plan(plan_path)
         job_directory = plan.job_directory
         runtime = Crypt4GHJobRuntime(plan)
         if command == "stage-in":
-            runtime.stage_inputs()
+            runtime.stage_inputs(plan_path)
         elif command == "cleanup-inputs":
             runtime.cleanup_inputs()
         else:
