@@ -162,6 +162,9 @@ class OneDriveFileSourceConfiguration(OAuth2FileSourceConfiguration, StrictModel
     drive_mode: Literal["appfolder", "full"] = "appfolder"
 
 
+S3AddressingStyle = Literal["virtual", "path"]
+
+
 class S3FSConfigMixin:
     @field_validator("bucket", mode="before")
     @classmethod
@@ -177,7 +180,7 @@ class S3FSFileSourceTemplateConfiguration(S3FSConfigMixin, StrictModel):
     key: str | TemplateExpansion | None = None
     bucket: str | TemplateExpansion | None = None
     writable: bool | TemplateExpansion = False
-    addressing_style: Literal["auto", "virtual", "path"] | None = None
+    addressing_style: S3AddressingStyle | None = None
     template_start: str | None = None
     template_end: str | None = None
 
@@ -190,7 +193,7 @@ class S3FSFileSourceConfiguration(S3FSConfigMixin, StrictModel):
     key: str | None = None
     bucket: str | None = None
     writable: bool = False
-    addressing_style: Literal["auto", "virtual", "path"] | None = None
+    addressing_style: S3AddressingStyle | None = None
 
 
 class FtpConfigMixin:
