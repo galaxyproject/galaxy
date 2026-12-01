@@ -604,7 +604,11 @@ class JobHandlerQueue(BaseJobHandlerQueue):
             .join(model.HistoryDatasetAssociation)
             .join(model.Dataset)
             .filter(
-                and_(model.Job.state == model.Job.states.NEW, model.Dataset.state.in_(model.Dataset.non_ready_states))
+                and_(
+                    model.Job.state == model.Job.states.NEW,
+                    model.Dataset.state.in_(model.Dataset.non_ready_states),
+                    *self._input_can_become_ready(model.HistoryDatasetAssociation),
+                )
             )
             .subquery()
         )
@@ -615,7 +619,11 @@ class JobHandlerQueue(BaseJobHandlerQueue):
             .join(model.LibraryDatasetDatasetAssociation)
             .join(model.Dataset)
             .filter(
-                and_(model.Job.state == model.Job.states.NEW, model.Dataset.state.in_(model.Dataset.non_ready_states))
+                and_(
+                    model.Job.state == model.Job.states.NEW,
+                    model.Dataset.state.in_(model.Dataset.non_ready_states),
+                    *self._input_can_become_ready(model.LibraryDatasetDatasetAssociation),
+                )
             )
             .subquery()
         )
@@ -684,6 +692,21 @@ class JobHandlerQueue(BaseJobHandlerQueue):
         return jobs_to_check, next_ready_job_cursors
 
     @staticmethod
+    def _input_can_become_ready(
+        input_association: type[model.HistoryDatasetAssociation] | type[model.LibraryDatasetDatasetAssociation],
+    ) -> tuple["ColumnExpressionArgument[bool]", ...]:
+        """Conditions for an input that a job may keep waiting for.
+
+        A deleted or purged input never becomes ready. Its job is selected, and
+        ``__filter_jobs_with_invalid_input_states`` pauses or fails it.
+        """
+        return (
+            input_association.deleted.is_not(true()),
+            model.Dataset.deleted.is_not(true()),
+            model.Dataset.purged.is_not(true()),
+        )
+
+    @staticmethod
     def _ready_job_partition(job: model.Job) -> ReadyJobPartition:
         return job.user_id, job.session_id if job.user_id is None else None
 
@@ -734,7 +757,7 @@ class JobHandlerQueue(BaseJobHandlerQueue):
         jobs_to_fail = defaultdict(list)
         jobs_to_ignore = defaultdict(list)
         for job_id, hda_deleted, hda_state, hda_name, dataset_deleted, dataset_purged, dataset_state in queries:
-            if hda_deleted or dataset_deleted:
+            if hda_deleted or dataset_deleted or dataset_purged:
                 if dataset_purged:
                     # If the dataset has been purged we can't resume the job by undeleting the input
                     jobs_to_fail[job_id].append(f"Input dataset '{hda_name}' was deleted before the job started")

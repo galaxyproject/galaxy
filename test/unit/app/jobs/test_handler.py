@@ -177,6 +177,20 @@ class HandlerHarness:
         session.commit()
         return job.id
 
+    def delete_input(self, job_id, purge=False):
+        job = self.app.model.context.get(model.Job, job_id)
+        hda = job.input_datasets[0].dataset
+        hda.deleted = True
+        if purge:
+            hda.dataset.deleted = True
+            hda.dataset.purged = True
+        self.app.model.context.commit()
+
+    def purge_input_dataset(self, job_id):
+        job = self.app.model.context.get(model.Job, job_id)
+        job.input_datasets[0].dataset.dataset.purged = True
+        self.app.model.context.commit()
+
     def poll(self):
         self.attempts.clear()
         self.selected.clear()
@@ -383,6 +397,23 @@ def test_input_validity_activation_and_handler_ownership(handler):
     session = handler.app.model.context
     assert session.get(model.Job, invalid).state == "paused"
     assert [session.get(model.Job, job).state for job in (foreign, unready, inactive)] == ["new"] * 3
+
+
+@pytest.mark.parametrize("handler", ["sqlite", "postgresql"], indirect=True)
+@pytest.mark.parametrize("input_state", sorted(model.Dataset.non_ready_states))
+def test_input_deleted_while_not_ready(handler, input_state):
+    waiting, deleted, purged, only_dataset_purged = (
+        handler.job(handler.user(), input_state=input_state) for _ in range(4)
+    )
+    handler.delete_input(deleted)
+    handler.delete_input(purged, purge=True)
+    handler.purge_input_dataset(only_dataset_purged)
+    handler.poll()
+    session = handler.app.model.context
+    states = [session.get(model.Job, job).state for job in (waiting, deleted, purged, only_dataset_purged)]
+    assert states == ["new", "paused", "error", "error"]
+    assert "was deleted before the job started" in session.get(model.Job, purged).info
+    assert handler.dispatched == []
 
 
 def test_resubmitted_jobs_bypass_ready_window(handler):
