@@ -3312,11 +3312,11 @@ galaxy:
   # AI model to enable the wizard. Global fallback for all AI agents.
   #ai_model: gpt-4o
 
-  # Name of the visualization plugin to use as Galaxy AI's chat
-  # assistant (e.g. "olit"). The plugin must declare a webcomponent
-  # entry point and support the Galaxy AI chat plugin interface. When
-  # configured, the selected plugin is excluded from the visualization
-  # list. If unset, Galaxy uses its built-in AI assistant.
+  # Name of the browser plugin to use as Galaxy AI's chat assistant
+  # (e.g. "olit"). The plugin must declare a webcomponent entry point
+  # and support the Galaxy AI chat plugin interface. When configured,
+  # the selected plugin is excluded from the visualization list. If
+  # unset, Galaxy uses its built-in AI assistant.
   #ai_chat_plugin: null
 
   # Configuration for AI inference services used by agents and
