@@ -1,4 +1,5 @@
 import logging
+import re
 from collections.abc import Callable
 from datetime import datetime
 from enum import StrEnum
@@ -1020,11 +1021,26 @@ class MessageEmailNotificationTemplateBuilder(EmailNotificationTemplateBuilder):
         return f"[Galaxy] New message: {content.subject}"
 
 
+# A Markdown link target that is a path on this Galaxy, but not a protocol-relative URL.
+RELATIVE_MARKDOWN_LINK = re.compile(r"\]\(/(?!/)")
+
+
 class WorkflowCompletionEmailNotificationTemplateBuilder(MessageEmailNotificationTemplateBuilder):
+    content_model: type[WorkflowCompletionNotificationContent | ToolCompletionNotificationContent] = (
+        WorkflowCompletionNotificationContent
+    )
+
     def get_content(self, template_format: TemplateFormats) -> AnyNotificationContent:
-        content = WorkflowCompletionNotificationContent.model_validate(self.notification.content)
-        content.message = self.markdown_to[template_format](content.message)
+        content = self.content_model.model_validate(self.notification.content)
+        content.message = self.markdown_to[template_format](self._absolute_links(content.message))
         return content
+
+    def _absolute_links(self, message: str) -> str:
+        """Completion messages link to Galaxy pages by path; an email needs the server's URL in front."""
+        galaxy_url = self.notification.galaxy_url
+        if not galaxy_url:
+            return message
+        return RELATIVE_MARKDOWN_LINK.sub(lambda _: f"]({galaxy_url.rstrip('/')}/", message)
 
     def get_subject(self) -> str:
         content = cast(WorkflowCompletionNotificationContent, self.get_content(TemplateFormats.TXT))
@@ -1035,10 +1051,7 @@ class WorkflowCompletionEmailNotificationTemplateBuilder(MessageEmailNotificatio
 
 
 class ToolCompletionEmailNotificationTemplateBuilder(WorkflowCompletionEmailNotificationTemplateBuilder):
-    def get_content(self, template_format: TemplateFormats) -> AnyNotificationContent:
-        content = ToolCompletionNotificationContent.model_validate(self.notification.content)
-        content.message = self.markdown_to[template_format](content.message)
-        return content
+    content_model = ToolCompletionNotificationContent
 
 
 class NewSharedItemEmailNotificationTemplateBuilder(EmailNotificationTemplateBuilder):
