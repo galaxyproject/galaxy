@@ -53,6 +53,7 @@ import magic  # isort:skip
 
 if TYPE_CHECKING:
     from .data import Data
+    from .registry import Registry
 
 log = logging.getLogger(__name__)
 
@@ -621,7 +622,7 @@ def guess_ext_from_file_name(fname, registry, requested_ext="auto"):
 
 def infer_ext_from_file_name(
     uploaded_file_name: str,
-    datatypes_registry,
+    datatypes_registry: "Registry",
     ext: str = "auto",
     compressed_type: str | None = None,
     decompressed: bool = False,
@@ -630,7 +631,7 @@ def infer_ext_from_file_name(
 
     The name is looked up in the registry's ``<infer_from>`` suffixes and its registered extensions.
     ``ext`` is returned unchanged unless it is one of ``UNRESOLVED_EXTENSIONS`` and the name maps to
-    a more specific datatype. When the content was decompressed (``decompressed`` and
+    a more specific *registered* extension. When the content was decompressed (``decompressed`` and
     ``compressed_type``) the compression suffix is dropped from the name first, so decompressed
     content never gets a compressed datatype.
     """
@@ -641,8 +642,17 @@ def infer_ext_from_file_name(
         compression_suffix = f".{COMPRESSED_FORMAT_EXTENSIONS.get(compressed_type, compressed_type)}"
         if name.endswith(compression_suffix):
             name = name[: -len(compression_suffix)]
-    inferred_ext = datatypes_registry.get_datatype_from_filename(name).file_ext
-    return ext if inferred_ext in UNRESOLVED_EXTENSIONS else inferred_ext
+    # ``Registry.get_datatype_from_filename`` is untyped, but ``file_ext`` is a plain extension string.
+    inferred_ext: str = datatypes_registry.get_datatype_from_filename(name).file_ext
+    if inferred_ext in UNRESOLVED_EXTENSIONS:
+        return ext
+    if datatypes_registry.get_datatype_by_extension(inferred_ext) is None:
+        # A datatype's ``file_ext`` is not necessarily a registered extension: the ``tar`` extension
+        # maps to ``CompressedArchive``, whose ``file_ext`` is ``compressed_archive``. Only registered
+        # extensions can be assigned to a dataset, and for this name the caller has better means to
+        # guess the extension (see the unsniffable binary handling in ``handle_upload``).
+        return ext
+    return inferred_ext
 
 
 class FilePrefix:

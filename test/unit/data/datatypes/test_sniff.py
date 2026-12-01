@@ -127,6 +127,10 @@ def test_infer_from_filename():
         (b"\x00\x01\x02\x03", "sample.no_such_datatype", "binary"),
         (b"caf\xe9 junk\n\xff\xfe", "no_such_datatype", "data"),
         (b"\x00\x01\x02\x03", None, "binary"),
+        # A name that maps to a datatype whose `file_ext` is not a registered extension (the `tar`
+        # extension maps to CompressedArchive with `file_ext` `compressed_archive`, which no dataset
+        # can have) leaves the extension alone; `handle_upload` resolves those from the name itself.
+        (b"\x00\x01\x02\x03", "testdir.tar", "binary"),
         # Recognized content wins over the file name.
         (b">seq\nACGT\n", "sample.dmnd", "fasta"),
         (b"1\t2\n3\t4\n", "sample.fa", "tabular"),
