@@ -1154,7 +1154,7 @@ def weasyprint_available() -> bool:
     return weasyprint is not None
 
 
-def _check_can_convert_to_pdf_or_raise():
+def check_can_convert_to_pdf_or_raise():
     """Checks if the HTML to PDF converter is available."""
     if not weasyprint_available():
         raise ServerNotConfiguredForRequest("PDF conversion service not available.")
@@ -1163,7 +1163,7 @@ def _check_can_convert_to_pdf_or_raise():
 def internal_galaxy_markdown_to_pdf(
     trans: ProvidesHistoryContext, internal_galaxy_markdown: str, document_type: PdfDocumentType
 ) -> bytes:
-    _check_can_convert_to_pdf_or_raise()
+    check_can_convert_to_pdf_or_raise()
     basic_markdown = to_basic_markdown(trans, internal_galaxy_markdown)
     config = trans.app.config
     return to_branded_pdf(basic_markdown, document_type, config)
