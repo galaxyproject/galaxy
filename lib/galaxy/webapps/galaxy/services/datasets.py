@@ -74,6 +74,7 @@ from galaxy.schema.schema import (
     DatasetSourceType,
     EncodedDatasetSourceId,
     Model,
+    PurgeTasksField,
     ToolReportForDataset,
     UpdateDatasetPermissionsPayload,
 )
@@ -299,14 +300,7 @@ class DeleteDatasetBatchResult(Model):
             "went wrong while processing the dataset."
         ),
     )
-    purge_tasks: list[AsyncTaskResultSummary] = Field(
-        default=[],
-        title="Purge Tasks",
-        description=(
-            "Background tasks purging the datasets. Wait for them to finish to know that the "
-            "underlying files have been removed. Empty if purging finished during the request."
-        ),
-    )
+    purge_tasks: list[AsyncTaskResultSummary] = PurgeTasksField
 
 
 class DatasetsService(ServiceBase, UsesVisualizationMixin):
