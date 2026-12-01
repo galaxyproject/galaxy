@@ -111,6 +111,7 @@ class TestAgentsApiWithoutLLM(AgentIntegrationTestCase):
         ]:
             response = self._post(path, data=data, json=True)
             self._assert_status_code_is(response, 403)
+            assert response.json()["err_msg"] == "AI features are not configured on this Galaxy server.", path
 
     def test_workflow_report_not_configured(self):
         workflow_id = self.workflow_populator.simple_workflow("test_workflow_report_not_configured")
