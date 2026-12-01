@@ -121,6 +121,9 @@ class ConfiguresHandlers:
             ready_window_size_str = config_element.attrib.get("ready_window_size", None)
             if ready_window_size_str:
                 handling_config_dict["ready_window_size"] = int(ready_window_size_str)
+            for recovery_option in ("unassigned_job_recovery_min_age", "unassigned_job_recovery_max_age"):
+                if recovery_value := config_element.attrib.get(recovery_option, None):
+                    handling_config_dict[recovery_option] = int(recovery_value)
 
         return handling_config_dict
 

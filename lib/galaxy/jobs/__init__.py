@@ -370,6 +370,7 @@ class JobConfiguration(ConfiguresHandlers):
     DEFAULT_NWORKERS = 4
 
     DEFAULT_HANDLER_READY_WINDOW_SIZE = 100
+    DEFAULT_UNASSIGNED_JOB_RECOVERY_MAX_AGE = 24 * 60 * 60
 
     JOB_RESOURCE_CONDITIONAL_XML = """<conditional name="__job_resource">
         <param name="__job_resource__select" type="select" label="Job Resource Parameters">
@@ -388,6 +389,9 @@ class JobConfiguration(ConfiguresHandlers):
         self.handler_runner_plugins: dict[str, str] = {}
         self.default_handler_id: str | None = None
         self.handler_ready_window_size: int | None = None
+        # Seconds. Recovery of new jobs without a handler is disabled unless a minimum age is configured.
+        self.handler_unassigned_job_recovery_min_age: int | None = None
+        self.handler_unassigned_job_recovery_max_age: int = JobConfiguration.DEFAULT_UNASSIGNED_JOB_RECOVERY_MAX_AGE
         self.destinations: dict[str, list[JobDestination]] = {}
         self.default_destination_id: str | None = None
         self.tools: dict[str, list[JobToolConfiguration]] = {}
@@ -492,6 +496,13 @@ class JobConfiguration(ConfiguresHandlers):
             log.info("Tag [%s] handlers: %s", tag, ", ".join(handlers))
         self.handler_ready_window_size = int(
             handling_config_dict.get("ready_window_size", JobConfiguration.DEFAULT_HANDLER_READY_WINDOW_SIZE)
+        )
+        if (min_age := handling_config_dict.get("unassigned_job_recovery_min_age")) is not None:
+            self.handler_unassigned_job_recovery_min_age = int(min_age)
+        self.handler_unassigned_job_recovery_max_age = int(
+            handling_config_dict.get(
+                "unassigned_job_recovery_max_age", JobConfiguration.DEFAULT_UNASSIGNED_JOB_RECOVERY_MAX_AGE
+            )
         )
 
         # Parse environments
