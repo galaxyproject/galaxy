@@ -22,6 +22,8 @@
 
     <!-- Input field for text input testing -->
     <input type="text" id="test-input" placeholder="Enter text" />
+    <!-- Mirrors the input like a Vue v-model does: it only follows "input" events -->
+    <div id="input-model"></div>
     <input type="text" id="disabled-input" disabled placeholder="Disabled" />
 
     <!-- Multiple items for testing all() -->
@@ -71,6 +73,10 @@
         // Button double-click handler
         document.getElementById('test-button').addEventListener('dblclick', function() {
             document.getElementById('result').textContent = 'Button double-clicked!';
+        });
+
+        document.getElementById('test-input').addEventListener('input', function(e) {
+            document.getElementById('input-model').dataset.value = e.target.value;
         });
 
         // Form submission handler
