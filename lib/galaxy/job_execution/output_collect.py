@@ -609,11 +609,19 @@ def collect_extra_files(
     dataset: "DatasetInstance",
     job_working_directory: str,
     outputs_to_working_directory: bool = False,
+    extra_files_dir_name: Optional[str] = None,
 ):
+    """Store a dataset's extra files in the object store.
+
+    ``extra_files_dir_name`` is the name of the extra files directory in the job directory,
+    for callers that know it.
+    """
     # TODO: should this use compute_environment to determine the extra files path ?
     assert dataset.dataset
     real_file_name = file_name = dataset.dataset.extra_files_path_name_from(object_store)
-    if outputs_to_working_directory:
+    if extra_files_dir_name:
+        file_name = extra_files_dir_name
+    elif outputs_to_working_directory:
         # OutputsToWorkingDirectoryPathRewriter always rewrites extra files to uuid path,
         # so we have to collect from that path even if the real extra files path is dataset_N_files
         file_name = f"dataset_{dataset.dataset.uuid}_files"
