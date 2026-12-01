@@ -41,6 +41,7 @@ export const useChatStore = defineStore("chatStore", () => {
     const chatCommands = ref<ChatCommand[]>([]);
     const agentState = ref<"loading" | "ready" | "failed">("loading");
     const unsaved = ref(false);
+    const chatRestarts = ref(0);
 
     const isRightPanelOpen = computed(() => chatLocation.value === "right" && chatVisible.value);
     const isBottomPanelOpen = computed(() => chatLocation.value === "bottom" && chatVisible.value);
@@ -61,6 +62,9 @@ export const useChatStore = defineStore("chatStore", () => {
         // leave the UI pointing at a conversation that no longer exists.
         if (activeChatId.value && ids.has(activeChatId.value)) {
             activeChatId.value = null;
+            if (chatPlugin.value) {
+                restartChat();
+            }
         }
     }
 
@@ -199,6 +203,13 @@ export const useChatStore = defineStore("chatStore", () => {
         }
     }
 
+    function restartChat() {
+        reportedChatId.value = null;
+        unsaved.value = false;
+        agentState.value = "loading";
+        chatRestarts.value++;
+    }
+
     function agentSilent() {
         if (agentState.value === "loading") {
             agentState.value = "failed";
@@ -238,6 +249,7 @@ export const useChatStore = defineStore("chatStore", () => {
         askChat,
         chatCommands,
         chatPlugin,
+        chatRestarts,
         chatSlot,
         openChat,
         pluginShows,

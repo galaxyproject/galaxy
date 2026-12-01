@@ -122,6 +122,19 @@ describe("the chat store with a chat plugin", () => {
         expect(toast).toHaveBeenCalledWith("History unavailable", "Failed to load chat history");
     });
 
+    it("restarts the plugin when the chat it shows is deleted, and not for another chat", () => {
+        store.pluginShows("a1");
+        store.agentState = "ready";
+        store.unsaved = true;
+        store.deleteChats(new Set(["b2"]));
+        expect(store.chatRestarts).toBe(0);
+        store.deleteChats(new Set(["a1", "b2"]));
+        expect(store.chatRestarts).toBe(1);
+        expect(store.activeChatId).toBeNull();
+        expect(store.agentState).toBe("loading");
+        expect(store.unsaved).toBe(false);
+    });
+
     it("lists every chat, also in a notebook", async () => {
         await store.loadHistory("page1");
         expect(store.chatHistory).toEqual([]);

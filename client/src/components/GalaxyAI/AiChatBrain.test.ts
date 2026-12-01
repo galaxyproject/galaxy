@@ -200,6 +200,24 @@ describe("the chat plugin's host", () => {
         wrapper = mount(defineComponent({ render: () => h("div") }) as object);
     });
 
+    it("replaces the element with a new chat when the chat it shows is deleted", async () => {
+        place.value = "center";
+        await flushPromises();
+        const shown = element();
+        shown.report({ visualization_config: { exchange_id: "c1" }, visualization_saved: false });
+        const store = useChatStore();
+        store.deleteChats(new Set(["c1"]));
+        await flushPromises();
+        expect(shown.isConnected).toBe(false);
+        expect(FixturePlugin.created).toBe(2);
+        expect(element().closest(".center")).not.toBeNull();
+        expect(JSON.parse(element().incoming!).visualization_config).toEqual({ view: "chat" });
+        expect(store.activeChatId).toBeNull();
+        shown.report({ visualization_config: { exchange_id: "c1" }, visualization_saved: true });
+        expect(store.activeChatId).toBeNull();
+        expect(store.agentState).toBe("loading");
+    });
+
     it("creates nothing when the chat goes while the plugin is still loading", async () => {
         let imported = () => {};
         declared.importing = new Promise((resolve) => (imported = () => resolve()));

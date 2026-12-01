@@ -14,7 +14,7 @@ const props = defineProps<{ plugin: string }>();
 const READY_TIMEOUT = 30000;
 
 const chatStore = useChatStore();
-const { agentState, chatCommands, chatSlot } = storeToRefs(chatStore);
+const { agentState, chatCommands, chatRestarts, chatSlot } = storeToRefs(chatStore);
 
 const parking = ref<HTMLElement | null>(null);
 let element: HTMLElement | undefined;
@@ -88,10 +88,22 @@ function place() {
 
 watch([chatSlot, parking], place, { immediate: true });
 
+function teardown() {
+    clearTimeout(readyTimer);
+    element?.removeEventListener("galaxy-visualization", onReport);
+    element?.remove();
+    element = undefined;
+}
+
+watch(chatRestarts, () => {
+    teardown();
+    starting = false;
+    place();
+});
+
 onBeforeUnmount(() => {
     ended = true;
-    clearTimeout(readyTimer);
-    element?.remove();
+    teardown();
 });
 </script>
 
