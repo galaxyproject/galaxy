@@ -339,7 +339,7 @@ class CKANRepositoryInteractor(RDMRepositoryInteractor):
             rval.append(
                 RemoteFile(
                     name=resource_name,
-                    size=int(resource.get("size") or 0),  # the size is not always known in CKAN
+                    size=resource.get("size"),  # the size is not always known in CKAN
                     ctime=resource.get("last_modified") or resource.get("created"),
                     uri=uri,
                     path=self.plugin.to_relative_path(uri),
