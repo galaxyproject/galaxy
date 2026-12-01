@@ -3549,7 +3549,13 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get PDF summarizing invocation for reporting. */
+        /**
+         * Get PDF summarizing invocation for reporting.
+         * @description Render the invocation report as a PDF in the web process.
+         *
+         *     Only available when Celery tasks are disabled; otherwise use
+         *     `POST /api/invocations/{invocation_id}/report/prepare_pdf_download`.
+         */
         get: operations["show_invocation_report_pdf_api_invocations__invocation_id__report_pdf_get"];
         put?: never;
         post?: never;
@@ -4555,7 +4561,8 @@ export interface paths {
          * Return a PDF document of the last revision of the Page.
          * @description Return a PDF document of the last revision of the Page.
          *
-         *     This feature may not be available in this Galaxy.
+         *     This feature may not be available in this Galaxy. Only available when Celery tasks are
+         *     disabled; otherwise use `POST /api/pages/{id}/prepare_download`.
          */
         get: operations["show_pdf_api_pages__id__pdf_get"];
         put?: never;

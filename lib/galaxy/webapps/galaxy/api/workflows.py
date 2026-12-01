@@ -1682,6 +1682,11 @@ class FastAPIInvocations:
         invocation_id: InvocationIDPathParam,
         trans: ProvidesUserContext = DependsOnTrans,
     ):
+        """Render the invocation report as a PDF in the web process.
+
+        Only available when Celery tasks are disabled; otherwise use
+        `POST /api/invocations/{invocation_id}/report/prepare_pdf_download`.
+        """
         wfi_report = self.invocations_service.show_invocation_report(trans, invocation_id, format="pdf")
         return GalaxyStreamingResponse(
             content=BytesIO(wfi_report),

@@ -67,6 +67,7 @@ from galaxy.short_term_storage import ShortTermStorageAllocator
 from galaxy.webapps.galaxy.services.base import (
     ConsumesModelStores,
     ensure_celery_tasks_enabled,
+    ensure_synchronous_pdf_allowed,
     model_store_storage_target,
     ServiceBase,
 )
@@ -162,6 +163,10 @@ class InvocationsService(ServiceBase, ConsumesModelStores):
         return self.serialize_workflow_invocation(wfi, serialization_params)
 
     def show_invocation_report(self, trans: ProvidesUserContext, invocation_id, format="json"):
+        if format == "pdf":
+            ensure_synchronous_pdf_allowed(
+                trans.app.config, "POST /api/invocations/{invocation_id}/report/prepare_pdf_download"
+            )
         wfi_report = self._workflows_manager.get_invocation_report(trans, invocation_id, format=format)
         return wfi_report
 
