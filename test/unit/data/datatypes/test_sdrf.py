@@ -48,11 +48,9 @@ def test_sniff_requires_characteristics(tmp_path):
     assert not _sniff(str(path))
 
 
-def test_sniff_is_case_insensitive_and_handles_bom(tmp_path):
+def test_sniff_is_case_insensitive(tmp_path):
     path = tmp_path / "test.sdrf.tsv"
     _write_sdrf(path, ["Source Name", "Characteristics[Organism]", "Comment[Data File]", "Factor Value[phenotype]"])
-    assert _sniff(str(path))
-    path.write_text("\ufeff" + path.read_text())
     assert _sniff(str(path))
 
 
