@@ -112,6 +112,10 @@ NO_REMOTE_DATATYPES_CONFIG = "Pulsar client is configured to use remote datatype
 GENERIC_REMOTE_ERROR = "Failed to communicate with remote job server."
 FAILED_REMOTE_ERROR = "Remote job server indicated a problem running or monitoring this job."
 LOST_REMOTE_ERROR = "Remote job server could not determine this job's state."
+MISSING_EXIT_CODE_REMOTE_ERROR = (
+    "Remote job server did not report an exit code for this job, "
+    "the job script probably failed before or while running the tool."
+)
 
 UPGRADE_PULSAR_ERROR = "Galaxy is misconfigured, please contact administrator. The target Pulsar server is unsupported, this version of Galaxy requires Pulsar version %s or newer."
 
@@ -1020,8 +1024,17 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
             completed_normally = state not in [model.Job.states.ERROR, model.Job.states.DELETED]
             if completed_normally and state == model.Job.states.STOPPED:
                 # Discard pulsar exit code (probably -9), we know the user stopped the job
-                log.debug("Setting exit code for stopped job {job_wrapper.job_id} to 0 (was {exit_code})")
+                log.debug(f"Setting exit code for stopped job {job_wrapper.job_id} to 0 (was {exit_code})")
                 exit_code = 0
+            elif (
+                completed_normally
+                and state not in (model.Job.states.DELETING, model.Job.states.STOPPING)
+                and _lacks_exit_code(run_results)
+            ):
+                log.warning("(%s) Pulsar reported no exit code for a finished job, failing it", job_state.job_id)
+                job_state.runner_state = JobState.runner_states.UNKNOWN_ERROR
+                self._queue_staged_failure(job_state, MISSING_EXIT_CODE_REMOTE_ERROR, run_results)
+                return
             cleanup_job = job_wrapper.cleanup_job
             job_metrics_directory = _job_metrics_directory(job_wrapper)
             # Describe outputs as at submission - the remote collected them that way.
@@ -1594,6 +1607,21 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
             log.exception(f"Failed to update Pulsar job status for job_id ({galaxy_job_id}/{remote_job_id})")
             raise
             # Nothing else to do? - Attempt to fail the job?
+
+
+def _lacks_exit_code(full_status: dict[str, Any]) -> bool:
+    """Whether a Pulsar manager on a POSIX host found no exit code for a job it reports as complete.
+
+    Its job script records the tool's exit code right after the command, so the command did not get that far.
+    A cancelled job was killed through Pulsar at Galaxy's request, which stops the script before that point.
+    A status the client built from what Kubernetes, TES or GCP Batch report has no ``returncode`` entry,
+    and a Windows host only records an exit code for jobs its unqueued manager runs.
+    """
+    if full_status.get("status") != "complete":
+        return False
+    if "returncode" not in full_status or full_status["returncode"] is not None:
+        return False
+    return (full_status.get("system_properties") or {}).get("separator") != "\\"
 
 
 def _reports_job_files(full_status: dict[str, Any] | None) -> TypeGuard[dict[str, Any]]:
