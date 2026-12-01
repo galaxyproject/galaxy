@@ -273,6 +273,14 @@ class ConfiguresHandlers:
             filter(lambda x: x == HANDLER_ASSIGNMENT_METHODS.DB_PREASSIGN), self.handler_assignment_methods
         )
 
+    @property
+    def assigns_handlers_in_database(self) -> bool:
+        """Whether handler assignment only sets the ``handler`` column of the object.
+
+        Every method does, except ``mem-self``, which calls ``queue_callback`` with an object that must be committed.
+        """
+        return HANDLER_ASSIGNMENT_METHODS.MEM_SELF not in self.handler_assignment_methods
+
     def _get_is_handler(self) -> bool:
         """Indicate whether the current server is configured as a handler.
 

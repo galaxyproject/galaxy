@@ -400,13 +400,27 @@ def _execute(
 
     if execution_slice and history:
         history.add_pending_items()
+    tool_id = tool.id
+    job_manager = tool.app.job_manager
+    fetch_with_celery = tool_id == "__DATA_FETCH__" and tool.app.config.is_fetch_with_celery_enabled()
+    # No handler picks up a job that is committed without a handler, so the handler is
+    # assigned in the transaction that creates the jobs.
+    enqueue_before_commit = not fetch_with_celery and job_manager.enqueue_within_transaction
+    if enqueue_before_commit:
+        try:
+            # The handler assignment log names the job by id.
+            trans.sa_session.flush()
+            for job in execution_tracker.successful_jobs:
+                job_manager.enqueue(job, tool=tool, flush=False)
+        except Exception:
+            # The caller may commit this session while handling the error.
+            trans.sa_session.rollback()
+            raise
     # Make sure collections, implicit jobs etc are flushed even if there are no precreated output datasets
     trans.sa_session.commit()
 
-    tool_id = tool.id
     for job2 in execution_tracker.successful_jobs:
-        # Put the job in the queue if tracking in memory
-        if tool_id == "__DATA_FETCH__" and tool.app.config.is_fetch_with_celery_enabled():
+        if fetch_with_celery:
             job_id = job2.id
             from galaxy.celery.tasks import (
                 fetch_data,
@@ -441,7 +455,9 @@ def _execute(
             )()
             job2.set_runner_external_id(async_result.task_id)
             continue
-        tool.app.job_manager.enqueue(job2, tool=tool, flush=False)
+        if not enqueue_before_commit:
+            # The in-memory queue of this process gets the id of a committed job.
+            job_manager.enqueue(job2, tool=tool, flush=False)
         trans.log_event(f"Added job to the job queue, id: {str(job2.id)}", tool_id=tool_id)
     trans.sa_session.commit()
 
