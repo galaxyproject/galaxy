@@ -81,7 +81,8 @@ export function getFileProgressUi(file: UploadItem): FileProgressUi {
 
 const FILE_STATUS_MESSAGES: Record<UploadItem["status"], (file: UploadItem) => string | undefined> = {
     queued: () => "Queued",
-    uploading: () => "Uploading file",
+    // URL and remote-file imports send no file bytes; Galaxy fetches the data itself.
+    uploading: (file) => (isServerFetched(file) ? "Submitting import request" : "Uploading file"),
     processing: (file) => STATES[file.datasetState ?? "new"]?.text ?? "Upload complete. Processing dataset…",
     completed: () => "Upload complete",
     error: () => undefined,
@@ -140,6 +141,76 @@ export function getBatchProgressUi(batch: BatchWithProgress): BatchProgressUi {
     return BATCH_PROGRESS_UI[batch.status](batch);
 }
 
+type UploadSummaryStatus =
+    | "uploading"
+    | "uploading-finalizing"
+    | "finalizing"
+    | "error"
+    | "queued"
+    | "cancelled"
+    | "completed";
+
+/**
+ * UI representation of the overall upload queue (progress panel header)
+ */
+export interface UploadSummaryUi extends ProgressUiBase {
+    label: string;
+    /** File counts, e.g. "5/6 files, 1 cancelled" */
+    countsLabel: string;
+}
+
+const UPLOAD_SUMMARY_UI: Record<UploadSummaryStatus, Omit<UploadSummaryUi, "countsLabel">> = {
+    uploading: { ...FILE_PROGRESS_UI.uploading, label: "Uploading" },
+    "uploading-finalizing": { ...FILE_PROGRESS_UI.uploading, label: "Uploading & Finalizing" },
+    finalizing: { ...FILE_PROGRESS_UI.processing, label: "Finalizing" },
+    error: { ...FILE_PROGRESS_UI.error, label: "Upload Issues" },
+    queued: { ...FILE_PROGRESS_UI.queued, label: "Queued" },
+    cancelled: { ...FILE_PROGRESS_UI.cancelled, label: "Uploads Cancelled" },
+    completed: { ...FILE_PROGRESS_UI.completed, label: "Upload Complete" },
+};
+
+function getUploadSummaryStatus(uploads: UploadItem[]): UploadSummaryStatus {
+    const has = (status: UploadItem["status"]) => uploads.some((u) => u.status === status);
+    if (has("uploading")) {
+        return has("processing") ? "uploading-finalizing" : "uploading";
+    }
+    if (has("processing")) {
+        return "finalizing";
+    }
+    if (has("error")) {
+        return "error";
+    }
+    if (has("queued")) {
+        return "queued";
+    }
+    // Only completed and cancelled uploads remain: the queue counts as
+    // complete unless nothing completed at all.
+    return has("completed") ? "completed" : "cancelled";
+}
+
+/** Error and cancellation counts, e.g. ["1 error", "2 cancelled"]. */
+function getIssueCounts(uploads: UploadItem[]): string[] {
+    const errors = uploads.filter((u) => u.status === "error").length;
+    const cancelled = uploads.filter((u) => u.status === "cancelled").length;
+    const parts: string[] = [];
+    if (errors > 0) {
+        parts.push(`${errors} error${errors > 1 ? "s" : ""}`);
+    }
+    if (cancelled > 0) {
+        parts.push(`${cancelled} cancelled`);
+    }
+    return parts;
+}
+
+/**
+ * Get the summary shown above the upload list (status text, icon and counts).
+ */
+export function getUploadSummaryUi(uploads: UploadItem[]): UploadSummaryUi {
+    const completed = uploads.filter((u) => u.status === "completed").length;
+    const countsLabel = [`${completed}/${uploads.length} files`, ...getIssueCounts(uploads)].join(", ");
+    return { ...UPLOAD_SUMMARY_UI[getUploadSummaryStatus(uploads)], countsLabel };
+}
+
 export interface UploadItemDisplayBadge {
     id: string;
     label: string;
@@ -183,11 +254,14 @@ export function getUploadItemDisplayInfo(item: UploadItem): UploadItemDisplayInf
     };
 }
 
+function isServerFetched(
+    item: UploadItem,
+): item is Extract<UploadItem, { uploadMode: "paste-links" | "remote-files" }> {
+    return item.uploadMode === "paste-links" || item.uploadMode === "remote-files";
+}
+
 function getUploadItemSourceUrl(item: UploadItem): string | undefined {
-    if (item.uploadMode !== "paste-links" && item.uploadMode !== "remote-files") {
-        return undefined;
-    }
-    return item.url || undefined;
+    return isServerFetched(item) ? item.url || undefined : undefined;
 }
 
 export interface BatchDisplayInfo {
@@ -246,20 +320,6 @@ export function getBatchDisplayInfo(batch: BatchWithProgress): BatchDisplayInfo 
 export function getBatchProgressSummary(batch: BatchWithProgress): string {
     const total = batch.uploads.length;
     const completed = batch.uploads.filter((u: UploadItem) => u.status === "completed").length;
-    const errors = batch.uploads.filter((u: UploadItem) => u.status === "error").length;
-    const cancelled = batch.uploads.filter((u: UploadItem) => u.status === "cancelled").length;
 
-    const parts: string[] = [];
-
-    parts.push(`${completed}/${total} completed`);
-
-    if (errors > 0) {
-        parts.push(`${errors} error${errors > 1 ? "s" : ""}`);
-    }
-
-    if (cancelled > 0) {
-        parts.push(`${cancelled} cancelled`);
-    }
-
-    return parts.join(", ");
+    return [`${completed}/${total} completed`, ...getIssueCounts(batch.uploads)].join(", ");
 }
