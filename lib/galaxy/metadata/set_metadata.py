@@ -287,7 +287,9 @@ def set_metadata_portable(
             final_job_state = Job.states.ERROR
 
         default_version_string_path = os.path.join("outputs", COMMAND_VERSION_FILENAME)
-        version_string_path = metadata_params.get("compute_version_path", default_version_string_path)
+        version_string_path = tool_job_working_directory / metadata_params.get(
+            "compute_version_path", default_version_string_path
+        )
         version_string = collect_shrinked_content_from_path(version_string_path)
         expression_context = ExpressionContext(dict(stdout=tool_stdout[:255], stderr=tool_stderr[:255]))
 

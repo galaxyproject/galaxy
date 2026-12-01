@@ -27,3 +27,6 @@ class TestExtendedCeleryMetadataOutputsToWorkingDirIntegration(integration_util.
 
     def test_output_without_extra_files(self):
         self._run_tool_test("output_format")
+
+    def test_version_command(self):
+        self._run_tool_test("version_command_plain")
