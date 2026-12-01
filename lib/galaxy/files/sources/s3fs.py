@@ -1,8 +1,4 @@
 import logging
-from typing import (
-    Any,
-    Literal,
-)
 
 from galaxy import exceptions
 from galaxy.files.models import FilesSourceRuntimeContext
@@ -12,9 +8,15 @@ from galaxy.files.sources._fsspec import (
     FsspecBaseFileSourceTemplateConfiguration,
     FsspecFilesSource,
 )
-from galaxy.files.templates.models import S3FSConfigMixin
+from galaxy.files.templates.models import (
+    S3AddressingStyle,
+    S3FSConfigMixin,
+)
 from galaxy.util.config_templates import TemplateExpansion
-from galaxy.util.s3_checksum import s3_checksum_config_kwargs
+from galaxy.util.s3_checksum import (
+    s3_checksum_config_kwargs,
+    S3ChecksumConfigKwargs,
+)
 
 try:
     from s3fs import S3FileSystem
@@ -25,9 +27,12 @@ except ImportError:
 DEFAULT_ENFORCE_SYMLINK_SECURITY = True
 DEFAULT_DELETE_ON_REALIZE = False
 REQUIRED_PACKAGE = FS_PLUGIN_TYPE = "s3fs"
-AddressingStyle = Literal["auto", "virtual", "path"]
 
 log = logging.getLogger(__name__)
+
+
+class S3FsConfigKwargs(S3ChecksumConfigKwargs, total=False):
+    s3: dict[str, S3AddressingStyle]
 
 
 class S3FSFileSourceTemplateConfiguration(S3FSConfigMixin, FsspecBaseFileSourceTemplateConfiguration):
@@ -36,7 +41,7 @@ class S3FSFileSourceTemplateConfiguration(S3FSConfigMixin, FsspecBaseFileSourceT
     bucket: str | TemplateExpansion | None = None
     secret: str | TemplateExpansion | None = None
     key: str | TemplateExpansion | None = None
-    addressing_style: AddressingStyle | None = None
+    addressing_style: S3AddressingStyle | None = None
 
 
 class S3FSFileSourceConfiguration(S3FSConfigMixin, FsspecBaseFileSourceConfiguration):
@@ -45,7 +50,7 @@ class S3FSFileSourceConfiguration(S3FSConfigMixin, FsspecBaseFileSourceConfigura
     bucket: str | None = None
     secret: str | None = None
     key: str | None = None
-    addressing_style: AddressingStyle | None = None
+    addressing_style: S3AddressingStyle | None = None
 
 
 class S3FsFilesSource(FsspecFilesSource[S3FSFileSourceTemplateConfiguration, S3FSFileSourceConfiguration]):
@@ -78,9 +83,9 @@ class S3FsFilesSource(FsspecFilesSource[S3FSFileSourceTemplateConfiguration, S3F
         return fs
 
     @staticmethod
-    def _config_kwargs(config: S3FSFileSourceConfiguration) -> dict[str, Any] | None:
+    def _config_kwargs(config: S3FSFileSourceConfiguration) -> S3FsConfigKwargs | None:
         """botocore Config kwargs (forwarded to S3FileSystem) for checksum behavior and addressing style."""
-        kwargs: dict[str, Any] = dict(s3_checksum_config_kwargs(config.endpoint_url))
+        kwargs = S3FsConfigKwargs(**s3_checksum_config_kwargs(config.endpoint_url))
         if config.addressing_style:
             kwargs["s3"] = {"addressing_style": config.addressing_style}
         return kwargs or None
