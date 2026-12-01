@@ -3301,7 +3301,10 @@ export interface paths {
         /** Index */
         get: operations["index_api_jobs_get"];
         put?: never;
-        /** Create */
+        /**
+         * Schedule a tool request that creates jobs.
+         * @description Requires Celery tasks to be enabled on the server (`enable_celery_tasks`).
+         */
         post: operations["create_api_jobs_post"];
         delete?: never;
         options?: never;
