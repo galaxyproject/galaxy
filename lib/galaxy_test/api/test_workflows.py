@@ -11877,16 +11877,37 @@ steps:
         export_steps = self._download_workflow(workflow_id)["steps"]
         assert export_steps["0"]["errors"] == message
 
-    def _upload_bounded_integer_workflow(self, minimum: int, maximum: int) -> str:
-        return self.workflow_populator.upload_yaml_workflow(f"""
+    def test_numeric_input_out_of_range_default_flagged_in_editor_and_export(self):
+        response = self._post(
+            "workflows",
+            files={"archive_file": io.StringIO(self._bounded_integer_workflow_yaml(1, 5, default=9))},
+        )
+        self._assert_status_code_is(response, 200)
+        import_response = response.json()
+        assert import_response["status"] == "error"
+        workflow_id = import_response["id"]
+        message = "Workflow input 'count' has a default value (9) greater than its maximum (5)."
+        editor_steps = self._download_workflow(workflow_id, style="editor")["steps"]
+        assert editor_steps["0"]["errors"] == message
+        export_steps = self._download_workflow(workflow_id)["steps"]
+        assert export_steps["0"]["errors"] == message
+
+    def _bounded_integer_workflow_yaml(self, minimum: int, maximum: int, default: int | None = None) -> str:
+        default_line = f"    default: {default}\n" if default is not None else ""
+        return f"""
 class: GalaxyWorkflow
 inputs:
   count:
     type: int
     min: {minimum}
     max: {maximum}
-steps: []
-""")
+{default_line}steps: []
+"""
+
+    def _upload_bounded_integer_workflow(self, minimum: int, maximum: int, default: int | None = None) -> str:
+        return self.workflow_populator.upload_yaml_workflow(
+            self._bounded_integer_workflow_yaml(minimum, maximum, default=default)
+        )
 
     def test_value_restriction_static_default_selected(self):
         workflow_id = self.workflow_populator.upload_yaml_workflow("""

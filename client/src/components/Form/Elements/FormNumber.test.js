@@ -2,6 +2,7 @@ import { getLocalVue } from "@tests/vitest/helpers";
 import { mount } from "@vue/test-utils";
 import flushPromises from "flush-promises";
 import { describe, expect, it, vi } from "vitest";
+import { h } from "vue";
 
 import FormNumber from "./FormNumber.vue";
 
@@ -299,6 +300,62 @@ describe("FormNumber", () => {
         expect(alerts).toHaveLength(1);
         expect(alerts[0].text()).toContain("10 is out of range! (10 > 5)");
         expect(lastEmittedValue(wrapper)).toEqual([5]);
+        wrapper.unmount();
+    });
+
+    it("suppresses the out-of-range warning while typing and restores it on blur if still out of range", async () => {
+        const wrapper = await mount(
+            {
+                data: () => ({ value: 50 }),
+                render() {
+                    return h(FormNumber, {
+                        modelValue: this.value,
+                        type: "integer",
+                        min: 10,
+                        max: 100,
+                        "onUpdate:modelValue": (val) => {
+                            this.value = val;
+                        },
+                    });
+                },
+            },
+            { global: localVue },
+        );
+        const input = await getInput(wrapper);
+
+        input.element.value = "";
+        await input.trigger("input");
+        expect((await getAlert(wrapper)).exists()).toBe(false);
+
+        input.element.value = "1";
+        await input.trigger("input");
+        expect(wrapper.vm.value).toBe("1");
+        expect((await getAlert(wrapper)).exists()).toBe(false);
+
+        await input.trigger("blur");
+        const alertAfterBlur = await getAlert(wrapper);
+        expect(alertAfterBlur.exists()).toBe(true);
+        expect(alertAfterBlur.classes()).toContain("alert-warning");
+        expect(alertAfterBlur.text()).toContain("1 is out of range! (1 < 10)");
+
+        input.element.value = "15";
+        await input.trigger("input");
+        expect((await getAlert(wrapper)).exists()).toBe(false);
+
+        await input.trigger("change");
+        expect(wrapper.vm.value).toBe("15");
+        expect((await getAlert(wrapper)).exists()).toBe(false);
+        wrapper.unmount();
+    });
+
+    it("leaves the value untouched on change when bounds are inverted", async () => {
+        const wrapper = await mountFormNumber({ modelValue: 7, type: "integer", min: 10, max: 5 });
+        const input = await getInput(wrapper);
+
+        await input.trigger("change");
+
+        expect(wrapper.emitted("update:modelValue")).toBeUndefined();
+        expect((await getAlert(wrapper)).exists()).toBe(false);
         wrapper.unmount();
     });
 });

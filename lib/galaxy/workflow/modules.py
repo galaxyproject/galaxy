@@ -1840,14 +1840,33 @@ class InputParameterModule(WorkflowModule):
             return None
         return f"{self._input_name()} has a minimum ({bounds['min']}) greater than its maximum ({bounds['max']})."
 
+    def _coerce_numeric_default(self, value: Any, parameter_type: str | None) -> int | float | None:
+        if isinstance(value, bool):
+            return None
+        if isinstance(value, str):
+            try:
+                if parameter_type == "integer":
+                    value = int(value)
+                elif parameter_type == "float":
+                    value = float(value)
+                else:
+                    return None
+            except (ValueError, TypeError):
+                return None
+        if not isinstance(value, (int, float)) or not math.isfinite(value):
+            return None
+        return value
+
     def _default_out_of_range_error(self, parameter_def: dict[str, Any], bounds: NumericBounds) -> str | None:
         if "default" not in parameter_def:
             return None
         default = parameter_def["default"]
         values = default if isinstance(default, list) and parameter_def.get("multiple") else [default]
+        parameter_type = parameter_def.get("parameter_type")
         lower, upper = bounds["min"], bounds["max"]
-        for value in values:
-            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        for raw_value in values:
+            value = self._coerce_numeric_default(raw_value, parameter_type)
+            if value is None:
                 continue
             if lower is not None and value < lower:
                 return f"{self._input_name()} has a default value ({value}) less than its minimum ({lower})."

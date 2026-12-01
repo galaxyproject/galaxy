@@ -337,6 +337,41 @@ def test_parameter_input_multiple_default_out_of_range_error():
     )
 
 
+@pytest.mark.parametrize(
+    "parameter_type,min,max,default,expected_error",
+    [
+        ("integer", 1, 5, ["1", "5"], None),
+        (
+            "integer",
+            1,
+            5,
+            ["2", "7"],
+            "Workflow input 'Count' has a default value (7) greater than its maximum (5).",
+        ),
+        (
+            "integer",
+            1,
+            5,
+            ["0", "3"],
+            "Workflow input 'Count' has a default value (0) less than its minimum (1).",
+        ),
+        ("integer", 1, 5, ["2", "not-a-number"], None),
+        ("float", 0.5, 2.5, ["0.5", "2.5"], None),
+        (
+            "float",
+            0.5,
+            2.5,
+            ["1.0", "3.0"],
+            "Workflow input 'Count' has a default value (3.0) greater than its maximum (2.5).",
+        ),
+        ("float", 0.5, 2.5, ["1.0", "nan", "inf", "not-a-number"], None),
+    ],
+)
+def test_parameter_input_multiple_string_default_out_of_range_error(parameter_type, min, max, default, expected_error):
+    module = __numeric_editor_module(parameter_type, min, max, multiple=True, default=default)
+    assert module.get_errors() == expected_error
+
+
 def test_parameter_input_inverted_bounds_error_precedes_out_of_range_default():
     for default in (3, 7):
         module = __numeric_editor_module("integer", 5, 1, default=default)

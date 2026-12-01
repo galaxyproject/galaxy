@@ -33,6 +33,8 @@
                     :type="fieldType"
                     :placeholder="placeholder"
                     :state="showState ? (!currentValue && currentValue !== 0 ? (optional ? null : false) : true) : null"
+                    @input="isEditing = true"
+                    @blur="isEditing = false"
                     @change="onInputChange"
                     @keypress="isNumberOrDecimal" />
             </BCol>
@@ -104,6 +106,7 @@ export default {
             dismissSecs: 4,
             dismissCountDown: 0,
             errorMessage: "",
+            isEditing: false,
             fractionWarning: "This input doesn't allow fractions!",
             negativeWarning: "This input doesn't allow negative numbers!",
             decimalPlaces: this.type.toLowerCase() === "integer" ? 0 : this.getNumberOfDecimals(this.modelValue),
@@ -130,6 +133,9 @@ export default {
             return typeof this.min === "number" && typeof this.max === "number" && this.min > this.max;
         },
         outOfRangeWarning() {
+            if (this.isEditing) {
+                return "";
+            }
             return this.getOutOfRangeWarning(this.modelValue);
         },
         isInteger() {
@@ -161,6 +167,7 @@ export default {
     },
     methods: {
         onInputChange(value) {
+            this.isEditing = false;
             this.resetAlert();
             if (this.isOutOfRange(value)) {
                 this.showOutOfRangeWarning(value);
