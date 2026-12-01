@@ -380,7 +380,13 @@ class RemoteFile(RemoteEntry):
     model_config = ConfigDict(validate_assignment=True)
 
     class_: Annotated[Literal["File"], Field(..., serialization_alias="class")] = "File"
-    size: Annotated[int, Field(..., title="Size", description="The size of the file in bytes.")] = 0
+    size: Annotated[
+        int | None,
+        Field(
+            title="Size",
+            description="The size of the file in bytes, or null if the file source does not report it.",
+        ),
+    ] = None
     ctime: Annotated[
         datetime | None,
         BeforeValidator(to_utc_datetime),

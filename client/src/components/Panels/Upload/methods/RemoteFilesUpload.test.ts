@@ -40,8 +40,8 @@ function directory(name: string, uri: string): RemoteEntry {
     return { class: "Directory", name, uri, path: uri } as RemoteEntry;
 }
 
-function file(name: string, uri: string): RemoteEntry {
-    return { class: "File", name, uri, path: uri, size: 1, ctime: "" } as RemoteEntry;
+function file(name: string, uri: string, size: number | null = 1): RemoteEntry {
+    return { class: "File", name, uri, path: uri, size, ctime: "" } as RemoteEntry;
 }
 
 function listing(uri: string, offset = 0) {
@@ -164,5 +164,22 @@ describe("RemoteFilesUpload", () => {
         await flushPromises();
 
         expect(listingsOf(SOURCE_URI).length - before).toBe(1);
+    });
+
+    it("leaves the size of a staged file blank when its file source does not report it", async () => {
+        vi.mocked(browseRemoteFiles).mockResolvedValue({
+            entries: [file("study.json", `${SOURCE_URI}/study.json`, null)],
+            totalMatches: 1,
+        } as never);
+        const wrapper = await mountComponent();
+        await clickRow(wrapper, "Source");
+        await clickRow(wrapper, "study.json");
+
+        await wrapper.find("[data-test-id='remote-files-add-selected']").trigger("click");
+        await flushPromises();
+
+        const sizeCell = wrapper.find("td.size-column");
+        expect(sizeCell.exists()).toBe(true);
+        expect(sizeCell.text()).toBe("");
     });
 });

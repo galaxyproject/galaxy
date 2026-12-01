@@ -22576,9 +22576,9 @@ export interface components {
             path: string;
             /**
              * Size
-             * @description The size of the file in bytes.
+             * @description The size of the file in bytes, or null if the file source does not report it.
              */
-            size: number;
+            size: number | null;
             /**
              * URI
              * @description The URI of the entry.

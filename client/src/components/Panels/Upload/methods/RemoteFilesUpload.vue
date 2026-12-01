@@ -103,7 +103,7 @@ function createRemoteFileItem(id: number, selectionItem: SelectionItem): RemoteF
         id,
         url: selectionItem.url,
         name: selectionItem.label,
-        size: entry.class === "File" ? entry.size : 0,
+        size: entry.class === "File" ? entry.size : null,
         hashes,
         ...createItemDefaults(),
         deferred: false,
@@ -813,7 +813,7 @@ defineExpose<UploadMethodComponent>({ prepareUpload, reset });
 
                     <!-- Size column -->
                     <template v-slot:cell(size)="{ item }">
-                        {{ bytesToString(item.size) }}
+                        {{ item.size == null ? "" : bytesToString(item.size) }}
                     </template>
 
                     <!-- URL column (read-only) -->
