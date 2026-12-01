@@ -117,6 +117,69 @@ def test_infer_from_filename():
     assert datatypes_registry.get_datatype_from_filename("mycool.fastq").file_ext == "fastqsanger"
 
 
+@pytest.mark.parametrize(
+    "contents,uploaded_file_name,expected_ext",
+    [
+        # Nothing recognized the content, so the file name decides.
+        (b"\x00\x01\x02\x03", "sample.dmnd", "dmnd"),
+        (b"caf\xe9 junk\n\xff\xfe", "sample.fa", "fasta"),
+        # A name with no datatype leaves the sniffed extension alone.
+        (b"\x00\x01\x02\x03", "sample.no_such_datatype", "binary"),
+        (b"caf\xe9 junk\n\xff\xfe", "no_such_datatype", "data"),
+        (b"\x00\x01\x02\x03", None, "binary"),
+        # Recognized content wins over the file name.
+        (b">seq\nACGT\n", "sample.dmnd", "fasta"),
+        (b"1\t2\n3\t4\n", "sample.fa", "tabular"),
+    ],
+)
+def test_upload_infers_extension_from_file_name_only_when_sniffing_is_inconclusive(
+    tmp_path, contents, uploaded_file_name, expected_ext
+):
+    path = tmp_path / "upload"
+    path.write_bytes(contents)
+    response = handle_uploaded_dataset_file_internal(
+        FilePrefix(str(path)),
+        example_datatype_registry_for_sample(),
+        tmp_dir=str(tmp_path),
+        uploaded_file_name=uploaded_file_name,
+    )
+    assert response.ext == expected_ext
+
+
+def test_upload_does_not_infer_extension_from_file_name_of_explicit_type(tmp_path):
+    path = tmp_path / "upload"
+    path.write_bytes(b"\x00\x01\x02\x03")
+    response = handle_uploaded_dataset_file_internal(
+        FilePrefix(str(path)),
+        example_datatype_registry_for_sample(),
+        ext="data",
+        tmp_dir=str(tmp_path),
+        uploaded_file_name="sample.dmnd",
+    )
+    assert response.ext == "data"
+
+
+@pytest.mark.parametrize(
+    "auto_decompress,expected_ext",
+    [
+        # Decompressed content must not get a compressed datatype.
+        (True, "fasta"),
+        # Content that is still compressed keeps the compression suffix.
+        (False, "fasta.gz"),
+    ],
+)
+def test_upload_infers_extension_from_file_name_of_compressed_upload(tmp_path, auto_decompress, expected_ext):
+    path = tmp_path / "upload.gz"
+    path.write_bytes(gzip.compress(b"\x00\x01\x02\x03"))
+    response = handle_uploaded_dataset_file_internal(
+        FilePrefix(str(path), auto_decompress=auto_decompress),
+        example_datatype_registry_for_sample(),
+        tmp_dir=str(tmp_path),
+        uploaded_file_name="sample.fa.gz",
+    )
+    assert response.ext == expected_ext
+
+
 def test_file_prefix_detects_mime_type_of_compressed_file(tmp_path):
     path = tmp_path / "sample.txt.gz"
     with gzip.open(path, "wt") as fh:
