@@ -1,12 +1,36 @@
 
-:orphan:
-
 ===========================================================
-26.2 Galaxy Release
+26.2 Galaxy Release (October 2026)
+===========================================================
+
+.. include:: _header.rst
+
+Please see the `26.2 user release notes <26.2_announce_user.html>`__ for a summary of new user features.
+The `GitHub Release Notes <https://github.com/galaxyproject/galaxy/releases/tag/v26.2.0>`__ provide a comprehensive overview of all changes.
+
+Get Galaxy
+===========================================================
+
+The code lives at `GitHub <https://github.com/galaxyproject/galaxy>`__ and you should have `Git <https://git-scm.com/>`__ to obtain it.
+
+To get a new Galaxy repository run:
+  .. code-block:: shell
+
+      $ git clone -b release_26.2 https://github.com/galaxyproject/galaxy.git
+
+To update an existing Galaxy repository run:
+  .. code-block:: shell
+
+      $ git fetch origin && git checkout release_26.2 && git pull --ff-only origin release_26.2
+
+See the `community hub <https://galaxyproject.org/develop/source-code/>`__ for additional details on source code locations.
+
+
+Highlights for Administrators
 ===========================================================
 
 Completion notifications
-========================
+------------------------
 
 Saved email post-job actions no longer send mail. Users can request a completion
 notification through the bell beside Run in the tool and workflow forms.
@@ -27,9 +51,129 @@ with the user's saved delivery preferences when notifications are enabled.
 
 See :doc:`Completion notifications </admin/completion_notifications>` for
 configuration and upgrade guidance.
+[`#24874 <https://github.com/galaxyproject/galaxy/pull/24874>`__]
+
+Load tools on demand
+--------------------
+
+Galaxy can now start without parsing every installed tool in every process.
+With ``use_cached_toolbox: true``, tools are indexed once into a tool source store
+(``tool_source_database_connection``) and only fully loaded when they are run,
+validated or shown in detail. Startup time and per-process memory no longer
+grow with the size of the toolbox. Prebuilt, read-only stores can be shared
+between servers, for example over CVMFS, with ``tool_source_stores``. The
+traditional eager toolbox remains the default.
+[`#22633 <https://github.com/galaxyproject/galaxy/pull/22633>`__]
+[`#23067 <https://github.com/galaxyproject/galaxy/pull/23067>`__]
+[`#24230 <https://github.com/galaxyproject/galaxy/pull/24230>`__]
+[`#24283 <https://github.com/galaxyproject/galaxy/pull/24283>`__]
+
+Direct downloads from object stores
+-----------------------------------
+
+Object store backends that can generate presigned URLs accept a new
+``enable_direct_download`` option. Whole-file downloads are then redirected to
+the storage backend, so Galaxy no longer streams them through a web worker.
+Large downloads that previously timed out now complete.
+[`#22895 <https://github.com/galaxyproject/galaxy/pull/22895>`__]
+
+Curated workflows and tool installation requests
+------------------------------------------------
+
+The workflow list has a new "Curated workflows" tab. By default
+(``curated_workflows_source: iwc``) it lists the public catalog of the
+Intergalactic Workflow Commission, which Galaxy refreshes hourly with one
+HTTPS request to a static JSON file. Set it to ``local`` to list the published
+workflows of the accounts in ``curated_workflow_owners`` instead, or to ``off``
+to hide the tab and make no outbound requests.
+
+Users can ask administrators to install missing tools, from the tool panel,
+from a workflow run form or from a curated workflow card. Requests arrive as
+notifications and emails to all admins. Enable the form with
+``enable_tool_installation_request_form``.
+[`#23669 <https://github.com/galaxyproject/galaxy/pull/23669>`__]
+[`#24089 <https://github.com/galaxyproject/galaxy/pull/24089>`__]
+[`#22259 <https://github.com/galaxyproject/galaxy/pull/22259>`__]
+
+Moving data between Galaxy servers
+----------------------------------
+
+Users can export a dataset or collection as a link and import it into another
+Galaxy server from the upload panel. Both buttons only appear when
+``enable_celery_tasks`` is enabled, on the exporting and on the importing
+server. Links can be used without logging in until they expire (one day by default).
+Servers that reach each other over a private network must list each other's
+addresses in ``fetch_url_allowlist``, otherwise the import is refused.
+[`#23827 <https://github.com/galaxyproject/galaxy/pull/23827>`__]
+
+History Graph
+-------------
+
+The new History Graph shows how the datasets in a history were made. It is built
+from tool requests, which the tool form only uses when both ``enable_tool_requests``
+(now on by default) and ``enable_celery_tasks`` are enabled. Without Celery, jobs
+are submitted the legacy way and the graph stays empty.
+[`#22752 <https://github.com/galaxyproject/galaxy/pull/22752>`__]
+
+More file sources
+-----------------
+
+New file source plugins and templates are available for GitHub (OAuth2, read
+and optional write), GitLab, ARC DataHUB, CKAN, NOMAD, openBIS, cBioPortal,
+MaveDB, iRODS, XRootD, IPFS and Common Crawl. Example templates live in
+``lib/galaxy/files/templates/examples/``.
+[`#23104 <https://github.com/galaxyproject/galaxy/pull/23104>`__]
+[`#23508 <https://github.com/galaxyproject/galaxy/pull/23508>`__]
+[`#23116 <https://github.com/galaxyproject/galaxy/pull/23116>`__]
+[`#23975 <https://github.com/galaxyproject/galaxy/pull/23975>`__]
+[`#23458 <https://github.com/galaxyproject/galaxy/pull/23458>`__]
+[`#22838 <https://github.com/galaxyproject/galaxy/pull/22838>`__]
+[`#22576 <https://github.com/galaxyproject/galaxy/pull/22576>`__]
+[`#22713 <https://github.com/galaxyproject/galaxy/pull/22713>`__]
+[`#23857 <https://github.com/galaxyproject/galaxy/pull/23857>`__]
+[`#23595 <https://github.com/galaxyproject/galaxy/pull/23595>`__]
+[`#23516 <https://github.com/galaxyproject/galaxy/pull/23516>`__]
+
+Admin panel extensions
+----------------------
+
+Sites can add their own sections and links to the Admin panel, for example to a
+monitoring dashboard, by dropping a ``config.yml`` into a subdirectory of
+``admin_extensions_dir`` (default ``config/plugins/admin``).
+[`#24095 <https://github.com/galaxyproject/galaxy/pull/24095>`__]
+
+User-defined tools
+------------------
+
+User-defined tools must now declare a container, and may only use container
+images allowed by ``user_defined_tool_allowed_containers`` (default
+``quay.io/biocontainers/*``) and not denied by
+``user_defined_tool_denied_containers``. Jobs of user-defined tools that would
+not run in a container fail, unless ``require_container_for_user_defined_tools``
+is disabled.
+[`#23387 <https://github.com/galaxyproject/galaxy/pull/23387>`__]
+[`#24635 <https://github.com/galaxyproject/galaxy/pull/24635>`__]
+
+Jobs and runners
+----------------
+
+* Data managers can run on Pulsar destinations that use ``rewrite_parameters``
+  (`#24087 <https://github.com/galaxyproject/galaxy/pull/24087>`__).
+* A new ``FINISHING`` job state lets Galaxy and Pulsar recover jobs that were
+  being finished when a handler restarted
+  (`#23436 <https://github.com/galaxyproject/galaxy/pull/23436>`__).
+* Pulsar transfer times and versions are recorded as job metrics
+  (`#23784 <https://github.com/galaxyproject/galaxy/pull/23784>`__,
+  `#23850 <https://github.com/galaxyproject/galaxy/pull/23850>`__).
+* Memory variables are set in GB and support a memory overhead
+  (`#23513 <https://github.com/galaxyproject/galaxy/pull/23513>`__).
+* The GCP Batch runner supports NVIDIA L4 GPUs
+  (`#23989 <https://github.com/galaxyproject/galaxy/pull/23989>`__), and the
+  Kubernetes runner gains ``k8s_fs_group_change_policy``
+  (`#23543 <https://github.com/galaxyproject/galaxy/pull/23543>`__).
 
 Workflow expression compatibility
-=================================
+---------------------------------
 
 Workflow ``when`` expressions no longer expose connected nested tool inputs
 through Galaxy's internal pipe-prefixed connection names (for example,
@@ -38,7 +182,7 @@ through Galaxy's internal pipe-prefixed connection names (for example,
 and extra expression inputs such as ``inputs.when`` remain unchanged.
 
 Singularity and Apptainer home directories
-==========================================
+------------------------------------------
 
 Galaxy now passes ``--home`` to Singularity and Apptainer only when the job
 sets ``HOME``. Galaxy sets it to a per-job home directory (tools with profile
@@ -53,9 +197,10 @@ the home directory of the user running the job. A ``HOME`` set with ``env`` or
 ``job_env`` stays outside the container; use ``singularity_env_HOME`` to choose
 the container home. Destinations that disable ``--contain`` keep Singularity's
 default home mount.
+[`#23815 <https://github.com/galaxyproject/galaxy/pull/23815>`__]
 
 Admin Notes
-===========
+===========================================================
 
 **Removal of support for Python 3.10**
   Python 3.10 reached its end-of-life in October 2026. The previous Galaxy
@@ -66,3 +211,101 @@ Admin Notes
   the support period of Galaxy 26.2, we recommend using Python 3.12 or 3.13.
   Some optional dependencies, such as TensorFlow (used for tool
   recommendations), do not support Python 3.14 yet.
+
+**New datasets are private by default for new users**
+  ``new_user_dataset_access_role_default_private`` now defaults to ``true``.
+  Set it to ``false`` to keep the previous behavior
+  (`#23965 <https://github.com/galaxyproject/galaxy/pull/23965>`__).
+
+**Tool requests are enabled by default**
+  ``enable_tool_requests`` now defaults to ``true``
+  (`#23329 <https://github.com/galaxyproject/galaxy/pull/23329>`__).
+
+**Matomo runs without cookies by default**
+  The new ``matomo_disable_cookies`` option defaults to ``true``
+  (`#23374 <https://github.com/galaxyproject/galaxy/pull/23374>`__).
+
+**Example toolbox filters are no longer enabled by default**
+  ``user_tool_filters`` and ``user_tool_section_filters`` no longer default to
+  the example filters, which were not installed
+  (`#23633 <https://github.com/galaxyproject/galaxy/pull/23633>`__).
+
+Configuration Changes
+===========================================================
+
+New options in ``galaxy.yml``:
+
+* ``use_cached_toolbox``, ``cached_toolbox_cache_size``,
+  ``tool_source_database_connection``, ``tool_source_stores``: on-demand tool loading.
+* ``curated_workflows_source``, ``curated_workflow_owners``,
+  ``curated_workflows_path``: the Curated workflows tab.
+* ``enable_command_palette``, ``command_palette_disabled_providers``: the
+  Ctrl/Cmd+K command palette.
+* ``enable_tool_installation_request_form``: tool installation requests.
+* ``send_notification_rate_limit``: per-user rate limit for sending
+  notifications through the API.
+* ``user_defined_tool_allowed_containers``,
+  ``user_defined_tool_denied_containers``,
+  ``require_container_for_user_defined_tools``: container policy for
+  user-defined tools.
+* ``admin_extensions_dir``: Admin panel extensions.
+* ``subdomain_switcher``: a masthead switcher between related Galaxy
+  subdomains (`#23385 <https://github.com/galaxyproject/galaxy/pull/23385>`__).
+* ``matomo_disable_cookies``: cookieless Matomo tracking.
+* ``enable_user_addresses``: see the deprecation notice below.
+* ``anonymous_cors_routes``: API route groups that other web sites may call
+  without credentials. The default, ``landings,dataset_bytes``, lets genome
+  browsers on other sites read public dataset bytes and BAM indexes; remove
+  ``dataset_bytes`` to turn that off (`#25165 <https://github.com/galaxyproject/galaxy/pull/25165>`__).
+* ``markdown_export_pdf_timeout``: time limit for rendering a Markdown PDF
+  download in a Celery worker, 30 seconds by default (`#25145 <https://github.com/galaxyproject/galaxy/pull/25145>`__).
+
+Job configuration environments accept ``job_env`` and ``tool_env`` entries
+(`#23815 <https://github.com/galaxyproject/galaxy/pull/23815>`__), and object
+store backends accept ``enable_direct_download``.
+
+Deprecation Notices
+===========================================================
+
+* Saved email post-job actions no longer send mail; use completion
+  notifications instead.
+* Postal addresses on user accounts (``enable_user_addresses``) are deprecated,
+  and the ``user_address`` table will be removed in a future release.
+
+Developer Notes
+===========================================================
+
+* Tools with profile 26.2 or newer get lint warnings for a missing
+  ``version_command`` and for input names reserved by Cheetah
+  (`#23829 <https://github.com/galaxyproject/galaxy/pull/23829>`__,
+  `#23831 <https://github.com/galaxyproject/galaxy/pull/23831>`__).
+* The job files API has moved to FastAPI
+  (`#23933 <https://github.com/galaxyproject/galaxy/pull/23933>`__).
+* Galaxy packages have finished the move from ``setup.cfg`` to ``pyproject.toml``
+  (`#22851 <https://github.com/galaxyproject/galaxy/pull/22851>`__).
+* The client and Tool Shed frontend use ESLint 10 with flat config, and the
+  Tool Shed frontend now uses galaxy-ui
+  (`#23942 <https://github.com/galaxyproject/galaxy/pull/23942>`__,
+  `#23925 <https://github.com/galaxyproject/galaxy/pull/23925>`__).
+* ``GalaxyAppConfiguration`` attributes are typed from ``config_schema.yml``
+  (`#22845 <https://github.com/galaxyproject/galaxy/pull/22845>`__).
+
+Release Team
+===========================================================
+
+Release manager: `Marius van den Beek <https://github.com/mvdbeek>`__
+
+Release testing:
+
+* `[NAME] <https://github.com/[GITHUB-USERNAME]>`__
+* ...
+
+Communications:
+
+* `[NAME] <https://github.com/[GITHUB-USERNAME]>`__
+
+A special thank you goes to everyone who helped test the new release after its deployment on usegalaxy.org.
+
+----
+
+.. include:: _thanks.rst
