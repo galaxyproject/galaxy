@@ -87,6 +87,8 @@ class FastAPIObjectStore:
         if trans.user:
             user_object_stores = trans.user.object_stores
             for user_object_store in user_object_stores:
+                if user_object_store.purged:
+                    continue
                 instances.append(self.object_store_instance_manager._to_model(trans, user_object_store))
         return instances
 

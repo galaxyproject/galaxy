@@ -216,7 +216,11 @@ class ObjectStoreInstancesManager:
         return self._to_model(trans, persisted_object_store)
 
     def index(self, trans: ProvidesUserContext) -> list[UserConcreteObjectStoreModel]:
-        stores = self._sa_session.query(UserObjectStore).filter(UserObjectStore.user_id == trans.user.id).all()
+        stores = (
+            self._sa_session.query(UserObjectStore)
+            .filter(UserObjectStore.user_id == trans.user.id, UserObjectStore.purged.is_(False))
+            .all()
+        )
         return [self._to_model(trans, s) for s in stores]
 
     def show(self, trans: ProvidesUserContext, id: UUID4) -> UserConcreteObjectStoreModel:
