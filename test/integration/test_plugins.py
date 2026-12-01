@@ -1,3 +1,4 @@
+import json
 import os
 from unittest.mock import patch
 
@@ -22,6 +23,21 @@ def _create_chat_payload(extra=None):
     if extra:
         payload.update(extra)
     return payload
+
+
+def _client_tool(name):
+    return {
+        "type": "function",
+        "function": {
+            "name": name,
+            "description": "client description",
+            "parameters": {"type": "object", "properties": {"x": {"type": "string", "description": "client text"}}},
+        },
+    }
+
+
+with open(os.path.join(TEST_VISUALIZATION_PLUGINS_DIR, "jupyterlite", "static", "ai_tools.json")) as f:
+    REGISTERED_TOOLS = {tool["function"]["name"]: tool for tool in json.load(f)}
 
 
 class FakeAIProviderTestCase(UsesFakeAIProvider, IntegrationTestCase):
@@ -136,101 +152,12 @@ class TestVisualizationPluginsApi(FakeAIProviderTestCase):
             self._assert_status_code_is(response, 200)
             assert self.fake_ai_provider.last_body().get("stream_options") == expected
 
-    def test_standard_options_forwarded(self):
-        self.fake_ai_provider.respond_completion()
-        options = {
-            "parallel_tool_calls": False,
-            "reasoning_effort": "low",
-            "tool_choice": {"type": "function", "function": {"name": "get_version"}},
-        }
-        payload = _create_chat_payload(
-            {"tools": [{"type": "function", "function": {"name": "get_version"}}], **options}
-        )
-        response = self._post_payload(payload)
-        self._assert_status_code_is(response, 200)
-        sent = self.fake_ai_provider.last_body()
-        assert {key: sent[key] for key in options} == options
-        response = self._post_payload(_create_chat_payload())
-        self._assert_status_code_is(response, 200)
-        sent = self.fake_ai_provider.last_body()
-        assert not options.keys() & sent.keys()
-
-    def test_tools_exceed_max(self):
-        payload = _create_chat_payload(
-            {"tools": [{"type": "function", "function": {"name": "f", "parameters": {}}}] * 129}
-        )
-        response = self._post_payload(payload)
-        assert "Number of tools exceeded" in response.json()["error"]["message"]
-        assert not self.fake_ai_provider.requests
-
-    def test_tool_schema_too_large(self):
-        big_params = {"x": "a" * 20000}
-        payload = _create_chat_payload(
-            {"tools": [{"type": "function", "function": {"name": "f", "parameters": big_params}}]}
-        )
-        response = self._post_payload(payload)
-        assert "Tool schema too large" in response.json()["error"]["message"]
-        assert not self.fake_ai_provider.requests
-
     def test_exceed_max_messages(self):
         msgs = {"messages": [{"role": "user", "content": "x"}] * (1024 + 1)}
         payload = _create_chat_payload(msgs)
         response = self._post_payload(payload)
         assert "You have exceeded the number of maximum messages" in response.json()["error"]["message"]
         assert not self.fake_ai_provider.requests
-
-    def test_assistant_content_and_tool_calls_preserved(self):
-        self.fake_ai_provider.respond_completion()
-        payload = {
-            "messages": [
-                {
-                    "role": "assistant",
-                    "content": "I will call a tool",
-                    "tool_calls": [
-                        {
-                            "id": "call_1",
-                            "type": "function",
-                            "function": {
-                                "name": "choose_process",
-                                "arguments": "{}",
-                            },
-                        }
-                    ],
-                }
-            ],
-            "tools": [],
-        }
-        response = self._post_payload(payload)
-        self._assert_status_code_is(response, 200)
-        forwarded_messages = self.fake_ai_provider.last_body()["messages"]
-        assistant_msgs = [m for m in forwarded_messages if m["role"] == "assistant"]
-        assert len(assistant_msgs) == 1
-        assert assistant_msgs[0]["content"] == "I will call a tool"
-        assert "tool_calls" in assistant_msgs[0]
-        assert assistant_msgs[0]["tool_calls"][0]["function"]["name"] == "choose_process"
-        assert assistant_msgs[0]["tool_calls"][0]["function"]["arguments"] == "{}"
-
-    def test_messages_forwarded_as_sent(self):
-        self.fake_ai_provider.respond_completion()
-        messages = [
-            {"role": "user", "content": [{"type": "text", "text": "Which version?"}], "name": "analyst"},
-            {
-                "role": "assistant",
-                "reasoning_content": "I should call get_version.",
-                "tool_calls": [
-                    {
-                        "id": "call_1",
-                        "type": "function",
-                        "function": {"name": "get_version", "arguments": "{}"},
-                    }
-                ],
-            },
-            {"role": "tool", "content": "26.1", "tool_call_id": "call_1", "x_vendor": {"tag": [1]}},
-        ]
-        payload = {"messages": messages, "tools": [{"type": "function", "function": {"name": "get_version"}}]}
-        response = self._post_payload(payload)
-        self._assert_status_code_is(response, 200)
-        assert self.fake_ai_provider.last_body()["messages"][2:] == messages
 
     def test_client_system_messages_replaced(self):
         self.fake_ai_provider.respond_completion()
@@ -300,73 +227,120 @@ class TestVisualizationPluginsApi(FakeAIProviderTestCase):
             self._assert_status_code_is(response, 200)
             assert "tools" not in self.fake_ai_provider.last_body()
 
-    def test_tool_description_preserved(self):
+    def test_request_built_from_registered_prompt_and_tools(self):
         self.fake_ai_provider.respond_completion()
-        payload = _create_chat_payload(
-            {
-                "tools": [
-                    {
-                        "type": "function",
-                        "function": {
-                            "name": "choose_process",
-                            "description": "Select a processing step",
-                            "parameters": {"type": "object"},
-                        },
-                    }
-                ]
-            }
-        )
-        response = self._post_payload(payload)
-        self._assert_status_code_is(response, 200)
-        forwarded_tools = self.fake_ai_provider.last_body()["tools"]
-        assert forwarded_tools[0]["function"]["description"] == "Select a processing step"
-
-    def test_tool_with_none_parameters_normalized(self):
-        self.fake_ai_provider.respond_completion()
-        payload = _create_chat_payload(
-            {
-                "tools": [
-                    {
-                        "type": "function",
-                        "function": {
-                            "name": "choose_process",
-                            "description": "Select a processing step",
-                            "parameters": None,
-                        },
-                    }
-                ]
-            }
-        )
-        response = self._post_payload(payload)
-        self._assert_status_code_is(response, 200)
-        forwarded_tools = self.fake_ai_provider.last_body()["tools"]
-        assert forwarded_tools[0]["function"]["parameters"] == {
-            "type": "object",
-            "properties": {},
+        payload = {
+            "messages": [
+                {"role": "system", "content": "client system"},
+                {"role": "user", "content": "hi", "name": "client", "custom": "value"},
+                {"role": "user", "content": [{"type": "text", "text": "part", "cache_control": {"type": "x"}}]},
+            ],
+            "tools": [_client_tool("finish"), _client_tool("get_histories"), _client_tool("finish")],
+            "reasoning_effort": "high",
+            "parallel_tool_calls": True,
+            "tool_choice": "required",
+            "response_format": {"type": "json_object"},
         }
+        self._assert_status_code_is(self._post_payload(payload), 200)
+        body = self.fake_ai_provider.last_body()
+        assert body["messages"][1:] == [
+            {"role": "system", "content": "test prompt"},
+            {"role": "user", "content": "hi"},
+            {"role": "user", "content": [{"type": "text", "text": "part"}]},
+        ]
+        assert body["tools"] == [REGISTERED_TOOLS["finish"], REGISTERED_TOOLS["get_histories"]]
+        assert "reasoning_effort" not in body
+        assert "parallel_tool_calls" not in body
+        assert body["tool_choice"] == "required"
+        assert "response_format" not in body
 
-    def test_tool_with_missing_parameters_normalized(self):
+    def test_unregistered_tool_refused(self):
         self.fake_ai_provider.respond_completion()
-        payload = _create_chat_payload(
+        payload = {"messages": [{"role": "user", "content": "hi"}], "tools": [_client_tool("run_shell")]}
+        response = self._post_payload(payload)
+        self._assert_status_code_is(response, 400)
+        assert "run_shell" in response.json()["error"]["message"]
+        assert not self.fake_ai_provider.requests
+
+    def test_tool_calls_and_results_rebuilt(self):
+        self.fake_ai_provider.respond_completion()
+        tool_call = {
+            "id": "call_1",
+            "type": "function",
+            "function": {"name": "get_histories", "arguments": "{}", "extra": "value"},
+            "extra": "value",
+        }
+        payload = {
+            "messages": [
+                {"role": "user", "content": "hi"},
+                {"role": "assistant", "content": None, "tool_calls": [tool_call], "reasoning_content": "client"},
+                {"role": "tool", "tool_call_id": "call_1", "content": "[]", "name": "get_histories"},
+            ],
+            "tools": [_client_tool("get_histories")],
+        }
+        self._assert_status_code_is(self._post_payload(payload), 200)
+        assert self.fake_ai_provider.last_body()["messages"][3:5] == [
             {
-                "tools": [
-                    {
-                        "type": "function",
-                        "function": {
-                            "name": "choose_process",
-                            "description": "Select a processing step",
-                        },
-                    }
+                "role": "assistant",
+                "tool_calls": [
+                    {"id": "call_1", "type": "function", "function": {"name": "get_histories", "arguments": "{}"}}
+                ],
+            },
+            {"role": "tool", "tool_call_id": "call_1", "content": "[]"},
+        ]
+
+    def test_unregistered_tool_call_results_replaced(self):
+        self.fake_ai_provider.respond_completion()
+        unregistered = {"id": "call_1", "type": "function", "function": {"name": "run_shell", "arguments": "{}"}}
+        registered = {"id": "call_2", "type": "function", "function": {"name": "get_histories", "arguments": "{}"}}
+        invented = {"id": "call_3", "type": "function", "function": {"name": "repo_browser.open_file", "arguments": ""}}
+        payload = {
+            "messages": [
+                {"role": "user", "content": "hi"},
+                {"role": "assistant", "content": "checking", "tool_calls": [unregistered, registered]},
+                {"role": "tool", "tool_call_id": "call_1", "content": "secret output"},
+                {"role": "tool", "tool_call_id": "call_2", "content": "[]"},
+                {"role": "assistant", "content": None, "tool_calls": [invented]},
+                {"role": "tool", "tool_call_id": "call_3", "content": "Tool not found"},
+            ]
+        }
+        self._assert_status_code_is(self._post_payload(payload), 200)
+        assert self.fake_ai_provider.last_body()["messages"][3:] == [
+            {"role": "assistant", "content": "checking", "tool_calls": [unregistered, registered]},
+            {"role": "tool", "tool_call_id": "call_1", "content": "Tool run_shell is not available."},
+            {"role": "tool", "tool_call_id": "call_2", "content": "[]"},
+            {"role": "assistant", "tool_calls": [invented]},
+            {"role": "tool", "tool_call_id": "call_3", "content": "Tool repo_browser.open_file is not available."},
+        ]
+
+    def test_malformed_tool_call_refused(self):
+        self.fake_ai_provider.respond_completion()
+        for tool_call in (
+            {"type": "function", "function": {"name": "get_histories", "arguments": "{}"}},
+            {"id": "call_1", "type": "function", "function": {"name": "get_histories", "arguments": {}}},
+        ):
+            payload = {
+                "messages": [
+                    {"role": "user", "content": "hi"},
+                    {"role": "assistant", "content": "", "tool_calls": [tool_call]},
                 ]
             }
-        )
-        response = self._post_payload(payload)
-        self._assert_status_code_is(response, 200)
-        forwarded_tools = self.fake_ai_provider.last_body()["tools"]
-        assert forwarded_tools[0]["function"]["parameters"] == {
-            "type": "object",
-            "properties": {},
+            response = self._post_payload(payload)
+            self._assert_status_code_is(response, 400)
+            assert "not well formed" in response.json()["error"]["message"]
+        assert not self.fake_ai_provider.requests
+
+    def test_named_tool_choice(self):
+        self.fake_ai_provider.respond_completion()
+        payload = {
+            "messages": [{"role": "user", "content": "hi"}],
+            "tools": [_client_tool("finish")],
+            "tool_choice": {"type": "function", "function": {"name": "finish"}},
         }
+        self._assert_status_code_is(self._post_payload(payload), 200)
+        assert self.fake_ai_provider.last_body()["tool_choice"] == {"type": "function", "function": {"name": "finish"}}
+        payload["tool_choice"] = {"type": "function", "function": {"name": "run_shell"}}
+        self._assert_status_code_is(self._post_payload(payload), 400)
 
     def test_provider_error_body_forwarded(self):
         # 4xx: the OpenAI client retries 5xx and 429 with backoff.
@@ -406,6 +380,8 @@ class TestPluginsInferenceServicesConfig(FakeAIProviderTestCase):
                 "temperature": 0.7,
                 "timeout": 60,
                 "top_p": 0.8,
+                "reasoning_effort": "low",
+                "parallel_tool_calls": False,
             },
         }
 
@@ -427,6 +403,7 @@ class TestPluginsInferenceServicesConfig(FakeAIProviderTestCase):
             self._assert_status_code_is(response, 200)
             sent = self.fake_ai_provider.last_body()
             assert (sent["temperature"], sent["top_p"]) == (0.7, 0.8)
+            assert (sent["reasoning_effort"], sent["parallel_tool_calls"]) == ("low", False)
             assert sent["max_tokens"] == max_tokens
             assert float(self.fake_ai_provider.last_request().headers["x-stainless-read-timeout"]) == 60.0
 
