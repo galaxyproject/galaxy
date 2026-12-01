@@ -166,6 +166,17 @@ describe("RemoteFilesUpload", () => {
         expect(listingsOf(SOURCE_URI).length - before).toBe(1);
     });
 
+    it("shows the description of a file source as its details", async () => {
+        vi.mocked(fetchFileSources).mockResolvedValue([
+            { id: "source", label: "Source", uri_root: SOURCE_URI, doc: "A source", browsable: true, writable: false },
+        ] as never);
+        const wrapper = await mountComponent();
+
+        const sourceRow = wrapper.findAll("tbody tr").filter((row) => row.text().includes("Source"));
+        expect(sourceRow.length).toBe(1);
+        expect(sourceRow[0]!.text()).toContain("A source");
+    });
+
     it("shows no details for folders inside a file source", async () => {
         const wrapper = await mountComponent();
         await clickRow(wrapper, "Source");

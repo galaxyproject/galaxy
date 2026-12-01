@@ -734,7 +734,7 @@ defineExpose<UploadMethodComponent>({ prepareUpload, reset });
                     <!-- Details column -->
                     <template v-slot:cell(details)="{ item }">
                         <RemoteEntryMetadata v-if="item.isLeaf && getItemEntry(item)" :entry="getItemEntry(item)" />
-                        <span v-else-if="urlTracker.isAtRoot.value && item.details">
+                        <span v-else-if="item.details">
                             {{ item.details }}
                         </span>
                     </template>
