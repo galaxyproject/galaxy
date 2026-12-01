@@ -1,7 +1,7 @@
 <template>
     <div>
         <GAlert
-            v-if="errorMessage"
+            v-if="errorMessage && dismissCountDown > 0"
             class="mt-2"
             data-description="form number alert"
             :show="dismissCountDown"
@@ -13,6 +13,14 @@
             <BProgress :max="dismissSecs" :value="dismissCountDown" height="4px" class="mt-1">
                 <BProgressBar :value="dismissCountDown" variant="info" />
             </BProgress>
+        </GAlert>
+        <GAlert
+            v-else-if="outOfRangeWarning"
+            class="mt-2"
+            data-description="form number alert"
+            :show="true"
+            variant="warning">
+            {{ outOfRangeWarning }}
         </GAlert>
         <BRow align-v="center">
             <BCol :sm="isRangeValid ? defaultInputSizeWithSlider : false">
@@ -118,6 +126,12 @@ export default {
         isRangeValid() {
             return typeof this.min == "number" && typeof this.max == "number" && this.max > this.min;
         },
+        hasInvertedBounds() {
+            return typeof this.min === "number" && typeof this.max === "number" && this.min > this.max;
+        },
+        outOfRangeWarning() {
+            return this.getOutOfRangeWarning(this.modelValue);
+        },
         isInteger() {
             return this.type.toLowerCase() === "integer";
         },
@@ -195,23 +209,50 @@ export default {
             event.preventDefault();
             return false;
         },
+        parseNumericValue(value) {
+            if (typeof value === "number") {
+                return Number.isFinite(value) ? value : null;
+            }
+            if (typeof value === "string") {
+                const trimmed = value.trim();
+                if (trimmed === "") {
+                    return null;
+                }
+                const numericValue = Number(trimmed);
+                return Number.isFinite(numericValue) ? numericValue : null;
+            }
+            return null;
+        },
         isAboveMax(value) {
-            return typeof this.max == "number" && value > this.max;
+            const numericValue = this.parseNumericValue(value);
+            return numericValue !== null && typeof this.max === "number" && numericValue > this.max;
         },
         isBelowMin(value) {
-            return typeof this.min == "number" && value < this.min;
+            const numericValue = this.parseNumericValue(value);
+            return numericValue !== null && typeof this.min === "number" && numericValue < this.min;
         },
         isOutOfRange(value) {
-            // An empty field is unset, not 0.
-            return value !== "" && isDefined(value) && (this.isAboveMax(value) || this.isBelowMin(value));
+            if (this.hasInvertedBounds) {
+                return false;
+            }
+            return this.isAboveMax(value) || this.isBelowMin(value);
+        },
+        getOutOfRangeWarning(value) {
+            if (!this.isOutOfRange(value)) {
+                return "";
+            }
+            const displayValue = typeof value === "string" ? value.trim() : value;
+            const rangeDetail = this.isAboveMax(value)
+                ? `${displayValue} > ${this.max}`
+                : `${displayValue} < ${this.min}`;
+            return `${displayValue} is out of range! (${rangeDetail})`;
         },
         showOutOfRangeWarning(value) {
-            const rangeDetail = this.isAboveMax(value) ? `${value} > ${this.max}` : `${value} < ${this.min}`;
-            const warningMessage = `${value} is out of range! (${rangeDetail})`;
-            this.showAlert(warningMessage);
+            this.showAlert(this.getOutOfRangeWarning(value));
         },
         resetAlert() {
             this.dismissCountDown = 0;
+            this.errorMessage = "";
         },
         /**
          * https://stackoverflow.com/questions/10454518/javascript-how-to-retrieve-the-number-of-decimals-of-a-string-number

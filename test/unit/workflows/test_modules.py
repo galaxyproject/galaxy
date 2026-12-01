@@ -289,6 +289,80 @@ def test_parameter_input_ordered_bounds_have_no_errors():
     assert __numeric_editor_module("float", 2.5, 2.5).get_errors() is None
 
 
+@pytest.mark.parametrize(
+    "parameter_type,min,max,default,expected_error",
+    [
+        ("integer", 1, 5, 7, "Workflow input 'Count' has a default value (7) greater than its maximum (5)."),
+        ("integer", 1, 5, -2, "Workflow input 'Count' has a default value (-2) less than its minimum (1)."),
+        ("integer", 1, 5, 0, "Workflow input 'Count' has a default value (0) less than its minimum (1)."),
+        ("integer", 5, None, 3, "Workflow input 'Count' has a default value (3) less than its minimum (5)."),
+        ("integer", None, 5, 7, "Workflow input 'Count' has a default value (7) greater than its maximum (5)."),
+        ("integer", 5, 5, 6, "Workflow input 'Count' has a default value (6) greater than its maximum (5)."),
+        ("integer", 5, 5, 4, "Workflow input 'Count' has a default value (4) less than its minimum (5)."),
+        ("float", 0.5, 2.5, 3.0, "Workflow input 'Count' has a default value (3.0) greater than its maximum (2.5)."),
+        ("float", 0.5, 2.5, 0.0, "Workflow input 'Count' has a default value (0.0) less than its minimum (0.5)."),
+        ("float", 0.5, None, 0.25, "Workflow input 'Count' has a default value (0.25) less than its minimum (0.5)."),
+        ("float", None, 2.5, 2.75, "Workflow input 'Count' has a default value (2.75) greater than its maximum (2.5)."),
+    ],
+)
+def test_parameter_input_out_of_range_default_error(parameter_type, min, max, default, expected_error):
+    module = __numeric_editor_module(parameter_type, min, max, default=default)
+    assert module.get_errors() == expected_error
+
+
+@pytest.mark.parametrize(
+    "parameter_type,min,max,default",
+    [
+        ("integer", 1, 5, 3),
+        ("integer", 0, 5, 0),
+        ("integer", 5, 5, 5),
+        ("integer", 1, None, 1),
+        ("integer", None, 5, 5),
+        ("float", 0.5, 2.5, 1.5),
+        ("float", 0.0, 2.5, 0.0),
+        ("integer", 1, 5, None),
+    ],
+)
+def test_parameter_input_valid_or_absent_default_has_no_errors(parameter_type, min, max, default):
+    extra = {} if default is None else {"default": default}
+    module = __numeric_editor_module(parameter_type, min, max, **extra)
+    assert module.get_errors() is None
+
+
+def test_parameter_input_multiple_default_out_of_range_error():
+    assert __numeric_editor_module("integer", 1, 5, multiple=True, default=[1, 5]).get_errors() is None
+    assert (
+        __numeric_editor_module("integer", 1, 5, multiple=True, default=[2, 7]).get_errors()
+        == "Workflow input 'Count' has a default value (7) greater than its maximum (5)."
+    )
+
+
+def test_parameter_input_inverted_bounds_error_precedes_out_of_range_default():
+    for default in (3, 7):
+        module = __numeric_editor_module("integer", 5, 1, default=default)
+        assert module.get_errors() == "Workflow input 'Count' has a minimum (5) greater than its maximum (1)."
+
+
+def test_parameter_input_unlabeled_out_of_range_default_error():
+    step = __step(
+        type="parameter_input",
+        label=None,
+        tool_inputs=__numeric_tool_inputs("integer", 1, 5, default=7),
+    )
+    module = modules.module_factory.from_workflow_step(MockTrans(), step)
+    assert module.get_errors() == "A workflow input has a default value (7) greater than its maximum (5)."
+
+
+@pytest.mark.parametrize("malformed_default", ["", None, "not-a-number", "${param}", True, False, [1, 2]])
+def test_parameter_input_malformed_default_does_not_raise(malformed_default):
+    module = __numeric_editor_module("integer", 1, 5)
+    module.state.inputs["parameter_definition"]["optional"]["specify_default"] = {
+        "specify_default": True,
+        "default": malformed_default,
+    }
+    assert module.get_errors() is None
+
+
 @pytest.mark.parametrize("form_value,negate", [("true", True), ("false", False)])
 def test_text_input_regex_validator_negate_from_tool_form(form_value, negate):
     trans = MockTrans()

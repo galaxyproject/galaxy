@@ -1826,14 +1826,34 @@ class InputParameterModule(WorkflowModule):
             log.debug("Failed to generate options for text parameter, falling back to free text.", exc_info=True)
 
     def get_errors(self, **kwargs):
-        bounds, _ = split_numeric_bounds(self._parse_state_into_dict())
-        return self._inverted_bounds_error(bounds) if bounds else None
+        parameter_def = self._parse_state_into_dict()
+        bounds, _ = split_numeric_bounds(parameter_def)
+        if not bounds:
+            return None
+        return self._inverted_bounds_error(bounds) or self._default_out_of_range_error(parameter_def, bounds)
+
+    def _input_name(self) -> str:
+        return f"Workflow input '{self.label}'" if self.label else "A workflow input"
 
     def _inverted_bounds_error(self, bounds: NumericBounds) -> str | None:
         if not numeric_bounds_inverted(bounds):
             return None
-        input_name = f"Workflow input '{self.label}'" if self.label else "A workflow input"
-        return f"{input_name} has a minimum ({bounds['min']}) greater than its maximum ({bounds['max']})."
+        return f"{self._input_name()} has a minimum ({bounds['min']}) greater than its maximum ({bounds['max']})."
+
+    def _default_out_of_range_error(self, parameter_def: dict[str, Any], bounds: NumericBounds) -> str | None:
+        if "default" not in parameter_def:
+            return None
+        default = parameter_def["default"]
+        values = default if isinstance(default, list) and parameter_def.get("multiple") else [default]
+        lower, upper = bounds["min"], bounds["max"]
+        for value in values:
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+                continue
+            if lower is not None and value < lower:
+                return f"{self._input_name()} has a default value ({value}) less than its minimum ({lower})."
+            if upper is not None and value > upper:
+                return f"{self._input_name()} has a default value ({value}) greater than its maximum ({upper})."
+        return None
 
     def get_runtime_inputs(self, step, connections: Iterable[WorkflowStepConnection] | None = None):
         parameter_def = self._parse_state_into_dict()
