@@ -1610,12 +1610,15 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
 
 
 def _lacks_exit_code(full_status: dict[str, Any]) -> bool:
-    """Whether a Pulsar manager on a POSIX host found no exit code for a job it reports as over.
+    """Whether a Pulsar manager on a POSIX host found no exit code for a job it reports as complete.
 
     Its job script records the tool's exit code right after the command, so the command did not get that far.
+    A cancelled job was killed through Pulsar at Galaxy's request, which stops the script before that point.
     A status the client built from what Kubernetes, TES or GCP Batch report has no ``returncode`` entry,
     and a Windows host only records an exit code for jobs its unqueued manager runs.
     """
+    if full_status.get("status") != "complete":
+        return False
     if "returncode" not in full_status or full_status["returncode"] is not None:
         return False
     return (full_status.get("system_properties") or {}).get("separator") != "\\"

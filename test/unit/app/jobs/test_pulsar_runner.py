@@ -837,6 +837,7 @@ def test_complete_job_without_exit_code_is_failed_as_unknown_error(tmp_path, mon
             id="windows_server",
         ),
         pytest.param({"status": "complete", "complete": "true"}, False, id="status_from_container_platform"),
+        pytest.param({**JOB_WITHOUT_EXIT_CODE_FULL_STATUS, "status": "cancelled"}, False, id="cancelled"),
     ],
 )
 def test_lacks_exit_code(full_status, expected):
