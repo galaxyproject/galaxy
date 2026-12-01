@@ -147,13 +147,8 @@ export function useUploadState() {
 
     const hasUploads = computed(() => items.value.length > 0);
 
-    const completedCount = computed(() => items.value.filter((i) => i.status === "completed").length);
     const errorCount = computed(() => items.value.filter((i) => i.status === "error").length);
-    const cancelledCount = computed(() => items.value.filter((i) => i.status === "cancelled").length);
     const uploadingCount = computed(() => items.value.filter((i) => isActiveUpload(i.status)).length);
-    const isUploading = computed(() => items.value.some((i) => isActiveUpload(i.status)));
-    const hasUploadingItems = computed(() => items.value.some((i) => i.status === "uploading"));
-    const hasProcessingItems = computed(() => items.value.some((i) => i.status === "processing"));
 
     const hasActiveUploads = computed(() => items.value.some((i) => isCancellableUpload(i)));
 
@@ -597,13 +592,8 @@ export function useUploadState() {
         activeItems: items,
         activeBatches: batches,
         hasUploads,
-        completedCount,
         errorCount,
-        cancelledCount,
         uploadingCount,
-        isUploading,
-        hasUploadingItems,
-        hasProcessingItems,
         hasActiveUploads,
         totalProgress,
         totalSizeBytes,
