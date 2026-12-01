@@ -289,7 +289,7 @@ class HistoryManager(sharable.SharableModelManager[model.History], deletable.Pur
         # First purge all the datasets
         for hda in item.datasets:
             if not hda.purged:
-                self.hda_manager.purge(hda, flush=True, **kwargs)
+                self.hda_manager.purge(hda, flush=True, store_task_result=False, **kwargs)
 
         # Now mark the history as purged
         super().purge(item, flush=flush, **kwargs)
