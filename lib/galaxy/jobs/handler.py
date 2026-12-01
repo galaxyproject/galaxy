@@ -5,6 +5,7 @@ Galaxy job handler, prepares, runs, tracks, and finishes Galaxy jobs
 import abc
 import datetime
 import os
+import time
 from collections import defaultdict
 from queue import (
     Empty,
@@ -44,7 +45,10 @@ from galaxy.jobs.mapper import JobNotReadyException
 from galaxy.managers.jobs import get_jobs_to_check_at_startup
 from galaxy.model.base import check_database_connection
 from galaxy.structured_app import MinimalManagerApp
-from galaxy.util import unicodify
+from galaxy.util import (
+    now,
+    unicodify,
+)
 from galaxy.util.custom_logging import get_logger
 from galaxy.util.monitors import Monitors
 from galaxy.web_stack.handlers import HANDLER_ASSIGNMENT_METHODS
@@ -264,9 +268,15 @@ class JobHandlerQueue(BaseJobHandlerQueue):
     jobs to be runnable and dispatching to a JobRunner.
     """
 
+    #: Seconds between two searches for new jobs without a handler.
+    unassigned_job_recovery_interval = 60
+    #: Jobs without a handler enqueued per search. A full batch is followed by a search on the next poll.
+    unassigned_job_recovery_batch_size = 500
+
     def __init__(self, app: MinimalManagerApp, dispatcher):
         super().__init__(app, dispatcher)
         # self.queue contains tuples: (job_id, tool_id)
+        self._next_unassigned_job_recovery = 0.0
 
         # Initialize structures for handling job limits
         self.__clear_job_count()
@@ -443,6 +453,7 @@ class JobHandlerQueue(BaseJobHandlerQueue):
         monitor_step_timer = self.app.execution_timer_factory.get_timer(
             "internal.galaxy.jobs.handlers.monitor_step", "Job handler monitor step complete."
         )
+        self._recover_unassigned_jobs()
         if self.job_grabber is not None:
             self.job_grabber.grab_unhandled_items()
         try:
@@ -452,6 +463,71 @@ class JobHandlerQueue(BaseJobHandlerQueue):
         finally:
             self.sa_session.remove()
         log.trace(monitor_step_timer.to_str())
+
+    def _recover_unassigned_jobs(self) -> None:
+        """Enqueue new jobs that were committed without a handler.
+
+        No handler selects such a job. This happens when the process that created the job stopped before it assigned
+        a handler. Only jobs whose age is inside the configured window are enqueued: the minimum age leaves a
+        request that is still enqueueing its jobs alone, the maximum age leaves jobs alone that nobody expects to
+        start any more. Handlers skip rows that another handler has locked.
+        """
+        job_config = self.app.job_config
+        min_age = job_config.handler_unassigned_job_recovery_min_age
+        if min_age is None or not job_config.assigns_handlers_in_database:
+            return
+        if time.monotonic() < self._next_unassigned_job_recovery:
+            return
+        self._next_unassigned_job_recovery = time.monotonic() + self.unassigned_job_recovery_interval
+        current_time = now()
+        stmt = (
+            select(model.Job.id)
+            .where(
+                model.Job.state == model.Job.states.NEW,
+                model.Job.handler.is_(None),
+                model.Job.create_time < current_time - datetime.timedelta(seconds=min_age),
+                model.Job.create_time
+                > current_time - datetime.timedelta(seconds=job_config.handler_unassigned_job_recovery_max_age),
+                # Imported jobs are records of jobs that ran elsewhere.
+                model.Job.imported.is_not(true()),
+                # Celery runs these jobs, which get their handler from the first task.
+                model.Job.job_runner_external_id.is_(None),
+            )
+            .order_by(model.Job.id)
+            .limit(self.unassigned_job_recovery_batch_size)
+            .with_for_update(skip_locked=True)
+        )
+        if self.app.config.is_fetch_with_celery_enabled():
+            stmt = stmt.where(model.Job.tool_id.is_distinct_from("__DATA_FETCH__"))
+        try:
+            job_ids = self.sa_session.scalars(stmt).all()
+            # A tool can configure the handler of its jobs.
+            tools: dict[tuple[str | None, str | None, int | None], Any] = {}
+            enqueued = 0
+            for job_id in job_ids:
+                job = self.sa_session.get(model.Job, job_id)
+                assert job is not None
+                tool_key = (job.tool_id, job.tool_version, job.dynamic_tool_id)
+                try:
+                    if tool_key not in tools:
+                        tools[tool_key] = self.app.toolbox.tool_for_job(job, check_access=False)
+                    handler = self.app.job_manager.enqueue(job, tool=tools[tool_key], flush=False)
+                except Exception:
+                    log.exception("(%d) Failed to enqueue new job without a handler", job_id)
+                    continue
+                enqueued += 1
+                log.warning(
+                    "(%d) New job had no handler %d seconds after its creation, enqueued with handler '%s'",
+                    job_id,
+                    job.seconds_since_created,
+                    handler,
+                )
+            self.sa_session.commit()
+            if enqueued == self.unassigned_job_recovery_batch_size:
+                self._next_unassigned_job_recovery = 0.0
+        except Exception:
+            log.exception("Failed to recover new jobs without a handler")
+            self.sa_session.rollback()
 
     def __handle_waiting_jobs(self) -> None:
         """
@@ -604,7 +680,11 @@ class JobHandlerQueue(BaseJobHandlerQueue):
             .join(model.HistoryDatasetAssociation)
             .join(model.Dataset)
             .filter(
-                and_(model.Job.state == model.Job.states.NEW, model.Dataset.state.in_(model.Dataset.non_ready_states))
+                and_(
+                    model.Job.state == model.Job.states.NEW,
+                    model.Dataset.state.in_(model.Dataset.non_ready_states),
+                    *self._input_can_become_ready(model.HistoryDatasetAssociation),
+                )
             )
             .subquery()
         )
@@ -615,7 +695,11 @@ class JobHandlerQueue(BaseJobHandlerQueue):
             .join(model.LibraryDatasetDatasetAssociation)
             .join(model.Dataset)
             .filter(
-                and_(model.Job.state == model.Job.states.NEW, model.Dataset.state.in_(model.Dataset.non_ready_states))
+                and_(
+                    model.Job.state == model.Job.states.NEW,
+                    model.Dataset.state.in_(model.Dataset.non_ready_states),
+                    *self._input_can_become_ready(model.LibraryDatasetDatasetAssociation),
+                )
             )
             .subquery()
         )
@@ -684,6 +768,21 @@ class JobHandlerQueue(BaseJobHandlerQueue):
         return jobs_to_check, next_ready_job_cursors
 
     @staticmethod
+    def _input_can_become_ready(
+        input_association: type[model.HistoryDatasetAssociation] | type[model.LibraryDatasetDatasetAssociation],
+    ) -> tuple["ColumnExpressionArgument[bool]", ...]:
+        """Conditions for an input that a job may keep waiting for.
+
+        A deleted or purged input never becomes ready. Its job is selected, and
+        ``__filter_jobs_with_invalid_input_states`` pauses or fails it.
+        """
+        return (
+            input_association.deleted.is_not(true()),
+            model.Dataset.deleted.is_not(true()),
+            model.Dataset.purged.is_not(true()),
+        )
+
+    @staticmethod
     def _ready_job_partition(job: model.Job) -> ReadyJobPartition:
         return job.user_id, job.session_id if job.user_id is None else None
 
@@ -734,7 +833,7 @@ class JobHandlerQueue(BaseJobHandlerQueue):
         jobs_to_fail = defaultdict(list)
         jobs_to_ignore = defaultdict(list)
         for job_id, hda_deleted, hda_state, hda_name, dataset_deleted, dataset_purged, dataset_state in queries:
-            if hda_deleted or dataset_deleted:
+            if hda_deleted or dataset_deleted or dataset_purged:
                 if dataset_purged:
                     # If the dataset has been purged we can't resume the job by undeleting the input
                     jobs_to_fail[job_id].append(f"Input dataset '{hda_name}' was deleted before the job started")

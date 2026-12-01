@@ -124,7 +124,8 @@ class ASync(BaseUIController):
                     raise Exception("Error: ToolOutput object not found")
 
                 original_history = trans.sa_session.query(History).get(data.history_id)
-                job, *_ = tool.execute(trans, incoming=params_dict, history=original_history)
+                # enqueue() commits the job together with its handler.
+                job, *_ = tool.execute(trans, incoming=params_dict, history=original_history, flush_job=False)
                 trans.app.job_manager.enqueue(job, tool=tool)
             else:
                 log.debug(f"async error -> {STATUS}")

@@ -100,7 +100,7 @@ class ModelStoreManager:
         job = self._sa_session.get(model.Job, job_id)
         assert job
         job.state = model.Job.states.NEW
-        self._sa_session.commit()
+        # enqueue() commits the state together with the handler.
         self._job_manager.enqueue(job)
 
     def prepare_history_download(self, request: GenerateHistoryDownload):
