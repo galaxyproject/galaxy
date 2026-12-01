@@ -91,6 +91,7 @@ from galaxy.visualization.data_providers.registry import DataProviderRegistry
 from galaxy.webapps.base.controller import UsesVisualizationMixin
 from galaxy.webapps.galaxy.services.base import (
     async_task_summary,
+    dispatched_task_summary,
     ServiceBase,
 )
 
@@ -813,7 +814,7 @@ class DatasetsService(ServiceBase, UsesVisualizationMixin):
                 if payload.purge:
                     purge_result = manager.purge(dataset_instance, flush=True)
                     if isinstance(purge_result, AsyncResult):
-                        purge_tasks.append(async_task_summary(purge_result))
+                        purge_tasks.append(dispatched_task_summary(purge_result))
                 else:
                     manager.delete(dataset_instance, flush=False)
                 success_count += 1

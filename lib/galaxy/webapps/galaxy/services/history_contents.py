@@ -119,6 +119,7 @@ from galaxy.util.zipstream import ZipstreamWrapper
 from galaxy.webapps.galaxy.services.base import (
     async_task_summary,
     ConsumesModelStores,
+    dispatched_task_summary,
     ensure_celery_tasks_enabled,
     model_store_storage_target,
     ServesExportStores,
@@ -718,7 +719,7 @@ class HistoriesContentsService(ServiceBase, ServesExportStores, ConsumesModelSto
         return HistoryContentBulkOperationResult(
             success_count=success_count,
             errors=errors,
-            purge_tasks=[async_task_summary(purge_task) for purge_task in purge_tasks],
+            purge_tasks=[dispatched_task_summary(purge_task) for purge_task in purge_tasks],
         )
 
     def validate(self, trans, history_id: DecodedDatabaseIdField, history_content_id: DecodedDatabaseIdField):
@@ -760,7 +761,7 @@ class HistoriesContentsService(ServiceBase, ServesExportStores, ConsumesModelSto
             )
         else:
             raise exceptions.UnknownContentsType(f"Unknown contents type: {contents_type}")
-        return [async_task_summary(purge_task) for purge_task in purge_tasks]
+        return [dispatched_task_summary(purge_task) for purge_task in purge_tasks]
 
     def archive(
         self,
