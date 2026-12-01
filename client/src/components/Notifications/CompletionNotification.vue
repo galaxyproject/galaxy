@@ -29,20 +29,23 @@ const buttonLabel = computed(() => `Run notifications: ${props.value ? "on" : "o
 const trigger = ref<InstanceType<typeof GButton>>();
 const settings = ref<UserNotificationPreferences["workflow_execution_completed"]>();
 const emailSupported = ref(false);
+// The email choice the user made that is not saved yet. It survives a reload of the preferences
+// and is saved once that reload finishes, so a click while the popover refreshes is not lost.
 const pendingEmail = ref<boolean>();
-const busy = ref(false);
+const loading = ref(false);
+const saving = ref(false);
+const busy = computed(() => loading.value || saving.value || pendingEmail.value !== undefined);
 const errorMessage = ref<string | null>(null);
 
-function setBusy(value: boolean) {
-    busy.value = value;
-    emit("busy", value);
-}
+watch(busy, (value) => emit("busy", value), { flush: "sync" });
 
 async function loadPreferences() {
-    if (!notificationsEnabled.value) {
+    // A save in flight returns the current preferences. A reload started now could be answered
+    // with data from before the save and land after it, overwriting the saved choice.
+    if (!notificationsEnabled.value || loading.value || saving.value) {
         return;
     }
-    setBusy(true);
+    loading.value = true;
     errorMessage.value = null;
     try {
         const { data, error, response } = await GalaxyApi().GET("/api/notifications/preferences");
@@ -53,38 +56,54 @@ async function loadPreferences() {
         emailSupported.value = response.headers.get("supported-channels")?.split(",").includes("email") ?? false;
     } catch (error) {
         errorMessage.value = errorMessageAsString(error);
+        pendingEmail.value = undefined;
     } finally {
-        setBusy(false);
+        loading.value = false;
+    }
+    await savePendingEmail();
+}
+
+function saveEmailPreference(email: boolean) {
+    pendingEmail.value = email;
+    if (!loading.value) {
+        savePendingEmail();
     }
 }
 
-async function saveEmailPreference(email: boolean) {
-    if (!settings.value || busy.value) {
+async function savePendingEmail() {
+    if (pendingEmail.value === undefined || saving.value) {
         return;
     }
-    pendingEmail.value = email;
-    setBusy(true);
+    saving.value = true;
     errorMessage.value = null;
     try {
-        const { data, error } = await GalaxyApi().PUT("/api/notifications/preferences", {
-            body: {
-                preferences: {
-                    [category.value]: {
-                        ...settings.value,
-                        channels: { ...settings.value.channels, email },
+        // Repeat until the saved value matches the latest click, in case the user changed it again mid-save.
+        while (
+            settings.value &&
+            pendingEmail.value !== undefined &&
+            pendingEmail.value !== settings.value.channels.email
+        ) {
+            const email = pendingEmail.value;
+            const { data, error } = await GalaxyApi().PUT("/api/notifications/preferences", {
+                body: {
+                    preferences: {
+                        [category.value]: {
+                            ...settings.value,
+                            channels: { ...settings.value.channels, email },
+                        },
                     },
                 },
-            },
-        });
-        if (error) {
-            throw error;
+            });
+            if (error) {
+                throw error;
+            }
+            settings.value = data.preferences[category.value];
         }
-        settings.value = data.preferences[category.value];
     } catch (error) {
         errorMessage.value = errorMessageAsString(error);
     } finally {
         pendingEmail.value = undefined;
-        setBusy(false);
+        saving.value = false;
     }
 }
 
@@ -125,17 +144,18 @@ watch(enabled, (value) => {
                 <p class="text-muted mt-1 mb-3">When this run needs attention or finishes.</p>
                 <template v-if="notificationsEnabled">
                     <h3 class="h6">Delivery settings</h3>
-                    <p v-if="busy && !settings" role="status">Loading delivery settings…</p>
+                    <p v-if="loading && !settings" role="status">Loading delivery settings…</p>
                     <GCheckbox
                         v-if="emailSupported"
                         :model-value="pendingEmail ?? settings?.channels.email ?? false"
-                        :disabled="busy || !settings"
+                        :disabled="!settings"
                         data-test-id="completion-email-checkbox"
                         @update:model-value="saveEmailPreference($event)">
                         Send email
                     </GCheckbox>
-                    <p v-if="emailSupported" class="text-muted mt-1">
-                        Saved for future and active {{ props.kind }} runs.
+                    <p v-if="emailSupported" class="text-muted mt-1" role="status">
+                        {{ pendingEmail === undefined ? "Saved" : "Saving" }} for future and active
+                        {{ props.kind }} runs.
                     </p>
                     <p v-else-if="settings" class="text-muted">Email delivery is not available on this server.</p>
                     <GAlert v-if="settings && !settings.enabled" variant="warning">
@@ -144,7 +164,9 @@ watch(enabled, (value) => {
                     </GAlert>
                     <GAlert v-if="errorMessage" variant="warning">
                         Could not load or save settings: {{ errorMessage }}
-                        <GButton v-if="!settings" size="small" :disabled="busy" @click="loadPreferences">Retry</GButton>
+                        <GButton v-if="!settings" size="small" :disabled="loading" @click="loadPreferences">
+                            Retry
+                        </GButton>
                     </GAlert>
                     <a
                         :href="prependPath('/user/notifications/preferences')"
