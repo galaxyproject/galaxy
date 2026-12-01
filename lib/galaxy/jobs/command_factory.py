@@ -273,7 +273,7 @@ def __handle_metadata(
     config_file = metadata_kwds.get("config_file", None)
     datatypes_config = metadata_kwds.get("datatypes_config", None)
     compute_tmp_dir = metadata_kwds.get("compute_tmp_dir", None)
-    version_path = job_wrapper.job_io.version_path
+    version_path = remote_command_params.get("version_path", job_wrapper.job_io.version_path)
     resolve_metadata_dependencies = job_wrapper.commands_in_new_shell
     metadata_command = (
         job_wrapper.setup_external_metadata(
