@@ -177,6 +177,7 @@
   <tool file="identifier_source.xml" />
   <tool file="identifier_single.xml" />
   <tool file="identifier_single_unsanitized.xml" />
+  <tool file="copy_input_lines.xml" />
   <tool file="template_macro_undeclared_name.xml" />
   <tool file="identifier_single_in_repeat.xml" />
   <tool file="identifier_in_conditional.xml" />

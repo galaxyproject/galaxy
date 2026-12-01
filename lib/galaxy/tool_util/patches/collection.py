@@ -12,6 +12,7 @@ from typing import (
     Dict,
     List,
     Optional,
+    Set,
 )
 
 import yaml
@@ -254,6 +255,10 @@ class PatchCollection:
 
     def has_key(self, key: PatchKey) -> bool:
         return key in self._files or key in self._overrides
+
+    def keys(self) -> Set[PatchKey]:
+        """Every key with a version file or a per-changeset override."""
+        return set(self._files) | set(self._overrides)
 
     def version_file(self, key: PatchKey) -> Optional[str]:
         return self._files.get(key)

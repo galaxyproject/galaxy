@@ -1256,16 +1256,24 @@
 ~~~~~~~~~~~~~~~~~~~~
 
 :Description:
-    Tool patch collections, applied in order to the macro-expanded XML
-    of the matching tool versions when tools load. Each entry is a
-    collection directory or `builtin` (the collection shipped with
-    Galaxy); relative directories resolve against Galaxy's working
-    directory. Patches are keyed by Tool Shed owner, repository, tool
-    id and version (or tool id and version for tools not installed
-    from a Tool Shed). Tool versions are unchanged; patch state is
-    reported to admins in the tool API. Collections are read once per
-    process, so changes need a restart of every Galaxy process (web,
-    job handlers and Celery workers).
+    Tool patch collections, in order. Patches apply to the
+    macro-expanded XML of the matching tool versions when tools load.
+    Each entry is a collection directory or `builtin` (the collection
+    shipped with Galaxy); relative directories resolve against
+    Galaxy's working directory. Patches are keyed by Tool Shed owner,
+    repository, tool id and version (or tool id and version for tools
+    not installed from a Tool Shed). The first collection with a file
+    for a tool supplies its patch; later collections are ignored for
+    that tool. Any file for the tool counts, a per-changeset override
+    as much as a version file, whether or not it applies to the
+    installed tool. An advisory-only file in an earlier collection
+    keeps a later collection's patch off that tool, and a tool whose
+    supplying collection has no file that applies to it loads
+    unpatched. Tool versions are unchanged. Patch state is reported to
+    admins in the tool API; for a tool with a patch state it names the
+    collection that supplied the patch and any it shadowed.
+    Collections are read once per process, so changes need a restart
+    of every Galaxy process (web, job handlers and Celery workers).
 :Default: ``[]``
 :Type: seq
 

@@ -1,4 +1,4 @@
-"""Stack patch collections and apply them to tool sources under a site policy."""
+"""Pick the patch collection for each tool and apply its patch to tool sources under a site policy."""
 
 import hashlib
 import logging
@@ -21,16 +21,14 @@ from typing import (
     List,
     Optional,
     Sequence,
+    Set,
     Tuple,
 )
 
 from galaxy.tool_util.parser.factory import get_tool_source
 from galaxy.tool_util.parser.interface import ToolSource
 from galaxy.tool_util.parser.xml import XmlToolSource
-from galaxy.util import (
-    ElementTree,
-    xml_to_string,
-)
+from galaxy.util import ElementTree
 from .codes import (
     GENERATED_CODES,
     render_message,
@@ -96,10 +94,6 @@ ADVISORY: Final = "advisory"
 
 def _sha256(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
-def _tree_text(tree: ElementTree) -> str:
-    return str(xml_to_string(tree.getroot()))
 
 
 def _tool_dir(tool_path: Optional[str]) -> Optional[str]:
@@ -181,7 +175,7 @@ def _dirstate_signature(repo_dir: str) -> Optional[Tuple[int, int, int]]:
 
 @dataclass
 class _Input:
-    """The tree one collection file sees, with its expanded sha256 computed on demand."""
+    """The tree the supplying collection's file sees, with its expanded sha256 computed on demand."""
 
     tree: ElementTree
     text: Callable[[], str]
@@ -200,7 +194,11 @@ class _FileResult:
 
 
 class ToolPatchDatabase:
-    """Ordered patch collections plus the site policy and the running Galaxy release series."""
+    """Ordered patch collections plus the site policy and the running Galaxy release series.
+
+    For each key the first collection with a file for it (a version file or any per-changeset override) supplies
+    the patch; later collections with a file for the key are shadowed and ignored for that tool.
+    """
 
     def __init__(
         self,
@@ -218,6 +216,40 @@ class ToolPatchDatabase:
         self._changeset_lock = threading.Lock()
         self._state_counts: Counter[str] = Counter()
         self._counts_lock = threading.Lock()
+        self._warn_shared_names()
+        self._log_shadowed_keys()
+
+    def _holders(self, key: PatchKey) -> List[PatchCollection]:
+        """The active collections with a file for key, in order: the first supplies its patch, the rest are shadowed."""
+        return [c for c in self._active if c.has_key(key)]
+
+    def _warn_shared_names(self) -> None:
+        by_name: Dict[str, List[PatchCollection]] = {}
+        for c in self.collections:
+            by_name.setdefault(c.name, []).append(c)
+        for name, same in by_name.items():
+            if len(same) > 1:
+                log.warning(
+                    "tool patches: collections %s share the name %s; patch states don't tell them apart",
+                    ", ".join(c.root for c in same),
+                    name,
+                )
+
+    def _log_shadowed_keys(self) -> None:
+        if len(self._active) < 2:
+            return
+        keys: Set[PatchKey] = set()
+        for c in self._active:
+            keys.update(c.keys())
+        for key in sorted(keys):
+            supplier, *shadowed = self._holders(key)
+            if shadowed:
+                log.info(
+                    "tool patches: %s from %s; shadows %s",
+                    key_string(key),
+                    _collection_label(supplier),
+                    ", ".join(_collection_label(c) for c in shadowed),
+                )
 
     # --- digests and summaries ---
 
@@ -225,20 +257,13 @@ class ToolPatchDatabase:
         parts = (ENGINE_VERSION, self.policy.reproducibility, self.policy.requirement_changes, self.galaxy_series or "")
         return "\0".join(map(str, parts)).encode()
 
-    def _matched_files(self, key: PatchKey, changeset: Optional[str]) -> List[Tuple[PatchCollection, List[str], bool]]:
-        """Per active collection with a file for key: the override (when one is chosen) and version file, in order."""
-        matched = []
-        for c in self._active:
-            override = c.override_for(key, changeset)
-            rels = [rel for rel in (override, c.version_file(key)) if rel is not None]
-            if rels:
-                matched.append((c, rels, override is not None))
-        return matched
-
     def digest_for(
         self, key: PatchKey, changeset: Optional[str] = None, *, tool_dir: Optional[str] = None
     ) -> Optional[str]:
-        """sha256 over the files matched for key, their codes, the policy and series; None on a miss.
+        """sha256 over the supplying collection's files for key, its codes, the policy and series; None on a miss.
+
+        The names and versions of the supplying and shadowed collections are folded in, in order, so reordering
+        collections that hold the key changes the digest.
 
         A file's script_sha256 guard is folded in as its outcome under ``tool_dir``, so a script that changes on
         disk under an unchanged tool file changes the digest, and digest-keyed caches check it again.
@@ -246,20 +271,25 @@ class ToolPatchDatabase:
         return self._digest(key, changeset, _ScriptCheck(tool_dir))
 
     def _digest(self, key: PatchKey, changeset: Optional[str], scripts: _ScriptCheck) -> Optional[str]:
-        h = hashlib.sha256()
-        matched = override_used = False
-        for c, rels, override in self._matched_files(key, changeset):
-            matched = True
-            for rel in rels:
-                h.update(f"{c.name}\0{rel}\0{c.file_sha256(rel) or ''}\0".encode())
-                if (guard := c.script_guard(rel)) is not None:
-                    h.update(f"script_sha256\0{scripts.failure(guard) or 'matches'}\0".encode())
-            h.update(f"{c.codes_sha256}\0".encode())
-            override_used = override_used or override
-        if not matched:
+        holders = self._holders(key)
+        if not holders:
             return None
+        c = holders[0]
+        override = c.override_for(key, changeset)
+        rels = [rel for rel in (override, c.version_file(key)) if rel is not None]
+        if not rels:
+            return None
+        h = hashlib.sha256()
+        h.update(f"{len(holders)}\0".encode())
+        for holder in holders:
+            h.update(f"{holder.name}\0{holder.version}\0".encode())
+        for rel in rels:
+            h.update(f"{c.name}\0{rel}\0{c.file_sha256(rel) or ''}\0".encode())
+            if (guard := c.script_guard(rel)) is not None:
+                h.update(f"script_sha256\0{scripts.failure(guard) or 'matches'}\0".encode())
+        h.update(f"{c.codes_sha256}\0".encode())
         h.update(self._policy_bytes())
-        if override_used and changeset:
+        if override is not None and changeset:
             h.update(b"\0" + changeset.encode("ascii"))
         return h.hexdigest()
 
@@ -277,8 +307,14 @@ class ToolPatchDatabase:
     # --- applying ---
 
     def changeset_for(self, key: PatchKey, tool_path: Optional[str]) -> Optional[str]:
-        """Checked-out changeset of the repository holding tool_path (a file or directory) when an override could apply."""
-        if not is_shed_key(key) or not any(c.has_overrides(key) for c in self._active):
+        """Checked-out changeset of the repository holding tool_path (a file or directory) when an override could apply.
+
+        Only the supplying collection's overrides count.
+        """
+        if not is_shed_key(key):
+            return None
+        holders = self._holders(key)
+        if not holders or not holders[0].has_overrides(key):
             return None
         return self._checked_out_changeset(tool_path)
 
@@ -295,25 +331,32 @@ class ToolPatchDatabase:
         key = patch_key(tool_source, guid)
         if key is None:
             return tool_source
-        matching = [c for c in self._active if c.has_key(key)]
-        if not matching:
+        holders = self._holders(key)
+        if not holders:
             return tool_source
+        supplier, *others = holders
         tool_path = tool_path or tool_source.source_path
         changeset = self.changeset_for(key, tool_path)
         tool_dir = _tool_dir(tool_path)
         scripts = _ScriptCheck(tool_dir)
         current = _Input(tree=tool_source.xml_tree, text=tool_source.to_string)
-        states: List[PatchState] = []
-        for c in matching:
-            result = self._apply_collection(c, key, changeset, current, scripts)
-            states.extend(result.states)
-            if result.tree is not None:
-                current = _Input(tree=result.tree, text=partial(_tree_text, result.tree))
+        result = self._apply_collection(supplier, key, changeset, current, scripts)
+        states = result.states
+        if others:
+            shadowed = [CollectionRef(name=c.name, version=c.version) for c in others]
+            states = [s.model_copy(update={"shadowed": list(shadowed)}) for s in states]
+            if not states:
+                log.info(
+                    "tool patches: %s loads unpatched: %s has no usable file for it and shadows %s",
+                    key_string(key),
+                    _collection_label(supplier),
+                    ", ".join(_collection_label(c) for c in others),
+                )
         info = ToolPatchInfo(digest=self._digest(key, changeset, scripts), states=states)
         patched: ToolSource = tool_source
-        if current.tree is not tool_source.xml_tree:
+        if result.tree is not None:
             patched = get_tool_source(
-                xml_tree=current.tree, config_file=tool_source.source_path, macro_paths=tool_source.macro_paths
+                xml_tree=result.tree, config_file=tool_source.source_path, macro_paths=tool_source.macro_paths
             )
         patched.patch_state = info
         with self._counts_lock:
@@ -351,7 +394,12 @@ class ToolPatchDatabase:
             return cached[1]
 
     def _apply_collection(
-        self, c: PatchCollection, key: PatchKey, changeset: Optional[str], current: _Input, scripts: _ScriptCheck
+        self,
+        c: PatchCollection,
+        key: PatchKey,
+        changeset: Optional[str],
+        current: _Input,
+        scripts: _ScriptCheck,
     ) -> _FileResult:
         version_rel = c.version_file(key)
         override_rel = c.override_for(key, changeset)
@@ -501,6 +549,10 @@ class ToolPatchDatabase:
         )
 
 
+def _collection_label(c: PatchCollection) -> str:
+    return f"{c.name} {c.version}"
+
+
 def _override_usable(states: Sequence[PatchState]) -> bool:
     """An override stands unless its security unit (or, without one, its compat unit) mismatched.
 
@@ -540,7 +592,10 @@ def load_tool_patch_database(
     requirement_changes: bool = False,
     galaxy_series: Optional[str] = None,
 ) -> ToolPatchDatabase:
-    """Load collections in order; ``builtin`` names the collection shipped with this package."""
+    """Load collections in order; ``builtin`` names the collection shipped with this package.
+
+    The order decides which collection supplies a tool's patch: the first with a file for the tool's key.
+    """
     policy = PatchPolicy.model_validate(
         {"reproducibility": reproducibility, "requirement_changes": requirement_changes}
     )

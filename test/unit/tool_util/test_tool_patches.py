@@ -951,29 +951,224 @@ def test_patching_twice_equals_once(tmp_path: Path, probe: XmlToolSource) -> Non
     assert once.to_string() == text
 
 
-def test_stacked_collections_apply_in_order(tmp_path: Path, probe: XmlToolSource) -> None:
+OTHER_PROBE = "_local/other_probe/1.0+galaxy0.yml"
+
+
+def refs(*names: str) -> List[Tuple[str, str]]:
+    return [(name, "2026.11.25") for name in names]
+
+
+def shadowed_of(state: PatchState) -> List[Tuple[str, str]]:
+    return [(ref.name, ref.version) for ref in state.shadowed]
+
+
+def test_first_collection_with_a_file_supplies_the_patch(tmp_path: Path, probe: XmlToolSource) -> None:
     first = write_collection(tmp_path / "first", {LOCAL_PROBE: security_doc(QUOTE_LABEL)}, name="first")
+    unrelated = write_collection(tmp_path / "unrelated", {OTHER_PROBE: security_doc(QUOTE_LABEL)}, name="unrelated")
     second = write_collection(
         tmp_path / "second", {LOCAL_PROBE: security_doc(text_op("echo '$label'", "echo -- '$label'"))}, name="second"
     )
 
-    patched = load_db(first, second).apply_patches(probe)
-    assert "echo -- '$label' >>" in command_text(patched.parse_command())
-    assert [(s.collection.name, s.state) for s in patch_states(patched)] == [
-        ("first", "applied"),
-        ("second", "applied"),
-    ]
+    patched = load_db(first, unrelated, second).apply_patches(probe)
+    command = command_text(patched.parse_command())
+    assert "echo '$label' >>" in command and "echo --" not in command
+    (state,) = patch_states(patched)
+    assert (state.collection.name, state.state) == ("first", "applied")
+    assert shadowed_of(state) == refs("second")
+    (as_dict,) = patches_as_dicts(patched.patch_state) or []
+    assert as_dict["shadowed"] == [{"name": "second", "version": "2026.11.25"}]
 
-    # the second's anchor isn't there yet; its mismatch doesn't block the first
+
+def test_supplier_mismatch_doesnt_fall_through(tmp_path: Path, probe: XmlToolSource) -> None:
+    first = write_collection(tmp_path / "first", {LOCAL_PROBE: security_doc(QUOTE_LABEL)}, name="first")
+    # its anchor is what the first collection's patch would write, so it mismatches the installed tool
+    second = write_collection(
+        tmp_path / "second", {LOCAL_PROBE: security_doc(text_op("echo '$label'", "echo -- '$label'"))}, name="second"
+    )
+
     patched = load_db(second, first).apply_patches(probe)
-    assert "echo '$label' >>" in command_text(patched.parse_command())
-    assert [(s.collection.name, s.state) for s in patch_states(patched)] == [
-        ("second", "mismatch"),
-        ("first", "applied"),
+
+    assert patched is probe
+    (state,) = patch_states(patched)
+    assert (state.collection.name, state.state) == ("second", "mismatch")
+    assert shadowed_of(state) == refs("first")
+    assert "echo $label >>" in command_text(patched.parse_command())
+
+
+def test_every_state_names_the_shadowed_collections(tmp_path: Path, probe: XmlToolSource) -> None:
+    doc = security_doc(text_op("absent anchor", "x"), advisory=ADVISORY)
+    first = write_collection(tmp_path / "first", {LOCAL_PROBE: doc}, name="first")
+    second = write_collection(tmp_path / "second", {LOCAL_PROBE: security_doc(QUOTE_LABEL)}, name="second")
+    third = write_collection(tmp_path / "third", {LOCAL_PROBE: security_doc(QUOTE_LABEL)}, name="third")
+
+    states = patch_states(load_db(first, second, third).apply_patches(probe))
+
+    assert [s.state for s in states] == ["mismatch", "advisory"]
+    assert all(shadowed_of(s) == refs("second", "third") for s in states)
+
+
+def test_unshadowed_states_have_no_shadowed_collections(tmp_path: Path, probe: XmlToolSource) -> None:
+    root = write_collection(tmp_path / "c", {LOCAL_PROBE: security_doc(QUOTE_LABEL)})
+    (state,) = patch_states(load_db(root).apply_patches(probe))
+    assert state.shadowed == []
+
+
+def test_advisory_only_file_masks_later_collections(tmp_path: Path, probe: XmlToolSource) -> None:
+    opt_out = security_doc(**ADVISORY_ONLY, advisory={**ADVISORY, "code": "partial_fix"})
+    first = write_collection(tmp_path / "first", {LOCAL_PROBE: opt_out}, name="first", codes=CODES)
+    second = write_collection(tmp_path / "second", {LOCAL_PROBE: security_doc(QUOTE_LABEL)}, name="second")
+
+    patched = load_db(first, second).apply_patches(probe)
+
+    assert patched is probe
+    (state,) = patch_states(patched)
+    assert (state.collection.name, state.state) == ("first", "advisory")
+    assert shadowed_of(state) == refs("second")
+    assert "echo $label >>" in command_text(patched.parse_command())
+
+
+@pytest.mark.parametrize("order", ["version_first", "override_first"])
+def test_collection_order_beats_override_specificity(tmp_path: Path, order: str) -> None:
+    tool = shed_repo_tool(tmp_path)
+    versions = write_collection(
+        tmp_path / "versions", {f"{SHED_PROBE}.yml": security_doc(QUOTE_LABEL)}, name="versions"
+    )
+    overrides = write_collection(tmp_path / "overrides", {OVERRIDE_REL: security_doc(OVERRIDE_OP)}, name="overrides")
+    db = load_db(versions, overrides) if order == "version_first" else load_db(overrides, versions)
+
+    patched = db.apply_patches(tool, guid=SHED_GUID)
+
+    (state,) = patch_states(patched)
+    command = command_text(patched.parse_command())
+    if order == "version_first":
+        assert (state.collection.name, state.path) == ("versions", f"patches/{SHED_PROBE}.yml")
+        assert shadowed_of(state) == refs("overrides")
+        assert "echo '$label' >>" in command and "cat -- " not in command
+        # only the supplier's overrides count, so no changeset is read
+        assert db.changeset_for(SHED_KEY, str(tool.source_path)) is None
+    else:
+        assert (state.collection.name, state.path) == ("overrides", f"patches/{OVERRIDE_REL}")
+        assert shadowed_of(state) == refs("versions")
+        assert "cat -- '$input1'" in command and "echo $label >>" in command
+        assert db.changeset_for(SHED_KEY, str(tool.source_path)) == NODE_HEX
+    assert patched.patch_state is not None
+    assert db.tool_digest(SHED_KEY, str(tool.source_path)) == patched.patch_state.digest
+
+
+@pytest.mark.parametrize("case", ["other_changeset", "other_content", "invalid_override", "invalid_version_file"])
+def test_unusable_file_in_the_first_collection_still_shadows(
+    tmp_path: Path, case: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    tool = shed_repo_tool(tmp_path)
+    cases: Dict[str, Dict[str, Any]] = {
+        "other_changeset": {f"{SHED_PROBE}/@ffffffffffff.yml": security_doc(OVERRIDE_OP)},
+        "other_content": {
+            OVERRIDE_REL: security_doc(**ADVISORY_ONLY, advisory={**ADVISORY, "expanded_sha256": "0" * 64})
+        },
+        "invalid_override": {OVERRIDE_REL: "kind: ["},
+        "invalid_version_file": {f"{SHED_PROBE}.yml": "kind: ["},
+    }
+    first = write_collection(tmp_path / "first", cases[case], name="first")
+    second = write_collection(tmp_path / "second", {f"{SHED_PROBE}.yml": security_doc(QUOTE_LABEL)}, name="second")
+    db = load_db(first, second)
+
+    with caplog.at_level(logging.INFO, logger="galaxy.tool_util.patches"):
+        patched = db.apply_patches(tool, guid=SHED_GUID)
+
+    assert patched is tool and patched.patch_state is not None
+    assert patched.patch_state.states == []
+    assert patched.patch_state.digest == db.tool_digest(SHED_KEY, str(tool.source_path))
+    assert (patched.patch_state.digest is None) == (case == "other_changeset")
+    unpatched = [r for r in caplog.records if "loads unpatched" in r.getMessage()]
+    expected = (
+        f"tool patches: {SHED_PROBE} loads unpatched: first 2026.11.25 has no usable file for it"
+        " and shadows second 2026.11.25"
+    )
+    assert [(r.levelname, r.getMessage()) for r in unpatched] == [("INFO", expected)]
+
+
+def test_no_unpatched_line_without_shadowing_or_with_a_state(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    tool = shed_repo_tool(tmp_path)
+    other_changeset = {f"{SHED_PROBE}/@ffffffffffff.yml": security_doc(OVERRIDE_OP)}
+    alone = write_collection(tmp_path / "alone", other_changeset, name="alone")
+    first = write_collection(tmp_path / "first", {f"{SHED_PROBE}.yml": security_doc(QUOTE_LABEL)}, name="first")
+    second = write_collection(tmp_path / "second", {f"{SHED_PROBE}.yml": security_doc(QUOTE_LABEL)}, name="second")
+
+    with caplog.at_level(logging.INFO, logger="galaxy.tool_util.patches"):
+        assert patch_states(load_db(alone).apply_patches(tool, guid=SHED_GUID)) == []
+        assert len(patch_states(load_db(first, second).apply_patches(tool, guid=SHED_GUID))) == 1
+
+    assert not [r for r in caplog.records if "loads unpatched" in r.getMessage()]
+
+
+def test_collections_sharing_a_name_warn_once(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    first = write_collection(tmp_path / "first", {LOCAL_PROBE: security_doc(QUOTE_LABEL)}, name="same")
+    other = write_collection(tmp_path / "other", {}, name="other")
+    second = write_collection(tmp_path / "second", {OTHER_PROBE: security_doc(QUOTE_LABEL)}, name="same")
+
+    with caplog.at_level(logging.WARNING, logger="galaxy.tool_util.patches"):
+        load_db(first, other, second)
+
+    (record,) = [r for r in caplog.records if "share the name" in r.getMessage()]
+    assert record.levelname == "WARNING"
+    assert record.getMessage() == (
+        f"tool patches: collections {first.resolve()}, {second.resolve()} share the name same;"
+        " patch states don't tell them apart"
+    )
+
+
+def test_collections_with_distinct_names_dont_warn(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    first = write_collection(tmp_path / "first", {LOCAL_PROBE: security_doc(QUOTE_LABEL)}, name="first")
+    second = write_collection(tmp_path / "second", {LOCAL_PROBE: security_doc(QUOTE_LABEL)}, name="second")
+    with caplog.at_level(logging.WARNING, logger="galaxy.tool_util.patches"):
+        load_db(first, second)
+    assert not [r for r in caplog.records if "share the name" in r.getMessage()]
+
+
+def test_reordering_collections_that_hold_a_key_changes_its_digest(tmp_path: Path) -> None:
+    first = write_collection(tmp_path / "first", {LOCAL_PROBE: security_doc(QUOTE_LABEL)}, name="first")
+    second = write_collection(tmp_path / "second", {LOCAL_PROBE: security_doc(QUOTE_LABEL)}, name="second")
+    forward, backward = load_db(first, second), load_db(second, first)
+    assert forward.digest_for(LOCAL_KEY) != backward.digest_for(LOCAL_KEY)
+    assert forward.token() != backward.token()
+
+
+def test_digest_follows_the_shadowed_collections_but_not_their_files(tmp_path: Path) -> None:
+    first = write_collection(tmp_path / "first", {LOCAL_PROBE: security_doc(QUOTE_LABEL)}, name="first")
+    second = write_collection(tmp_path / "second", {LOCAL_PROBE: security_doc(QUOTE_LABEL)}, name="second")
+    shadowing = load_db(first, second).digest_for(LOCAL_KEY)
+    assert shadowing != load_db(first).digest_for(LOCAL_KEY)
+
+    write_collection(second, {LOCAL_PROBE: security_doc(QUOTE_LABEL, reproducibility_doc="Other doc.")}, name="second")
+    assert load_db(first, second).digest_for(LOCAL_KEY) == shadowing
+    write_collection(second, {}, name="second", extra={"version": "2026.12.01"})
+    assert load_db(first, second).digest_for(LOCAL_KEY) != shadowing
+
+
+def test_each_shadowed_key_logs_once_at_startup(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    first = write_collection(
+        tmp_path / "first",
+        {LOCAL_PROBE: security_doc(QUOTE_LABEL), OTHER_PROBE: security_doc(QUOTE_LABEL)},
+        name="first",
+    )
+    second = write_collection(
+        tmp_path / "second",
+        {LOCAL_PROBE: security_doc(QUOTE_LABEL), OVERRIDE_REL: security_doc(OVERRIDE_OP)},
+        name="second",
+    )
+    third = write_collection(
+        tmp_path / "third",
+        {LOCAL_PROBE: security_doc(QUOTE_LABEL), f"{SHED_PROBE}.yml": security_doc(QUOTE_LABEL)},
+        name="third",
+    )
+    with caplog.at_level(logging.INFO, logger="galaxy.tool_util.patches"):
+        load_db(first, second, third)
+    shadowing = [r for r in caplog.records if "shadows" in r.getMessage()]
+    assert {r.levelname for r in shadowing} == {"INFO"}
+    assert sorted(r.getMessage() for r in shadowing) == [
+        "tool patches: _local/patch_probe/1.0+galaxy0 from first 2026.11.25; shadows second 2026.11.25, third 2026.11.25",
+        "tool patches: owner1/repo_a/patch_probe/1.0+galaxy0 from second 2026.11.25; shadows third 2026.11.25",
     ]
-
-
-OTHER_PROBE = "_local/other_probe/1.0+galaxy0.yml"
 
 
 def test_key_held_by_one_of_several_collections_applies_from_it(tmp_path: Path, probe: XmlToolSource) -> None:

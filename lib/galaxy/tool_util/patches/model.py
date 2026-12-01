@@ -469,6 +469,8 @@ class PatchState(BaseModel):
     changes_requirements: bool = False
     advisory: Optional[AdvisoryInfo] = None
     detail: Optional[str] = None
+    # later collections with a file for this key, in order, ignored for the tool
+    shadowed: List[CollectionRef] = Field(default_factory=list)
 
 
 class ToolPatchInfo(BaseModel):
