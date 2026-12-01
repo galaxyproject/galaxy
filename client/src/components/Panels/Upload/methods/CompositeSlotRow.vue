@@ -135,7 +135,7 @@ function clearSlot() {
 function onRemoteFileSelected(items: SelectionItem[]) {
     const item = items[0];
     if (item) {
-        const fileSize = (item.entry as { size?: number }).size ?? 0;
+        const fileSize = (item.entry as { size?: number | null }).size ?? 0;
         emit("update:slotItem", { ...base(), mode: "remote", remoteUri: item.url, remoteName: item.label, fileSize });
     }
     showRemoteBrowser.value = false;

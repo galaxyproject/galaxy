@@ -474,7 +474,6 @@ function entryToRecord(entry: RemoteEntry): SelectionItem {
         details: entry.class === "File" ? (entry.ctime ?? "") : "",
         isLeaf: entry.class === "File",
         url: entry.uri,
-        size: entry.class === "File" ? entry.size : 0,
         entry: entry,
     };
     return result;
