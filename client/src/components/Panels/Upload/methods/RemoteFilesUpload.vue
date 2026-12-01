@@ -239,7 +239,7 @@ function entryToSelectionItem(entry: RemoteEntry): SelectionItem {
         label: entry.name,
         url: entry.uri,
         isLeaf: entry.class === "File",
-        details: "No details available",
+        details: "",
         entry: entry,
     };
 }
@@ -734,7 +734,7 @@ defineExpose<UploadMethodComponent>({ prepareUpload, reset });
                     <!-- Details column -->
                     <template v-slot:cell(details)="{ item }">
                         <RemoteEntryMetadata v-if="item.isLeaf && getItemEntry(item)" :entry="getItemEntry(item)" />
-                        <span v-else-if="urlTracker.isAtRoot && item.details">
+                        <span v-else-if="urlTracker.isAtRoot.value && item.details">
                             {{ item.details }}
                         </span>
                     </template>

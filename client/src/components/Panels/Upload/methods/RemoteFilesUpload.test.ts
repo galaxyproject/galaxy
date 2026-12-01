@@ -166,6 +166,15 @@ describe("RemoteFilesUpload", () => {
         expect(listingsOf(SOURCE_URI).length - before).toBe(1);
     });
 
+    it("shows no details for folders inside a file source", async () => {
+        const wrapper = await mountComponent();
+        await clickRow(wrapper, "Source");
+
+        const folderRow = wrapper.findAll("tbody tr").filter((row) => row.text().includes("folder"));
+        expect(folderRow.length).toBe(1);
+        expect(folderRow[0]!.text()).toBe("folder");
+    });
+
     it("leaves the size of a staged file blank when its file source does not report it", async () => {
         vi.mocked(browseRemoteFiles).mockResolvedValue({
             entries: [file("study.json", `${SOURCE_URI}/study.json`, null)],
