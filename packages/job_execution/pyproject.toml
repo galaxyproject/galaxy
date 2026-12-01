@@ -48,7 +48,7 @@ test = [
 ]
 
 [project.scripts]
-galaxy-set-metadata = "galaxy.metadata.set_metadata:set_metadata"
+galaxy-set-metadata = "galaxy.job_execution.set_metadata:set_metadata"
 galaxy-container-monitor = "galaxy.job_execution.container_monitor:main"
 
 [project.urls]
