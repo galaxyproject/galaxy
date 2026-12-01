@@ -287,9 +287,9 @@ class TestRerunRemap(ToolOutputsTestCase):
         self.app.model.context.add(user)
         self.app.model.context.commit()
         self.trans.user = user
-        # The remap only asks the toolbox whether old and new job ran the same tool.
-        tool = self._init_tool_for_path(functional_test_tool_path("environment_variables.xml"))
-        self.app._toolbox = cast(Any, _SingleToolToolbox(tool))
+        # The only tool of the toolbox, which the remap asks whether old and new job ran the same tool
+        self.toolbox_tool = self._init_tool_for_path(functional_test_tool_path("environment_variables.xml"))
+        self.app._toolbox = cast(Any, _SingleToolToolbox(self.toolbox_tool))
         # execute only remaps a rerun's dependent jobs when jobs are tracked in the database
         self.app.config.track_jobs_in_database = True
 
@@ -308,7 +308,7 @@ class TestRerunRemap(ToolOutputsTestCase):
     def test_rerun_takes_over_post_job_actions_of_the_old_job(self, of_workflow, typed_parameters, expected_actions):
         if not typed_parameters:
             # As for a tool whose parameter model can't be built
-            self.app.toolbox.get_tool("any").parameters = None
+            self.toolbox_tool.parameters = None
         old_job, _ = self._execute("environment_variables.xml", {"inttest": "1"})
         old_job.add_post_job_action(model.PostJobAction("DeleteDatasetAction", output_name="out_file1"))
         old_job.add_post_job_action(model.PostJobAction("HideDatasetAction", output_name="out_file1"))
@@ -343,17 +343,18 @@ class TestRerunRemap(ToolOutputsTestCase):
             "RenameDatasetAction", workflow_step, output_name="out_file1", action_arguments={"newname": "step name"}
         )
         self.app.model.context.commit()
-        tool = self.app.toolbox.get_tool("any")
         params = {"inttest": "2"}
 
         # As a tool run executes the jobs of its request
         tracker = execute(
             cast(ProvidesHistoryContext, self.trans),
-            tool,
+            self.toolbox_tool,
             MappingParameters(params, [params]),
             self.history,
             rerun_remap_job_id=old_job.id,
-            post_job_actions=post_job_actions_for_outputs(tool, {"out_file1": ToolOutputActions(rename="my name")}),
+            post_job_actions=post_job_actions_for_outputs(
+                self.toolbox_tool, {"out_file1": ToolOutputActions(rename="my name")}
+            ),
         )
 
         assert [(name, hda.name) for name, hda in tracker.output_datasets] == [("out_file1", "my name")]
@@ -376,7 +377,7 @@ class TestRerunRemap(ToolOutputsTestCase):
     def _remap(self, old_job: model.Job, new_job: model.Job, out_data) -> None:
         DefaultToolAction()._remap_job_on_rerun(
             cast(ProvidesHistoryContext, self.trans),
-            self.app.toolbox.get_tool("any"),
+            self.toolbox_tool,
             None,
             old_job.id,
             new_job,
