@@ -86,6 +86,33 @@ class TestAgentsApi(AgentIntegrationTestCase):
         assert "error_analysis" in agent_types
 
 
+class TestAgentsApiWithoutLLM(AgentIntegrationTestCase):
+    """Without an LLM configured, agent endpoints refuse requests with a 403 instead of failing with a 500."""
+
+    @classmethod
+    def handle_galaxy_config_kwds(cls, config):
+        # The test driver configures the static agent backend by default; drop it.
+        config.pop("inference_services", None)
+        config.pop("ai_api_key", None)
+        config.pop("ai_api_base_url", None)
+
+    def test_history_summary_not_configured(self):
+        assert self._get("configuration").json()["llm_api_configured"] is False
+        history_id = self.dataset_populator.new_history()
+        response = self._post("ai/agents/history-summary", data={"history_id": history_id}, json=True)
+        self._assert_status_code_is(response, 403)
+        assert response.json()["err_msg"] == "AI features are not configured on this Galaxy server."
+
+    def test_other_agent_endpoints_not_configured(self):
+        for path, data in [
+            ("ai/agents/query", {"query": "Hello!"}),
+            ("ai/agents/error-analysis", {"query": "My job failed"}),
+            ("ai/agents/custom-tool", {"query": "Create a tool that counts lines"}),
+        ]:
+            response = self._post(path, data=data, json=True)
+            self._assert_status_code_is(response, 403)
+
+
 # ============================================================================
 # LIVE LLM TEST SUITE - Requires configured LLM
 # ============================================================================
