@@ -484,7 +484,6 @@ def set_metadata_portable(
                 object_store_update_actions.append(partial(dataset.set_total_size))
                 object_store_update_actions.append(partial(export_store.add_dataset, dataset))
                 if dataset_instance_id not in unnamed_id_to_path and not dataset.dataset.purged:
-                    # Not ".": a Celery task doesn't run in the job directory.
                     object_store_update_actions.append(
                         partial(collect_extra_files, object_store, dataset, str(tool_job_working_directory))
                     )
