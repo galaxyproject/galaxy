@@ -36,7 +36,10 @@ from galaxy.exceptions import (
     ConfigDoesNotAllowException,
     ObjectNotFound,
 )
-from galaxy.managers.markdown_util import to_html
+from galaxy.managers.markdown_util import (
+    to_html,
+    to_plain_text,
+)
 from galaxy.model import (
     GroupRoleAssociation,
     Notification,
@@ -720,7 +723,7 @@ class MessageEmailNotificationTemplateBuilder(EmailNotificationTemplateBuilder):
 
     markdown_to = {
         TemplateFormats.HTML: to_html,
-        TemplateFormats.TXT: lambda x: x,  # TODO: strip markdown?
+        TemplateFormats.TXT: to_plain_text,
     }
 
     def get_content(self, template_format: TemplateFormats) -> AnyNotificationContent:

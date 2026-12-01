@@ -19,7 +19,7 @@ sent:
 - variant                   The notification variant indicates the level of importance of the notification (i.e. info, warning, urgent)
 - content                   The message payload
   - subject                 The message subject
-  - content                 The message content in HTML (converted from Markdown)
+  - message                 The message content in plain text (converted from Markdown)
 - galaxy_url                The URL to the Galaxy instance (i.e. https://usegalaxy.*)
 
 Template begins here>>>>>>

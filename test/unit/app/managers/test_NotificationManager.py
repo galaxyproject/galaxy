@@ -2,6 +2,7 @@ from datetime import (
     datetime,
     timedelta,
 )
+from html.parser import HTMLParser
 from typing import (
     Any,
     Optional,
@@ -13,8 +14,10 @@ import pytest
 from galaxy.exceptions import ObjectNotFound
 from galaxy.managers.notification import (
     DefaultStrategy,
+    MessageEmailNotificationTemplateBuilder,
     NotificationManager,
     NotificationRecipientResolver,
+    TemplateFormats,
 )
 from galaxy.model import (
     Group,
@@ -453,6 +456,47 @@ class TestUserNotificationsWithTasks(NotificationManagerBaseTestCaseWithTasks):
             self.notification_manager.dispatch_pending_notifications_via_channels()
             mock_send_mail.assert_called_once()
             assert len(emails_sent) == 1
+
+
+class _NestedParagraphFinder(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.depth = 0
+        self.nested = False
+
+    def handle_starttag(self, tag, attrs):
+        if tag == "p":
+            self.nested = self.nested or self.depth > 0
+            self.depth += 1
+
+    def handle_endtag(self, tag):
+        if tag == "p":
+            self.depth -= 1
+
+
+class TestMessageEmailNotificationTemplateBuilder(NotificationManagerBaseTestCase):
+    message = "Your tool run has completed (1 ok).\n\n[View history](https://test.galaxy.url/histories/view?id=abc)"
+
+    def _template_builder(self) -> MessageEmailNotificationTemplateBuilder:
+        user = self._create_test_user()
+        notification_data = self._default_test_notification_data()
+        notification_data["content"]["message"] = self.message
+        notification, _ = self._send_message_notification_to_users([user], notification=notification_data)
+        assert notification
+        return MessageEmailNotificationTemplateBuilder(self.app.config, notification, user)
+
+    def test_text_body_has_no_markdown(self):
+        body = self._template_builder().get_body(TemplateFormats.TXT)
+        assert "](" not in body
+        assert "[View history]" not in body
+        assert "View history (https://test.galaxy.url/histories/view?id=abc)" in body
+
+    def test_html_body_has_no_nested_paragraphs(self):
+        body = self._template_builder().get_body(TemplateFormats.HTML)
+        assert '<a href="https://test.galaxy.url/histories/view?id=abc">View history</a>' in body
+        finder = _NestedParagraphFinder()
+        finder.feed(body)
+        assert not finder.nested
 
 
 class TestNotificationRecipientResolver(NotificationsBaseTestCase):
