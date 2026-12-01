@@ -30,3 +30,14 @@ class TestExtendedCeleryMetadataOutputsToWorkingDirIntegration(integration_util.
 
     def test_version_command(self):
         self._run_tool_test("version_command_plain")
+
+
+class TestExtendedCeleryMetadataOutputsToWorkingDirStoreByIdIntegration(
+    TestExtendedCeleryMetadataOutputsToWorkingDirIntegration
+):
+    """The job directory names extra files by uuid, the object store by id."""
+
+    @classmethod
+    def handle_galaxy_config_kwds(cls, config):
+        super().handle_galaxy_config_kwds(config)
+        config["object_store_store_by"] = "id"

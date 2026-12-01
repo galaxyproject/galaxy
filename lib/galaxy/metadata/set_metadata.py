@@ -405,6 +405,7 @@ def set_metadata_portable(
             json.load(open(filename_kwds))
         )  # load kwds; need to ensure our keywords are not unicode
         object_store_update_actions = []
+        job_extra_files_dir_name: Optional[str] = None
         try:
             is_deferred = bool(unnamed_is_deferred.get(dataset_instance_id))
             dataset.metadata_deferred = is_deferred
@@ -453,6 +454,7 @@ def set_metadata_portable(
                         )
                         if os.path.exists(files_path):
                             dataset.dataset.external_extra_files_path = files_path
+                            job_extra_files_dir_name = extra_files_dir_name
                             break
                     else:
                         # extra files dir didn't exist in working or outputs directory
@@ -487,7 +489,13 @@ def set_metadata_portable(
                 object_store_update_actions.append(partial(export_store.add_dataset, dataset))
                 if dataset_instance_id not in unnamed_id_to_path and not dataset.dataset.purged:
                     object_store_update_actions.append(
-                        partial(collect_extra_files, object_store, dataset, str(tool_job_working_directory))
+                        partial(
+                            collect_extra_files,
+                            object_store,
+                            dataset,
+                            str(tool_job_working_directory),
+                            extra_files_dir_name=job_extra_files_dir_name,
+                        )
                     )
                     dataset_state = "deferred" if (is_deferred and final_job_state == "ok") else final_job_state
                     if not dataset.state == dataset.states.ERROR:
