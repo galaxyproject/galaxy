@@ -29,9 +29,7 @@ describe("RemoteEntryMetadata", () => {
         expect(mountWithSize(0).text()).toBe("0 b");
     });
 
-    it("shows no size when the file source does not report it", () => {
-        const wrapper = mountWithSize(null);
-        expect(wrapper.find(".metadata-item").exists()).toBe(false);
-        expect(wrapper.text()).toBe("");
+    it("shows the size as unknown when the file source does not report it", () => {
+        expect(mountWithSize(null).text()).toBe("Unknown size");
     });
 });

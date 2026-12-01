@@ -813,7 +813,7 @@ defineExpose<UploadMethodComponent>({ prepareUpload, reset });
 
                     <!-- Size column -->
                     <template v-slot:cell(size)="{ item }">
-                        {{ item.size == null ? "" : bytesToString(item.size) }}
+                        {{ item.size == null ? "Unknown" : bytesToString(item.size) }}
                     </template>
 
                     <!-- URL column (read-only) -->

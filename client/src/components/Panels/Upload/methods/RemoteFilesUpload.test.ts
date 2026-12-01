@@ -186,7 +186,7 @@ describe("RemoteFilesUpload", () => {
         expect(folderRow[0]!.text()).toBe("folder");
     });
 
-    it("leaves the size of a staged file blank when its file source does not report it", async () => {
+    it("shows the size of a staged file as unknown when its file source does not report it", async () => {
         vi.mocked(browseRemoteFiles).mockResolvedValue({
             entries: [file("study.json", `${SOURCE_URI}/study.json`, null)],
             totalMatches: 1,
@@ -200,6 +200,6 @@ describe("RemoteFilesUpload", () => {
 
         const sizeCell = wrapper.find("td.size-column");
         expect(sizeCell.exists()).toBe(true);
-        expect(sizeCell.text()).toBe("");
+        expect(sizeCell.text()).toBe("Unknown");
     });
 });
