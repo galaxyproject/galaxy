@@ -48,7 +48,9 @@ def app_factory(tmp_path):
 
     def create_app():
         app = cast(MinimalManagerApp, MockApp(database_connection=f"sqlite:///{tmp_path / 'notifications.sqlite'}"))
-        app.config.galaxy_infrastructure_url = "https://galaxy.example.org"
+        # Emails link to the public URL, not to the address jobs and containers reach Galaxy at.
+        app.config.galaxy_infrastructure_url = "http://galaxy-internal:8080"
+        app.config.instance_access_url = "https://galaxy.example.org"
         app[NotificationManager] = NotificationManager(app[galaxy_scoped_session], app.config)
         apps.append(app)
         return app

@@ -93,6 +93,15 @@ log = logging.getLogger(__name__)
 NOTIFICATION_PREFERENCES_SECTION_NAME = "notifications"
 
 
+def public_galaxy_url(config: GalaxyAppConfiguration) -> str | None:
+    """The URL users reach this Galaxy at, for notifications sent outside a request.
+
+    ``galaxy_infrastructure_url`` is how jobs and containers reach Galaxy, which can be an
+    internal address, so it is only used when ``instance_access_url`` is not set.
+    """
+    return config.instance_access_url or config.galaxy_infrastructure_url
+
+
 class CleanupResultSummary(NamedTuple):
     deleted_notifications_count: int
     deleted_associations_count: int
@@ -336,9 +345,8 @@ class NotificationManager:
         """Create and send a storage operation notification to a single user."""
         encoded_history_id = encode_id(run.history_id)
         encoded_run_id = encode_id(run.id)
-        relative_run_url = f"/histories/{encoded_history_id}/storage/runs/{encoded_run_id}"
-        galaxy_url = getattr(self.config, "galaxy_infrastructure_url", None)
-        run_url = f"{galaxy_url}{relative_run_url}" if galaxy_url else relative_run_url
+        # Relative, so the in-app link stays on the origin the user is signed in on; the email prefixes galaxy_url.
+        run_url = f"/histories/{encoded_history_id}/storage/runs/{encoded_run_id}"
 
         if execution_result.state == StorageOperationRunState.failed:
             variant = NotificationVariant.urgent
@@ -373,7 +381,7 @@ class NotificationManager:
                     skipped_count=run.skipped_count,
                 ),
             ),
-            galaxy_url=galaxy_url,
+            galaxy_url=public_galaxy_url(self.config),
         )
         return self.send_notification_to_recipients(notification_request)
 
@@ -1021,8 +1029,15 @@ class MessageEmailNotificationTemplateBuilder(EmailNotificationTemplateBuilder):
         return f"[Galaxy] New message: {content.subject}"
 
 
-# A Markdown link target that is a path on this Galaxy, but not a protocol-relative URL.
-RELATIVE_MARKDOWN_LINK = re.compile(r"\]\(/(?!/)")
+# The target of a Markdown link to a path on this Galaxy.
+RELATIVE_MARKDOWN_LINK = re.compile(r"\]\((/[^)\s]*)")
+
+
+def absolute_galaxy_url(galaxy_url: str | None, path: str) -> str:
+    """Prefix a path on this Galaxy with its URL, for links that leave the browser session (e.g. in an email)."""
+    if galaxy_url and path.startswith("/") and not path.startswith("//"):
+        return f"{galaxy_url.rstrip('/')}{path}"
+    return path
 
 
 class WorkflowCompletionEmailNotificationTemplateBuilder(MessageEmailNotificationTemplateBuilder):
@@ -1038,9 +1053,7 @@ class WorkflowCompletionEmailNotificationTemplateBuilder(MessageEmailNotificatio
     def _absolute_links(self, message: str) -> str:
         """Completion messages link to Galaxy pages by path; an email needs the server's URL in front."""
         galaxy_url = self.notification.galaxy_url
-        if not galaxy_url:
-            return message
-        return RELATIVE_MARKDOWN_LINK.sub(lambda _: f"]({galaxy_url.rstrip('/')}/", message)
+        return RELATIVE_MARKDOWN_LINK.sub(lambda link: f"]({absolute_galaxy_url(galaxy_url, link[1])}", message)
 
     def get_subject(self) -> str:
         content = cast(WorkflowCompletionNotificationContent, self.get_content(TemplateFormats.TXT))
@@ -1079,6 +1092,7 @@ class StorageOperationEmailNotificationTemplateBuilder(EmailNotificationTemplate
     def get_content(self, template_format: TemplateFormats) -> AnyNotificationContent:
         content = StorageOperationNotificationContent.model_construct(**self.notification.content)  # type: ignore[arg-type]
         content.message = self.markdown_to[template_format](content.message)
+        content.run_url = absolute_galaxy_url(self.notification.galaxy_url, content.run_url)
         return content
 
     def get_subject(self) -> str:

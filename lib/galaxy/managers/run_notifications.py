@@ -19,7 +19,10 @@ from sqlalchemy import (
     update,
 )
 
-from galaxy.managers.notification import NotificationManager
+from galaxy.managers.notification import (
+    NotificationManager,
+    public_galaxy_url,
+)
 from galaxy.model import (
     History,
     ImplicitCollectionJobs,
@@ -314,7 +317,6 @@ class RunNotificationManager:
 
     def _build_notification(self, request: RunNotificationRequest, status: RunStatus) -> NotificationCreateRequest:
         encode_id = self.app.security.encode_id
-        galaxy_url = self.app.config.galaxy_infrastructure_url
         event: Literal["needs_attention", "completed"] = "needs_attention" if status.needs_attention else "completed"
         outcome = "needs attention" if status.needs_attention else "completed"
         warning = status.needs_attention or bool(status.counts.get("error")) or status.population_failed
@@ -378,7 +380,7 @@ class RunNotificationManager:
                 variant=NotificationVariant.warning if warning else NotificationVariant.info,
                 content=content,
             ),
-            galaxy_url=galaxy_url,
+            galaxy_url=public_galaxy_url(self.app.config),
             dispatch_now=True,
         )
 

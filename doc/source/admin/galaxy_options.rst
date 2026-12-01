@@ -1958,7 +1958,10 @@
 
 :Description:
     URL used to access this Galaxy server. Used outside of web
-    contexts such as in Galaxy markdown report generation.
+    contexts such as in Galaxy markdown report generation and in the
+    links of notifications sent by email for finished tool, workflow
+    and storage operation runs. If unset, those emails link to
+    galaxy_infrastructure_url.
     Example value 'https://usegalaxy.org'
 :Default: ``None``
 :Type: str

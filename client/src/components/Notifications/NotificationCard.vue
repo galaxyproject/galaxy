@@ -93,6 +93,14 @@ function routerLocation(url: URL): string {
     return path + url.search + url.hash;
 }
 
+/**
+ * The router location of a link Galaxy wrote to one of its own pages. Older notifications hold
+ * absolute links built from `galaxy_infrastructure_url`, whose origin can differ from this one.
+ */
+function galaxyRoute(href: string): string {
+    return routerLocation(new URL(href, window.location.origin));
+}
+
 function handleMessageClick(event: MouseEvent) {
     const target = event.target as HTMLElement;
     const anchor = target.closest("a");
@@ -340,12 +348,12 @@ function markNotificationAsSeen() {
                         <span class="mx-2">|</span>
                         <strong>Skipped:</strong> {{ props.notification.content.skipped_count }}
                     </p>
-                    <BLink
+                    <RouterLink
                         class="text-primary"
-                        :href="props.notification.content.run_url"
+                        :to="galaxyRoute(props.notification.content.run_url)"
                         @click="markNotificationAsSeen()">
                         Open storage operation run status
-                    </BLink>
+                    </RouterLink>
                 </template>
                 <template v-else>
                     <span

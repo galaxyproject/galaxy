@@ -6,7 +6,7 @@ import { setActivePinia } from "pinia";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { nextTick } from "vue";
 
-import type { ToolCompletionNotification } from "@/api/notifications";
+import type { StorageOperationNotification, ToolCompletionNotification } from "@/api/notifications";
 import {
     generateMessageNotification,
     generateNewSharedItemNotification,
@@ -220,6 +220,34 @@ describe("Notifications categories", () => {
                 toolCompletionNotification("https://galaxy.example.org/galaxy/histories/view?id=abc"),
             );
             expect(routerPush).toHaveBeenCalledWith("/histories/view?id=abc");
+        });
+
+        it.each([
+            ["/histories/h1/storage/runs/r1"],
+            // Notifications sent before the link became relative point at galaxy_infrastructure_url.
+            ["http://localhost:8080/histories/h1/storage/runs/r1"],
+        ])("links the storage operation run %s in-app", async (runUrl) => {
+            const notification: StorageOperationNotification = {
+                ...generateMessageNotification(),
+                source: "galaxy",
+                category: "storage_operation",
+                content: {
+                    category: "storage_operation",
+                    subject: "Storage operation completed",
+                    message: "Bulk move completed.",
+                    history_id: "h1",
+                    run_id: "r1",
+                    run_url: runUrl,
+                    mode: "move",
+                    state: "completed",
+                    total_count: 1,
+                    succeeded_count: 1,
+                    failed_count: 0,
+                    skipped_count: 0,
+                },
+            };
+            const wrapper = await mountComponent(NotificationCard, { notification });
+            expect(wrapper.findComponent(RouterLinkStub).props("to")).toBe("/histories/h1/storage/runs/r1");
         });
 
         it("follows a message's link to another site", async () => {
