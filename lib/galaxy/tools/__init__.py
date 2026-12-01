@@ -103,6 +103,10 @@ from galaxy.tool_util.parser.xml import (
     XmlToolSource,
 )
 from galaxy.tool_util.parser.yaml import YamlToolSource
+from galaxy.tool_util.patches import (
+    patches_as_dicts,
+    ToolPatchInfo,
+)
 from galaxy.tool_util.provided_metadata import parse_tool_provided_metadata
 from galaxy.tool_util.toolbox import (
     AbstractToolBox,
@@ -180,6 +184,7 @@ from galaxy.tools.parameters.meta import expand_meta_parameters
 from galaxy.tools.parameters.populate_model import populate_model
 from galaxy.tools.parameters.workflow_utils import workflow_building_modes
 from galaxy.tools.parameters.wrapped_json import json_wrap
+from galaxy.tools.patches import apply_tool_patches
 from galaxy.util import (
     in_directory,
     listify,
@@ -613,16 +618,17 @@ class ToolBox(AbstractToolBox):
         return self._tools_by_id
 
     def create_tool(self, config_file: StrPath, **kwds) -> "Tool":
-        tool_source = self.get_expanded_tool_source(config_file)
+        tool_source = self.get_expanded_tool_source(config_file, tool_id=kwds.get("guid"))
         return self._create_tool_from_source(tool_source, config_file=config_file, **kwds)
 
-    def get_expanded_tool_source(self, config_file: StrPath) -> ToolSource:
+    def get_expanded_tool_source(self, config_file: StrPath, tool_id: Optional[str] = None) -> ToolSource:
         try:
-            return get_tool_source(
+            tool_source = get_tool_source(
                 config_file,
                 enable_beta_formats=getattr(self.app.config, "enable_beta_tool_formats", False),
                 tool_location_fetcher=self.tool_location_fetcher,
             )
+            return apply_tool_patches(self.app.tool_patches, tool_source, tool_id, config_file)
         except Exception as e:
             # capture and log parsing errors
             global_tool_errors.add_error(config_file, "Tool XML parsing", e)
@@ -1320,6 +1326,7 @@ class Tool(UsesDictVisibleKeys):
         Read tool configuration from the element `root` and fill in `self`.
         """
         self.profile = parse_profile_version(tool_source)
+        self.patch: Optional[ToolPatchInfo] = tool_source.patch_state
         # Get the UNIQUE id for the tool
         self.old_id = tool_source.parse_id()
         if guid is None:
@@ -2898,6 +2905,8 @@ class Tool(UsesDictVisibleKeys):
         if trans.user_is_admin:
             config_file = None if not self.config_file else os.path.abspath(self.config_file)
             tool_dict["config_file"] = config_file
+            if (patches := patches_as_dicts(self.patch)) is not None:
+                tool_dict["patches"] = patches
 
         # Add link details.
         if link_details:
