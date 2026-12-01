@@ -6,6 +6,7 @@ from typing import Any
 import pytest
 
 from galaxy.util import safe_makedirs
+from galaxy_test.driver import integration_util
 from . import test_crypt4gh_execution
 
 AMQP_URL = os.environ.get("GALAXY_TEST_AMQP_URL")
@@ -54,12 +55,19 @@ class TestCrypt4GHPulsarEmbeddedIntegration(test_crypt4gh_execution.TestCrypt4GH
     def handle_galaxy_config_kwds(cls, config):
         super().handle_galaxy_config_kwds(config)
         _configure_pulsar(config)
-        config["job_config"] = _pulsar_job_config(
+        job_config = _pulsar_job_config(
             cls.service.url,
             # Tools write outputs in the remote job directory, like without a shared filesystem.
             {"default_file_action": "copy"},
             {"load": "galaxy.jobs.runners.pulsar:PulsarEmbeddedJobRunner"},
         )
+        # The supported setup, Pulsar running tools in containers.
+        cls._run_in_docker(job_config, "remote_environment", "crypt4gh_read_job_configs")
+        config["job_config"] = job_config
+
+    @integration_util.skip_unless_docker()
+    def test_containerized_tool_can_not_read_the_protection_plan(self, history_id):
+        self._check_tool_can_not_read_the_protection_plan(history_id)
 
 
 class TestCrypt4GHPulsarEmbeddedMQIntegration(test_crypt4gh_execution.TestCrypt4GHExecutionIntegration):

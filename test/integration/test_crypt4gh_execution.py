@@ -53,6 +53,34 @@ class BaseCrypt4GHExecutionIntegrationTestCase(integration_util.IntegrationTestC
         config["retry_metadata_internally"] = False
         config["job_config"] = cls._job_config()
 
+    @staticmethod
+    def _run_in_docker(job_config: dict[str, Any], environment_id: str, *tool_ids: str) -> None:
+        """Run ``tool_ids`` in Docker containers, on the destination of ``environment_id`` otherwise."""
+        environments = job_config["execution"]["environments"]
+        environments[f"{environment_id}_docker"] = {
+            **environments[environment_id],
+            "docker_enabled": True,
+            "require_container": True,
+            "container_resolvers": [{"type": "fallback", "identifier": "quay.io/biocontainers/bwa:0.7.15--0"}],
+            # Otherwise the container mounts the host's $TMPDIR, which holds the test's job directories.
+            "tmp_dir": True,
+        }
+        job_config["tools"] = [
+            *job_config.get("tools", []),
+            *({"id": tool_id, "environment": f"{environment_id}_docker"} for tool_id in tool_ids),
+        ]
+
+    def _check_tool_can_not_read_the_protection_plan(self, history_id: str) -> None:
+        """The plan holds the compute headers of the inputs, for jobs whose tool runs in a container."""
+        dataset = self._upload_authorized(history_id, PLAINTEXT_1)
+        response = self.dataset_populator.run_tool_raw(
+            "crypt4gh_read_job_configs", {"input1": {"src": "hda", "id": dataset["id"]}}, history_id
+        )
+        job, readable_plans = self._wait_for_job(history_id, response)
+        # The steps after the tool still found the plan.
+        assert job["state"] == "ok", job
+        assert self._decrypted_content(history_id, readable_plans) == b"checked\n"
+
     @classmethod
     def _job_config(cls, limits: list[dict[str, Any]] | None = None, **environment: Any) -> dict[str, Any]:
         """A local destination set up for protected jobs."""
@@ -789,16 +817,8 @@ class TestCrypt4GHContainerizedToolIntegration(BaseCrypt4GHExecutionIntegrationT
     def handle_galaxy_config_kwds(cls, config):
         super().handle_galaxy_config_kwds(config)
         job_config = cls._job_config()
-        job_config["execution"]["environments"]["local_docker"] = {
-            **job_config["execution"]["environments"]["local"],
-            "docker_enabled": True,
-            "require_container": True,
-            "container_resolvers": [{"type": "fallback", "identifier": "quay.io/biocontainers/bwa:0.7.15--0"}],
-            # Otherwise the container mounts the host's $TMPDIR, which holds the test's job directories.
-            "tmp_dir": True,
-        }
-        # Uploads stay on the host, only the tool runs in a container.
-        job_config["tools"] = [{"id": "cat", "environment": "local_docker"}]
+        # Uploads stay on the host, only the tools run in a container.
+        cls._run_in_docker(job_config, "local", "cat", "crypt4gh_read_job_configs")
         config["job_config"] = job_config
 
     def test_containerized_tool_reads_decrypted_inputs(self, history_id):
@@ -806,6 +826,9 @@ class TestCrypt4GHContainerizedToolIntegration(BaseCrypt4GHExecutionIntegrationT
         job, output = self._wait_for_job(history_id, self._run_cat(history_id, dataset))
         assert job["state"] == "ok", job
         assert self._decrypted_content(history_id, output) == PLAINTEXT_1
+
+    def test_containerized_tool_can_not_read_the_protection_plan(self, history_id):
+        self._check_tool_can_not_read_the_protection_plan(history_id)
 
 
 class TestCrypt4GHUnsafeDestinationIntegration(BaseCrypt4GHExecutionIntegrationTestCase):

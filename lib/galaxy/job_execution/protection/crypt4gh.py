@@ -41,6 +41,7 @@ from galaxy.util.crypt4gh import (
 )
 from galaxy.util.requests import Session
 from . import (
+    protected_plan_path,
     ProtectedFile,
     ProtectedFileResult,
     ProtectionError,
@@ -347,7 +348,14 @@ class Crypt4GHJobRuntime:
             compute_header=encoded_compute_header,
         )
 
-    def stage_inputs(self) -> None:
+    def stage_inputs(self, plan_path: str) -> None:
+        """Decrypt the inputs, then move the plan at ``plan_path`` out of the tool's reach.
+
+        The tool can read its configs directory. A compute header leaked from the plan there, with the
+        encrypted file, would let whoever can reach the compute service decrypt the file until its compute
+        keypair expires. The job script's own copy of the configs directory, which isn't mounted into tool
+        containers, keeps the plan for reruns.
+        """
         from crypt4gh import sodium
 
         os.umask(0o077)
@@ -376,6 +384,8 @@ class Crypt4GHJobRuntime:
                     "Failed to create the metadata files of a protected input", self.plan.recryptor.verbose_errors
                 ):
                     self._create_metadata_files()
+                with _as_protection_error("Failed to move the protection plan", self.plan.recryptor.verbose_errors):
+                    os.replace(plan_path, protected_plan_path(plan_path))
                 self._write_state(output_key)
         except ProtectionError:
             self.cleanup_inputs()

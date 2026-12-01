@@ -43,7 +43,7 @@ from galaxy.util.crypt4gh import (
 )
 from . import (
     ProtectionError,
-    ProtectionPlan,
+    read_plan,
     user_message,
     user_traceback,
     UserTracebackFilter,
@@ -151,9 +151,11 @@ class OutputProtector(OutputPersistence):
         plan_path = metadata_params.get("protection_plan")
         if not plan_path:
             return None
-        if not os.path.exists(plan_path):
+        try:
+            plan = read_plan(plan_path)
+        except FileNotFoundError:
             raise ProtectionError("The protection plan of this job is missing, its outputs can't be protected.")
-        return cls(Crypt4GHJobRuntime(ProtectionPlan.read(plan_path)), datatypes_registry)
+        return cls(Crypt4GHJobRuntime(plan), datatypes_registry)
 
     @property
     def verbose_errors(self) -> bool:
