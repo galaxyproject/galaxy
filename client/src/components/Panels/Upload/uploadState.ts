@@ -3,7 +3,7 @@ import { computed } from "vue";
 import type { State } from "@/components/History/Content/model/states";
 import type { SupportedCollectionType } from "@/composables/upload/collectionTypes";
 import type { NewUploadItem, UploadItem, UploadStatus } from "@/composables/upload/uploadItemTypes";
-import { isActiveUpload, isCancellableBatchStatus, isCancellableUpload } from "@/composables/upload/uploadItemTypes";
+import { isCancellableBatchStatus, isCancellableUpload } from "@/composables/upload/uploadItemTypes";
 import { useUserLocalStorage } from "@/composables/userLocalStorage";
 
 const LOCAL_STORAGE_KEY = "uploadPanel.activeUploads";
@@ -148,7 +148,6 @@ export function useUploadState() {
     const hasUploads = computed(() => items.value.length > 0);
 
     const errorCount = computed(() => items.value.filter((i) => i.status === "error").length);
-    const uploadingCount = computed(() => items.value.filter((i) => isActiveUpload(i.status)).length);
 
     const hasActiveUploads = computed(() => items.value.some((i) => isCancellableUpload(i)));
 
@@ -593,7 +592,6 @@ export function useUploadState() {
         activeBatches: batches,
         hasUploads,
         errorCount,
-        uploadingCount,
         hasActiveUploads,
         totalProgress,
         totalSizeBytes,
