@@ -455,8 +455,7 @@ class TestDatasetsApi(ApiTestCase):
         origin = "https://brc-analytics.org"
 
         def assert_cors(response):
-            assert response.headers["Access-Control-Allow-Origin"] == origin
-            assert "Origin" in [v.strip() for v in response.headers["Vary"].split(",")]
+            assert response.headers["Access-Control-Allow-Origin"] == "*"
             assert "Content-Range" in response.headers["Access-Control-Expose-Headers"]
             assert "Access-Control-Allow-Credentials" not in response.headers
 
@@ -497,6 +496,7 @@ class TestDatasetsApi(ApiTestCase):
             headers={"Origin": "https://brc-analytics.org", "Range": "bytes=0-0"},
         )
         self._assert_status_code_is(response, 403)
+        assert response.headers["Access-Control-Allow-Origin"] == "*"
         assert "private data" not in response.text
 
     def test_vtkxml_download_filename(self, history_id):

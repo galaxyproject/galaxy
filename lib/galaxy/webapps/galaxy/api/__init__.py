@@ -417,18 +417,6 @@ def get_admin_user(trans: SessionRequestContext = DependsOnTrans):
 AdminUserRequired = Depends(get_admin_user)
 
 
-def cors_preflight(response: Response):
-    response.headers["Access-Control-Allow-Origin"] = "*"
-    # Only allow CORS safe-listed headers for now (https://developer.mozilla.org/en-US/docs/Glossary/CORS-safelisted_request_header)
-    response.headers["Access-Control-Allow-Headers"] = "Accept,Accept-Language,Content-Language,Content-Type,Range"
-    response.headers["Access-Control-Max-Age"] = "600"
-    response.status_code = 200
-    return response
-
-
-CORSPreflightRequired = Depends(cors_preflight)
-
-
 class BaseGalaxyAPIController(BaseAPIController):
     app: StructuredApp
 
@@ -463,12 +451,14 @@ class FrameworkRouter(APIRouter):
         kwd = self._handle_galaxy_kwd(kwd)
         include_in_schema = kwd.pop("include_in_schema", True)
 
+        # True, or an APICorsRoute subclass such as DatasetBytesCorsRoute that the deployment can turn off.
         allow_cors = kwd.pop("allow_cors", False)
+        cors_route_class: type[APICorsRoute] = APICorsRoute if allow_cors is True else allow_cors
         if allow_cors:
             assert (
                 "route_class_override" not in kwd
-            ), "Cannot use allow_cors=True on route and specify `route_class_override`"
-            kwd["route_class_override"] = APICorsRoute
+            ), "Cannot use allow_cors on route and specify `route_class_override`"
+            kwd["route_class_override"] = cors_route_class
 
         def decorate_route(route, include_in_schema=include_in_schema):
             # Decorator solely exists to allow passing `route_class_override` to add_api_route
@@ -482,7 +472,7 @@ class FrameworkRouter(APIRouter):
                 )
 
                 if allow_cors:
-                    self._add_cors_preflight_route(route)
+                    self._add_cors_preflight_route(route, cors_route_class)
 
                 return func
 
@@ -502,7 +492,7 @@ class FrameworkRouter(APIRouter):
 
         return dec
 
-    def _add_cors_preflight_route(self, path: str) -> None:
+    def _add_cors_preflight_route(self, path: str, route_class: type["APICorsRoute"]) -> None:
         # Several verbs on one path may set allow_cors (e.g. GET and HEAD); one OPTIONS route serves them all.
         # It takes none of the verb route's kwargs: a preflight carries no credentials, and its empty body
         # can't be rendered by the verb's response_class (e.g. GalaxyFileResponse).
@@ -519,8 +509,7 @@ class FrameworkRouter(APIRouter):
             endpoint=lambda: None,
             methods=[RestVerb.options],
             include_in_schema=False,
-            dependencies=[CORSPreflightRequired],
-            route_class_override=APICorsRoute,
+            route_class_override=route_class,
         )
 
     @staticmethod
@@ -606,12 +595,19 @@ class APICorsRoute(APIRoute):
     Also exposes the headers that browser-side readers of byte ranges (igv.js, JBrowse) need.
     """
 
+    # Only CORS safe-listed request headers (https://developer.mozilla.org/en-US/docs/Glossary/CORS-safelisted_request_header)
+    allow_headers = "Accept,Accept-Language,Content-Language,Content-Type,Range"
     expose_headers = "Content-Range, Accept-Ranges, Content-Length"
+
+    def cors_enabled(self) -> bool:
+        return True
 
     def get_route_handler(self) -> Callable:
         original_route_handler = super().get_route_handler()
 
         async def custom_route_handler(request: Request) -> Response:
+            if not self.cors_enabled():
+                return await original_route_handler(request)
             try:
                 response: Response = await original_route_handler(request)
             except Exception as exc:
@@ -627,14 +623,32 @@ class APICorsRoute(APIRoute):
 
                 # Call the handler - it's already a callable that takes (request, exc)
                 response = await handler(request, exc)
-            response.headers["Access-Control-Allow-Origin"] = request.headers.get("Origin", "*")
+            # Credentials are never allowed, so the wildcard is enough and the response is the same for every origin.
+            response.headers["Access-Control-Allow-Origin"] = "*"
             response.headers["Access-Control-Max-Age"] = "600"
             response.headers["Access-Control-Expose-Headers"] = self.expose_headers
-            # The allowed origin echoes the request's Origin, so caches must key on it.
-            response.headers.add_vary_header("Origin")
+            if request.method == RestVerb.options:
+                response.headers["Access-Control-Allow-Headers"] = self.allow_headers
             return response
 
         return custom_route_handler
+
+
+class AnonymousCorsRoute(APICorsRoute):
+    """Sends CORS headers while its group is listed in the `anonymous_cors_routes` config option."""
+
+    cors_group: str
+
+    def cors_enabled(self) -> bool:
+        return self.cors_group in get_app().config.anonymous_cors_route_groups
+
+
+class LandingCorsRoute(AnonymousCorsRoute):
+    cors_group = "landings"
+
+
+class DatasetBytesCorsRoute(AnonymousCorsRoute):
+    cors_group = "dataset_bytes"
 
 
 class APIContentTypeRoute(APIRoute):

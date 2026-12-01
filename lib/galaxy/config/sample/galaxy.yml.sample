@@ -1973,6 +1973,13 @@ galaxy:
   # https://developer.mozilla.org/en-US/docs/Web/HTTP/CORS
   #allowed_origin_hostnames: null
 
+  # Groups of API routes that web pages on any other site can call, as a
+  # comma-separated list. Galaxy never allows credentials on these
+  # routes. Remove a group to turn it off. Leave the value empty to turn
+  # off all groups. See
+  # https://docs.galaxyproject.org/en/master/admin/security.html#cross-origin-requests-cors
+  #anonymous_cors_routes: landings,dataset_bytes
+
   # Set to true to use Jupyter nbconvert to build HTML from Jupyter
   # notebooks in Galaxy histories.  This process may allow users to
   # execute arbitrary code or serve arbitrary HTML.  If enabled, Jupyter

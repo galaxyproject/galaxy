@@ -15,12 +15,12 @@ class TestShedCorsApi(ShedApiTestCase):
             },
         )
         assert response.status_code == 200
-        assert response.headers.get("access-control-allow-origin") == ORIGIN
+        assert response.headers.get("access-control-allow-origin") == "*"
 
-    def test_get_response_reflects_origin(self):
+    def test_get_response_allows_any_origin(self):
         response = requests.get(f"{self.url}/api/repositories", headers={"Origin": ORIGIN})
         response.raise_for_status()
-        assert response.headers.get("access-control-allow-origin") == ORIGIN
+        assert response.headers.get("access-control-allow-origin") == "*"
 
     def test_credentials_not_exposed_cross_origin(self):
         # No Access-Control-Allow-Credentials keeps the cookie-authenticated surface

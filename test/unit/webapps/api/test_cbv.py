@@ -25,7 +25,10 @@ from fastapi.responses import StreamingResponse
 from fastapi.routing import APIRoute
 from starlette.testclient import TestClient
 
-from galaxy.webapps.galaxy.api import FrameworkRouter
+from galaxy.webapps.galaxy.api import (
+    APICorsRoute,
+    FrameworkRouter,
+)
 from galaxy.webapps.galaxy.api.cbv import cbv
 
 
@@ -435,11 +438,10 @@ def test_cbv_galaxy_custom_routes_and_wsgi_fallback() -> None:
             assert responses[0][1] == b'"json"'
             assert responses[1][1] == b'"text"'
             assert responses[2][1] == b"legacy:/api/content"
-            assert responses[5][2]["access-control-allow-origin"] == "https://example.org"
-            assert responses[5][2]["vary"] == "Origin"
+            assert responses[5][2]["access-control-allow-origin"] == "*"
+            assert "vary" not in responses[5][2]
             assert responses[5][2]["access-control-expose-headers"] == "Content-Range, Accept-Ranges, Content-Length"
-            assert responses[6][2]["access-control-allow-origin"] == "https://example.org"
-            assert responses[6][2]["vary"] == "Origin"
+            assert responses[6][2]["access-control-allow-origin"] == "*"
             assert responses[7][1] == b"legacy:/histories/example/export"
             snapshots.append(responses)
     assert snapshots[0] == snapshots[1]
@@ -610,11 +612,33 @@ def test_cors_route_with_multiple_verbs() -> None:
         for method in ("GET", "HEAD"):
             response = client.request(method, "/api/bytes", headers=origin)
             assert response.status_code == 200
-            assert response.headers["access-control-allow-origin"] == "https://example.org"
-            assert response.headers["vary"] == "Accept-Encoding, Origin"
+            assert response.headers["access-control-allow-origin"] == "*"
+            assert response.headers["vary"] == "Accept-Encoding"
             assert "Content-Range" in response.headers["access-control-expose-headers"]
         for path in ("/api/bytes", "/api/bytes/"):
             response = client.options(path, headers={**origin, "access-control-request-method": "GET"})
             assert response.status_code == 200
-            assert response.headers["access-control-allow-origin"] == "https://example.org"
+            assert response.headers["access-control-allow-origin"] == "*"
             assert "Range" in response.headers["access-control-allow-headers"]
+
+
+def test_cors_route_disabled() -> None:
+    class DisabledCorsRoute(APICorsRoute):
+        def cors_enabled(self) -> bool:
+            return False
+
+    router = FrameworkRouter()
+
+    @router.get("/bytes", allow_cors=DisabledCorsRoute)
+    def get_bytes() -> Response:
+        return Response(b"bytes")
+
+    app = FastAPI()
+    app.include_router(router)
+    origin = {"origin": "https://example.org"}
+    with TestClient(app) as client:
+        response = client.get("/bytes", headers=origin)
+        assert response.content == b"bytes"
+        preflight = client.options("/bytes", headers={**origin, "access-control-request-method": "GET"})
+        for headers in (response.headers, preflight.headers):
+            assert not [name for name in headers if name.startswith("access-control-")]

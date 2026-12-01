@@ -251,6 +251,19 @@ def configure_logging(config, facts=None):
 CURATED_WORKFLOWS_SOURCES = ("iwc", "local", "off")
 
 
+ANONYMOUS_CORS_ROUTE_GROUPS = ("landings", "dataset_bytes")
+
+
+def _parse_anonymous_cors_routes(value) -> list[str]:
+    groups = listify(value, do_strip=True)
+    if unknown := sorted(set(groups) - set(ANONYMOUS_CORS_ROUTE_GROUPS)):
+        raise ConfigurationError(
+            f"Unrecognized value for anonymous_cors_routes option: {', '.join(unknown)} "
+            f"(expected any of: {', '.join(ANONYMOUS_CORS_ROUTE_GROUPS)})"
+        )
+    return groups
+
+
 def resolve_curated_workflows_source(source: str | None, owners: list[str]) -> str:
     """Validate the curated workflows mode; it depends on config alone, never on the database."""
     normalized = (source or "").strip().lower()
@@ -1077,6 +1090,7 @@ class GalaxyAppConfiguration(GalaxyAppConfigurationAttributes, BaseAppConfigurat
             )
         # Configuration for the message box directly below the masthead.
         self.blog_url = kwargs.get("blog_url")
+        self.anonymous_cors_route_groups = _parse_anonymous_cors_routes(self.anonymous_cors_routes)
         self.user_library_import_symlink_allowlist = listify(self.user_library_import_symlink_allowlist, do_strip=True)
         self.user_library_import_dir_auto_creation = (
             self.user_library_import_dir_auto_creation if self.user_library_import_dir else False

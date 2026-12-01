@@ -46,6 +46,7 @@ from galaxy.webapps.base.api import (
     GalaxyStreamingResponse,
 )
 from galaxy.webapps.galaxy.api import (
+    DatasetBytesCorsRoute,
     depends,
     DependsOnTrans,
     Router,
@@ -77,6 +78,7 @@ from galaxy.webapps.galaxy.services.datasets import (
 log = logging.getLogger(__name__)
 
 router = Router(tags=["datasets"])
+
 
 DIRECT_DOWNLOAD_REDIRECT_RESPONSE = {
     "description": (
@@ -322,14 +324,14 @@ class FastAPIDatasets:
         summary="Displays (preview) or downloads dataset content.",
         tags=["histories"],
         response_class=StreamingResponse,
-        allow_cors=True,
+        allow_cors=DatasetBytesCorsRoute,
     )
     @router.head(
         "/api/histories/{history_id}/contents/{history_content_id}/display",
         name="history_contents_display",
         summary="Check if dataset content can be previewed or downloaded.",
         tags=["histories"],
-        allow_cors=True,
+        allow_cors=DatasetBytesCorsRoute,
     )
     def display_history_content(
         self,
@@ -351,12 +353,12 @@ class FastAPIDatasets:
         "/api/datasets/{history_content_id}/display",
         summary="Displays (preview) or downloads dataset content.",
         response_class=StreamingResponse,
-        allow_cors=True,
+        allow_cors=DatasetBytesCorsRoute,
     )
     @router.head(
         "/api/datasets/{history_content_id}/display",
         summary="Check if dataset content can be previewed or downloaded.",
-        allow_cors=True,
+        allow_cors=DatasetBytesCorsRoute,
     )
     def display(
         self,
@@ -486,7 +488,7 @@ class FastAPIDatasets:
         tags=["histories"],
         operation_id="history_contents__get_metadata_file",
         response_class=GalaxyFileResponse,
-        allow_cors=True,
+        allow_cors=DatasetBytesCorsRoute,
     )
     def get_metadata_file_history_content(
         self,
@@ -505,12 +507,12 @@ class FastAPIDatasets:
         summary="Returns the metadata file associated with this history item.",
         response_class=GalaxyFileResponse,
         operation_id="datasets__get_metadata_file",
-        allow_cors=True,
+        allow_cors=DatasetBytesCorsRoute,
     )
     @router.head(
         "/api/datasets/{history_content_id}/metadata_file",
         summary="Check if metadata file can be downloaded.",
-        allow_cors=True,
+        allow_cors=DatasetBytesCorsRoute,
     )
     def get_metadata_file_datasets(
         self,
