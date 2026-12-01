@@ -466,17 +466,23 @@ class Lif(Image):
 
 class Obf(Image):
     file_ext = "obf"
-    display_behavior = "download"  # Proprietary microscopy format (Abberior/Imspector OBF format), not browser-displayable
+    display_behavior = (
+        "download"  # Proprietary microscopy format (Abberior/Imspector OBF format), not browser-displayable
+    )
 
 
 class Nd2(Image):
     file_ext = "nd2"
-    display_behavior = "download"  # Proprietary microscopy format (Nikon NIS-Elements ND2 format), not browser-displayable
+    display_behavior = (
+        "download"  # Proprietary microscopy format (Nikon NIS-Elements ND2 format), not browser-displayable
+    )
 
 
 class Oib(Image):
     file_ext = "oib"
-    display_behavior = "download"  # Proprietary microscopy format (Olympus FluoView OIB format), not browser-displayable
+    display_behavior = (
+        "download"  # Proprietary microscopy format (Olympus FluoView OIB format), not browser-displayable
+    )
 
 
 class Nrrd(Image):
