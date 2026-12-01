@@ -79,10 +79,16 @@ export function getFileProgressUi(file: UploadItem): FileProgressUi {
     return FILE_PROGRESS_UI[file.status];
 }
 
+// These modes send no file bytes from the browser: Galaxy fetches or copies the data itself.
+const TRANSFER_MESSAGES: Partial<Record<UploadItem["uploadMode"], string>> = {
+    "paste-links": "Submitting import request",
+    "remote-files": "Submitting import request",
+    "data-library": "Copying from library",
+};
+
 const FILE_STATUS_MESSAGES: Record<UploadItem["status"], (file: UploadItem) => string | undefined> = {
     queued: () => "Queued",
-    // URL and remote-file imports send no file bytes; Galaxy fetches the data itself.
-    uploading: (file) => (isServerFetched(file) ? "Submitting import request" : "Uploading file"),
+    uploading: (file) => TRANSFER_MESSAGES[file.uploadMode] ?? "Uploading file",
     processing: (file) => STATES[file.datasetState ?? "new"]?.text ?? "Upload complete. Processing dataset…",
     completed: () => "Upload complete",
     error: () => undefined,
@@ -254,14 +260,11 @@ export function getUploadItemDisplayInfo(item: UploadItem): UploadItemDisplayInf
     };
 }
 
-function isServerFetched(
-    item: UploadItem,
-): item is Extract<UploadItem, { uploadMode: "paste-links" | "remote-files" }> {
-    return item.uploadMode === "paste-links" || item.uploadMode === "remote-files";
-}
-
 function getUploadItemSourceUrl(item: UploadItem): string | undefined {
-    return isServerFetched(item) ? item.url || undefined : undefined;
+    if (item.uploadMode !== "paste-links" && item.uploadMode !== "remote-files") {
+        return undefined;
+    }
+    return item.url || undefined;
 }
 
 export interface BatchDisplayInfo {

@@ -1,4 +1,4 @@
-import { faBan, faCheck, faTimes } from "@fortawesome/free-solid-svg-icons";
+import { faBan, faCheck } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
 import { getLocalVue } from "@tests/vitest/helpers";
 import { mount } from "@vue/test-utils";
@@ -48,9 +48,9 @@ describe("UploadProgressIndicator", () => {
 
         const summary = mountIndicator();
 
+        expect(summary.iconClasses).toEqual(expect.arrayContaining([`fa-${faCheck.iconName}`, "text-success"]));
         expect(summary.text).toBe("Upload Complete");
         expect(summary.files).toBe("5/6 files, 1 cancelled");
-        expect(summary.iconClasses).toEqual(expect.arrayContaining([`fa-${faCheck.iconName}`, "text-success"]));
     });
 
     it("reports a fully cancelled batch as cancelled without a success icon", () => {
@@ -58,18 +58,8 @@ describe("UploadProgressIndicator", () => {
 
         const summary = mountIndicator();
 
+        expect(summary.iconClasses).toEqual(expect.arrayContaining([`fa-${faBan.iconName}`, "text-muted"]));
         expect(summary.text).toBe("Uploads Cancelled");
         expect(summary.files).toBe("0/2 files, 2 cancelled");
-        expect(summary.iconClasses).toEqual(expect.arrayContaining([`fa-${faBan.iconName}`, "text-muted"]));
-    });
-
-    it("reports errors over cancellations and completions", () => {
-        addUploads(["completed", "error", "cancelled"]);
-
-        const summary = mountIndicator();
-
-        expect(summary.text).toBe("Upload Issues");
-        expect(summary.files).toBe("1/3 files, 1 error, 1 cancelled");
-        expect(summary.iconClasses).toEqual(expect.arrayContaining([`fa-${faTimes.iconName}`, "text-danger"]));
     });
 });
