@@ -19,7 +19,8 @@ const fileEntry = computed<RemoteFile | null>(() => {
 });
 
 const formattedSize = computed(() => {
-    if (!fileEntry.value) {
+    // a file source that does not know the size reports null, which must not read as "0 b"
+    if (fileEntry.value?.size == null) {
         return null;
     }
     return bytesToString(fileEntry.value.size, true, 1);
