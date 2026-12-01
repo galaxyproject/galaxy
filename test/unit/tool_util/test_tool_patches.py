@@ -973,6 +973,38 @@ def test_stacked_collections_apply_in_order(tmp_path: Path, probe: XmlToolSource
     ]
 
 
+OTHER_PROBE = "_local/other_probe/1.0+galaxy0.yml"
+
+
+def test_key_held_by_one_of_several_collections_applies_from_it(tmp_path: Path, probe: XmlToolSource) -> None:
+    first = write_collection(tmp_path / "first", {OTHER_PROBE: security_doc(QUOTE_LABEL)}, name="first")
+    second = write_collection(tmp_path / "second", {LOCAL_PROBE: security_doc(QUOTE_LABEL)}, name="second")
+    for order in ((first, second), (second, first)):
+        patched = load_db(*order).apply_patches(probe)
+        assert "echo '$label' >>" in command_text(patched.parse_command())
+        assert [(s.collection.name, s.state, s.path) for s in patch_states(patched)] == [
+            ("second", "applied", f"patches/{LOCAL_PROBE}")
+        ]
+
+
+def test_collections_with_disjoint_keys_each_apply(tmp_path: Path) -> None:
+    probe = write_tool(tmp_path / "tools" / "probe.xml")
+    other = write_tool(tmp_path / "tools" / "other.xml", PROBE_TOOL.replace('id="patch_probe"', 'id="other_probe"'))
+    first = write_collection(tmp_path / "first", {LOCAL_PROBE: security_doc(QUOTE_LABEL)}, name="first")
+    second = write_collection(tmp_path / "second", {OTHER_PROBE: security_doc(QUOTE_LABEL)}, name="second")
+    db = load_db(first, second)
+    for tool, name in ((probe, "first"), (other, "second")):
+        (state,) = patch_states(db.apply_patches(tool))
+        assert (state.collection.name, state.state) == (name, "applied")
+
+
+def test_digest_of_a_key_held_by_one_collection_ignores_the_others_order(tmp_path: Path) -> None:
+    first = write_collection(tmp_path / "first", {OTHER_PROBE: security_doc(QUOTE_LABEL)}, name="first")
+    second = write_collection(tmp_path / "second", {LOCAL_PROBE: security_doc(QUOTE_LABEL)}, name="second")
+    assert load_db(first, second).digest_for(LOCAL_KEY) == load_db(second, first).digest_for(LOCAL_KEY)
+    assert load_db(first, second).token() != load_db(second, first).token()
+
+
 @pytest.mark.parametrize(
     "series,state", [("26.0", "skipped"), ("26.1", "applied"), ("27.0", "applied"), (None, "applied")]
 )
