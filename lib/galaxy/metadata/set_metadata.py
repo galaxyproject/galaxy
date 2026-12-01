@@ -275,7 +275,8 @@ def set_metadata_portable(
 
         job_id_tag = metadata_params["job_id_tag"]
 
-        exit_code_file = default_exit_code_file(".", job_id_tag)
+        # The current directory is not the job directory when this runs as a Celery task.
+        exit_code_file = default_exit_code_file(tool_job_working_directory, job_id_tag)
         tool_exit_code = read_exit_code_from(exit_code_file, job_id_tag)
 
         check_output_detected_state, tool_stdout, tool_stderr, job_messages = check_output(
