@@ -89,6 +89,14 @@ class TestTagHandler(BaseTestCase):
         self.tag_handler.remove_tags_from_list(self.user, hda, ["tag1", "tag3"])
         self._check_tag_list(hda.tags, ["tag2"])
 
+    def test_remove_name_tag_given_with_hash(self):
+        hda = self._create_vanilla_hda()
+        self.tag_handler.add_tags_from_list(self.user, hda, ["#sample1", "group:x"])
+
+        self.tag_handler.remove_tags_from_list(self.user, hda, ["#sample1"])
+
+        self._check_tag_list(hda.tags, ["group:x"])
+
     def test_delete_item_tags(self):
         hda = self._create_vanilla_hda()
         tags = ["tag1"]
