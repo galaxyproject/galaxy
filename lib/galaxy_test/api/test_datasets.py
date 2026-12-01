@@ -446,6 +446,59 @@ class TestDatasetsApi(ApiTestCase):
             assert response.headers["Content-Disposition"] == f"inline; {expected_filename}"
             assert response.content == content
 
+    def test_public_dataset_bytes_cors(self, history_id):
+        # Genome browsers (igv.js, JBrowse) embedded on other sites read public BAMs and their indexes
+        # with anonymous, cookie-less HEAD and single-range GET requests, and need Content-Range to size the file.
+        content = self.test_data_resolver.get_filecontent("1.bam")
+        hda = self.dataset_populator.new_dataset_from_test_data(history_id, self.test_data_resolver, "1.bam", "bam")
+        self.dataset_populator.make_dataset_public(history_id, hda["id"])
+        origin = "https://brc-analytics.org"
+
+        def assert_cors(response):
+            assert response.headers["Access-Control-Allow-Origin"] == origin
+            assert "Origin" in [v.strip() for v in response.headers["Vary"].split(",")]
+            assert "Content-Range" in response.headers["Access-Control-Expose-Headers"]
+            assert "Access-Control-Allow-Credentials" not in response.headers
+
+        bam_index = {"metadata_file": "bam_index"}
+        # The history-scoped metadata_file route has no HEAD variant.
+        for path, params, has_head in (
+            (f"datasets/{hda['id']}/display", {"to_ext": "bam"}, True),
+            (f"histories/{history_id}/contents/{hda['id']}/display", {"to_ext": "bam"}, True),
+            (f"datasets/{hda['id']}/metadata_file", bam_index, True),
+            (f"histories/{history_id}/contents/{hda['id']}/metadata_file", bam_index, False),
+        ):
+            url = self._api_url(path)
+            preflight = requests.options(
+                url, params=params, headers={"Origin": origin, "Access-Control-Request-Method": "GET"}
+            )
+            self._assert_status_code_is(preflight, 200)
+            assert_cors(preflight)
+
+            if has_head:
+                head = requests.head(url, params=params, headers={"Origin": origin})
+                self._assert_status_code_is(head, 200)
+                assert_cors(head)
+                assert head.headers["Accept-Ranges"] == "bytes"
+
+            partial = requests.get(url, params=params, headers={"Origin": origin, "Range": "bytes=0-0"})
+            self._assert_status_code_is(partial, 206)
+            assert_cors(partial)
+            assert partial.headers["Content-Range"].startswith("bytes 0-0/")
+            assert len(partial.content) == 1
+            if "to_ext" in params:
+                assert partial.content == content[:1]
+
+    def test_private_dataset_bytes_cors_forbidden(self, history_id):
+        hda = self.dataset_populator.new_dataset(history_id, content="private data", wait=True)
+        self.dataset_populator.make_private(history_id=history_id, dataset_id=hda["id"])
+        response = requests.get(
+            self._api_url(f"datasets/{hda['id']}/display"),
+            headers={"Origin": "https://brc-analytics.org", "Range": "bytes=0-0"},
+        )
+        self._assert_status_code_is(response, 403)
+        assert "private data" not in response.text
+
     def test_vtkxml_download_filename(self, history_id):
         hda = self.dataset_populator.new_dataset(
             history_id,

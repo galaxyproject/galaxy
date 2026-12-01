@@ -21,8 +21,11 @@ from fastapi import (
     Request,
     Response,
 )
+from fastapi.responses import StreamingResponse
+from fastapi.routing import APIRoute
 from starlette.testclient import TestClient
 
+from galaxy.webapps.galaxy.api import FrameworkRouter
 from galaxy.webapps.galaxy.api.cbv import cbv
 
 
@@ -433,6 +436,10 @@ def test_cbv_galaxy_custom_routes_and_wsgi_fallback() -> None:
             assert responses[1][1] == b'"text"'
             assert responses[2][1] == b"legacy:/api/content"
             assert responses[5][2]["access-control-allow-origin"] == "https://example.org"
+            assert responses[5][2]["vary"] == "Origin"
+            assert responses[5][2]["access-control-expose-headers"] == "Content-Range, Accept-Ranges, Content-Length"
+            assert responses[6][2]["access-control-allow-origin"] == "https://example.org"
+            assert responses[6][2]["vary"] == "Origin"
             assert responses[7][1] == b"legacy:/histories/example/export"
             snapshots.append(responses)
     assert snapshots[0] == snapshots[1]
@@ -582,3 +589,32 @@ def test_cbv_body_and_route_defaults_compatibility() -> None:
             assert invalid.status_code == 422
             snapshots.append((response.content, invalid.content, app.openapi()))
     assert snapshots[0] == snapshots[1]
+
+
+def test_cors_route_with_multiple_verbs() -> None:
+    router = FrameworkRouter()
+
+    @router.get("/bytes", allow_cors=True, response_class=StreamingResponse)
+    @router.head("/bytes", allow_cors=True)
+    def get_bytes() -> Response:
+        return Response(b"bytes", headers={"vary": "Accept-Encoding"})
+
+    app = FastAPI()
+    app.include_router(router, prefix="/api")
+    options_paths = [
+        route.path for route in router.routes if isinstance(route, APIRoute) and "OPTIONS" in (route.methods or ())
+    ]
+    assert sorted(options_paths) == ["/bytes", "/bytes/"]
+    origin = {"origin": "https://example.org"}
+    with TestClient(app) as client:
+        for method in ("GET", "HEAD"):
+            response = client.request(method, "/api/bytes", headers=origin)
+            assert response.status_code == 200
+            assert response.headers["access-control-allow-origin"] == "https://example.org"
+            assert response.headers["vary"] == "Accept-Encoding, Origin"
+            assert "Content-Range" in response.headers["access-control-expose-headers"]
+        for path in ("/api/bytes", "/api/bytes/"):
+            response = client.options(path, headers={**origin, "access-control-request-method": "GET"})
+            assert response.status_code == 200
+            assert response.headers["access-control-allow-origin"] == "https://example.org"
+            assert "Range" in response.headers["access-control-allow-headers"]

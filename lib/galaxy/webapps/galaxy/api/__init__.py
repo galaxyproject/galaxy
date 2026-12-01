@@ -482,17 +482,7 @@ class FrameworkRouter(APIRouter):
                 )
 
                 if allow_cors:
-                    dependencies = kwd.pop("dependencies", [])
-                    dependencies.append(CORSPreflightRequired)
-
-                    self.add_api_route(
-                        route,
-                        endpoint=lambda: None,
-                        methods=[RestVerb.options],
-                        include_in_schema=False,
-                        dependencies=dependencies,
-                        **kwd,
-                    )
+                    self._add_cors_preflight_route(route)
 
                 return func
 
@@ -511,6 +501,27 @@ class FrameworkRouter(APIRouter):
             return f
 
         return dec
+
+    def _add_cors_preflight_route(self, path: str) -> None:
+        # Several verbs on one path may set allow_cors (e.g. GET and HEAD); one OPTIONS route serves them all.
+        # It takes none of the verb route's kwargs: a preflight carries no credentials, and its empty body
+        # can't be rendered by the verb's response_class (e.g. GalaxyFileResponse).
+        full_path = self.prefix + path
+        for existing in self.routes:
+            if (
+                isinstance(existing, APIRoute)
+                and existing.path == full_path
+                and RestVerb.options in (existing.methods or ())
+            ):
+                return
+        self.add_api_route(
+            path,
+            endpoint=lambda: None,
+            methods=[RestVerb.options],
+            include_in_schema=False,
+            dependencies=[CORSPreflightRequired],
+            route_class_override=APICorsRoute,
+        )
 
     @staticmethod
     def construct_aliases(path: str, alias: str | None):
@@ -590,8 +601,12 @@ class Router(FrameworkRouter):
 
 class APICorsRoute(APIRoute):
     """
-    Sends CORS headers
+    Sends CORS headers, allowing any origin but never credentials.
+
+    Also exposes the headers that browser-side readers of byte ranges (igv.js, JBrowse) need.
     """
+
+    expose_headers = "Content-Range, Accept-Ranges, Content-Length"
 
     def get_route_handler(self) -> Callable:
         original_route_handler = super().get_route_handler()
@@ -614,6 +629,9 @@ class APICorsRoute(APIRoute):
                 response = await handler(request, exc)
             response.headers["Access-Control-Allow-Origin"] = request.headers.get("Origin", "*")
             response.headers["Access-Control-Max-Age"] = "600"
+            response.headers["Access-Control-Expose-Headers"] = self.expose_headers
+            # The allowed origin echoes the request's Origin, so caches must key on it.
+            response.headers.add_vary_header("Origin")
             return response
 
         return custom_route_handler
