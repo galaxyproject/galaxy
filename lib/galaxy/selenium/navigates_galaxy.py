@@ -1749,12 +1749,6 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         cleanup.confirm_enabled.wait_for_and_click()
         cleanup.success.wait_for_visible()
 
-    def storage_dashboard_recalculate_disk_usage(self):
-        """Open the Storage Dashboard from the masthead usage meter and click Refresh (recalculate disk usage)."""
-        self.navigate_to_storage_dashboard()
-        storage_dashboard = self.components.storage_dashboard
-        storage_dashboard.refresh_disk_usage.wait_for_and_click()
-
     def navigate_to_saved_visualizations(self):
         self.home()
         visualizations = self.components.visualization
