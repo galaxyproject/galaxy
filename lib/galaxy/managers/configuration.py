@@ -9,6 +9,7 @@ import logging
 import sys
 from typing import Any
 
+from galaxy.exceptions import ConfigDoesNotAllowException
 from galaxy.managers import base
 from galaxy.managers.context import ProvidesUserContext
 from galaxy.managers.markdown_util import weasyprint_available
@@ -21,6 +22,12 @@ log = logging.getLogger(__name__)
 def llm_api_configured(config) -> bool:
     """Whether an LLM backend is configured, i.e. whether AI features can be used."""
     return bool(config.ai_api_key or config.ai_api_base_url or getattr(config, "inference_services", None))
+
+
+def ensure_llm_api_configured(config) -> None:
+    """Refuse an AI request with a 403 when no LLM backend is configured."""
+    if not llm_api_configured(config):
+        raise ConfigDoesNotAllowException("AI features are not configured on this Galaxy server.")
 
 
 def _get_registry_type(config) -> str:

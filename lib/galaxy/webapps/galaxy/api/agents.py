@@ -11,13 +11,10 @@ import anyio
 from fastapi import Body
 
 from galaxy.config import GalaxyAppConfiguration
-from galaxy.exceptions import (
-    ConfigDoesNotAllowException,
-    ConfigurationError,
-)
+from galaxy.exceptions import ConfigurationError
 from galaxy.managers.agents import AgentService
 from galaxy.managers.chat import ChatManager
-from galaxy.managers.configuration import llm_api_configured
+from galaxy.managers.configuration import ensure_llm_api_configured
 from galaxy.managers.context import ProvidesUserContext
 from galaxy.managers.jobs import JobManager
 from galaxy.model import User
@@ -107,7 +104,7 @@ class AgentAPI:
         """
         log.warning("DEPRECATED: /api/ai/agents/query is deprecated. Use /api/chat instead.")
 
-        self._ensure_llm_configured()
+        ensure_llm_api_configured(self.config)
         start_time = time.time()
 
         try:
@@ -144,7 +141,7 @@ class AgentAPI:
 
         Set save_exchange=True to enable feedback tracking on the response.
         """
-        self._ensure_llm_configured()
+        ensure_llm_api_configured(self.config)
         try:
             # Build context
             context = error_details or {}
@@ -198,7 +195,7 @@ class AgentAPI:
         Note: Returns AgentResponse with tool_yaml in metadata.
         Set save_exchange=True to enable feedback tracking on the response.
         """
-        self._ensure_llm_configured()
+        ensure_llm_api_configured(self.config)
         try:
             response = await self.agent_service.execute_agent(
                 agent_type="custom_tool",
@@ -236,7 +233,7 @@ class AgentAPI:
         Analysis Pipeline, Tools and Parameters, Outputs, Notes). Suitable
         for inclusion in a history notebook or methods section.
         """
-        self._ensure_llm_configured()
+        ensure_llm_api_configured(self.config)
         query = (
             f"Generate a comprehensive analysis report for Galaxy history {history_id}.\n\n"
             f"Call get_history_graph(history_id='{history_id}') with no seed for the "
@@ -273,10 +270,6 @@ class AgentAPI:
         except Exception as e:
             log.exception(f"Error in history summary: {e}")
             raise ConfigurationError(f"History summary failed: {str(e)}")
-
-    def _ensure_llm_configured(self) -> None:
-        if not llm_api_configured(self.config):
-            raise ConfigDoesNotAllowException("AI features are not configured on this Galaxy server.")
 
     def _get_agent_specialties(self, agent_type: str) -> list:
         """Get specialties for an agent type."""

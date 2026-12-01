@@ -112,6 +112,12 @@ class TestAgentsApiWithoutLLM(AgentIntegrationTestCase):
             response = self._post(path, data=data, json=True)
             self._assert_status_code_is(response, 403)
 
+    def test_workflow_report_not_configured(self):
+        workflow_id = self.workflow_populator.simple_workflow("test_workflow_report_not_configured")
+        response = self._get(f"chat/{workflow_id}/generate_report")
+        self._assert_status_code_is(response, 403)
+        assert response.json()["err_msg"] == "AI features are not configured on this Galaxy server."
+
 
 # ============================================================================
 # LIVE LLM TEST SUITE - Requires configured LLM
