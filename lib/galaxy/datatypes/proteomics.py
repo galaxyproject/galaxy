@@ -349,6 +349,57 @@ class PSMS(Tabular):
 
 
 @build_sniff_from_prefix
+class Sdrf(Tabular):
+    """
+    Sample and Data Relationship Format for Proteomics (SDRF-Proteomics) as
+    specified by the HUPO Proteomics Standards Initiative, see
+    https://github.com/bigbio/proteomics-sample-metadata and
+    https://www.psidev.info/sdrf-sample-data-relationship-format
+
+    An SDRF file is a tab-delimited table with one row per relation between a
+    sample and a data file. The header is machine readable: columns are either
+    plain names (``source name``, ``assay name``) or parameters of the form
+    ``type[name]``, e.g. ``characteristics[organism]``, ``comment[data file]``
+    or ``factor value[phenotype]``.
+
+    SDRF files are named ``<something>.sdrf.tsv``, e.g. ``PXD001819.sdrf.tsv``
+    in PRIDE, hence the compound extension.
+
+    >>> from galaxy.datatypes.sniff import get_test_fname
+    >>> fname = get_test_fname('test.sdrf.tsv')
+    >>> Sdrf().sniff(fname)
+    True
+    >>> fname = get_test_fname('test.peplist')
+    >>> Sdrf().sniff(fname)
+    False
+    """
+
+    edam_data = "data_2536"
+    edam_format = "format_4050"
+    file_ext = "sdrf.tsv"
+
+    #: columns that every SDRF file has, compared case-insensitively
+    required_columns = ("source name", "comment[data file]")
+    #: column prefixes of which at least one is required to tell SDRF files
+    #: apart from other tables that happen to have the required columns
+    distinctive_column_prefixes = ("characteristics[", "factor value[", "technology type")
+
+    def sniff_prefix(self, file_prefix: FilePrefix) -> bool:
+        header = file_prefix.string_io().readline()
+        if not header:
+            return False
+        columns = header.rstrip("\r\n").split("\t")
+        columns = [column.strip().lower() for column in columns]
+        if not all(column in columns for column in self.required_columns):
+            return False
+        return any(column.startswith(self.distinctive_column_prefixes) for column in columns)
+
+    def get_column_names(self, first_line: str) -> list[str] | None:
+        """Show the (bracket typed) SDRF column names in the dataset preview."""
+        return first_line.strip().split("\t")
+
+
+@build_sniff_from_prefix
 class PEFF(Sequence):
     """
     PSI Extended FASTA Format
