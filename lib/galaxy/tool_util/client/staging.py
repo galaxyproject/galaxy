@@ -130,6 +130,20 @@ class StagingInterface(metaclass=abc.ABCMeta):
         else:
             assert job is not None
 
+        return self._stage_by_shape(
+            tool_or_workflow, history_id, job, job_dir, use_path_paste, to_posix_lines, resolve_data
+        )
+
+    def _stage_by_shape(
+        self,
+        tool_or_workflow: Literal["tool", "workflow"],
+        history_id: str,
+        job: dict[str, Any],
+        job_dir: str,
+        use_path_paste: bool,
+        to_posix_lines: bool,
+        resolve_data: Callable[[str], str | None] | None,
+    ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         upload, create_collection_func = self._staging_funcs(history_id, use_path_paste, to_posix_lines)
         return galactic_job_json(
             job,
@@ -161,17 +175,11 @@ class StagingInterface(metaclass=abc.ABCMeta):
         parameter that is neither data nor collection.
 
         Without models (``None``), or with models of a CWL tool, the job is
-        staged by shape with :meth:`stage`.
+        staged by shape as :meth:`stage` does.
         """
         if input_models is None or _has_cwl_models(input_models):
-            return self.stage(
-                tool_or_workflow,
-                history_id,
-                job=job,
-                use_path_paste=use_path_paste,
-                to_posix_lines=to_posix_lines,
-                job_dir=job_dir,
-                resolve_data=resolve_data,
+            return self._stage_by_shape(
+                tool_or_workflow, history_id, job, job_dir, use_path_paste, to_posix_lines, resolve_data
             )
 
         tool_state = RequestToolState(job)
@@ -411,8 +419,8 @@ class InteractorStaging(StagingInterface):
         return result
 
     def _wait_for_jobs(self) -> None:
-        while self._job_ids:
-            self.galaxy_interactor.wait_for_job(self._job_ids.pop(0))
+        for job_id in self._job_ids:
+            self.galaxy_interactor.wait_for_job(job_id)
 
     def _post(self, api_path: str, payload: dict[str, Any]) -> dict[str, Any]:
         response = self.galaxy_interactor._post(api_path, payload, json=True)
