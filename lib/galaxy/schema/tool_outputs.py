@@ -1,6 +1,7 @@
 """API models for previewing the outputs of a tool run."""
 
 from typing import (
+    Annotated,
     Any,
     Literal,
 )
@@ -76,6 +77,11 @@ class ToolOutputsPreview(Model):
     outputs: list[ToolOutputPreview] = Field(default_factory=list, description="The outputs the run would create.")
 
 
+# The columns that store a tag's name and value hold 255 characters each.
+OutputTag = Annotated[TagItem, Field(max_length=255)]
+MAX_OUTPUT_TAGS = 100
+
+
 class ToolOutputActions(Model):
     """Changes to make to an output of a tool run, applied as post job actions."""
 
@@ -84,9 +90,13 @@ class ToolOutputActions(Model):
         max_length=255,
         description="The new name of the output. ``#{input_name}`` is replaced with the name of that input.",
     )
-    add_tags: list[TagItem] = Field(default_factory=list, description="Tags to add to the output.")
-    remove_tags: list[TagItem] = Field(
-        default_factory=list, description="Tags to remove from the output, e.g. ones it inherits from its inputs."
+    add_tags: list[OutputTag] = Field(
+        default_factory=list, max_length=MAX_OUTPUT_TAGS, description="Tags to add to the output."
+    )
+    remove_tags: list[OutputTag] = Field(
+        default_factory=list,
+        max_length=MAX_OUTPUT_TAGS,
+        description="Tags to remove from the output, e.g. ones it inherits from its inputs.",
     )
     hide: bool = Field(
         default=False,

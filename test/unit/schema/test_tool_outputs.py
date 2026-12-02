@@ -1,7 +1,10 @@
 import pytest
 from pydantic import ValidationError
 
-from galaxy.schema.tool_outputs import ToolOutputActions
+from galaxy.schema.tool_outputs import (
+    MAX_OUTPUT_TAGS,
+    ToolOutputActions,
+)
 
 
 @pytest.mark.parametrize(
@@ -25,3 +28,16 @@ def test_rejects_invalid_tags(tag):
 def test_rejects_too_long_rename():
     with pytest.raises(ValidationError):
         ToolOutputActions(rename="x" * 256)
+
+
+@pytest.mark.parametrize("field", ["add_tags", "remove_tags"])
+def test_limits_the_length_and_number_of_tags(field):
+    longest = "x" * 255
+    tags = [f"tag{i}" for i in range(MAX_OUTPUT_TAGS)]
+
+    assert getattr(ToolOutputActions(**{field: [longest]}), field) == [longest]
+    assert getattr(ToolOutputActions(**{field: tags}), field) == tags
+    with pytest.raises(ValidationError):
+        ToolOutputActions(**{field: [longest + "x"]})
+    with pytest.raises(ValidationError):
+        ToolOutputActions(**{field: [*tags, "one_more"]})
