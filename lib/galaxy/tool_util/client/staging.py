@@ -497,7 +497,21 @@ def _stage_value(stager: JobStager, value: Any) -> Any:
         if "src" in value:
             # A reference to an existing dataset or collection is complete as given.
             return value
+    if isinstance(value, list):
+        return _stage_list(stager, value)
     return stager.stage(value)
+
+
+def _stage_list(stager: JobStager, value: list[Any]) -> dict[str, str]:
+    """Create a list collection; references to existing datasets become its elements as given."""
+    element_identifiers = []
+    for i, item in enumerate(value):
+        is_reference = isinstance(item, dict) and "src" in item
+        element = item if is_reference else stager.stage(item, force_to_file=True)
+        element_identifiers.append({**element, "name": str(i)})
+    collection = stager.collection_create_func(element_identifiers, "list")
+    stager.dataset_collections.append(collection)
+    return {"src": "hdca", "id": collection["id"]}
 
 
 def _file_path_to_name(file_path: str | None) -> str:
