@@ -72,18 +72,33 @@ const canRecurse = computed(() => {
 
 const canSwitch = computed(() => selected.value !== null && selected.value !== currentKey.value);
 
+let loadCount = 0;
+
 async function load(contentId: string) {
+    // The form is reused across steps, so a slower response for the previous step must not land here.
+    const current = ++loadCount;
+    versions.value = null;
+    selected.value = null;
+    recursive.value = false;
     loadError.value = null;
     try {
-        versions.value = await getSubworkflowVersions(contentId);
-        selected.value = currentKey.value;
+        const loaded = await getSubworkflowVersions(contentId);
+        if (current === loadCount) {
+            versions.value = loaded;
+            selected.value = currentKey.value;
+        }
     } catch (error) {
-        versions.value = null;
-        loadError.value = errorMessageAsString(error);
+        if (current === loadCount) {
+            loadError.value = errorMessageAsString(error);
+        }
     }
 }
 
-watch(() => props.contentId, load, { immediate: true });
+watch(
+    () => [props.contentId, props.stepId] as const,
+    ([contentId]) => load(contentId),
+    { immediate: true },
+);
 
 function onSwitch() {
     const key = selected.value;

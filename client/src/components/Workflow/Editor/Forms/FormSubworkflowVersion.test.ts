@@ -65,6 +65,36 @@ describe("FormSubworkflowVersion", () => {
         expect(switchButton(wrapper).attributes("aria-disabled")).toBe("true");
     });
 
+    it("shows the versions of the step it is showing when an earlier step's response arrives late", async () => {
+        let resolveFirst: (versions: SubworkflowVersions) => void = () => {};
+        vi.mocked(getSubworkflowVersions)
+            .mockReturnValueOnce(new Promise((resolve) => (resolveFirst = resolve)))
+            .mockResolvedValueOnce(TRS_VERSIONS);
+        const wrapper = mount(FormSubworkflowVersion as object, {
+            props: { contentId: "sub1", stepId: 3 },
+            localVue,
+        });
+        await wrapper.setProps({ contentId: "sub2", stepId: 5 } as object);
+        await flushPromises();
+        resolveFirst(STORED_VERSIONS);
+        await flushPromises();
+        expect(optionTexts(wrapper)).toContain("v0.2 (newer)");
+        await wrapper.find("select").setValue("trs:v0.2");
+        await switchButton(wrapper).trigger("click");
+        expect(wrapper.emitted("onAttemptRefactor")).toEqual([
+            [
+                [
+                    {
+                        action_type: "upgrade_subworkflow",
+                        step: { order_index: 5 },
+                        recursive: false,
+                        trs_version_id: "v0.2",
+                    },
+                ],
+            ],
+        ]);
+    });
+
     it("switches to a stored version, recursively when asked", async () => {
         const wrapper = await mountWith(STORED_VERSIONS);
         expect(wrapper.find("input[type=checkbox]").exists()).toBe(false);
