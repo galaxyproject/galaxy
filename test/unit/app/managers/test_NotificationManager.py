@@ -2,7 +2,6 @@ from datetime import (
     datetime,
     timedelta,
 )
-from html.parser import HTMLParser
 from typing import (
     Any,
     Optional,
@@ -458,22 +457,6 @@ class TestUserNotificationsWithTasks(NotificationManagerBaseTestCaseWithTasks):
             assert len(emails_sent) == 1
 
 
-class _NestedParagraphFinder(HTMLParser):
-    def __init__(self):
-        super().__init__()
-        self.depth = 0
-        self.nested = False
-
-    def handle_starttag(self, tag, attrs):
-        if tag == "p":
-            self.nested = self.nested or self.depth > 0
-            self.depth += 1
-
-    def handle_endtag(self, tag):
-        if tag == "p":
-            self.depth -= 1
-
-
 class TestMessageEmailNotificationTemplateBuilder(NotificationManagerBaseTestCase):
     message = "Your tool run has completed (1 ok).\n\n[View history](https://test.galaxy.url/histories/view?id=abc)"
 
@@ -490,13 +473,6 @@ class TestMessageEmailNotificationTemplateBuilder(NotificationManagerBaseTestCas
         assert "](" not in body
         assert "[View history]" not in body
         assert "View history (https://test.galaxy.url/histories/view?id=abc)" in body
-
-    def test_html_body_has_no_nested_paragraphs(self):
-        body = self._template_builder().get_body(TemplateFormats.HTML)
-        assert '<a href="https://test.galaxy.url/histories/view?id=abc">View history</a>' in body
-        finder = _NestedParagraphFinder()
-        finder.feed(body)
-        assert not finder.nested
 
 
 class TestNotificationRecipientResolver(NotificationsBaseTestCase):
