@@ -77,13 +77,10 @@ async function savePendingEmail() {
     saving.value = true;
     errorMessage.value = null;
     try {
-        // Repeat until the saved value matches the latest click, in case the user changed it again mid-save.
-        while (
-            settings.value &&
-            pendingEmail.value !== undefined &&
-            pendingEmail.value !== settings.value.channels.email
-        ) {
-            const email = pendingEmail.value;
+        // Send another PUT only if the user clicked again while one was in flight. If the server
+        // stores a different value than requested, show what it stored instead of retrying.
+        let email = pendingEmail.value;
+        while (settings.value && email !== undefined && email !== settings.value.channels.email) {
             const { data, error } = await GalaxyApi().PUT("/api/notifications/preferences", {
                 body: {
                     preferences: {
@@ -98,6 +95,10 @@ async function savePendingEmail() {
                 throw error;
             }
             settings.value = data.preferences[category.value];
+            if (pendingEmail.value === email) {
+                break;
+            }
+            email = pendingEmail.value;
         }
     } catch (error) {
         errorMessage.value = errorMessageAsString(error);
