@@ -167,7 +167,7 @@ class JobStager:
         self.datasets: list[dict[str, Any]] = []
         self.dataset_collections: list[dict[str, Any]] = []
 
-    def response_to_hda(self, target: "UploadTarget", upload_response: dict[str, Any]) -> dict[str, str]:
+    def _response_to_hda(self, target: "UploadTarget", upload_response: dict[str, Any]) -> dict[str, str]:
         assert isinstance(upload_response, dict), upload_response
         assert "outputs" in upload_response, upload_response
         assert len(upload_response["outputs"]) > 0, upload_response
@@ -176,28 +176,28 @@ class JobStager:
         dataset_id = dataset["id"]
         return {"src": "hda", "id": dataset_id}
 
-    def upload_file(
+    def _upload_file(
         self, file_path: str, secondary_files: str | None, client_local: bool = False, **kwargs
     ) -> dict[str, str]:
         file_path = abs_path_or_uri(file_path, self.test_data_directory, resolve_data=self.resolve_data)
         target = FileUploadTarget(file_path, secondary_files, client_local=client_local, **kwargs)
         upload_response = self.upload_func(target)
-        return self.response_to_hda(target, upload_response)
+        return self._response_to_hda(target, upload_response)
 
-    def upload_file_literal(self, contents: str, **kwd) -> dict[str, str]:
+    def _upload_file_literal(self, contents: str, **kwd) -> dict[str, str]:
         target = FileLiteralTarget(contents, **kwd)
         upload_response = self.upload_func(target)
-        return self.response_to_hda(target, upload_response)
+        return self._response_to_hda(target, upload_response)
 
-    def upload_tar(
+    def _upload_tar(
         self, file_path: str, file_type: str = "directory", name: str = "uploaded tar file"
     ) -> dict[str, str]:
         file_path = abs_path_or_uri(file_path, self.test_data_directory, resolve_data=self.resolve_data)
         target = DirectoryUploadTarget(file_path, file_type=file_type, name=name)
         upload_response = self.upload_func(target)
-        return self.response_to_hda(target, upload_response)
+        return self._response_to_hda(target, upload_response)
 
-    def upload_file_with_composite_data(self, file_path: str | None, composite_data, **kwargs) -> dict[str, str]:
+    def _upload_file_with_composite_data(self, file_path: str | None, composite_data, **kwargs) -> dict[str, str]:
         if file_path is not None:
             file_path = abs_path_or_uri(file_path, self.test_data_directory, resolve_data=self.resolve_data)
         composite_data_resolved = []
@@ -207,14 +207,14 @@ class JobStager:
             )
         target = FileUploadTarget(file_path, composite_data=composite_data_resolved, **kwargs)
         upload_response = self.upload_func(target)
-        return self.response_to_hda(target, upload_response)
+        return self._response_to_hda(target, upload_response)
 
-    def upload_object(self, the_object: Any) -> dict[str, str]:
+    def _upload_object(self, the_object: Any) -> dict[str, str]:
         target = ObjectUploadTarget(the_object)
         upload_response = self.upload_func(target)
-        return self.response_to_hda(target, upload_response)
+        return self._response_to_hda(target, upload_response)
 
-    def stage(self, value, force_to_file: bool = False):
+    def stage(self, value: Any, force_to_file: bool = False) -> Any:
         is_dict = isinstance(value, dict)
         item_class = None if not is_dict else value.get("class", None)
         is_file = item_class == "File"
@@ -223,29 +223,29 @@ class JobStager:
 
         if force_to_file:
             if is_file:
-                return self.replacement_file(value)
+                return self._replacement_file(value)
             else:
-                return self.upload_object(value)
+                return self._upload_object(value)
 
         if isinstance(value, list):
-            return self.replacement_list(value)
+            return self._replacement_list(value)
         elif not isinstance(value, dict):
             if self.tool_or_workflow == "workflow":
                 # All inputs represented as dataset or collection parameters
-                return self.upload_object(value)
+                return self._upload_object(value)
             else:
                 return value
 
         if is_file:
-            return self.replacement_file(value)
+            return self._replacement_file(value)
         elif is_directory:
-            return self.replacement_directory(value)
+            return self._replacement_directory(value)
         elif is_collection:
-            return self.replacement_collection(value)
+            return self._replacement_collection(value)
         else:
-            return self.replacement_record(value)
+            return self._replacement_record(value)
 
-    def replacement_file(self, value):
+    def _replacement_file(self, value):
         if value.get("galaxy_id"):
             return {"src": "hda", "id": str(value["galaxy_id"])}
         file_path = value.get("location") or value.get("path")
@@ -274,13 +274,13 @@ class JobStager:
                 else:
                     path = entry
                 composite_data.append(path)
-            rval_c = self.upload_file_with_composite_data(None, composite_data, filetype=filetype, **kwd)
+            rval_c = self._upload_file_with_composite_data(None, composite_data, filetype=filetype, **kwd)
             return rval_c
 
         if file_path is None:
             contents = value.get("contents")
             if contents is not None:
-                return self.upload_file_literal(contents, filetype=filetype, **kwd)
+                return self._upload_file_literal(contents, filetype=filetype, **kwd)
 
             return value
 
@@ -306,7 +306,7 @@ class JobStager:
             tmp.close()
             secondary_files_tar_path = tmp.name
 
-        return self.upload_file(
+        return self._upload_file(
             file_path,
             secondary_files_tar_path,
             client_local=bool(value.get("client_local")),
@@ -314,7 +314,7 @@ class JobStager:
             **kwd,
         )
 
-    def replacement_directory(self, value: dict[str, Any]) -> dict[str, Any]:
+    def _replacement_directory(self, value: dict[str, Any]) -> dict[str, Any]:
         file_path = value.get("location", None) or value.get("path", None)
         if file_path is None:
             return value
@@ -329,9 +329,9 @@ class JobStager:
         # tarfile does not close a passed-in fileobj; flush it before it is read by path.
         tmp.close()
 
-        return self.upload_tar(tmp.name, file_type=file_type, name=os.path.basename(file_path))
+        return self._upload_tar(tmp.name, file_type=file_type, name=os.path.basename(file_path))
 
-    def replacement_list(self, value) -> dict[str, str]:
+    def _replacement_list(self, value) -> dict[str, str]:
         collection_element_identifiers = []
         for i, item in enumerate(value):
             dataset = self.stage(item, force_to_file=True)
@@ -345,7 +345,7 @@ class JobStager:
         hdca_id = collection["id"]
         return {"src": "hdca", "id": hdca_id}
 
-    def to_elements(self, value, rank_collection_type: str) -> list[dict[str, Any]]:
+    def _to_elements(self, value, rank_collection_type: str) -> list[dict[str, Any]]:
         collection_element_identifiers = []
         assert "elements" in value
         elements = value["elements"]
@@ -365,18 +365,18 @@ class JobStager:
                     "name": element["identifier"],
                     "src": "new_collection",
                     "collection_type": sub_collection_type,
-                    "element_identifiers": self.to_elements(element, sub_collection_type),
+                    "element_identifiers": self._to_elements(element, sub_collection_type),
                 }
                 collection_element_identifiers.append(collection_element)
 
         return collection_element_identifiers
 
-    def replacement_collection(self, value: dict[str, Any]) -> dict[str, str]:
+    def _replacement_collection(self, value: dict[str, Any]) -> dict[str, str]:
         if value.get("galaxy_id"):
             return {"src": "hdca", "id": str(value["galaxy_id"])}
         assert "collection_type" in value
         collection_type = value["collection_type"]
-        elements = self.to_elements(value, collection_type)
+        elements = self._to_elements(value, collection_type)
         kwds = {}
         if collection_type.startswith("sample_sheet"):
             kwds["rows"] = value.get("rows")
@@ -387,14 +387,14 @@ class JobStager:
         hdca_id = collection["id"]
         return {"src": "hdca", "id": hdca_id}
 
-    def replacement_record(self, value):
+    def _replacement_record(self, value):
         collection_element_identifiers = []
         for record_key, record_value in value.items():
             if not isinstance(record_value, dict) or record_value.get("class") != "File":
                 dataset = self.stage(record_value, force_to_file=True)
                 collection_element = dataset.copy()
             else:
-                dataset = self.upload_file(record_value["location"], None)
+                dataset = self._upload_file(record_value["location"], None)
                 collection_element = dataset.copy()
 
             collection_element["name"] = record_key
