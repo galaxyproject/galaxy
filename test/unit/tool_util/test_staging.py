@@ -421,7 +421,7 @@ def test_stage_inputs_rejects_a_nested_key_without_a_model(nested_state_models):
 def test_stage_inputs_rejects_a_staged_value_for_a_parameter(value):
     input_models = workflow_input_models({"reads": "data", "threshold": "parameter"})
     interface = _FakeGalaxyStagingInterface()
-    with pytest.raises(ValueError, match="'threshold' is a text parameter"):
+    with pytest.raises(ValueError, match="'threshold' is not a data or collection input"):
         interface.stage_inputs("hist1", {"reads": _file("reads"), "threshold": value}, input_models)
     assert not interface.uploads
 
