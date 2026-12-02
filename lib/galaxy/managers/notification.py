@@ -662,9 +662,9 @@ class NotificationContext(BaseModel):
     user_email: str
     date: str
     hostname: str
-    contact_email: str
+    contact_email: str | None = None
     variant: str
-    notification_settings_url: str
+    notification_settings_url: str | None = None
     content: AnyNotificationContent
     galaxy_url: Optional[str] = None
 

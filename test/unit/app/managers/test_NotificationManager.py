@@ -491,6 +491,20 @@ class TestMessageEmailNotificationTemplateBuilder(NotificationManagerBaseTestCas
         assert "Your Galaxy Team at galaxy-internal" in body
         assert "http://galaxy-internal:8080/user/notifications?preferences=true" in body
 
+    def test_email_renders_without_contact_email(self):
+        self.app.config.error_email_to = None
+        body = self._template_builder().get_body(TemplateFormats.TXT)
+        assert "Your Galaxy Team at test.galaxy.url" in body
+        assert "contact us at" not in body
+
+    def test_email_renders_when_no_galaxy_url_is_known(self):
+        self.app.config.galaxy_infrastructure_url = ""
+        builder = self._template_builder()
+        builder.notification.galaxy_url = None
+        body = builder.get_body(TemplateFormats.TXT)
+        assert f"Your Galaxy Team at {self.app.config.server_name}" in body
+        assert "notification settings" not in body
+
 
 class TestNotificationRecipientResolver(NotificationsBaseTestCase):
     def test_default_resolution_strategy(self):
