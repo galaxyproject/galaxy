@@ -21,6 +21,7 @@ import pytest
 from fastapi import (
     Depends,
     FastAPI,
+    Form,
 )
 from httpx import (
     ASGITransport,
@@ -428,6 +429,39 @@ async def test_queued_request_is_dropped_when_its_client_goes_away(gx_app, threa
     assert statuses == [499]
     assert served == ["thing"]
     assert response.status_code == 200
+
+
+@pytest.mark.parametrize("content_type", ["application/x-www-form-urlencoded", "multipart/form-data; boundary=x"])
+async def test_queued_empty_form_request_is_served(gx_app, thread_limit, content_type):
+    gx_app(pool_size=3)  # a single slot
+    api = make_api()
+    holding, finish_slow = threading.Event(), threading.Event()
+
+    @api.get("/slow")
+    def slow(session=Depends(get_session)):
+        holding.set()
+        assert finish_slow.wait(STUCK)
+        return {}
+
+    @api.post("/form")
+    def form(name: str | None = Form(None), session=Depends(get_session)):
+        # FastAPI parses the form before the request waits for its slot, and that reads the body stream.
+        return {"name": name}
+
+    async with client(api) as http:
+        slow_request = asyncio.create_task(http.get("/slow"))
+        try:
+            assert await asyncio.to_thread(holding.wait, STUCK)
+            queued = asyncio.create_task(http.post("/form", headers={"content-type": content_type}))
+            # Long enough for the request to reach the wait for a slot.
+            await asyncio.sleep(0.2)
+        finally:
+            finish_slow.set()
+        assert (await slow_request).status_code == 200
+        response = await asyncio.wait_for(queued, STUCK)
+
+    assert response.status_code == 200
+    assert response.json() == {"name": None}
 
 
 @pytest.mark.parametrize(

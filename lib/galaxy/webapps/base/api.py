@@ -246,6 +246,10 @@ class RequestSessionLimiter:
             await request.body()
         except ClientDisconnect:
             return False
+        except RuntimeError:
+            # FastAPI parsed a form before the dependencies ran. That reads the stream and does not cache the body,
+            # so starlette refuses to read it again. Only a disconnect is left to receive here too.
+            pass
         acquired = asyncio.ensure_future(self._semaphore.acquire())
         disconnected = asyncio.ensure_future(_client_disconnect(request))
         try:
