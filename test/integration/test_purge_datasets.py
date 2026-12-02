@@ -16,6 +16,8 @@ class TestPurgeDatasetsIntegration(integration_util.IntegrationTestCase):
     dataset_populator: DatasetPopulator
     dataset_collection_populator: DatasetCollectionPopulator
     test_history_id: str
+    # Each purge request dispatches one purge_hda task.
+    expected_purge_task_count = 1
 
     def setUp(self):
         super().setUp()
@@ -62,6 +64,7 @@ class TestPurgeDatasetsIntegration(integration_util.IntegrationTestCase):
         self._assert_status_code_is_ok(purge_response)
         purge_result = purge_response.json()
         assert purge_result["success_count"] == 1
+        self._wait_on_purge_tasks(purge_result)
 
     def _purge_hda_using_bulk(self, hda_id):
         payload = {
@@ -81,6 +84,12 @@ class TestPurgeDatasetsIntegration(integration_util.IntegrationTestCase):
         self._assert_status_code_is_ok(purge_response)
         purge_result = purge_response.json()
         assert purge_result["success_count"] == 1
+        self._wait_on_purge_tasks(purge_result)
+
+    def _wait_on_purge_tasks(self, purge_result: dict):
+        # The HDA is marked purged before the purge task removes its file.
+        assert len(purge_result["purge_tasks"]) == self.expected_purge_task_count
+        self.dataset_populator.wait_on_purge_tasks(purge_result)
 
     def test_purge_history_removes_underlying_datasets_from_disk(self):
         """Test that purging a history purges all its datasets and removes files from disk."""
@@ -186,6 +195,9 @@ class TestPurgeDatasetsIntegration(integration_util.IntegrationTestCase):
 
 class TestPurgeDatasetsWithoutCeleryIntegration(TestPurgeDatasetsIntegration):
     """Test history purge cascades to collections without celery tasks."""
+
+    # Datasets are purged during the request.
+    expected_purge_task_count = 0
 
     @classmethod
     def handle_galaxy_config_kwds(cls, config):

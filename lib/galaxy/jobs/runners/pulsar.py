@@ -822,8 +822,8 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
                 dependency_resolution=dependency_resolution,
                 pulsar_version=pulsar_version,
             )
-            if remote_command_line:
-                assert compute_environment is not None
+            if compute_environment:
+                # The version command writes to the path Pulsar rewrote, so that is where remote metadata reads it.
                 remote_command_params["version_path"] = compute_environment.version_path()
             rewrite_paths = not PulsarJobRunner.__rewrite_parameters(client)
             if pulsar_version < Version("0.14.999") and rewrite_paths:
