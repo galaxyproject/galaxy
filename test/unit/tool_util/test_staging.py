@@ -488,8 +488,10 @@ def test_stage_inputs_without_galaxy_models_stages_by_shape(
     by_shape = _FakeGalaxyStagingInterface()
     expected = by_shape.stage(tool_or_workflow, "hist1", job=copy.deepcopy(job))
     without_models = _FakeGalaxyStagingInterface()
-    staged = without_models.stage_inputs("hist1", copy.deepcopy(job), input_models, tool_or_workflow=tool_or_workflow)
+    given_job = copy.deepcopy(job)
+    staged = without_models.stage_inputs("hist1", given_job, input_models, tool_or_workflow=tool_or_workflow)
     assert staged == expected
+    assert given_job == job
     assert without_models.uploads == by_shape.uploads
     assert without_models.collections == by_shape.collections
     assert [collection["collection_type"] for collection in by_shape.collections] == ["list", "record", "list"]
