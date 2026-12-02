@@ -74,6 +74,15 @@ log = logging.getLogger(__name__)
 NOTIFICATION_PREFERENCES_SECTION_NAME = "notifications"
 
 
+def public_galaxy_url(config: GalaxyAppConfiguration) -> str | None:
+    """The URL users reach this Galaxy at, for notifications sent outside a request.
+
+    ``galaxy_infrastructure_url`` is how jobs and containers reach Galaxy, which can be an
+    internal address, so it is only used when ``instance_access_url`` is not set.
+    """
+    return config.instance_access_url or config.galaxy_infrastructure_url
+
+
 class CleanupResultSummary(NamedTuple):
     deleted_notifications_count: int
     deleted_associations_count: int
@@ -688,14 +697,9 @@ class EmailNotificationTemplateBuilder(Protocol):
         notification = self.notification
         user = self.user
         notification_date = notification.publication_time if notification.publication_time else notification.create_time
-        hostname = (
-            urlparse(self.notification.galaxy_url).hostname if self.notification.galaxy_url else self.config.server_name
-        )
-        notification_settings_url = (
-            f"{self.notification.galaxy_url}/user/notifications?preferences=true"
-            if self.notification.galaxy_url
-            else None
-        )
+        galaxy_url = self.notification.galaxy_url or public_galaxy_url(self.config)
+        hostname = urlparse(galaxy_url).hostname if galaxy_url else self.config.server_name
+        notification_settings_url = f"{galaxy_url}/user/notifications?preferences=true" if galaxy_url else None
         contact_email = self.config.error_email_to or None
         return NotificationContext(
             name=user.username,
@@ -706,7 +710,7 @@ class EmailNotificationTemplateBuilder(Protocol):
             notification_settings_url=notification_settings_url,
             variant=notification.variant,
             content=self.get_content(template_format),
-            galaxy_url=self.notification.galaxy_url,
+            galaxy_url=galaxy_url,
         )
 
     def get_body(self, template_format: TemplateFormats) -> str:

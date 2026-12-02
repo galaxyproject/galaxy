@@ -474,6 +474,23 @@ class TestMessageEmailNotificationTemplateBuilder(NotificationManagerBaseTestCas
         assert "[View history]" not in body
         assert "View history (https://test.galaxy.url/histories/view?id=abc)" in body
 
+    def test_notification_without_galaxy_url_uses_instance_access_url(self):
+        self.app.config.instance_access_url = "https://galaxy.example.org"
+        self.app.config.galaxy_infrastructure_url = "http://galaxy-internal:8080"
+        builder = self._template_builder()
+        builder.notification.galaxy_url = None
+        body = builder.get_body(TemplateFormats.TXT)
+        assert "Your Galaxy Team at galaxy.example.org" in body
+        assert "https://galaxy.example.org/user/notifications?preferences=true" in body
+
+    def test_notification_without_galaxy_url_falls_back_to_galaxy_infrastructure_url(self):
+        self.app.config.galaxy_infrastructure_url = "http://galaxy-internal:8080"
+        builder = self._template_builder()
+        builder.notification.galaxy_url = None
+        body = builder.get_body(TemplateFormats.TXT)
+        assert "Your Galaxy Team at galaxy-internal" in body
+        assert "http://galaxy-internal:8080/user/notifications?preferences=true" in body
+
 
 class TestNotificationRecipientResolver(NotificationsBaseTestCase):
     def test_default_resolution_strategy(self):
