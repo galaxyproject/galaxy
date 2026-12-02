@@ -60,6 +60,7 @@ TITLES = {
     "memory.max": "Memory usage hard limit",
     "memory.min": "Hard memory protection",
     "memory.peak": "Max memory usage recorded",
+    "memory.peak_no_file_cache": "Max memory usage excluding file cache (sampled)",
     "cpu.stat.system_usec": "CPU system time",
     "cpu.stat.usage_usec": "CPU usage time",
     "cpu.stat.user_usec": "CPU user time",
@@ -68,6 +69,7 @@ CONVERSION = {
     "memory.oom_control.oom_kill_disable": lambda x: "No" if x == 1 else "Yes",
     "memory.oom_control.under_oom": lambda x: "Yes" if x == 1 else "No",
     "memory.peak": lambda x: nice_size(x, binary=True),
+    "memory.peak_no_file_cache": lambda x: nice_size(x, binary=True),
     "cpuacct.usage": lambda x: formatting.seconds_to_str(x / 10**9),  # convert nanoseconds
     "cpu.stat.system_usec": lambda x: formatting.seconds_to_str(x / 10**6),  # convert microseconds
     "cpu.stat.usage_usec": lambda x: formatting.seconds_to_str(x / 10**6),  # convert microseconds
@@ -99,6 +101,35 @@ if [ -e "/proc/$$/cgroup" -a -f "{cgroup_mount}/cgroup.controllers" ]; then
     for f in {cgroup_mount}/${{cgroup_path}}/{{cpu,memory}}.*; do
         echo "__$(basename $f)__" >> {metrics}; cat "$f" >> {metrics} 2>/dev/null;
     done;
+fi
+""".replace("\n", " ").strip()
+
+
+# memory.peak includes the page cache, so for jobs that read or write large files it sits at the
+# memory limit no matter how little memory the tool itself needs. Like Slurm's
+# JobAcctGatherParams=no_file_cache, sample memory.current minus the file LRU lists while the tool
+# runs and keep the maximum. Each sample replaces the peak file via rename, so killing the sampler
+# mid-write cannot leave a truncated value behind.
+CGROUPSV2_SAMPLER_START_TEMPLATE = r"""
+if [ -e "/proc/$$/cgroup" -a -f "{cgroup_mount}/cgroup.controllers" ]; then
+    _galaxy_cgroup_dir="{cgroup_mount}$(awk -F':' '($1=="0") {{print $3}}' "/proc/$$/cgroup")";
+    if [ -f "$_galaxy_cgroup_dir/memory.current" -a -f "$_galaxy_cgroup_dir/memory.stat" ]; then
+        (
+            _galaxy_peak=0;
+            while true; do
+                _galaxy_peak=$(awk -v peak="$_galaxy_peak" 'FNR == NR {{ current = $1; next }} $1 == "active_file" || $1 == "inactive_file" {{ file += $2 }} END {{ value = current - file; if (value < peak) value = peak; printf "%.0f\n", value }}' "$_galaxy_cgroup_dir/memory.current" "$_galaxy_cgroup_dir/memory.stat") || break;
+                echo "$_galaxy_peak" > '{peak_file}.tmp' && mv -f '{peak_file}.tmp' '{peak_file}';
+                sleep {interval};
+            done;
+        ) > /dev/null 2>&1 < /dev/null &
+        _galaxy_cgroup_sampler_pid=$!;
+    fi;
+fi
+""".replace("\n", " ").strip()
+CGROUPSV2_SAMPLER_STOP_TEMPLATE = r"""
+if [ -n "${_galaxy_cgroup_sampler_pid:-}" ]; then
+    kill "$_galaxy_cgroup_sampler_pid" 2> /dev/null;
+    wait "$_galaxy_cgroup_sampler_pid" 2> /dev/null;
 fi
 """.replace("\n", " ").strip()
 
@@ -145,9 +176,27 @@ class CgroupPlugin(InstrumentPlugin):
         else:
             params = list(DEFAULT_PARAMS)
         self.params = params
+        self.sample_interval = float(kwargs.get("sample_interval", 0))
+        assert self.sample_interval >= 0, "cgroup metric sample_interval option must not be negative"
+
+    def __samples_memory(self) -> bool:
+        return self.sample_interval > 0 and self.version in ("auto", "2")
+
+    def pre_execute_instrument(self, job_directory: str) -> list[str] | None:
+        if not self.__samples_memory():
+            return None
+        return [
+            CGROUPSV2_SAMPLER_START_TEMPLATE.format(
+                cgroup_mount=self.cgroup_mount,
+                peak_file=self.__peak_no_file_cache_file(job_directory),
+                interval=f"{self.sample_interval:g}",
+            )
+        ]
 
     def post_execute_instrument(self, job_directory: str) -> list[str]:
         commands: list[str] = []
+        if self.__samples_memory():
+            commands.append(CGROUPSV2_SAMPLER_STOP_TEMPLATE)
         if self.version in ("auto", "1"):
             commands.append(self.__record_cgroup_v1_usage(job_directory))
         if self.version in ("auto", "2"):
@@ -155,7 +204,10 @@ class CgroupPlugin(InstrumentPlugin):
         return commands
 
     def job_properties(self, job_id, job_directory: str) -> dict[str, Any]:
-        metrics = self.__read_metrics(self.__cgroup_metrics_file(job_directory))
+        metrics: dict[str, Any] = self.__read_metrics(self.__cgroup_metrics_file(job_directory))
+        peak_no_file_cache = self.__read_peak_no_file_cache(job_directory)
+        if peak_no_file_cache is not None:
+            metrics["memory.peak_no_file_cache"] = peak_no_file_cache
         return metrics
 
     def __record_cgroup_v1_usage(self, job_directory: str) -> str:
@@ -170,6 +222,19 @@ class CgroupPlugin(InstrumentPlugin):
 
     def __cgroup_metrics_file(self, job_directory):
         return self._instrument_file_path(job_directory, "_metrics")
+
+    def __peak_no_file_cache_file(self, job_directory: str) -> str:
+        return self._instrument_file_path(job_directory, "_peak_no_file_cache")
+
+    def __read_peak_no_file_cache(self, job_directory: str) -> int | None:
+        try:
+            with open(self.__peak_no_file_cache_file(job_directory)) as fh:
+                return int(fh.read())
+        except FileNotFoundError:
+            return None
+        except ValueError:
+            log.warning("Could not parse sampled cgroup memory peak in %s", job_directory)
+            return None
 
     def __read_metrics(self, path):
         metrics: dict[str, str] = {}
