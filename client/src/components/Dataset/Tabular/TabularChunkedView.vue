@@ -207,7 +207,7 @@ async function nextChunk() {
     <div ref="scrollContainer" class="h-100 overflow-auto">
         <!-- TODO loading spinner locked to top right -->
         <GTable compact hover striped :fields="fields" :items="tableRows" :load-more-loading="isLoading">
-            <!-- same markup as column_index_header_cell() in lib/galaxy/datatypes/tabular.py -->
+            <!-- same markup as column_index_header_cell() in packages/data/src/galaxy/datatypes/tabular.py -->
             <template v-for="header in headers" :key="header.key" v-slot:[headSlot(header.key)]>
                 <span class="column-index" :title="header.title">
                     <span class="column-number">{{ header.number }}</span>

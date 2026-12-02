@@ -1,3 +1,15 @@
+include src/galaxy_test/base/data/user_tools/configfile_user_defined.json
+include src/galaxy_test/base/data/user_tools/configfile_user_defined.yml
+include src/galaxy_test/base/data/user_tools/gx_reference_data_multiple_user.json
+include src/galaxy_test/base/data/user_tools/gx_reference_data_user.json
+include src/galaxy_test/base/data/user_tools/gx_select_multiple_one_default_user.json
+include src/galaxy_test/base/data/user_tools/gx_select_multiple_one_default_user.yml
+include src/galaxy_test/base/data/user_tools/gx_user_boolean_conditional.json
+include src/galaxy_test/base/data/user_tools/gx_user_boolean_defaults.json
+include src/galaxy_test/base/data/user_tools/gx_user_boolean_optional_null.json
+include src/galaxy_test/base/data/user_tools/gx_user_boolean_optional_omitted.json
+include src/galaxy_test/base/data/user_tools/gx_user_repeat.json
+include src/galaxy_test/base/data/user_tools/gx_user_section.json
 include src/galaxy_test/base/data/test_subworkflow_with_tags.ga
 include src/galaxy_test/base/data/test_workflow_two_random_lines.ga
 include src/galaxy_test/base/data/test_workflow_with_input_tags.ga

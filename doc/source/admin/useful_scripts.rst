@@ -27,7 +27,7 @@ To safely delete unused histories and their associated records, please use the `
 
 .. code-block:: console
 
-    $ python  $GALAXY_ROOT/lib/galaxy/model/scripts/prune_history_table.py
+    $ python  $GALAXY_ROOT/packages/data/src/galaxy/model/scripts/prune_history_table.py
     usage: prune_history_table.py [-h] [--batch BATCH] [--created CREATED]
     
     Remove unused histories from database. A history is considered unused if it doesn't have a user and its hid counter has not been incremented.
@@ -55,7 +55,7 @@ Preview a limited scan; ``--dry-run`` does not change any records:
 
 .. code-block:: console
 
-    $ .venv/bin/python lib/galaxy/model/scripts/delete_galaxy_sessions.py --updated 2026-08-07 \
+    $ .venv/bin/python packages/data/src/galaxy/model/scripts/delete_galaxy_sessions.py --updated 2026-08-07 \
         --anonymous-only --preserve-anonymous-histories --preserve-sessions-with-jobs \
         --batch-size 100 --max-batches 5 --dry-run
 
@@ -63,7 +63,7 @@ If the results look right, try a small cleanup run:
 
 .. code-block:: console
 
-    $ .venv/bin/python lib/galaxy/model/scripts/delete_galaxy_sessions.py --updated 2026-08-07 \
+    $ .venv/bin/python packages/data/src/galaxy/model/scripts/delete_galaxy_sessions.py --updated 2026-08-07 \
         --anonymous-only --preserve-anonymous-histories --preserve-sessions-with-jobs \
         --batch-size 100 --max-batches 5 --pause 1
 
@@ -71,7 +71,7 @@ Check database load before removing the limit:
 
 .. code-block:: console
 
-    $ .venv/bin/python lib/galaxy/model/scripts/delete_galaxy_sessions.py --updated 2026-08-07 \
+    $ .venv/bin/python packages/data/src/galaxy/model/scripts/delete_galaxy_sessions.py --updated 2026-08-07 \
         --anonymous-only --preserve-anonymous-histories --preserve-sessions-with-jobs \
         --batch-size 1000 --pause 0.5
 
@@ -97,7 +97,7 @@ To view disk usage by table you can use gxadmin, a command line utility for Gala
 
 .. code-block:: console
 
-    $ python  $GALAXY_ROOT/lib/galaxy/model/scripts/delete_job_metrics.py
+    $ python  $GALAXY_ROOT/packages/data/src/galaxy/model/scripts/delete_job_metrics.py
     usage: delete_job_metrics.py [-h] --updated UPDATED
     
     Remove old job metrics records from database.
@@ -129,7 +129,7 @@ By default the script only reports what it would change. Run it with ``--commit`
 
 .. code-block:: console
 
-    $ python  $GALAXY_ROOT/lib/galaxy/model/scripts/make_data_private.py
+    $ python  $GALAXY_ROOT/packages/data/src/galaxy/model/scripts/make_data_private.py
     usage: make_data_private.py [-h] [--commit] [--batch BATCH] [-c CONFIG_FILE]
 
     Make existing users' data private by default.

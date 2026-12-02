@@ -69,7 +69,7 @@ jobs:
         if: steps.client-cache.outputs.cache-hit != 'true'
         run: echo "NODE_OPTIONS=--max-old-space-size=4096" >> "$GITHUB_ENV"
       - name: Run tests
-        run: ./run_tests.sh --coverage -selenium lib/galaxy_test/selenium -- --num-shards=2 --shard-id=${{ matrix.chunk }} -n 3 --dist loadscope
+        run: ./run_tests.sh --coverage -selenium packages/test_selenium/src/galaxy_test/selenium -- --num-shards=2 --shard-id=${{ matrix.chunk }} -n 3 --dist loadscope
         working-directory: 'galaxy root'
       - uses: codecov/codecov-action@v7.1.1
         with:
@@ -96,7 +96,7 @@ jobs:
       title: Scheduled Selenium tests are failing
       labels: area/testing/selenium, kind/bug
       description: |-
-        The weekly run of `lib/galaxy_test/selenium` on the Selenium backend failed.
+        The weekly run of `packages/test_selenium/src/galaxy_test/selenium` on the Selenium backend failed.
 
         Pull requests run these tests under Playwright only, so this run is the only CI coverage of the Selenium backend and of tests marked `@selenium_only`.
       needs: ${{ toJSON(needs) }}

@@ -7,15 +7,12 @@ The following instructions assume that you have cloned your Galaxy fork into a l
 1. Start VS Code
 2. Install the Python extension for VS Code: select Extensions on the Activity Bar, on the far left-hand side
 3. Open the Galaxy directory by selecting 'File -> Open Folder...' from the menu (or by running `code <galaxy_dir>`).
-   To open a single file from the command line, pass the Galaxy directory before the file, e.g. `code <galaxy_dir> <galaxy_dir>/lib/galaxy/config/__init__.py`, which opens the file in a window for the Galaxy directory (reusing it if already open).
-   Running just `code <galaxy_dir>/lib/galaxy/config/__init__.py` could instead open the file outside of the Galaxy workspace folder, where the workspace settings and the virtual environment below are ignored.
+   To open a single file from the command line, pass the Galaxy directory before the file, e.g. `code <galaxy_dir> <galaxy_dir>/packages/config/src/galaxy/config/__init__.py`, which opens the file in a window for the Galaxy directory (reusing it if already open).
+   Running just `code <galaxy_dir>/packages/config/src/galaxy/config/__init__.py` could instead open the file outside of the Galaxy workspace folder, where the workspace settings and the virtual environment below are ignored.
 4. Add the following snippet to `<galaxy_dir>/.vscode/settings.json` (create the file if it does not already exist)
 
    ```json
    {
-     "python.analysis.extraPaths": [
-       "lib"
-     ],
      "python.defaultInterpreterPath": "${workspaceFolder}/.venv/bin/python",
      "python.testing.unittestEnabled": false,
      "python.testing.pytestEnabled": true,
@@ -23,13 +20,13 @@ The following instructions assume that you have cloned your Galaxy fork into a l
        "test/",
        "--ignore=test/shed_functional/",
        "--ignore=test/functional",
-       "--ignore=test/unit/shed_unit/test_shed_index.py",
-       "packages/test_api/"
+       "--ignore=packages/tool_shed/tests/tool_shed/test_shed_index.py",
+       "packages/"
      ]
    }
    ```
 
-   `python.analysis.extraPaths` lets the language server resolve Galaxy's own packages, which live in the `lib/` directory and are not installed in the virtual environment.
+   The workspace members are installed in editable mode in `.venv`, so the language server resolves Galaxy's own packages through that environment.
    `.vscode/settings.json` is ignored by Git, so if you use [Git worktrees](https://git-scm.com/docs/git-worktree), copy it into each new worktree and open the worktree directory itself.
 5. Reload the window (`Ctrl+Shift+P` then `>Developer: Reload Window`)
 6. Check that the `.venv` Python is used as your Python interpreter: open a Python file from the Galaxy directory and look at the Python version in the status bar, at the bottom right. If a different interpreter is shown, select the right one with `Ctrl+Shift+P` then `>Python: Select Interpreter`.

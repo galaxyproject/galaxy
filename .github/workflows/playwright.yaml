@@ -103,7 +103,7 @@ jobs:
         if: steps.client-cache.outputs.cache-hit != 'true'
         run: echo "NODE_OPTIONS=--max-old-space-size=4096" >> "$GITHUB_ENV"
       - name: Run tests
-        run: ./run_tests.sh -playwright lib/galaxy_test/selenium -- --num-shards=2 --shard-id=${{ matrix.chunk }} -n 3 --dist loadscope
+        run: ./run_tests.sh -playwright packages/test_selenium/src/galaxy_test/selenium -- --num-shards=2 --shard-id=${{ matrix.chunk }} -n 3 --dist loadscope
         env:
           # Coverage slows the tests down; collect it for pushes and scheduled runs only.
           GALAXY_TEST_COVERAGE: ${{ github.event_name != 'pull_request' && '1' || '' }}

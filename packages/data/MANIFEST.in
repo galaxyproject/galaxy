@@ -343,6 +343,8 @@ include src/galaxy/datatypes/test/drugbank_drugs.sdf
 include src/galaxy/datatypes/test/test.blib
 include src/galaxy/datatypes/test/NuBBE_1_obabel_3D.pdbqt
 include src/galaxy/datatypes/test/1.bed
+include src/galaxy/datatypes/test/bigtiff_be.tif
+include src/galaxy/datatypes/test/bigtiff_le.tif
 include src/galaxy/datatypes/test/test_tab.bed
 include src/galaxy/datatypes/test/seg_image_ct_binary.dcm
 include src/galaxy/datatypes/test/sequence.fasta
@@ -362,6 +364,7 @@ include src/galaxy/datatypes/test/mothur_datatypetest_false.mothur.otu
 include src/galaxy/datatypes/test/qiime2.qzv
 include src/galaxy/datatypes/test/drugbank_drugs.cml
 include src/galaxy/datatypes/test/1.tiff
+include src/galaxy/datatypes/test/1.twobit
 include src/galaxy/datatypes/test/test_file2.storm.sample
 include src/galaxy/datatypes/test/1.fasta
 include src/galaxy/datatypes/test/test.prj
@@ -411,6 +414,9 @@ include src/galaxy/datatypes/test/hexrd.eta_ome.npz
 include src/galaxy/datatypes/test/1_1119_2_22_001.textgrid
 include src/galaxy/datatypes/test/example.srt
 include src/galaxy/datatypes/test/example.vtt
+include src/galaxy/datatypes/test/gromacs_rmsd_matrix_false.xpm
+include src/galaxy/datatypes/test/mothur_datatypetest_false2.mothur.otu
+include src/galaxy/datatypes/test/mothur_datatypetest_false2.mothur.sabund
 include src/galaxy/datatypes/test/mothur_datatypetest_true.mothur.filter
 include src/galaxy/datatypes/test/3.fastq
 include src/galaxy/datatypes/test/affy_v_agcc.cel

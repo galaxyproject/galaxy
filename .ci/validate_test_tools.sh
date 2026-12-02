@@ -2,7 +2,7 @@
 
 cd "$(dirname "$0")"/.. || exit
 
-xsd_path="lib/galaxy/tool_util/xsd/galaxy.xsd"
+xsd_path="packages/tool_util/src/galaxy/tool_util/xsd/galaxy.xsd"
 # Lint the XSD, failing fast on a bad path or malformed schema
 xmllint --noout "$xsd_path" || exit 1
 
@@ -19,7 +19,7 @@ for tool_file in "$test_tools_path"/*.xml "$test_tools_path"/*/*.xml; do
 done
 # also test core tools, except those implemented by an internal <type class="..."/>
 # which the XSD does not describe
-for tool_file in lib/galaxy/tools/*.xml; do
+for tool_file in packages/app/src/galaxy/tools/*.xml; do
     case "$tool_file" in
         *_macros.xml) ;;
         *) grep -q '<type class=' "$tool_file" || set -- "$@" "$tool_file" ;;

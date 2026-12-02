@@ -129,7 +129,17 @@ setup_python() {
     if [ -d "$GALAXY_VIRTUAL_ENV" ] && [ -z "$skip_venv" ]; then
         [ -n "$PYTHONPATH" ] && { echo 'Unsetting $PYTHONPATH'; unset PYTHONPATH; }
         echo "Activating virtualenv at $GALAXY_VIRTUAL_ENV"
-        . "$GALAXY_VIRTUAL_ENV/bin/activate"
+        if [ -n "${BASH_VERSION:-}" ]; then
+            . "$GALAXY_VIRTUAL_ENV/bin/activate"
+        else
+            # uv's activate script is bash-only, but this file is also sourced
+            # by POSIX sh (e.g. inside job containers). Put the environment's
+            # bin directory on PATH instead of parsing the activate script.
+            GALAXY_VIRTUAL_ENV_ABS=$(cd "$GALAXY_VIRTUAL_ENV" && pwd)
+            PATH="$GALAXY_VIRTUAL_ENV_ABS/bin:$PATH"
+            VIRTUAL_ENV="$GALAXY_VIRTUAL_ENV_ABS"
+            export PATH VIRTUAL_ENV
+        fi
     fi
 
     # If you are using --skip-venv we assume you know what you are doing but warn
@@ -141,16 +151,64 @@ setup_python() {
 }
 
 set_galaxy_config_file_var() {
+    # Config discovery runs against the environment's installed galaxy-util
+    # (workspace sync happens first in common_startup.sh).
     if [ -z "$GALAXY_CONFIG_FILE" ]; then
-        GALAXY_CONFIG_FILE=$(PYTHONPATH=lib python -c "from __future__ import print_function; from galaxy.util.properties import find_config_file; print(find_config_file(['galaxy', 'universe_wsgi']) or '')")
+        GALAXY_CONFIG_FILE=$(python -c "from __future__ import print_function; from galaxy.util.properties import find_config_file; print(find_config_file(['galaxy', 'universe_wsgi']) or '')") || {
+            echo "ERROR: cannot import galaxy.util for config discovery; sync the workspace first (see common_startup.sh)." >&2
+            return 1
+        }
         export GALAXY_CONFIG_FILE
     fi
 }
 
 set_tool_shed_config_file_var() {
+    # Config discovery runs against the environment's installed galaxy-util
+    # (workspace sync happens first in common_startup.sh).
     if [ -z "$TOOL_SHED_CONFIG_FILE" ]; then
-        TOOL_SHED_CONFIG_FILE=$(PYTHONPATH=lib python -c "from __future__ import print_function; from galaxy.util.properties import find_config_file; print(find_config_file(['tool_shed', 'tool_shed_wsgi'], include_samples=True) or '')")
+        TOOL_SHED_CONFIG_FILE=$(python -c "from __future__ import print_function; from galaxy.util.properties import find_config_file; print(find_config_file(['tool_shed', 'tool_shed_wsgi'], include_samples=True) or '')") || {
+            echo "ERROR: cannot import galaxy.util for config discovery; sync the workspace first (see common_startup.sh)." >&2
+            return 1
+        }
         export TOOL_SHED_CONFIG_FILE
+    fi
+}
+
+install_conditional_dependencies() {
+    # Install optional dependencies selected by the active config and the
+    # GALAXY_DEPENDENCIES_INSTALL_* variables (for example weasyprint and
+    # htcondor). Callers need an active Python environment with
+    # galaxy.dependencies available; common_startup.sh sets up PIP_CMD, test
+    # runners can call this after activating their workspace environment.
+    : "${GALAXY_WHEELS_INDEX_URL:=https://wheels.galaxyproject.org/simple}"
+    : "${GALAXY_CONDITIONAL_DEPENDENCIES_APP:=galaxy}"
+    if [ -z "${PIP_CMD:-}" ]; then
+        if command -v uv >/dev/null 2>&1; then
+            PIP_CMD="$(command -v uv) pip"
+            CONDITIONAL_OVERRIDE_OPTIONS="--override packages/app/src/galaxy/dependencies/conditional-overrides.txt"
+        else
+            PIP_CMD='python -m pip'
+            CONDITIONAL_OVERRIDE_OPTIONS=''
+        fi
+    fi
+    : "${UNINSTALL_OPTIONS:=}"
+    : "${CONDITIONAL_OVERRIDE_OPTIONS:=}"
+
+    if [ "$GALAXY_CONDITIONAL_DEPENDENCIES_APP" = "tool_shed" ]; then
+        set_tool_shed_config_file_var || return 1
+        conditional_dependencies_config_file="$TOOL_SHED_CONFIG_FILE"
+    else
+        set_galaxy_config_file_var || return 1
+        conditional_dependencies_config_file="$GALAXY_CONFIG_FILE"
+    fi
+    GALAXY_CONDITIONAL_DEPENDENCIES=$(python -c "from __future__ import print_function; import galaxy.dependencies; print('\n'.join(galaxy.dependencies.optional('$conditional_dependencies_config_file', app='$GALAXY_CONDITIONAL_DEPENDENCIES_APP')))") || return 1
+    if [ -n "$GALAXY_CONDITIONAL_DEPENDENCIES" ]; then
+        if ${PIP_CMD} list --format=columns | grep "psycopg2[\(\ ]*2.7.3" > /dev/null; then
+            echo "An older version of psycopg2 (non-binary, version 2.7.3) has been detected.  Galaxy now uses psycopg2-binary, which will be installed after removing psycopg2."
+            ${PIP_CMD} uninstall ${UNINSTALL_OPTIONS} psycopg2 psycopg2-binary
+        fi
+        # shellcheck disable=SC2086
+        echo "$GALAXY_CONDITIONAL_DEPENDENCIES" | ${PIP_CMD} install -r /dev/stdin --extra-index-url "${GALAXY_WHEELS_INDEX_URL}" --constraint packages/app/src/galaxy/dependencies/conditional-constraints.txt $CONDITIONAL_OVERRIDE_OPTIONS
     fi
 }
 
@@ -168,20 +226,22 @@ find_server() {
             ;;
         reports)
             # TODO: is this really the only way to configure the port?
-            GUNICORN_CMD_ARGS=${GUNICORN_CMD_ARGS:-"--bind=localhost:9001 --config lib/galaxy/web_stack/gunicorn_config.py"}
+            GUNICORN_CMD_ARGS=${GUNICORN_CMD_ARGS:-"--bind=localhost:9001 --config packages/web_stack/src/galaxy/web_stack/gunicorn_config.py"}
             ;;
         tool_shed)
-            GUNICORN_CMD_ARGS=${GUNICORN_CMD_ARGS:-"--bind=localhost:9009 --config lib/galaxy/web_stack/gunicorn_config.py"}
+            GUNICORN_CMD_ARGS=${GUNICORN_CMD_ARGS:-"--bind=localhost:9009 --config packages/web_stack/src/galaxy/web_stack/gunicorn_config.py"}
     esac
 
     APP_WEBSERVER=${APP_WEBSERVER:-$default_webserver}
     if [ "$APP_WEBSERVER" = "gunicorn" ]; then
         run_server="gunicorn"
         export GUNICORN_CMD_ARGS
+        # Workers resolve galaxy/tool_shed from installed workspace packages
+        # (uv sync in common_startup.sh); no source --pythonpath is needed.
         if [ "$server_app" = "tool_shed" ]; then
-            server_args="'${server_app}.webapp.fast_factory:factory()' --pythonpath lib -k ${gunicorn_worker:-$default_gunicorn_worker} $gunicorn_args"
+            server_args="'${server_app}.webapp.fast_factory:factory()' -k ${gunicorn_worker:-$default_gunicorn_worker} $gunicorn_args"
         else
-            server_args="'galaxy.webapps.${server_app}.fast_factory:factory()' --pythonpath lib -k ${gunicorn_worker:-$default_gunicorn_worker} $gunicorn_args"
+            server_args="'galaxy.webapps.${server_app}.fast_factory:factory()' -k ${gunicorn_worker:-$default_gunicorn_worker} $gunicorn_args"
         fi
         if [ "$add_pid_arg" -eq 1 ]; then
             server_args="$server_args --pid \"$PID_FILE\""
