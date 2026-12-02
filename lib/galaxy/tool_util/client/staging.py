@@ -485,7 +485,23 @@ def _validate_value_for_parameter(parameter: ToolParameterT, value: Any):
             raise ValueError(
                 f"Input '{parameter.name}' is a {parameter_type} parameter and can't take a {value_class} value"
             )
+    elif isinstance(parameter, DataParameterModel):
+        for item in _data_values(value):
+            if isinstance(item, dict) and "class" not in item and "src" not in item:
+                raise ValueError(
+                    f"Input '{parameter.name}' is a data parameter and needs a 'class: File' value "
+                    f"or a reference with 'src' and 'id', got a dictionary with the keys: {', '.join(sorted(item))}"
+                )
     return VISITOR_NO_REPLACEMENT
+
+
+def _data_values(value: Any) -> list[Any]:
+    """The single values in the list and ``Batch`` forms of a data parameter value."""
+    if isinstance(value, list):
+        return [single_value for item in value for single_value in _data_values(item)]
+    if isinstance(value, dict) and value.get("__class__") == "Batch":
+        return _data_values(value.get("values", []))
+    return [value]
 
 
 def _stage_value(stager: JobStager, value: Any) -> Any:
