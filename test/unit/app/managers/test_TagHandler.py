@@ -97,6 +97,15 @@ class TestTagHandler(BaseTestCase):
 
         self._check_tag_list(hda.tags, ["group:x"])
 
+    def test_remove_tags_given_in_any_accepted_spelling(self):
+        hda = self._create_vanilla_hda()
+        self.tag_handler.add_tags_from_list(self.user, hda, ["#Holy Grail", "group=x", "name:a:b", "keep"])
+        self._check_tag_list(hda.tags, ["name:HolyGrail", "group:x", "name:a:b", "keep"])
+
+        self.tag_handler.remove_tags_from_list(self.user, hda, [" #Holy Grail", "group=x", "#a:b"])
+
+        self._check_tag_list(hda.tags, ["keep"])
+
     def test_add_name_tag_given_with_hash_twice(self):
         hda = self._create_vanilla_hda()
         self.tag_handler.add_tags_from_list(self.user, hda, ["name:a", "name:sample1"])

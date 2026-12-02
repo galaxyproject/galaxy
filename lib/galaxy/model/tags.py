@@ -75,12 +75,14 @@ class TagHandler:
         return self.set_tags_from_list(user, item, tags_list, flush=flush)
 
     def remove_tags_from_list(self, user, item, tag_to_remove_list, flush=True):
-        # The tags of the item are spelled name:x, also the ones given as #x.
-        tag_to_remove_set = {f"name:{tag[1:]}" if tag.startswith("#") else tag for tag in tag_to_remove_list}
-        tags_set = {_.strip() for _ in self.get_tags_str(item.tags).split(",")}
-        if item.tags:
-            tags_set -= tag_to_remove_set
-        return self.set_tags_from_list(user, item, tags_set, flush=flush)
+        tags_to_remove = set(self.parse_tags_list(tag_to_remove_list))
+        tags_list = self.get_tags_list(item.tags)
+        tags_to_keep = [
+            tag
+            for tag, parsed_tag in zip(tags_list, self.parse_tags_list(tags_list))
+            if parsed_tag not in tags_to_remove
+        ]
+        return self.set_tags_from_list(user, item, tags_to_keep, flush=flush)
 
     def set_tags_from_list(
         self,
