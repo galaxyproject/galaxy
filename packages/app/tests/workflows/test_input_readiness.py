@@ -1,5 +1,6 @@
 """Workflow-level regressions for input waits that must not replay unchanged work."""
 
+from pathlib import Path
 from typing import cast
 
 import pytest
@@ -10,6 +11,7 @@ from galaxy.managers.collections import DatasetCollectionManager
 from galaxy.model.unittest_utils.model_testing_utils import create_and_drop_database
 from galaxy.tool_util.parser import get_tool_source
 from galaxy.tools import create_tool_from_source
+from galaxy.util import galaxy_directory
 from galaxy.work.context import WorkRequestContext
 from galaxy.workflow import modules
 from galaxy.workflow.run_request import (
@@ -63,7 +65,8 @@ def real_workflow_scheduler(
     harness, hdca, step_count=2, second_hdca=None, tool_file="filter_empty_collection_1.1.0.xml"
 ):
     harness.app.config.log_events = False
-    tool = create_tool_from_source(harness.app, get_tool_source(f"packages/app/src/galaxy/tools/{tool_file}"))
+    tool_path = Path(galaxy_directory()) / "packages/app/src/galaxy/tools" / tool_file
+    tool = create_tool_from_source(harness.app, get_tool_source(str(tool_path)))
     toolbox = MockToolbox()
     toolbox.tools[tool.id] = tool
     harness.app._toolbox = toolbox
