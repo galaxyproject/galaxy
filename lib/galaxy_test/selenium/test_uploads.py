@@ -1,5 +1,6 @@
 import json
 import os
+from typing import Any
 
 import pytest
 from selenium.webdriver.common.by import By
@@ -265,7 +266,7 @@ PRJDA60709  SAMD00016382    DRX000480   ftp.sra.ebi.ac.uk/vol1/fastq/DRR000/DRR0
         self.rule_builder_set_collection_name("PRJDB3920")
         self.screenshot("rules_example_3_14_paired_identifier_set")
         source = self.rule_builder_show_and_get_source_as_json()
-        expected_rules = [
+        expected_rules: list[dict[str, Any]] = [
             {"type": "add_filter_count", "count": 1, "which": "first", "invert": False},
             {
                 "type": "add_column_regex",
@@ -318,7 +319,7 @@ PRJDA60709  SAMD00016382    DRX000480   ftp.sra.ebi.ac.uk/vol1/fastq/DRR000/DRR0
 
         source = self.rule_builder_show_and_get_source(screenshot_name="rules_example_4_8_source")
         self.write_screenshot_directory_file("rules_example_4_8_text", source)
-        expected_rules = [
+        expected_rules: list[dict[str, Any]] = [
             {"type": "add_filter_count", "count": 1, "which": "first", "invert": False},
             {"type": "remove_columns", "target_columns": [1, 2, 4, 5, 6]},
             {"type": "sort", "target_column": 0, "numeric": False},
