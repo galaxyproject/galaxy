@@ -177,6 +177,36 @@ async def _client_disconnect(request: Request) -> None:
         pass
 
 
+async def _acquire_unless_disconnected(semaphore: asyncio.Semaphore, request: Request) -> bool:
+    """Acquire ``semaphore``, or return ``False`` when the client of ``request`` goes away first."""
+    try:
+        # Reads and caches the body, or returns the body FastAPI cached, so that the endpoint can still read it
+        # and only a disconnect is left to receive.
+        await request.body()
+    except ClientDisconnect:
+        return False
+    except RuntimeError:
+        # FastAPI parsed a form before the dependencies ran. That reads the stream and does not cache the body,
+        # so starlette refuses to read it again. Only a disconnect is left to receive here too.
+        pass
+    acquired = asyncio.ensure_future(semaphore.acquire())
+    disconnected = asyncio.ensure_future(_client_disconnect(request))
+    try:
+        await asyncio.wait((acquired, disconnected), return_when=asyncio.FIRST_COMPLETED)
+    except BaseException:
+        acquired.cancel()
+        if acquired.done() and not acquired.cancelled():
+            semaphore.release()
+        raise
+    finally:
+        disconnected.cancel()
+    if acquired.done():
+        return True
+    # A waiter that is cancelled after it was woken up hands the semaphore on.
+    acquired.cancel()
+    return False
+
+
 class RequestSessionSlot:
     """One request's permission to hold a request-scoped database session."""
 
@@ -215,8 +245,9 @@ class RequestSessionLimiter:
         self.limit = limit
         self._loop = asyncio.get_running_loop()
         self._semaphore = asyncio.Semaphore(limit)
-        #: Entered before a session slot is taken by the requests that hold it for long.
-        self.long_requests = asyncio.Semaphore(max(1, int(limit * LONG_REQUEST_SHARE)))
+        #: Entered before a session slot is taken by the requests that hold it for long, see long_request_turn.
+        self.long_request_limit = max(1, int(limit * LONG_REQUEST_SHARE))
+        self.long_requests = asyncio.Semaphore(self.long_request_limit)
 
     async def acquire(self, request: Optional[Request] = None) -> RequestSessionSlot:
         """Wait for a slot.
@@ -226,55 +257,40 @@ class RequestSessionLimiter:
         later serves a client that is still there. Watching a request with a body
         would read the whole body into memory before its endpoint can stream it.
         """
-        if not self._semaphore.locked():
-            await self._semaphore.acquire()
-            return RequestSessionSlot(self)
-        # Waiting has no timeout, so this is what shows that the requests holding the slots are stuck.
+        watched = request if request is not None and not _has_body(request) else None
+        await self._wait(self._semaphore, self.limit, "a database session slot", watched)
+        return RequestSessionSlot(self)
+
+    async def acquire_long_request_turn(self, request: Request) -> None:
+        """Wait for a turn of the requests that hold their slot for long, see :func:`long_request_turn`.
+
+        ``request`` is dropped when its client goes away, as in :meth:`acquire`,
+        whatever its body: the routes that take this turn have small JSON bodies,
+        which FastAPI has read before it runs their dependencies.
+        """
+        await self._wait(self.long_requests, self.long_request_limit, "a long request turn", request)
+
+    async def _wait(self, semaphore: asyncio.Semaphore, limit: int, what: str, request: Optional[Request]) -> None:
+        """Acquire ``semaphore``, dropping ``request`` with :data:`CLIENT_CLOSED_REQUEST` if its client goes away first."""
+        if not semaphore.locked():
+            await semaphore.acquire()
+            return
+        # Waiting has no timeout, so this is what shows that the requests holding the semaphore are stuck.
         slow = self._loop.call_later(
             SLOW_SLOT_WAIT,
             log.warning,
-            "A request has waited %d seconds for a database session slot, all %d are held",
+            "A request has waited %d seconds for %s, all %d are held",
             SLOW_SLOT_WAIT,
-            self.limit,
+            what,
+            limit,
         )
         try:
-            if request is None or _has_body(request):
-                await self._semaphore.acquire()
-            elif not await self._acquire_unless_disconnected(request):
-                raise HTTPException(
-                    CLIENT_CLOSED_REQUEST, "The client closed the request while it waited for a database session slot."
-                )
+            if request is None:
+                await semaphore.acquire()
+            elif not await _acquire_unless_disconnected(semaphore, request):
+                raise HTTPException(CLIENT_CLOSED_REQUEST, f"The client closed the request while it waited for {what}.")
         finally:
             slow.cancel()
-        return RequestSessionSlot(self)
-
-    async def _acquire_unless_disconnected(self, request: Request) -> bool:
-        """Acquire the semaphore, or return ``False`` when the client goes away first."""
-        try:
-            # Caches the empty body, so that the endpoint can still read it and only a disconnect is left to receive.
-            await request.body()
-        except ClientDisconnect:
-            return False
-        except RuntimeError:
-            # FastAPI parsed a form before the dependencies ran. That reads the stream and does not cache the body,
-            # so starlette refuses to read it again. Only a disconnect is left to receive here too.
-            pass
-        acquired = asyncio.ensure_future(self._semaphore.acquire())
-        disconnected = asyncio.ensure_future(_client_disconnect(request))
-        try:
-            await asyncio.wait((acquired, disconnected), return_when=asyncio.FIRST_COMPLETED)
-        except BaseException:
-            acquired.cancel()
-            if acquired.done() and not acquired.cancelled():
-                self._semaphore.release()
-            raise
-        finally:
-            disconnected.cancel()
-        if acquired.done():
-            return True
-        # A waiter that is cancelled after it was woken up hands the semaphore on.
-        acquired.cancel()
-        return False
 
     def _release(self) -> None:
         try:
@@ -303,7 +319,12 @@ def _request_session_limiter(engine: "Engine") -> RequestSessionLimiter | None:
     limit = request_session_limit(engine.pool, anyio.to_thread.current_default_thread_limiter().total_tokens)
     limiter = _request_session_limiters[engine] = RequestSessionLimiter(limit) if limit is not None else None
     if limiter is not None:
-        log.info("At most %d requests at a time hold a database session (%s)", limit, engine.pool.status())
+        log.info(
+            "At most %d requests at a time hold a database session, %d of them for long (%s)",
+            limit,
+            limiter.long_request_limit,
+            engine.pool.status(),
+        )
     return limiter
 
 
@@ -331,7 +352,7 @@ async def acquire_request_session_slot(
 
 
 @asynccontextmanager
-async def long_request_turn(engine: "Engine") -> AsyncIterator[None]:
+async def long_request_turn(engine: "Engine", request: Request) -> AsyncIterator[None]:
     """Wait until this request may take a session slot on ``engine`` that it holds for long.
 
     For requests that keep their session while they wait on something slow
@@ -347,8 +368,11 @@ async def long_request_turn(engine: "Engine") -> AsyncIterator[None]:
     if limiter is None:
         yield
     else:
-        async with limiter.long_requests:
+        await limiter.acquire_long_request_turn(request)
+        try:
             yield
+        finally:
+            limiter.long_requests.release()
 
 
 class GalaxyFileResponse(FileResponse):

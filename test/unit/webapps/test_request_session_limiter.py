@@ -23,6 +23,7 @@ import anyio.to_thread
 import pytest
 from fastapi import (
     APIRouter,
+    Body,
     Depends,
     FastAPI,
     Form,
@@ -69,6 +70,7 @@ from galaxy.webapps.galaxy.api import (
     DependsOnApp,
     get_required_user,
     get_trans,
+    LongRequest,
     plugins,
     proxy,
 )
@@ -682,6 +684,62 @@ async def test_language_model_queries_leave_slots_to_other_requests(gx_app, thre
     # /api/chat answers errors with a 200 too.
     assert [reply.json().get("error_code", 0) for reply in replies] == [0] * (SESSION_LIMIT + 1)
     assert len(queries) == SESSION_LIMIT + 1
+
+
+async def test_request_waiting_for_a_long_request_turn_is_logged_and_dropped_when_its_client_goes_away(
+    gx_app, thread_limit, monkeypatch, caplog
+):
+    gx_app()
+    monkeypatch.setattr("galaxy.webapps.base.api.SLOW_SLOT_WAIT", 0.1)
+    api = make_api()
+    answering, answer = asyncio.Event(), asyncio.Event()
+    answered: list[dict] = []
+
+    @api.post("/model", dependencies=[LongRequest])
+    async def model(payload: dict = Body(...), session=Depends(get_session)):
+        answered.append(payload)
+        answering.set()
+        await answer.wait()
+        return {}
+
+    listening, gone = asyncio.Event(), asyncio.Event()
+    received: list[str] = []
+    statuses: list[int] = []
+
+    async def receive():
+        if not received:
+            received.append("body")
+            return {"type": "http.request", "body": b'{"query": "gone"}', "more_body": False}
+        listening.set()
+        await gone.wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message):
+        if message["type"] == "http.response.start":
+            statuses.append(message["status"])
+
+    scope = get_scope("/model")
+    scope["method"] = "POST"
+    scope["headers"] = [(b"content-type", b"application/json"), (b"content-length", b"17")]
+    async with client(api) as http:
+        long_request = asyncio.create_task(http.post("/model", json={"query": "slow"}))
+        try:
+            await asyncio.wait_for(answering.wait(), STUCK)
+            waiting = asyncio.create_task(api(scope, receive, send))
+            await asyncio.wait_for(listening.wait(), STUCK)
+            await asyncio.sleep(0.2)
+            gone.set()
+            await asyncio.wait_for(waiting, STUCK)
+        finally:
+            answer.set()
+            gone.set()
+        assert (await long_request).status_code == 200
+        response = await asyncio.wait_for(http.post("/model", json={"query": "next"}), STUCK)
+
+    assert statuses == [499]
+    assert answered == [{"query": "slow"}, {"query": "next"}]
+    assert response.status_code == 200
+    assert "seconds for a long request turn, all 1 are held" in caplog.text
 
 
 @pytest.mark.parametrize(

@@ -135,8 +135,8 @@ async def get_app_with_request_session(request: Request) -> AsyncGenerator[Struc
 DependsOnApp = cast(StructuredApp, Depends(get_app_with_request_session))
 
 
-async def wait_for_long_request_turn() -> AsyncGenerator[None, None]:
-    async with long_request_turn(get_app().model.engine):
+async def wait_for_long_request_turn(request: Request) -> AsyncGenerator[None, None]:
+    async with long_request_turn(get_app().model.engine, request):
         yield
 
 
