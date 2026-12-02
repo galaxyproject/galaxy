@@ -71,10 +71,8 @@ class TagHandler:
             return self
 
     def add_tags_from_list(self, user, item, new_tags_list, flush=True):
-        new_tags_set = set(new_tags_list)
-        if item.tags:
-            new_tags_set.update(self.get_tags_str(item.tags).split(","))
-        return self.set_tags_from_list(user, item, new_tags_set, flush=flush)
+        tags_list = [*self.get_tags_list(item.tags), *new_tags_list]
+        return self.set_tags_from_list(user, item, tags_list, flush=flush)
 
     def remove_tags_from_list(self, user, item, tag_to_remove_list, flush=True):
         # The tags of the item are spelled name:x, also the ones given as #x.
@@ -264,8 +262,8 @@ class TagHandler:
         self._ensure_user_owns_item(user, item)
         # Parse tags.
         parsed_tags = self.parse_tags(tags_str)
-        # Apply each tag.
-        for name, value in parsed_tags:
+        # Apply each tag once, however many spellings of it (#x, name:x) were given.
+        for name, value in dict.fromkeys(parsed_tags):
             self.apply_item_tag(user, item, name, value, flush=flush)
 
     def get_tags_list(self, tags) -> list[str]:

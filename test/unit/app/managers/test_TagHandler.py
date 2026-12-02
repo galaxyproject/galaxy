@@ -97,6 +97,14 @@ class TestTagHandler(BaseTestCase):
 
         self._check_tag_list(hda.tags, ["group:x"])
 
+    def test_add_name_tag_given_with_hash_twice(self):
+        hda = self._create_vanilla_hda()
+        self.tag_handler.add_tags_from_list(self.user, hda, ["name:a", "name:sample1"])
+
+        self.tag_handler.add_tags_from_list(self.user, hda, ["#sample1"])
+
+        self._check_tag_list(hda.tags, ["name:a", "name:sample1"])
+
     def test_delete_item_tags(self):
         hda = self._create_vanilla_hda()
         tags = ["tag1"]
