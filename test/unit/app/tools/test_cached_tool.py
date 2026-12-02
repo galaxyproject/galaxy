@@ -27,6 +27,10 @@ from galaxy.model.tool_shed_install import (
     ToolShedRepository,
 )
 from galaxy.tool_shed.cache import ToolShedRepositoryCache
+from galaxy.tool_util.patches import (
+    PatchState,
+    ToolPatchInfo,
+)
 from galaxy.tool_util.toolbox.base import NullToolTagManager
 from galaxy.tool_util.toolbox.lineages.factory import CachedLineageMap
 from galaxy.tool_util.toolbox.panel import (
@@ -1619,3 +1623,47 @@ def test_toolbox_waits_for_a_peer_populating_the_store(tmp_path, monkeypatch):
     assert needs_population.call_count == 1
     assert box._tool_index is not None
     assert "bowtie2" in box._tool_index.entries
+
+
+PATCH_INFO = ToolPatchInfo(
+    digest="d" * 64,
+    states=[
+        PatchState(
+            state="applied",
+            kind="security",
+            key="owner1/repo_a/patch_probe/1.0+galaxy0",
+            collection={"name": "test-patches", "version": "2026.11.25"},
+            path="patches/owner1/repo_a/patch_probe/1.0+galaxy0.yml",
+            digest="e" * 64,
+            reproducibility="unusual_inputs",
+            reproducibility_doc="Jobs with quoted names now run differently.",
+        )
+    ],
+)
+
+
+def test_to_panel_entry_reports_patches_without_materialise():
+    entry = _stub(_entry(patch=PATCH_INFO)).to_panel_entry(trans=MagicMock(user_is_admin=True))
+    assert entry["patches"] == [state.model_dump(mode="json") for state in PATCH_INFO.states]
+    assert "patches" not in _stub().to_panel_entry(trans=MagicMock(user_is_admin=True))
+
+
+def test_to_panel_entry_shows_patches_to_admins_only():
+    tool = _stub(_entry(patch=PATCH_INFO))
+    for trans in (None, MagicMock(user_is_admin=False), MagicMock(user_is_admin=False, user=None)):
+        assert "patches" not in tool.to_panel_entry(trans=trans)
+
+
+def test_cached_toolbox_caches_patches_for_admins_only():
+    box = _registry_box()
+    box._guid_sibling_versions_cache = None
+    entry = _entry(id="tool1", version="1.0", source_path="/t/tool1.xml", patch=PATCH_INFO)
+    box._tool_index.add_entry(entry)
+    box._register_cached_entry(entry)
+    user = MagicMock(user_is_admin=False)
+    anonymous = MagicMock(user_is_admin=False, user=None)
+    admin = MagicMock(user_is_admin=True)
+
+    # The toolbox caches admin and non-admin payloads apart; neither leaks into the other.
+    for trans in (user, admin, anonymous, admin, user):
+        assert ("patches" in box.get_tool_to_dict(trans, box.get_tool("tool1"))) is trans.user_is_admin

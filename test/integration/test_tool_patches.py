@@ -86,6 +86,15 @@ class TestToolPatchApplied(BaseToolPatchesIntegrationTestCase):
             assert content.splitlines()[0] == "identifier a_b"
 
 
+class TestToolPatchAppliedCachedToolbox(TestToolPatchApplied):
+    """The populator stores the patched source and the index carries its state."""
+
+    @classmethod
+    def handle_galaxy_config_kwds(cls, config) -> None:
+        super().handle_galaxy_config_kwds(config)
+        config["use_cached_toolbox"] = True
+
+
 class TestToolPatchRejectsInputs(BaseToolPatchesIntegrationTestCase):
     collection = "identifier_single_unsanitized_validator"
 
@@ -118,6 +127,15 @@ class TestToolPatchScriptGuard(BaseToolPatchesIntegrationTestCase):
         (state,) = self._patch_states()
         assert (state["state"], state["detail"]) == ("applied", None)
         assert "#set $clean_identifier" in self._raw_tool_source()
+
+
+class TestToolPatchScriptGuardCachedToolbox(TestToolPatchScriptGuard):
+    """The populator checks the guard against the tool directory of the file it stores."""
+
+    @classmethod
+    def handle_galaxy_config_kwds(cls, config) -> None:
+        super().handle_galaxy_config_kwds(config)
+        config["use_cached_toolbox"] = True
 
 
 class TestToolPatchScriptGuardMismatch(BaseToolPatchesIntegrationTestCase):
@@ -187,6 +205,15 @@ class TestToolPatchFirstCollectionSupplies(BaseToolPatchesIntegrationTestCase):
             "copy-input-lines-test",
             [],
         )
+
+
+class TestToolPatchFirstCollectionSuppliesCachedToolbox(TestToolPatchFirstCollectionSupplies):
+    """The populator stores the first collection's patch and the index carries the shadowed collections."""
+
+    @classmethod
+    def handle_galaxy_config_kwds(cls, config) -> None:
+        super().handle_galaxy_config_kwds(config)
+        config["use_cached_toolbox"] = True
 
 
 SITE_COLLECTION = {"name": "identifier-single-unsanitized-site-test", "version": "2026.12.07"}
