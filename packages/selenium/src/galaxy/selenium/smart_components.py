@@ -141,6 +141,14 @@ class SmartTarget:
         # TODO: add to unit test
         self._has_driver.send_enter(self.wait_for_visible())
 
+    def wait_for_and_clear(self) -> None:
+        """Empty a text input and tell the page about it, like a user deleting the text.
+
+        Selenium's ``clear()`` fires ``change`` but no ``input`` event, so a ``v-model`` input keeps
+        its old value unless keys are sent afterwards; Playwright's ``clear()`` does fire ``input``.
+        """
+        self._has_driver.set_element_value(self.wait_for_visible(), "")
+
     def wait_for_and_clear_and_send_keys(self, *text):
         dom_element = self.wait_for_visible()
         dom_element.clear()
