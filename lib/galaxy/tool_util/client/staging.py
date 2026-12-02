@@ -20,6 +20,7 @@ from collections.abc import (
 from typing import (
     Any,
     BinaryIO,
+    get_args,
     Literal,
     TYPE_CHECKING,
 )
@@ -42,6 +43,7 @@ from galaxy.tool_util.parameters.visitor import (
     VISITOR_NO_REPLACEMENT,
 )
 from galaxy.tool_util_models.parameters import (
+    CwlParameterT,
     DataCollectionParameterModel,
     DataParameterModel,
     simple_input_models,
@@ -70,6 +72,7 @@ WORKFLOW_STEP_TYPE_TO_INPUT_KIND: dict[str, WorkflowInputKind] = {
     "parameter_input": "parameter",
 }
 STAGED_VALUE_CLASSES = ("File", "Directory", "Collection")
+CWL_PARAMETER_MODELS = get_args(CwlParameterT)
 
 UploadFunc = Callable[[UploadTarget], dict[str, Any]]
 CreateCollectionFunc = Callable[..., dict[str, Any]]
@@ -473,7 +476,7 @@ def workflow_input_models(input_kinds: Mapping[str, WorkflowInputKind]) -> ToolP
 
 
 def _has_cwl_models(input_models: ToolParameterBundle) -> bool:
-    return any(model.parameter_type.startswith("cwl_") for model in simple_input_models(input_models.parameters))
+    return any(isinstance(model, CWL_PARAMETER_MODELS) for model in simple_input_models(input_models.parameters))
 
 
 def _staged_value_class(value: Any) -> str | None:
