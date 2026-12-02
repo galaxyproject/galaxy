@@ -496,6 +496,13 @@ class Nd2(Image):
         return header[0:4] == b"\xda\xce\xbe\x0a" and header[16:48] == b"ND2 FILE SIGNATURE CHUNK NAME01!"
 
 
+class Oib(Image):
+    file_ext = "oib"
+    display_behavior = (
+        "download"  # Proprietary microscopy format (Olympus FluoView OIB format), not browser-displayable
+    )
+
+
 class Nrrd(Image):
     file_ext = "nrrd"
     display_behavior = "download"  # Medical imaging format, not browser-displayable
