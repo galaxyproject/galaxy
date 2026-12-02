@@ -426,6 +426,24 @@ def test_stage_inputs_rejects_a_staged_value_for_a_parameter(value):
     assert not interface.uploads
 
 
+@pytest.mark.parametrize(
+    "value",
+    [
+        {"path": "reads.txt"},
+        [{"path": "reads.txt"}],
+        {"__class__": "Batch", "values": [{"path": "reads.txt"}]},
+    ],
+)
+def test_stage_inputs_rejects_a_dictionary_without_class_for_a_data_parameter(nested_state_models, value):
+    interface = _FakeGalaxyStagingInterface()
+    with pytest.raises(ValueError, match="'more_reads' is a data parameter and needs a 'class: File' value"):
+        interface.stage_inputs(
+            "hist1", {"reads": _file("reads"), "more_reads": value}, nested_state_models, tool_or_workflow="tool"
+        )
+    assert not interface.uploads
+    assert not interface.collections
+
+
 @pytest.mark.parametrize("tool_or_workflow", ["tool", "workflow"])
 def test_stage_inputs_without_models_stages_by_shape(tool_or_workflow: Literal["tool", "workflow"]):
     job = {
