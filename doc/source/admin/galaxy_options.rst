@@ -3376,6 +3376,20 @@
 :Type: str
 
 
+~~~~~~~~~~~~~~~~~~~~~~~~~
+``anonymous_cors_routes``
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+:Description:
+    Groups of API routes that web pages on any other site can call, as
+    a comma-separated list. Galaxy never allows credentials on these
+    routes. Remove a group to turn it off. Leave the value empty to
+    turn off all groups. See
+    https://docs.galaxyproject.org/en/master/admin/security.html#cross-origin-requests-cors
+:Default: ``landings,dataset_bytes``
+:Type: str
+
+
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 ``trust_jupyter_notebook_conversion``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

@@ -112,6 +112,7 @@ from . import (
     depends,
     DependsOnTrans,
     json_schema_response_for_tool_state_model,
+    LandingCorsRoute,
     LandingUuidPathParam,
     Router,
 )
@@ -302,7 +303,7 @@ class FetchTools:
         response.headers.update(cache_headers)
         return response
 
-    @router.post("/api/file_landings", public=True, allow_cors=True)
+    @router.post("/api/file_landings", public=True, allow_cors=LandingCorsRoute)
     def create_file_landing(
         self,
         trans: ProvidesUserContext = DependsOnTrans,
@@ -311,7 +312,7 @@ class FetchTools:
         tool_landing_request = self.service.file_landing_to_tool_landing(trans, file_landing_request)
         return self.landing_manager.create_tool_landing_request(tool_landing_request)
 
-    @router.post("/api/data_landings", public=True, allow_cors=True)
+    @router.post("/api/data_landings", public=True, allow_cors=LandingCorsRoute)
     def create_data_landing(
         self,
         trans: ProvidesUserContext = DependsOnTrans,
@@ -368,7 +369,7 @@ class FetchTools:
             raise exceptions.ObjectNotFound()
         return tool_request
 
-    @router.post("/api/tool_landings", public=True, allow_cors=True)
+    @router.post("/api/tool_landings", public=True, allow_cors=LandingCorsRoute)
     def create_landing(
         self,
         trans: ProvidesUserContext = DependsOnTrans,
