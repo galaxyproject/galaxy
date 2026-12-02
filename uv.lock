@@ -3668,6 +3668,7 @@ dependencies = [
 [package.optional-dependencies]
 test = [
     { name = "httpx" },
+    { name = "pkce" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
 ]
@@ -3694,6 +3695,7 @@ requires-dist = [
     { name = "mako" },
     { name = "markupsafe" },
     { name = "paste" },
+    { name = "pkce", marker = "extra == 'test'" },
     { name = "pydantic", specifier = ">=2.7.4" },
     { name = "pyjwt" },
     { name = "pytest", marker = "extra == 'test'" },
