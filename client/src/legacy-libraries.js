@@ -1,7 +1,7 @@
-// Vue 2 libraries (bootstrap-vue, vue-json-pretty 1.x, @handsontable/vue 2.x)
-// keep compat's Vue 2 behavior for their own components, while the global
-// config in compat-config.js runs everything else, Galaxy code included, in
-// MODE 3. The other two are imported only through their marked wrappers in
+// Vue 2 libraries (bootstrap-vue, vue-json-pretty 1.x) keep compat's Vue 2
+// behavior for their own components, while the global config in
+// compat-config.js runs everything else, Galaxy code included, in MODE 3.
+// vue-json-pretty is imported only through its marked wrapper in
 // components/Common/legacy/, which eslint enforces.
 //
 // compat reads each key, MODE included, from `instance.type.compatConfig` when
@@ -70,7 +70,9 @@ export function legacyComponent(component, seen = new Set()) {
 // Vue.extend. This module has to be evaluated before bootstrap-vue is:
 // compat-config.js imports it first, and vite-plugin-legacy-libraries-first.js
 // covers the production chunking.
+/* eslint-disable no-restricted-properties -- this is the hook that wraps bootstrap-vue's Vue.extend */
 const originalExtend = Vue.extend;
 Vue.extend = function legacyExtend(definition = {}) {
     return originalExtend.call(this, legacyComponent(definition));
 };
+/* eslint-enable no-restricted-properties */

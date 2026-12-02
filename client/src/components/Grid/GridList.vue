@@ -6,6 +6,8 @@ import { BCard, BPagination } from "bootstrap-vue";
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 
+import { useFilterTextValidation } from "@/composables/filterTextValidation";
+import { useSerialTagSaves } from "@/composables/serialTagSaves";
 import localize from "@/utils/localization";
 
 import type {
@@ -72,6 +74,11 @@ const props = withDefaults(defineProps<Props>(), {
 // contains the current grid data provided by the corresponding api endpoint
 const gridData = ref();
 
+// one tag save queue per row id, so an older tag list of a row never lands after a newer one
+const tagSaves = new Map<unknown, ReturnType<typeof useSerialTagSaves>["saveTags"]>();
+// rows without an id have no id to look up, so their queue is keyed by the row object
+const rowTagSaves = new WeakMap<RowData, ReturnType<typeof useSerialTagSaves>["saveTags"]>();
+
 // message references
 const errorMessage = ref("");
 const operationMessage = ref("");
@@ -104,14 +111,10 @@ const sortDesc = ref(props.gridConfig ? props.gridConfig.sortDesc : false);
 const filterText = ref("");
 const showAdvanced = ref(false);
 const filterClass = props.gridConfig.filtering;
-const rawFilters = computed(() =>
-    Object.fromEntries(filterClass?.getFiltersForText(filterText.value, true, false) || []),
-);
-const validFilters = computed(() => filterClass?.getValidFilters(rawFilters.value, true).validFilters);
-const invalidFilters = computed(() => filterClass?.getValidFilters(rawFilters.value, true).invalidFilters);
-const isSurroundedByQuotes = computed(() => /^["'].*["']$/.test(filterText.value));
-const hasInvalidFilters = computed(
-    () => !isSurroundedByQuotes.value && Object.keys(invalidFilters.value || {}).length > 0,
+const { rawFilters, invalidFilters, hasInvalidFilters, validatedFilterText } = useFilterTextValidation(
+    filterClass,
+    filterText,
+    false,
 );
 
 // column filters stay reachable when the current filters match nothing
@@ -335,10 +338,35 @@ function onSort(sortKey: string) {
  */
 function onTagInput(data: RowData, tags: Array<string>, tagsHandler?: FieldHandler) {
     if (tagsHandler) {
-        tagsHandler({ ...data, tags: tags });
-        data.tags = tags;
+        tagSavesFor(data)(tags, async () => {
+            await tagsHandler({ ...data, tags: tags });
+            return tags;
+        });
     }
 }
+
+function tagSavesFor(data: RowData) {
+    const id = data.id;
+    let saveTags = id === undefined ? rowTagSaves.get(data) : tagSaves.get(id);
+    if (!saveTags) {
+        saveTags = useSerialTagSaves({
+            // looked up by id: a grid load during the saves replaces the row objects
+            setTags: (tags) => {
+                const rows: RowData[] = id === undefined ? [] : (gridData.value ?? []);
+                const row = rows.find((entry) => entry.id === id) ?? data;
+                row.tags = tags;
+            },
+            onFailed: () => getGridData(),
+        }).saveTags;
+        if (id === undefined) {
+            rowTagSaves.set(data, saveTags);
+        } else {
+            tagSaves.set(id, saveTags);
+        }
+    }
+    return saveTags;
+}
+
 function onFilter(filter?: string) {
     if (filter) {
         applyFilter(filter, true);
@@ -373,21 +401,6 @@ function showDetails(rowData: RowData, show: boolean) {
         expanded.value.delete(rowData);
     }
     expanded.value = new Set(expanded.value);
-}
-
-/**
- * A valid filter/query for the backend
- */
-function validatedFilterText() {
-    if (isSurroundedByQuotes.value) {
-        // the filterText is surrounded by quotes, remove them
-        return filterText.value.slice(1, -1);
-    } else if (Object.keys(rawFilters.value).length === 0) {
-        // there are no filters derived from the `filterText`
-        return filterText.value;
-    }
-    // there are valid filters derived from the `filterText`
-    return filterClass?.getFilterText(validFilters.value || {}, false, filterText.value) || "";
 }
 
 /**

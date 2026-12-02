@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useElementBounding, useEventListener, useScroll } from "@vueuse/core";
 import { storeToRefs } from "pinia";
-import { computed, type PropType, provide, reactive, type Ref, ref, watch, watchEffect } from "vue";
+import { computed, nextTick, type PropType, provide, reactive, type Ref, ref, watch, watchEffect } from "vue";
 
 import { DatatypesMapperModel } from "@/components/Datatypes/model";
 import { useFocusedNodes } from "@/components/Graph/composables/useFocusedNodes";
@@ -172,10 +172,18 @@ provide("transform", transform);
 
 watch(
     () => props.scrollToId,
-    () => {
-        if (props.scrollToId !== null) {
-            const scrollToPosition = stateStore.stepPosition[props.scrollToId];
-            const step = stepStore.getStep(props.scrollToId);
+    async (scrollToId) => {
+        if (scrollToId !== null) {
+            // Selecting a step can resize the canvas (the invocation view halves it to make room for the step
+            // details), so center the step in the canvas as it is laid out once that change is rendered.
+            await nextTick();
+            if (props.scrollToId !== scrollToId) {
+                return;
+            }
+            elementBounding.update();
+
+            const scrollToPosition = stateStore.stepPosition[scrollToId];
+            const step = stepStore.getStep(scrollToId);
 
             assertDefined(scrollToPosition);
             assertDefined(step);

@@ -5,10 +5,7 @@ API operations on a jobs.
 """
 
 import logging
-from datetime import (
-    date,
-    datetime,
-)
+from datetime import date
 from typing import (
     Annotated,
     Any,
@@ -292,8 +289,8 @@ class FastAPIJobs:
         view: JobIndexViewEnum = ViewQueryParam,
         tool_ids: list[str] | None = Depends(query_parameter_as_list(ToolIdQueryParam)),
         tool_ids_like: list[str] | None = Depends(query_parameter_as_list(ToolIdLikeQueryParam)),
-        date_range_min: datetime | date | None = DateRangeMinQueryParam,
-        date_range_max: datetime | date | None = DateRangeMaxQueryParam,
+        date_range_min: OffsetNaiveDatetime | date | None = DateRangeMinQueryParam,
+        date_range_max: OffsetNaiveDatetime | date | None = DateRangeMaxQueryParam,
         history_id: DecodedDatabaseIdField | None = HistoryIdQueryParam,
         workflow_id: DecodedDatabaseIdField | None = WorkflowIdQueryParam,
         invocation_id: DecodedDatabaseIdField | None = InvocationIdQueryParam,
@@ -598,6 +595,7 @@ class FastAPIJobs:
                 param_dump=param_dump,
                 job_state=payload.state,
                 history_id=payload.history_id,
+                dynamic_tool_id=tool.dynamic_tool_id,
             )
             if job:
                 jobs.append(job)

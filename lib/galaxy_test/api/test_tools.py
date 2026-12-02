@@ -379,6 +379,19 @@ class TestToolsApi(ApiTestCase, TestsTools):
             assert meta["offset"] == 50
             assert meta["has_more"] is False
 
+    @skip_without_tool("cat_default")
+    def test_build_data_input_with_default_location(self):
+        """A data parameter with a File default exposes its location to the form."""
+        with self.dataset_populator.test_history() as history_id:
+            self.dataset_populator.new_dataset(history_id, content="chr1\t1\t2", file_type="bed", wait=True)
+            response = self.dataset_populator._post(
+                "tools/cat_default/build", data={"history_id": history_id}, json=True
+            )
+            response.raise_for_status()
+            input_param = next(i for i in response.json()["inputs"] if i["name"] == "input1")
+            assert input_param["optional"] is False
+            assert input_param["default_location"].endswith("/test-data/1.bed")
+
     @skip_without_tool("cat1")
     def test_build_data_options_limit_clamped(self):
         """Server clamps requested ``limit`` to 500."""
@@ -635,6 +648,33 @@ class TestToolsApi(ApiTestCase, TestsTools):
             multirun = [e for e in matching if "map_over_type" in e]
             assert len(direct) == 1 and len(multirun) == 1, matching
             assert multirun[0]["map_over_type"] == "list", multirun[0]
+
+    @skip_without_tool("collection_list_or_nested_list_input")
+    def test_build_collection_options_pagination_keeps_direct_and_multirun_entries_together(self):
+        """The direct and multirun entries of one HDCA share a page, even past
+        the limit, so ``has_more`` (which counts HDCAs) never hides the second
+        one. An offset landing between them resumes at the multirun entry, so
+        clients must still merge pages by (src, id, map_over_type)."""
+        with self.dataset_populator.test_history() as history_id:
+            ll = self._create_hdca(history_id, "list_of_list")
+            flat = self._create_hdca(history_id, "list")
+
+            def page(offset, limit, search=None):
+                spec = {"offset": offset, "limit": limit, "search": search}
+                f1 = self._build_tool_param(
+                    "collection_list_or_nested_list_input",
+                    history_id,
+                    options_pagination={"f1": {"hdca": spec}},
+                )
+                entries = [(e["id"], e.get("map_over_type")) for e in f1["options"]["hdca"]]
+                return entries, f1["options_meta"]["hdca"]["has_more"]
+
+            both = [(ll["id"], None), (ll["id"], "list")]
+            # the nested list is the last listed HDCA: its multirun entry would be unreachable if split off
+            assert page(0, 1, search=ll["name"]) == (both, False)
+            assert page(0, 2)[0] == [(flat["id"], None), *both]
+            assert page(1, 1)[0] == both
+            assert page(2, 1)[0] == [(ll["id"], "list")]
 
     @skip_without_tool("collection_paired_test")
     def test_build_collection_options_unmappable_excluded(self):
@@ -2407,6 +2447,62 @@ class TestToolsApi(ApiTestCase, TestsTools):
         response = self._run("multi_select", history_id, inputs)
         self._assert_status_code_is(response, 400)
 
+    @skip_without_tool("color_param")
+    def test_color_param_rejects_non_color(self, history_id):
+        # ensure_color_valid accepts any CSS color (e.g. "#fff"), but rgb="true" needs six hex digits.
+        non_colors = ("#fff'; id; '", "red;id", "re d", "$(id)", "#gggggg")
+        for name, values in (("color_default", non_colors), ("color_rgb", (*non_colors, "#fff"))):
+            for value in values:
+                response = self._run("color_param", history_id, {name: value})
+                self._assert_status_code_is(response, 400)
+                assert name in response.json()["err_data"]
+
+    @skip_without_tool("color_param")
+    def test_color_param_rgb_rejects_color_name(self, history_id):
+        response = self._run("color_param", history_id, {"color_rgb": "grey"})
+        self._assert_status_code_is(response, 400)
+        assert "color_rgb" in response.json()["err_data"]
+
+    @skip_without_tool("color_param")
+    def test_color_param_required_rejects_null(self, history_id):
+        response = self._run("color_param", history_id, {"color_default": None})
+        self._assert_status_code_is(response, 400)
+        assert "color_default" in response.json()["err_data"]
+
+    @skip_without_tool("color_param")
+    def test_color_param_accepts_uppercase_hex(self, history_id):
+        response = self._run(
+            "color_param", history_id, {"color_default": "#AABBCC", "color_rgb": "#AABBCC"}, assert_ok=True
+        )
+        outputs = response["outputs"]
+        self.dataset_populator.wait_for_history(history_id, assert_ok=True)
+        assert self.dataset_populator.get_history_dataset_content(history_id, dataset=outputs[0]).strip() == "#AABBCC"
+        assert (
+            self.dataset_populator.get_history_dataset_content(history_id, dataset=outputs[1]).strip()
+            == "(170, 187, 204)"
+        )
+
+    @skip_without_tool("gx_color")
+    def test_color_param_accepts_color_name(self, history_id):
+        response = self._run("gx_color", history_id, {"parameter": "goldenrod"}, assert_ok=True)
+        self.dataset_populator.wait_for_history(history_id, assert_ok=True)
+        content = self.dataset_populator.get_history_dataset_content(history_id, dataset=response["outputs"][0])
+        assert content.strip() == "goldenrod"
+
+    @skip_without_tool("gx_color_optional")
+    def test_color_param_optional_unset(self, history_id):
+        response = self._run("gx_color_optional", history_id, {"parameter": None}, assert_ok=True)
+        self.dataset_populator.wait_for_history(history_id, assert_ok=True)
+        content = self.dataset_populator.get_history_dataset_content(history_id, dataset=response["outputs"][0])
+        assert content.strip() == "None"
+
+    @skip_without_tool("gx_color")
+    def test_color_param_required_accepts_empty(self, history_id):
+        response = self._run("gx_color", history_id, {"parameter": ""}, assert_ok=True)
+        self.dataset_populator.wait_for_history(history_id, assert_ok=True)
+        content = self.dataset_populator.get_history_dataset_content(history_id, dataset=response["outputs"][0])
+        assert content.strip() == ""
+
     @skip_without_tool("column_param")
     def test_column_legal_values(self, history_id):
         new_dataset1 = self.dataset_populator.new_dataset(history_id, content="#col1\tcol2", wait=True)
@@ -3429,6 +3525,40 @@ class TestToolsApi(ApiTestCase, TestsTools):
             tool_request_id = response.json()["tool_request_id"]
             assert self.dataset_populator.wait_on_tool_request(tool_request_id)
             self.dataset_populator.wait_for_history(history_id, assert_ok=True)
+
+    @skip_without_tool("collection_creates_list")
+    def test_can_map_over_dce_on_collection_param(self):
+        with self.dataset_populator.test_history() as history_id:
+            inner_list_ids = [
+                self.dataset_collection_populator.create_list_in_history(history_id, wait=True).json()[
+                    "output_collections"
+                ][0]["id"]
+                for _ in range(2)
+            ]
+            list_of_lists_id = self.dataset_collection_populator.create_nested_collection(
+                history_id, collection_type="list:list", collection=inner_list_ids
+            ).json()["id"]
+            outer = self.dataset_collection_populator.create_nested_collection(
+                history_id, collection_type="list:list:list", collection=[list_of_lists_id]
+            ).json()
+            dce = outer["elements"][0]
+            assert dce["object"]["collection_type"] == "list:list"
+
+            inputs = {
+                "input1": {
+                    "batch": True,
+                    "values": [{"src": "dce", "id": dce["id"], "map_over_type": "list"}],
+                },
+            }
+            response_object = self._run("collection_creates_list", history_id, inputs, assert_ok=True)
+            assert len(response_object["jobs"]) == 2
+            assert len(response_object["implicit_collections"]) == 1
+            self.dataset_populator.wait_for_jobs(response_object["jobs"], assert_ok=True)
+            implicit = self.dataset_populator.get_history_collection_details(
+                history_id, content_id=response_object["implicit_collections"][0]["id"], wait=False
+            )
+            assert implicit["collection_type"] == "list:list"
+            assert [e["element_identifier"] for e in implicit["elements"]] == ["test0", "test1"]
 
     @skip_without_tool("identifier_source")
     def test_default_identifier_source_map_over(self):

@@ -118,6 +118,13 @@ from galaxy.tools._types import (
     ToolStateDumpedToJsonInternalT,
     ToolStateJobInstancePopulatedT,
 )
+from galaxy.tools.job_parameters import (
+    CHROM_INFO,
+    DATA_MANAGER_MODE,
+    DBKEY,
+    element_identifier_parameter,
+    is_element_identifier_parameter,
+)
 from galaxy.util import (
     defaultdict,
     ExecutionTimer,
@@ -489,12 +496,18 @@ class JobSearch:
         history_id: int | None = None,
         require_name_match: bool = True,
         element_identifiers: dict[str, str] | None = None,
+        *,
+        dynamic_tool_id: int | None,
     ) -> Job | None:
         """Search for jobs producing same results using the 'inputs' part of a tool POST.
 
         ``element_identifiers`` maps input names to the element identifiers the request saw, for inputs
         that ``param`` holds as plain datasets. When given, the job must have seen the same identifiers,
         even if ``require_name_match`` is False.
+
+        ``dynamic_tool_id`` is the stored revision of a dynamic (e.g. user-defined) tool. Revisions share
+        ``tool_id`` and ``tool_version``, so only a job run with the same revision can be reused; ``None``
+        matches only jobs of tools that are not dynamic.
         """
         input_data: dict[str, list[dict[str, Any]]] = defaultdict(list)
 
@@ -546,6 +559,7 @@ class JobSearch:
             history_id=history_id,
             require_name_match=require_name_match,
             require_identifier_match=require_name_match or element_identifiers is not None,
+            dynamic_tool_id=dynamic_tool_id,
         )
 
     def __search(
@@ -560,6 +574,8 @@ class JobSearch:
         history_id: int | None = None,
         require_name_match: bool = True,
         require_identifier_match: bool = True,
+        *,
+        dynamic_tool_id: int | None,
     ) -> Job | None:
         search_timer = ExecutionTimer()
 
@@ -625,7 +641,9 @@ class JobSearch:
                     return None
 
         stmt = stmt.where(*data_conditions).group_by(model.Job.id, *used_ids)
-        stmt = self._filter_jobs(stmt, tool_id, user.id, tool_version, job_state, wildcard_param_dump, history_id)
+        stmt = self._filter_jobs(
+            stmt, tool_id, user.id, tool_version, job_state, wildcard_param_dump, history_id, dynamic_tool_id
+        )
         stmt = self._exclude_jobs_with_deleted_outputs(stmt)
 
         for job in self.sa_session.execute(stmt):
@@ -650,10 +668,10 @@ class JobSearch:
                     if v == {"__class__": "RuntimeValue"}:
                         # TODO: verify this is always None. e.g. run with runtime input input
                         v = None
-                    elif k.endswith("|__identifier__"):
+                    elif is_element_identifier_parameter(k):
                         # We've taken care of this while constructing the conditions based on ``input_data`` above
                         continue
-                    elif k == "chromInfo" and "?.len" in v:
+                    elif k == CHROM_INFO and "?.len" in v:
                         continue
                     elif k in self.IGNORED_NON_JOB_PARAMETERS:
                         continue
@@ -678,13 +696,13 @@ class JobSearch:
             for parameter in job.parameters:
                 if parameter.name.startswith("__"):
                     continue
-                if parameter.name in {"chromInfo", "dbkey"} or parameter.name.endswith("|__identifier__"):
+                if parameter.name in (CHROM_INFO, DBKEY) or is_element_identifier_parameter(parameter.name):
                     continue
                 n_parameters += 1
             if not n_parameters == sum(
                 1
                 for k in param_dump
-                if not k.startswith("__") and not k.endswith("|__identifier__") and k not in {"chromInfo", "dbkey"}
+                if not k.startswith("__") and not is_element_identifier_parameter(k) and k not in (CHROM_INFO, DBKEY)
             ):
                 continue
             log.info("Found equivalent job %s", search_timer)
@@ -701,6 +719,7 @@ class JobSearch:
         job_state: JobStatesT | None,
         wildcard_param_dump,
         history_id: int | None,
+        dynamic_tool_id: int | None,
     ) -> "Select[tuple[int]]":
         """Build subquery that selects a job with correct job parameters."""
         # Apply job-level filters BEFORE the CTE so they are included in the
@@ -719,6 +738,11 @@ class JobSearch:
         )
         if tool_version:
             stmt = stmt.where(Job.tool_version == str(tool_version))
+        # Dynamic tool revisions share tool_id and tool_version, so the revision has to match too.
+        if dynamic_tool_id is None:
+            stmt = stmt.where(Job.dynamic_tool_id.is_(None))
+        else:
+            stmt = stmt.where(Job.dynamic_tool_id == dynamic_tool_id)
 
         if history_id is not None:
             stmt = stmt.where(Job.history_id == history_id)
@@ -752,10 +776,10 @@ class JobSearch:
             if v == {"__class__": "RuntimeValue"}:
                 # TODO: verify this is always None. e.g. run with runtime input input
                 v = None
-            elif k.endswith("|__identifier__"):
+            elif is_element_identifier_parameter(k):
                 # We've taken care of this while constructing the conditions based on ``input_data`` above
                 continue
-            elif k == "chromInfo" and "?.len" in v:
+            elif k == CHROM_INFO and "?.len" in v:
                 continue
             elif k in self.IGNORED_NON_JOB_PARAMETERS:
                 # TODO: really need to separate this.
@@ -858,7 +882,7 @@ class JobSearch:
         if require_name_match:
             hda_history_join_conditions.append(e.name == c.name)
             name_condition.append(b.name == c.name)
-        identifier_key = f"{k}|__identifier__"
+        identifier_key = element_identifier_parameter(k)
         if identifier:
             stmt = stmt.join(d)
             data_conditions.append(
@@ -2202,13 +2226,32 @@ def get_output_name(tool, output, params):
         pass
 
 
+def _own_output_dataset_collection_instances(
+    job: model.Job,
+) -> list[model.JobToOutputDatasetCollectionAssociation]:
+    """Return the HDCA outputs of ``job``, minus the collections of the map-over it belongs to.
+
+    Map-over execution associates each implicit output collection with every job of the
+    map-over, but each of those jobs produced only one element of it.
+    """
+    icj_association = job.implicit_collection_jobs_association
+    if icj_association is None:
+        return job.output_dataset_collection_instances
+    return [
+        association
+        for association in job.output_dataset_collection_instances
+        if association.dataset_collection_instance.implicit_collection_jobs_id
+        != icj_association.implicit_collection_jobs_id
+    ]
+
+
 def summarize_job_outputs(job: model.Job, tool, params):
     outputs = defaultdict(list)
     output_labels = {}
     possible_outputs = (
         ("hda", "dataset_id", job.output_datasets),
         ("ldda", "ldda_id", job.output_library_datasets),
-        ("hdca", "dataset_collection_id", job.output_dataset_collection_instances),
+        ("hdca", "dataset_collection_id", _own_output_dataset_collection_instances(job)),
     )
     for src, attribute, output_associations in possible_outputs:
         output_associations = cast(list, output_associations)  # during iteration, mypy sees it as object
@@ -2342,8 +2385,9 @@ class JobSubmitter:
     def queue_jobs(self, tool: Tool, request: QueueJobs) -> None:
         tool_request: ToolRequest = self._tool_request(request.tool_request_id)
         sa_session = self.app.model.context
-        if request.dynamic_tool_id:
-            tool.dynamic_tool = sa_session.get(DynamicTool, request.dynamic_tool_id)
+        # Requests for this revision (or non-dynamic tools with this source) share the cached tool; overwrite both.
+        tool.dynamic_tool = sa_session.get(DynamicTool, request.dynamic_tool_id) if request.dynamic_tool_id else None
+        tool.dynamic_tool_id = request.dynamic_tool_id
         try:
             request_context = self._context(tool_request, request)
             target_history = request_context.history
@@ -2362,7 +2406,7 @@ class JobSubmitter:
                         f"Failed to fetch dataset from '{to_materialize.request.url}'"
                     )
             if request.data_manager_mode:
-                tool_request.request["__data_manager_mode"] = request.data_manager_mode
+                tool_request.request[DATA_MANAGER_MODE] = request.data_manager_mode
             credentials_context = (
                 CredentialsContext(root=cast(Any, request.credentials_context)) if request.credentials_context else None
             )

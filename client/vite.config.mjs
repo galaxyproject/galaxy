@@ -8,6 +8,7 @@ import vue from "@vitejs/plugin-vue";
 import { defineConfig } from "vite";
 
 import { buildMetadataPlugin } from "./vite-plugin-build-metadata.js";
+import { entryLoaderPlugin } from "./vite-plugin-entry-loader.js";
 import { galaxyDevServerPlugin } from "./vite-plugin-galaxy-dev-server.js";
 import { galaxyLegacyPlugin } from "./vite-plugin-galaxy-legacy.js";
 import { legacyLibrariesFirstPlugin } from "./vite-plugin-legacy-libraries-first.js";
@@ -58,10 +59,6 @@ export default defineConfig(({ command }) => ({
         // the vue-router 3 component, which renders nothing under Vue 3.
         dedupe: ["vue-router"],
         alias: [
-            // Use @vue/compat for Vue 2 compatibility mode
-            { find: "vue", replacement: "@vue/compat" },
-            // Also alias the direct Vue 2 dist path that some libraries use
-            { find: "vue/dist/vue.esm.js", replacement: "@vue/compat" },
             // galaxy-ui is internal-only (no library build) and always
             // resolved from source -- the main client consumes the .vue
             // files directly. Exact match: subpaths such as tokens.css resolve
@@ -114,6 +111,7 @@ export default defineConfig(({ command }) => ({
         ViteYaml(), // YAML file support
         galaxyLegacyPlugin(), // Handle legacy module resolution
         buildMetadataPlugin(), // Generate build metadata (replaces DumpMetaPlugin)
+        entryLoaderPlugin(), // Emit <entry>.bundled.js loaders for the hashed entry chunks
         d3v3CompatPlugin(), // Fix D3 v3 ES module compatibility
         // Inject imports for Buffer
         // jQuery is set up as window.$ and window.jQuery by libs.bundled.js
@@ -159,7 +157,8 @@ export default defineConfig(({ command }) => ({
                 widgets: resolve(__dirname, "src/entry/widgets/index.ts"),
             },
             output: {
-                entryFileNames: "[name].bundled.js",
+                // Hashed, so the loaders and lazy chunks import the entry by one URL
+                entryFileNames: "[name]-[hash].js",
                 chunkFileNames: "[name]-[hash].js",
                 // CSS should be named 'base.css' to match what templates expect
                 assetFileNames: (assetInfo) => {

@@ -209,6 +209,10 @@ describe("filtering", () => {
             "hid<299 create_time<11-09-1981",
         );
         expect(HistoryFilters.setFilterValue("hid<299", "a_created_time_gt", "11-09-1981")).toEqual("hid<299");
+        // setting the same value again removes it, whatever the case of the value
+        expect(HistoryFilters.setFilterValue("tag:test", "tag", "test")).toEqual("");
+        expect(HistoryFilters.setFilterValue("", "tag", "GFF3")).toEqual("tag:GFF3");
+        expect(HistoryFilters.setFilterValue("tag:GFF3", "tag", "GFF3")).toEqual("");
     });
     test("validate filtering of a history item", () => {
         const item = {
@@ -516,5 +520,38 @@ describe("plain text next to a MultiTags filter (history list advanced search)",
             name: "abc",
             tag: ["mytag"],
         });
+    });
+});
+
+describe("plain text without an autoFilterKey (workflow list)", () => {
+    const filters = new Filtering(
+        {
+            name: { handler: contains("name"), menuItem: true },
+            tag: { type: "MultiTags", handler: contains("tag", "tag"), menuItem: true },
+            deleted: { type: Boolean, boolType: "is", handler: equals("deleted", "deleted"), menuItem: true },
+        },
+        undefined,
+        false,
+    );
+    const parsed = (text) => Object.fromEntries(filters.getFiltersForText(text, true, false));
+
+    test("plain words are kept when the query is rebuilt from its filters", () => {
+        expect(filters.getFilterText(parsed("rna tag:qc"), true, "rna tag:qc")).toBe("rna tag:qc");
+        expect(filters.getFilterText(parsed("rna seq is:deleted"), true, "rna seq is:deleted")).toBe(
+            "rna seq is:deleted",
+        );
+    });
+
+    test("setting a filter keeps the words already typed", () => {
+        expect(filters.applyFiltersToText({ tag: ["qc"] }, "rna")).toBe("rna tag:qc");
+        expect(filters.setFilterValue("rna", "deleted", true)).toBe("rna is:deleted");
+    });
+
+    test("removing a filter keeps the words already typed", () => {
+        expect(filters.applyFiltersToText({ tag: undefined }, "rna tag:qc", true)).toBe("rna");
+    });
+
+    test("without the typed text, only the filters are written", () => {
+        expect(filters.getFilterText(parsed("rna tag:qc"), true)).toBe("tag:qc");
     });
 });

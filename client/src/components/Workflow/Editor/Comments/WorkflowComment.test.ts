@@ -1,8 +1,8 @@
 import { createTestingPinia } from "@pinia/testing";
-import { emittedArg, suppressErrorForCustomIcons } from "@tests/vitest/helpers";
+import { emittedArg } from "@tests/vitest/helpers";
 import { mount, shallowMount } from "@vue/test-utils";
 import { setActivePinia } from "pinia";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { nextTick, reactive, ref } from "vue";
 
 import { sanitizeHtml } from "@/directives/sanitizeHtml";
@@ -69,10 +69,6 @@ describe("WorkflowComment", () => {
         data: {},
     };
 
-    beforeEach(() => {
-        suppressErrorForCustomIcons();
-    });
-
     it("changes position and size reactively", async () => {
         const wrapper = shallowMount(WorkflowComment as any, {
             props: {
@@ -80,8 +76,10 @@ describe("WorkflowComment", () => {
                 scale: 1,
                 rootOffset: {},
             },
-            provide: {
-                transform: mockTransform,
+            global: {
+                provide: {
+                    transform: mockTransform,
+                },
             },
         });
 
@@ -124,8 +122,10 @@ describe("WorkflowComment", () => {
                 scale: 1,
                 rootOffset: {},
             },
-            provide: {
-                transform: mockTransform,
+            global: {
+                provide: {
+                    transform: mockTransform,
+                },
             },
         });
 
@@ -150,8 +150,10 @@ describe("WorkflowComment", () => {
                 scale: 1,
                 rootOffset: {},
             },
-            provide: {
-                transform: mockTransform,
+            global: {
+                provide: {
+                    transform: mockTransform,
+                },
             },
         });
 
@@ -180,8 +182,10 @@ describe("WorkflowComment", () => {
                 scale: 1,
                 rootOffset: {},
             },
-            provide: {
-                transform: mockTransform,
+            global: {
+                provide: {
+                    transform: mockTransform,
+                },
             },
         });
 
@@ -197,7 +201,7 @@ describe("WorkflowComment", () => {
             vi.mocked(sanitizeHtml).mockImplementation((html) => `<span class="sanitized">${html}</span>`);
             return mount(WorkflowComment as any, {
                 propsData: { comment: { ...comment, type, data }, scale: 1, rootOffset: {} },
-                provide: { transform: mockTransform },
+                global: { provide: { transform: mockTransform } },
             });
         }
 

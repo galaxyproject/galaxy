@@ -10,6 +10,7 @@ import { loadWorkflows, undeleteWorkflow, unshareWorkflowWithMe, type WorkflowSu
 import { getWorkflowFilters, helpHtml } from "@/components/Workflow/List/workflowFilters";
 import { deleteWorkflow, updateWorkflow } from "@/components/Workflow/workflows.services";
 import { useConfirmDialog } from "@/composables/confirmDialog";
+import { useFilterTextValidation } from "@/composables/filterTextValidation";
 import { useSelectedItems } from "@/composables/selectedItems/selectedItems";
 import { Toast } from "@/composables/toast";
 import { useUserStore } from "@/stores/userStore";
@@ -60,6 +61,7 @@ const filterText = ref("");
 const totalWorkflows = ref(0);
 const showAdvanced = ref(false);
 const listHeader = ref<any>(null);
+const workflowCardList = ref<InstanceType<typeof WorkflowCardList> | null>(null);
 const showBulkAddTagsModal = ref(false);
 const bulkTagsLoading = ref(false);
 const bulkDeleteOrRestoreLoading = ref(false);
@@ -101,13 +103,7 @@ const bookmarkButtonTitle = computed(() =>
 );
 
 const workflowFilters = computed(() => getWorkflowFilters(props.activeList, userStore.isAnonymous));
-const rawFilters = computed(() =>
-    Object.fromEntries(workflowFilters.value.getFiltersForText(filterText.value, true, false)),
-);
-const validFilters = computed(() => workflowFilters.value.getValidFilters(rawFilters.value, true).validFilters);
-const invalidFilters = computed(() => workflowFilters.value.getValidFilters(rawFilters.value, true).invalidFilters);
-const isSurroundedByQuotes = computed(() => /^["'].*["']$/.test(filterText.value));
-const hasInvalidFilters = computed(() => !isSurroundedByQuotes.value && Object.keys(invalidFilters.value).length > 0);
+const { invalidFilters, hasInvalidFilters, validatedFilterText } = useFilterTextValidation(workflowFilters, filterText);
 const indeterminateSelected = computed(() => selectedWorkflowIds.value.length > 0 && !allSelected.value);
 const allSelected = computed(
     () => selectedWorkflowIds.value.length !== 0 && selectedWorkflowIds.value.length === workflowsLoaded.value.length,
@@ -242,18 +238,8 @@ async function load(overlayLoading = false, silent = false) {
 async function onPageChange(page: number) {
     offset.value = (page - 1) * limit.value;
     await load(true);
-}
-
-function validatedFilterText() {
-    if (isSurroundedByQuotes.value) {
-        // the `filterText` is surrounded by quotes, remove them
-        return filterText.value.slice(1, -1);
-    } else if (Object.keys(rawFilters.value).length === 0) {
-        // there are no filters derived from the `filterText`
-        return filterText.value;
-    }
-    // there are valid filters derived from the `filterText`
-    return workflowFilters.value.getFilterText(validFilters.value, true);
+    // the card list keeps its scroll position across pages otherwise
+    workflowCardList.value?.scrollToTop();
 }
 
 function onSelectWorkflow(w: WorkflowSummary) {
@@ -452,6 +438,8 @@ watch([filterText, sortBy, sortDesc], async () => {
     resetSelection();
 
     await load(true);
+
+    workflowCardList.value?.scrollToTop();
 });
 
 onMounted(() => {
@@ -566,6 +554,7 @@ onMounted(() => {
         </span>
         <GOverlay v-else id="workflow-cards" :show="overlay" class="cards-list">
             <WorkflowCardList
+                ref="workflowCardList"
                 :workflows="workflowsLoaded"
                 :published-view="published"
                 :shared-with-me-view="sharedWithMe"

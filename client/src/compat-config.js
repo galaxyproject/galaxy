@@ -9,8 +9,8 @@ import { configureCompat } from "vue";
 // way in both.
 //
 // Galaxy code runs with Vue 3 semantics. The Vue 2 libraries (bootstrap-vue,
-// vue-json-pretty 1.x, @handsontable/vue 2.x) are put back on MODE 2 for their
-// own components by legacy-libraries.js. Most of what's left on here is what
+// vue-json-pretty 1.x) are put back on MODE 2 for their own components by
+// legacy-libraries.js. Most of what's left on here is what
 // those libraries need where compat doesn't look at their component: global
 // APIs (no component at all), plus COMPONENT_FUNCTIONAL and
 // INSTANCE_EVENT_EMITTER, which compat checks on the Galaxy component around
@@ -20,7 +20,7 @@ import { configureCompat } from "vue";
 // other per-component flag on here: a global `true` also reaches the Vue 3
 // libraries that opt in with only `{ MODE: 3 }` (vue-multiselect, vue-router's
 // RouterLink, ...).
-configureCompat({
+export const GLOBAL_COMPAT_CONFIG = Object.freeze({
     MODE: 3,
     // bootstrap-vue builds every one of its components with Vue.extend.
     GLOBAL_EXTEND: true,
@@ -47,3 +47,5 @@ configureCompat({
     // function is a Vue 3 functional component (lucide icons) in their slots too.
     COMPONENT_ASYNC: false,
 });
+
+configureCompat(GLOBAL_COMPAT_CONFIG);

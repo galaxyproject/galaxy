@@ -333,6 +333,35 @@ class TestWorkflowEditor(SeleniumTestCase, RunsWorkflows, UsesWorkflowAssertions
         self.screenshot("workflow_editor_data_input_deleted")
 
     @selenium_test
+    def test_data_input_default_location(self):
+        name = self._get_random_name()
+        workflow_id = self.workflow_populator.upload_yaml_workflow(
+            """class: GalaxyWorkflow
+inputs:
+  input1: data
+steps: []
+""",
+            name=name,
+        )
+        self.workflow_editor_open_with_name(name)
+        editor = self.components.workflow_editor
+        editor.node._(label="input1").title.wait_for_and_click()
+        location = "https://example.org/reference.tsv"
+        editor.default_location_input.wait_for_and_clear_and_send_keys(location)
+        self.save_after_node_form_changes()
+
+        workflow = self.workflow_populator.download_workflow(workflow_id, style="editor")
+        assert workflow["steps"]["0"]["in"]["input"]["default"] == {"class": "File", "location": location}
+
+        self.workflow_editor_open_with_name(name)
+        editor.node._(label="input1").title.wait_for_and_click()
+        assert editor.default_location_input.wait_for_value() == location
+        editor.default_location_input.wait_for_and_clear()
+        self.save_after_node_form_changes()
+        workflow = self.workflow_populator.download_workflow(workflow_id, style="editor")
+        assert not workflow["steps"]["0"].get("in")
+
+    @selenium_test
     def test_collection_input(self):
         editor = self.components.workflow_editor
 
@@ -545,6 +574,39 @@ steps:
         self.workflow_editor_remove_node("input1")
         self.sleep_for(self.wait_types.UX_RENDER)
         self.screenshot("workflow_editor_parameter_input_deleted")
+
+    @selenium_test
+    def test_step_input_default_survives_save_until_form_changes_it(self):
+        name = self._get_random_name()
+        workflow_id = self.workflow_populator.upload_yaml_workflow(
+            """
+class: GalaxyWorkflow
+steps:
+  int_step:
+    tool_id: gx_int
+    in:
+      parameter:
+        default: 7
+""",
+            name=name,
+        )
+        self.workflow_index_open()
+        self.workflow_index_open_with_name(name)
+        parameter_input = self.components.tool_form.parameter_input(parameter="parameter")
+
+        self.workflow_editor_set_node_annotation("unrelated edit", node="int_step")
+        self.assert_workflow_has_changes_and_save()
+        step = self.workflow_populator.download_workflow(workflow_id)["steps"]["0"]
+        assert step["annotation"] == "unrelated edit"
+        assert step.get("in") == {"parameter": {"default": 7}}
+        assert parameter_input.wait_for_value() == "7"
+
+        parameter_input.wait_for_and_clear_and_send_keys("3")
+        self.sleep_for(self.wait_types.UX_RENDER)
+        self.assert_workflow_has_changes_and_save()
+        step = self.workflow_populator.download_workflow(workflow_id)["steps"]["0"]
+        assert step.get("in") is None
+        assert json.loads(step["tool_state"])["parameter"] == "3"
 
     @selenium_test
     def test_non_data_connections(self):
@@ -1456,6 +1518,39 @@ steps:
         node.wait_for_and_click()
 
     @selenium_test
+    def test_undo_subworkflow_upgrade(self):
+        workflow_populator = self.workflow_populator
+        name = self._get_random_name()
+        workflow_id = workflow_populator.upload_yaml_workflow(WORKFLOW_NESTED_SIMPLE, name=name)
+        nested_content_id = workflow_populator.download_workflow(workflow_id, style="editor")["steps"]["2"][
+            "content_id"
+        ]
+        nested_workflow = workflow_populator._get(f"workflows/{nested_content_id}", data={"instance": True}).json()
+        with workflow_populator.export_for_update(nested_workflow["id"]) as nested_dict:
+            tool_state = json.loads(nested_dict["steps"]["1"]["tool_state"])
+            tool_state["num_lines"] = "2"
+            nested_dict["steps"]["1"]["tool_state"] = json.dumps(tool_state)
+
+        def saved_num_lines():
+            saved = workflow_populator.download_workflow(workflow_id)
+            return json.loads(saved["steps"]["2"]["subworkflow"]["steps"]["1"]["tool_state"])["num_lines"]
+
+        self.workflow_editor_open_with_name(name)
+        editor = self.components.workflow_editor
+        editor.tool_bar.auto_layout.wait_for_and_click()
+        self._wait_for_unsaved_changes()
+        self.assert_workflow_has_changes_and_save()
+        editor.node._(label="nested_workflow").wait_for_and_click()
+        editor.upgrade_subworkflow.wait_for_and_click()
+        self._wait_on(lambda: saved_num_lines() == "2", "the upgraded sub-workflow to be saved")
+
+        editor.tool_bar.changes.wait_for_and_click()
+        editor.latest_change.wait_for_and_click()
+        self._wait_for_unsaved_changes()
+        self.assert_workflow_has_changes_and_save()
+        self._wait_on(lambda: saved_num_lines() == "1", "the undone sub-workflow upgrade to be saved")
+
+    @selenium_test
     def test_editor_duplicate_node(self):
         workflow_id = self.workflow_populator.upload_yaml_workflow(WORKFLOW_SIMPLE_CAT_TWICE)
         self.workflow_index_open()
@@ -1563,6 +1658,10 @@ steps:
         self.assert_workflow_has_changes_and_save()
         workflow = self._download_current_workflow()
         assert len(workflow["steps"]) == 3
+
+    def _wait_for_unsaved_changes(self):
+        save_button = self.components.workflow_editor.save_button
+        self._wait_on(lambda: not save_button.has_class("g-disabled"), "the editor to report unsaved changes")
 
     def _current_collection_type(self):
         workflow = self._download_current_workflow()

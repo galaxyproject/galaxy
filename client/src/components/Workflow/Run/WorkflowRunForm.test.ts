@@ -1,5 +1,5 @@
 import { createTestingPinia } from "@pinia/testing";
-import { getLocalVue, nth, suppressDebugConsole } from "@tests/vitest/helpers";
+import { getLocalVue, nth, suppressDebugConsole, withPlugins } from "@tests/vitest/helpers";
 import { mount, type VueWrapper } from "@vue/test-utils";
 import flushPromises from "flush-promises";
 import { setActivePinia } from "pinia";
@@ -54,10 +54,7 @@ function mountForm(canMutateCurrentHistory = true) {
             model: new WorkflowRunModel(JSON.parse(JSON.stringify(sampleRunData1))),
             canMutateCurrentHistory,
         },
-        global: {
-            ...globalConfig,
-            plugins: [...(globalConfig.plugins ?? []), pinia],
-        },
+        global: withPlugins(globalConfig, pinia),
     });
 }
 
@@ -139,6 +136,14 @@ describe("WorkflowRunForm", () => {
             on_complete: [{ send_notification: {} }],
         });
         expect(wrapper.emitted("submissionSuccess")).toEqual([[[{ id: "invocation_id" }]]]);
+    });
+
+    it("omits unset data inputs but keeps cleared parameter inputs", async () => {
+        const wrapper = mountForm();
+        findStep(wrapper, "0").vm.$emit("onChange", "0", { input: null });
+        findStep(wrapper, "4").vm.$emit("onChange", "4", { input: null });
+        await run(wrapper);
+        expect(vi.mocked(invokeWorkflow).mock.calls[0]![1].inputs).toEqual({ 4: null });
     });
 
     it("sends results to a new history when requested", async () => {

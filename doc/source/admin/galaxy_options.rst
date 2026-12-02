@@ -5401,9 +5401,7 @@
     If set to ``remote`` the tool command line will be built as part
     of the submitted job. Note that ``remote`` is a beta setting that
     will be useful for materializing deferred datasets as part of the
-    submitted job. Note also that you have to set
-    ``metadata_strategy`` to ``extended`` if you set this option to
-    ``remote``.
+    submitted job. The job then needs a Galaxy runtime where it runs.
 :Default: ``local``
 :Type: str
 
@@ -6389,7 +6387,8 @@
     or audit-table polling as a fallback for SQLite); entry-point
     changes are dispatched directly from the code paths that mutate
     them; in-app notifications and broadcasts are pushed when
-    ``enable_notification_system`` is also true. When disabled,
+    ``enable_notification_system`` is also true. Workflow invocation
+    and job changes are pushed as they are committed. When disabled,
     polling remains the source of updates for all three. See the admin
     guide "Server-Sent Events for real-time updates" for the full
     architecture, monitoring guidance and proxy configuration.

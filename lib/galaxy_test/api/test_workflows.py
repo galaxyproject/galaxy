@@ -1152,6 +1152,120 @@ steps:
             check_label_and_uuid(order_index, step_dict)
             assert step_dict["position"] == original_positions[order_index]
 
+    def _save_from_editor(self, workflow_id, editor_workflow):
+        """PUT an editor-style workflow back with the keys and flag the workflow editor sends on save."""
+        client_keys = ["steps", "report", "license", "creator", "annotation", "name", "comments", "tags"]
+        client_keys += ["readme", "help", "logo_url", "doi"]
+        put_response = self.workflow_populator.update_workflow_fields(
+            workflow_id,
+            {"workflow": {key: editor_workflow.get(key) for key in client_keys}, "from_tool_form": True},
+        )
+        self._assert_status_code_is(put_response, 200)
+
+    def _change_editor_tool_form(self, editor_step, inputs):
+        """Change tool form values the way the workflow editor does: build the module, then update the step."""
+        module = self.workflow_populator.build_module("tool", content_id=editor_step["content_id"], inputs=inputs)
+        for key in ["inputs", "outputs", "config_form", "tool_state", "errors"]:
+            editor_step[key] = module[key]
+
+    @skip_without_tool("random_lines1")
+    def test_update_from_editor_keeps_data_step_input_default(self, test_http_server):
+        location = test_http_server.get_url(
+            remote_url="https://raw.githubusercontent.com/galaxyproject/galaxy/dev/test-data/1.bed",
+            body="chr1\t147962192\t147962580\tCCDS989.1_cds_0_0_chr1_147962193_r\t0\t-\n",
+        )
+        workflow_id = self._upload_yaml_workflow(f"""
+class: GalaxyWorkflow
+steps:
+  random_lines:
+    tool_id: random_lines1
+    in:
+      input:
+        default:
+          class: File
+          basename: a file
+          format: txt
+          location: {location}
+      num_lines:
+        default: 2
+""")
+        data_default = self._download_workflow(workflow_id)["steps"]["0"]["in"]["input"]
+        editor_workflow = self._download_workflow(workflow_id, style="editor")
+        form_inputs = {"num_lines": "3", "input": {"__class__": "RuntimeValue"}}
+        self._change_editor_tool_form(editor_workflow["steps"]["0"], form_inputs)
+        self._save_from_editor(workflow_id, editor_workflow)
+
+        assert self._download_workflow(workflow_id)["steps"]["0"]["in"] == {"input": data_default}
+
+    @skip_without_tool("gx_text")
+    def test_update_from_editor_keeps_numeric_text_step_input_default(self):
+        workflow_id = self._upload_yaml_workflow("""
+class: GalaxyWorkflow
+steps:
+  text_step:
+    tool_id: gx_text
+    in:
+      parameter:
+        default: 7
+""")
+        self._save_from_editor(workflow_id, self._download_workflow(workflow_id, style="editor"))
+
+        assert self._download_workflow(workflow_id)["steps"]["0"].get("in") == {"parameter": {"default": 7}}
+
+    @skip_without_tool("gx_int")
+    def test_update_from_editor_keeps_connected_step_input_default(self):
+        # Format 2 drops a default next to a source, so connect the input in the native format.
+        workflow = self._download_workflow(self._upload_yaml_workflow("""
+class: GalaxyWorkflow
+inputs:
+  int_input:
+    type: int
+    optional: true
+steps:
+  int_step:
+    tool_id: gx_int
+    in:
+      parameter:
+        default: 7
+"""))
+        int_step = workflow["steps"]["1"]
+        int_step["input_connections"] = {"parameter": {"id": 0, "output_name": "output"}}
+        int_step["tool_state"] = json.dumps(
+            {**json.loads(int_step["tool_state"]), "parameter": {"__class__": "ConnectedValue"}}
+        )
+        workflow_id = self.workflow_populator.create_workflow(workflow)
+        assert self._download_workflow(workflow_id)["steps"]["1"]["in"] == {"parameter": {"default": 7}}
+        self._save_from_editor(workflow_id, self._download_workflow(workflow_id, style="editor"))
+
+        saved_step = self._download_workflow(workflow_id)["steps"]["1"]
+        assert saved_step["in"] == {"parameter": {"default": 7}}
+        assert "parameter" in saved_step["input_connections"]
+
+    @skip_without_tool("gx_int")
+    def test_update_from_editor_keeps_subworkflow_step_input_default(self):
+        workflow_id = self._upload_yaml_workflow("""
+class: GalaxyWorkflow
+steps:
+  nested:
+    run:
+      class: GalaxyWorkflow
+      inputs:
+        int_input:
+          type: int
+      steps:
+        int_step:
+          tool_id: gx_int
+          in:
+            parameter: int_input
+    in:
+      int_input:
+        default: 7
+""")
+        assert self._download_workflow(workflow_id)["steps"]["0"]["in"] == {"int_input": {"default": 7}}
+        self._save_from_editor(workflow_id, self._download_workflow(workflow_id, style="editor"))
+
+        assert self._download_workflow(workflow_id)["steps"]["0"].get("in") == {"int_input": {"default": 7}}
+
     def test_update_tags(self):
         workflow_object = self.workflow_populator.load_workflow(name="test_import")
         workflow_id = self.__test_upload(workflow=workflow_object).json()["id"]
@@ -2802,6 +2916,12 @@ steps:
         steps = workflow_description["steps"]
         missing_tool_steps = [v for v in steps.values() if v["tool_id"] == "cat_missing_tool"]
         assert len(missing_tool_steps) == 1
+
+        editor_steps = self._download_workflow(workflow_id, style="editor")["steps"]
+        missing_tool_steps = [v for v in editor_steps.values() if v["content_id"] == "cat_missing_tool"]
+        assert len(missing_tool_steps) == 1
+        assert missing_tool_steps[0]["errors"] == "Tool is not installed"
+        assert missing_tool_steps[0]["tool_version"] == "1.0.0"
 
     def test_import_no_tool_id(self):
         # Import works with missing tools, but not with absent content/tool id.
@@ -4632,6 +4752,43 @@ input_b:
             input_b_content = open(self.test_data_resolver.get_filename("2.bed")).read()
             assert picked_content == input_b_content
 
+    @skip_without_tool("color_param")
+    def test_run_workflow_non_color_connected_to_color_param(self):
+        self._assert_non_color_connection_fails_job("color_param", "color_default")
+
+    @skip_without_tool("color_param_string_method")
+    def test_run_workflow_non_color_connected_to_color_param_string_method(self):
+        self._assert_non_color_connection_fails_job("color_param_string_method", "color")
+
+    def _assert_non_color_connection_fails_job(self, tool_id: str, param_name: str):
+        with self.dataset_populator.test_history() as history_id:
+            summary = self._run_workflow(
+                f"""class: GalaxyWorkflow
+inputs:
+  color:
+    type: text
+steps:
+  color_param:
+    tool_id: {tool_id}
+    in:
+      {param_name}: color
+""",
+                test_data="""
+color:
+  value: "#fff'; id; '"
+  type: raw
+""",
+                history_id=history_id,
+                wait=True,
+                assert_ok=False,
+            )
+            invocation = self.workflow_populator.get_invocation(summary.invocation_id, step_details=True)
+            jobs = [job for step in invocation["steps"] for job in step["jobs"]]
+            assert len(jobs) == 1
+            job = self.dataset_populator.get_job_details(jobs[0]["id"], full=True).json()
+            assert job["state"] == "error"
+            assert not job["command_line"]
+
     def test_run_workflow_simple_conditional_step(self):
         with self.dataset_populator.test_history() as history_id:
             summary = self._run_workflow(
@@ -4701,6 +4858,28 @@ should_run:
             for step in invocation_details["steps"]:
                 if step["workflow_step_label"] == "identifier_multiple_in_conditional":
                     assert sum(1 for j in step["jobs"] if j["state"] == "skipped") == 1
+
+    @skip_without_tool("template_macro_undeclared_name")
+    def test_run_workflow_step_state_keys_not_tool_inputs(self):
+        with self.dataset_populator.test_history() as history_id:
+            summary = self._run_workflow(
+                """class: GalaxyWorkflow
+steps:
+  macro_tool:
+    tool_id: template_macro_undeclared_name
+    state:
+      declared: declared value
+      undeclared: marker
+      macro_text: marker
+""",
+                history_id=history_id,
+            )
+            output = self.dataset_populator.get_history_dataset_content(history_id)
+            assert output.splitlines() == ["text from the template macro", "declared value"]
+            job = summary.jobs_for_tool("template_macro_undeclared_name")[0]
+            job_details = self.dataset_populator.get_job_details(job["id"], full=True).json()
+            assert "undeclared" not in job_details["params"]
+            assert "macro_text" not in job_details["params"]
 
     def test_run_workflow_invalid_when_expression(self):
         with self.dataset_populator.test_history() as history_id:
@@ -9293,6 +9472,54 @@ data_input:
             assert dataset_details["file_ext"] == "txt"
             assert "chr1" in dataset_details["peek"]
 
+    def _editor_data_input_step(self, workflow_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
+        editor = self._download_workflow(workflow_id, style="editor")
+        return editor, next(step for step in editor["steps"].values() if step["type"] == "data_input")
+
+    def test_default_file_location_editor_round_trip(self, test_http_server):
+        location = _default_file_location(test_http_server)
+        workflow_id = self._upload_yaml_workflow(WORKFLOW_WITH_DEFAULT_FILE_DATASET_INPUT.format(location=location))
+        editor, input_step = self._editor_data_input_step(workflow_id)
+        original_default = {"class": "File", "basename": "a file", "format": "txt", "location": location}
+        assert input_step["in"]["input"]["default"] == original_default
+        # Saving the editor dict unchanged must keep the whole default, metadata included.
+        self._assert_status_code_is(self._update_workflow(workflow_id, editor), 200)
+        reopened, reopened_input = self._editor_data_input_step(workflow_id)
+        assert reopened_input["in"]["input"]["default"] == original_default
+
+        del reopened_input["in"]["input"]
+        self._assert_status_code_is(self._update_workflow(workflow_id, reopened), 200)
+        _, cleared_input = self._editor_data_input_step(workflow_id)
+        assert not cleared_input.get("in")
+
+    def test_optional_data_input_with_default_file_location_runs(self, test_http_server):
+        location = _default_file_location(test_http_server)
+        workflow_id = self._upload_yaml_workflow(WORKFLOW_WITH_DEFAULT_FILE_DATASET_INPUT.format(location=location))
+        editor, input_step = self._editor_data_input_step(workflow_id)
+        # A data parameter cannot be both optional and have a default; the run form must still build.
+        input_step["tool_state"]["optional"] = "true"
+        self._assert_status_code_is(self._update_workflow(workflow_id, editor), 200)
+        with self.dataset_populator.test_history() as history_id:
+            self.dataset_populator.new_dataset(history_id, content="alternative input", file_type="txt", wait=True)
+            run_model = self._download_workflow(workflow_id, style="run", history_id=history_id)
+            run_input = next(step for step in run_model["steps"] if step["step_type"] == "data_input")["inputs"][0]
+            assert run_input["value"] is None
+            assert run_input["default_location"] == location
+            self.workflow_populator.invoke_workflow_and_wait(workflow_id, history_id=history_id, inputs={})
+            assert "chr1" in self.dataset_populator.get_history_dataset_content(history_id)
+
+    def test_tool_step_default_file_survives_editor_round_trip(self, test_http_server):
+        location = _default_file_location(test_http_server)
+        workflow_id = self._upload_yaml_workflow(
+            WORKFLOW_WITH_STEP_DEFAULT_FILE_DATASET_INPUT.format(location=location)
+        )
+        editor = self._download_workflow(workflow_id, style="editor")
+        original_in = next(step for step in editor["steps"].values() if step["type"] == "tool")["in"]
+        assert original_in["input1"]["default"]["location"] == location
+        self._assert_status_code_is(self._update_workflow(workflow_id, editor), 200)
+        reopened = self._download_workflow(workflow_id, style="editor")
+        assert next(step for step in reopened["steps"].values() if step["type"] == "tool")["in"] == original_in
+
     def test_run_with_default_file_dataset_input_and_explicit_input(self, test_http_server):
         with self.dataset_populator.test_history() as history_id:
             run_response = self._run_workflow(
@@ -9327,6 +9554,123 @@ default_file_input:
             )
             content = self.dataset_populator.get_history_dataset_content(history_id)
             assert "chr1" in content
+
+    def _history_contents_named(self, history_id: str, name: str) -> list[dict]:
+        contents = self.dataset_populator.get_history_contents(history_id)
+        return [c for c in contents if c["name"] == name]
+
+    def test_run_subworkflow_step_with_default_file_over_several_passes(self, test_http_server):
+        with self.dataset_populator.test_history() as history_id:
+            self._run_workflow(
+                f"""
+class: GalaxyWorkflow
+inputs:
+  outer_input: data
+outputs:
+  out:
+    outputSource: subworkflow/out
+steps:
+  subworkflow:
+    in:
+      inner_input: outer_input
+      inner_data:
+        default:
+          class: File
+          basename: a file
+          format: txt
+          location: {_default_file_location(test_http_server)}
+    run:
+      class: GalaxyWorkflow
+      inputs:
+        inner_input: data
+        inner_data:
+          type: data
+          optional: true
+      outputs:
+        out:
+          outputSource: cat_list/out_file1
+      steps:
+        split:
+          tool_id: split
+          in:
+            input1: inner_input
+        cat_list:
+          tool_id: cat_list
+          in:
+            input1: split/output
+test_data:
+  outer_input:
+    value: 1.bed
+    type: File
+    file_type: txt
+""",
+                history_id=history_id,
+                wait=True,
+                assert_ok=True,
+            )
+            default_datasets = self._history_contents_named(history_id, "a file")
+            assert not default_datasets, default_datasets
+
+    def test_run_delayed_tool_step_with_default_file(self, test_http_server):
+        with self.dataset_populator.test_history() as history_id:
+            self._run_workflow(
+                f"""
+class: GalaxyWorkflow
+inputs:
+  outer_input: data
+steps:
+  split:
+    tool_id: split
+    in:
+      input1: outer_input
+  create_10:
+    tool_id: create_10
+    in:
+      input1: split/output
+      input2:
+        default:
+          class: File
+          basename: a file
+          format: txt
+          location: {_default_file_location(test_http_server)}
+test_data:
+  outer_input:
+    value: 1.bed
+    type: File
+    file_type: txt
+""",
+                history_id=history_id,
+                wait=True,
+                assert_ok=True,
+            )
+            default_datasets = self._history_contents_named(history_id, "a file")
+            assert len(default_datasets) == 1, default_datasets
+
+    def test_run_tool_step_with_default_file_and_pending_parameter_connection(self, test_http_server):
+        with self.dataset_populator.test_history() as history_id:
+            self._run_workflow(
+                f"""
+class: GalaxyWorkflow
+steps:
+  forty_two:
+    tool_id: expression_forty_two
+  cat:
+    tool_id: cat_data_and_sleep
+    in:
+      sleep_time: forty_two/out1
+      input1:
+        default:
+          class: File
+          basename: a file
+          format: txt
+          location: {_default_file_location(test_http_server)}
+""",
+                history_id=history_id,
+                wait=True,
+                assert_ok=True,
+            )
+            default_datasets = self._history_contents_named(history_id, "a file")
+            assert len(default_datasets) == 1, default_datasets
 
     def test_conditional_skip_on_database_operation_collection_output(self):
         with self.dataset_populator.test_history() as history_id:
@@ -11980,13 +12324,6 @@ input:
             self.workflow_populator.rerun(wf_run)
             result = self.dataset_populator.get_history_dataset_content(history_id)
             assert result.count("\n") == 4
-
-    @skip_without_tool("random_lines1")
-    def test_defaults_editor(self):
-        workflow_id = self._upload_yaml_workflow(WORKFLOW_ONE_STEP_DEFAULT, publish=True)
-        workflow_object = self._download_workflow(workflow_id, style="editor")
-        put_response = self._update_workflow(workflow_id, workflow_object)
-        assert put_response.status_code == 200
 
     @skip_without_tool("multi_data_optional")
     def test_invalid_collection_input_rejected(self):
