@@ -201,6 +201,14 @@ def async_task_summary(async_result: AsyncResult) -> AsyncTaskResultSummary:
     )
 
 
+def dispatched_task_summary(async_result: AsyncResult) -> AsyncTaskResultSummary:
+    """Summarize a task from what the dispatching process knows, without querying the result backend.
+
+    For requests that dispatch one task per item, where a backend lookup per task would add up.
+    """
+    return AsyncTaskResultSummary(id=str(async_result.id), ignored=async_result.ignored)
+
+
 def tool_request_to_model(tool_request: ToolRequest) -> ToolRequestModel:
     as_dict = {
         "id": tool_request.id,

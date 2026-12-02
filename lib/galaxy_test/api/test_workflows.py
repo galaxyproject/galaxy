@@ -6978,6 +6978,8 @@ test_data:
             assert not default_datasets, default_datasets
 
     def test_run_delayed_tool_step_with_default_file(self, mock_http_server):
+        # create_10 is delayed until the split job has populated its output collection, whatever the
+        # number of elements. Two input lines keep it mapped over, with 2 jobs and 20 output datasets.
         with self.dataset_populator.test_history() as history_id:
             self._run_workflow(
                 f"""
@@ -7001,9 +7003,11 @@ steps:
           location: {self._default_file_location(mock_http_server)}
 test_data:
   outer_input:
-    value: 1.bed
     type: File
     file_type: txt
+    content: |
+      a
+      b
 """,
                 history_id=history_id,
                 wait=True,

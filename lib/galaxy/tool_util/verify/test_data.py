@@ -1,8 +1,11 @@
 import hashlib
 import os
 import re
+import shutil
 import subprocess
 from string import Template
+from time import sleep
+from typing import Sequence
 
 from galaxy.util import (
     asbool,
@@ -77,6 +80,10 @@ class FileDataResolver:
 
 
 class GitDataResolver(FileDataResolver):
+    # Seconds to wait before each retry of a failed clone, so that a transient error from the
+    # remote (e.g. an HTTP 403 from GitHub) doesn't make every lookup in this process fail.
+    clone_retry_delays: Sequence[float] = (2, 4)
+
     def __init__(self, repository: str, environ):
         self.repository = repository
         self.updated = False
@@ -102,7 +109,7 @@ class GitDataResolver(FileDataResolver):
             parent_dir = os.path.dirname(self.file_dir)
             if not os.path.exists(parent_dir):
                 os.makedirs(parent_dir)
-            self.execute(f"git clone '{self.repository}' '{self.file_dir}'")
+            self.clone(self.file_dir)
         update_command = UPDATE_TEMPLATE.safe_substitute(dir=self.file_dir)
         self.execute(update_command)
 
@@ -122,3 +129,19 @@ class GitDataResolver(FileDataResolver):
                 "stderr": stderr,
             }
             print(UPDATE_FAILED_TEMPLATE.substitute(**kwds))
+        return p.returncode
+
+    def clone(self, clone_dir: str) -> int:
+        """Clone the repository into ``clone_dir``, retrying failed attempts; return git's exit code."""
+        cmd = f"git clone '{self.repository}' '{clone_dir}'"
+        returncode = self.execute(cmd)
+        for delay in self.clone_retry_delays:
+            if returncode == 0:
+                break
+            # git cleans up after a failed clone, but a non-empty destination would make the retry fail.
+            if os.path.isdir(clone_dir) and os.listdir(clone_dir):
+                shutil.rmtree(clone_dir)
+            print(f"Retrying clone of {self.repository} in {delay} seconds")
+            sleep(delay)
+            returncode = self.execute(cmd)
+        return returncode
