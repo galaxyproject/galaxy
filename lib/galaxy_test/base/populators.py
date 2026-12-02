@@ -95,7 +95,11 @@ from galaxy.schema.schema import (
     ToolLandingRequest,
     WorkflowLandingRequest,
 )
-from galaxy.tool_util.client.staging import InteractorStaging
+from galaxy.tool_util.client.staging import (
+    InteractorStaging,
+    workflow_input_kinds,
+    workflow_input_models,
+)
 from galaxy.tool_util.cwl.util import (
     download_output,
     GalaxyOutput,
@@ -112,6 +116,7 @@ from galaxy.tool_util.verify.wait import (
 )
 from galaxy.tool_util_models import UserToolSource
 from galaxy.tool_util_models.dynamic_tool_models import DynamicUnprivilegedToolCreatePayload
+from galaxy.tool_util_models.parameters import ToolParameterBundle
 from galaxy.tool_util_models.sample_sheet import SampleSheetColumnDefinitions
 from galaxy.util import (
     DEFAULT_SOCKET_TIMEOUT,
@@ -3176,9 +3181,9 @@ steps: []
         """High-level wrapper around workflow API, etc. to invoke format 2 workflows.
 
         ``test_data_format="cwl_style"`` opts in to strict CWL-style semantics:
-        bare scalars in the ``job:`` dict are routed as literal params (int/text/
-        bool/select values for workflow inputs), and staging goes through
-        :func:`stage_inputs` unconditionally. Legacy ``type: File``/``raw``/
+        staging goes through :func:`stage_inputs` unconditionally. It stages the
+        values of the workflow's data and collection inputs and sends the values
+        of its parameter inputs as given. Legacy ``type: File``/``raw``/
         ``Directory`` dict forms are rejected at this layer so callers migrate
         fixtures to ``class: File`` + ``path``/``location``/``contents``.
         Default ``None`` preserves today's behavior for all existing callers.
@@ -3215,7 +3220,6 @@ steps: []
             history_id = self.dataset_populator.new_history()
         use_stage_inputs = test_data_format == "cwl_style" or _uses_class_syntax(test_data_dict)
         if use_stage_inputs:
-            # Copy because galactic_job_json() mutates the dict in-place
             job_copy = dict(test_data_dict)
             raw_params = {}
             for k, v in list(job_copy.items()):
@@ -3232,22 +3236,16 @@ steps: []
                         f"Legacy 'type: {v['type']}' form in job input '{k}' is not allowed with "
                         "test_data_format='cwl_style'. Use 'class: File' + path/location/contents."
                     )
-                elif test_data_format == "cwl_style" and not isinstance(v, (dict, list)):
-                    raw_params[k] = v
-                    del job_copy[k]
-                elif (
-                    test_data_format == "cwl_style"
-                    and isinstance(v, list)
-                    and not any(isinstance(x, (dict, list)) for x in v)
-                ):
-                    raw_params[k] = v
-                    del job_copy[k]
+            # The workflow declares which inputs take datasets or collections; the values of
+            # parameter inputs are sent as given.
+            input_models = workflow_input_models(workflow_input_kinds(self.download_workflow(workflow_id)))
             staged_job, datasets = stage_inputs(
                 self.dataset_populator.galaxy_interactor,
                 history_id,
                 job_copy,
                 use_path_paste=False,
                 job_dir=job_dir,
+                input_models=input_models,
             )
             if datasets:
                 self.dataset_populator.wait_for_history(history_id, assert_ok=True)
@@ -4714,8 +4712,13 @@ def stage_inputs(
     to_posix_lines: bool = True,
     tool_or_workflow: Literal["tool", "workflow"] = "workflow",
     job_dir: str | None = None,
+    input_models: ToolParameterBundle | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """Alternative to load_data_dict that uses production-style workflow inputs."""
+    """Alternative to load_data_dict that uses production-style workflow inputs.
+
+    With ``input_models`` only the values of data and collection inputs are
+    staged; without them every value is staged by its shape.
+    """
     test_data_resolver = TestDataResolver()
 
     def resolve_data(filename):
@@ -4730,10 +4733,11 @@ def stage_inputs(
     kwds = {}
     if job_dir is not None:
         kwds["job_dir"] = job_dir
-    return InteractorStaging(galaxy_interactor, use_fetch_api=use_fetch_api).stage(
-        tool_or_workflow,
-        history_id=history_id,
-        job=job,
+    return InteractorStaging(galaxy_interactor, use_fetch_api=use_fetch_api).stage_inputs(
+        history_id,
+        job,
+        input_models,
+        tool_or_workflow=tool_or_workflow,
         use_path_paste=use_path_paste,
         to_posix_lines=to_posix_lines,
         resolve_data=resolve_data,
