@@ -2817,8 +2817,13 @@ class WorkflowContentsManager(UsesAnnotations):
         current: Workflow,
         action: UpgradeSubworkflowAction,
         dry_run: bool = False,
+        follow_trs_releases: bool = True,
     ) -> SubworkflowUpgradeTarget:
-        """The workflow version an ``upgrade_subworkflow`` action moves a step using ``current`` to."""
+        """The workflow version an ``upgrade_subworkflow`` action moves a step using ``current`` to.
+
+        Without a target the step moves to the newest version of its stored workflow, or, with
+        ``follow_trs_releases``, to a newer TRS release of a sub-workflow imported from a TRS server.
+        """
         workflow_manager = self.app.workflow_manager
         version = action.version
         trs_version_id = action.trs_version_id
@@ -2865,6 +2870,8 @@ class WorkflowContentsManager(UsesAnnotations):
         # Newer local versions of an imported workflow take precedence over newer TRS releases.
         if latest_workflow.id != current.id:
             return SubworkflowUpgradeTarget(latest_workflow)
+        if not follow_trs_releases:
+            return SubworkflowUpgradeTarget(current)
         return self.__newest_trs_release(trans, owner, current)
 
     def __newest_trs_release(

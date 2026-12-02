@@ -468,7 +468,9 @@ class WorkflowRefactorExecutor:
                 new_outputs.append(workflow_output)
             step["workflow_outputs"] = new_outputs
 
-    def _apply_upgrade_subworkflow(self, action: UpgradeSubworkflowAction, execution: RefactorActionExecution):
+    def _apply_upgrade_subworkflow(
+        self, action: UpgradeSubworkflowAction, execution: RefactorActionExecution, follow_trs_releases: bool = True
+    ):
         step_def = self._find_step(action.step)
         assert step_def["content_id"] is not None
         trans = self.module_injector.trans
@@ -479,6 +481,7 @@ class WorkflowRefactorExecutor:
             current_workflow,
             action,
             dry_run=self._dry_run,
+            follow_trs_releases=follow_trs_releases,
         )
         new_workflow = target.workflow
         # A step can't run a workflow that the recursion is inside of.
@@ -575,7 +578,9 @@ class WorkflowRefactorExecutor:
                     action_type="upgrade_subworkflow",
                     step=StepReferenceByOrderIndex(order_index=step_order_index),
                 )
-                self._apply_upgrade_subworkflow(step_action_s, execution)
+                # Upgrade moves sub-workflows to their newest stored version; following TRS releases is
+                # left to an explicit upgrade_subworkflow action.
+                self._apply_upgrade_subworkflow(step_action_s, execution, follow_trs_releases=False)
             elif step.get("type") == "tool" and self.workflow.steps[step["id"]].user_defined_tool is None:
                 step_action_t = UpgradeToolAction(action_type="upgrade_tool", step={"order_index": step_order_index})
                 self._apply_upgrade_tool(step_action_t, execution)

@@ -1284,11 +1284,27 @@ steps:
             # imports from earlier tests would otherwise be reused
             mock.patch.object(self._manager, "get_workflow_by_trs_id_and_version", return_value=None),
         ):
-            response = self._refactor([{"action_type": "upgrade_all_steps"}], stored_workflow=stored_workflow)
+            response = self._refactor(
+                [{"action_type": "upgrade_subworkflow", "step": {"label": "nested_workflow"}}],
+                stored_workflow=stored_workflow,
+            )
         assert not response.changed
         (message,) = response.action_executions[0].messages
         assert message.message_type == RefactorActionExecutionMessageTypeEnum.subworkflow_versions_unavailable
         assert message.step_label == "nested_workflow"
+        self._app.model.session.expire_all()
+        assert self._subworkflow(stored_workflow.latest_workflow, "nested_workflow").id == imported.id
+
+    def test_upgrade_all_steps_keeps_trs_release(self):
+        with self._fake_trs():
+            self.workflow_populator.create_workflow(self._outer_workflow_with_trs_subworkflow("v0.1"))
+        stored_workflow = self._most_recent_stored_workflow
+        imported = self._subworkflow(stored_workflow.latest_workflow, "nested_workflow")
+
+        with self._fake_trs(), mock.patch.object(TrsServer, "get_versions") as get_versions:
+            response = self._refactor([{"action_type": "upgrade_all_steps"}], stored_workflow=stored_workflow)
+        get_versions.assert_not_called()
+        assert response.action_executions[0].messages == []
         self._app.model.session.expire_all()
         assert self._subworkflow(stored_workflow.latest_workflow, "nested_workflow").id == imported.id
 
