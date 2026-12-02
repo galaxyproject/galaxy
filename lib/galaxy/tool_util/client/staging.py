@@ -169,17 +169,17 @@ class StagingInterface(metaclass=abc.ABCMeta):
 
         ``job`` is nested tool state, or the inputs of a workflow keyed by label
         with the models from :func:`workflow_input_models`. The values of all
-        other parameters are returned as given, whatever their shape. Raises
-        before anything is uploaded if ``job`` has a key without a model or
-        gives a ``class: File``, ``Directory`` or ``Collection`` value to a
-        parameter that is neither data nor collection.
+        other parameters are returned as given, whatever their shape. ``job``
+        itself is left unchanged. Raises before anything is uploaded if ``job``
+        has a key without a model or gives a ``class: File``, ``Directory`` or
+        ``Collection`` value to a parameter that is neither data nor collection.
 
         Without models (``None``), or with models of a CWL tool, the job is
         staged by shape as :meth:`stage` does.
         """
         if input_models is None or _has_cwl_models(input_models):
             return self._stage_by_shape(
-                tool_or_workflow, history_id, job, job_dir, use_path_paste, to_posix_lines, resolve_data
+                tool_or_workflow, history_id, dict(job), job_dir, use_path_paste, to_posix_lines, resolve_data
             )
 
         tool_state = RequestToolState(job)
