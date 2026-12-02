@@ -13880,6 +13880,48 @@ steps:
 class TestAdminWorkflowsApi(BaseWorkflowsApiTestCase):
     require_admin_user = True
 
+    def test_replace_subworkflow_with_admin_tool_loads_tool_only_with_refactor(self):
+        tool_id = f"embedded_admin_tool_{uuid4().hex[:8]}"
+        replacement = {
+            "a_galaxy_workflow": "true",
+            "format-version": "0.1",
+            "name": "Embedded admin tool",
+            "annotation": "",
+            "steps": {
+                "0": {
+                    "id": 0,
+                    "type": "data_input",
+                    "label": "inner_input",
+                    "tool_state": json.dumps({"optional": False}),
+                    "inputs": [{"name": "inner_input", "description": ""}],
+                },
+                "1": {
+                    "id": 1,
+                    "type": "tool",
+                    "tool_representation": dict(TOOL_WITH_SHELL_COMMAND, **{"class": "GalaxyTool", "id": tool_id}),
+                    "tool_state": "{}",
+                    "input_connections": {"input": {"id": 0, "output_name": "output"}},
+                    "workflow_outputs": [{"output_name": "output", "label": "workflow_output"}],
+                },
+            },
+        }
+        url = "base64://" + base64.b64encode(json.dumps(replacement).encode()).decode()
+        replace = {"action_type": "upgrade_subworkflow", "step": {"label": "nested_workflow"}, "url": url}
+        missing_version = {"action_type": "upgrade_subworkflow", "step": {"label": "nested_workflow"}, "version": 99}
+        workflow_id = self.workflow_populator.upload_yaml_workflow(WORKFLOW_NESTED_SIMPLE)
+
+        self._assert_status_code_is(
+            self.workflow_populator.refactor_workflow(workflow_id, [replace], dry_run=True), 200
+        )
+        self._assert_status_code_is(self._get(f"tools/{tool_id}"), 404)
+
+        failed = self.workflow_populator.refactor_workflow(workflow_id, [replace, missing_version])
+        self._assert_status_code_is(failed, 400)
+        self._assert_status_code_is(self._get(f"tools/{tool_id}"), 404)
+
+        self.workflow_populator.refactor_workflow(workflow_id, [replace]).raise_for_status()
+        self._assert_status_code_is(self._get(f"tools/{tool_id}"), 200)
+
     @pytest.mark.parametrize("metadata", ["output", "rename"])
     def test_import_embedded_admin_tool_after_step_metadata(self, metadata):
         workflow: dict[str, Any] = {

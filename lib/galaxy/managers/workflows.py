@@ -5,7 +5,10 @@ import logging
 import os
 import re
 import uuid
-from collections.abc import Collection
+from collections.abc import (
+    Callable,
+    Collection,
+)
 from typing import (
     Annotated,
     Any,
@@ -75,6 +78,7 @@ from galaxy.managers.context import (
 from galaxy.managers.deferred_commits import (
     commit_unless_deferred,
     deferred_commits,
+    rollback,
 )
 from galaxy.managers.executables import artifact_class
 from galaxy.managers.markdown_parse import validate_galaxy_markdown_fence_types
@@ -2789,8 +2793,9 @@ class WorkflowContentsManager(UsesAnnotations):
         self, trans: ProvidesHistoryContext, stored_workflow: StoredWorkflow, refactor_request: RefactorRequest
     ):
         """Apply ``refactor_request`` in one transaction: a dry run or a failed refactor saves nothing."""
+        undo: list[Callable[[], None]] = []
         try:
-            with deferred_commits():
+            with deferred_commits() as undo:
                 refactored_workflow, action_executions, changed = self.do_refactor(
                     trans, stored_workflow, refactor_request
                 )
@@ -2803,10 +2808,10 @@ class WorkflowContentsManager(UsesAnnotations):
                     changed=changed,
                 )
         except BaseException:
-            trans.sa_session.rollback()
+            rollback(trans.sa_session, undo)
             raise
         if refactor_request.dry_run:
-            trans.sa_session.rollback()
+            rollback(trans.sa_session, undo)
         else:
             trans.sa_session.commit()
         return response

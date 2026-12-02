@@ -49,7 +49,10 @@ from .base import (
     ModelManager,
     raise_filter_err,
 )
-from .deferred_commits import commit_unless_deferred
+from .deferred_commits import (
+    commit_unless_deferred,
+    on_rollback,
+)
 from .executables import artifact_class
 
 log = logging.getLogger(__name__)
@@ -221,7 +224,11 @@ class DynamicToolManager(ModelManager[DynamicTool]):
             flush=False,
         )
         commit_unless_deferred(self.session())
-        self.app.toolbox.load_dynamic_tool(dynamic_tool)
+        toolbox = self.app.toolbox
+        if (tool := toolbox.load_dynamic_tool(dynamic_tool)) is not None:
+            tool_uuid = dynamic_tool.uuid
+            assert isinstance(tool_uuid, UUID)
+            on_rollback(lambda: toolbox.unload_dynamic_tool(tool_uuid, tool))
         return dynamic_tool
 
     def create_unprivileged_tool(
