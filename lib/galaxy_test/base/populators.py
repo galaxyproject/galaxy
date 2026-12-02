@@ -3052,8 +3052,11 @@ steps: []
         api_asserts.assert_status_code_is(response, 200)
         return response.json()
 
-    def workflow_report_pdf(self, workflow_id: str, invocation_id: str) -> Response:
-        response = self._get(f"workflows/{workflow_id}/invocations/{invocation_id}/report.pdf")
+    def workflow_report_pdf(self, invocation_id: str) -> Response:
+        prepare_response = self._post(f"invocations/{invocation_id}/report/prepare_pdf_download")
+        storage_request_id = self.dataset_populator.assert_download_request_ok(prepare_response)
+        self.dataset_populator.wait_for_download_ready(storage_request_id)
+        response = self._get(f"short_term_storage/{storage_request_id}")
         api_asserts.assert_status_code_is(response, 200)
         return response
 

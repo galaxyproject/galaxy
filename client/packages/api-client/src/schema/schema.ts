@@ -3549,10 +3549,39 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get PDF summarizing invocation for reporting. */
+        /**
+         * Get PDF summarizing invocation for reporting.
+         * @description Render the invocation report as a PDF in the web process.
+         *
+         *     Only available when Celery tasks are disabled; otherwise use
+         *     `POST /api/invocations/{invocation_id}/report/prepare_pdf_download`.
+         */
         get: operations["show_invocation_report_pdf_api_invocations__invocation_id__report_pdf_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/invocations/{invocation_id}/report/prepare_pdf_download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Prepare a PDF summarizing the invocation for download.
+         * @description Return a short term storage reference for the invocation report rendered as a PDF.
+         *
+         *     Requires Celery tasks. Poll `GET /api/short_term_storage/{storage_request_id}/ready`, then download
+         *     the PDF from `GET /api/short_term_storage/{storage_request_id}`.
+         */
+        post: operations["prepare_invocation_report_pdf_api_invocations__invocation_id__report_prepare_pdf_download_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4532,7 +4561,8 @@ export interface paths {
          * Return a PDF document of the last revision of the Page.
          * @description Return a PDF document of the last revision of the Page.
          *
-         *     This feature may not be available in this Galaxy.
+         *     This feature may not be available in this Galaxy. Only available when Celery tasks are
+         *     disabled; otherwise use `POST /api/pages/{id}/prepare_download`.
          */
         get: operations["show_pdf_api_pages__id__pdf_get"];
         put?: never;
@@ -45044,6 +45074,57 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request Error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExceptionModel"];
+                };
+            };
+            /** @description Server Error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExceptionModel"];
+                };
+            };
+        };
+    };
+    prepare_invocation_report_pdf_api_invocations__invocation_id__report_prepare_pdf_download_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The user ID that will be used to effectively make this API call. Only admins and designated users can make API calls on behalf of other users. */
+                "run-as"?: string | null;
+            };
+            path: {
+                /** @description The encoded database identifier of the Invocation. */
+                invocation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Short term storage reference for async monitoring of this download. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AsyncFile"];
+                };
+            };
+            /** @description PDF conversion service not available. */
+            501: {
                 headers: {
                     [name: string]: unknown;
                 };

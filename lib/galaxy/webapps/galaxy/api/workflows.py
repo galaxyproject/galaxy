@@ -1682,6 +1682,11 @@ class FastAPIInvocations:
         invocation_id: InvocationIDPathParam,
         trans: ProvidesUserContext = DependsOnTrans,
     ):
+        """Render the invocation report as a PDF in the web process.
+
+        Only available when Celery tasks are disabled; otherwise use
+        `POST /api/invocations/{invocation_id}/report/prepare_pdf_download`.
+        """
         wfi_report = self.invocations_service.show_invocation_report(trans, invocation_id, format="pdf")
         return GalaxyStreamingResponse(
             content=BytesIO(wfi_report),
@@ -1691,6 +1696,28 @@ class FastAPIInvocations:
                 "Access-Control-Expose-Headers": "Content-Disposition",
             },
         )
+
+    @router.post(
+        "/api/invocations/{invocation_id}/report/prepare_pdf_download",
+        summary="Prepare a PDF summarizing the invocation for download.",
+        responses={
+            200: {
+                "description": "Short term storage reference for async monitoring of this download.",
+            },
+            501: {"description": "PDF conversion service not available."},
+        },
+    )
+    def prepare_invocation_report_pdf(
+        self,
+        invocation_id: InvocationIDPathParam,
+        trans: ProvidesUserContext = DependsOnTrans,
+    ) -> AsyncFile:
+        """Return a short term storage reference for the invocation report rendered as a PDF.
+
+        Requires Celery tasks. Poll `GET /api/short_term_storage/{storage_request_id}/ready`, then download
+        the PDF from `GET /api/short_term_storage/{storage_request_id}`.
+        """
+        return self.invocations_service.prepare_invocation_report_pdf(trans, invocation_id)
 
     @router.get(
         "/api/workflows/{workflow_id}/invocations/{invocation_id}/report.pdf",
