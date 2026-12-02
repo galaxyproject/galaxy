@@ -182,6 +182,8 @@ class BaseUserObjectStoreIntegration(BaseObjectStoreIntegrationTestCase):
 class TestPerUserObjectStoreIntegration(BaseUserObjectStoreIntegration):
     @classmethod
     def handle_galaxy_config_kwds(cls, config):
+        # Enables Celery tasks, which POST /api/jobs requires.
+        super().handle_galaxy_config_kwds(config)
         cls._write_template_and_object_store_config(config, LIBRARY_2)
 
     def test_create_and_update(self):
