@@ -495,6 +495,10 @@ class TestWorkflowsApi(BaseWorkflowsApiTestCase, ChangeDatatypeTests):
         not_a_workflow = replace(base64_url("<html><body>a page</body></html>"))
         self._assert_status_code_is(not_a_workflow, 400)
         assert "is not a Galaxy workflow" in not_a_workflow.json()["err_msg"]
+        invalid_step = {"class": "GalaxyWorkflow", "inputs": {}, "steps": {"bad": {"run": {"class": "GalaxyTool"}}}}
+        invalid_workflow = replace(base64_url(yaml.safe_dump(invalid_step)))
+        self._assert_status_code_is(invalid_workflow, 400)
+        assert "is not a valid Galaxy workflow" in invalid_workflow.json()["err_msg"]
         self._assert_status_code_is(replace("file:///etc/passwd"), 400)
         self._assert_status_code_is(replace("http://169.254.169.254/workflow.ga"), 403)
         self._assert_status_code_is(replace("http://169.254.169.254/ga4gh/trs/v2/tools/a/versions/b"), 403)

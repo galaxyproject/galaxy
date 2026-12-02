@@ -31,6 +31,7 @@ from pydantic import (
     BaseModel,
     Field,
     SerializerFunctionWrapHandler,
+    ValidationError,
     WrapSerializer,
 )
 from sqlalchemy import (
@@ -2548,7 +2549,12 @@ class WorkflowContentsManager(UsesAnnotations):
         as_dict: dict[str, Any],
         resolving_urls: frozenset[str],
     ) -> model.Workflow:
-        raw_workflow_description = self.normalize_workflow_format(trans, as_dict)
+        try:
+            raw_workflow_description = self.normalize_workflow_format(trans, as_dict)
+        except ValidationError as e:
+            raise exceptions.RequestParameterInvalidException(
+                f"The file at '{url}' is not a valid Galaxy workflow: {e.errors()[0]['msg']}"
+            )
         created_workflow = self.build_workflow_from_raw_description(
             trans,
             raw_workflow_description,
