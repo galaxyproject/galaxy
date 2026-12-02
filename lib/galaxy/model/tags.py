@@ -71,17 +71,18 @@ class TagHandler:
             return self
 
     def add_tags_from_list(self, user, item, new_tags_list, flush=True):
-        new_tags_set = set(new_tags_list)
-        if item.tags:
-            new_tags_set.update(self.get_tags_str(item.tags).split(","))
-        return self.set_tags_from_list(user, item, new_tags_set, flush=flush)
+        tags_list = [*self.get_tags_list(item.tags), *new_tags_list]
+        return self.set_tags_from_list(user, item, tags_list, flush=flush)
 
     def remove_tags_from_list(self, user, item, tag_to_remove_list, flush=True):
-        tag_to_remove_set = set(tag_to_remove_list)
-        tags_set = {_.strip() for _ in self.get_tags_str(item.tags).split(",")}
-        if item.tags:
-            tags_set -= tag_to_remove_set
-        return self.set_tags_from_list(user, item, tags_set, flush=flush)
+        tags_to_remove = set(self.parse_tags_list(tag_to_remove_list))
+        tags_list = self.get_tags_list(item.tags)
+        tags_to_keep = [
+            tag
+            for tag, parsed_tag in zip(tags_list, self.parse_tags_list(tags_list))
+            if parsed_tag not in tags_to_remove
+        ]
+        return self.set_tags_from_list(user, item, tags_to_keep, flush=flush)
 
     def set_tags_from_list(
         self,
@@ -263,8 +264,8 @@ class TagHandler:
         self._ensure_user_owns_item(user, item)
         # Parse tags.
         parsed_tags = self.parse_tags(tags_str)
-        # Apply each tag.
-        for name, value in parsed_tags:
+        # Apply each tag once, however many spellings of it (#x, name:x) were given.
+        for name, value in dict.fromkeys(parsed_tags):
             self.apply_item_tag(user, item, name, value, flush=flush)
 
     def get_tags_list(self, tags) -> list[str]:
@@ -375,6 +376,7 @@ class TagHandler:
         >>> assert th.parse_tags("#ARTHUR") == [('name', 'ARTHUR')]
         >>> tags = th.parse_tags("name:Lancelot of Camelot;#Holy Grail;blue")
         >>> assert tags == [('name', 'LancelotofCamelot'), ('name', 'HolyGrail'), ('blue', None)]
+        >>> assert th.parse_tags("blue, #ARTHUR") == [('blue', None), ('name', 'ARTHUR')]
         """
         # Gracefully handle None.
         if not tag_str:
@@ -440,6 +442,7 @@ class TagHandler:
     def _get_name_value_pair(self, tag_str) -> list[Optional[str]]:
         """Get name, value pair from a tag string."""
         # Use regular expression to parse name, value.
+        tag_str = tag_str.strip()
         if tag_str.startswith("#"):
             tag_str = f"name:{tag_str[1:]}"
         reg_exp = re.compile(f"[{self.key_value_separators}]")
