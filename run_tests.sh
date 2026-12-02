@@ -649,6 +649,8 @@ if [ -z "$no_sync" ]; then
     # config and GALAXY_DEPENDENCIES_INSTALL_*; the workspace sync replaced
     # that call, so restore the conditional part here. Run it in a subshell so
     # config discovery does not leak GALAXY_CONFIG_FILE into the test process.
+    # TODO(workspace-migration): Revisit if test setup is consolidated with the
+    # server bootstrap; this is a second bootstrap path.
     (
         if [ -n "${GALAXY_TEST_DBURI:-}" ]; then
             GALAXY_CONFIG_OVERRIDE_DATABASE_CONNECTION=$GALAXY_TEST_DBURI

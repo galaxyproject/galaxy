@@ -1,4 +1,8 @@
-"""Start the workspace Galaxy server and run BioBlend's tox suite against it."""
+"""Start the workspace Galaxy server and run BioBlend's tox suite against it.
+
+TODO(workspace-migration): Remove this launcher once BioBlend's test harness
+supports starting a workspace Galaxy directly.
+"""
 
 import os
 import secrets

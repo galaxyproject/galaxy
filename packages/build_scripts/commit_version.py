@@ -9,6 +9,8 @@ import sys
 
 def _project_version_file(project_directory):
     # Prefer pyproject.toml; support setup.cfg for release branches that use it.
+    # TODO(workspace-migration): Drop setup.cfg support once all supported
+    # release branches use pyproject.toml.
     for name in ("pyproject.toml", "setup.cfg"):
         path = os.path.join(project_directory, name)
         if os.path.exists(path):

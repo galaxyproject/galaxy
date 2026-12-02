@@ -25,6 +25,8 @@ VERIFY_PACKAGES=(wheel packaging)
 
 BRANCH_CURR=$(git branch --show-current)
 
+# TODO(workspace-migration): Drop the lib/ fallbacks once all supported
+# release branches use packages/util/src/galaxy/version.
 # Release operations also inspect stable branches with the older source layout.
 function galaxy_version_file() {
     local path

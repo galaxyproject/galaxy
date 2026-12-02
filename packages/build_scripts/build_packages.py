@@ -2,6 +2,9 @@
 
 Adapt the release tool's fixed lib/ lookups to workspace version and
 requirements paths.
+
+TODO(workspace-migration): Remove this adapter once galaxy-release-util
+supports the workspace layout directly.
 """
 
 import runpy

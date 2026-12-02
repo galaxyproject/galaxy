@@ -1,4 +1,11 @@
-"""Check CI launcher configuration and failure propagation without external services."""
+"""Check CI launcher configuration and failure propagation without external services.
+
+The converter and BioBlend launchers are temporary workspace-migration
+compatibility layers.
+
+TODO(workspace-migration): Remove their coverage when the launchers are
+replaced by upstream tooling.
+"""
 
 import importlib.util
 import subprocess

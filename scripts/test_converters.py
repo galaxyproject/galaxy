@@ -1,4 +1,11 @@
-"""Run converter tool tests with Galaxy's own test driver."""
+"""Run converter tool tests with Galaxy's own test driver.
+
+This replaces the Planemo-based converter test flow for the workspace layout.
+
+TODO(workspace-migration): Revisit once Planemo's Galaxy test driver supports
+the workspace layout; either remove this runner or adopt it as the permanent
+in-repo converter test entry point.
+"""
 
 import os
 import subprocess
@@ -52,6 +59,8 @@ def main():
             # Converter tests exercise conversion, not task splitting. Splitting
             # also runs extract_dataset_parts.sh in the tool container, where
             # the workspace venv is not usable.
+            # TODO(workspace-migration): Remove once task splitting can use the
+            # workspace venv inside tool containers, or run outside the container.
             GALAXY_TEST_USE_TASKED_JOBS="false",
         )
         subprocess.run(
