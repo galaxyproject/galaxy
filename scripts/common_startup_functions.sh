@@ -174,6 +174,44 @@ set_tool_shed_config_file_var() {
     fi
 }
 
+install_conditional_dependencies() {
+    # Install optional dependencies selected by the active config and the
+    # GALAXY_DEPENDENCIES_INSTALL_* variables (for example weasyprint and
+    # htcondor). Callers need an active Python environment with
+    # galaxy.dependencies available; common_startup.sh sets up PIP_CMD, test
+    # runners can call this after activating their workspace environment.
+    : "${GALAXY_WHEELS_INDEX_URL:=https://wheels.galaxyproject.org/simple}"
+    : "${GALAXY_CONDITIONAL_DEPENDENCIES_APP:=galaxy}"
+    if [ -z "${PIP_CMD:-}" ]; then
+        if command -v uv >/dev/null 2>&1; then
+            PIP_CMD="$(command -v uv) pip"
+            CONDITIONAL_OVERRIDE_OPTIONS="--override packages/app/src/galaxy/dependencies/conditional-overrides.txt"
+        else
+            PIP_CMD='python -m pip'
+            CONDITIONAL_OVERRIDE_OPTIONS=''
+        fi
+    fi
+    : "${UNINSTALL_OPTIONS:=}"
+    : "${CONDITIONAL_OVERRIDE_OPTIONS:=}"
+
+    if [ "$GALAXY_CONDITIONAL_DEPENDENCIES_APP" = "tool_shed" ]; then
+        set_tool_shed_config_file_var || return 1
+        conditional_dependencies_config_file="$TOOL_SHED_CONFIG_FILE"
+    else
+        set_galaxy_config_file_var || return 1
+        conditional_dependencies_config_file="$GALAXY_CONFIG_FILE"
+    fi
+    GALAXY_CONDITIONAL_DEPENDENCIES=$(python -c "from __future__ import print_function; import galaxy.dependencies; print('\n'.join(galaxy.dependencies.optional('$conditional_dependencies_config_file', app='$GALAXY_CONDITIONAL_DEPENDENCIES_APP')))") || return 1
+    if [ -n "$GALAXY_CONDITIONAL_DEPENDENCIES" ]; then
+        if ${PIP_CMD} list --format=columns | grep "psycopg2[\(\ ]*2.7.3" > /dev/null; then
+            echo "An older version of psycopg2 (non-binary, version 2.7.3) has been detected.  Galaxy now uses psycopg2-binary, which will be installed after removing psycopg2."
+            ${PIP_CMD} uninstall ${UNINSTALL_OPTIONS} psycopg2 psycopg2-binary
+        fi
+        # shellcheck disable=SC2086
+        echo "$GALAXY_CONDITIONAL_DEPENDENCIES" | ${PIP_CMD} install -r /dev/stdin --extra-index-url "${GALAXY_WHEELS_INDEX_URL}" --constraint packages/app/src/galaxy/dependencies/conditional-constraints.txt $CONDITIONAL_OVERRIDE_OPTIONS
+    fi
+}
+
 find_server() {
     server_config=$1
     server_app=$2

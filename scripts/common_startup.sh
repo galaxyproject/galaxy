@@ -251,22 +251,7 @@ if [ $FETCH_WHEELS -eq 1 ]; then
     fi
     # shellcheck disable=SC2086
     ${PIP_CMD} install $requirement_args --extra-index-url "${GALAXY_WHEELS_INDEX_URL}"
-    if [ "$GALAXY_CONDITIONAL_DEPENDENCIES_APP" = "tool_shed" ]; then
-        set_tool_shed_config_file_var
-        conditional_dependencies_config_file="$TOOL_SHED_CONFIG_FILE"
-    else
-        set_galaxy_config_file_var
-        conditional_dependencies_config_file="$GALAXY_CONFIG_FILE"
-    fi
-    GALAXY_CONDITIONAL_DEPENDENCIES=$(python -c "from __future__ import print_function; import galaxy.dependencies; print('\n'.join(galaxy.dependencies.optional('$conditional_dependencies_config_file', app='$GALAXY_CONDITIONAL_DEPENDENCIES_APP')))")
-    if [ -n "$GALAXY_CONDITIONAL_DEPENDENCIES" ]; then
-        if ${PIP_CMD} list --format=columns | grep "psycopg2[\(\ ]*2.7.3" > /dev/null; then
-            echo "An older version of psycopg2 (non-binary, version 2.7.3) has been detected.  Galaxy now uses psycopg2-binary, which will be installed after removing psycopg2."
-            ${PIP_CMD} uninstall ${UNINSTALL_OPTIONS} psycopg2 psycopg2-binary
-        fi
-        # shellcheck disable=SC2086
-        echo "$GALAXY_CONDITIONAL_DEPENDENCIES" | ${PIP_CMD} install -r /dev/stdin --extra-index-url "${GALAXY_WHEELS_INDEX_URL}" --constraint packages/app/src/galaxy/dependencies/conditional-constraints.txt $CONDITIONAL_OVERRIDE_OPTIONS
-    fi
+    install_conditional_dependencies
 fi
 
 # Check client build state.

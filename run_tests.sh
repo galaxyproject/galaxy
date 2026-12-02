@@ -2,6 +2,8 @@
 
 cd "$(dirname "$0")"
 
+. ./scripts/common_startup_functions.sh
+
 show_help() {
 cat <<EOF
 '${0##*/} -api (test_path)'         for running all the test scripts in the ./packages/test_api/src/galaxy_test/api directory, test_path
@@ -641,6 +643,20 @@ if [ -z "$no_sync" ]; then
     uv sync --locked --inexact --all-packages --all-extras --no-default-groups --group test "${python_args[@]}" || exit 1
 fi
 . "$UV_PROJECT_ENVIRONMENT/bin/activate" || exit 1
+
+if [ -z "$no_sync" ]; then
+    # common_startup.sh installs optional dependencies selected by the active
+    # config and GALAXY_DEPENDENCIES_INSTALL_*; the workspace sync replaced
+    # that call, so restore the conditional part here.
+    if [ -n "${GALAXY_TEST_DBURI:-}" ]; then
+        GALAXY_CONFIG_OVERRIDE_DATABASE_CONNECTION=$GALAXY_TEST_DBURI
+        export GALAXY_CONFIG_OVERRIDE_DATABASE_CONNECTION
+    fi
+    install_conditional_dependencies || exit 1
+    if [ -n "${GALAXY_TEST_DBURI:-}" ]; then
+        unset GALAXY_CONFIG_OVERRIDE_DATABASE_CONNECTION
+    fi
+fi
 
 for sample in tool-data/shared/ucsc/{builds,manual_builds}.txt.sample; do
     if [ ! -f "${sample%.sample}" ]; then
