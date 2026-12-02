@@ -985,7 +985,7 @@ class _HtmlToPlainText(HTMLParser):
             self._cells_in_row = 0
         elif tag in ("td", "th"):
             if self._cells_in_row:
-                self._out = self._out.rstrip(" ") + " | "
+                self._out = self._out.rstrip(" \n") + " | "
             self._cells_in_row += 1
         elif tag == "a":
             self._links.append((dict(attrs).get("href"), len(self._out)))
@@ -1022,9 +1022,11 @@ class _HtmlToPlainText(HTMLParser):
 
     def handle_data(self, data: str) -> None:
         if not self._pre:
-            data = re.sub(r"\s+", " ", data)
+            # A line break inside a block stays a line break, other whitespace collapses to a space.
+            data = re.sub(r"[^\S\n]+", " ", data)
+            data = re.sub(r" ?\n[ \n]*", "\n", data)
             if self._after_whitespace():
-                data = data.lstrip(" ")
+                data = data.lstrip(" \n")
         self._out += data
 
     def get_text(self) -> str:

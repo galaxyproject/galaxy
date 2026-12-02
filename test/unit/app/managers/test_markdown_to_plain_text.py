@@ -52,3 +52,10 @@ def test_literal_script_and_style_tags_keep_the_text_around_them():
         "Workflow has completed.\n\nView (https://galaxy.example.org/i)"
     )
     assert to_plain_text("a <script>alert(1)</script> b") == "a alert(1) b"
+
+
+def test_line_breaks_inside_a_paragraph_are_kept():
+    assert to_plain_text("Dear users,\nmaintenance  on:\n- Monday\n- Tuesday") == (
+        "Dear users,\nmaintenance on:\n- Monday\n- Tuesday"
+    )
+    assert to_plain_text("```\nline 1\nline 2\n```\n\nafter") == "line 1\nline 2\n\nafter"
