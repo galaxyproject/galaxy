@@ -341,6 +341,8 @@ def test_stage_inputs_leaves_workflow_parameter_inputs_unstaged(tool_or_workflow
             "text": "parameter",
             "files": "collection",
             "file": "data",
+            "listed_data": "data",
+            "scalar_data": "data",
         }
     )
     job = {
@@ -350,6 +352,8 @@ def test_stage_inputs_leaves_workflow_parameter_inputs_unstaged(tool_or_workflow
         "text": "c",
         "files": [_file("d")],
         "file": _file("e"),
+        "listed_data": [_file("f"), _file("g")],
+        "scalar_data": 5,
     }
     interface = _FakeGalaxyStagingInterface()
     staged_job, datasets = interface.stage_inputs("hist1", job, input_models, tool_or_workflow=tool_or_workflow)
@@ -360,10 +364,12 @@ def test_stage_inputs_leaves_workflow_parameter_inputs_unstaged(tool_or_workflow
         "text": "c",
         "files": _hdca(1),
         "file": _hda(2),
+        "listed_data": _hdca(2),
+        "scalar_data": _hda(5) if tool_or_workflow == "workflow" else 5,
     }
-    assert _pasted_contents(interface) == ["d", "e"]
-    assert len(datasets) == 2
-    assert interface.collections[0]["collection_type"] == "list"
+    assert _pasted_contents(interface) == ["d", "e", "f", "g"] + (["5"] if tool_or_workflow == "workflow" else [])
+    assert len(datasets) == len(interface.uploads)
+    assert [collection["collection_type"] for collection in interface.collections] == ["list", "list"]
 
 
 def test_workflow_input_kinds_from_native_workflow():
