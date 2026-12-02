@@ -3186,7 +3186,8 @@ steps: []
         of its parameter inputs as given. Legacy ``type: File``/``raw``/
         ``Directory`` dict forms are rejected at this layer so callers migrate
         fixtures to ``class: File`` + ``path``/``location``/``contents``.
-        Default ``None`` preserves today's behavior for all existing callers.
+        With the default ``None`` a job that has a ``class:`` value or a list is
+        staged the same way, and any other job goes through :func:`load_data_dict`.
         """
         workflow_populator = self
         if client_convert is None:
