@@ -481,9 +481,8 @@ def _staged_value_class(value: Any) -> str | None:
 def _validate_value_for_parameter(parameter: ToolParameterT, value: Any):
     if not isinstance(parameter, (DataParameterModel, DataCollectionParameterModel)):
         if (value_class := _staged_value_class(value)) is not None:
-            parameter_type = parameter.parameter_type.removeprefix("gx_")
             raise ValueError(
-                f"Input '{parameter.name}' is a {parameter_type} parameter and can't take a {value_class} value"
+                f"Input '{parameter.name}' is not a data or collection input and can't take a {value_class} value"
             )
     elif isinstance(parameter, DataParameterModel):
         for item in _data_values(value):
