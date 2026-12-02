@@ -930,14 +930,13 @@ def to_html(basic_markdown: str) -> str:
 
 
 class _HtmlToPlainText(HTMLParser):
-    """Turn the HTML that ``markdown.markdown`` produces into readable plain text.
+    """Turn the HTML that ``to_html`` produces into readable plain text.
 
     Links become ``text (URL)``, list items ``- item`` (or ``1. item``), table
     cells are joined with ``|`` and emphasis and code markers are dropped.
     """
 
     _BLOCK_TAGS = {"p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "pre", "table", "hr"}
-    _SKIP_TAGS = {"script", "style"}
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
@@ -948,7 +947,6 @@ class _HtmlToPlainText(HTMLParser):
         self._links: list[tuple[Optional[str], int]] = []
         self._cells_in_row = 0
         self._pre = 0
-        self._skip = 0
 
     def _break(self, newlines: int) -> None:
         """End the current line, leaving at least ``newlines`` newlines (none at the start)."""
@@ -961,9 +959,7 @@ class _HtmlToPlainText(HTMLParser):
         return not self._out or self._out.endswith(("\n", " "))
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, Optional[str]]]) -> None:
-        if tag in self._SKIP_TAGS:
-            self._skip += 1
-        elif tag in ("ul", "ol"):
+        if tag in ("ul", "ol"):
             self._break(1 if self._lists else 2)
             self._lists.append(None if tag == "ul" else 1)
         elif tag == "li":
@@ -1006,9 +1002,7 @@ class _HtmlToPlainText(HTMLParser):
         return bool(self._lists) and bool(re.fullmatch(r" *(-|\d+\.) ", line))
 
     def handle_endtag(self, tag: str) -> None:
-        if tag in self._SKIP_TAGS:
-            self._skip = max(self._skip - 1, 0)
-        elif tag in ("ul", "ol"):
+        if tag in ("ul", "ol"):
             if self._lists:
                 self._lists.pop()
             self._break(1 if self._lists else 2)
@@ -1027,8 +1021,6 @@ class _HtmlToPlainText(HTMLParser):
                 self._out += f" ({href})" if text else href
 
     def handle_data(self, data: str) -> None:
-        if self._skip:
-            return
         if not self._pre:
             data = re.sub(r"\s+", " ", data)
             if self._after_whitespace():
@@ -1043,7 +1035,7 @@ class _HtmlToPlainText(HTMLParser):
 def to_plain_text(basic_markdown: str) -> str:
     """Render basic Markdown as plain text, e.g. for the text/plain part of an email."""
     parser = _HtmlToPlainText()
-    parser.feed(markdown.markdown(basic_markdown, extensions=["tables"]))
+    parser.feed(to_html(basic_markdown))
     parser.close()
     return parser.get_text()
 

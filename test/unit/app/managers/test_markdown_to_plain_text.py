@@ -45,3 +45,10 @@ def test_tables():
 
 def test_entities_are_decoded():
     assert to_plain_text("Fish &amp; chips < 3") == "Fish & chips < 3"
+
+
+def test_literal_script_and_style_tags_keep_the_text_around_them():
+    assert to_plain_text("Workflow **<style>** has completed.\n\n[View](https://galaxy.example.org/i)") == (
+        "Workflow has completed.\n\nView (https://galaxy.example.org/i)"
+    )
+    assert to_plain_text("a <script>alert(1)</script> b") == "a alert(1) b"
