@@ -40,6 +40,21 @@ MAX_ROWS_PER_REQUEST = 1000
 DEFAULT_SORT = "score desc, capacity asc, title_string asc"
 
 
+def get_resource_name(resource: dict[str, Any]) -> str:
+    # resources are not required to have a name in CKAN, then the id is used instead
+    return resource.get("name") or resource["id"]
+
+
+def resource_to_remote_file(resource: dict[str, Any], uri: str, path: str) -> RemoteFile:
+    return RemoteFile(
+        name=get_resource_name(resource),
+        size=resource.get("size"),  # the size is not always known in CKAN
+        ctime=resource.get("last_modified") or resource.get("created"),
+        uri=uri,
+        path=path,
+    )
+
+
 class CKANRDMFilesSource(RDMFilesSource):
     """A files source for CKAN open data portals.
 
@@ -309,13 +324,9 @@ class CKANRepositoryInteractor(RDMRepositoryInteractor):
         """Looks up a resource by its name, CKAN download urls are not predictable from the name."""
         dataset = self._get_dataset(context, dataset_id)
         for resource in dataset.get("resources", []):
-            if self._get_resource_name(resource) == resource_name:
+            if get_resource_name(resource) == resource_name:
                 return resource
         raise ObjectNotFound(f"The dataset '{dataset_id}' does not contain a resource '{resource_name}'.")
-
-    def _get_resource_name(self, resource: dict[str, Any]) -> str:
-        # resources are not required to have a name in CKAN, then the id is used instead
-        return resource.get("name") or resource["id"]
 
     def _get_datasets_from_response(self, response: dict) -> list[RemoteDirectory]:
         rval: list[RemoteDirectory] = []
@@ -334,17 +345,8 @@ class CKANRepositoryInteractor(RDMRepositoryInteractor):
     def _get_files_from_response(self, dataset_id: str, resources: list[dict[str, Any]]) -> list[RemoteFile]:
         rval: list[RemoteFile] = []
         for resource in resources:
-            resource_name = self._get_resource_name(resource)
-            uri = self.to_plugin_uri(dataset_id, resource_name)
-            rval.append(
-                RemoteFile(
-                    name=resource_name,
-                    size=resource.get("size"),  # the size is not always known in CKAN
-                    ctime=resource.get("last_modified") or resource.get("created"),
-                    uri=uri,
-                    path=self.plugin.to_relative_path(uri),
-                )
-            )
+            uri = self.to_plugin_uri(dataset_id, get_resource_name(resource))
+            rval.append(resource_to_remote_file(resource, uri, self.plugin.to_relative_path(uri)))
         return rval
 
     def _get_response(
