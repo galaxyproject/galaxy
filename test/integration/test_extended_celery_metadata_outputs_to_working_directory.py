@@ -19,6 +19,9 @@ class TestExtendedCeleryMetadataOutputsToWorkingDirIntegration(integration_util.
     def test_precreate_directory_from_work_dir(self):
         self._run_tool_test("create_directory_index")
 
+    def test_zarr_store_in_wrapper_folder(self):
+        self._run_tool_test("zarr_store_in_wrapper_folder")
+
     def test_composite_output(self):
         self._run_tool_test("composite_output")
 
