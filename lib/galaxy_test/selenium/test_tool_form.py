@@ -655,7 +655,7 @@ class TestLoggedInToolForm(SeleniumTestCase, UsesUploadActivity):
     def test_run_apply_rules_nest_from_menus(self):
         history_id = self.current_history_id()
         hdca = self.dataset_collection_populator.create_list_in_history(
-            history_id, contents=[("s1", "a\n"), ("s2", "b\n")], wait=True
+            history_id, contents=[("s2", "b\n"), ("s1", "a\n")], wait=True
         ).json()["output_collections"][0]
         self.home()
         self._tool_open_apply_rules()

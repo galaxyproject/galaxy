@@ -678,7 +678,7 @@ class TestWithSeleniumMixin(GalaxyTestSeleniumContext, UsesApiTestCaseMixin, Use
     def assert_rule_builder_source(
         self,
         source: dict[str, Any],
-        expected_rules: list,
+        expected_rules: list[dict[str, Any]],
         expected_mapping: list[tuple[str, list[int]]],
     ) -> None:
         """Check rule builder source JSON: full ``rules`` list and ordered ``(type, columns)`` of ``mapping``."""
