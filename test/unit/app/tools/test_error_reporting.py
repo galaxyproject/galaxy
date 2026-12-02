@@ -7,7 +7,17 @@ from unittest import mock
 from galaxy import model
 from galaxy.app_unittest_utils import galaxy_mock
 from galaxy.app_unittest_utils.tools_support import UsesApp
+from galaxy.tools.error_reports import (
+    ErrorPlugin,
+    NULL_ERROR_PLUGIN,
+)
+from galaxy.tools.error_reports.plugins.email import EmailPlugin
+from galaxy.tools.error_reports.plugins.github import GithubPlugin
+from galaxy.tools.error_reports.plugins.gitlab import GitLabPlugin
+from galaxy.tools.error_reports.plugins.json import JsonPlugin
+from galaxy.tools.error_reports.plugins.slack import SlackPlugin
 from galaxy.tools.errors import EmailErrorReporter
+from galaxy.util import plugin_config
 from galaxy.util.unittest import TestCase
 from galaxy.workflow.errors import WorkflowEmailErrorReporter
 
@@ -192,3 +202,120 @@ class TestErrorReporter(TestCase, UsesApp):
         session = self.app.model.context
         session.add_all(objects)
         session.commit()
+
+
+class TestErrorPluginCapabilities(TestCase, UsesApp):
+    def setUp(self):
+        self.setup_app()
+        self.app.config.redact_user_details_in_bugreport = False
+        self.plugin_classes = {
+            "email": EmailPlugin,
+            "github": GithubPlugin,
+            "gitlab": GitLabPlugin,
+            "json": JsonPlugin,
+            "slack": SlackPlugin,
+        }
+
+    def _build_container(self, config_list):
+        source = plugin_config.PluginConfigSource("dict", config_list)
+        return ErrorPlugin(self.plugin_classes, source, app=self.app)
+
+    def test_null_error_plugin_cannot_submit(self):
+        assert NULL_ERROR_PLUGIN.can_submit_user_reports() is False
+        assert NULL_ERROR_PLUGIN.can_submit_user_invocation_reports() is False
+
+    def test_email_plugin_requires_smtp_and_error_email_to(self):
+        self.app.config.smtp_server = None
+        self.app.config.error_email_to = TEST_SERVER_ERROR_EMAIL_TO
+        plugin = EmailPlugin(app=self.app, user_submission=True)
+        assert plugin.can_submit() is False
+        assert plugin.can_submit_invocation_report() is False
+
+        container = self._build_container([{"type": "email", "user_submission": True}])
+        assert container.can_submit_user_reports() is False
+        assert container.can_submit_user_invocation_reports() is False
+
+        self.app.config.smtp_server = "smtp.example.org"
+        self.app.config.error_email_to = None
+        assert plugin.can_submit() is False
+        assert plugin.can_submit_invocation_report() is False
+        assert container.can_submit_user_reports() is False
+        assert container.can_submit_user_invocation_reports() is False
+
+        self.app.config.error_email_to = TEST_SERVER_ERROR_EMAIL_TO
+        assert plugin.can_submit() is True
+        assert plugin.can_submit_invocation_report() is True
+        assert container.can_submit_user_reports() is True
+        assert container.can_submit_user_invocation_reports() is True
+
+    def test_email_plugin_respects_user_submission_flag(self):
+        self.app.config.smtp_server = "smtp.example.org"
+        self.app.config.error_email_to = TEST_SERVER_ERROR_EMAIL_TO
+        container = self._build_container([{"type": "email", "user_submission": False}])
+        assert container.plugins[0].can_submit() is True
+        assert container.plugins[0].can_submit_invocation_report() is True
+        assert container.can_submit_user_reports() is False
+        assert container.can_submit_user_invocation_reports() is False
+
+    def test_github_plugin_capability(self):
+        plugin = GithubPlugin.__new__(GithubPlugin)
+        plugin.user_submission = True
+        plugin.github = None
+        assert plugin.can_submit() is False
+        assert plugin.can_submit_invocation_report() is False
+
+        plugin.github = mock.MagicMock()
+        assert plugin.can_submit() is True
+        assert plugin.can_submit_invocation_report() is False
+
+    def test_gitlab_plugin_capability(self):
+        plugin = GitLabPlugin.__new__(GitLabPlugin)
+        plugin.user_submission = True
+        plugin.gitlab = None
+        assert plugin.can_submit() is False
+        assert plugin.can_submit_invocation_report() is False
+
+        plugin.gitlab = mock.MagicMock()
+        assert plugin.can_submit() is True
+        assert plugin.can_submit_invocation_report() is False
+
+    def test_slack_plugin_capability(self):
+        unconfigured = SlackPlugin(app=self.app, user_submission=True)
+        assert unconfigured.webhook_url == "https://localhost/"
+        assert unconfigured.can_submit() is False
+        assert unconfigured.can_submit_invocation_report() is False
+
+        configured = SlackPlugin(
+            app=self.app,
+            user_submission=True,
+            webhook_url="https://hooks.slack.com/services/T000/B000/XXXX",
+        )
+        assert configured.can_submit() is True
+        assert configured.can_submit_invocation_report() is False
+
+        container_unconfigured = self._build_container([{"type": "slack", "user_submission": True}])
+        assert container_unconfigured.can_submit_user_reports() is False
+        assert container_unconfigured.can_submit_user_invocation_reports() is False
+
+        container_configured = self._build_container(
+            [
+                {
+                    "type": "slack",
+                    "user_submission": True,
+                    "webhook_url": "https://hooks.slack.com/services/T000/B000/XXXX",
+                }
+            ]
+        )
+        assert container_configured.can_submit_user_reports() is True
+        assert container_configured.can_submit_user_invocation_reports() is False
+
+    def test_json_plugin_supports_job_reports_not_invocation_reports(self):
+        tmp_dir = tempfile.mkdtemp()
+        try:
+            container = self._build_container([{"type": "json", "user_submission": True, "directory": tmp_dir}])
+            assert container.plugins[0].can_submit() is True
+            assert container.plugins[0].can_submit_invocation_report() is False
+            assert container.can_submit_user_reports() is True
+            assert container.can_submit_user_invocation_reports() is False
+        finally:
+            shutil.rmtree(tmp_dir)

@@ -41,6 +41,7 @@ from galaxy.schema import PdfDocumentType
 from galaxy.schema.fields import DecodedDatabaseIdField
 from galaxy.schema.invocation import (
     CreateInvocationFromStore,
+    InvocationErrorSummary,
     InvocationSerializationParams,
     InvocationSerializationView,
     InvocationStep,
@@ -296,14 +297,14 @@ class InvocationsService(ServiceBase, ConsumesModelStores):
 
     def report_error(
         self, trans: ProvidesUserContext, invocation_id: DecodedDatabaseIdField, payload: ReportInvocationErrorPayload
-    ):
+    ) -> InvocationErrorSummary:
         workflow_invocation = self._workflows_manager.get_invocation(
             trans, invocation_id, check_ownership=False, check_accessible=True
         )
         email = payload.email
         if not email and not trans.anonymous:
             email = trans.user.email
-        trans.app.error_reports.default_error_plugin.submit_invocation_report(
+        messages = trans.app.error_reports.default_error_plugin.submit_invocation_report(
             invocation=workflow_invocation,
             user_submission=True,
             user=trans.user,
@@ -311,6 +312,7 @@ class InvocationsService(ServiceBase, ConsumesModelStores):
             message=payload.message,
             trans=trans,
         )
+        return InvocationErrorSummary(messages=[list(m) for m in messages])
 
     def serialize_workflow_invocation(
         self,

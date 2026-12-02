@@ -61,6 +61,9 @@ class GitLabPlugin(BaseGitPlugin):
             log.exception("GitLab error reporting - General error communicating with GitLab.")
             self.gitlab = None
 
+    def can_submit(self) -> bool:
+        return bool(self.gitlab)
+
     def gitlab_connect(self):
         import gitlab
 
