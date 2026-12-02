@@ -268,7 +268,7 @@ def setup_galaxy_config(
         tool_data_table_config_path=tool_data_table_config_path,
         tool_path=tool_path,
         update_integrated_tool_panel=update_integrated_tool_panel,
-        use_tasked_jobs=True,
+        use_tasked_jobs=asbool(os.environ.get("GALAXY_TEST_USE_TASKED_JOBS", "true")),
         use_heartbeat=False,
         user_library_import_dir=user_library_import_dir,
         # Test user defined tools use images from anywhere (busybox, python, ...).

@@ -32,6 +32,11 @@ fi
 # Change to packages directory.
 cd "$(dirname "$0")"
 
+# Package tests run against installed wheels, but the generated sample tool
+# fixtures (notably the CWL conformance tests) only exist in the checkout.
+GALAXY_REPO_ROOT="$(cd .. && pwd)"
+export GALAXY_TEST_FUNCTIONAL_TOOL_DIR="$GALAXY_REPO_ROOT/test/functional/tools"
+
 TEST_PYTHON=${TEST_PYTHON:-"python3"}
 
 if command -v uv >/dev/null; then
@@ -95,8 +100,10 @@ while read -r package_dir || [ -n "$package_dir" ]; do  # https://stackoverflow.
     else
         marker_args=()
     fi
-    # Ignore exit code 5 (no tests ran)
-    pytest "${marker_args[@]}" . || test $? -eq 5
+    # Ignore exit code 5 (no tests ran). Source doctests are covered by
+    # `tox -e unit`; collecting src/ here would import a second copy of the
+    # modules alongside the installed package and duplicate class registries.
+    pytest "${marker_args[@]}" . --ignore=src || test $? -eq 5
     if [ $FOR_PULSAR -eq 0 ]; then
         ${PIP_CMD} install -r ../../requirements/pinned-typecheck-requirements.txt
         # Run mypy directly to preserve the isolated package test environment.

@@ -42,8 +42,17 @@ def main():
             GALAXY_TEST_JOB_CONFIG_FILE=str(job_conf),
             GALAXY_TEST_FILE_DIR=str(root / "test-data"),
             GALAXY_TEST_TOOL_PATH=str(root),
+            # The converter tests need the __dbkeys__ fixture that maps hg17 to
+            # the bundled hg17.len. Planemo discovered this file automatically.
+            GALAXY_TEST_TOOL_DATA_TABLE_CONF=str(
+                root / "packages/data/src/galaxy/datatypes/converters/tool_data_table_conf.xml.test"
+            ),
             GALAXY_TEST_CONDA_AUTO_INIT="false",
             GALAXY_TEST_CONDA_AUTO_INSTALL="false",
+            # Converter tests exercise conversion, not task splitting. Splitting
+            # also runs extract_dataset_parts.sh in the tool container, where
+            # the workspace venv is not usable.
+            GALAXY_TEST_USE_TASKED_JOBS="false",
         )
         subprocess.run(
             [

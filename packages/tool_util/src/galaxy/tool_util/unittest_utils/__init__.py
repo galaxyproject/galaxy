@@ -29,6 +29,12 @@ def t_data_downloader_for(content: dict[str | None, bytes] | bytes) -> Callable[
 
 def functional_test_tool_directory() -> str:
     """Galaxy's sample tools, shipped with this package so the tests that parse them run anywhere."""
+    # Generated fixtures such as the CWL conformance tests are only present in
+    # the checkout, so allow tests running against an installed wheel to point
+    # at the source fixture directory.
+    override = os.environ.get("GALAXY_TEST_FUNCTIONAL_TOOL_DIR")
+    if override:
+        return override
     return os.path.join(os.path.dirname(__file__), "functional_tools")
 
 

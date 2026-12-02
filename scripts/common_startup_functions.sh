@@ -129,7 +129,17 @@ setup_python() {
     if [ -d "$GALAXY_VIRTUAL_ENV" ] && [ -z "$skip_venv" ]; then
         [ -n "$PYTHONPATH" ] && { echo 'Unsetting $PYTHONPATH'; unset PYTHONPATH; }
         echo "Activating virtualenv at $GALAXY_VIRTUAL_ENV"
-        . "$GALAXY_VIRTUAL_ENV/bin/activate"
+        if [ -n "${BASH_VERSION:-}" ]; then
+            . "$GALAXY_VIRTUAL_ENV/bin/activate"
+        else
+            # uv's activate script is bash-only, but this file is also sourced
+            # by POSIX sh (e.g. inside job containers). Put the environment's
+            # bin directory on PATH instead of parsing the activate script.
+            GALAXY_VIRTUAL_ENV_ABS=$(cd "$GALAXY_VIRTUAL_ENV" && pwd)
+            PATH="$GALAXY_VIRTUAL_ENV_ABS/bin:$PATH"
+            VIRTUAL_ENV="$GALAXY_VIRTUAL_ENV_ABS"
+            export PATH VIRTUAL_ENV
+        fi
     fi
 
     # If you are using --skip-venv we assume you know what you are doing but warn
