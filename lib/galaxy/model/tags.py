@@ -376,6 +376,7 @@ class TagHandler:
         >>> assert th.parse_tags("#ARTHUR") == [('name', 'ARTHUR')]
         >>> tags = th.parse_tags("name:Lancelot of Camelot;#Holy Grail;blue")
         >>> assert tags == [('name', 'LancelotofCamelot'), ('name', 'HolyGrail'), ('blue', None)]
+        >>> assert th.parse_tags("blue, #ARTHUR") == [('blue', None), ('name', 'ARTHUR')]
         """
         # Gracefully handle None.
         if not tag_str:
@@ -441,6 +442,7 @@ class TagHandler:
     def _get_name_value_pair(self, tag_str) -> list[Optional[str]]:
         """Get name, value pair from a tag string."""
         # Use regular expression to parse name, value.
+        tag_str = tag_str.strip()
         if tag_str.startswith("#"):
             tag_str = f"name:{tag_str[1:]}"
         reg_exp = re.compile(f"[{self.key_value_separators}]")
