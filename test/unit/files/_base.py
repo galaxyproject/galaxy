@@ -166,7 +166,7 @@ class BaseFileSourceTestSuite(ABC):
         # Additional checks for file entries
         if expected_class == "File":
             assert isinstance(entry, RemoteFile), f"Entry '{expected_name}' should be a RemoteFile instance"
-            assert hasattr(entry, "size"), f"File entry '{expected_name}' should have a size attribute"
+            assert entry.size is not None, f"File entry '{expected_name}' should report its size"
             assert entry.size > 0, f"File '{expected_name}' should have a size greater than 0"
         elif expected_class == "Directory":
             assert isinstance(entry, RemoteDirectory), f"Entry '{expected_name}' should be a RemoteDirectory instance"

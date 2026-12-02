@@ -55,6 +55,15 @@ class JobManager:
     def _message_callback(self, job):
         return JobHandlerMessage(task="setup", job_id=job.id)
 
+    @property
+    def enqueue_within_transaction(self) -> bool:
+        """Whether ``enqueue(job, flush=False)`` belongs in the transaction that creates the job.
+
+        True if enqueueing only sets ``Job.handler``. The ``mem-self`` method puts the job id on the in-memory queue
+        of this process, whose handler thread loads the job in its own session, so the job is committed first.
+        """
+        return self.app.job_config.assigns_handlers_in_database
+
     def enqueue(self, job: "Job", tool: Union["Tool", None] = None, flush: bool = True) -> str:
         """Queue a job for execution.
 
@@ -129,6 +138,8 @@ class NoopManager:
     """
     Implements the JobManager interface but does nothing
     """
+
+    enqueue_within_transaction = True
 
     def __init__(self, *args, **kwargs):
         self.job_handler = NoopHandler()

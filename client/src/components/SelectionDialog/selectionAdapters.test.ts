@@ -191,7 +191,7 @@ describe("file source adapters", () => {
         });
     });
 
-    it("maps a remote file for the files dialog with its creation time and size", () => {
+    it("maps a remote file for the files dialog with its creation time", () => {
         expect(filesDialogEntryToItem(file)).toEqual({
             id: "gxftp://a.txt",
             label: "a.txt",
@@ -199,13 +199,12 @@ describe("file source adapters", () => {
             details: ISO_TIME,
             isLeaf: true,
             url: "gxftp://a.txt",
-            size: 12,
             updateTime: new Date(ISO_TIME),
             entry: file,
         });
     });
 
-    it("maps a remote directory for the files dialog without time or size", () => {
+    it("maps a remote directory for the files dialog without time", () => {
         expect(filesDialogEntryToItem(directory)).toEqual({
             id: "gxftp://dir",
             label: "dir",
@@ -213,7 +212,6 @@ describe("file source adapters", () => {
             details: "",
             isLeaf: false,
             url: "gxftp://dir",
-            size: 0,
             updateTime: undefined,
             entry: directory,
         });

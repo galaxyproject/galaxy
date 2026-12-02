@@ -8,6 +8,7 @@ the relationship cardinalities are obvious (e.g. prefer Dataset to Data)
 import abc
 import base64
 import errno
+import functools
 import json
 import logging
 import numbers
@@ -416,9 +417,10 @@ class Base(DeclarativeBase, _HasTable):
     mapper_registry.metadata = metadata
     registry = mapper_registry
 
-    @classmethod
-    def __declare_last__(cls):
-        cls.table = cls.__table__
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        if not cls.__dict__.get("__abstract__", False):
+            cls.table = cls.__table__
 
 
 class RepresentById:
@@ -5474,9 +5476,37 @@ class Dataset(Base, StorableObject, Serializable):
                     self.object_store.delete(self, entire_dir=True, extra_dir=rel_path, dir_only=True)
                 except galaxy.exceptions.ObjectNotFound:
                     pass
-        # TODO: purge metadata files
+        # Metadata files belong to the dataset's HDAs, purge_metadata_files() removes them.
         self.deleted = True
         self.purged = True
+
+    def purge_metadata_files(self, user=None) -> None:
+        """Remove the metadata files of this dataset's HDAs once no HDA or LDDA uses the dataset any more.
+
+        An HDA's metadata can name the metadata files of another HDA of the same dataset: job cache hits made
+        before each output got its own copies share the source output's. So no file is removed while any HDA of
+        the dataset isn't purged, or while a library uses it.
+        """
+        session = required_object_session(self)
+        session.flush()
+        HDA = HistoryDatasetAssociation
+        in_use = select(HDA.id).where(HDA.dataset_id == self.id, HDA.purged.is_not(true())).limit(1)
+        in_library = (
+            select(LibraryDatasetDatasetAssociation.id)
+            .where(LibraryDatasetDatasetAssociation.dataset_id == self.id)
+            .limit(1)
+        )
+        if session.scalars(in_use).first() is not None or session.scalars(in_library).first() is not None:
+            return
+        stmt = (
+            select(MetadataFile)
+            .join(HDA, MetadataFile.hda_id == HDA.id)
+            .where(HDA.dataset_id == self.id, MetadataFile.purged.is_not(true()))
+            .order_by(MetadataFile.id)
+        )
+        auth = ObjectStoreAuth(user=user) if user else None
+        for metadata_file in session.scalars(stmt).all():
+            metadata_file.purge(auth=auth)
 
     def get_access_roles(self, security_agent):
         return self._roles_for_action(security_agent.permitted_actions.DATASET_ACCESS.action)
@@ -9544,6 +9574,9 @@ class Workflow(Base, Dictifiable, RepresentById):
     help: Mapped[str | None] = mapped_column(Text)
     uuid: Mapped[UUID | str | None] = mapped_column(UUIDType)
     doi: Mapped[list[str] | None] = mapped_column(JSON)
+    # Upstream works (e.g. an nf-core pipeline) this workflow was adapted from, as
+    # schema.org isBasedOn entries - their authors are credited there, not in creator_metadata.
+    is_based_on: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
 
     steps: Mapped[list["WorkflowStep"]] = relationship(
         "WorkflowStep",
@@ -9696,6 +9729,7 @@ class Workflow(Base, Dictifiable, RepresentById):
         copied_workflow.help = self.help
         copied_workflow.logo_url = self.logo_url
         copied_workflow.doi = self.doi
+        copied_workflow.is_based_on = self.is_based_on
         # uuid identifies a single revision and __init__ mints a fresh one, and
         # source_metadata records where this exact content was fetched from and is
         # dropped whenever a workflow is modified (see test_trs_import) - so neither
@@ -11866,6 +11900,50 @@ class MetadataFile(Base, StorableObject, Serializable):
         identifier = getattr(self, store_by)
         return object_store, f"metadata_{identifier}.dat"
 
+    def purge(self, auth: ObjectStoreAuth | None = None) -> None:
+        """Remove this metadata file from the object store and mark it purged.
+
+        A missing file still marks the row purged. If the file can't be removed the row is left as it was, so a
+        later purge retries it.
+        """
+        previous_flags = (self.deleted, self.purged)
+        self.deleted = True
+        self.purged = True
+        session = required_object_session(self)
+        # Flush now so that a row sharing this file, purged after this one, sees this one purged.
+        session.flush([self])
+        object_store, alt_name = self._object_store_and_alt_name()
+        if alt_name == f"metadata_{self.uuid}.dat":
+            # The file is named by uuid, and importing a model store can give several rows the same uuid.
+            # Rows in other object stores are counted too, to keep the file rather than risk a shared one.
+            stmt = (
+                select(MetadataFile.id)
+                .where(
+                    MetadataFile.uuid == self.uuid,
+                    MetadataFile.id != self.id,
+                    MetadataFile.purged.is_not(true()),
+                )
+                .limit(1)
+            )
+            if session.scalars(stmt).first() is not None:
+                log.debug("Keeping file of purged metadata file %s, another metadata file uses it", self.id)
+                return
+        try:
+            removed = object_store.delete(
+                self, extra_dir="_metadata_files", extra_dir_at_root=True, alt_name=alt_name, auth=auth
+            )
+            # Some object stores report a missing file as False rather than raising ObjectNotFound.
+            if not removed and object_store.exists(
+                self, extra_dir="_metadata_files", extra_dir_at_root=True, alt_name=alt_name
+            ):
+                log.error("Unable to remove the file of metadata file %s", self.id)
+                self.deleted, self.purged = previous_flags
+        except galaxy.exceptions.ObjectNotFound:
+            log.debug("File of metadata file %s is already gone", self.id)
+        except Exception:
+            log.exception("Unable to remove the file of metadata file %s", self.id)
+            self.deleted, self.purged = previous_flags
+
     def get_file_name(self, sync_cache: bool = True, auth: ObjectStoreAuth | None = None) -> str:
         # Ensure the directory structure and the metadata file object exist
         try:
@@ -14012,21 +14090,34 @@ Workflow.step_count = column_property(  # type: ignore[assignment]
 # <user_obj>.preferences[pref_name] = pref_value
 User.preferences = association_proxy("_preferences", "value", creator=UserPreference)
 
+
 # Optimized version of getting the current Galaxy session.
 # See https://github.com/sqlalchemy/sqlalchemy/discussions/7638 for approach
-session_partition = select(
-    GalaxySession,
-    func.row_number()
-    .over(
-        order_by=(GalaxySession.update_time.desc().nulls_last(), GalaxySession.id.desc()),
-        partition_by=GalaxySession.user_id,
-    )
-    .label("index"),
-).alias()
-partitioned_session = aliased(GalaxySession, session_partition)
+@functools.cache
+def _partitioned_galaxy_session():
+    # aliased() configures every mapper, which takes about half a second. The
+    # relationship calls this when mappers are configured, so that importing
+    # this module does not pay for it.
+    session_partition = select(
+        GalaxySession,
+        func.row_number()
+        .over(
+            order_by=(GalaxySession.update_time.desc().nulls_last(), GalaxySession.id.desc()),
+            partition_by=GalaxySession.user_id,
+        )
+        .label("index"),
+    ).alias()
+    return session_partition, aliased(GalaxySession, session_partition)
+
+
+def _current_galaxy_session_primaryjoin():
+    session_partition, partitioned_session = _partitioned_galaxy_session()
+    return and_(partitioned_session.user_id == User.id, session_partition.c.index < 2)
+
+
 User.current_galaxy_session = relationship(
-    partitioned_session,
-    primaryjoin=and_(partitioned_session.user_id == User.id, session_partition.c.index < 2),
+    lambda: _partitioned_galaxy_session()[1],
+    primaryjoin=_current_galaxy_session_primaryjoin,
     uselist=False,
     viewonly=True,
 )

@@ -3,6 +3,7 @@
 import math
 import os
 from collections import Counter
+from datetime import timedelta
 from types import SimpleNamespace
 from typing import (
     cast,
@@ -12,11 +13,13 @@ from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.engine import make_url
 
 from galaxy import model
 from galaxy.jobs import (
     DestinationTagRegistry,
+    JobConfiguration,
     JobConfigurationLimits,
 )
 from galaxy.jobs.handler import (
@@ -26,6 +29,7 @@ from galaxy.jobs.handler import (
     JobHandlerQueue,
 )
 from galaxy.jobs.job_destination import JobDestination
+from galaxy.jobs.manager import JobManager
 from galaxy.jobs.mapper import (
     JobMappingException,
     JobNotReadyException,
@@ -35,6 +39,8 @@ from galaxy.jobs.mapper import (
 from galaxy.model.database_utils import DbUrl
 from galaxy.model.unittest_utils import GalaxyDataTestApp
 from galaxy.model.unittest_utils.model_testing_utils import create_and_drop_database
+from galaxy.util import now
+from galaxy.web_stack.handlers import ConfiguresHandlers
 
 if TYPE_CHECKING:
     from galaxy.jobs import JobWrapper
@@ -107,6 +113,8 @@ class HandlerHarness:
             destination_tags=destination_tags,
             get_destination_ids_for_tag=destination_tags.ids_for_tag,
             set_dynamic_destination_tags=destination_tags.register,
+            handler_unassigned_job_recovery_min_age=None,
+            handler_unassigned_job_recovery_max_age=JobConfiguration.DEFAULT_UNASSIGNED_JOB_RECOVERY_MAX_AGE,
         )
         app.config.track_jobs_in_database = True
         app.config.cache_user_job_count = True
@@ -183,6 +191,40 @@ class HandlerHarness:
         session.add_all([dataset, hda, job])
         session.commit()
         return job.id
+
+    def recover_unassigned_jobs(self, min_age, max_age):
+        """Enqueue jobs without a handler as Galaxy does, with ``db-preassign`` and this process as only handler."""
+        handlers = ConfiguresHandlers(self.app)
+        handlers._init_handler_assignment_methods({"assign": ["db-preassign"]})
+        handlers._init_handlers({"processes": {self.app.config.server_name: {}}})
+        job_config = self.app.job_config
+        job_config.assign_handler = handlers.assign_handler
+        job_config.assigns_handlers_in_database = handlers.assigns_handlers_in_database
+        job_config.handler_unassigned_job_recovery_min_age = min_age
+        job_config.handler_unassigned_job_recovery_max_age = max_age
+        self.app.job_manager = JobManager(self.app)
+        self.app.toolbox = SimpleNamespace(tool_for_job=lambda job, **kwds: None)
+        self.app.config.is_fetch_with_celery_enabled = lambda: True
+        self.queue.unassigned_job_recovery_interval = 0
+
+    def unassigned_job(self, user_id, age, **values):
+        job_id = self.job(user_id, handler=None)
+        self.update_job(job_id, create_time=now() - timedelta(seconds=age), **values)
+        return job_id
+
+    def delete_input(self, job_id, purge=False):
+        job = self.app.model.context.get(model.Job, job_id)
+        hda = job.input_datasets[0].dataset
+        hda.deleted = True
+        if purge:
+            hda.dataset.deleted = True
+            hda.dataset.purged = True
+        self.app.model.context.commit()
+
+    def purge_input_dataset(self, job_id):
+        job = self.app.model.context.get(model.Job, job_id)
+        job.input_datasets[0].dataset.dataset.purged = True
+        self.app.model.context.commit()
 
     def poll(self):
         self.attempts.clear()
@@ -412,6 +454,57 @@ def test_input_validity_activation_and_handler_ownership(handler):
     session = handler.app.model.context
     assert session.get(model.Job, invalid).state == "paused"
     assert [session.get(model.Job, job).state for job in (foreign, unready, inactive)] == ["new"] * 3
+
+
+@pytest.mark.parametrize("handler", ["sqlite", "postgresql"], indirect=True)
+@pytest.mark.parametrize("input_state", sorted(model.Dataset.non_ready_states))
+def test_input_deleted_while_not_ready(handler, input_state):
+    waiting, deleted, purged, only_dataset_purged = (
+        handler.job(handler.user(), input_state=input_state) for _ in range(4)
+    )
+    handler.delete_input(deleted)
+    handler.delete_input(purged, purge=True)
+    handler.purge_input_dataset(only_dataset_purged)
+    handler.poll()
+    session = handler.app.model.context
+    states = [session.get(model.Job, job).state for job in (waiting, deleted, purged, only_dataset_purged)]
+    assert states == ["new", "paused", "error", "error"]
+    assert "was deleted before the job started" in session.get(model.Job, purged).info
+    assert handler.dispatched == []
+
+
+@pytest.mark.parametrize("handler", ["sqlite", "postgresql"], indirect=True)
+def test_unassigned_jobs_inside_window_are_enqueued(handler):
+    user = handler.user()
+    too_recent = handler.unassigned_job(user, age=60)
+    inside = handler.unassigned_job(user, age=3600)
+    too_old = handler.unassigned_job(user, age=3 * 86400)
+    imported = handler.unassigned_job(user, age=3600, imported=True)
+    run_by_celery = handler.unassigned_job(user, age=3600, job_runner_external_id="celery-task-id")
+    celery_fetch = handler.unassigned_job(user, age=3600, tool_id="__DATA_FETCH__")
+    handler.poll()
+    assert handler.dispatched == []
+    handler.recover_unassigned_jobs(min_age=600, max_age=86400)
+    handler.poll()
+    assert handler.dispatched == [inside]
+    session = handler.app.model.context
+    for job in (too_recent, too_old, imported, run_by_celery, celery_fetch):
+        assert session.get(model.Job, job).handler is None
+        assert session.get(model.Job, job).state == "new"
+
+
+def test_unassigned_job_locked_by_another_handler_is_skipped(handler):
+    user = handler.user()
+    locked = handler.unassigned_job(user, age=3600)
+    free = handler.unassigned_job(user, age=3600)
+    handler.recover_unassigned_jobs(min_age=600, max_age=86400)
+    with handler.app.model.engine.connect() as other_handler:
+        other_handler.execute(select(model.Job.id).where(model.Job.id == locked).with_for_update())
+        handler.poll()
+        assert handler.dispatched == [free]
+        other_handler.rollback()
+    handler.poll()
+    assert handler.dispatched == [free, locked]
 
 
 def test_resubmitted_jobs_bypass_ready_window(handler):

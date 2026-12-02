@@ -305,11 +305,13 @@ steps:
                 test_data=test_data,
                 history_id=history_id,
             )
-            workflow_id = summary.workflow_id
             invocation_id = summary.invocation_id
-            report_pdf = self.workflow_populator.workflow_report_pdf(workflow_id, invocation_id)
+            report_pdf = self.workflow_populator.workflow_report_pdf(invocation_id)
             assert report_pdf.headers["content-type"] == "application/pdf"
             assert ".pdf" in report_pdf.headers["content-disposition"]
+            assert report_pdf.content[0:4] == b"%PDF"
+            synchronous_response = self._get(f"invocations/{invocation_id}/report.pdf")
+            api_asserts.assert_status_code_is(synchronous_response, 403)
 
     def _run_workflow(self, has_workflow, history_id: str, **kwds) -> RunJobsSummary:
         assert "expected_response" not in kwds

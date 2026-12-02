@@ -157,6 +157,8 @@ class FastAPIJobFiles:
         elif recheck:
             # The path was authorized before the body was read; only the job can have finished since.
             self.manager.assert_job_active(job_id)
+        # The check above opened a session again, without a session slot. Writing the file does not use the database.
+        release_request_sessions()
         assert path
         if "__file_path" in params:
             source_path = self.manager.nginx_upload_path(params["__file_path"])

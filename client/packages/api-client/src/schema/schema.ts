@@ -3573,10 +3573,39 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get PDF summarizing invocation for reporting. */
+        /**
+         * Get PDF summarizing invocation for reporting.
+         * @description Render the invocation report as a PDF in the web process.
+         *
+         *     Only available when Celery tasks are disabled; otherwise use
+         *     `POST /api/invocations/{invocation_id}/report/prepare_pdf_download`.
+         */
         get: operations["show_invocation_report_pdf_api_invocations__invocation_id__report_pdf_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/invocations/{invocation_id}/report/prepare_pdf_download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Prepare a PDF summarizing the invocation for download.
+         * @description Return a short term storage reference for the invocation report rendered as a PDF.
+         *
+         *     Requires Celery tasks. Poll `GET /api/short_term_storage/{storage_request_id}/ready`, then download
+         *     the PDF from `GET /api/short_term_storage/{storage_request_id}`.
+         */
+        post: operations["prepare_invocation_report_pdf_api_invocations__invocation_id__report_prepare_pdf_download_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3695,7 +3724,10 @@ export interface paths {
         /** Index */
         get: operations["index_api_jobs_get"];
         put?: never;
-        /** Create */
+        /**
+         * Schedule a tool request that creates jobs.
+         * @description Requires Celery tasks to be enabled on the server (`enable_celery_tasks`).
+         */
         post: operations["create_api_jobs_post"];
         delete?: never;
         options?: never;
@@ -4556,7 +4588,8 @@ export interface paths {
          * Return a PDF document of the last revision of the Page.
          * @description Return a PDF document of the last revision of the Page.
          *
-         *     This feature may not be available in this Galaxy.
+         *     This feature may not be available in this Galaxy. Only available when Celery tasks are
+         *     disabled; otherwise use `POST /api/pages/{id}/prepare_download`.
          */
         get: operations["show_pdf_api_pages__id__pdf_get"];
         put?: never;
@@ -8663,6 +8696,48 @@ export interface components {
              */
             type: "baseurl";
         };
+        /**
+         * BasedOnWork
+         * @description An upstream work (https://schema.org/isBasedOn) a workflow was derived from, e.g. an nf-core pipeline.
+         */
+        BasedOnWork: {
+            /** Alternate Name */
+            alternateName?: string | null;
+            /**
+             * Class
+             * @description The schema.org class of the upstream work, e.g. SoftwareSourceCode or ComputationalWorkflow.
+             * @default SoftwareSourceCode
+             */
+            class: string;
+            /**
+             * Creator
+             * @description The creators of the upstream work.
+             */
+            creator?: (components["schemas"]["Person"] | components["schemas"]["CreatorOrganization"])[] | null;
+            /** Description */
+            description?: string | null;
+            /** Identifier */
+            identifier?: string | null;
+            /** Image URL */
+            image?: string | null;
+            /**
+             * License
+             * @description SPDX Identifier of the license of the upstream work.
+             */
+            license?: string | null;
+            /**
+             * Name
+             * @description The name of the upstream work.
+             */
+            name: string;
+            /** URL */
+            url?: string | null;
+            /**
+             * Version
+             * @description The version of the upstream work.
+             */
+            version?: string | null;
+        };
         /** BasicRoleModel */
         BasicRoleModel: {
             /**
@@ -12570,6 +12645,12 @@ export interface components {
              */
             errors?: components["schemas"]["DatasetErrorMessage"][] | null;
             /**
+             * Purge Tasks
+             * @description Background tasks purging the datasets. Wait for them to finish to know that the underlying files have been removed. Empty if purging finished during the request.
+             * @default []
+             */
+            purge_tasks: components["schemas"]["AsyncTaskResultSummary"][];
+            /**
              * Success Count
              * @description The number of datasets successfully processed.
              */
@@ -12609,6 +12690,15 @@ export interface components {
              * @default false
              */
             stop_job: boolean;
+        };
+        /** DeleteHistoryContentResult */
+        DeleteHistoryContentResult: {
+            /**
+             * Purge Tasks
+             * @description Background tasks purging the datasets. Wait for them to finish to know that the underlying files have been removed. Empty if purging finished during the request.
+             * @default []
+             */
+            purge_tasks: components["schemas"]["AsyncTaskResultSummary"][];
         };
         /** DeleteHistoryPayload */
         DeleteHistoryPayload: {
@@ -13440,7 +13530,7 @@ export interface components {
         ExportRecordData: {
             /**
              * Ignore Errors
-             * @description Last resort. If True, skip serialization errors caused by missing provenance (e.g. orphan implicit collection job associations, null job param refs from older histories that pre-date collections) instead of failing. Exported data may be incomplete or corrupt.
+             * @description Last resort. If True, skip serialization errors caused by missing provenance (e.g. orphan implicit collection job associations, null job param refs from older histories that pre-date collections) instead of failing. For history exports, datasets in state ok whose file cannot be found in the object store are exported as discarded, without file contents. Exported data may be incomplete or corrupt.
              */
             ignore_errors?: boolean | null;
             /**
@@ -16673,6 +16763,12 @@ export interface components {
         HistoryContentBulkOperationResult: {
             /** Errors */
             errors: components["schemas"]["BulkOperationItemError"][];
+            /**
+             * Purge Tasks
+             * @description Background tasks purging the datasets. Wait for them to finish to know that the underlying files have been removed. Empty if purging finished during the request.
+             * @default []
+             */
+            purge_tasks: components["schemas"]["AsyncTaskResultSummary"][];
             /** Success Count */
             success_count: number;
         };
@@ -22821,9 +22917,9 @@ export interface components {
             path: string;
             /**
              * Size
-             * @description The size of the file in bytes.
+             * @description The size of the file in bytes, or null if the file source does not report it.
              */
-            size: number;
+            size: number | null;
             /**
              * URI
              * @description The URI of the entry.
@@ -25060,6 +25156,11 @@ export interface components {
             inputs: {
                 [key: string]: components["schemas"]["WorkflowInput"];
             };
+            /**
+             * Is Based On
+             * @description Upstream works (e.g. a pipeline in another workflow language) this workflow was derived from.
+             */
+            is_based_on?: components["schemas"]["BasedOnWork"][] | null;
             /**
              * Latest workflow UUID
              * @description TODO
@@ -29785,7 +29886,7 @@ export interface components {
             bco_override_xref?: components["schemas"]["XrefItem"][] | null;
             /**
              * Ignore Errors
-             * @description Last resort. If True, skip serialization errors caused by missing provenance (e.g. orphan implicit collection job associations, null job param refs from older histories that pre-date collections) instead of failing. Exported data may be incomplete or corrupt.
+             * @description Last resort. If True, skip serialization errors caused by missing provenance (e.g. orphan implicit collection job associations, null job param refs from older histories that pre-date collections) instead of failing. For history exports, datasets in state ok whose file cannot be found in the object store are exported as discarded, without file contents. Exported data may be incomplete or corrupt.
              */
             ignore_errors?: boolean | null;
             /**
@@ -29821,7 +29922,7 @@ export interface components {
         WriteStoreToPayload: {
             /**
              * Ignore Errors
-             * @description Last resort. If True, skip serialization errors caused by missing provenance (e.g. orphan implicit collection job associations, null job param refs from older histories that pre-date collections) instead of failing. Exported data may be incomplete or corrupt.
+             * @description Last resort. If True, skip serialization errors caused by missing provenance (e.g. orphan implicit collection job associations, null job param refs from older histories that pre-date collections) instead of failing. For history exports, datasets in state ok whose file cannot be found in the object store are exported as discarded, without file contents. Exported data may be incomplete or corrupt.
              */
             ignore_errors?: boolean | null;
             /**
@@ -36344,7 +36445,9 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["DeleteHistoryContentResult"];
+                };
             };
             /** @description Request has been executed. */
             204: {
@@ -43094,7 +43197,9 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["DeleteHistoryContentResult"];
+                };
             };
             /** @description Request has been executed. */
             204: {
@@ -43514,7 +43619,9 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["DeleteHistoryContentResult"];
+                };
             };
             /** @description Request has been executed. */
             204: {
@@ -45582,6 +45689,57 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request Error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExceptionModel"];
+                };
+            };
+            /** @description Server Error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExceptionModel"];
+                };
+            };
+        };
+    };
+    prepare_invocation_report_pdf_api_invocations__invocation_id__report_prepare_pdf_download_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The user ID that will be used to effectively make this API call. Only admins and designated users can make API calls on behalf of other users. */
+                "run-as"?: string | null;
+            };
+            path: {
+                /** @description The encoded database identifier of the Invocation. */
+                invocation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Short term storage reference for async monitoring of this download. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AsyncFile"];
+                };
+            };
+            /** @description PDF conversion service not available. */
+            501: {
                 headers: {
                     [name: string]: unknown;
                 };

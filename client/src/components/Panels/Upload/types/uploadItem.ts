@@ -65,7 +65,8 @@ export interface PasteUrlItem extends BaseUploadItem, IdentifiableUploadItem, De
  * Remote file upload item (used in RemoteFilesUpload.vue)
  */
 export interface RemoteFileItem extends PasteUrlItem {
-    size: number;
+    /** File size in bytes, or null if the file source does not report it */
+    size: number | null;
     hashes?: FetchDatasetHash[];
 }
 

@@ -104,6 +104,26 @@ The handler then returns to the beginning to retry deferred jobs. This means an 
 
 For administrators writing dynamic destination rules, this behavior is triggered by `JobNotReadyException` when it leaves the job waiting; deferred jobs remain in the `new` state. Ordinary concurrency waits alone do not start a traversal, but an existing traversal continues through them. Progress is local to each handler and resets when the handler restarts.
 
+#### Jobs without a handler
+
+A job is created in the `new` state and is then assigned to a handler. A job that is committed without a handler, for example by a process that stopped between creating a job and enqueueing it or by an older Galaxy release, is not picked up by any handler and stays `new`. Handlers can enqueue such jobs again:
+
+```yaml
+handling:
+  unassigned_job_recovery_min_age: 600
+  unassigned_job_recovery_max_age: 86400
+```
+
+The equivalent XML settings are the attributes of the same name on `<handlers>`:
+
+```xml
+<handlers unassigned_job_recovery_min_age="600" unassigned_job_recovery_max_age="86400">
+    <!-- Existing handler definitions go here. -->
+</handlers>
+```
+
+Both values are seconds. The recovery is disabled unless `unassigned_job_recovery_min_age` is set. Once a minute each handler looks for `new` jobs without a handler that are older than the minimum age and younger than the maximum age (one day by default), and assigns a handler to them the way it is done for a job that was just created. The minimum age keeps handlers away from jobs whose request is still running. The maximum age keeps jobs from starting that have been waiting for so long that nobody expects them to run; fail or delete those instead. Imported jobs and data fetch jobs run by Celery are left alone. This setting applies to the database handler assignment methods and not to `mem-self`.
+
 ### Job Destinations
 
 The `<destinations>` collection defines the parameters that should be used to run a job that is sent to the specified destination. This configuration element should define a ``default``

@@ -121,6 +121,9 @@ class ConfiguresHandlers:
             ready_window_size_str = config_element.attrib.get("ready_window_size", None)
             if ready_window_size_str:
                 handling_config_dict["ready_window_size"] = int(ready_window_size_str)
+            for recovery_option in ("unassigned_job_recovery_min_age", "unassigned_job_recovery_max_age"):
+                if recovery_value := config_element.attrib.get(recovery_option, None):
+                    handling_config_dict[recovery_option] = int(recovery_value)
 
         return handling_config_dict
 
@@ -272,6 +275,14 @@ class ConfiguresHandlers:
         return self.handler_assignment_methods and any(
             filter(lambda x: x == HANDLER_ASSIGNMENT_METHODS.DB_PREASSIGN), self.handler_assignment_methods
         )
+
+    @property
+    def assigns_handlers_in_database(self) -> bool:
+        """Whether handler assignment only sets the ``handler`` column of the object.
+
+        Every method does, except ``mem-self``, which calls ``queue_callback`` with an object that must be committed.
+        """
+        return HANDLER_ASSIGNMENT_METHODS.MEM_SELF not in self.handler_assignment_methods
 
     def _get_is_handler(self) -> bool:
         """Indicate whether the current server is configured as a handler.
