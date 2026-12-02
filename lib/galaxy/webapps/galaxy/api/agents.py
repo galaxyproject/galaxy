@@ -214,7 +214,7 @@ class AgentAPI:
             log.exception(f"Error in custom tool creation: {e}")
             raise ConfigurationError(f"Custom tool creation failed: {str(e)}")
 
-    @router.post("/api/ai/agents/history-summary", unstable=True)
+    @router.post("/api/ai/agents/history-summary", unstable=True, dependencies=[LongRequest])
     async def history_summary(
         self,
         history_id: str = Body(..., embed=True, description="Encoded id of the history to summarize."),
