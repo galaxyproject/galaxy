@@ -290,112 +290,97 @@ def test_parameter_input_ordered_bounds_have_no_errors():
 
 
 @pytest.mark.parametrize(
-    "parameter_type,min,max,default,expected_error",
+    "parameter_type,min,max,default,reason",
     [
-        ("integer", 1, 5, 7, "Workflow input 'Count' has a default value (7) greater than its maximum (5)."),
-        ("integer", 1, 5, -2, "Workflow input 'Count' has a default value (-2) less than its minimum (1)."),
-        ("integer", 1, 5, 0, "Workflow input 'Count' has a default value (0) less than its minimum (1)."),
-        ("integer", 5, None, 3, "Workflow input 'Count' has a default value (3) less than its minimum (5)."),
-        ("integer", None, 5, 7, "Workflow input 'Count' has a default value (7) greater than its maximum (5)."),
-        ("integer", 5, 5, 6, "Workflow input 'Count' has a default value (6) greater than its maximum (5)."),
-        ("integer", 5, 5, 4, "Workflow input 'Count' has a default value (4) less than its minimum (5)."),
-        ("float", 0.5, 2.5, 3.0, "Workflow input 'Count' has a default value (3.0) greater than its maximum (2.5)."),
-        ("float", 0.5, 2.5, 0.0, "Workflow input 'Count' has a default value (0.0) less than its minimum (0.5)."),
-        ("float", 0.5, None, 0.25, "Workflow input 'Count' has a default value (0.25) less than its minimum (0.5)."),
-        ("float", None, 2.5, 2.75, "Workflow input 'Count' has a default value (2.75) greater than its maximum (2.5)."),
+        ("integer", 1, 5, 7, "Value ('7') must fulfill (1 <= value <= 5)"),
+        ("integer", 1, 5, 0, "Value ('0') must fulfill (1 <= value <= 5)"),
+        ("integer", 5, None, 3, "Value ('3') must fulfill (5 <= value <= +infinity)"),
+        ("integer", None, 5, 7, "Value ('7') must fulfill (-infinity <= value <= 5)"),
+        ("integer", 5, 5, 6, "Value ('6') must fulfill (5 <= value <= 5)"),
+        ("float", 0.5, 2.5, 3.0, "Value ('3.0') must fulfill (0.5 <= value <= 2.5)"),
+        ("float", 0.5, None, 0.25, "Value ('0.25') must fulfill (0.5 <= value <= +infinity)"),
+        ("float", 0.5, 2.5, float("nan"), "Value ('nan') must fulfill (0.5 <= value <= 2.5)"),
+        ("integer", 1, 5, 2.7, "an integer is required"),
+        ("integer", 1, 5, True, "an integer is required"),
+        ("integer", 1, 5, "7.0", "an integer is required"),
+        ("integer", 1, 5, "not-a-number", "an integer is required"),
+        ("integer", 1, 5, "${param}", "an integer is required"),
+        ("integer", 1, 5, [1, 2], "an integer is required"),
+        ("integer", None, None, 2.7, "an integer is required"),
+        ("float", 0.5, 2.5, False, "a float is required"),
+        ("float", 0.5, 2.5, "not-a-number", "a float is required"),
     ],
 )
-def test_parameter_input_out_of_range_default_error(parameter_type, min, max, default, expected_error):
+def test_parameter_input_invalid_default_error(parameter_type, min, max, default, reason):
     module = __numeric_editor_module(parameter_type, min, max, default=default)
-    assert module.get_errors() == expected_error
+    assert module.get_errors() == f"Workflow input 'Count' has an invalid default value ({default}): {reason}."
 
 
 @pytest.mark.parametrize(
-    "parameter_type,min,max,default",
+    "parameter_type,min,max,default,reason",
     [
-        ("integer", 1, 5, 3),
-        ("integer", 0, 5, 0),
-        ("integer", 5, 5, 5),
-        ("integer", 1, None, 1),
-        ("integer", None, 5, 5),
-        ("float", 0.5, 2.5, 1.5),
-        ("float", 0.0, 2.5, 0.0),
-        ("integer", 1, 5, None),
+        ("integer", 1, 5, [2, 7], "Value ('7') must fulfill (1 <= value <= 5)"),
+        ("integer", 1, 5, ["2", "7"], "Value ('7') must fulfill (1 <= value <= 5)"),
+        ("integer", 1, 5, [2, 4.5], "an integer is required"),
+        ("integer", 1, 5, ["2", "not-a-number"], "an integer is required"),
+        ("integer", 1, 5, "2,4", "an integer is required"),
+        ("float", 0.5, 2.5, ["1.0", "3.0"], "Value ('3.0') must fulfill (0.5 <= value <= 2.5)"),
     ],
 )
-def test_parameter_input_valid_or_absent_default_has_no_errors(parameter_type, min, max, default):
-    extra = {} if default is None else {"default": default}
-    module = __numeric_editor_module(parameter_type, min, max, **extra)
-    assert module.get_errors() is None
-
-
-def test_parameter_input_multiple_default_out_of_range_error():
-    assert __numeric_editor_module("integer", 1, 5, multiple=True, default=[1, 5]).get_errors() is None
-    assert (
-        __numeric_editor_module("integer", 1, 5, multiple=True, default=[2, 7]).get_errors()
-        == "Workflow input 'Count' has a default value (7) greater than its maximum (5)."
-    )
-
-
-@pytest.mark.parametrize(
-    "parameter_type,min,max,default,expected_error",
-    [
-        ("integer", 1, 5, ["1", "5"], None),
-        (
-            "integer",
-            1,
-            5,
-            ["2", "7"],
-            "Workflow input 'Count' has a default value (7) greater than its maximum (5).",
-        ),
-        (
-            "integer",
-            1,
-            5,
-            ["0", "3"],
-            "Workflow input 'Count' has a default value (0) less than its minimum (1).",
-        ),
-        ("integer", 1, 5, ["2", "not-a-number"], None),
-        ("float", 0.5, 2.5, ["0.5", "2.5"], None),
-        (
-            "float",
-            0.5,
-            2.5,
-            ["1.0", "3.0"],
-            "Workflow input 'Count' has a default value (3.0) greater than its maximum (2.5).",
-        ),
-        ("float", 0.5, 2.5, ["1.0", "nan", "inf", "not-a-number"], None),
-    ],
-)
-def test_parameter_input_multiple_string_default_out_of_range_error(parameter_type, min, max, default, expected_error):
+def test_parameter_input_invalid_multiple_default_error(parameter_type, min, max, default, reason):
     module = __numeric_editor_module(parameter_type, min, max, multiple=True, default=default)
-    assert module.get_errors() == expected_error
+    assert module.get_errors() == f"Workflow input 'Count' has an invalid default value ({default}): {reason}."
 
 
-def test_parameter_input_inverted_bounds_error_precedes_out_of_range_default():
+@pytest.mark.parametrize(
+    "parameter_type,min,max,tool_inputs",
+    [
+        ("integer", 1, 5, {"default": 3}),
+        ("integer", 0, 5, {"default": 0}),
+        ("integer", 5, 5, {"default": 5}),
+        ("integer", 1, 5, {"default": "3"}),
+        ("integer", 1, 5, {"default": 3.0}),
+        ("integer", 1, 5, {"default": ""}),
+        ("integer", 1, 5, {"default": None}),
+        ("integer", 1, 5, {}),
+        ("float", 0.0, 2.5, {"default": 0.0}),
+        ("float", 0.5, 2.5, {"default": 1}),
+        ("integer", 1, 5, {"multiple": True, "default": [1, 5]}),
+        ("integer", 1, 5, {"multiple": True, "default": ["1", "5"]}),
+        ("float", 0.5, 2.5, {"multiple": True, "default": ["0.5", 2.5]}),
+    ],
+)
+def test_parameter_input_valid_or_absent_default_has_no_errors(parameter_type, min, max, tool_inputs):
+    assert __numeric_editor_module(parameter_type, min, max, **tool_inputs).get_errors() is None
+
+
+@pytest.mark.parametrize(
+    "parameter_type,default",
+    [("integer", 2.7), ("integer", True), ("float", True), ("integer", "7.0"), ("integer", "not-a-number")],
+)
+def test_parameter_input_invalid_default_is_kept_as_saved(parameter_type, default):
+    module = __numeric_editor_module(parameter_type, 1, 5, default=default)
+    exported_default = module.get_export_state()["default"]
+    assert (type(exported_default), exported_default) == (type(default), default)
+
+
+def test_parameter_input_inverted_bounds_error_precedes_invalid_default():
     for default in (3, 7):
         module = __numeric_editor_module("integer", 5, 1, default=default)
         assert module.get_errors() == "Workflow input 'Count' has a minimum (5) greater than its maximum (1)."
 
 
-def test_parameter_input_unlabeled_out_of_range_default_error():
+def test_parameter_input_unlabeled_invalid_default_error():
     step = __step(
         type="parameter_input",
         label=None,
         tool_inputs=__numeric_tool_inputs("integer", 1, 5, default=7),
     )
     module = modules.module_factory.from_workflow_step(MockTrans(), step)
-    assert module.get_errors() == "A workflow input has a default value (7) greater than its maximum (5)."
-
-
-@pytest.mark.parametrize("malformed_default", ["", None, "not-a-number", "${param}", True, False, [1, 2]])
-def test_parameter_input_malformed_default_does_not_raise(malformed_default):
-    module = __numeric_editor_module("integer", 1, 5)
-    module.state.inputs["parameter_definition"]["optional"]["specify_default"] = {
-        "specify_default": True,
-        "default": malformed_default,
-    }
-    assert module.get_errors() is None
+    assert (
+        module.get_errors()
+        == "A workflow input has an invalid default value (7): Value ('7') must fulfill (1 <= value <= 5)."
+    )
 
 
 @pytest.mark.parametrize("form_value,negate", [("true", True), ("false", False)])

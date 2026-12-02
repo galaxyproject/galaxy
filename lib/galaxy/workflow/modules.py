@@ -187,6 +187,8 @@ from galaxy.workflow.workflow_parameter_input_definitions import (
     get_default_parameter,
     INPUT_PARAMETER_TYPES,
     numeric_bounds_inverted,
+    numeric_default_changes_when_parsed,
+    numeric_default_error,
     NumericBounds,
     split_numeric_bounds,
     validators_from_form,
@@ -1474,6 +1476,19 @@ class InputParameterModule(WorkflowModule):
     optional = default_optional
     default_value = default_default_value
 
+    def recover_state(self, state, **kwds):
+        super().recover_state(state, **kwds)
+        if kwds.get("from_tool_form", False):
+            return
+        # Decoding parses the default as the input's type. A default that parsing would change stays as saved,
+        # so it is reported by get_errors and exported unchanged.
+        saved_state = safe_loads(state)
+        if "default" in saved_state and numeric_default_changes_when_parsed(
+            saved_state["parameter_type"], saved_state["default"]
+        ):
+            specify_default = self.state.inputs["parameter_definition"]["optional"]["specify_default"]
+            specify_default["default"] = saved_state["default"]
+
     def populate_state_from_tool_form(
         self, incoming: ToolStateJobInstanceT, errors: ParameterValidationErrorsT
     ) -> dict[str, Any]:
@@ -1828,9 +1843,9 @@ class InputParameterModule(WorkflowModule):
     def get_errors(self, **kwargs):
         parameter_def = self._parse_state_into_dict()
         bounds, _ = split_numeric_bounds(parameter_def)
-        if not bounds:
-            return None
-        return self._inverted_bounds_error(bounds) or self._default_out_of_range_error(parameter_def, bounds)
+        if bounds and (inverted_bounds_error := self._inverted_bounds_error(bounds)):
+            return inverted_bounds_error
+        return self._default_error(parameter_def)
 
     def _input_name(self) -> str:
         return f"Workflow input '{self.label}'" if self.label else "A workflow input"
@@ -1840,39 +1855,11 @@ class InputParameterModule(WorkflowModule):
             return None
         return f"{self._input_name()} has a minimum ({bounds['min']}) greater than its maximum ({bounds['max']})."
 
-    def _coerce_numeric_default(self, value: Any, parameter_type: str | None) -> int | float | None:
-        if isinstance(value, bool):
+    def _default_error(self, parameter_def: dict[str, Any]) -> str | None:
+        reason = numeric_default_error(parameter_def)
+        if reason is None:
             return None
-        if isinstance(value, str):
-            try:
-                if parameter_type == "integer":
-                    value = int(value)
-                elif parameter_type == "float":
-                    value = float(value)
-                else:
-                    return None
-            except (ValueError, TypeError):
-                return None
-        if not isinstance(value, (int, float)) or not math.isfinite(value):
-            return None
-        return value
-
-    def _default_out_of_range_error(self, parameter_def: dict[str, Any], bounds: NumericBounds) -> str | None:
-        if "default" not in parameter_def:
-            return None
-        default = parameter_def["default"]
-        values = default if isinstance(default, list) and parameter_def.get("multiple") else [default]
-        parameter_type = parameter_def.get("parameter_type")
-        lower, upper = bounds["min"], bounds["max"]
-        for raw_value in values:
-            value = self._coerce_numeric_default(raw_value, parameter_type)
-            if value is None:
-                continue
-            if lower is not None and value < lower:
-                return f"{self._input_name()} has a default value ({value}) less than its minimum ({lower})."
-            if upper is not None and value > upper:
-                return f"{self._input_name()} has a default value ({value}) greater than its maximum ({upper})."
-        return None
+        return f"{self._input_name()} has an invalid default value ({parameter_def['default']}): {reason}."
 
     def get_runtime_inputs(self, step, connections: Iterable[WorkflowStepConnection] | None = None):
         parameter_def = self._parse_state_into_dict()

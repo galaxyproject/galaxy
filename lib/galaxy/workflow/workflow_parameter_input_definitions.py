@@ -21,6 +21,7 @@ from galaxy.tools.parameters.basic import (
     DirectoryUriToolParameter,
     FloatToolParameter,
     IntegerToolParameter,
+    ParameterValueError,
     TextToolParameter,
 )
 from galaxy.tools.parameters.validation import to_validators
@@ -80,6 +81,44 @@ def _range_is_bounds(parameter_type: str, validator: dict[str, Any]) -> bool:
 def numeric_bounds_inverted(bounds: NumericBounds) -> bool:
     lower, upper = bounds["min"], bounds["max"]
     return lower is not None and upper is not None and lower > upper
+
+
+def numeric_default_error(parameter_def: dict[str, Any]) -> str | None:
+    """Why the default of an integer or float input is not a value that input accepts, if it is not.
+
+    The parameter behind the editor's Default Value field parses and validates the default, so type, range
+    and ``multiple`` are judged as they are for an entered value. A default that only fits the type by
+    changing its value is reported too.
+    """
+    parameter_type = parameter_def["parameter_type"]
+    default = parameter_def.get("default")
+    if parameter_type not in ("integer", "float") or default is None or default == "":
+        return None
+    wrong_type = "an integer is required" if parameter_type == "integer" else "a float is required"
+    if numeric_default_changes_when_parsed(parameter_type, default):
+        return wrong_type
+    bounds, _ = split_numeric_bounds(parameter_def)
+    if bounds and numeric_bounds_inverted(bounds):
+        bounds = None
+    parameter = get_default_parameter(parameter_type, multiple=bool(parameter_def.get("multiple")), bounds=bounds)
+    try:
+        value = parameter.to_python(default, None)
+        if isinstance(value, str):
+            # to_python passes a workflow parameter reference (``${name}``) through, which an input cannot default to
+            return wrong_type
+        parameter.validate(value)
+    except ParameterValueError as e:
+        return e.message_suffix
+    return None
+
+
+def numeric_default_changes_when_parsed(parameter_type: str, default: Any) -> bool:
+    """Whether parsing ``default`` as ``parameter_type`` gives another value: ``2.7`` or ``True`` as an integer."""
+    values = default if isinstance(default, list) else [default]
+    return any(
+        isinstance(value, bool) or (parameter_type == "integer" and isinstance(value, float) and not value.is_integer())
+        for value in values
+    )
 
 
 def get_default_parameter(
