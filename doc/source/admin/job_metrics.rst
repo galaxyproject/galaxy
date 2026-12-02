@@ -171,6 +171,20 @@ It is also possible to specify exactly which cgroup parameters to capture by set
 list of parameter names (files in the controller directory) to capture. For legacy purposes, this can also be a
 comma-separated string of cgroup parameter names.
 
+``memory.peak`` (cgroups version 2) counts the page cache charged to the job's cgroup. A job that reads or
+writes large files fills its memory limit with cache, so its ``memory.peak`` sits near the limit however little
+memory the tool itself needs, and is a poor guide for sizing memory allocations. Setting the optional
+``sample_interval`` option to a number of seconds (default: ``0``, disabled) starts a background sampler next to
+the tool that reads ``memory.current`` minus the ``active_file`` and ``inactive_file`` entries of ``memory.stat``
+every ``sample_interval`` seconds, and records the largest value as ``memory.peak_no_file_cache``. This is the
+value Slurm reports as ``MaxRSS`` with ``JobAcctGatherParams=no_file_cache``. Being sampled, it can miss spikes
+shorter than the interval; ``10`` is a reasonable value. Sampling is only done for cgroups version 2.
+
+.. code-block:: yaml
+
+    - type: cgroup
+      sample_interval: 10
+
 The cgroup plugin works on Linux only.
 
 pulsar
