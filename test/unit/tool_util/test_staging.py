@@ -21,7 +21,10 @@ from galaxy.tool_util.parameters import (
     UnknownStateKeyError,
 )
 from galaxy.tool_util.parser.factory import get_tool_source
-from galaxy.tool_util_models.parameters import ToolParameterBundleModel
+from galaxy.tool_util_models.parameters import (
+    CwlIntegerParameterModel,
+    ToolParameterBundleModel,
+)
 
 NESTED_STATE_TOOL = """<tool id="staging_nested_state" name="staging_nested_state" version="1.0" profile="24.0">
     <command>echo</command>
@@ -467,7 +470,14 @@ def test_stage_inputs_rejects_nested_state_of_the_wrong_shape(nested_state_model
 
 
 @pytest.mark.parametrize("tool_or_workflow", ["tool", "workflow"])
-def test_stage_inputs_without_models_stages_by_shape(tool_or_workflow: Literal["tool", "workflow"]):
+@pytest.mark.parametrize(
+    "input_models",
+    [None, ToolParameterBundleModel(parameters=[CwlIntegerParameterModel(name="scalar", type="cwl_integer")])],
+    ids=["no_models", "cwl_models"],
+)
+def test_stage_inputs_without_galaxy_models_stages_by_shape(
+    tool_or_workflow: Literal["tool", "workflow"], input_models: ToolParameterBundleModel | None
+):
     job = {
         "file": _file("a"),
         "files": [_file("b"), _file("c")],
@@ -478,7 +488,8 @@ def test_stage_inputs_without_models_stages_by_shape(tool_or_workflow: Literal["
     by_shape = _FakeGalaxyStagingInterface()
     expected = by_shape.stage(tool_or_workflow, "hist1", job=copy.deepcopy(job))
     without_models = _FakeGalaxyStagingInterface()
-    assert without_models.stage_inputs("hist1", copy.deepcopy(job), None, tool_or_workflow=tool_or_workflow) == expected
+    staged = without_models.stage_inputs("hist1", copy.deepcopy(job), input_models, tool_or_workflow=tool_or_workflow)
+    assert staged == expected
     assert without_models.uploads == by_shape.uploads
     assert without_models.collections == by_shape.collections
     assert [collection["collection_type"] for collection in by_shape.collections] == ["list", "record", "list"]
