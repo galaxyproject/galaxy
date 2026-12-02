@@ -317,6 +317,20 @@ def test_stage_inputs_leaves_references_and_nulls_as_given(nested_state_models):
     assert not interface.collections
 
 
+def test_stage_inputs_keeps_references_as_elements_of_a_list_collection(nested_state_models):
+    job = {"pairs": [_file("new"), {"src": "hda", "id": "existing"}]}
+    interface = _FakeGalaxyStagingInterface()
+    staged_job, datasets = interface.stage_inputs("hist1", job, nested_state_models, tool_or_workflow="tool")
+    assert staged_job == {"pairs": _hdca(1)}
+    assert _pasted_contents(interface) == ["new"]
+    assert len(datasets) == 1
+    assert interface.collections[0]["collection_type"] == "list"
+    assert interface.collections[0]["element_identifiers"] == [
+        {"src": "hda", "id": "dataset1", "name": "0"},
+        {"src": "hda", "id": "existing", "name": "1"},
+    ]
+
+
 @pytest.mark.parametrize("tool_or_workflow", ["tool", "workflow"])
 def test_stage_inputs_leaves_workflow_parameter_inputs_unstaged(tool_or_workflow: Literal["tool", "workflow"]):
     input_models = workflow_input_models(
