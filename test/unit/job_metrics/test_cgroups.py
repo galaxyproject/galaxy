@@ -1,3 +1,11 @@
+import os
+import shutil
+import subprocess
+import sys
+import time
+
+import pytest
+
 from galaxy.job_metrics.instrumenters.cgroup import CgroupPlugin
 
 CGROUPV1_PRODUCTION_EXAMPLE_2201 = """__cpu.cfs_period_us__
@@ -287,3 +295,94 @@ def test_instrumentation(tmpdir):
     assert mock_cgroup_mount in cpu_command
     memory_command = collection_commands[1]
     assert mock_cgroup_mount in memory_command
+
+
+def test_sampling_disabled_by_default(tmpdir):
+    plugin = CgroupPlugin()
+    assert plugin.pre_execute_instrument(tmpdir) is None
+    assert not any("_galaxy_cgroup_sampler_pid" in c for c in plugin.post_execute_instrument(tmpdir))
+
+
+def test_sampling_skipped_for_cgroupv1(tmpdir):
+    plugin = CgroupPlugin(version="1", sample_interval=10)
+    assert plugin.pre_execute_instrument(tmpdir) is None
+
+
+def test_sampled_peak_read_from_job_directory(tmpdir):
+    plugin = CgroupPlugin()
+    job_dir = tmpdir.mkdir("job")
+    job_dir.join("__instrument_cgroup__metrics").write(CGROUPV2_PRODUCTION_EXAMPLE_232)
+    job_dir.join("__instrument_cgroup__peak_no_file_cache").write("12345\n")
+    properties = plugin.job_properties(1, job_dir)
+    assert properties["memory.peak_no_file_cache"] == 12345
+    assert properties["memory.peak"] == 339906560
+
+
+def _own_cgroupv2_path():
+    # The sampler finds its cgroup through /proc/$$/cgroup, so the fake hierarchy has to
+    # mirror the path of the cgroup this test (and the shell it starts) runs in.
+    try:
+        with open("/proc/self/cgroup") as fh:
+            lines = fh.read().splitlines()
+    except FileNotFoundError:
+        return None
+    for line in lines:
+        if line.startswith("0::"):
+            return line[3:]
+    return None
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux") or shutil.which("bash") is None, reason="needs Linux and bash")
+def test_sampler_records_peak_without_file_cache(tmp_path):
+    cgroup_path = _own_cgroupv2_path()
+    if cgroup_path is None:
+        pytest.skip("not running in a cgroup v2 hierarchy")
+    mount = tmp_path / "cgroup"
+    cgroup_dir = mount / cgroup_path.lstrip("/")
+    cgroup_dir.mkdir(parents=True)
+    (mount / "cgroup.controllers").write_text("cpu memory\n")
+    job_dir = tmp_path / "job"
+    job_dir.mkdir()
+
+    plugin = CgroupPlugin(cgroup_mount=str(mount), version="2", sample_interval=0.05)
+    pre_commands = plugin.pre_execute_instrument(str(job_dir))
+    assert pre_commands
+    post_commands = plugin.post_execute_instrument(str(job_dir))
+
+    # Files are replaced via rename so the sampler never reads a half-written value, and they
+    # are updated in the order that keeps any mixed old/new read below the expected peak.
+    def set_current(current):
+        return f"printf '{current}\\n' > current.tmp && mv current.tmp '{cgroup_dir}/memory.current'"
+
+    def set_file_cache(active_file, inactive_file):
+        stat = f"anon 1\\nfile 2\\nactive_anon 3\\nactive_file {active_file}\\ninactive_file {inactive_file}\\n"
+        return f"printf '{stat}' > stat.tmp && mv stat.tmp '{cgroup_dir}/memory.stat'"
+
+    script = "\n".join(
+        [
+            f"cd '{tmp_path}'",
+            set_current(1000),
+            set_file_cache(100, 200),
+            *pre_commands,
+            "sleep 0.3",
+            # rising: file cache first, then usage
+            set_file_cache(0, 1000),
+            set_current(6000),
+            "sleep 0.3",
+            # falling: usage first, then file cache
+            set_current(2000),
+            set_file_cache(50, 50),
+            "sleep 0.3",
+            *post_commands,
+        ]
+    )
+    subprocess.run(["bash", "-c", script], check=True, timeout=30)
+
+    # The post-execute commands stopped the sampler: the peak file no longer changes.
+    peak_file = job_dir / "__instrument_cgroup__peak_no_file_cache"
+    mtime = os.stat(peak_file).st_mtime_ns
+    time.sleep(0.3)
+    assert os.stat(peak_file).st_mtime_ns == mtime
+
+    properties = plugin.job_properties(1, str(job_dir))
+    assert properties["memory.peak_no_file_cache"] == 5000
