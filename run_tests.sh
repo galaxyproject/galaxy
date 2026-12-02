@@ -647,15 +647,15 @@ fi
 if [ -z "$no_sync" ]; then
     # common_startup.sh installs optional dependencies selected by the active
     # config and GALAXY_DEPENDENCIES_INSTALL_*; the workspace sync replaced
-    # that call, so restore the conditional part here.
-    if [ -n "${GALAXY_TEST_DBURI:-}" ]; then
-        GALAXY_CONFIG_OVERRIDE_DATABASE_CONNECTION=$GALAXY_TEST_DBURI
-        export GALAXY_CONFIG_OVERRIDE_DATABASE_CONNECTION
-    fi
-    install_conditional_dependencies || exit 1
-    if [ -n "${GALAXY_TEST_DBURI:-}" ]; then
-        unset GALAXY_CONFIG_OVERRIDE_DATABASE_CONNECTION
-    fi
+    # that call, so restore the conditional part here. Run it in a subshell so
+    # config discovery does not leak GALAXY_CONFIG_FILE into the test process.
+    (
+        if [ -n "${GALAXY_TEST_DBURI:-}" ]; then
+            GALAXY_CONFIG_OVERRIDE_DATABASE_CONNECTION=$GALAXY_TEST_DBURI
+            export GALAXY_CONFIG_OVERRIDE_DATABASE_CONNECTION
+        fi
+        install_conditional_dependencies
+    ) || exit 1
 fi
 
 for sample in tool-data/shared/ucsc/{builds,manual_builds}.txt.sample; do
