@@ -9,6 +9,7 @@ Following test guidelines:
 - Real objects with constraints (temp files, fake stores)
 """
 
+import hashlib
 import json
 import threading
 from dataclasses import dataclass
@@ -28,6 +29,11 @@ sys.path.insert(0, str(galaxy_root / "lib"))
 
 from galaxy.app_unittest_utils.tool_source_support import populate_config
 from galaxy.config import GalaxyAppConfiguration
+from galaxy.tool_util.unittest_utils.tool_patches import (
+    replace_text_op,
+    security_patch,
+    write_collection,
+)
 from galaxy.tools.source_store import (
     discover,
     populator,
@@ -35,6 +41,7 @@ from galaxy.tools.source_store import (
 from galaxy.tools.source_store.discover import discover_tools as actual_discover_tools
 from galaxy.tools.source_store.factory import _build_default_store
 from galaxy.tools.source_store.freshness import tool_confs_token
+from galaxy.tools.source_store.manifest import build_manifest
 from galaxy.tools.source_store.populator import (
     compute_hash,
     DEFAULT_STORE_NAME,
@@ -835,3 +842,163 @@ class TestToolsMissingFromReadOnlyStore:
             "first_installed",
             "second_installed",
         ]
+
+
+PATCH_DOC = "Jobs now run with the patched command. Other jobs are unchanged."
+REQUIREMENT_TOOL = (
+    '<tool id="ptest_req" name="ptest_req" version="1.0" profile="21.09">'
+    '<requirements><requirement type="package" version="1.0">probe</requirement></requirements>'
+    "<command>echo req</command></tool>"
+)
+REQUIREMENT_PATCH = security_patch(
+    [
+        {
+            "replace_element": {
+                "path": "requirements/requirement",
+                "old": '<requirement type="package" version="1.0">probe</requirement>',
+                "new": '<requirement type="package" version="1.1">probe</requirement>',
+                "occurrences": 1,
+            }
+        }
+    ],
+    "ordinary_inputs",
+    PATCH_DOC,
+    changes_requirements=True,
+)
+
+
+def _command_patch(new: str) -> dict:
+    return security_patch([replace_text_op("command", "echo ptest_1", new)], "unusual_inputs", PATCH_DOC)
+
+
+class TestToolPatches:
+    """The populator stores patched sources and re-patches when a collection changes."""
+
+    def _setup(self, tmp_path):
+        tools_dir = tmp_path / "tools"
+        _write_tool(tools_dir / "ptest_1.xml", "ptest_1", command="echo ptest_1")
+        _write_tool(tools_dir / "ptest_2.xml", "ptest_2", command="echo ptest_2")
+        (tools_dir / "ptest_req.xml").write_text(REQUIREMENT_TOOL)
+        _write_tool_conf(
+            tmp_path / "tool_conf.xml",
+            tools_dir,
+            '<tool file="ptest_1.xml"/><tool file="ptest_2.xml"/><tool file="ptest_req.xml"/>',
+        )
+        collection = write_collection(
+            tmp_path / "patches",
+            {
+                "_local/ptest_1/1.0.yml": _command_patch("echo -- ptest_1"),
+                "_local/ptest_req/1.0.yml": REQUIREMENT_PATCH,
+            },
+        )
+        return self._config(tmp_path), collection
+
+    def _config(self, tmp_path):
+        """A fresh config, as a restarted process would load it."""
+        cfg = populate_config(tmp_path, tmp_path / "tool_conf.xml")
+        cfg.tool_patch_paths = [str(tmp_path / "patches")]
+        cfg.tool_patch_requirement_changes = True
+        return cfg
+
+    def test_stores_patched_source_and_index_entry(self, tmp_path):
+        cfg, _ = self._setup(tmp_path)
+
+        _populate_default(cfg, pattern="ptest_")
+
+        store, index = _load_default_index(cfg)
+        entry = index.entries["ptest_1"]
+        assert entry.patch is not None
+        assert [(s.state, s.reproducibility_doc) for s in entry.patch.states] == [("applied", PATCH_DOC)]
+        stored = store.get(entry.source_hash)
+        assert stored is not None and "echo -- ptest_1" in stored.raw_source
+        assert index.entries["ptest_2"].patch is None
+        assert [r["version"] for r in index.entries["ptest_req"].requirements] == ["1.1"]
+        assert index.tool_patch_collections is not None
+        assert [c.name for c in index.tool_patch_collections.collections] == ["test-patches"]
+        assert build_manifest(DEFAULT_STORE_NAME, index).tool_patches == index.tool_patch_collections
+
+    def test_changed_patch_file_repatches_unchanged_tool(self, tmp_path):
+        cfg, collection = self._setup(tmp_path)
+        _populate_default(cfg, pattern="ptest_", incremental=True)
+        _, before = _load_default_index(cfg)
+
+        write_collection(collection, {"_local/ptest_1/1.0.yml": _command_patch("echo -- 'ptest_1'")})
+        # The running process keeps the collections it loaded; a restart picks up the change.
+        assert _populate_default(cfg, pattern="ptest_", incremental=True)["unchanged"] == 3
+        cfg = self._config(tmp_path)
+        result = _populate_default(cfg, pattern="ptest_", incremental=True)
+
+        assert (result["stored"], result["unchanged"]) == (1, 2)
+        store, after = _load_default_index(cfg)
+        stored = store.get(after.entries["ptest_1"].source_hash)
+        assert stored is not None and "echo -- 'ptest_1'" in stored.raw_source
+        assert after.entries["ptest_2"] == before.entries["ptest_2"]
+
+    def test_freshness_token_follows_collections_and_policy(self, tmp_path):
+        cfg, collection = self._setup(tmp_path)
+        tokens = [tool_confs_token(cfg)]
+        write_collection(collection, {"_local/ptest_1/1.0.yml": _command_patch("echo -- 'ptest_1'")})
+        assert tool_confs_token(cfg) == tokens[0]
+        cfg = self._config(tmp_path)
+        tokens.append(tool_confs_token(cfg))
+        cfg.tool_patch_reproducibility = "rejects_inputs"
+        tokens.append(tool_confs_token(cfg))
+        cfg.tool_patch_paths = []
+        tokens.append(tool_confs_token(cfg))
+        assert len(set(tokens)) == 4
+
+    def test_changed_guarded_script_repatches_unchanged_tool(self, tmp_path):
+        cfg, collection = self._setup(tmp_path)
+        script = tmp_path / "tools" / "ptest_1.py"
+        script.write_text("print('installed')\n")
+        guard = {"path": "ptest_1.py", "sha256": hashlib.sha256(script.read_bytes()).hexdigest()}
+        write_collection(
+            collection, {"_local/ptest_1/1.0.yml": {**_command_patch("echo -- ptest_1"), "script_sha256": guard}}
+        )
+        cfg = self._config(tmp_path)
+        _populate_default(cfg, pattern="ptest_", incremental=True)
+        _, before = _load_default_index(cfg)
+        assert [s.state for s in before.entries["ptest_1"].patch.states] == ["applied"]
+
+        # Neither the tool file nor the collection changed, but the script the patch is written for did.
+        script.write_text("print('updated in place')\n")
+        result = _populate_default(cfg, pattern="ptest_", incremental=True)
+
+        assert (result["stored"], result["unchanged"]) == (1, 2)
+        store, after = _load_default_index(cfg)
+        (state,) = after.entries["ptest_1"].patch.states
+        assert state.state == "mismatch" and "differs from the one in script_sha256" in state.detail
+        stored = store.get(after.entries["ptest_1"].source_hash)
+        assert stored is not None and "echo ptest_1" in stored.raw_source and "echo --" not in stored.raw_source
+        assert after.entries["ptest_2"] == before.entries["ptest_2"]
+
+    def test_reordered_collections_repatch_only_the_tools_both_hold(self, tmp_path):
+        cfg, collection = self._setup(tmp_path)
+        other = write_collection(
+            tmp_path / "other_patches",
+            {
+                "_local/ptest_1/1.0.yml": _command_patch("echo -- 'ptest_1'"),
+                "_local/ptest_2/1.0.yml": security_patch(
+                    [replace_text_op("command", "echo ptest_2", "echo -- ptest_2")], "unusual_inputs", PATCH_DOC
+                ),
+            },
+            name="other-patches",
+        )
+        cfg.tool_patch_paths = [str(collection), str(other)]
+        _populate_default(cfg, pattern="ptest_", incremental=True)
+        _, before = _load_default_index(cfg)
+        (state,) = before.entries["ptest_1"].patch.states
+        assert (state.collection.name, [ref.name for ref in state.shadowed]) == ("test-patches", ["other-patches"])
+
+        cfg = self._config(tmp_path)
+        cfg.tool_patch_paths = [str(other), str(collection)]
+        result = _populate_default(cfg, pattern="ptest_", incremental=True)
+
+        assert (result["stored"], result["unchanged"]) == (1, 2)
+        store, after = _load_default_index(cfg)
+        (state,) = after.entries["ptest_1"].patch.states
+        assert (state.collection.name, [ref.name for ref in state.shadowed]) == ("other-patches", ["test-patches"])
+        stored = store.get(after.entries["ptest_1"].source_hash)
+        assert stored is not None and "echo -- 'ptest_1'" in stored.raw_source
+        assert after.entries["ptest_2"] == before.entries["ptest_2"]
+        assert after.entries["ptest_req"] == before.entries["ptest_req"]

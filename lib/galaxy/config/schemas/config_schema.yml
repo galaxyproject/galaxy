@@ -1072,8 +1072,11 @@ mapping:
           supplying collection has no file that applies to it loads unpatched. Tool
           versions are unchanged. Patch state is reported to admins in the tool API;
           for a tool with a patch state it names the collection that supplied the patch
-          and any it shadowed. Collections are read once per process, so changes need a
-          restart of every Galaxy process (web, job handlers and Celery workers).
+          and any it shadowed. Collections are read once per process, so changes
+          need a restart of every Galaxy process sharing the tool source store; running
+          `populate_store.py` alone is undone by the next toolbox reload of a process that
+          has not restarted. Read-only tool source stores are trusted as published and
+          never re-patched.
           The Galaxy project publishes a collection of patches for Tool Shed tools
           (https://galaxyproject.github.io/tool-patches/#/), with instructions for
           adding it to this option. Its patch file format reference

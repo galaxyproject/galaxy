@@ -5,13 +5,13 @@ import threading
 import weakref
 from typing import (
     cast,
-    Optional,
     TYPE_CHECKING,
 )
 
 from galaxy.tool_util.parser.interface import ToolSource
 from galaxy.tool_util.patches import (
     BUILTIN,
+    key_from_ids,
     load_tool_patch_database,
     ToolPatchDatabase,
 )
@@ -21,6 +21,7 @@ from galaxy.version import VERSION_MAJOR
 
 if TYPE_CHECKING:
     from galaxy.config import GalaxyAppConfiguration
+    from galaxy.tools.source_store.index import ToolIndexEntry
 
 # (paths, reproducibility, dependency_changes)
 _Settings = tuple[tuple[str, ...], ReproducibilityLevel, bool]
@@ -32,7 +33,7 @@ _databases: "weakref.WeakKeyDictionary[GalaxyAppConfiguration, dict[_Settings, T
 _databases_lock = threading.Lock()
 
 
-def tool_patch_database_from_config(config: "GalaxyAppConfiguration") -> Optional[ToolPatchDatabase]:
+def tool_patch_database_from_config(config: "GalaxyAppConfiguration") -> ToolPatchDatabase | None:
     """The configured patch database, or None when ``tool_patch_paths`` is empty.
 
     Loaded once per config object and settings, so collection changes need a restart. Relative collection
@@ -57,9 +58,19 @@ def tool_patch_database_from_config(config: "GalaxyAppConfiguration") -> Optiona
 
 
 def apply_tool_patches(
-    db: Optional[ToolPatchDatabase], tool_source: ToolSource, guid: Optional[str], config_file: Optional[StrPath]
+    db: ToolPatchDatabase | None, tool_source: ToolSource, guid: str | None, config_file: StrPath | None
 ) -> ToolSource:
     """Patch a freshly parsed tool source; returns ``tool_source`` itself without a database."""
     if db is None:
         return tool_source
     return db.apply_patches(tool_source, guid=guid, tool_path=os.fspath(config_file) if config_file else None)
+
+
+def indexed_patch_is_current(db: ToolPatchDatabase | None, entry: "ToolIndexEntry", config_file: StrPath) -> bool:
+    """True when ``entry`` records the patch digest :func:`apply_tool_patches` would record now, without parsing."""
+    recorded = entry.patch.digest if entry.patch else None
+    current = None
+    if db is not None and entry.source_class == "XmlToolSource":
+        key = key_from_ids(entry.id, entry.id, entry.version)
+        current = db.tool_digest(key, os.fspath(config_file)) if key is not None else None
+    return recorded == current
