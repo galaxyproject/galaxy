@@ -600,6 +600,31 @@ class AbstractToolBox(ManagesIntegratedToolPanelMixin):
         self._tools_by_uuid[dynamic_tool.uuid] = tool
         return tool
 
+    def unload_dynamic_tool(self, tool_uuid: UUID, tool: "Tool") -> None:
+        """Undo ``load_dynamic_tool`` for ``tool``, e.g. when the transaction that created its row rolls back."""
+        if self._tools_by_uuid.get(tool_uuid) is tool:
+            del self._tools_by_uuid[tool_uuid]
+        tool_id = tool.id
+        assert tool_id
+        versions = self._tool_versions_by_id.get(tool_id, {})
+        version = tool.version or None
+        if versions.get(version) is tool:
+            del versions[version]
+        if not versions:
+            self._tool_versions_by_id.pop(tool_id, None)
+        if self._tools_by_id.get(tool_id) is tool:
+            newest = None
+            for other in versions.values():
+                if newest is None or self._newer_tool(other, newest):
+                    newest = other
+            if newest is None:
+                del self._tools_by_id[tool_id]
+            else:
+                self._tools_by_id[tool_id] = newest
+        if tool.old_id and tool in self._tools_by_old_id.get(tool.old_id, []):
+            self._tools_by_old_id[tool.old_id].remove(tool)
+        self._invalidate_tool_caches(tool_id)
+
     def load_item(
         self,
         item,

@@ -49,6 +49,10 @@ from .base import (
     ModelManager,
     raise_filter_err,
 )
+from .deferred_commits import (
+    commit_unless_deferred,
+    on_rollback,
+)
 from .executables import artifact_class
 
 log = logging.getLogger(__name__)
@@ -217,8 +221,14 @@ class DynamicToolManager(ModelManager[DynamicTool]):
             hidden=tool_payload.hidden,
             value=representation,
             public=True,
+            flush=False,
         )
-        self.app.toolbox.load_dynamic_tool(dynamic_tool)
+        commit_unless_deferred(self.session())
+        toolbox = self.app.toolbox
+        if (tool := toolbox.load_dynamic_tool(dynamic_tool)) is not None:
+            tool_uuid = dynamic_tool.uuid
+            assert isinstance(tool_uuid, UUID)
+            on_rollback(lambda: toolbox.unload_dynamic_tool(tool_uuid, tool))
         return dynamic_tool
 
     def create_unprivileged_tool(
@@ -238,11 +248,13 @@ class DynamicToolManager(ModelManager[DynamicTool]):
             hidden=tool_payload.hidden,
             value=tool_payload.representation.model_dump(by_alias=True),
             public=False,
-            flush=True,
+            flush=False,
         )
         session = self.session()
+        # Assigns the id the association needs.
+        session.flush()
         session.add(UserDynamicToolAssociation(user_id=user.id, dynamic_tool_id=dynamic_tool.id))
-        session.commit()
+        commit_unless_deferred(session)
         return dynamic_tool
 
     def list_tools(self, active=True):
