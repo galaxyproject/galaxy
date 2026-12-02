@@ -444,6 +444,22 @@ def test_stage_inputs_rejects_a_dictionary_without_class_for_a_data_parameter(ne
     assert not interface.collections
 
 
+@pytest.mark.parametrize(
+    "job,message",
+    [
+        ({"rep": {"rep_data": _file("a"), "rep_text": "a"}}, "repeat 'rep' must be a list of dictionaries"),
+        ({"rep": ["a"]}, "repeat 'rep' must be a list of dictionaries"),
+        ({"sec": [1]}, "section 'sec' must be a dictionary"),
+        ({"cond": "x"}, "conditional 'cond' must be a dictionary"),
+    ],
+)
+def test_stage_inputs_rejects_nested_state_of_the_wrong_shape(nested_state_models, job, message):
+    interface = _FakeGalaxyStagingInterface()
+    with pytest.raises(ValueError, match=message):
+        interface.stage_inputs("hist1", job, nested_state_models, tool_or_workflow="tool")
+    assert not interface.uploads
+
+
 @pytest.mark.parametrize("tool_or_workflow", ["tool", "workflow"])
 def test_stage_inputs_without_models_stages_by_shape(tool_or_workflow: Literal["tool", "workflow"]):
     job = {

@@ -52,7 +52,9 @@ def visit_input_values(
     """Rebuild ``tool_state`` with the values ``callback`` replaces.
 
     State keys that no parameter model describes are left out of the result,
-    or raise ``UnknownStateKeyError`` if ``allow_unknown_keys`` is false.
+    or raise ``UnknownStateKeyError`` if ``allow_unknown_keys`` is false. In
+    that mode a repeat, section or conditional value of the wrong shape raises
+    ``ValueError``.
     """
     return _visit_input_values(
         simple_input_models(input_models.parameters),
@@ -98,6 +100,8 @@ def _visit_input_values(
 
         if model.parameter_type == "gx_repeat":
             repeat_parameters = model.parameters
+            if not allow_unknown_keys:
+                _check_repeat_shape(input_value, flat_state_path(name, state_path))
             repeat_values = cast(list, input_value)
             new_repeat_values = []
             for i, repeat_instance_values in enumerate(repeat_values):
@@ -114,6 +118,8 @@ def _visit_input_values(
             new_input_values[name] = new_repeat_values
         elif model.parameter_type == "gx_section":
             section_parameters = model.parameters
+            if not allow_unknown_keys:
+                _check_dict_shape(input_value, "section", flat_state_path(name, state_path))
             section_values = cast(dict, input_value)
             new_section_values = _visit_input_values(
                 section_parameters,
@@ -128,6 +134,8 @@ def _visit_input_values(
             test_parameter = model.test_parameter
             test_parameter_name = test_parameter.name
 
+            if not allow_unknown_keys:
+                _check_dict_shape(input_value, "conditional", flat_state_path(name, state_path))
             conditional_values = cast(dict, input_value)
             when: ConditionalWhen = _select_which_when(model, conditional_values)
             new_conditional_values = _visit_input_values(
@@ -145,6 +153,16 @@ def _visit_input_values(
         else:
             _callback(name, input_values, new_input_values)
     return new_input_values
+
+
+def _check_dict_shape(value: Any, kind: str, state_path: str) -> None:
+    if not isinstance(value, dict):
+        raise ValueError(f"The value of {kind} '{state_path}' must be a dictionary, got: {value!r}")
+
+
+def _check_repeat_shape(value: Any, state_path: str) -> None:
+    if not isinstance(value, list) or not all(isinstance(instance, dict) for instance in value):
+        raise ValueError(f"The value of repeat '{state_path}' must be a list of dictionaries, got: {value!r}")
 
 
 def _select_which_when(conditional: ConditionalParameterModel, state: dict) -> ConditionalWhen:
