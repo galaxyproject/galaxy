@@ -54,7 +54,7 @@ class TestCorsDefaultIntegration(BaseWebFrameworkTestCase):
         }
         options_response = self._options(headers, ENDPOINT_WITH_CORS)
         options_response.raise_for_status()
-        assert options_response.headers["access-control-allow-origin"] == "http://192.168.0.101:8083"
+        assert options_response.headers["access-control-allow-origin"] == "*"
 
 
 class TestAllowOriginIntegration(BaseWebFrameworkTestCase):
