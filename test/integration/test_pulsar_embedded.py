@@ -26,7 +26,8 @@ class TestEmbeddedPulsarIntegrationInstance(integration_util.IntegrationTestCase
     def handle_galaxy_config_kwds(cls, config):
         super().handle_galaxy_config_kwds(config)
         config["job_config_file"] = EMBEDDED_PULSAR_JOB_CONFIG_FILE
-        config["enable_celery_tasks"] = False
+        # Pulsar sets metadata. Celery tasks stay enabled: user-defined and YAML tool tests are submitted to
+        # POST /api/jobs, which requires them.
         config["metadata_strategy"] = "directory"
         config["cleanup_job"] = "never"
 
