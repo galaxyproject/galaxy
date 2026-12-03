@@ -1869,8 +1869,11 @@ class Job(Base, JobLike, UsesCreateAndUpdateTime, Dictifiable, Serializable):
                     ):
                         # A map-over element job hides its outputs, a plain job shows them. The late job
                         # cache search pairs either kind with either kind, so keep this job's visibility.
+                        # Keep the tags this job gave its output when it was created, as the job
+                        # cache search at job creation does: they come from this job's inputs and
+                        # output actions, which may differ from the cached job's.
                         visible = self_output.visible
-                        self_output.copy_from(out_data, include_metadata=True)
+                        self_output.copy_from(out_data, include_tags=False, include_metadata=True)
                         self_output.visible = visible
                 else:
                     assert output_name.startswith("__") and isinstance(out_data, HistoryDatasetAssociation)
