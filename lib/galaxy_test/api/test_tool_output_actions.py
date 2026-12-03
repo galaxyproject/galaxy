@@ -49,6 +49,16 @@ class TestToolOutputActionsApi(ApiTestCase):
         )
 
     @skip_without_tool("output_format")
+    def test_remove_tags_takes_the_hash_form_of_a_name_tag(self):
+        inputs = self._output_format_inputs()
+
+        outputs = self._run_tool_request("output_format", inputs, {"direct_output": {"remove_tags": ["#sample1"]}})[
+            "outputs"
+        ]
+
+        assert self._summary(outputs["direct_output"])[1] == []
+
+    @skip_without_tool("output_format")
     def test_cached_job_gets_the_changes(self):
         inputs = self._output_format_inputs()
         self._run_tool_request("output_format", inputs, {})
