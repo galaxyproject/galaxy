@@ -252,6 +252,26 @@ class CredentialsManager:
             self.session.delete(row)
         self.session.commit()
 
+    def purge(self, user: User, vault: Vault) -> None:
+        """Remove every credential of ``user``, from the database and the vault."""
+        user_vault = UserVaultWrapper(vault, user)
+        rows_to_delete: CredentialsModelsSet = set()
+        for user_credentials, credentials_group, credential in self.get_user_credentials(user.id):
+            rows_to_delete.update((user_credentials, credentials_group, credential))
+            # Only a secret the user set is in the vault.
+            if credential.is_secret and credential.is_set:
+                user_vault.delete_secret(
+                    build_vault_credential_reference(
+                        user_credentials.source_type,
+                        user_credentials.source_id,
+                        user_credentials.name,
+                        user_credentials.version,
+                        credentials_group.id,
+                        credential.name,
+                    )
+                )
+        self.delete_rows(rows_to_delete)
+
 
 class UserCredentialsEnvironmentBuilder:
     def __init__(
