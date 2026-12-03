@@ -42,6 +42,32 @@ class ToolExecutionCache:
         return chrom_info_pair
 
 
+def implicitly_converted_dataset(
+    trans: ProvidesUserContext, data, formats, target_context: dict[str, Any], history, use_cached_job: bool = False
+):
+    """Return the dataset a job uses for input ``data``.
+
+    That is ``data`` itself if it matches one of ``formats``, else its implicit
+    conversion. The conversion is started if it does not exist yet.
+    """
+    direct_match, target_ext, converted_dataset = data.find_conversion_destination(formats)
+    if not direct_match and target_ext:
+        element_identifier = getattr(data, "element_identifier", None)
+        if converted_dataset:
+            data = converted_dataset
+        else:
+            data = data.get_converted_dataset(
+                trans,
+                target_ext,
+                target_context=target_context,
+                history=history,
+                use_cached_job=use_cached_job,
+            )
+        if element_identifier is not None:
+            data.element_identifier = element_identifier
+    return data
+
+
 def filter_output(tool, output, incoming):
     for filter in output.filters:
         try:

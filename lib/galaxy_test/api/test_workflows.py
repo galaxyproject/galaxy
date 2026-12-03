@@ -10605,8 +10605,15 @@ steps:
                     print(content)
                     assert content["populated_state"] == "ok"
 
-    def _run_output_filter_on_input_ext(self, history_id: str, second_ext: str, consumed_output: str):
-        """Map output_filter_on_input_ext over a list and feed ``consumed_output`` into a mapped-over cat."""
+    def _run_output_filter_on_input_ext(
+        self,
+        history_id: str,
+        second_ext: str,
+        consumed_output: str,
+        first_ext: str = "txt",
+        tool_id: str = "output_filter_on_input_ext",
+    ):
+        """Map ``tool_id`` over a list and feed ``consumed_output`` into a mapped-over cat."""
         summary = self._run_workflow(
             f"""
 class: GalaxyWorkflow
@@ -10616,7 +10623,7 @@ inputs:
     collection_type: list
 steps:
   output_filter:
-    tool_id: output_filter_on_input_ext
+    tool_id: {tool_id}
     in:
       input_1: input1
   consumer:
@@ -10628,10 +10635,10 @@ test_data:
     collection_type: list
     elements:
       - identifier: A
-        content: A
-        ext: txt
+        content: ">A\\nACGT"
+        ext: {first_ext}
       - identifier: B
-        content: B
+        content: ">B\\nACGT"
         ext: {second_ext}
 """,
             history_id=history_id,
@@ -10662,6 +10669,27 @@ test_data:
         invocation = self._run_output_filter_on_input_ext(history_id, second_ext="tabular", consumed_output="out_txt")
         self._assert_failed_on_output_not_found(invocation, "out_txt")
         assert not invocation["steps"][2]["jobs"]
+
+    @skip_without_tool("output_filter_on_converted_input_ext")
+    def test_map_over_output_filtered_on_converted_input_ext(self, history_id):
+        # The jobs get the tabular conversion of the fasta inputs, so they create out_tabular and not out_txt.
+        invocation = self._run_output_filter_on_input_ext(
+            history_id,
+            first_ext="fasta",
+            second_ext="fasta",
+            consumed_output="out_tabular",
+            tool_id="output_filter_on_converted_input_ext",
+        )
+        assert set(invocation["steps"][1]["output_collections"]) == {"out_tabular"}
+        assert invocation["state"] != "failed"
+        assert not invocation["messages"]
+        self.dataset_populator.wait_for_history(history_id, assert_ok=True)
+        # Each input is converted once, by a job that belongs to the invocation like the jobs of the step.
+        converter_jobs = self.dataset_populator.history_jobs_for_tool(history_id, "CONVERTER_fasta_to_tabular")
+        assert len(converter_jobs) == 2
+        for converter_job in converter_jobs:
+            job_details = self.dataset_populator.get_job_details(converter_job["id"], full=True).json()
+            assert "__workflow_invocation_uuid__" in job_details["params"]
 
     @skip_without_tool("cat")
     def test_run_rename_on_mapped_over_collection(self):
