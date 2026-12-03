@@ -1,7 +1,16 @@
 """Integration tests for configurable job handler assignment methods."""
 
 import os
+from unittest import mock
 
+from sqlalchemy import select
+
+from galaxy.exceptions import ToolExecutionError
+from galaxy.model import Job
+from galaxy_test.base.populators import (
+    DatasetCollectionPopulator,
+    DatasetPopulator,
+)
 from galaxy_test.driver import integration_util
 
 SCRIPT_DIRECTORY = os.path.abspath(os.path.dirname(__file__))
@@ -44,6 +53,34 @@ class BaseHandlerAssignmentMethodIntegrationTestCase(integration_util.Integratio
         # Disable tool dependency resolution.
         config["tool_dependency_dir"] = "none"
 
+    def _assert_failed_enqueue_leaves_no_job_without_handler(self):
+        dataset_populator = DatasetPopulator(self.galaxy_interactor)
+        history_id = dataset_populator.new_history()
+        hdca = DatasetCollectionPopulator(self.galaxy_interactor).create_list_in_history(
+            history_id, contents=["a", "b", "c"], wait=True
+        )
+        inputs = {"input1": {"batch": True, "values": [{"src": "hdca", "id": hdca.json()["outputs"][0]["id"]}]}}
+        job_manager = self._app.job_manager
+        enqueue = job_manager.enqueue
+        enqueued = []
+
+        def fail_second_job(job, tool=None, flush=True):
+            enqueued.append(job)
+            if len(enqueued) == 2:
+                raise ToolExecutionError("Job handler assignment failed.", job=job)
+            return enqueue(job, tool=tool, flush=flush)
+
+        with mock.patch.object(job_manager, "enqueue", side_effect=fail_second_job):
+            response = dataset_populator.run_tool_raw("cat1", inputs, history_id)
+        assert response.status_code != 200
+        assert len(enqueued) == 2
+        session = self._app.model.session
+        session.expire_all()
+        jobs = session.scalars(
+            select(Job).where(Job.history_id == self._decode_id(history_id), Job.tool_id == "cat1")
+        ).all()
+        assert [job for job in jobs if job.state == Job.states.NEW and job.handler is None] == []
+
 
 class TestDBPreassignHandlerAssignmentMethodIntegration(BaseHandlerAssignmentMethodIntegrationTestCase):
     def setUp(self):
@@ -53,6 +90,9 @@ class TestDBPreassignHandlerAssignmentMethodIntegration(BaseHandlerAssignmentMet
     def test_handler_assignment(self):
         tool_id = "config_vars"
         self._run_tool_test(tool_id)
+
+    def test_failed_enqueue_leaves_no_job_without_handler(self):
+        self._assert_failed_enqueue_leaves_no_job_without_handler()
 
 
 class TestDBTransactionIsolationHandlerAssignmentMethodIntegration(BaseHandlerAssignmentMethodIntegrationTestCase):
@@ -75,3 +115,7 @@ class TestDBSkipLockedHandlerAssignmentMethodIntegration(BaseHandlerAssignmentMe
         self._skip_unless_postgres()
         tool_id = "config_vars"
         self._run_tool_test(tool_id)
+
+    def test_failed_enqueue_leaves_no_job_without_handler(self):
+        self._skip_unless_postgres()
+        self._assert_failed_enqueue_leaves_no_job_without_handler()

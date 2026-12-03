@@ -214,6 +214,19 @@ class TestSimpleJobConfXmlParser(BaseJobConfXmlParserTestCase):
         assert self.job_config.default_handler_id is None
         assert self.job_config.handlers == {}
 
+    def test_unassigned_job_recovery_is_disabled_by_default(self):
+        self._with_handlers_config(assign_with="db-skip-locked")
+        assert self.job_config.handler_unassigned_job_recovery_min_age is None
+        assert self.job_config.handler_unassigned_job_recovery_max_age == 86400
+
+    def test_unassigned_job_recovery_window(self):
+        self._with_handlers_config(
+            assign_with='db-skip-locked" unassigned_job_recovery_min_age="600" unassigned_job_recovery_max_age="7200'
+        )
+        assert self.job_config.handler_assignment_methods == ["db-skip-locked"]
+        assert self.job_config.handler_unassigned_job_recovery_min_age == 600
+        assert self.job_config.handler_unassigned_job_recovery_max_age == 7200
+
     def test_load_simple_destination(self):
         local_dest = self.job_config.destinations["local"][0]
         assert local_dest.id == "local"

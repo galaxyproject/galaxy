@@ -105,7 +105,7 @@ function createRemoteFileItem(id: number, selectionItem: SelectionItem): RemoteF
         id,
         url: selectionItem.url,
         name: selectionItem.label,
-        size: entry.class === "File" ? entry.size : 0,
+        size: entry.class === "File" ? entry.size : null,
         hashes,
         ...createItemDefaults(),
         deferred: false,
@@ -727,7 +727,7 @@ defineExpose<UploadMethodComponent>({ prepareUpload, reset });
                     <!-- Details column -->
                     <template v-slot:cell(details)="{ item }">
                         <RemoteEntryMetadata v-if="item.isLeaf && getItemEntry(item)" :entry="getItemEntry(item)" />
-                        <span v-else-if="urlTracker.isAtRoot && item.details">
+                        <span v-else-if="item.details">
                             {{ item.details }}
                         </span>
                     </template>
@@ -806,7 +806,7 @@ defineExpose<UploadMethodComponent>({ prepareUpload, reset });
 
                     <!-- Size column -->
                     <template v-slot:cell(size)="{ item }">
-                        {{ bytesToString(item.size) }}
+                        {{ item.size == null ? "Unknown" : bytesToString(item.size) }}
                     </template>
 
                     <!-- URL column (read-only) -->

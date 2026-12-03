@@ -26,7 +26,7 @@ def build_marked_metadata_container():
         (root / "galaxy-set-metadata").write_text(
             "#!/venv/bin/python\n"
             "from pathlib import Path\n"
-            "from galaxy.metadata.set_metadata import set_metadata\n"
+            "from galaxy.job_execution.set_metadata import set_metadata\n"
             "set_metadata()\n"
             f"Path('metadata/{METADATA_MARKER}').write_text('container executed')\n"
         )

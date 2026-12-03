@@ -218,7 +218,8 @@ class FastAPIPages:
     ):
         """Return a PDF document of the last revision of the Page.
 
-        This feature may not be available in this Galaxy.
+        This feature may not be available in this Galaxy. Only available when Celery tasks are
+        disabled; otherwise use `POST /api/pages/{id}/prepare_download`.
         """
         pdf_bytes = self.service.show_pdf(trans, id)
         return GalaxyStreamingResponse(io.BytesIO(pdf_bytes), media_type="application/pdf")

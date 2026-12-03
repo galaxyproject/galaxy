@@ -5,6 +5,8 @@ import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ref } from "vue";
 
+import { browseRemoteFiles, fetchFileSources } from "@/api/remoteFiles";
+
 import { getUploadMethod } from "../uploadMethodRegistry";
 
 import RemoteFilesUpload from "./RemoteFilesUpload.vue";
@@ -48,12 +50,17 @@ vi.mock("@/api/remoteFiles", () => ({
 const SELECT_ALL = 'input[data-test-id="remote-files-select-all"]';
 const ROW_BOX = 'input[data-test-id="remote-files-browser-item-checkbox"]';
 
-async function mountInSource() {
+async function mountAtRoot() {
     const wrapper = mount(RemoteFilesUpload, {
         props: { method: getUploadMethod("remote-files")!, targetHistoryId: "hist_1", transient: true },
         global: { plugins: [createPinia(), createTestRouter()] },
     });
     await flushPromises();
+    return wrapper;
+}
+
+async function mountInSource() {
+    const wrapper = await mountAtRoot();
     await wrapper
         .findAll("tbody tr")
         .find((row) => row.text().includes("Test Source"))!
@@ -111,5 +118,55 @@ describe("RemoteFilesUpload select all", () => {
 
         await wrapper.findAll(ROW_BOX)[0]!.setValue(false);
         expect(boxState(wrapper, SELECT_ALL)).toEqual({ checked: false, indeterminate: true });
+    });
+});
+
+describe("RemoteFilesUpload details and sizes", () => {
+    beforeEach(() => {
+        setActivePinia(createPinia());
+    });
+
+    it("shows the description of a file source as its details", async () => {
+        vi.mocked(fetchFileSources).mockResolvedValueOnce([
+            { id: "source", label: "Test Source", doc: "A source", uri_root: "gxfiles://source" },
+        ] as never);
+        const wrapper = await mountAtRoot();
+
+        const sourceRow = wrapper.findAll("tbody tr").filter((row) => row.text().includes("Test Source"));
+        expect(sourceRow.length).toBe(1);
+        expect(sourceRow[0]!.text()).toContain("A source");
+    });
+
+    it("shows no details for folders inside a file source", async () => {
+        const wrapper = await mountInSource();
+
+        const folderRow = wrapper.findAll("tbody tr").filter((row) => row.text().includes("subdir"));
+        expect(folderRow.length).toBe(1);
+        expect(folderRow[0]!.text()).toBe("subdir");
+    });
+
+    it("shows the size of a staged file as unknown when its file source does not report it", async () => {
+        vi.mocked(browseRemoteFiles).mockResolvedValueOnce({
+            entries: [
+                {
+                    class: "File",
+                    name: "study.json",
+                    uri: "gxfiles://source/study.json",
+                    path: "study.json",
+                    size: null,
+                    ctime: "",
+                },
+            ],
+            totalMatches: 1,
+        } as never);
+        const wrapper = await mountInSource();
+        await wrapper.findAll(ROW_BOX)[0]!.setValue(true);
+
+        await wrapper.find("[data-test-id='remote-files-add-selected']").trigger("click");
+        await flushPromises();
+
+        const sizeCell = wrapper.find("td.size-column");
+        expect(sizeCell.exists()).toBe(true);
+        expect(sizeCell.text()).toBe("Unknown");
     });
 });

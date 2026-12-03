@@ -122,7 +122,7 @@ export function entryToSelectionItem(entry: RemoteEntry): SelectionItem {
     };
 }
 
-/** Maps a RemoteEntry for FilesDialog, which also lists the file creation time and size. */
+/** Maps a RemoteEntry for FilesDialog, which also lists the file creation time. */
 export function filesDialogEntryToItem(entry: RemoteEntry): TimedSelectionItem {
     const time = entry.class === "File" ? (entry.ctime ?? "") : "";
     return {
@@ -132,7 +132,6 @@ export function filesDialogEntryToItem(entry: RemoteEntry): TimedSelectionItem {
         details: time,
         isLeaf: entry.class === "File",
         url: entry.uri,
-        size: entry.class === "File" ? entry.size : 0,
         updateTime: toDate(time),
         entry: entry as unknown as Record<string, unknown>,
     };

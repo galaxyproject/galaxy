@@ -10,6 +10,7 @@ from galaxy.managers.markdown_util import (
     internal_galaxy_markdown_to_pdf,
     populate_invocation_markdown,
     ready_galaxy_markdown_for_export,
+    to_basic_markdown,
 )
 from galaxy.model import WorkflowInvocation
 from galaxy.schema import PdfDocumentType
@@ -33,6 +34,12 @@ class WorkflowReportGeneratorPlugin(metaclass=ABCMeta):
     @abstractmethod
     def generate_report_pdf(self, trans: "ProvidesHistoryContext", invocation, runtime_report_config_json=None):
         """ """
+
+    @abstractmethod
+    def generate_report_basic_markdown(
+        self, trans: "ProvidesHistoryContext", invocation, runtime_report_config_json=None
+    ) -> str:
+        """Return the report as basic Markdown with Galaxy directives resolved, ready for PDF rendering."""
 
 
 class WorkflowMarkdownGeneratorPlugin(WorkflowReportGeneratorPlugin, metaclass=ABCMeta):
@@ -70,6 +77,14 @@ class WorkflowMarkdownGeneratorPlugin(WorkflowReportGeneratorPlugin, metaclass=A
             trans, invocation, runtime_report_config_json=runtime_report_config_json
         )
         return internal_galaxy_markdown_to_pdf(trans, internal_markdown, PdfDocumentType.invocation_report)
+
+    def generate_report_basic_markdown(
+        self, trans: "ProvidesHistoryContext", invocation, runtime_report_config_json=None
+    ) -> str:
+        internal_markdown = self._generate_internal_markdown(
+            trans, invocation, runtime_report_config_json=runtime_report_config_json
+        )
+        return to_basic_markdown(trans, internal_markdown)
 
     @abstractmethod
     def _generate_report_markdown(self, trans: "ProvidesHistoryContext", invocation, runtime_report_config_json=None):

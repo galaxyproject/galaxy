@@ -7,6 +7,7 @@ from typing import (
 from galaxy.celery.helpers import async_task_summary
 from galaxy.celery.tasks import (
     prepare_invocation_download,
+    prepare_pdf_download,
     write_invocation_to,
 )
 from galaxy.exceptions import (
@@ -27,6 +28,7 @@ from galaxy.managers.jobs import (
     invocation_job_source_iter,
     summarize_metrics,
 )
+from galaxy.managers.markdown_util import check_can_convert_to_pdf_or_raise
 from galaxy.managers.workflows import WorkflowsManager
 from galaxy.model import (
     HistoryDatasetAssociation,
@@ -35,6 +37,7 @@ from galaxy.model import (
     WorkflowInvocationStep,
     WorkflowRequestInputParameter,
 )
+from galaxy.schema import PdfDocumentType
 from galaxy.schema.fields import DecodedDatabaseIdField
 from galaxy.schema.invocation import (
     CreateInvocationFromStore,
@@ -56,6 +59,7 @@ from galaxy.schema.schema import (
 )
 from galaxy.schema.tasks import (
     GenerateInvocationDownload,
+    GeneratePdfDownload,
     WriteInvocationTo,
 )
 from galaxy.security.idencoding import IdEncodingHelper
@@ -63,6 +67,7 @@ from galaxy.short_term_storage import ShortTermStorageAllocator
 from galaxy.webapps.galaxy.services.base import (
     ConsumesModelStores,
     ensure_celery_tasks_enabled,
+    ensure_synchronous_pdf_allowed,
     model_store_storage_target,
     ServiceBase,
 )
@@ -159,8 +164,31 @@ class InvocationsService(ServiceBase, ConsumesModelStores):
         return self.serialize_workflow_invocation(wfi, serialization_params)
 
     def show_invocation_report(self, trans: ProvidesUserContext, invocation_id, format="json"):
+        if format == "pdf":
+            ensure_synchronous_pdf_allowed(
+                trans.app.config, "POST /api/invocations/{invocation_id}/report/prepare_pdf_download"
+            )
         wfi_report = self._workflows_manager.get_invocation_report(trans, invocation_id, format=format)
         return wfi_report
+
+    def prepare_invocation_report_pdf(
+        self, trans: ProvidesUserContext, invocation_id: DecodedDatabaseIdField
+    ) -> AsyncFile:
+        ensure_celery_tasks_enabled(trans.app.config)
+        check_can_convert_to_pdf_or_raise()
+        basic_markdown = self._workflows_manager.get_invocation_report(trans, invocation_id, format="basic_markdown")
+        short_term_storage_target = self.short_term_storage_allocator.new_target(
+            f"report_galaxy_invocation_{trans.security.encode_id(invocation_id)}.pdf",
+            "application/pdf",
+        )
+        request_id = short_term_storage_target.request_id
+        pdf_download_request = GeneratePdfDownload(
+            basic_markdown=basic_markdown,
+            document_type=PdfDocumentType.invocation_report,
+            short_term_storage_request_id=request_id,
+        )
+        result = prepare_pdf_download.delay(request=pdf_download_request, task_user_id=getattr(trans.user, "id", None))
+        return AsyncFile(storage_request_id=request_id, task=async_task_summary(result))
 
     def show_invocation_step(self, trans: ProvidesUserContext, step_id) -> InvocationStep:
         wfi_step = self._workflows_manager.get_invocation_step(
