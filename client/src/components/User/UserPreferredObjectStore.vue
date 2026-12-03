@@ -12,6 +12,10 @@ import { errorMessageAsString } from "@/utils/simple-error";
 
 import SelectObjectStore from "@/components/ObjectStore/SelectObjectStore.vue";
 
+const emit = defineEmits<{
+    (e: "reset"): void;
+}>();
+
 const userStore = useUserStore();
 const { currentUser } = storeToRefs(userStore);
 
@@ -35,6 +39,8 @@ const preferredOrEmptyString = computed(() => {
 
 function resetModal() {
     error.value = null;
+    // Lets the parent unmount this component, otherwise its toggle stays out of sync with the closed modal
+    emit("reset");
 }
 
 async function handleSubmit(preferred: string | null) {

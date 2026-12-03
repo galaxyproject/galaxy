@@ -3,6 +3,7 @@ import "@tests/vitest/mockHelpPopovers";
 import { getFakeRegisteredUser } from "@tests/test-data";
 import { getLocalVue } from "@tests/vitest/helpers";
 import { mount } from "@vue/test-utils";
+import { BModal } from "bootstrap-vue";
 import flushPromises from "flush-promises";
 import { describe, expect, it } from "vitest";
 
@@ -118,6 +119,15 @@ describe("UserPreferredObjectStore.vue", () => {
         const errorEl = wrapper.find(".object-store-selection-error");
         expect(errorEl.exists()).toBeTruthy();
         expect(errorEl.text()).toContain("problem with selection..");
+    });
+
+    it("emits reset when the modal is hidden", async () => {
+        const wrapper = await mountComponent();
+
+        wrapper.findComponent(BModal).vm.$emit("hidden");
+        await flushPromises();
+
+        expect(wrapper.emitted("reset")).toHaveLength(1);
     });
 
     it("stores the selection in the user store so reopening shows it", async () => {
