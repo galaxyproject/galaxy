@@ -328,6 +328,12 @@ def populate_api_routes(webapp: WebApplication, app: MinimalApp):
         "/api/entry_points/{id:.+?}/access", action="access_entry_point", controller="tool_entry_points"
     )
     webapp.mapper.connect(
+        "/api/entry_points/{id:.+?}/proxy_state",
+        action="proxy_state",
+        controller="tool_entry_points",
+        conditions={"method": ["GET"]},
+    )
+    webapp.mapper.connect(
         "/api/entry_points/{id:.+?}",
         action="stop_entry_point",
         controller="tool_entry_points",

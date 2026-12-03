@@ -1,3 +1,4 @@
+import hmac
 import json
 import logging
 from collections.abc import (
@@ -141,6 +142,17 @@ class InteractiveToolPropagatorSQLAlchemy:
     def remove_entry_point(self, entry_point: InteractiveToolEntryPoint) -> None:
         """Convenience method to easily remove an entry_point."""
         return self.remove(key=self._encode_id(entry_point.id), key_type=entry_point.__class__.__name__.lower())
+
+
+def _proxy_state_for(entry_point: InteractiveToolEntryPoint, job: Job) -> str:
+    """Lifecycle state of an entry point, as reported to the interactive tools proxy."""
+    if job.is_terminal:
+        return "ended"
+    if entry_point.deleted or job.state in (Job.states.STOPPING, Job.states.DELETING):
+        return "stopping"
+    if entry_point.configured and job.running:
+        return "running"
+    return "starting"
 
 
 class InteractiveToolManager:
@@ -301,6 +313,25 @@ class InteractiveToolManager:
         if flush:
             self.sa_session.commit()
         self.propagator.remove_entry_point(entry_point)
+
+    def proxy_state(self, key: str, token: str) -> dict[str, str]:
+        """
+        Lifecycle state of the entry point that the proxy knows by ``key`` and ``token``, so the proxy can describe an
+        entry point it cannot reach. Knowing the token is what grants access to the entry point through the proxy, so
+        no other authorization is required. Every failure gives the same answer, to avoid revealing which keys exist.
+        """
+        not_found = {"state": "not_found"}
+        try:
+            entry_point_id = self.encoder.decode_id(key)
+        except Exception:
+            return not_found
+        entry_point = self.sa_session.get(InteractiveToolEntryPoint, entry_point_id)
+        if entry_point is None or entry_point.job is None:
+            return not_found
+        if not hmac.compare_digest(entry_point.token.encode(), token.encode()):
+            return not_found
+        job = entry_point.job
+        return {"state": _proxy_state_for(entry_point, job), "job_state": job.state}
 
     def target_if_active(self, trans: "GalaxyWebTransaction", entry_point: InteractiveToolEntryPoint) -> str | None:
         if entry_point.active and not entry_point.deleted:

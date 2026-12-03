@@ -94,6 +94,25 @@ class ToolEntryPointsAPIController(BaseGalaxyAPIController):
         return {"target": self.interactivetool_manager.access_entry_point_target(trans, entry_point_id)}
 
     @expose_api_anonymous_and_sessionless
+    def proxy_state(self, trans: GalaxyWebTransaction, id, token=None, **kwd):
+        """
+        * GET /api/entry_points/{id}/proxy_state
+            Return the lifecycle state of an entry point, for use by the interactive tools proxy.
+
+        :type   id: string
+        :param  id: Encoded entry point id, which is also the entry point's key in the proxy's session map
+        :type   token: string
+        :param  token: Entry point token, as written to the proxy's session map
+
+        :rtype:     dictionary
+        :returns:   ``state``: one of ``starting``, ``running``, ``stopping``, ``ended`` or ``not_found``, and for
+                    every state but ``not_found``, ``job_state``: the state of the entry point's job
+        """
+        if not token:
+            raise exceptions.RequestParameterMissingException("Must supply entry point token.")
+        return self.interactivetool_manager.proxy_state(id, token)
+
+    @expose_api_anonymous_and_sessionless
     def stop_entry_point(self, trans: GalaxyWebTransaction, id, **kwds):
         """
         DELETE /api/entry_points/{id}
