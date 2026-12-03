@@ -208,7 +208,6 @@ describe("UserPreferences.vue", () => {
         });
         const wrapper = shallowMount(UserPreferences, {
             localVue,
-            router: createRouter({ history: createMemoryHistory(), routes: [] }),
             pinia: createTestingPinia({ createSpy: vi.fn }),
             stubs: {
                 BreadcrumbHeading: true,
