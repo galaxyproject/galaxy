@@ -19,6 +19,10 @@ databases use an ``flock`` on a file in ``data_dir``, which only serializes
 processes on the same host. With a SQLite install database every Galaxy
 process runs on one host anyway.
 
+A process that has to wait logs that it is waiting, and on PostgreSQL which
+backend holds the lock, then waits without a timeout: an install that installs
+tool dependencies can legitimately take many minutes.
+
 Operations take the lock before their first database write. A process that
 waits for the lock while its own session holds uncommitted row locks could
 deadlock with the holder, and PostgreSQL would not detect it, because the two
@@ -44,7 +48,12 @@ from typing import (
 )
 
 from sqlalchemy import text
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import (
+    Connection,
+    Engine,
+)
+
+from galaxy.util import ExecutionTimer
 
 log = logging.getLogger(__name__)
 
@@ -119,12 +128,45 @@ def _advisory_lock(engine: Engine) -> Iterator[None]:
                     " set_config('lock_timeout', '0', true)"
                 )
             )
-            connection.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": ADVISORY_LOCK_KEY})
+            params = {"key": ADVISORY_LOCK_KEY}
+            if not connection.execute(text("SELECT pg_try_advisory_xact_lock(:key)"), params).scalar():
+                log.info(
+                    "Waiting for the tool shed repository operation lock, held by %s",
+                    _advisory_lock_holder(connection),
+                )
+                timer = ExecutionTimer()
+                connection.execute(text("SELECT pg_advisory_xact_lock(:key)"), params)
+                log.info("Acquired the tool shed repository operation lock %s", timer)
             yield
+
+
+def _advisory_lock_holder(connection: Connection) -> str:
+    # pg_locks splits a bigint advisory lock key into classid (high 32 bits) and objid (low 32 bits).
+    holder = connection.execute(
+        text(
+            "SELECT a.pid, a.application_name, a.client_addr, a.xact_start"
+            " FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid"
+            " WHERE l.locktype = 'advisory' AND l.granted AND l.objsubid = 1"
+            " AND l.classid::bigint = :classid AND l.objid::bigint = :objid"
+        ),
+        {"classid": (ADVISORY_LOCK_KEY >> 32) & 0xFFFFFFFF, "objid": ADVISORY_LOCK_KEY & 0xFFFFFFFF},
+    ).first()
+    if holder is None:
+        return "a backend that has since released it"
+    return (
+        f"backend pid {holder.pid} (application_name {holder.application_name!r}, "
+        f"client address {holder.client_addr}, since {holder.xact_start})"
+    )
 
 
 @contextmanager
 def _file_lock(path: str) -> Iterator[None]:
     with open(path, "a") as lock_file:
-        fcntl.flock(lock_file, fcntl.LOCK_EX)
+        try:
+            fcntl.flock(lock_file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            log.info("Waiting for the tool shed repository operation lock on %s", path)
+            timer = ExecutionTimer()
+            fcntl.flock(lock_file, fcntl.LOCK_EX)
+            log.info("Acquired the tool shed repository operation lock %s", timer)
         yield

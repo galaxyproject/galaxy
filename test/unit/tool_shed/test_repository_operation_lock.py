@@ -1,9 +1,11 @@
+import logging
 import os
 import queue
 import subprocess
 import sys
 import textwrap
 import threading
+import time
 from types import SimpleNamespace
 from unittest import mock
 
@@ -148,6 +150,21 @@ def test_lock_outlasts_server_timeouts(database_url, tmp_path):
         other = _OtherThread(app)
         assert not other.acquired.wait(timeout=BLOCKED_WAIT)
     other.join()
+
+
+def test_waiting_for_the_lock_is_logged(database_url, tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="galaxy.tool_shed.galaxy_install.repository_operation_lock")
+    app = _lock_app(database_url, tmp_path)
+    with repository_operation_lock(app):
+        other = _OtherThread(app)
+        deadline = time.monotonic() + 30
+        while not (waiting := [r.getMessage() for r in caplog.records if r.getMessage().startswith("Waiting")]):
+            assert time.monotonic() < deadline
+            time.sleep(0.05)
+    other.join()
+    if make_url(database_url).get_backend_name() == "postgresql":
+        assert "held by backend pid" in waiting[0]
+    assert any(r.getMessage().startswith("Acquired") for r in caplog.records)
 
 
 def test_lock_excludes_other_threads(database_url, tmp_path):
