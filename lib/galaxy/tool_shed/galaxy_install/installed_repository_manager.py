@@ -76,6 +76,8 @@ class InstalledRepositoryManager:
     @with_repository_operation_lock
     def activate_repository(self, repository: ToolShedRepository) -> None:
         """Activate an installed tool shed repository that has been marked as deactivated."""
+        # The caller loaded the repository before taking the lock; another operation may have changed it since.
+        self.context.refresh(repository)
         shed_tool_conf, tool_path, relative_install_dir = suc.get_tool_panel_config_tool_path_install_dir(
             self.app, repository
         )
@@ -219,6 +221,13 @@ class InstalledRepositoryManager:
 
     @with_repository_operation_lock
     def uninstall_repository(self, repository: ToolShedRepository, remove_from_disk=True) -> str:
+        # The caller loaded the repository before taking the lock; another operation may have changed it since.
+        self.context.refresh(repository)
+        if repository.uninstalled:
+            # Uninstalling again would find none of its tools in the shed tool conf and overwrite the
+            # tool panel layout that a reinstall restores.
+            log.info("Repository %s is already uninstalled", repository.name)
+            return ""
         errors = ""
         shed_tool_conf, tool_path, relative_install_dir = suc.get_tool_panel_config_tool_path_install_dir(
             app=self.app, repository=repository

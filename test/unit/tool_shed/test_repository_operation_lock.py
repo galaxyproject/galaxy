@@ -224,24 +224,25 @@ def _installed_repository_manager(app):
         installed_repository_manager.InstalledRepositoryManager
     )
     irm.app = app
+    irm.context = app.install_model.context
     return irm
 
 
 def _uninstall(app, probe):
     with mock.patch.object(shed_util_common, "get_tool_panel_config_tool_path_install_dir", probe):
-        _installed_repository_manager(app).uninstall_repository(mock.MagicMock(name="repository"))
+        _installed_repository_manager(app).uninstall_repository(mock.MagicMock(name="repository", uninstalled=False))
 
 
 def _activate(app, probe):
     with mock.patch.object(shed_util_common, "get_tool_panel_config_tool_path_install_dir", probe):
-        _installed_repository_manager(app).activate_repository(mock.MagicMock(name="repository"))
+        _installed_repository_manager(app).activate_repository(mock.MagicMock(name="repository", uninstalled=False))
 
 
 def _reset_metadata(app, probe):
     irmm = InstalledRepositoryMetadataManager.__new__(InstalledRepositoryMetadataManager)
     irmm.app = app
     irmm.relative_install_dir = "repos/owner/name/abc"
-    irmm.repository = mock.MagicMock(name="repository")
+    irmm.repository = mock.MagicMock(name="repository", uninstalled=False)
     with mock.patch.object(irmm, "generate_metadata_for_changeset_revision", probe):
         irmm.reset_all_metadata_on_installed_repository()
 

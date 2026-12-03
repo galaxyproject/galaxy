@@ -123,13 +123,18 @@ class InstalledRepositoryMetadataManager(GalaxyMetadataGenerator):
         """Reset all metadata on a single tool shed repository installed into a Galaxy instance."""
         if self.relative_install_dir:
             assert self.repository
+            # The caller loaded the repository before taking the lock; another operation may have changed it since.
+            session = self.app.install_model.context
+            session.refresh(self.repository)
+            if self.repository.uninstalled:
+                log.info("Repository %s is uninstalled, skipping its metadata reset", self.repository.name)
+                return
             original_metadata_dict = self.repository.metadata_
             self.generate_metadata_for_changeset_revision()
             if self.metadata_dict != original_metadata_dict:
                 self.repository.metadata_ = self.metadata_dict  # type: ignore[assignment]
                 self.update_in_shed_tool_config()
 
-                session = self.app.install_model.context
                 session.add(self.repository)
                 session.commit()
 

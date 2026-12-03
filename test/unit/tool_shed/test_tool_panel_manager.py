@@ -8,10 +8,14 @@ from xml.etree.ElementTree import (
     SubElement,
 )
 
+from sqlalchemy.orm import Session
+
 from galaxy.app_unittest_utils.toolbox_support import (
     BaseToolBoxTestCase,
     SimplifiedToolBox,
 )
+from galaxy.model.tool_shed_install import ToolShedRepository
+from galaxy.tool_shed.galaxy_install.installed_repository_manager import InstalledRepositoryManager
 from galaxy.tool_shed.galaxy_install.metadata.installed_repository_metadata_manager import (
     InstalledRepositoryMetadataManager,
 )
@@ -301,6 +305,32 @@ class TestToolPanelManager(BaseToolBoxTestCase):
         assert UNINSTALLED_GUID not in conf
         assert "github.com/galaxyproject/example/test_tool/0.1" in conf
 
+    def test_uninstall_after_another_process_uninstalled_keeps_panel_layout(self):
+        self._init_tool()
+        self._setup_two_versions_in_config(section=False)
+        self._setup_two_versions()
+        repository = self.toolbox.get_tool(UNINSTALLED_GUID).tool_shed_repository
+        repository.metadata_ = {
+            **repository.metadata_,
+            "tools": [{**repository.metadata_["tools"][0], "add_to_tool_panel": True}],
+            "shed_config_filename": self._tool_conf_path(),
+        }
+        self.app.install_model.context.commit()
+        layout = {UNINSTALLED_GUID: [{"tool_config": "tool.xml", "id": "", "name": "", "version": ""}]}
+        # Another process uninstalls the repository after this one loaded it.
+        self.tpm.remove_from_shed_tool_config(self._shed_tool_conf_dict(), repository.metadata_)
+        with Session(self.app.install_model.engine) as other:
+            other_repository = other.get_one(ToolShedRepository, repository.id)
+            other_repository.metadata_ = {**other_repository.metadata_, "tool_panel_section": layout}  # type: ignore[assignment]
+            other_repository.status = ToolShedRepository.installation_status.UNINSTALLED
+            other_repository.uninstalled = True
+            other.commit()
+
+        assert InstalledRepositoryManager(self.app).uninstall_repository(repository) == ""
+
+        with Session(self.app.install_model.engine) as other:
+            assert other.get_one(ToolShedRepository, repository.id).metadata_["tool_panel_section"] == layout
+
     def _race_uninstall_in_other_process(self, write_shed_tool_conf):
         """Uninstall from a second process between this process's read and write of the shed tool conf.
 
@@ -447,6 +477,7 @@ class TestInstalledRepositoryMetadataManager(BaseToolBoxTestCase):
         config_path = self._tool_conf_path()
         repository = self._repo_install(self.installed_revision, config_filename=config_path)
         repository.changeset_revision = self.current_revision
+        self.app.install_model.context.commit()
         self.app.tool_shed_registry.tool_sheds["example"] = "https://github.com"
         _, relative_install_dir = repository.get_tool_relative_path(self.app)
         tool_config = os.path.join(relative_install_dir, repository.name, "tool.xml")
