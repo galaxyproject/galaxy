@@ -184,7 +184,19 @@ This check gives users an early, clear error and protects servers whose compute 
 
 ## Reference data
 
-A user-defined tool reads reference data with a `reference_data` input, which offers the entries of a [tool data table](https://galaxyproject.org/admin/data-tables/) and passes the selected entry to the command as `inputs.<name>.path`, with the table's other columns under `inputs.<name>.metadata`. With `multiple: true`, users can select several entries and `inputs.<name>` is a list of them. The input only offers entries of tables an administrator opened to user-defined tools, which none are by default. Open one by adding `user_accessible="true"` to it in `tool_data_table_conf.xml`:
+A user-defined tool reads reference data with a `reference_data` input, which offers the entries of a [tool data table](https://galaxyproject.org/admin/data-tables/) and passes the selected entry to the command as `inputs.<name>.path`, with the table's other columns under `inputs.<name>.metadata`. With `multiple: true`, users can select several entries and `inputs.<name>` is a list of them.
+
+By default every tool data table is open to user-defined tools, including tables installed from the Tool Shed later, so anyone allowed to run user-defined tools can select any entry of any table. The default volumes already let these tools read the files behind every table (see below), so closing a table only hides its entries from the input. To open only some tables, list them in `user_defined_tool_data_tables` in `galaxy.yml`; set an empty list to open none:
+
+```yaml
+galaxy:
+  # The default is ["*"], every table.
+  user_defined_tool_data_tables:
+    - fasta_indexes
+    - bowtie2_indexes
+```
+
+You can also open a table by adding `user_accessible="true"` to it in `tool_data_table_conf.xml`, whatever `user_defined_tool_data_tables` says:
 
 ```xml
 <table name="fasta_indexes" comment_char="#" user_accessible="true">
@@ -193,11 +205,11 @@ A user-defined tool reads reference data with a `reference_data` input, which of
 </table>
 ```
 
-Opening a table lets anyone allowed to run user-defined tools read everything in it, and the setting has no effect on the tool data table API. Galaxy ignores this attribute in a `tool_data_table_conf.xml` supplied by a Tool Shed repository, so it has to be set on the table in a configuration file you manage. Admin-installed `GalaxyTool` YAML tools can read every table.
+Galaxy ignores this attribute in a `tool_data_table_conf.xml` supplied by a Tool Shed repository; name such a table in `user_defined_tool_data_tables` instead. Neither setting has an effect on the tool data table API. Admin-installed `GalaxyTool` YAML tools can read every table.
 
 The container has to be able to see the files. `$tool_data_path` and `$shed_tool_data_path` are part of the default container volumes; a table whose `path` column points elsewhere, such as CVMFS, needs that location added to `docker_volumes` or `singularity_volumes` on the destination.
 
-`user_accessible` decides which entries the input offers, not which files a tool can read. A user-defined tool can read everything in the volumes mounted into its container, including the `.loc` files and data of tables you have not opened. The default volumes include `$tool_data_path`, `$galaxy_data_manager_data_path` and `$shed_tool_data_path`. To keep reference data away from user-defined tools, store it outside the volumes mounted on the destinations they run on, or set `docker_volumes` or `singularity_volumes` on those destinations without these paths. Opened tables then need their locations listed explicitly.
+Opening a table decides which entries the input offers, not which files a tool can read. A user-defined tool can read everything in the volumes mounted into its container, including the `.loc` files and data of closed tables. The default volumes include `$tool_data_path`, `$galaxy_data_manager_data_path` and `$shed_tool_data_path`. To keep reference data away from user-defined tools, store it outside the volumes mounted on the destinations they run on, or set `docker_volumes` or `singularity_volumes` on those destinations without these paths. Opened tables then need their locations listed explicitly.
 
 ## Limitations
 

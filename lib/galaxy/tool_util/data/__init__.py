@@ -385,7 +385,12 @@ class ToolDataTable(Dictifiable):
 
     def readable_by(self, *, trusted: bool) -> bool:
         """Whether a tool of the given trust may read this table's entries."""
-        return trusted or self.user_accessible
+        if trusted or self.user_accessible:
+            return True
+        # This reads the raw configuration, so the schema default ("*") applies here when it is unset.
+        configured = self.other_config_dict.get("user_defined_tool_data_tables", None)
+        opened = ["*"] if configured is None else util.listify(configured)
+        return "*" in opened or self.name in opened
 
     def get_fields(self) -> list[list[str]]:
         raise NotImplementedError("Abstract method")
