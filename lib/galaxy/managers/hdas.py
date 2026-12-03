@@ -242,10 +242,15 @@ class HDAManager(
             from galaxy.celery.tasks import purge_hda
 
             user = kwargs.get("user")
-            return purge_hda.delay(
-                hda_id=item.id,
-                task_user_id=getattr(user, "id", None),
-                preserve_owner_update_time=preserve_owner_update_time,
+            # Callers that discard the returned task pass store_task_result=False,
+            # so the worker skips writing a result nobody polls.
+            return purge_hda.apply_async(
+                kwargs=dict(
+                    hda_id=item.id,
+                    task_user_id=getattr(user, "id", None),
+                    preserve_owner_update_time=preserve_owner_update_time,
+                ),
+                ignore_result=not kwargs.get("store_task_result", True),
             )
         else:
             self._purge(item, flush=flush, preserve_owner_update_time=preserve_owner_update_time)
