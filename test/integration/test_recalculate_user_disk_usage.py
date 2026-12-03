@@ -9,7 +9,6 @@ from galaxy_test.base.api_asserts import assert_status_code_is_ok
 from galaxy_test.base.populators import (
     DatasetCollectionPopulator,
     DatasetPopulator,
-    wait_on_assertion,
     wait_on_state,
 )
 from galaxy_test.driver.integration_util import IntegrationTestCase
@@ -58,13 +57,9 @@ class RecalculateDiskUsage:
 
         self.dataset_populator.delete_dataset(history_id, hda_id, purge=True, wait_for_purge=True)
 
-        # The purge task commits the purged flag before updating the user's quota.
-        # Wait for the quota update as well before checking recalculation.
-        def assert_usage_cleared():
-            current_usage = self.dataset_populator.get_usage_for(None)
-            assert current_usage["total_disk_usage"] == 0
-
-        wait_on_assertion(assert_usage_cleared, "disk usage to drop to zero after purging")
+        # wait_for_purge waits for the purge task, which updates the user's quota.
+        current_usage = self.dataset_populator.get_usage_for(None)
+        assert current_usage["total_disk_usage"] == 0
 
         self.recalculate_disk_usage()
         # The disk usage should be 0 again
