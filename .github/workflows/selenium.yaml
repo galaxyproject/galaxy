@@ -65,9 +65,6 @@ jobs:
         uses: pnpm/action-setup@v6
         with:
           package_json_file: 'galaxy root/client/package.json'
-      - name: Configure the client rebuild
-        if: steps.client-cache.outputs.cache-hit != 'true'
-        run: echo "NODE_OPTIONS=--max-old-space-size=4096" >> "$GITHUB_ENV"
       - name: Run tests
         run: ./run_tests.sh --coverage -selenium lib/galaxy_test/selenium -- --num-shards=2 --shard-id=${{ matrix.chunk }} -n 3 --dist loadscope
         working-directory: 'galaxy root'
