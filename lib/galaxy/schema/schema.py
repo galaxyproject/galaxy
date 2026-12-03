@@ -1396,6 +1396,16 @@ class HistoryContentBulkOperationPayload(Model):
     params: Optional[AnyBulkOperationParams] = None
 
 
+PurgeTasksField: list["AsyncTaskResultSummary"] = Field(
+    default=[],
+    title="Purge Tasks",
+    description=(
+        "Background tasks purging the datasets. Wait for them to finish to know that the "
+        "underlying files have been removed. Empty if purging finished during the request."
+    ),
+)
+
+
 class BulkOperationItemError(Model):
     item: EncodedHistoryContentItem
     error: str
@@ -1404,6 +1414,7 @@ class BulkOperationItemError(Model):
 class HistoryContentBulkOperationResult(Model):
     success_count: int
     errors: list[BulkOperationItemError]
+    purge_tasks: list["AsyncTaskResultSummary"] = PurgeTasksField
 
 
 class UpdateHistoryContentsPayload(Model):
@@ -4207,6 +4218,12 @@ CustomHistoryView.model_rebuild()
 ArchivedHistorySummary.model_rebuild()
 ArchivedHistoryDetailed.model_rebuild()
 CustomArchivedHistoryView.model_rebuild()
+HistoryContentBulkOperationResult.model_rebuild()
+
+
+class DeleteHistoryContentResult(Model):
+    purge_tasks: list[AsyncTaskResultSummary] = PurgeTasksField
+
 
 ToolRequestIdField = Field(title="ID", description="Encoded ID of the role")
 

@@ -11,6 +11,7 @@ from typing import (
     Union,
 )
 
+from celery.result import AsyncResult
 from pydantic import (
     ConfigDict,
     Field,
@@ -24,7 +25,10 @@ from galaxy import (
     util,
     web,
 )
-from galaxy.celery.helpers import async_task_summary
+from galaxy.celery.helpers import (
+    async_task_summary,
+    dispatched_task_summary,
+)
 from galaxy.celery.tasks import compute_dataset_hash
 from galaxy.datatypes.binary import Binary
 from galaxy.datatypes.dataproviders.exceptions import NoProviderAvailable
@@ -74,6 +78,7 @@ from galaxy.schema.schema import (
     DatasetSourceType,
     EncodedDatasetSourceId,
     Model,
+    PurgeTasksField,
     ToolReportForDataset,
     UpdateDatasetPermissionsPayload,
 )
@@ -295,6 +300,7 @@ class DeleteDatasetBatchResult(Model):
             "went wrong while processing the dataset."
         ),
     )
+    purge_tasks: list[AsyncTaskResultSummary] = PurgeTasksField
 
 
 class DatasetsService(ServiceBase, UsesVisualizationMixin):
@@ -789,6 +795,7 @@ class DatasetsService(ServiceBase, UsesVisualizationMixin):
         """
         success_count = 0
         errors: list[DatasetErrorMessage] = []
+        purge_tasks: list[AsyncTaskResultSummary] = []
         for dataset in payload.datasets:
             try:
                 manager = self.dataset_manager_by_type[dataset.src]
@@ -798,7 +805,9 @@ class DatasetsService(ServiceBase, UsesVisualizationMixin):
                 if dataset.src == DatasetSourceType.hda:
                     self.hda_manager.error_if_uploading(dataset_instance)
                 if payload.purge:
-                    manager.purge(dataset_instance, flush=True)
+                    purge_result = manager.purge(dataset_instance, flush=True)
+                    if isinstance(purge_result, AsyncResult):
+                        purge_tasks.append(dispatched_task_summary(purge_result))
                 else:
                     manager.delete(dataset_instance, flush=False)
                 success_count += 1
@@ -812,7 +821,9 @@ class DatasetsService(ServiceBase, UsesVisualizationMixin):
 
         if success_count:
             trans.sa_session.commit()
-        return DeleteDatasetBatchResult.model_construct(success_count=success_count, errors=errors)
+        return DeleteDatasetBatchResult.model_construct(
+            success_count=success_count, errors=errors, purge_tasks=purge_tasks
+        )
 
     def get_structured_content(
         self,
