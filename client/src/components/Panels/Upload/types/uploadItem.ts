@@ -75,6 +75,7 @@ export interface RemoteFileItem extends PasteUrlItem {
 export interface LibraryDatasetItem extends IdentifiableUploadItem {
     libraryId: string;
     folderId: string;
+    /** Library dataset ID (not the LDDA ID): what `source: "library"` copies expect */
     lddaId: string;
     url: string;
     name: string;
