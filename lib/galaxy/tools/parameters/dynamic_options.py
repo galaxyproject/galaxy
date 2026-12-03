@@ -1240,7 +1240,9 @@ def _nested_value(value: Any, path: list[str]) -> Any:
 
 
 def _is_set_scalar(value: Any) -> bool:
-    return isinstance(value, (str, int, float)) and value != ""
+    # "." and ".." would be dot segments in a URL path, which clients and servers resolve,
+    # moving the request outside the path the tool author wrote.
+    return isinstance(value, (str, int, float)) and value not in ("", ".", "..")
 
 
 def quote_url_value(value: str) -> str:

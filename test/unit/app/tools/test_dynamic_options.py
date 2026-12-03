@@ -113,6 +113,14 @@ def test_from_url_depends_on_values_are_encoded_per_target(recorded_requests):
     assert request["headers"] == {"x-crop": crop}
 
 
+@pytest.mark.parametrize("crop", ["...", "a..b", ".hidden", "v1.2"])
+def test_from_url_depends_on_allows_values_with_dots(recorded_requests, crop):
+    trans = WorkRequestContext(app=MockApp())
+    get_dependent_from_url_option().get_options(trans, {"crop": crop, "sec": {"year": 2020}})
+    (request,) = recorded_requests
+    assert request["url"] == f"https://example.org/crops/{crop}/genotype_sets?year=2020"
+
+
 def test_from_url_depends_on_joins_multiple_values(recorded_requests):
     trans = WorkRequestContext(app=MockApp())
     get_dependent_from_url_option().get_options(trans, {"crop": ["maize", "rice"], "sec": {"year": 2020}})
@@ -131,6 +139,9 @@ def test_from_url_depends_on_joins_multiple_values(recorded_requests):
         {"crop": RuntimeValue(), "sec": {"year": 2020}},
         {"crop": ConnectedValue(), "sec": {"year": 2020}},
         {"crop": {"__class__": "ConnectedValue"}, "sec": {"year": 2020}},
+        {"crop": ".", "sec": {"year": 2020}},
+        {"crop": "..", "sec": {"year": 2020}},
+        {"crop": ["maize", ".."], "sec": {"year": 2020}},
         {"crop": "maize"},
         {"crop": "maize", "sec": {"year": None}},
     ],

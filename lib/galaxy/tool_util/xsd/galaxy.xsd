@@ -5608,8 +5608,8 @@ Values are inserted as strings, and multiple values are joined with ``,``. In
 ``request_body`` they are escaped as JSON string content (use them inside
 quotes, as in ``{"crop": "$crop"}``). Parameter values can't be used in the
 URL's scheme or host. While a listed parameter has no value (or is a runtime
-or connected value in the workflow editor) no request is made and the select has
-no options.
+or connected value in the workflow editor, or is exactly ``.`` or ``..``) no
+request is made and the select has no options.
 
 ### ``from_file``
 
