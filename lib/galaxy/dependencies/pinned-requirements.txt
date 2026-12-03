@@ -151,7 +151,7 @@ markdown-it-py==4.2.0 ; python_full_version >= '3.11'
 markupsafe==3.0.3
 mcp==1.27.1
 mdurl==0.1.2
-mercurial==7.2.2
+mercurial==7.2.6
 mistralai==2.4.5
 mistune==3.3.3
 more-itertools==11.0.2
