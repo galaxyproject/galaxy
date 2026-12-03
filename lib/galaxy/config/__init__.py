@@ -337,7 +337,7 @@ def expand_pretty_datetime_format(value):
 OptStr = TypeVar("OptStr", None, str)
 
 
-def container_entries(value) -> list:
+def list_entries(value) -> list:
     """Split a comma-separated string into stripped entries, dropping blank ones."""
     entries = (entry.strip() if isinstance(entry, str) else entry for entry in listify(value))
     return [entry for entry in entries if entry != ""]
@@ -993,12 +993,15 @@ class GalaxyAppConfiguration(GalaxyAppConfigurationAttributes, BaseAppConfigurat
         self.has_user_tool_filters = bool(
             self.user_tool_filters or self.user_tool_label_filters or self.user_tool_section_filters
         )
-        # An option left empty in galaxy.yml means the default, not "no image"; a value set
-        # through the environment is a comma-separated string.
+        # An option left empty in galaxy.yml means the default, not "no image" or "no table"; a
+        # value set through the environment is a comma-separated string.
         if self.user_defined_tool_allowed_containers is None:
             self.user_defined_tool_allowed_containers = self.schema.defaults["user_defined_tool_allowed_containers"]
-        self.user_defined_tool_allowed_containers = container_entries(self.user_defined_tool_allowed_containers)
-        self.user_defined_tool_denied_containers = container_entries(self.user_defined_tool_denied_containers)
+        self.user_defined_tool_allowed_containers = list_entries(self.user_defined_tool_allowed_containers)
+        self.user_defined_tool_denied_containers = list_entries(self.user_defined_tool_denied_containers)
+        if self.user_defined_tool_data_tables is None:
+            self.user_defined_tool_data_tables = self.schema.defaults["user_defined_tool_data_tables"]
+        self.user_defined_tool_data_tables = list_entries(self.user_defined_tool_data_tables)
 
         self.password_expiration_period = timedelta(days=int(cast(SupportsInt, self.password_expiration_period)))
 

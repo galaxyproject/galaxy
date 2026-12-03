@@ -16,6 +16,7 @@ import re
 import string
 from collections.abc import (
     Callable,
+    Collection,
     Iterator,
     Mapping,
     Sequence,
@@ -83,6 +84,17 @@ EntrySource = Union[dict, RepoInfo, "DataManager"] | None
 
 class StoresConfigFilePaths(Protocol):
     def get(self, key: Any, default: Any | None) -> Any | None: ...
+
+
+@dataclass(frozen=True)
+class UserToolTableAccess:
+    """The tool data tables Galaxy's configuration opens to user-defined tools."""
+
+    # Table names, or "*" for every table.
+    allowed: Collection[str] = ("*",)
+
+    def opens(self, table_name: str) -> bool:
+        return "*" in self.allowed or table_name in self.allowed
 
 
 class ToolDataFilesystem(Protocol):
@@ -249,6 +261,8 @@ class ToolDataTable(Dictifiable):
     filenames: dict[str, FileNameInfoT]
     # Whether user-defined tools may read this table. Tool Shed repositories can't set this.
     user_accessible: bool = False
+    # Whether Galaxy's configuration opens this table to user-defined tools.
+    opened_by_configuration: bool = False
     _load_info: LoadInfoT
     _merged_load_info: list[tuple[type["ToolDataTable"], LoadInfoT]]
 
@@ -270,6 +284,7 @@ class ToolDataTable(Dictifiable):
         from_shed_config: bool = False,
         filename: StrPath | None = None,
         other_config_dict: StoresConfigFilePaths | None = None,
+        user_tool_access: UserToolTableAccess | None = None,
     ) -> None:
         name = config_element.get("name")
         assert name
@@ -278,6 +293,7 @@ class ToolDataTable(Dictifiable):
         self.empty_field_values: dict[str, str] = {}
         self.allow_duplicate_entries = util.asbool(config_element.get("allow_duplicate_entries", True))
         self.user_accessible = util.asbool(config_element.get("user_accessible", False))
+        self.opened_by_configuration = (user_tool_access or UserToolTableAccess()).opens(name)
         self.here = os.path.dirname(filename) if filename else None
         self.filenames: dict[str, FileNameInfoT] = {}
         self.tool_data_path = tool_data_path
@@ -293,6 +309,7 @@ class ToolDataTable(Dictifiable):
                 "from_shed_config": from_shed_config,
                 "tool_data_path_files": self.tool_data_path_files,
                 "other_config_dict": other_config_dict,
+                "user_tool_access": user_tool_access,
                 "filename": filename,
             },
         )
@@ -385,12 +402,7 @@ class ToolDataTable(Dictifiable):
 
     def readable_by(self, *, trusted: bool) -> bool:
         """Whether a tool of the given trust may read this table's entries."""
-        if trusted or self.user_accessible:
-            return True
-        # This reads the raw configuration, so the schema default ("*") applies here when it is unset.
-        configured = self.other_config_dict.get("user_defined_tool_data_tables", None)
-        opened = ["*"] if configured is None else util.listify(configured)
-        return "*" in opened or self.name in opened
+        return trusted or self.user_accessible or self.opened_by_configuration
 
     def get_fields(self) -> list[list[str]]:
         raise NotImplementedError("Abstract method")
@@ -446,6 +458,7 @@ class TabularToolDataTable(ToolDataTable):
         from_shed_config: bool = False,
         filename: StrPath | None = None,
         other_config_dict: StoresConfigFilePaths | None = None,
+        user_tool_access: UserToolTableAccess | None = None,
     ) -> None:
         super().__init__(
             config_element,
@@ -454,6 +467,7 @@ class TabularToolDataTable(ToolDataTable):
             from_shed_config,
             filename,
             other_config_dict=other_config_dict,
+            user_tool_access=user_tool_access,
         )
         self.config_element = config_element
         self.data = []
@@ -1170,6 +1184,7 @@ class ToolDataTableManager(Dictifiable):
         filesystem: ToolDataFilesystem | None = None,
         config_sources: list[ToolDataTableConfigSource] | None = None,
         on_registration: Callable[[list[str]], None] | None = None,
+        user_tool_access: UserToolTableAccess | None = None,
     ) -> None:
         if config_sources is not None and config_filename:
             raise ValueError("Pass either config_sources or config_filename, not both")
@@ -1185,6 +1200,7 @@ class ToolDataTableManager(Dictifiable):
         self.data_tables = {}
         self.tool_data_path_files = ToolDataPathFiles(self.tool_data_path, filesystem=filesystem)
         self.other_config_dict = other_config_dict or {}
+        self.user_tool_access = user_tool_access or UserToolTableAccess()
         if config_sources is not None:
             self.reload_tables()
         for single_config_filename in util.listify(config_filename):
@@ -1298,6 +1314,7 @@ class ToolDataTableManager(Dictifiable):
                     filename=config_filename,
                     tool_data_path_files=self.tool_data_path_files,
                     other_config_dict=self.other_config_dict,
+                    user_tool_access=self.user_tool_access,
                 )
                 self.assert_data_table_consistency(
                     table.name,
@@ -1327,6 +1344,7 @@ class ToolDataTableManager(Dictifiable):
         filename: StrPath,
         tool_data_path_files: ToolDataPathFiles,
         other_config_dict: StoresConfigFilePaths | None = None,
+        user_tool_access: UserToolTableAccess | None = None,
     ) -> ToolDataTable:
         table_type = table_elem.get("type", "tabular")
         assert table_type in self.tool_data_table_types, f"Unknown data table type '{table_type}'"
@@ -1337,6 +1355,7 @@ class ToolDataTableManager(Dictifiable):
             from_shed_config=from_shed_config,
             filename=filename,
             other_config_dict=other_config_dict,
+            user_tool_access=user_tool_access,
         )
 
     def add_new_entries_from_config_file(
@@ -1386,7 +1405,9 @@ class ToolDataTableManager(Dictifiable):
         return table_elems, error_message
 
     def _new_staging_manager(self) -> "ToolDataTableManager":
-        staging = type(self)(self.tool_data_path, other_config_dict=self.other_config_dict)
+        staging = type(self)(
+            self.tool_data_path, other_config_dict=self.other_config_dict, user_tool_access=self.user_tool_access
+        )
         staging.tool_data_path_files = self.tool_data_path_files
         return staging
 

@@ -17,6 +17,7 @@ from galaxy.model import (
     User,
 )
 from galaxy.model.unittest_utils import GalaxyDataTestApp
+from galaxy.tool_util.data import UserToolTableAccess
 from galaxy.tool_util.parameters import input_models_for_tool_source
 from galaxy.tool_util.parameters.factory import ParameterDefinitionError
 from galaxy.tool_util.parser import get_tool_source
@@ -81,7 +82,7 @@ class ToolApp(GalaxyDataTestApp):
 
 
 # Open only the tables the XML marks user_accessible, so tests can tell open tables from closed ones.
-ATTRIBUTE_ONLY: dict[str, list[str]] = {"user_defined_tool_data_tables": []}
+ATTRIBUTE_ONLY = UserToolTableAccess(allowed=())
 
 
 @pytest.fixture
@@ -89,7 +90,7 @@ def app(tmp_path):
     return _app(tmp_path, ATTRIBUTE_ONLY)
 
 
-def _app(tmp_path, other_config_dict):
+def _app(tmp_path, user_tool_access=None):
     loc = tmp_path / "refs.loc"
     loc.write_text("hg38\thg38\tHuman\t/refs/hg38/hg38.fa\nmm10\tmm10\tMouse\t/refs/mm10/mm10.fa\n")
     names_loc = tmp_path / "names.loc"
@@ -97,7 +98,7 @@ def _app(tmp_path, other_config_dict):
     config = tmp_path / "tables.xml"
     config.write_text(TABLES.format(loc=loc, names_loc=names_loc))
     app = ToolApp()
-    app.tool_data_tables = ToolDataTableManager(tmp_path, str(config), other_config_dict=other_config_dict)
+    app.tool_data_tables = ToolDataTableManager(tmp_path, str(config), user_tool_access=user_tool_access)
     return app
 
 
@@ -167,24 +168,19 @@ def test_user_tool_is_offered_nothing_from_a_table_admins_have_not_opened(app):
 
 
 @pytest.mark.parametrize(
-    "other_config_dict",
-    [
-        {},
-        {"user_defined_tool_data_tables": ["closed_refs"]},
-        {"user_defined_tool_data_tables": ["*"]},
-        {"user_defined_tool_data_tables": "closed_refs,no_paths"},
-    ],
-    ids=["unset", "named", "star", "comma_separated"],
+    "user_tool_access",
+    [None, UserToolTableAccess(allowed=["closed_refs"]), UserToolTableAccess(allowed=["*"])],
+    ids=["unset", "named", "star"],
 )
-def test_galaxy_config_opens_tables_to_user_tools(tmp_path, other_config_dict):
-    app = _app(tmp_path, other_config_dict)
+def test_galaxy_config_opens_tables_to_user_tools(tmp_path, user_tool_access):
+    app = _app(tmp_path, user_tool_access)
     tool = _tool(app, table="closed_refs")
     assert _values(app, tool) == ["hg38", "mm10"]
     assert _evaluated_reference(app, tool, _job("hg38"), tmp_path)["path"] == "/refs/hg38/hg38.fa"
 
 
 def test_galaxy_config_opening_another_table_keeps_this_one_closed(tmp_path):
-    app = _app(tmp_path, {"user_defined_tool_data_tables": ["no_paths"]})
+    app = _app(tmp_path, UserToolTableAccess(allowed=["no_paths"]))
     assert _values(app, _tool(app, table="closed_refs")) == []
 
 

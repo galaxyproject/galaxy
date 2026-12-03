@@ -69,6 +69,7 @@ class RefgenieToolDataTable(TabularToolDataTable):
         from_shed_config=False,
         filename=None,
         other_config_dict=None,
+        user_tool_access=None,
     ) -> None:
         super().__init__(
             config_element,
@@ -77,6 +78,7 @@ class RefgenieToolDataTable(TabularToolDataTable):
             from_shed_config,
             filename,
             other_config_dict=other_config_dict,
+            user_tool_access=user_tool_access,
         )
         self.config_element = config_element
         self.data: list[list[str]] = []
