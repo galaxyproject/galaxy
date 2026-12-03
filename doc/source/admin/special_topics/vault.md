@@ -76,6 +76,18 @@ This creates a token that must be renewed every hour, but can be renewed for up 
 
 If the token is not renewable, Galaxy logs a warning at startup but continues to operate normally. If renewal fails at runtime, the Celery task will retry at the next scheduled interval.
 
+### Deleting secrets
+
+When Galaxy removes a secret, for example when a user deletes their credentials or is purged, it deletes the key with all of its versions from the KV v2 secrets engine. This needs the `delete` capability on the key's metadata path, for example:
+
+```hcl
+path "secret/metadata/my_galaxy_instance/*" {
+  capabilities = ["delete"]
+}
+```
+
+Without it, Galaxy logs a warning and overwrites the secret with an empty value instead, which keeps its earlier versions in the vault.
+
 ## Vault configuration for database
 
 ```yaml
