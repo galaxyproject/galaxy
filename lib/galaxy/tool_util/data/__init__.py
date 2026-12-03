@@ -446,7 +446,15 @@ class TabularToolDataTable(ToolDataTable):
 
     dict_collection_visible_keys = ["name"]
     dict_element_visible_keys = ["name", "fields"]
-    dict_export_visible_keys = ["name", "data", "largest_index", "columns", "missing_index_file"]
+    dict_export_visible_keys = [
+        "name",
+        "data",
+        "largest_index",
+        "columns",
+        "missing_index_file",
+        "user_accessible",
+        "opened_by_configuration",
+    ]
 
     type_key = "tabular"
 

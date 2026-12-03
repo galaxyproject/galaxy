@@ -23,7 +23,10 @@ from galaxy.tool_util.parameters.factory import ParameterDefinitionError
 from galaxy.tool_util.parser import get_tool_source
 from galaxy.tool_util_models.parameters import ReferenceDataParameterModel
 from galaxy.tools import create_tool_from_source
-from galaxy.tools.data import ToolDataTableManager
+from galaxy.tools.data import (
+    from_dict,
+    ToolDataTableManager,
+)
 from galaxy.tools.evaluation import UserToolEvaluator
 from galaxy.tools.parameters.basic import (
     ParameterValueError,
@@ -389,3 +392,26 @@ def test_nested_reference_data_loads_through_its_authoring_model(app, wrapper, p
         nested = nested[step] if isinstance(step, int) else getattr(nested, step)
     assert isinstance(nested[0], ReferenceDataParameterModel)
     assert nested[0].table == "open_refs"
+
+
+def _as_remote_tool_evaluation_sees_it(app):
+    # Remote tool evaluation rebuilds the tables from the JSON the job handler writes.
+    app.tool_data_tables = from_dict(json.loads(json.dumps(app.tool_data_tables.to_dict())))
+    return app
+
+
+@pytest.mark.parametrize(
+    "user_tool_access, table",
+    [(ATTRIBUTE_ONLY, "open_refs"), (UserToolTableAccess(allowed=["closed_refs"]), "closed_refs")],
+    ids=["attribute", "configuration"],
+)
+def test_remote_evaluation_resolves_an_entry_of_an_opened_table(tmp_path, user_tool_access, table):
+    app = _as_remote_tool_evaluation_sees_it(_app(tmp_path, user_tool_access))
+    adapt = setup_for_reference_data(app, None, trusted=False)
+    assert adapt(table, "hg38").path == "/refs/hg38/hg38.fa"
+
+
+def test_remote_evaluation_keeps_a_closed_table_closed(app):
+    adapt = setup_for_reference_data(_as_remote_tool_evaluation_sees_it(app), None, trusted=False)
+    with pytest.raises(ValueError, match="not available to user-defined tools"):
+        adapt("closed_refs", "hg38")
