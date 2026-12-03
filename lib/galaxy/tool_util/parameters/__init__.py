@@ -54,6 +54,7 @@ from .convert import (
     RequestInternalToWorkflowStateError,
     restore_non_finite_floats,
     strictify,
+    test_case_state_to_job,
     to_workflow_step_state,
 )
 from .factory import (
@@ -191,6 +192,7 @@ __all__ = (
     "decode",
     "encode",
     "encode_test",
+    "test_case_state_to_job",
     "fill_static_defaults",
     "landing_decode",
     "landing_encode",
