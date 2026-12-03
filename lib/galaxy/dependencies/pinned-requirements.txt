@@ -115,7 +115,7 @@ markdown==3.9
 markdown-it-py==3.0.0
 markupsafe==3.0.3
 mdurl==0.1.2
-mercurial==7.1.1
+mercurial==7.2.6
 mistune==3.0.2
 more-itertools==10.8.0
 mrcfile==1.5.4
