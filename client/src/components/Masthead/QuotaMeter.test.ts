@@ -76,18 +76,28 @@ describe("QuotaMeter.vue", () => {
         {
             const user = { ...FAKE_USER, quota_percent: 30 };
             const wrapper = await createQuotaMeterWrapper(config, user);
-            expect(wrapper.find(".quota-progress .progress-bar").classes()).toContain("bg-success");
+            expect(wrapper.find('.quota-progress [role="progressbar"]').classes()).toContain("g-success");
         }
         {
             const user = { ...FAKE_USER, quota_percent: 80 };
             const wrapper = await createQuotaMeterWrapper(config, user);
-            expect(wrapper.find(".quota-progress .progress-bar").classes()).toContain("bg-warning");
+            expect(wrapper.find('.quota-progress [role="progressbar"]').classes()).toContain("g-warning");
         }
         {
             const user = { ...FAKE_USER, quota_percent: 95 };
             const wrapper = await createQuotaMeterWrapper(config, user);
-            expect(wrapper.find(".quota-progress .progress-bar").classes()).toContain("bg-danger");
+            expect(wrapper.find('.quota-progress [role="progressbar"]').classes()).toContain("g-danger");
         }
+    });
+
+    it("marks the usage text as danger from 95% usage only", async () => {
+        const config = { enable_quotas: true };
+        const textAt = async (quota_percent: number) =>
+            (await createQuotaMeterWrapper(config, { ...FAKE_USER, quota_percent })).find(".quota-progress > span");
+
+        expect((await textAt(94)).classes()).not.toContain("quota-text-danger");
+        expect((await textAt(95)).classes()).toContain("quota-text-danger");
+        expect((await textAt(100)).classes()).toContain("quota-text-danger");
     });
 
     it("shows a tooltip on hover", async () => {
