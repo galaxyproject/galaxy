@@ -7893,7 +7893,7 @@ wheels = [
 
 [[package]]
 name = "pulsar-galaxy-lib"
-version = "0.16.2"
+version = "0.16.4"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "google-cloud-batch" },
@@ -7907,9 +7907,9 @@ dependencies = [
     { name = "typing-extensions" },
     { name = "webob" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/2e/18/979b276c72cc476c1cf925ae3410ffad640e02c75b55a084611c70b5d3b8/pulsar_galaxy_lib-0.16.2.tar.gz", hash = "sha256:3944a80ce6d573cbaf47d81040e6d44e276de37f10de3c0d58d4a1964783d5bb", size = 269566, upload-time = "2026-11-20T17:08:05.851Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e3/9f/8d23e633cd641a015055ca1b1dbedb0b214607ed35187c1250400f90be34/pulsar_galaxy_lib-0.16.4.tar.gz", hash = "sha256:c4fda4de80d8f086c9d80543bd62c19dc7ab959f3b6265bb657d7a4266e4ef8d", size = 279962, upload-time = "2026-12-03T08:38:12.432Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/56/9c/ab9ec95d14acf8f515d397a49f6d5376476b08217cd3cd4f2d16472a553d/pulsar_galaxy_lib-0.16.2-py3-none-any.whl", hash = "sha256:4a75cc0310c728552e56c33aee4dc16d019cf7784c66a3736550897288023fdd", size = 281793, upload-time = "2026-11-20T17:08:03.238Z" },
+    { url = "https://files.pythonhosted.org/packages/de/52/707eb69fbebd198c878ebbe96d8ccfad99491aa25c339e14ccbefaa63e31/pulsar_galaxy_lib-0.16.4-py3-none-any.whl", hash = "sha256:0f8126ad077dbfb70668bdc138b8a6d6ca2facae7f41f711f15e4a5e2f8d5cd3", size = 290080, upload-time = "2026-12-03T08:38:09.46Z" },
 ]
 
 [[package]]
