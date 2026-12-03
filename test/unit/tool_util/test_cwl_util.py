@@ -455,3 +455,24 @@ def test_galactic_job_json_secondary_files_archive_is_complete_when_uploaded(tmp
     job = {"input1": {"class": "File", "path": "ref.fa", "secondaryFiles": [{"class": "File", "path": "ref.fa.fai"}]}}
     galactic_job_json(job, str(tmp_path), upload_func, _mock_collection_create_func, tool_or_workflow="tool")
     assert uploaded == [(ARCHIVED_CONTENT, {"order": ["ref.fa.fai"]})]
+
+
+def test_galactic_job_json_stages_directory_collection_elements_as_directories(tmp_path):
+    (tmp_path / "index").mkdir()
+    (tmp_path / "index" / "reference.ann").write_bytes(ARCHIVED_CONTENT)
+    uploaded = []
+
+    def upload_func(upload_target):
+        assert isinstance(upload_target, DirectoryUploadTarget)
+        uploaded.append(_archived_member(upload_target.tar_path, "./reference.ann"))
+        return _mock_upload_func(upload_target)
+
+    job = {
+        "input1": {
+            "class": "Collection",
+            "collection_type": "list",
+            "elements": [{"class": "Directory", "identifier": "el1", "path": "index"}],
+        }
+    }
+    galactic_job_json(job, str(tmp_path), upload_func, _mock_collection_create_func, tool_or_workflow="tool")
+    assert uploaded == [ARCHIVED_CONTENT]

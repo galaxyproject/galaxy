@@ -224,6 +224,8 @@ class JobStager:
         if force_to_file:
             if is_file:
                 return self._replacement_file(value)
+            elif is_directory:
+                return self._replacement_directory(value)
             else:
                 return self._upload_object(value)
 
