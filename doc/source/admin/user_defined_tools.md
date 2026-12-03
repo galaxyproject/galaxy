@@ -186,7 +186,7 @@ This check gives users an early, clear error and protects servers whose compute 
 
 A user-defined tool reads reference data with a `reference_data` input, which offers the entries of a [tool data table](https://galaxyproject.org/admin/data-tables/) and passes the selected entry to the command as `inputs.<name>.path`, with the table's other columns under `inputs.<name>.metadata`. With `multiple: true`, users can select several entries and `inputs.<name>` is a list of them.
 
-By default every tool data table is open to user-defined tools, including tables installed from the Tool Shed later, so anyone allowed to run user-defined tools can select any entry of any table. The default volumes already let these tools read the files behind every table (see below), so closing a table only hides its entries from the input. To open only some tables, list them in `user_defined_tool_data_tables` in `galaxy.yml`; set an empty list to open none:
+By default every tool data table is open to user-defined tools, including tables installed from the Tool Shed later, so anyone allowed to run user-defined tools can select any entry of any table. The default volumes already let these tools read the files of every table stored under `$tool_data_path`, `$shed_tool_data_path` or `$galaxy_data_manager_data_path` (see below), so closing such a table only hides its entries from the input. To open only some tables, list them in `user_defined_tool_data_tables` in `galaxy.yml`; set an empty list to open none:
 
 ```yaml
 galaxy:
