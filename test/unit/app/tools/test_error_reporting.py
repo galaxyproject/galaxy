@@ -15,6 +15,7 @@ from galaxy.tools.error_reports.plugins.email import EmailPlugin
 from galaxy.tools.error_reports.plugins.github import GithubPlugin
 from galaxy.tools.error_reports.plugins.gitlab import GitLabPlugin
 from galaxy.tools.error_reports.plugins.json import JsonPlugin
+from galaxy.tools.error_reports.plugins.sentry import SentryPlugin
 from galaxy.tools.error_reports.plugins.slack import SlackPlugin
 from galaxy.tools.errors import EmailErrorReporter
 from galaxy.util import plugin_config
@@ -213,6 +214,7 @@ class TestErrorPluginCapabilities(TestCase, UsesApp):
             "github": GithubPlugin,
             "gitlab": GitLabPlugin,
             "json": JsonPlugin,
+            "sentry": SentryPlugin,
             "slack": SlackPlugin,
         }
 
@@ -272,12 +274,43 @@ class TestErrorPluginCapabilities(TestCase, UsesApp):
         plugin = GitLabPlugin.__new__(GitLabPlugin)
         plugin.user_submission = True
         plugin.gitlab = None
+        plugin.gitlab_base_url = "https://gitlab.com"
+        plugin.gitlab_private_token = ""
         assert plugin.can_submit() is False
         assert plugin.can_submit_invocation_report() is False
 
-        plugin.gitlab = mock.MagicMock()
+        plugin.gitlab_base_url = ""
+        plugin.gitlab_private_token = "test-token"
+        assert plugin.can_submit() is False
+        assert plugin.can_submit_invocation_report() is False
+
+        plugin.gitlab_base_url = "https://gitlab.com"
+        plugin.gitlab_private_token = "test-token"
         assert plugin.can_submit() is True
         assert plugin.can_submit_invocation_report() is False
+
+    def test_sentry_plugin_capability(self):
+        with mock.patch("galaxy.tools.error_reports.plugins.sentry.sentry_sdk", mock.MagicMock()):
+            self.app.config.sentry_dsn = None
+            plugin = SentryPlugin(app=self.app, user_submission=True)
+            assert plugin.can_submit() is False
+            assert plugin.can_submit_invocation_report() is False
+
+            container = self._build_container([{"type": "sentry", "user_submission": True}])
+            assert container.can_submit_user_reports() is False
+            assert container.can_submit_user_invocation_reports() is False
+
+            self.app.config.sentry_dsn = ""
+            assert plugin.can_submit() is False
+            assert plugin.can_submit_invocation_report() is False
+            assert container.can_submit_user_reports() is False
+            assert container.can_submit_user_invocation_reports() is False
+
+            self.app.config.sentry_dsn = "https://public@sentry.example.org/1"
+            assert plugin.can_submit() is True
+            assert plugin.can_submit_invocation_report() is False
+            assert container.can_submit_user_reports() is True
+            assert container.can_submit_user_invocation_reports() is False
 
     def test_slack_plugin_capability(self):
         unconfigured = SlackPlugin(app=self.app, user_submission=True)

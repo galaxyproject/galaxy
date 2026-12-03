@@ -151,4 +151,26 @@ describe("WorkflowInvocationFeedback", () => {
         expect(wrapper.text()).toContain("Your workflow error report has been sent");
         expect(wrapper.find("#email-report-form").exists()).toBe(false);
     });
+
+    it("displays fallback success message and hides form when invocation error endpoint returns no messages", async () => {
+        setMockConfig({ enable_user_invocation_error_reports: true });
+        server.use(
+            http.post("/api/invocations/{invocation_id}/error", ({ response }) => {
+                return response(200).json({
+                    messages: [],
+                });
+            }),
+        );
+
+        const wrapper = mountFeedback();
+        await flushPromises();
+
+        await wrapper.find("#email-report-submit").trigger("click");
+        await flushPromises();
+
+        const successAlert = wrapper.findAllComponents(GAlert).find((alert) => alert.props("variant") === "success");
+        expect(successAlert).toBeDefined();
+        expect(successAlert?.text()).toContain("Your email has been sent successfully. Thank you for your report.");
+        expect(wrapper.find("#email-report-form").exists()).toBe(false);
+    });
 });

@@ -62,7 +62,7 @@ class GitLabPlugin(BaseGitPlugin):
             self.gitlab = None
 
     def can_submit(self) -> bool:
-        return bool(self.gitlab)
+        return bool(self.gitlab_base_url and self.gitlab_private_token)
 
     def gitlab_connect(self):
         import gitlab

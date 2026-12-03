@@ -89,7 +89,11 @@ async function submit(message: string): Promise<string[][] | undefined> {
         return [[errorMessageAsString(error), "danger"]];
     }
 
-    return data?.messages;
+    if (data?.messages?.length) {
+        return data.messages;
+    }
+
+    return [["Your email has been sent successfully. Thank you for your report.", "success"]];
 }
 </script>
 
