@@ -48,6 +48,7 @@ from galaxy.tools.execution_helpers import (
     implicitly_converted_dataset,
     on_text_for_dataset_and_collections,
     ToolExecutionCache,
+    UNRESOLVED_EXTENSIONS,
 )
 from galaxy.tools.job_parameters import DATA_MANAGER_MODE
 from galaxy.tools.parameters import visit_input_values
@@ -82,8 +83,6 @@ SetJobParamsT: TypeAlias = Callable[[dict[str, Any]], None]
 WorkflowResourceParametersT = dict[str, Any]
 DatasetCollectionElementsSliceT = dict[str, model.DatasetCollectionElement]
 DEFAULT_USE_CACHED_JOB = False
-# Datatypes of datasets whose upload has not determined their datatype yet.
-UNRESOLVED_EXTENSIONS = ("auto", "_sniff_")
 # Raised before a conversion job is created.
 CONVERSION_NOT_POSSIBLE_EXCEPTIONS = (
     model.NoConverterException,
@@ -838,7 +837,7 @@ class ExecutionTracker:
         """
         use_cached_job = params.get("__use_cached_job__", False)
 
-        def job_dataset(param: DataToolParameter, value):
+        def job_dataset(param: DataToolParameter, value: Any) -> Any:
             if isinstance(value, model.DatasetCollectionElement) and value.hda:
                 if value.hda.ext in UNRESOLVED_EXTENSIONS:
                     # A step delayed after this keeps its output collections, and its jobs

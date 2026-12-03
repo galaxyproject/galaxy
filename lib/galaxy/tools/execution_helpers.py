@@ -5,13 +5,22 @@ tool execution code, and tool action code.
 """
 
 import logging
+from collections.abc import Iterable
 from typing import Any
 
 from more_itertools import consecutive_groups
 
+from galaxy.datatypes.data import Data
 from galaxy.managers.context import ProvidesUserContext
+from galaxy.model import (
+    DatasetInstance,
+    History,
+)
 
 log = logging.getLogger(__name__)
+
+# Datatypes of datasets whose upload has not determined their datatype yet.
+UNRESOLVED_EXTENSIONS = ("auto", "_sniff_")
 
 
 class ToolExecutionCache:
@@ -43,8 +52,13 @@ class ToolExecutionCache:
 
 
 def implicitly_converted_dataset(
-    trans: ProvidesUserContext, data, formats, target_context: dict[str, Any], history, use_cached_job: bool = False
-):
+    trans: ProvidesUserContext,
+    data: DatasetInstance,
+    formats: Iterable[str | Data],
+    target_context: dict[str, Any],
+    history: History | None,
+    use_cached_job: bool = False,
+) -> DatasetInstance:
     """Return the dataset a job uses for input ``data``.
 
     That is ``data`` itself if it matches one of ``formats``, else its implicit
@@ -64,7 +78,8 @@ def implicitly_converted_dataset(
                 use_cached_job=use_cached_job,
             )
         if element_identifier is not None:
-            data.element_identifier = element_identifier
+            # Set on the instance, not an attribute of the model class.
+            data.element_identifier = element_identifier  # type: ignore[attr-defined]
     return data
 
 
