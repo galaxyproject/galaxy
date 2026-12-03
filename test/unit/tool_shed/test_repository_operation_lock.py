@@ -136,6 +136,20 @@ def test_lock_is_released_when_holder_process_dies(database_url, tmp_path):
         holder.stop()
 
 
+def test_lock_outlasts_server_timeouts(database_url, tmp_path):
+    if make_url(database_url).get_backend_name() != "postgresql":
+        pytest.skip("Server timeouts only apply to the advisory lock")
+    timeouts = "-c idle_in_transaction_session_timeout=500 -c statement_timeout=500 -c lock_timeout=500"
+    app = SimpleNamespace(
+        install_model=SimpleNamespace(engine=create_engine(database_url, connect_args={"options": timeouts})),
+        config=SimpleNamespace(data_dir=str(tmp_path)),
+    )
+    with repository_operation_lock(app):
+        other = _OtherThread(app)
+        assert not other.acquired.wait(timeout=BLOCKED_WAIT)
+    other.join()
+
+
 def test_lock_excludes_other_threads(database_url, tmp_path):
     app = _lock_app(database_url, tmp_path)
     with repository_operation_lock(app):

@@ -7,9 +7,14 @@ the install database takes the same lock around these operations, so they run
 one at a time and each one reads the confs only after the previous one has
 written them.
 
-On PostgreSQL the lock is a session-level advisory lock, held on a dedicated
-autocommit connection from the install database engine. The server releases it
-when that connection closes, including when the holding process dies. Other
+On PostgreSQL the lock is a transaction-level advisory lock, held in a
+transaction on a dedicated connection from the install database engine. Ending
+that transaction releases it on every way out of the operation: the commit
+when it finishes, the rollback when it raises or when the connection returns to
+the pool, and the end of the session when the holding process dies. A pgbouncer
+in transaction-pooling mode also keeps one server connection for the whole
+transaction. The transaction runs no queries while the lock is
+held, so it has no transaction id and does not hold back vacuum. Other
 databases use an ``flock`` on a file in ``data_dir``, which only serializes
 processes on the same host. With a SQLite install database every Galaxy
 process runs on one host anyway.
@@ -44,7 +49,7 @@ from sqlalchemy.engine import Engine
 log = logging.getLogger(__name__)
 
 LOCK_FILE_NAME = "tool_shed_repository_operations.lock"
-# pg_advisory_lock takes a signed 64-bit key. Deriving it from a name keeps it
+# pg_advisory_xact_lock takes a signed 64-bit key. Deriving it from a name keeps it
 # distinct from advisory locks taken by anything else in the same database.
 ADVISORY_LOCK_KEY = int.from_bytes(
     hashlib.sha256(b"galaxy.tool_shed.repository_operation").digest()[:8], "big", signed=True
@@ -102,16 +107,20 @@ def with_repository_operation_lock(
 @contextmanager
 def _advisory_lock(engine: Engine) -> Iterator[None]:
     with engine.connect() as connection:
-        connection.execution_options(isolation_level="AUTOCOMMIT")
-        connection.execute(text("SELECT pg_advisory_lock(:key)"), {"key": ADVISORY_LOCK_KEY})
-        try:
+        # Under READ COMMITTED the idle transaction keeps no snapshot, so it does not hold back vacuum.
+        connection.execution_options(isolation_level="READ COMMITTED")
+        with connection.begin():
+            # The transaction stays idle while the operation runs on other connections, and neither
+            # waiting nor holding has a time limit, so lift any limits the server or connection sets.
+            connection.execute(
+                text(
+                    "SELECT set_config('idle_in_transaction_session_timeout', '0', true),"
+                    " set_config('statement_timeout', '0', true),"
+                    " set_config('lock_timeout', '0', true)"
+                )
+            )
+            connection.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": ADVISORY_LOCK_KEY})
             yield
-        finally:
-            try:
-                connection.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": ADVISORY_LOCK_KEY})
-            except Exception:
-                # The server already released the lock if it dropped the connection.
-                log.exception("Failed to release the tool shed repository operation lock")
 
 
 @contextmanager
