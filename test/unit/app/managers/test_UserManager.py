@@ -645,7 +645,7 @@ class TestUserManager(BaseTestCase):
         assert [(s.remote_addr, s.remote_host, s.referer, s.is_valid) for s in sessions] == [(None, None, None, False)]
         assert self._chat_messages_for(user2) == []
         assert self._rows_for(model.ChatExchange, user2) == []
-        assert [key.deleted for key in self._rows_for(model.APIKeys, user2)] == [True]
+        assert self._rows_for(model.APIKeys, user2) == []
         assert self._rows_for(model.PasswordResetToken, user2) == []
         # Another user's rows are left alone.
         sessions = self._rows_for(model.GalaxySession, user3)

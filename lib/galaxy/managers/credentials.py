@@ -1,6 +1,10 @@
 import logging
 
-from sqlalchemy import select
+from sqlalchemy import (
+    delete,
+    select,
+    true,
+)
 from sqlalchemy.orm import scoped_session
 
 from galaxy.exceptions import RequestParameterInvalidException
@@ -255,22 +259,31 @@ class CredentialsManager:
     def purge(self, user: User, vault: Vault) -> None:
         """Remove every credential of ``user``, from the database and the vault."""
         user_vault = UserVaultWrapper(vault, user)
-        rows_to_delete: CredentialsModelsSet = set()
-        for user_credentials, credentials_group, credential in self.get_user_credentials(user.id):
-            rows_to_delete.update((user_credentials, credentials_group, credential))
-            # Only a secret the user set is in the vault.
-            if credential.is_secret and credential.is_set:
-                user_vault.delete_secret(
-                    build_vault_credential_reference(
-                        user_credentials.source_type,
-                        user_credentials.source_id,
-                        user_credentials.name,
-                        user_credentials.version,
-                        credentials_group.id,
-                        credential.name,
-                    )
+        # Only a secret the user set is in the vault.
+        secrets_stmt = (
+            select(UserCredentials, CredentialsGroup.id, Credential.name)
+            .join(CredentialsGroup, CredentialsGroup.user_credentials_id == UserCredentials.id)
+            .join(Credential, Credential.group_id == CredentialsGroup.id)
+            .where(UserCredentials.user_id == user.id, Credential.is_secret == true(), Credential.is_set == true())
+        )
+        for user_credentials, group_id, secret_name in self.session.execute(secrets_stmt):
+            user_vault.delete_secret(
+                build_vault_credential_reference(
+                    user_credentials.source_type,
+                    user_credentials.source_id,
+                    user_credentials.name,
+                    user_credentials.version,
+                    group_id,
+                    secret_name,
                 )
-        self.delete_rows(rows_to_delete)
+            )
+        # Statements rather than the rows, so groups without any credential go too.
+        user_credentials_ids = select(UserCredentials.id).where(UserCredentials.user_id == user.id)
+        group_ids = select(CredentialsGroup.id).where(CredentialsGroup.user_credentials_id.in_(user_credentials_ids))
+        self.session.execute(delete(Credential).where(Credential.group_id.in_(group_ids)))
+        self.session.execute(delete(CredentialsGroup).where(CredentialsGroup.id.in_(group_ids)))
+        self.session.execute(delete(UserCredentials).where(UserCredentials.user_id == user.id))
+        self.session.commit()
 
 
 class UserCredentialsEnvironmentBuilder:

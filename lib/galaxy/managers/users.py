@@ -422,7 +422,7 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
         exchange_ids = select(ChatExchange.id).where(ChatExchange.user_id == user.id)
         session.execute(delete(ChatExchangeMessage).where(ChatExchangeMessage.chat_exchange_id.in_(exchange_ids)))
         session.execute(delete(ChatExchange).where(ChatExchange.user_id == user.id))
-        session.execute(update(APIKeys).where(APIKeys.user_id == user.id).values(deleted=True))
+        session.execute(delete(APIKeys).where(APIKeys.user_id == user.id))
         session.execute(delete(PasswordResetToken).where(PasswordResetToken.user_id == user.id))
 
     def _error_on_duplicate_email(self, email: str) -> None:

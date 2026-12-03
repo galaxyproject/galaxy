@@ -1,9 +1,17 @@
+from sqlalchemy import select
+
 from galaxy.managers.credentials import (
     CredentialsManager,
     CredentialsModelsSet,
 )
-from galaxy.model import User
+from galaxy.model import (
+    Credential,
+    CredentialsGroup,
+    User,
+    UserCredentials,
+)
 from galaxy.schema.credentials import SOURCE_TYPE
+from galaxy.security.vault import NullVault
 from .base import BaseTestCase
 
 
@@ -123,3 +131,34 @@ class TestCredentialsManager(BaseTestCase):
         user_data = dict(email=f"{username}@user.email", username=username, password="password")
         user = self.user_manager.create(**user_data)
         return user
+
+    def test_purge_removes_credentials(self):
+        user = self._create_test_user()
+        other_user = self._create_test_user("other")
+        for owner in (user, other_user):
+            user_credentials_id = self.credentials_manager.add_user_credentials(
+                owner.id, "tool", "tool_id", "tool_version", "ServiceA", "1.0"
+            )
+            group_id = self.credentials_manager.add_group(user_credentials_id, "group1")
+            self.credentials_manager.add_credential(group_id, "var1", "value1")
+            # A secret that is not set has nothing in the vault.
+            self.credentials_manager.add_credential(group_id, "secret1", None, is_secret=True)
+            # A group without credentials, as the API allows when they are all optional.
+            self.credentials_manager.add_group(user_credentials_id, "empty")
+        self.trans.sa_session.commit()
+
+        self.credentials_manager.purge(user, NullVault())
+
+        for model_class, filter_ in (
+            (UserCredentials, UserCredentials.user_id == user.id),
+            (CredentialsGroup, CredentialsGroup.user_credentials_id.in_(self._user_credentials_ids(user))),
+        ):
+            assert not self.trans.sa_session.scalars(select(model_class).where(filter_)).all()
+        assert self._credential_names() == ["secret1", "var1"]
+        assert len(self.credentials_manager.get_user_credentials(other_user.id)) == 3
+
+    def _user_credentials_ids(self, user):
+        return select(UserCredentials.id).where(UserCredentials.user_id == user.id)
+
+    def _credential_names(self):
+        return sorted(self.trans.sa_session.scalars(select(Credential.name)).all())
