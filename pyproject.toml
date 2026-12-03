@@ -57,7 +57,7 @@ dependencies = [
     "Mako",
     "Markdown",
     "MarkupSafe",
-    "mercurial>=6.8.2",  # Python 3.13 support
+    "mercurial>=7.2.6",  # Security fixes
     "mrcfile",
     "more-itertools",
     "msal",
