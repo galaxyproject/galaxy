@@ -755,6 +755,11 @@ class ExecutionTracker:
         def replace_optional_runtime_values(path, key, value):
             if is_runtime_value(value):
                 return key, None
+            if isinstance(value, model.DatasetCollectionElement) and value.hda:
+                # A workflow step maps over collection elements, but its jobs evaluate the
+                # output filters on the element's dataset. A filter reading e.g. `input.ext`
+                # fails on the element, and a failing filter keeps the output.
+                return key, value.hda
             return key, value
 
         example_params = remap(example_params, visit=replace_optional_runtime_values)

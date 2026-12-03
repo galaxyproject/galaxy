@@ -10605,6 +10605,64 @@ steps:
                     print(content)
                     assert content["populated_state"] == "ok"
 
+    def _run_output_filter_on_input_ext(self, history_id: str, second_ext: str, consumed_output: str):
+        """Map output_filter_on_input_ext over a list and feed ``consumed_output`` into a mapped-over cat."""
+        summary = self._run_workflow(
+            f"""
+class: GalaxyWorkflow
+inputs:
+  input1:
+    type: collection
+    collection_type: list
+steps:
+  output_filter:
+    tool_id: output_filter_on_input_ext
+    in:
+      input_1: input1
+  consumer:
+    tool_id: cat
+    in:
+      input1: output_filter/{consumed_output}
+test_data:
+  input1:
+    collection_type: list
+    elements:
+      - identifier: A
+        content: A
+        ext: txt
+      - identifier: B
+        content: B
+        ext: {second_ext}
+""",
+            history_id=history_id,
+            assert_ok=False,
+            wait=True,
+        )
+        return self.workflow_populator.get_invocation(summary.invocation_id, step_details=True)
+
+    def _assert_failed_on_output_not_found(self, invocation: dict, output_name: str):
+        assert invocation["state"] == "failed"
+        assert len(invocation["messages"]) == 1
+        message = invocation["messages"][0]
+        assert message["reason"] == "output_not_found"
+        assert message["output_name"] == output_name
+        assert message["workflow_step_id"] == 2
+        assert message["dependent_workflow_step_id"] == 1
+
+    @skip_without_tool("output_filter_on_input_ext")
+    def test_map_over_output_filtered_on_input_ext(self, history_id):
+        # Every job filters out_tabular out, so the step must not create a collection for it.
+        invocation = self._run_output_filter_on_input_ext(history_id, second_ext="txt", consumed_output="out_tabular")
+        assert set(invocation["steps"][1]["output_collections"]) == {"out_txt"}
+        self._assert_failed_on_output_not_found(invocation, "out_tabular")
+
+    @skip_without_tool("output_filter_on_input_ext")
+    def test_map_over_output_filtered_for_some_elements(self, history_id):
+        # The job of element B filters out_txt out, which leaves that element of the collection empty.
+        invocation = self._run_output_filter_on_input_ext(history_id, second_ext="tabular", consumed_output="out_txt")
+        self._assert_failed_on_output_not_found(invocation, "out_txt")
+        assert not invocation["steps"][2]["jobs"]
+
     @skip_without_tool("cat")
     def test_run_rename_on_mapped_over_collection(self):
         with self.dataset_populator.test_history() as history_id:
