@@ -373,14 +373,18 @@ class StagingInterface(metaclass=abc.ABCMeta):
             collection_type: str,
             rows: dict[str, Any] | None = None,
             name: str | None = None,
+            fields: list[dict[str, Any]] | None = None,
         ) -> dict[str, Any]:
+            payload_fields: list[dict[str, Any]] | str | None = fields
+            if payload_fields is None and collection_type == "record":
+                payload_fields = "auto"
             payload = {
                 "name": name or "dataset collection",
                 "instance_type": "history",
                 "history_id": history_id,
                 "element_identifiers": element_identifiers,
                 "collection_type": collection_type,
-                "fields": None if collection_type != "record" else "auto",
+                "fields": payload_fields,
                 "rows": rows,
             }
             return self._post("dataset_collections", payload)

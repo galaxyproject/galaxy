@@ -476,3 +476,28 @@ def test_galactic_job_json_stages_directory_collection_elements_as_directories(t
     }
     galactic_job_json(job, str(tmp_path), upload_func, _mock_collection_create_func, tool_or_workflow="tool")
     assert uploaded == [ARCHIVED_CONTENT]
+
+
+def test_galactic_job_json_passes_collection_fields():
+    created = []
+
+    def collection_create_func(element_identifiers, collection_type, rows=None, name=None, fields=None):
+        created.append(fields)
+        return {"id": "collection_record"}
+
+    fields = [{"name": "forward", "type": "File"}]
+    job = {
+        "input1": {
+            "class": "Collection",
+            "collection_type": "record",
+            "fields": fields,
+            "elements": [{"class": "File", "identifier": "forward", "contents": "a"}],
+        },
+        "input2": {
+            "class": "Collection",
+            "collection_type": "list",
+            "elements": [{"class": "File", "identifier": "el1", "contents": "b"}],
+        },
+    }
+    galactic_job_json(job, ".", _mock_upload_func, collection_create_func, tool_or_workflow="tool")
+    assert created == [fields, None]

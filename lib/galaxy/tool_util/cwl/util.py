@@ -138,7 +138,10 @@ class CollectionCreateFunc(Protocol):
         rows: dict[str, Any] | None = None,
         name: str | None = None,
     ) -> dict[str, Any]:
-        """Create a collection from these identifiers."""
+        """Create a collection from these identifiers.
+
+        Called with ``fields`` as well for a ``Collection`` value that has them.
+        """
 
 
 class JobStager:
@@ -384,6 +387,8 @@ class JobStager:
             kwds["rows"] = value.get("rows")
         if "name" in value:
             kwds["name"] = value["name"]
+        if value.get("fields") is not None:
+            kwds["fields"] = value["fields"]
         collection = self.collection_create_func(elements, collection_type, **kwds)
         self.dataset_collections.append(collection)
         hdca_id = collection["id"]
