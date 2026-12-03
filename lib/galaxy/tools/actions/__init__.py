@@ -5,7 +5,6 @@ from abc import abstractmethod
 from collections.abc import (
     Iterable,
     Mapping,
-    MutableMapping,
 )
 from typing import (
     Any,
@@ -14,7 +13,6 @@ from typing import (
     TYPE_CHECKING,
 )
 
-from packaging.version import Version
 from pydantic import BaseModel
 
 from galaxy import model
@@ -24,10 +22,6 @@ from galaxy.exceptions import (
     RequestParameterInvalidException,
 )
 from galaxy.job_execution.actions.post import ActionBox
-from galaxy.job_execution.output_format import (
-    get_ext_or_implicit_ext,
-    resolve_format_source,
-)
 from galaxy.managers.context import (
     ProvidesHistoryContext,
     ProvidesUserContext,
@@ -46,7 +40,6 @@ from galaxy.model import (
 from galaxy.model.dataset_collections.adapters import CollectionAdapter
 from galaxy.model.dataset_collections.builder import CollectionBuilder
 from galaxy.model.dataset_collections.matching import MatchingCollections
-from galaxy.model.none_like import NoneDataset
 from galaxy.model.scoped_session import galaxy_scoped_session
 from galaxy.objectstore import ObjectStorePopulator
 from galaxy.schema.credentials import CredentialsContext
@@ -62,7 +55,6 @@ from galaxy.tools.execute import (
     JobCallbackT,
 )
 from galaxy.tools.execution_helpers import (
-    filter_output,
     on_text_for_dataset_and_collections,
     ToolExecutionCache,
 )
@@ -71,6 +63,16 @@ from galaxy.tools.job_parameters import (
     DBKEY,
     element_identifier_parameter,
     is_element_identifier_parameter,
+)
+from galaxy.tools.output_actions import (
+    form_restores_output_changes,
+    is_requested_output_change,
+    job_belongs_to_workflow,
+)
+from galaxy.tools.output_planning import (
+    input_ext_for,
+    output_collection_type,
+    OutputPlanner,
 )
 from galaxy.tools.parameters import update_dataset_ids
 from galaxy.tools.parameters.basic import (
@@ -85,7 +87,6 @@ from galaxy.tools.parameters.wrapped import (
     WrappedParameters,
 )
 from galaxy.util import ExecutionTimer
-from galaxy.util.template import fill_template
 from galaxy.workflow.scheduling_dependencies import (
     input_readiness_dependencies,
     ToolInputsNotReadyWithDependencies,
@@ -96,7 +97,6 @@ if TYPE_CHECKING:
         DatasetCollection,
         DatasetInstance,
     )
-    from galaxy.tool_util.parser.output_objects import ToolOutput
     from galaxy.tools import Tool
     from galaxy.webapps.base.webapp import GalaxyWebTransaction
 
@@ -106,6 +106,77 @@ log = logging.getLogger(__name__)
 OutputDatasetsT = dict[str, "DatasetInstance"]
 PreservedTagsT = dict[str | None, ItemTagAssociation]
 ToolActionExecuteResult = tuple[Job, OutputDatasetsT, History | None] | tuple[Job, OutputDatasetsT]
+
+
+class InputConversions:
+    """How collecting the inputs of a job handles inputs it can only use after a datatype conversion."""
+
+    def convert_dataset(
+        self, data: "DatasetInstance", target_ext: str, prefixed_name: str, param_values, history
+    ) -> "DatasetInstance":
+        """Return what the job gets for ``data``, which has no converted dataset in ``target_ext`` yet."""
+        raise NotImplementedError
+
+    def accepts_unconverted(self, data: "DatasetInstance", conversion_datatypes) -> bool:
+        """Whether an explicit conversion input may get ``data`` in a datatype the conversion can't take."""
+        raise NotImplementedError
+
+    def convert_collection(
+        self,
+        collection: "DatasetCollection | CollectionAdapter",
+        converted: dict["DatasetInstance", "DatasetInstance"],
+        prefixed_name: str,
+    ) -> "DatasetCollection | None":
+        """Return the collection the job gets instead of ``collection``, or ``None`` to keep it."""
+        raise NotImplementedError
+
+
+class ConvertInputs(InputConversions):
+    """Convert the inputs, creating the converted datasets and collections; what a run does."""
+
+    def __init__(self, trans: ProvidesHistoryContext):
+        self.trans = trans
+
+    def convert_dataset(self, data, target_ext, prefixed_name, param_values, history):
+        return data.get_converted_dataset(
+            self.trans,
+            target_ext,
+            target_context=param_values,
+            history=history,
+            use_cached_job=param_values.get("__use_cached_job__", False),
+        )
+
+    def accepts_unconverted(self, data, conversion_datatypes):
+        return False
+
+    def convert_collection(self, collection, converted, prefixed_name):
+        collection_type_description = (
+            self.trans.app.dataset_collection_manager.collection_type_descriptions.for_collection_type(
+                collection.collection_type
+            )
+        )
+        collection_builder = CollectionBuilder(collection_type_description)
+        collection_builder.replace_elements_in_collection(template_collection=collection, replacement_dict=converted)
+        return collection_builder.build()
+
+
+class RecordUnconvertedInputs(InputConversions):
+    """Leave the inputs unconverted and record their names, so nothing is created; what the outputs preview does."""
+
+    def __init__(self) -> None:
+        self.names: set[str] = set()
+
+    def convert_dataset(self, data, target_ext, prefixed_name, param_values, history):
+        self.names.add(prefixed_name)
+        return data
+
+    def accepts_unconverted(self, data, conversion_datatypes):
+        # A run converts it if a converter exists.
+        return bool(data.find_conversion_destination(conversion_datatypes)[1])
+
+    def convert_collection(self, collection, converted, prefixed_name):
+        self.names.add(prefixed_name)
+        return None
 
 
 class CollectedToolInputs(NamedTuple):
@@ -188,12 +259,17 @@ class DefaultToolAction(ToolAction):
         current_user_roles=None,
         dataset_collection_elements=None,
         collection_info=None,
+        input_conversions: "InputConversions | None" = None,
     ):
         """
         Collect any dataset inputs from incoming. Returns a mapping from
         parameter name to Dataset instance for each tool parameter that is
         of the DataToolParameter type.
+
+        :param input_conversions: how inputs that need a datatype conversion are handled; by default they
+            are converted, as for a run
         """
+        input_conversions = input_conversions or ConvertInputs(trans)
         if current_user_roles is None:
             current_user_roles = trans.get_current_user_roles()
         input_datasets = LegacyUnprefixedDict()
@@ -219,13 +295,7 @@ class DefaultToolAction(ToolAction):
                     if converted_dataset:
                         data = converted_dataset
                     else:
-                        data = data.get_converted_dataset(
-                            trans,
-                            target_ext,
-                            target_context=param_values,
-                            history=history,
-                            use_cached_job=param_values.get("__use_cached_job__", False),
-                        )
+                        data = input_conversions.convert_dataset(data, target_ext, prefixed_name, param_values, history)
                     if element_identifier is not None:
                         data.element_identifier = element_identifier
 
@@ -255,6 +325,11 @@ class DefaultToolAction(ToolAction):
                             record_permission(action.action, model.cached_id(role))
                 return data
 
+            def converted_or_convertible(data, conversion_datatypes) -> bool:
+                return data.datatype.matches_any(conversion_datatypes) or input_conversions.accepts_unconverted(
+                    data, conversion_datatypes
+                )
+
             if isinstance(input, DataToolParameter):
                 if isinstance(value, list):
                     # If there are multiple inputs with the same name, they
@@ -272,7 +347,7 @@ class DefaultToolAction(ToolAction):
                         conversions = []
                         for conversion_name, conversion_extensions, conversion_datatypes in input.conversions:
                             new_data = process_dataset(input_datasets[prefixed_name + str(i + 1)], conversion_datatypes)
-                            if not new_data or new_data.datatype.matches_any(conversion_datatypes):
+                            if not new_data or converted_or_convertible(new_data, conversion_datatypes):
                                 input_datasets[prefixed_name[: -len(input.name)] + conversion_name + str(i + 1)] = (
                                     new_data
                                 )
@@ -305,7 +380,7 @@ class DefaultToolAction(ToolAction):
                     conversions = []
                     for conversion_name, conversion_extensions, conversion_datatypes in input.conversions:
                         new_data = process_dataset(input_datasets[prefixed_name], conversion_datatypes)
-                        if not new_data or new_data.datatype.matches_any(conversion_datatypes):
+                        if not new_data or converted_or_convertible(new_data, conversion_datatypes):
                             input_datasets[prefix + conversion_name] = new_data
                             conversions.append((conversion_name, new_data))
                         else:
@@ -386,18 +461,12 @@ class DefaultToolAction(ToolAction):
                     input_datasets.set_legacy_alias(
                         new_key=prefixed_name + str(i + 1), old_key=prefix + input.name + str(i + 1)
                     )
-                if conversion_required:
-                    collection_type_description = (
-                        trans.app.dataset_collection_manager.collection_type_descriptions.for_collection_type(
-                            collection.collection_type
-                        )
-                    )
-                    collection_builder = CollectionBuilder(collection_type_description)
-                    collection_builder.replace_elements_in_collection(
-                        template_collection=collection,
-                        replacement_dict=processed_dataset_dict,
-                    )
-                    new_collection = collection_builder.build()
+                new_collection = (
+                    input_conversions.convert_collection(collection, processed_dataset_dict, prefixed_name)
+                    if conversion_required
+                    else None
+                )
+                if new_collection is not None:
                     if child_collection:
                         value.child_collection = new_collection
                     else:
@@ -553,38 +622,33 @@ class DefaultToolAction(ToolAction):
         assert history  # tell type system we've set history and it is no longer optional
         # Build name for output datasets based on tool name and input names
         on_text = self._get_on_text(inp_data, inp_dataset_collections)
-
-        # format='input" previously would give you a random extension from
-        # the input extensions, now it should just give "input" as the output
-        # format.
-        input_ext = "data" if Version(str(tool.profile)) < Version("16.04") else "input"
-        input_dbkey = incoming.get(DBKEY, "?")
-        for name, data in reversed(list(inp_data.items())):
-            if not data:
-                data = NoneDataset(datatypes_registry=app.datatypes_registry)
-                continue
-
-            # Convert LDDA to an HDA.
-            if isinstance(data, LibraryDatasetDatasetAssociation) and not completed_job:
-                data = data.to_history_dataset_association(None)
-                inp_data[name] = data
-
-            if Version(str(tool.profile)) < Version("16.04"):
-                input_ext = data.ext
-
-            if data.dbkey not in [None, "?"]:
-                input_dbkey = data.dbkey
-
-            identifier = getattr(data, "element_identifier", None)
-            if identifier is not None:
-                incoming[element_identifier_parameter(name)] = identifier
-
+        if not completed_job:
+            for name, data in list(inp_data.items()):
+                if isinstance(data, LibraryDatasetDatasetAssociation):
+                    inp_data[name] = data.to_history_dataset_association(None)
+        input_ext = self._add_input_details(tool, incoming, inp_data)
         # Collect chromInfo dataset and add as parameters to incoming
-        chrom_info, db_dataset = execution_cache.get_chrom_info(tool.id, input_dbkey)
-
+        chrom_info, db_dataset = execution_cache.get_chrom_info(tool.id, incoming[DBKEY])
         if db_dataset:
             inp_data.update({CHROM_INFO: db_dataset})
         incoming[CHROM_INFO] = chrom_info
+        planner = self._output_planner(
+            trans,
+            tool,
+            incoming,
+            history,
+            inp_data,
+            inp_dataset_collections,
+            input_ext,
+            on_text,
+            execution_cache,
+            job_params=job_params,
+            mapping_over=dataset_collection_elements is not None,
+            input_collection_parameters=input_collection_parameters,
+        )
+        on_text = planner.on_text
+        input_collections = planner.input_collections
+        input_dbkey = incoming[DBKEY]
 
         if not completed_job:
             # Determine output dataset permission/roles list
@@ -609,14 +673,7 @@ class DefaultToolAction(ToolAction):
                 # No valid inputs, we will use history defaults
                 output_permissions = default_history_permissions
 
-        # Add the dbkey to the incoming parameters
-        incoming[DBKEY] = input_dbkey
-        incoming["__input_ext"] = input_ext
-        # wrapped params are used by change_format action and by output.label; only perform this wrapping once, as needed
-        wrapped_params = self._wrapped_params(trans, tool, incoming, inp_data)
-
         out_data: dict[str, DatasetInstance] = {}
-        input_collections = inp_dataset_collections.map_values(lambda pairs: pairs[0][0])
         output_collections = OutputCollections(
             trans,
             history,
@@ -627,12 +684,11 @@ class DefaultToolAction(ToolAction):
             dataset_collection_elements=dataset_collection_elements,
             on_text=on_text,
             incoming=incoming,
-            params=wrapped_params.params,
+            params=planner.params,
             job_params=job_params,
             tags=preserved_tags,
             hdca_tags=preserved_hdca_tags,
         )
-
         async_tool = tool.tool_type == "data_source_async"
 
         def handle_output(name, output, hidden=None):
@@ -644,15 +700,7 @@ class DefaultToolAction(ToolAction):
                 assert data is not None
                 out_data[name] = data
             else:
-                ext = determine_output_format(
-                    output,
-                    wrapped_params.params,
-                    inp_data,
-                    input_collections,
-                    input_ext,
-                    python_template_version=tool.python_template_version,
-                    execution_cache=execution_cache,
-                )
+                ext = planner.format(output)
                 create_datasets = True
                 dataset = None
 
@@ -674,9 +722,7 @@ class DefaultToolAction(ToolAction):
                     if from_work_dir is not None:
                         data.dataset.created_from_basename = os.path.basename(from_work_dir)
                 if hidden is None:
-                    hidden = output.hidden
-                if not hidden and dataset_collection_elements is not None:  # Mapping over a collection - hide datasets
-                    hidden = True
+                    hidden = planner.hidden(output)
                 if hidden:
                     data.visible = False
                 if dataset_collection_elements is not None and name in dataset_collection_elements:
@@ -714,15 +760,13 @@ class DefaultToolAction(ToolAction):
             else:
                 data.blurb = "queued"
             # Set output label
-            data.name = self.get_output_name(
-                output, data, tool, on_text, trans, incoming, history, wrapped_params.params, job_params
-            )
+            data.name = planner.name(output, data)
             # Store output
             out_data[name] = data
             if output.actions:
                 # Apply pre-job tool-output-dataset actions; e.g. setting metadata, changing format
                 output_action_params: dict[str, Any] = dict(out_data)
-                output_action_params.update(wrapped_params.params)
+                output_action_params.update(planner.params)
                 output_action_params["__python_template_version__"] = tool.python_template_version
                 output.actions.apply_action(data, output_action_params)
             # Flush all datasets at once.
@@ -730,86 +774,85 @@ class DefaultToolAction(ToolAction):
 
         child_dataset_names: set[str] = set()
 
-        for name, output in tool.outputs.items():
-            if not filter_output(tool, output, incoming):
-                handle_output_timer = ExecutionTimer()
-                if tool_output_is_collection(output):  # Only XML tools include collections in tool.outputs
-                    if completed_job and dataset_collection_elements and name in dataset_collection_elements:
-                        # Output collection is mapped over and has already been copied from original job
-                        continue
-                    collections_manager = app.dataset_collection_manager
-                    element_identifiers: list[dict[str, str | list[dict[str, str | list[Any]]]]] = []
-                    # mypy doesn't yet support recursive type definitions
-                    known_outputs = output.known_outputs(input_collections, collections_manager.type_registry)
-                    # Just to echo TODO elsewhere - this should be restructured to allow
-                    # nested collections.
-                    for output_part_def in known_outputs:
-                        # Add elements to top-level collection, unless nested...
-                        current_element_identifiers = element_identifiers
-                        current_collection_type = output.structure.collection_type
-                        assert current_collection_type
+        for name, output in planner.included_outputs():
+            handle_output_timer = ExecutionTimer()
+            if tool_output_is_collection(output):  # Only XML tools include collections in tool.outputs
+                if completed_job and dataset_collection_elements and name in dataset_collection_elements:
+                    # Output collection is mapped over and has already been copied from original job
+                    continue
+                collections_manager = app.dataset_collection_manager
+                element_identifiers: list[dict[str, str | list[dict[str, str | list[Any]]]]] = []
+                # mypy doesn't yet support recursive type definitions
+                known_outputs = output.known_outputs(input_collections, collections_manager.type_registry)
+                # Just to echo TODO elsewhere - this should be restructured to allow
+                # nested collections.
+                for output_part_def in known_outputs:
+                    # Add elements to top-level collection, unless nested...
+                    current_element_identifiers = element_identifiers
+                    current_collection_type = output.structure.collection_type
+                    assert current_collection_type
 
-                        for parent_id in output_part_def.parent_ids or []:
-                            # Get subcollection type
-                            # TODO: replace following line with formal abstractions for doing this.
-                            current_collection_type = current_collection_type.partition(":")[2]
-                            name_to_index = {
-                                value["name"]: index for (index, value) in enumerate(current_element_identifiers)
-                            }
-                            if parent_id not in name_to_index:
-                                if parent_id not in current_element_identifiers:
-                                    index = len(current_element_identifiers)
-                                    current_element_identifiers.append(
-                                        dict(
-                                            name=parent_id,
-                                            collection_type=current_collection_type,
-                                            src="new_collection",
-                                            element_identifiers=[],
-                                        )
+                    for parent_id in output_part_def.parent_ids or []:
+                        # Get subcollection type
+                        # TODO: replace following line with formal abstractions for doing this.
+                        current_collection_type = current_collection_type.partition(":")[2]
+                        name_to_index = {
+                            value["name"]: index for (index, value) in enumerate(current_element_identifiers)
+                        }
+                        if parent_id not in name_to_index:
+                            if parent_id not in current_element_identifiers:
+                                index = len(current_element_identifiers)
+                                current_element_identifiers.append(
+                                    dict(
+                                        name=parent_id,
+                                        collection_type=current_collection_type,
+                                        src="new_collection",
+                                        element_identifiers=[],
                                     )
-                                else:
-                                    index = name_to_index[parent_id]
-                            current_element_identifiers = cast(
-                                list[
-                                    dict[
-                                        str,
-                                        str | list[dict[str, str | list[Any]]],
-                                    ]
-                                ],
-                                current_element_identifiers[index]["element_identifiers"],
-                            )
-
-                        effective_output_name = output_part_def.effective_output_name
-                        child_dataset_names.add(effective_output_name)
-                        element = handle_output(effective_output_name, output_part_def.output_def, hidden=True)
-                        history.stage_addition(element)
-                        # TODO: this shouldn't exist in the top-level of the history at all
-                        # but for now we are still working around that by hiding the contents
-                        # there.
-                        # Following hack causes dataset to no be added to history...
-                        trans.sa_session.add(element)
-                        current_element_identifiers.append(
-                            {
-                                "__object__": element,
-                                "name": output_part_def.element_identifier,
-                            }
+                                )
+                            else:
+                                index = name_to_index[parent_id]
+                        current_element_identifiers = cast(
+                            list[
+                                dict[
+                                    str,
+                                    str | list[dict[str, str | list[Any]]],
+                                ]
+                            ],
+                            current_element_identifiers[index]["element_identifiers"],
                         )
 
-                    if output.dynamic_structure:
-                        assert not element_identifiers  # known_outputs must have been empty
-                        element_kwds = dict(elements=collections_manager.ELEMENTS_UNINITIALIZED)
-                    else:
-                        element_kwds = dict(
-                            element_identifiers=element_identifiers,
-                            fields=output.structure.fields,
-                        )
-                    output_collections.create_collection(
-                        output=output, name=name, completed_job=completed_job, **element_kwds
+                    effective_output_name = output_part_def.effective_output_name
+                    child_dataset_names.add(effective_output_name)
+                    element = handle_output(effective_output_name, output_part_def.output_def, hidden=True)
+                    history.stage_addition(element)
+                    # TODO: this shouldn't exist in the top-level of the history at all
+                    # but for now we are still working around that by hiding the contents
+                    # there.
+                    # Following hack causes dataset to no be added to history...
+                    trans.sa_session.add(element)
+                    current_element_identifiers.append(
+                        {
+                            "__object__": element,
+                            "name": output_part_def.element_identifier,
+                        }
                     )
-                    log.info(f"Handled collection output named {name} for tool {tool.id} {handle_output_timer}")
+
+                if output.dynamic_structure:
+                    assert not element_identifiers  # known_outputs must have been empty
+                    element_kwds = dict(elements=collections_manager.ELEMENTS_UNINITIALIZED)
                 else:
-                    handle_output(name, output)
-                    log.info(f"Handled output named {name} for tool {tool.id} {handle_output_timer}")
+                    element_kwds = dict(
+                        element_identifiers=element_identifiers,
+                        fields=output.structure.fields,
+                    )
+                output_collections.create_collection(
+                    output=output, name=name, completed_job=completed_job, **element_kwds
+                )
+                log.info(f"Handled collection output named {name} for tool {tool.id} {handle_output_timer}")
+            else:
+                handle_output(name, output)
+                log.info(f"Handled output named {name} for tool {tool.id} {handle_output_timer}")
 
         add_datasets_timer = tool.app.execution_timer_factory.get_timer(
             "internals.galaxy.tools.actions.add_datasets",
@@ -843,9 +886,6 @@ class DefaultToolAction(ToolAction):
         if completed_job:
             # The outputs are the cached job's datasets, possibly another user's from a published history
             history.charge_added_datasets(job.output_hdas())
-        # execute immediate post job actions and associate post job actions that are to be executed after the job is complete
-        if job_callback:
-            job_callback(job)
         if completed_job:
             job.set_copied_from_job_id(completed_job.id)
         trans.sa_session.add(job)
@@ -854,11 +894,16 @@ class DefaultToolAction(ToolAction):
         if app.config.track_jobs_in_database and rerun_remap_job_id is not None:
             self._remap_job_on_rerun(
                 trans=trans,
+                tool=tool,
                 galaxy_session=galaxy_session,
                 rerun_remap_job_id=rerun_remap_job_id,
                 current_job=job,
                 out_data=out_data,
             )
+        # execute immediate post job actions and associate post job actions that are to be executed after the job is complete;
+        # after the remap, so the changes asked for this run win over the inherited ones of a workflow step
+        if job_callback:
+            job_callback(job)
         log.info(f"Setup for job {job.log_str()} complete, ready to be enqueued {job_setup_timer}")
 
         # Some tools are not really executable, but jobs are still created for them ( for record keeping ).
@@ -893,6 +938,7 @@ class DefaultToolAction(ToolAction):
     def _remap_job_on_rerun(
         self,
         trans: ProvidesHistoryContext,
+        tool: "Tool",
         galaxy_session: model.GalaxySession | None,
         rerun_remap_job_id: int,
         current_job: Job,
@@ -939,9 +985,13 @@ class DefaultToolAction(ToolAction):
         try:
             # Start by hiding current job outputs before taking over the old job's (implicit) outputs.
             current_job.hide_outputs(flush=False)
-            # Duplicate PJAs before remap.
+            # Duplicate the PJAs of the old job before remap. The output changes asked for a tool
+            # run come with the rerun request when the rerun form restores them; other actions,
+            # e.g. of a remapped workflow job, stay.
+            keep_all = job_belongs_to_workflow(old_job) or not form_restores_output_changes(tool)
             for pjaa in old_job.post_job_actions:
-                current_job.add_post_job_action(pjaa.post_job_action)
+                if keep_all or not is_requested_output_change(pjaa.post_job_action):
+                    current_job.add_post_job_action(pjaa.post_job_action)
             if old_job.workflow_invocation_step:
                 replacement_dict = {}
                 for parameter in old_job.workflow_invocation_step.workflow_invocation.input_parameters:
@@ -997,9 +1047,119 @@ class DefaultToolAction(ToolAction):
         for p in job_to_remap.parameters:
             if p.name in input_values:
                 p.value = json.dumps(input_values[p.name])
+        if job_to_remap.tool_state:
+            # Jobs from tool requests are evaluated from this state, which names the inputs by id.
+            job_to_remap.tool_state = update_dataset_ids(
+                job_to_remap.tool_state, {old_dataset_id: new_dataset_id}, src="hda"
+            )
         jtid.dataset = out_data[jtod.name]
         jtid.dataset.hid = jtod.dataset.hid
         log.info(f"Job {job_to_remap.id} input HDA {jtod.dataset.id} remapped to new HDA {jtid.dataset.id}")
+
+    def _add_input_details(self, tool: "Tool", incoming: ToolStateJobInstancePopulatedT, inp_data) -> str:
+        """Add the dbkey, ``__input_ext`` and element identifiers of the inputs to ``incoming``.
+
+        Output filters and labels read them. Returns the datatype of the inputs that outputs with
+        ``format="input"`` take.
+        """
+        input_dbkey = incoming.get(DBKEY, "?")
+        for name, data in reversed(list(inp_data.items())):
+            if not data:
+                continue
+            if data.dbkey not in [None, "?"]:
+                input_dbkey = data.dbkey
+            identifier = getattr(data, "element_identifier", None)
+            if identifier is not None:
+                incoming[element_identifier_parameter(name)] = identifier
+        input_ext = input_ext_for(tool, inp_data)
+        incoming[DBKEY] = input_dbkey
+        incoming["__input_ext"] = input_ext
+        return input_ext
+
+    def _output_planner(
+        self,
+        trans: ProvidesHistoryContext,
+        tool: "Tool",
+        incoming: ToolStateJobInstancePopulatedT,
+        history: History,
+        inp_data: LegacyUnprefixedDict,
+        inp_dataset_collections: LegacyUnprefixedDict,
+        input_ext: str,
+        on_text: str,
+        execution_cache: ToolExecutionCache,
+        job_params=None,
+        mapping_over: bool = False,
+        input_collection_parameters: dict[str, BaseDataToolParameter] | None = None,
+        unconverted_inputs: Iterable[str] = (),
+    ) -> OutputPlanner:
+        """Return the planner of the outputs of a job with the prepared ``incoming`` and inputs."""
+        # wrapped params are used by change_format action and by output.label; only perform this wrapping once, as needed
+        wrapped_params = self._wrapped_params(trans, tool, incoming, inp_data)
+        return OutputPlanner(
+            trans,
+            tool,
+            self,
+            incoming,
+            wrapped_params.params,
+            inp_data,
+            inp_dataset_collections.map_values(lambda pairs: pairs[0][0]),
+            input_ext,
+            on_text,
+            history=history,
+            job_params=job_params,
+            execution_cache=execution_cache,
+            mapping_over=mapping_over,
+            input_collection_parameters=input_collection_parameters or {},
+            unconverted_inputs=unconverted_inputs,
+        )
+
+    def preview_output_planner(
+        self,
+        trans: ProvidesHistoryContext,
+        tool: "Tool",
+        incoming: ToolStateJobInstancePopulatedT,
+        history: History,
+        collection_info: MatchingCollections | None = None,
+    ) -> OutputPlanner:
+        """Return the output planner for a job with ``incoming`` without creating anything.
+
+        Input access is checked as for a run. Inputs that would need a new datatype conversion
+        stay unconverted; the planner names them in ``unconverted_inputs``. ``chromInfo`` is not
+        resolved.
+        """
+        self._check_access(tool, trans)
+        # The planner reads what is added to the params; the request keeps its own.
+        incoming = dict(incoming)
+        execution_cache = ToolExecutionCache(trans)
+        inp_dataset_collections, input_collection_parameters = self.collect_input_dataset_collections(tool, incoming)
+        input_conversions = RecordUnconvertedInputs()
+        inp_data, _ = self._collect_input_datasets(
+            tool,
+            incoming,
+            trans,
+            history,
+            current_user_roles=execution_cache.current_user_roles,
+            collection_info=collection_info,
+            input_conversions=input_conversions,
+        )
+        on_text = self._get_on_text(inp_data, inp_dataset_collections)
+        input_ext = self._add_input_details(tool, incoming, inp_data)
+        # Finding the chromosome lengths can convert the fasta of a custom build.
+        incoming[CHROM_INFO] = None
+        return self._output_planner(
+            trans,
+            tool,
+            incoming,
+            history,
+            inp_data,
+            inp_dataset_collections,
+            input_ext,
+            on_text,
+            execution_cache,
+            mapping_over=collection_info is not None,
+            input_collection_parameters=input_collection_parameters,
+            unconverted_inputs=input_conversions.names,
+        )
 
     def _wrapped_params(
         self,
@@ -1248,25 +1408,9 @@ class OutputCollections:
     ):
         input_collections = self.input_collections
         collections_manager = self.trans.app.dataset_collection_manager
-        collection_type = collection_type or output.structure.collection_type
-        if collection_type is None:
-            collection_type_source = output.structure.collection_type_source
-            if collection_type_source is None:
-                # TODO: Not a new problem, but this should be determined
-                # sooner.
-                raise Exception("Could not determine collection type to create.")
-            data_param = self.input_collection_parameters.get(collection_type_source)
-            if data_param is None:
-                raise Exception(
-                    f"Output collection '{output.name}' has type_source '{collection_type_source}', which does not name a collection input."
-                )
-            collection_type_description = data_param._history_query(self.trans).can_map_over(
-                input_collections[collection_type_source]
-            )
-            if collection_type_description:
-                collection_type = collection_type_description.collection_type
-            else:
-                collection_type = input_collections[collection_type_source].collection.collection_type
+        collection_type = collection_type or output_collection_type(
+            self.trans, output, input_collections, self.input_collection_parameters
+        )
 
         if "elements" in element_kwds:
 
@@ -1323,73 +1467,3 @@ class OutputCollections:
             # of the hdca.
             self.history.stage_addition(hdca)
             self.out_collection_instances[name] = hdca
-
-
-def determine_output_format(
-    output: "ToolOutput",
-    parameter_context,
-    input_datasets,
-    input_dataset_collections: MutableMapping[str, model.HistoryDatasetCollectionAssociation],
-    random_input_ext,
-    python_template_version="3",
-    execution_cache=None,
-):
-    """Determines the output format for a dataset based on an abstract
-    description of the output (galaxy.tool_util.parser.ToolOutput), the parameter
-    wrappers, a map of the input datasets (name => HDA), and the last input
-    extensions in the tool form.
-
-    TODO: Make the input extension used deterministic instead of random.
-    """
-    # the type should match the input
-    ext = output.format
-    if ext == "input":
-        if input_datasets and random_input_ext in {"data", "auto"}:
-            # Probably dealing with an implicitly converted dataset
-            try:
-                first_input_dataset = next(iter(input_datasets.values()))
-                random_input_ext = get_ext_or_implicit_ext(first_input_dataset)
-            except Exception:
-                pass
-        ext = random_input_ext
-    if (format_source := output.format_source) is not None:
-        ext = resolve_format_source(format_source, input_datasets, input_dataset_collections, ext, execution_cache)
-
-    # process change_format tags
-    if output.change_format:
-        for change_format_model in output.change_format:
-            input_check = change_format_model.get("input")
-            if input_check is not None:
-                try:
-                    if (
-                        fill_template(
-                            input_check, context=parameter_context, python_template_version=python_template_version
-                        )
-                        == change_format_model["value"]
-                    ):
-                        if change_format_model["format"]:
-                            return change_format_model["format"]
-                except Exception:
-                    # bad tag input value; possibly referencing a param within a different conditional when block or other nonexistent grouping construct
-                    continue
-            else:
-                input_dataset_check = change_format_model.get("input_dataset")
-                if input_dataset_check is not None:
-                    dataset = input_datasets.get(input_dataset_check)
-                    # At this point check is a HistoryDatasetAssociation object.
-                    check_format = change_format_model["format"] or ext
-                    check_value = change_format_model["value"]
-                    check_attribute = change_format_model["check_attribute"]
-                    if dataset is not None and check_value is not None and check_attribute is not None:
-                        # See if the attribute to be checked belongs to the HistoryDatasetAssociation object.
-                        if hasattr(dataset, check_attribute):
-                            if str(getattr(dataset, check_attribute)) == str(check_value):
-                                return check_format
-                        # See if the attribute to be checked belongs to the metadata associated with the
-                        # HistoryDatasetAssociation object.
-                        if dataset.metadata is not None:
-                            metadata_value = dataset.metadata.get(check_attribute)
-                            if metadata_value is not None:
-                                if str(metadata_value) == str(check_value):
-                                    return check_format
-    return ext

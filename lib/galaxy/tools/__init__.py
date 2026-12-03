@@ -20,7 +20,10 @@ from contextlib import (
     nullcontext,
 )
 from datetime import datetime
-from itertools import chain
+from itertools import (
+    chain,
+    islice,
+)
 from typing import (
     Any,
     cast,
@@ -80,6 +83,10 @@ from galaxy.model.dataset_collections.types.sample_sheet_workbook import _sample
 from galaxy.model.store.discover import safe_path_from_directory
 from galaxy.objectstore import ObjectStorePopulator
 from galaxy.schema.credentials import CredentialsContext
+from galaxy.schema.tool_outputs import (
+    ToolOutputActions,
+    ToolOutputsPreview,
+)
 from galaxy.tool_shed.util.repository_util import get_installed_repository
 from galaxy.tool_shed.util.shed_util_common import set_image_paths
 from galaxy.tool_util.abstract_tool import AbstractTool
@@ -193,6 +200,12 @@ from galaxy.tools.job_parameters import (
     EXPORT_TO_URI,
     TEMPLATE_JOB_PARAMETERS,
 )
+from galaxy.tools.output_actions import (
+    form_restores_output_changes,
+    output_actions_of_job,
+    post_job_actions_for_outputs,
+)
+from galaxy.tools.output_planning import planned_implicit_outputs
 from galaxy.tools.parameters import (
     check_param,
     fill_dynamic_defaults,
@@ -303,6 +316,7 @@ from .execute import (
     ExecutionSlice,
     JobCallbackT,
     MappingParameters,
+    ToolExecutionTracker,
 )
 
 if TYPE_CHECKING:
@@ -1211,6 +1225,8 @@ class JobContext(BaseJobContext):
     def add_library_dataset_to_folder(self, library_folder, ld):
         trans = self.work_context
         ldda = ld.library_dataset_dataset_association
+        # Discovered datasets record the job that created them, as in an extended metadata import.
+        ldda.dataset.job = self.job
         trans.sa_session.add(ldda)
 
         trans = self.work_context
@@ -1233,6 +1249,9 @@ class JobContext(BaseJobContext):
 
     def add_datasets_to_history(self, datasets, for_output_dataset=None):
         sa_session = self.sa_session
+        for dataset in datasets:
+            # Discovered datasets record the job that created them, as in an extended metadata import.
+            dataset.dataset.job = self.job
         assert self.job.history
         self.job.history.stage_addition(datasets)
         pending_histories = {self.job.history}
@@ -1286,6 +1305,8 @@ class Tool(AbstractTool, UsesDictVisibleKeys, MaybeToolParameterBundle):
     default_tool_action = DefaultToolAction
     tool_action: ToolAction
     tool_type_local = False
+    # Jobs of the tool never reach the finish step, so their post job actions run when they are created.
+    runs_post_job_actions_at_creation = False
     # Files the tool writes to the job directory while the job is prepared; runners
     # that stage the job elsewhere (Pulsar) transfer them with the job.
     job_directory_files: tuple[str, ...] = ()
@@ -2234,6 +2255,28 @@ class Tool(AbstractTool, UsesDictVisibleKeys, MaybeToolParameterBundle):
 
         This is responsible for breaking the map over job requests into individual jobs for execution.
         """
+        all_params, all_errors, collection_info, internal_states, _ = self._expand_incoming_async(
+            request_context, tool_request_internal_state, rerun_remap_job_id
+        )
+        return all_params, all_errors, collection_info, internal_states
+
+    def _expand_incoming_async(
+        self,
+        request_context: WorkRequestContext,
+        tool_request_internal_state: RequestInternalDereferencedToolState,
+        rerun_remap_job_id: int | None,
+        limit: int | None = None,
+    ) -> tuple[
+        list[ToolStateJobInstancePopulatedT],
+        list[ParameterValidationErrorsT],
+        MatchingCollections | None,
+        list[JobInternalToolState],
+        int,
+    ]:
+        """Expand the request into jobs, populating and validating at most ``limit`` of them.
+
+        Also returns the number of jobs the request expands to.
+        """
         if self.input_translator:
             raise exceptions.RequestParameterInvalidException(
                 "Failure executing tool request with id '%s' (cannot validate inputs from this type of data source tool - please POST to /api/tools).",
@@ -2262,7 +2305,7 @@ class Tool(AbstractTool, UsesDictVisibleKeys, MaybeToolParameterBundle):
         if self.parameters is None:
             raise RequestParameterInvalidException(f"Tool {self.id} has no parameters defined")
         parameter_bundle = ToolParameterBundleModel(parameters=self.parameters)
-        for expanded_incoming, job_tool_state in zip(expanded_incomings, job_tool_states):
+        for expanded_incoming, job_tool_state in islice(zip(expanded_incomings, job_tool_states), limit):
             expanded_incoming = fill_static_defaults(
                 expanded_incoming, parameter_bundle, self.profile, yaml_origin=self.yaml_origin
             )
@@ -2282,7 +2325,7 @@ class Tool(AbstractTool, UsesDictVisibleKeys, MaybeToolParameterBundle):
         unset_dataset_matcher_factory(request_context)
 
         log.info(validation_timer)
-        return all_params, all_errors, collection_info, internal_states
+        return all_params, all_errors, collection_info, internal_states, len(expanded_incomings)
 
     def expand_incoming(
         self, request_context: WorkRequestContext, incoming: ToolRequestT, input_format: InputFormatT = "legacy"
@@ -2449,6 +2492,7 @@ class Tool(AbstractTool, UsesDictVisibleKeys, MaybeToolParameterBundle):
         rerun_remap_job_id: int | None = None,
         credentials_context: CredentialsContext | None = None,
         input_format: str = "legacy",
+        output_actions: Mapping[str, ToolOutputActions] | None = None,
     ):
         """The tool request API+tasks version of handle_input."""
         all_params, all_errors, collection_info, job_tool_states = self.expand_incoming_async(
@@ -2458,7 +2502,8 @@ class Tool(AbstractTool, UsesDictVisibleKeys, MaybeToolParameterBundle):
 
         mapping_params = MappingParameters(tool_request.request, all_params, tool_state, job_tool_states)
         completed_jobs: dict[int, model.Job | None] = self.completed_jobs(request_context, use_cached_job, all_params)
-        return execute_async(
+        post_job_actions = post_job_actions_for_outputs(self, output_actions or {})
+        execution_tracker = execute_async(
             request_context,
             self,
             mapping_params,
@@ -2469,7 +2514,68 @@ class Tool(AbstractTool, UsesDictVisibleKeys, MaybeToolParameterBundle):
             preferred_object_store_id=preferred_object_store_id,
             credentials_context=credentials_context,
             collection_info=collection_info,
+            post_job_actions=post_job_actions,
         )
+        return execution_tracker
+
+    @property
+    def runs_post_job_actions(self) -> bool:
+        """Whether runs of this tool apply post job actions, e.g. the changes asked for their outputs."""
+        return isinstance(self.tool_action, DefaultToolAction)
+
+    @property
+    def can_preview_outputs(self) -> bool:
+        """Whether ``preview_outputs`` can describe this tool's outputs before it runs.
+
+        Model operations create their outputs while executing, data source tools translate their
+        inputs from another site, and tools without typed parameters can't take tool requests.
+        """
+        return (
+            self.runs_post_job_actions
+            and not isinstance(self.tool_action, ModelOperationToolAction)
+            and self.input_translator is None
+            and self.parameters is not None
+        )
+
+    def preview_outputs(
+        self,
+        request_context: WorkRequestContext,
+        request_template: ToolRequestT,
+        tool_state: RequestInternalDereferencedToolState,
+    ) -> ToolOutputsPreview:
+        """Describe the jobs and outputs a tool request would create, without creating anything.
+
+        :param request_template: the decoded request state, as ``handle_input_async`` gets it from
+            the stored tool request
+        :param tool_state: the dereferenced request state
+        """
+        assert self.can_preview_outputs
+        tool_action = cast(DefaultToolAction, self.tool_action)
+        # The outputs only depend on the first job; the others only count.
+        all_params, all_errors, collection_info, job_tool_states, job_count = self._expand_incoming_async(
+            request_context, tool_state, None, limit=1
+        )
+        self.handle_incoming_errors(all_errors)
+        history = request_context.history
+        implicit_plans = None
+        if collection_info is not None:
+            # Planned before the first job's planner adds to its params, as a run precreates them.
+            mapping_params = MappingParameters(request_template, all_params, tool_state, job_tool_states)
+            tracker = ToolExecutionTracker(request_context, self, mapping_params, collection_info)
+            implicit_plans = tracker.plan_implicit_outputs(history, request_template)
+        job_planner = None
+        if all_params:
+            job_planner = tool_action.preview_output_planner(
+                request_context, self, all_params[0], history, collection_info=collection_info
+            )
+        if implicit_plans is not None:
+            outputs = planned_implicit_outputs(implicit_plans, job_planner)
+        elif job_planner is not None:
+            outputs = job_planner.planned_outputs()
+        else:
+            # A request that expands to no jobs creates nothing.
+            outputs = []
+        return ToolOutputsPreview(supported=True, job_count=job_count, outputs=outputs)
 
     def handle_input(
         self,
@@ -2483,6 +2589,7 @@ class Tool(AbstractTool, UsesDictVisibleKeys, MaybeToolParameterBundle):
         tags: list[str] | None = None,
         send_email_notification: bool = False,
         send_notification: bool = False,
+        output_actions: Mapping[str, ToolOutputActions] | None = None,
     ):
         """
         Process incoming parameters for this tool from the dict `incoming`,
@@ -2502,6 +2609,7 @@ class Tool(AbstractTool, UsesDictVisibleKeys, MaybeToolParameterBundle):
         if use_cached_job:
             mapping_params.param_template["__use_cached_job__"] = use_cached_job
         completed_jobs: dict[int, Job | None] = self.completed_jobs(trans, use_cached_job, all_params)
+        post_job_actions = post_job_actions_for_outputs(self, output_actions or {})
         execution_tracker = execute_sync(
             trans,
             self,
@@ -2512,6 +2620,7 @@ class Tool(AbstractTool, UsesDictVisibleKeys, MaybeToolParameterBundle):
             credentials_context=credentials_context,
             collection_info=collection_info,
             completed_jobs=completed_jobs,
+            post_job_actions=post_job_actions,
         )
 
         if tags:
@@ -3259,6 +3368,16 @@ class Tool(AbstractTool, UsesDictVisibleKeys, MaybeToolParameterBundle):
                 "job_id": trans.security.encode_id(job.id) if job else None,
                 "job_remap": job.remappable() if job else None,
                 "job_credentials_context": job_credentials_context.model_dump() if job_credentials_context else None,
+                "job_output_actions": (
+                    {
+                        output_name: actions.model_dump()
+                        for output_name, actions in output_actions_of_job(job).items()
+                        if output_name in self.outputs
+                    }
+                    if job and form_restores_output_changes(self)
+                    else None
+                ),
+                "output_names": list(self.outputs),
                 "history_id": trans.security.encode_id(history.id) if history else None,
                 "display": self.display_interface,
                 "action": action,
@@ -3969,6 +4088,7 @@ def _element_count(collection: model.DatasetCollection) -> int:
 
 class DatabaseOperationTool(Tool):
     default_tool_action = ModelOperationToolAction
+    runs_post_job_actions_at_creation = True
     require_terminal_states = True
     require_dataset_ok = True
     tool_type_local = True

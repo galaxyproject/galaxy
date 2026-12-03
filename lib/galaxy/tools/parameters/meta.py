@@ -524,8 +524,10 @@ def _collection_batch_values(collection: DatasetCollection, subcollection_type: 
         )
         return subcollection_elements
     hdas: list[DatasetInstance] = []
+    # The datasets of all elements in one query, instead of one per element
+    hdas_by_id = {hda.id: hda for hda in collection.dataset_instances}
     for element in collection.dataset_elements:
-        hda = element.dataset_instance
+        hda = hdas_by_id.get(element.hda_id) or element.dataset_instance
         hda.element_identifier = element.element_identifier
         hdas.append(hda)
     return hdas

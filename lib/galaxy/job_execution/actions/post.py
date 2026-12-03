@@ -11,6 +11,7 @@ from galaxy.model import (
     DatasetInstance,
     HistoryDatasetAssociation,
     HistoryDatasetCollectionAssociation,
+    PostJobAction,
     PostJobActionAssociation,
 )
 from galaxy.util.custom_logging import get_logger
@@ -556,6 +557,16 @@ class ActionBox:
         "TagDatasetAction",
         "RemoveTagDatasetAction",
     ]
+    # Of the output changes asked for a mapped-over tool run, those that only change its output
+    # collections; the datasets in them keep the names their jobs gave them.
+    mapped_over_collection_only_actions = ["RenameDatasetAction"]
+
+    @classmethod
+    def requested_for_jobs(cls, pjas: list[PostJobAction], mapping_over: bool) -> list[PostJobAction]:
+        """The output changes asked for a tool run that apply to each of its jobs."""
+        if not mapping_over:
+            return list(pjas)
+        return [pja for pja in pjas if pja.action_type not in cls.mapped_over_collection_only_actions]
 
     @classmethod
     def get_short_str(cls, action) -> str:
@@ -583,6 +594,49 @@ class ActionBox:
                 # Not pja stuff.
                 pass
         return npd
+
+    @classmethod
+    def apply_to_job(cls, app, sa_session, pjas, job, replacement_dict=None, execute_all_now=False) -> None:
+        """Run the immediate actions of ``pjas`` on a new job, and attach the others to run when it finishes.
+
+        :param execute_all_now: run every action now, for jobs that never reach the finish step
+        """
+        for pja in pjas:
+            if pja.action_type in cls.immediate_actions or execute_all_now:
+                cls.execute(app, sa_session, pja, job, replacement_dict)
+            else:
+                cls._attach(sa_session, pja, job)
+
+    @classmethod
+    def apply_requested_to_job(cls, app, sa_session, pjas, job, execute_all_now=False) -> None:
+        """Apply the output changes asked for a tool run to one of its new jobs, as ``apply_to_job`` does.
+
+        Also attaches the actions run now, so the job records what the run asked for, e.g. for its
+        rerun form; the finish step skips immediate actions.
+        """
+        cls.apply_to_job(app, sa_session, pjas, job, execute_all_now=execute_all_now)
+        for pja in pjas:
+            if pja.action_type in cls.immediate_actions or execute_all_now:
+                cls._attach(sa_session, pja, job)
+
+    @staticmethod
+    def _attach(sa_session, pja, job) -> None:
+        if job.id:
+            pjaa = PostJobActionAssociation(pja, job_id=job.id)
+        else:
+            pjaa = PostJobActionAssociation(pja, job=job)
+        sa_session.add(pjaa)
+
+    @classmethod
+    def apply_to_mapped_over(cls, trans, sa_session, pjas, step_inputs, step_outputs, replacement_dict=None) -> None:
+        """Run the actions of ``pjas`` that apply to the implicit collections of a mapped-over run.
+
+        :param step_inputs: the inputs of the run by name, with mapped-over inputs as their collections
+        :param step_outputs: the implicit output collections by output name
+        """
+        for pja in pjas:
+            if pja.action_type in cls.mapped_over_output_actions:
+                cls.execute_on_mapped_over(trans, sa_session, pja, step_inputs, step_outputs, replacement_dict)
 
     @classmethod
     def execute_on_mapped_over(

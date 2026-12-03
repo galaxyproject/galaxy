@@ -85,7 +85,7 @@ export function mapToRemoteFileUpload(item: RemoteFileItem, targetHistoryId: str
     return {
         uploadMode: "remote-files" as const,
         name: item.name,
-        size: item.size,
+        size: item.size ?? 0,
         targetHistoryId,
         dbkey: item.dbkey,
         extension: item.extension,

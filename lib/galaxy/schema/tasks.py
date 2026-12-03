@@ -6,6 +6,7 @@ from uuid import UUID
 
 from pydantic import Field
 
+from galaxy.schema.tool_outputs import ToolOutputActionsByName
 from galaxy.util.hash_util import HashFunctionNameEnum
 from ._common import PdfDocumentType
 from .schema import (
@@ -36,8 +37,9 @@ class PrepareDatasetCollectionDownload(Model):
 
 class GeneratePdfDownload(Model):
     short_term_storage_request_id: UUID
-    # basic markdown - Galaxy directives need to be processed before handing off to this task
-    basic_markdown: str
+    # basic markdown - Galaxy directives need to be processed before handing off to this task.
+    # Excluded from repr because galaxy_task logs task arguments on failure and this holds the whole document.
+    basic_markdown: str = Field(repr=False)
     document_type: PdfDocumentType
 
 
@@ -195,6 +197,7 @@ class QueueJobs(Model):
     preferred_object_store_id: str | None = None
     tags: list[str] | None = None
     annotation: str | None = None
+    output_actions: ToolOutputActionsByName = {}
     data_manager_mode: str | None = None
     send_email_notification: bool = False
     send_notification: bool = False

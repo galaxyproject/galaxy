@@ -101,12 +101,14 @@ class TestWorkflowInvocationGraph(SeleniumTestCase):
         self._open_two_branches_invocation()
         left_cat = self.components.workflow_editor.node._(label="left_cat")
         self._click_node("left_cat")
+        self._assert_node_inside_graph("left_cat")
         self._assert_output_terminal_blank("left_cat", "out_file1", blank=True)
         assert "out_file1" not in left_cat.wait_for_visible().text
 
         toggle = self.components.invocations.graph_show_connections_button
         toggle.wait_for_and_click()
         self._assert_output_terminal_blank("left_cat", "out_file1", blank=False)
+        self._assert_node_inside_graph("left_cat")
         left_cat_text = left_cat.wait_for_visible().text
         assert "out_file1" in left_cat_text
         assert "Concatenate Dataset" in left_cat_text
@@ -183,6 +185,21 @@ class TestWorkflowInvocationGraph(SeleniumTestCase):
     def _assert_step_card_title(self, label: str):
         title = self.components.invocations.step_card_title.wait_for_visible().text
         assert label in title, f"Expected step card for {label}, found {title!r}"
+
+    @retry_assertion_during_transitions
+    def _assert_node_inside_graph(self, label: str):
+        # The graph cuts off what reaches past its edges, and the step details halve it when the page is tall enough.
+        node = self.components.workflow_editor.node._(label=label).wait_for_visible()
+        graph = self.components.workflow_editor.canvas_body.wait_for_visible()
+        overflow = self.execute_script(
+            "const node = arguments[0].getBoundingClientRect();"
+            "const graph = arguments[1].getBoundingClientRect();"
+            "return Math.max(graph.top - node.top, node.bottom - graph.bottom,"
+            " graph.left - node.left, node.right - graph.right);",
+            node,
+            graph,
+        )
+        assert overflow <= 0, f"Expected {label} inside the graph, found it {overflow}px past the graph's edge"
 
     @retry_assertion_during_transitions
     def _assert_output_terminal_blank(self, label: str, output_name: str, blank: bool):

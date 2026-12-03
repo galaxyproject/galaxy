@@ -157,12 +157,6 @@ export function isCancellableBatchStatus(status: string): boolean {
     return status === "uploading" || status === "creating-collection";
 }
 
-const ACTIVE_UPLOAD_STATUSES: UploadStatus[] = ["uploading", "processing"];
-
-export function isActiveUpload(status: UploadStatus): boolean {
-    return ACTIVE_UPLOAD_STATUSES.includes(status);
-}
-
 /** Sources returned for uploaded history contents. */
 export type UploadedDatasetSource = Extract<HistoryContentSource, "hda" | "hdca">;
 

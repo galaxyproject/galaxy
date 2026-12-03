@@ -489,8 +489,8 @@ history_storage:
 storage_dashboard:
   selectors:
     free_space_link: '[data-description="free-space card"] button'
+    disk_usage_summary: '#basic-disk-usage-summary'
     refresh_disk_usage: '#refresh-disk-usage'
-    recalculating: '.refreshing-alert'
     explore_usage_link: '[data-description="explore-storage card"] button'
     source_label: '.storage-source-label'
 
@@ -1056,6 +1056,11 @@ tool_form:
     drilldown_option: '.drilldown-option'
     drilldown_expand: '.fa-caret-down'
     tool_version_button: ".tool-versions"
+    outputs_heading: '[data-description="tool form outputs"] h3'
+    output_row: '.tool-form-output[data-output-name="${output}"]'
+    output_rename: 'input#tool-form-output-${output}-rename'
+    output_add_tags_button: '#tool-form-output-${output}-add-tags .stateless-tags .toggle-button'
+    output_add_tags_input: '#tool-form-output-${output}-add-tags .stateless-tags .headless-multiselect input'
 
   labels:
     generate_tour: 'Generate Tour'

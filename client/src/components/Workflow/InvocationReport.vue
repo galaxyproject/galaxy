@@ -38,6 +38,7 @@ const markdownConfig = ref({});
 const isCreatingReport = ref(false);
 
 const exportUrl = computed(() => `/api/invocations/${props.invocationId}/report.pdf`);
+const prepareDownloadUrl = computed(() => `/api/invocations/${props.invocationId}/report/prepare_pdf_download`);
 
 const editButtonConfig = computed(() => ({
     tooltip: "Click to create an editable report from this invocation's Runtime Report",
@@ -103,8 +104,7 @@ provide("invocationId", props.invocationId);
         :edit-button-config="editButtonConfig"
         :enable_beta_markdown_export="config.enable_beta_markdown_export"
         :export-link="exportUrl"
-        :download-endpoint="exportUrl"
-        direct-download-link
+        :download-endpoint="prepareDownloadUrl"
         @onEdit="onEdit">
         <template v-if="props.fromRuntimeReport" v-slot:heading>
             Runtime Report

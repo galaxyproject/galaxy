@@ -356,7 +356,7 @@ steps: []
         self.workflow_editor_open_with_name(name)
         editor.node._(label="input1").title.wait_for_and_click()
         assert editor.default_location_input.wait_for_value() == location
-        editor.default_location_input.wait_for_visible().clear()
+        editor.default_location_input.wait_for_and_clear()
         self.save_after_node_form_changes()
         workflow = self.workflow_populator.download_workflow(workflow_id, style="editor")
         assert not workflow["steps"]["0"].get("in")

@@ -876,12 +876,17 @@ class SubWorkflowModule(WorkflowModule):
     @classmethod
     def from_dict(Class, trans: "ProvidesHistoryContext", d, **kwds):
         module = super().from_dict(trans, d, **kwds)
+        detached = kwds.get("detached", False)
         if "subworkflow" in d:
-            detached = kwds.get("detached", False)
             assert not detached  # dry run requires content_id
             module.subworkflow = d["subworkflow"]
         elif "content_id" in d:
-            module.subworkflow = trans.app.workflow_manager.get_owned_workflow(trans, d["content_id"])
+            workflow_manager = trans.app.workflow_manager
+            if detached:
+                # A dry run may preview another user's workflow that saving would copy, see upgrade_subworkflow.
+                module.subworkflow = workflow_manager.get_accessible_workflow(trans, d["content_id"])
+            else:
+                module.subworkflow = workflow_manager.get_owned_workflow(trans, d["content_id"])
         else:
             raise Exception("Step associated subworkflow could not be found.")
         return module
@@ -3578,7 +3583,26 @@ class ToolModule(WorkflowModule):
         progress.set_step_outputs(invocation_step, step_outputs, already_persisted=not invocation_step.is_new)
 
         if collection_info:
-            step_inputs = mapping_params.param_template
+            # Inputs by prefixed name (``queries_0|input2``) for #{input} in new names, with mapped-over
+            # inputs as their collections.
+            step_inputs: dict[str, Any] = {}
+
+            def add_input(input: ToolParameter, prefixed_name: str, value: Any, **kwargs: Any) -> None:
+                if prefixed_name in collection_info.collections:
+                    # Mapped-over input, named after its collection below.
+                    return
+                if not (isinstance(input, DataToolParameter) and isinstance(value, list)):
+                    step_inputs[prefixed_name] = value
+                    return
+                # Name multiple="true" data inputs like a job's input datasets (galaxy.tools.actions):
+                # ``name`` for the first dataset, and ``name1``, ``name2``, ... for each one.
+                step_inputs[prefixed_name] = value[0] if value else None
+                for i, item in enumerate(value, start=1):
+                    step_inputs[f"{prefixed_name}{i}"] = item
+
+            # Without jobs (empty collection) there are only placeholders in the step's tool state to read.
+            if execution_tracker.param_combinations:
+                visit_input_values(tool_inputs, execution_tracker.param_combinations[0], add_input)
             step_inputs.update(collection_info.collections)
 
             self._handle_mapped_over_post_job_actions(
@@ -3645,12 +3669,14 @@ class ToolModule(WorkflowModule):
         return effective_post_job_actions
 
     def _handle_mapped_over_post_job_actions(self, step, step_inputs, step_outputs, replacement_dict):
-        effective_post_job_actions = self._effective_post_job_actions(step)
-        for pja in effective_post_job_actions:
-            if pja.action_type in ActionBox.mapped_over_output_actions:
-                ActionBox.execute_on_mapped_over(
-                    self.trans, self.trans.sa_session, pja, step_inputs, step_outputs, replacement_dict
-                )
+        ActionBox.apply_to_mapped_over(
+            self.trans,
+            self.trans.sa_session,
+            self._effective_post_job_actions(step),
+            step_inputs,
+            step_outputs,
+            replacement_dict,
+        )
 
     def _resolve_credentials_context(self, tool: "Tool") -> CredentialsContext | None:
         """Auto-resolve the user's current credentials for a tool in workflow execution."""
@@ -3691,16 +3717,14 @@ class ToolModule(WorkflowModule):
 
         # Combine workflow and runtime post job actions into the effective post
         # job actions for this execution.
-        effective_post_job_actions = self._effective_post_job_actions(step)
-        for pja in effective_post_job_actions:
-            if pja.action_type in ActionBox.immediate_actions or isinstance(self.tool, DatabaseOperationTool):
-                ActionBox.execute(self.trans.app, self.trans.sa_session, pja, job, replacement_dict)
-            else:
-                if job.id:
-                    pjaa = model.PostJobActionAssociation(pja, job_id=job.id)
-                else:
-                    pjaa = model.PostJobActionAssociation(pja, job=job)
-                self.trans.sa_session.add(pjaa)
+        ActionBox.apply_to_job(
+            self.trans.app,
+            self.trans.sa_session,
+            self._effective_post_job_actions(step),
+            job,
+            replacement_dict,
+            execute_all_now=isinstance(self.tool, DatabaseOperationTool),
+        )
 
     def __restore_step_meta_runtime_state(self, step_runtime_state):
         if RUNTIME_POST_JOB_ACTIONS_KEY in step_runtime_state:

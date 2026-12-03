@@ -21,5 +21,9 @@ def generate_report(
         return plugin.generate_report_json(trans, invocation, runtime_report_config_json=runtime_report_config_json)
     elif target_format == "pdf":
         return plugin.generate_report_pdf(trans, invocation, runtime_report_config_json=runtime_report_config_json)
+    elif target_format == "basic_markdown":
+        return plugin.generate_report_basic_markdown(
+            trans, invocation, runtime_report_config_json=runtime_report_config_json
+        )
     else:
         raise RequestParameterInvalidException(f"Unknown report format [{target_format}]")

@@ -417,6 +417,16 @@ handling:
   # See https://docs.galaxyproject.org/en/latest/admin/jobs.html#ready-window-size for details.
   #ready_window_size: 100
 
+  # Enqueue new jobs again that have no handler. Such a job is left behind when the process that created it stopped
+  # before it assigned a handler, and no handler picks it up. Disabled by default; set a minimum age in seconds to
+  # enable it. Only jobs older than the minimum age and younger than the maximum age (default: 86400, one day) are
+  # enqueued, so jobs that have been waiting for longer never start unexpectedly. This applies to the database
+  # handler assignment methods, not to `mem-self`.
+  #
+  # See https://docs.galaxyproject.org/en/latest/admin/jobs.html#jobs-without-a-handler for details.
+  #unassigned_job_recovery_min_age: 600
+  #unassigned_job_recovery_max_age: 86400
+
   # An ID or tag of the handler(s) that should handle any jobs not assigned to a specific handler (which is probably
   # most of them). If unset, the default is any untagged handlers plus any handlers in the `job-handlers` (no tag) pool.
   #default: handler0
