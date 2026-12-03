@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // Not really a very generic ProgressBar - consider renaming to StateProgressBar.
 
-import { BProgress, BProgressBar } from "bootstrap-vue";
+import GProgress from "@/components/BaseComponents/GProgress.vue";
+import GProgressBar from "@/components/BaseComponents/GProgressBar.vue";
 
 interface Props {
     total?: number;
@@ -29,12 +30,12 @@ const props = withDefaults(defineProps<Props>(), {
         <small v-if="props.note" v-g-tooltip.onoverflow class="progress-note" :title="props.note">
             {{ props.note }}<span v-if="props.loading">.<span class="blinking">..</span></span>
         </small>
-        <BProgress :max="props.total">
-            <BProgressBar variant="success" :value="props.okCount" :aria-label="`${props.note} Completed`" />
-            <BProgressBar variant="danger" :value="props.errorCount" :aria-label="`${props.note} Failed`" />
-            <BProgressBar variant="warning" :value="props.runningCount" :aria-label="`${props.note} Running`" />
-            <BProgressBar variant="warning" :value="props.newCount" :aria-label="`${props.note} Waiting`" />
-        </BProgress>
+        <GProgress :max="props.total" :show-progress="false">
+            <GProgressBar variant="success" :value="props.okCount" :aria-label="`${props.note} Completed`" />
+            <GProgressBar variant="danger" :value="props.errorCount" :aria-label="`${props.note} Failed`" />
+            <GProgressBar variant="warning" :value="props.runningCount" :aria-label="`${props.note} Running`" />
+            <GProgressBar variant="warning" :value="props.newCount" :aria-label="`${props.note} Waiting`" />
+        </GProgress>
     </div>
 </template>
 
