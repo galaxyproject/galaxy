@@ -137,10 +137,10 @@ def _message(message: dict[str, Any], registered_tools: dict[str, Any], tool_cal
         rebuilt["tool_calls"] = rebuilt_calls
     if message["role"] == "tool":
         tool_call_id = message.get("tool_call_id")
-        if not isinstance(tool_call_id, str):
-            raise ValueError("Tool message without tool call id.")
-        name = tool_calls.get(tool_call_id)
-        if name is not None and name not in registered_tools:
+        name = tool_calls.get(tool_call_id) if isinstance(tool_call_id, str) else None
+        if name is None:
+            raise ValueError("Tool message does not answer an earlier tool call.")
+        if name not in registered_tools:
             rebuilt["content"] = f"Tool {name} is not available."
         rebuilt["tool_call_id"] = tool_call_id
     return rebuilt
