@@ -196,7 +196,15 @@ galaxy:
     - bowtie2_indexes
 ```
 
-You can also open a table by adding `user_accessible="true"` to it in `tool_data_table_conf.xml`, whatever `user_defined_tool_data_tables` says:
+To close a few tables and keep every other table open, including tables installed later, list them in `user_defined_tool_denied_data_tables`. It closes the tables it names even when `user_defined_tool_data_tables` names them or holds `*`:
+
+```yaml
+galaxy:
+  user_defined_tool_denied_data_tables:
+    - private_assemblies
+```
+
+You can also open a table by adding `user_accessible="true"` to it in `tool_data_table_conf.xml`, whatever `user_defined_tool_data_tables` and `user_defined_tool_denied_data_tables` say:
 
 ```xml
 <table name="fasta_indexes" comment_char="#" user_accessible="true">
@@ -205,7 +213,7 @@ You can also open a table by adding `user_accessible="true"` to it in `tool_data
 </table>
 ```
 
-Galaxy ignores this attribute in a `tool_data_table_conf.xml` supplied by a Tool Shed repository; name such a table in `user_defined_tool_data_tables` instead. Neither setting has an effect on the tool data table API. Admin-installed `GalaxyTool` YAML tools can read every table.
+Galaxy ignores this attribute in a `tool_data_table_conf.xml` supplied by a Tool Shed repository; name such a table in `user_defined_tool_data_tables` instead. None of these settings affect the tool data table API. Admin-installed `GalaxyTool` YAML tools can read every table.
 
 The container has to be able to see the files. `$tool_data_path` and `$shed_tool_data_path` are part of the default container volumes; a table whose `path` column points elsewhere, such as CVMFS, needs that location added to `docker_volumes` or `singularity_volumes` on the destination.
 

@@ -498,5 +498,6 @@ class GalaxyAppConfigurationAttributes:
     user_defined_tool_allowed_containers: list[str]
     user_defined_tool_denied_containers: list[str]
     user_defined_tool_data_tables: list[str]
+    user_defined_tool_denied_data_tables: list[str]
     enable_beta_tool_formats: bool
     require_container_for_user_defined_tools: bool

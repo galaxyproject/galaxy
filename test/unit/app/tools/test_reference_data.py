@@ -187,6 +187,24 @@ def test_galaxy_config_opening_another_table_keeps_this_one_closed(tmp_path):
     assert _values(app, _tool(app, table="closed_refs")) == []
 
 
+@pytest.mark.parametrize("allowed", [["*"], ["closed_refs"]], ids=["star", "named"])
+def test_galaxy_config_denied_table_is_closed_to_user_tools(tmp_path, allowed):
+    app = _app(tmp_path, UserToolTableAccess(allowed=allowed, denied=["closed_refs"]))
+    assert _values(app, _tool(app, table="closed_refs")) == []
+    with pytest.raises(ValueError, match="not available to user-defined tools"):
+        setup_for_reference_data(app, None, trusted=False)("closed_refs", "hg38")
+
+
+def test_galaxy_config_denying_a_table_keeps_the_others_open(tmp_path):
+    app = _app(tmp_path, UserToolTableAccess(denied=["no_paths"]))
+    assert _values(app, _tool(app, table="closed_refs")) == ["hg38", "mm10"]
+
+
+def test_galaxy_config_denying_a_table_marked_user_accessible_keeps_it_open(tmp_path):
+    app = _app(tmp_path, UserToolTableAccess(denied=["open_refs"]))
+    assert _values(app, _tool(app)) == ["hg38", "mm10"]
+
+
 def test_admin_installed_tool_can_read_any_table(app):
     assert _values(app, _tool(app, tool_class="GalaxyTool", table="closed_refs")) == ["hg38", "mm10"]
 

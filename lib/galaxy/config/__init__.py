@@ -1002,6 +1002,7 @@ class GalaxyAppConfiguration(GalaxyAppConfigurationAttributes, BaseAppConfigurat
         if self.user_defined_tool_data_tables is None:
             self.user_defined_tool_data_tables = self.schema.defaults["user_defined_tool_data_tables"]
         self.user_defined_tool_data_tables = list_entries(self.user_defined_tool_data_tables)
+        self.user_defined_tool_denied_data_tables = list_entries(self.user_defined_tool_denied_data_tables)
 
         self.password_expiration_period = timedelta(days=int(cast(SupportsInt, self.password_expiration_period)))
 

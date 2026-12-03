@@ -17,3 +17,12 @@ from galaxy.config import GalaxyAppConfiguration
 )
 def test_user_defined_tool_data_tables(kwargs, expected):
     assert GalaxyAppConfiguration(override_tempdir=False, **kwargs).user_defined_tool_data_tables == expected
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [(None, []), ([], []), ("fasta_indexes, bowtie2_indexes", ["fasta_indexes", "bowtie2_indexes"])],
+)
+def test_user_defined_tool_denied_data_tables(value, expected):
+    config = GalaxyAppConfiguration(override_tempdir=False, user_defined_tool_denied_data_tables=value)
+    assert config.user_defined_tool_denied_data_tables == expected

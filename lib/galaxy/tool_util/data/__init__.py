@@ -92,9 +92,11 @@ class UserToolTableAccess:
 
     # Table names, or "*" for every table.
     allowed: Collection[str] = ("*",)
+    # Table names closed even when allowed names them or holds "*".
+    denied: Collection[str] = ()
 
     def opens(self, table_name: str) -> bool:
-        return "*" in self.allowed or table_name in self.allowed
+        return table_name not in self.denied and ("*" in self.allowed or table_name in self.allowed)
 
 
 class ToolDataFilesystem(Protocol):
