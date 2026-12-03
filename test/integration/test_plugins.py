@@ -189,7 +189,6 @@ class TestVisualizationPluginsApi(FakeAIProviderTestCase):
             "messages": [
                 {"role": "user", "content": "hi"},
                 {"role": "assistant", "content": None, "reasoning_content": "thinking only"},
-                {"role": "tool", "tool_call_id": "call_1", "x_vendor": 1},
             ]
         }
         response = self._post_payload(payload)
@@ -328,6 +327,24 @@ class TestVisualizationPluginsApi(FakeAIProviderTestCase):
             response = self._post_payload(payload)
             self._assert_status_code_is(response, 400)
             assert "not well formed" in response.json()["error"]["message"]
+        assert not self.fake_ai_provider.requests
+
+    def test_tool_result_without_tool_call_refused(self):
+        self.fake_ai_provider.respond_completion()
+        tool_call = {"id": "call_1", "type": "function", "function": {"name": "get_histories", "arguments": "{}"}}
+        for messages in (
+            [{"role": "tool", "tool_call_id": "call_1", "content": "[]"}],
+            [
+                {"role": "assistant", "content": "", "tool_calls": [tool_call]},
+                {"role": "tool", "tool_call_id": "call_2", "content": "[]"},
+            ],
+            [
+                {"role": "tool", "tool_call_id": "call_1", "content": "[]"},
+                {"role": "assistant", "content": "", "tool_calls": [tool_call]},
+            ],
+        ):
+            payload = {"messages": [{"role": "user", "content": "hi"}, *messages]}
+            self._assert_status_code_is(self._post_payload(payload), 400)
         assert not self.fake_ai_provider.requests
 
     def test_named_tool_choice(self):
