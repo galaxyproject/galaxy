@@ -148,6 +148,7 @@ from galaxy.tools.parameters.grouping import (
     Conditional,
     ConditionalWhen,
     Repeat,
+    Section,
 )
 from galaxy.tools.parameters.meta import to_decoded_json
 from galaxy.tools.parameters.options import ParameterOption
@@ -2776,6 +2777,50 @@ def same_form_value(form_value: Any, default: Any) -> bool:
     return form_value == default
 
 
+def _conditional_state_warnings(
+    inputs: ToolInputsT, state: dict[str, Any], decoded: dict[str, Any], prefix: str = ""
+) -> dict[str, str]:
+    """Compare imported conditionals with the decoder's output to find lost branch values."""
+    warnings: dict[str, str] = {}
+    for input in inputs.values():
+        if not isinstance(input, (Conditional, Repeat, Section)):
+            continue
+        value = safe_loads(state.get(input.name))
+        decoded_value = decoded.get(input.name)
+        name = f"{prefix}{input.name}"
+        if isinstance(input, Conditional) and isinstance(value, dict) and isinstance(decoded_value, dict):
+            test_param = input.test_param
+            assert test_param is not None
+            if value.get(test_param.name) is None:
+                branch_keys = {key for case in input.cases for key in (case.inputs or {})}
+                # Runtime placeholders do not contain stored values to lose.
+                dropped = sorted(
+                    key
+                    for key in (value.keys() - decoded_value.keys()) & branch_keys
+                    if not is_runtime_value(value[key])
+                )
+                if dropped:
+                    keys = ", ".join(f"'{name}|{key}'" for key in dropped)
+                    warnings[f"{name}|{test_param.name}"] = (
+                        f"Conditional selector '{name}|{test_param.name}' was missing or null. "
+                        f"Values for {keys} were dropped while decoding the conditional state."
+                    )
+            if (current_case := decoded_value.get("__current_case__")) is not None:
+                warnings.update(
+                    _conditional_state_warnings(
+                        input.cases[current_case].inputs or {}, value, decoded_value, f"{name}|"
+                    )
+                )
+        elif isinstance(input, Repeat) and isinstance(value, list) and isinstance(decoded_value, list):
+            for item, decoded_item in zip(value, decoded_value):
+                if isinstance(item, dict):
+                    index = decoded_item["__index__"]
+                    warnings.update(_conditional_state_warnings(input.inputs, item, decoded_item, f"{name}_{index}|"))
+        elif isinstance(input, Section) and isinstance(value, dict) and isinstance(decoded_value, dict):
+            warnings.update(_conditional_state_warnings(input.inputs, value, decoded_value, f"{name}|"))
+    return warnings
+
+
 class ToolModule(WorkflowModule):
     type = "tool"
     name = "Tool"
@@ -2836,6 +2881,8 @@ class ToolModule(WorkflowModule):
         self.runtime_post_job_actions: dict[str, Any] = {}
         self.workflow_outputs: list[dict[str, Any]] = []
         self.version_changes: list[str] = []
+        self._conditional_state_warnings: dict[str, str] = {}
+        self._unvalidated_state: dict[str, Any] = {}
 
     # ---- Creating modules from various representations ---------------------
 
@@ -2953,6 +3000,20 @@ class ToolModule(WorkflowModule):
         return module
 
     # ---- Saving in various forms ------------------------------------------
+
+    def get_state(self, nested=True):
+        state = super().get_state(nested=nested)
+        if self._conditional_state_warnings:
+            # Keep the original groups until review so reload can still detect lost values.
+            state = {
+                **state,
+                **{name: value if nested else json.dumps(value) for name, value in self._unvalidated_state.items()},
+            }
+        return state
+
+    def get_tool_state(self):
+        # The editor reviews the decoded correction; persistence keeps the original until it is saved from the form.
+        return super().get_state(nested=False)
 
     def save_to_step(self, step: WorkflowStep, detached=False):
         super().save_to_step(step, detached=detached)
@@ -3132,12 +3193,16 @@ class ToolModule(WorkflowModule):
             # Parameters that only lacked a value get their default and are not upgrade problems, unless the tool
             # version changed: then they may be new or renamed parameters, so they stay upgrade messages.
             self.filled_defaults = {}
-            return self.tool.check_and_update_param_values(
+            messages = self.tool.check_and_update_param_values(
                 self.state.inputs,
                 self.trans,
                 workflow_building_mode=True,
                 filled_defaults=None if self.version_changes else self.filled_defaults,
             )
+            for name, warning in self._conditional_state_warnings.items():
+                messages[name] = f"{messages[name]} {warning}" if name in messages else warning
+                self.filled_defaults.pop(name, None)
+            return messages
 
     def add_dummy_datasets(self, connections: Iterable[InputConnection] | None = None, steps=None):
         if self.tool:
@@ -3181,7 +3246,16 @@ class ToolModule(WorkflowModule):
         Sub-classes should supply a `default_state` method which contains the
         initial state `dict` with key, value pairs for all available attributes.
         """
-        super().recover_state(state, **kwds)
+        state = dict(safe_loads(state) or {})
+        self._conditional_state_warnings = {}
+        self._unvalidated_state = {}
+        super().recover_state(state.copy(), **kwds)
+        if self.tool and not kwds.get("from_tool_form", False):
+            for name, input in self.tool.inputs.items():
+                warnings = _conditional_state_warnings({name: input}, state, self.state.inputs)
+                if warnings:
+                    self._conditional_state_warnings.update(warnings)
+                    self._unvalidated_state[name] = safe_loads(state[name])
         if kwds.get("fill_defaults", False) and self.tool:
             self.compute_runtime_state(self.trans, step=None, step_updates=None)
             self.augment_tool_state_for_input_connections(**kwds)
