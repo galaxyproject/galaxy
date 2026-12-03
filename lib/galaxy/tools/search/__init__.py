@@ -177,7 +177,9 @@ class ToolPanelViewSearch:
             # Help text parsed from the tool XML
             "help": TEXT(field_boost=config.tool_help_boost, analyzer=analysis.StemmingAnalyzer()),
             "labels": KEYWORD(field_boost=float(config.tool_label_boost)),
+            # Stored so a build can tell when a tool's curated tags changed
             "tool_tags": TEXT(
+                stored=True,
                 field_boost=float(config.tool_label_boost),
                 analyzer=analysis.KeywordAnalyzer(lowercase=True, commas=True),
             ),
@@ -223,13 +225,15 @@ class ToolPanelViewSearch:
 
         with self.index.reader() as reader:
             # Index ocasionally contains empty stored fields
-            self.indexed_tool_ids = {f["id"] for f in reader.all_stored_fields() if f}
+            indexed_tool_tags = {f["id"]: f.get("tool_tags", "") for f in reader.all_stored_fields() if f}
+        self.indexed_tool_ids = set(indexed_tool_tags)
 
         tool_ids_to_remove = self._get_tools_to_remove(tool_cache)
         tools_to_index = self._get_tool_list(
             toolbox,
             tool_cache,
         )
+        tools_to_index.extend(self._get_tools_with_changed_tags(toolbox, indexed_tool_tags, set(tool_ids_to_remove)))
 
         with AsyncWriter(self.index) as writer:
             for tool_id in tool_ids_to_remove:
@@ -294,6 +298,25 @@ class ToolPanelViewSearch:
 
         return tools_to_index
 
+    def _get_tools_with_changed_tags(
+        self, toolbox: "ToolBox", indexed_tool_tags: dict[str, str], tool_ids_to_remove: set[str]
+    ) -> list["Tool"]:
+        """Return indexed tools whose curated tags differ from the indexed ones.
+
+        Tags come from ``tool_tag_mappings_file``, which can change between
+        restarts while the tool itself, and so its place in the index, does not.
+        Tools are resolved through the toolbox, as in ``_get_tool_list``: for
+        revisions sharing one bare id the tool cache may hold an older one.
+        """
+        tools: list[Tool] = []
+        for tool_id, indexed_tags in indexed_tool_tags.items():
+            if tool_id in tool_ids_to_remove:
+                continue
+            tool = toolbox.get_tool(tool_id)
+            if tool and _tool_tags_field(tool.tool_tags) != indexed_tags:
+                tools.append(tool)
+        return tools
+
     def _create_doc(
         self,
         tool: "Tool",
@@ -331,7 +354,7 @@ class ToolPanelViewSearch:
         if tool.labels:
             add_doc_kwds["labels"] = unicodify(" ".join(tool.labels))
         if tool.tool_tags:
-            add_doc_kwds["tool_tags"] = unicodify(",".join(tool.tool_tags))
+            add_doc_kwds["tool_tags"] = _tool_tags_field(tool.tool_tags)
         if index_help:
             raw_help = tool.raw_help
             if raw_help:
@@ -388,3 +411,8 @@ class ToolPanelViewSearch:
         )
 
         return [hit["id"] for hit in hits]
+
+
+def _tool_tags_field(tool_tags: list[str]) -> str:
+    """Value of the ``tool_tags`` index field for a tool's curated tags."""
+    return unicodify(",".join(tool_tags))
