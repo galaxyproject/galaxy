@@ -263,6 +263,7 @@ class GalaxyAppConfigurationAttributes:
     sanitize_allowlist_file: str
     serve_xss_vulnerable_mimetypes: bool
     allowed_origin_hostnames: list[str]
+    anonymous_cors_routes: str
     trust_jupyter_notebook_conversion: bool
     debug: bool
     use_access_logging_middleware: bool

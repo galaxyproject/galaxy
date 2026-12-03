@@ -2552,6 +2552,16 @@ mapping:
           E.g. mysite.com,google.com,usegalaxy.org,/^[\w\.]*example\.com/
           See: https://developer.mozilla.org/en-US/docs/Web/HTTP/CORS
 
+      anonymous_cors_routes:
+        type: str
+        default: landings,dataset_bytes
+        required: false
+        desc: |
+          Groups of API routes that web pages on any other site can call, as a
+          comma-separated list. Galaxy never allows credentials on these routes.
+          Remove a group to turn it off. Leave the value empty to turn off all groups.
+          See https://docs.galaxyproject.org/en/master/admin/security.html#cross-origin-requests-cors
+
       trust_jupyter_notebook_conversion:
         type: bool
         default: false
