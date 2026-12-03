@@ -254,15 +254,15 @@ def test_hashicorp_vault_read_missing_returns_none_without_rewrite():
     inner.client.secrets.kv.v2.create_or_update_secret.assert_not_called()
 
 
-def test_hashicorp_vault_delete_removes_canonical_and_legacy_keys():
+def test_hashicorp_vault_delete_removes_all_versions():
     inner = _make_mocked_hashicorp_vault()
-    inner.client.secrets.kv.v2.delete_metadata_and_all_versions.side_effect = [None, hvac.exceptions.InvalidRequest()]
     vault = VaultKeyValidationWrapper(VaultKeyPrefixWrapper(inner, prefix="/galaxy"))
 
     UserVaultWrapper(vault, MagicMock(id=1)).delete_secret("preferences/token")
 
-    paths = [c.kwargs["path"] for c in inner.client.secrets.kv.v2.delete_metadata_and_all_versions.call_args_list]
-    assert paths == ["galaxy/user/1/preferences/token", "/galaxy/user/1/preferences/token"]
+    inner.client.secrets.kv.v2.delete_metadata_and_all_versions.assert_called_once_with(
+        path="galaxy/user/1/preferences/token"
+    )
     inner.client.secrets.kv.v2.create_or_update_secret.assert_not_called()
 
 
