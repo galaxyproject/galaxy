@@ -9,6 +9,8 @@
     ]]></command>
     <inputs>
         <param name="input_1" type="data" format="txt" />
+        <!-- Not used by the command. A collection whose datatypes are not resolved yet delays a workflow step. -->
+        <param name="input_2" type="data_collection" collection_type="list" format="txt" optional="true" />
     </inputs>
     <outputs>
         <data name="out_tabular" format="tabular">

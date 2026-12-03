@@ -22,6 +22,7 @@ from boltons.iterutils import remap
 from packaging.version import Version
 
 from galaxy import model
+from galaxy.datatypes.data import DatatypeConverterNotFoundException
 from galaxy.exceptions import (
     ToolInputsNotOKException,
     ToolInputsNotReadyException,
@@ -81,6 +82,14 @@ SetJobParamsT: TypeAlias = Callable[[dict[str, Any]], None]
 WorkflowResourceParametersT = dict[str, Any]
 DatasetCollectionElementsSliceT = dict[str, model.DatasetCollectionElement]
 DEFAULT_USE_CACHED_JOB = False
+# Datatypes of datasets whose upload has not determined their datatype yet.
+UNRESOLVED_EXTENSIONS = ("auto", "_sniff_")
+# Raised before a conversion job is created.
+CONVERSION_NOT_POSSIBLE_EXCEPTIONS = (
+    model.NoConverterException,
+    model.ConverterDependencyException,
+    DatatypeConverterNotFoundException,
+)
 DEFAULT_PREFERRED_OBJECT_STORE_ID: str | None = None
 DEFAULT_RERUN_REMAP_JOB_ID: int | None = None
 DEFAULT_JOB_CALLBACK: JobCallbackT | None = None
@@ -831,15 +840,19 @@ class ExecutionTracker:
 
         def job_dataset(param: DataToolParameter, value):
             if isinstance(value, model.DatasetCollectionElement) and value.hda:
+                if value.hda.ext in UNRESOLVED_EXTENSIONS:
+                    # A step delayed after this keeps its output collections, and its jobs
+                    # get the resolved datatype. Leave the element, which keeps the outputs.
+                    return value
                 value = value.hda
             if isinstance(value, model.DatasetInstance):
                 try:
                     value = implicitly_converted_dataset(
                         self.trans, value, param.formats, params, history, use_cached_job
                     )
-                except Exception:
-                    # The job that gets this input reports why the conversion failed.
-                    log.debug("Failed to convert an input of tool %s for its output filters", self.tool.id)
+                except CONVERSION_NOT_POSSIBLE_EXCEPTIONS as e:
+                    # The job that gets this input fails on the same error and reports it.
+                    log.debug("Cannot convert an input of tool %s for its output filters: %s", self.tool.id, e)
             return value
 
         def visitor(input, value, **kwargs):

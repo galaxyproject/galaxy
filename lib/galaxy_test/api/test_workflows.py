@@ -9631,11 +9631,13 @@ test_data:
             self._assert_single_output_collection(contents, tool_step)
             assert [job["state"] for job in tool_step["jobs"]] == ["ok", "ok"], tool_step
 
-    def _fetch_slow_auto_hdas(self, history_id: str, test_http_server) -> list[dict[str, Any]]:
+    def _fetch_slow_auto_hdas(
+        self, history_id: str, test_http_server, body: str = "chr1\t147962192\t147962580\n"
+    ) -> list[dict[str, Any]]:
         urls = [
             test_http_server.get_url(
                 remote_url="https://raw.githubusercontent.com/galaxyproject/galaxy/release_26.0/test-data/1.bed",
-                body="chr1\t147962192\t147962580\n",
+                body=body,
                 sleep_ms=3000,
             )
             for _ in range(2)
@@ -10690,6 +10692,54 @@ test_data:
         for converter_job in converter_jobs:
             job_details = self.dataset_populator.get_job_details(converter_job["id"], full=True).json()
             assert "__workflow_invocation_uuid__" in job_details["params"]
+
+    @skip_without_tool("output_filter_on_input_ext")
+    def test_delayed_map_over_keeps_output_filtered_on_unresolved_input_ext(self, test_http_server):
+        # The step creates its output collections and is then delayed, because the datatypes of
+        # the collection input are not resolved yet. Its jobs are created once they are, and get
+        # tabular inputs. The collection of out_tabular must not be filtered out on 'auto'.
+        with self.dataset_populator.test_history() as history_id:
+            slow_hdas = self._fetch_slow_auto_hdas(history_id, test_http_server, body="a\tb\nc\td\n")
+            create_response = self._post(
+                "dataset_collections",
+                {
+                    "history_id": history_id,
+                    "instance_type": "history",
+                    "collection_type": "list",
+                    "copy_elements": True,
+                    "element_identifiers": [
+                        {"name": f"element{i}", "src": "hda", "id": hda["id"]} for i, hda in enumerate(slow_hdas)
+                    ],
+                },
+                json=True,
+            )
+            self._assert_status_code_is(create_response, 200)
+            workflow_id = self.workflow_populator.upload_yaml_workflow("""
+class: GalaxyWorkflow
+inputs:
+  input_list:
+    type: collection
+    collection_type: list
+steps:
+  output_filter:
+    tool_id: output_filter_on_input_ext
+    in:
+      input_1: input_list
+      input_2: input_list
+""")
+            invocation_response = self.workflow_populator.invoke_workflow(
+                workflow_id, history_id=history_id, inputs={"0": {"src": "hdca", "id": create_response.json()["id"]}}
+            )
+            self._assert_status_code_is(invocation_response, 200)
+            invocation_id = invocation_response.json()["id"]
+            self.workflow_populator.wait_for_invocation(workflow_id, invocation_id)
+            invocation = self.workflow_populator.get_invocation(invocation_id, step_details=True)
+            tool_step = next(step for step in invocation["steps"] if step["order_index"] == 1)
+            assert len(tool_step["jobs"]) == 2, tool_step
+            assert "out_tabular" in tool_step["output_collections"], tool_step
+            out_tabular_id = tool_step["output_collections"]["out_tabular"]["id"]
+            out_tabular = self._get(f"histories/{history_id}/contents/dataset_collections/{out_tabular_id}").json()
+            assert all(element["object"] for element in out_tabular["elements"]), out_tabular
 
     @skip_without_tool("cat")
     def test_run_rename_on_mapped_over_collection(self):
