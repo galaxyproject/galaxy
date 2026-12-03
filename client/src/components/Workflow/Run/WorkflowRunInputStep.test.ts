@@ -18,7 +18,7 @@ vi.mock("./services", () => ({
 vi.mock("@/components/Form/FormDisplay.vue", () => ({
     default: {
         name: "FormDisplay",
-        props: ["inputs", "validationScrollTo"],
+        props: ["inputs", "warnings", "validationScrollTo"],
         render: () => h("div"),
     },
 }));
@@ -59,6 +59,18 @@ describe("WorkflowRunInputStep", () => {
         const inputs = wrapper.findComponent({ name: "FormDisplay" }).props("inputs");
         expect(inputs).toEqual([{ name: "input", type: "text", value: "", flavor: "module", hide_label: true }]);
         expect(wrapper.find("[step-label='my_param']").exists()).toBe(true);
+    });
+
+    it("passes warnings the server attached to the step inputs to the form", () => {
+        const warning =
+            "Workflow input 'count' has an invalid default value (9): Value ('9') must fulfill (1 <= value <= 5).";
+        const wrapper = mountStep({ inputs: [{ name: "input", type: "integer", value: "9", warning }] });
+        expect(wrapper.findComponent({ name: "FormDisplay" }).props("warnings")).toEqual({ input: warning });
+    });
+
+    it("passes no warnings when the step inputs carry none", () => {
+        const wrapper = mountStep();
+        expect(wrapper.findComponent({ name: "FormDisplay" }).props("warnings")).toBeNull();
     });
 
     it("rebuilds the local inputs when the step inputs are replaced", async () => {
