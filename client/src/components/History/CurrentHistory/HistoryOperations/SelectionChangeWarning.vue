@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { BLink, BProgress } from "bootstrap-vue";
+import { BLink } from "bootstrap-vue";
 import { storeToRefs } from "pinia";
 import { ref, watch } from "vue";
 
 import { useUserFlagsStore } from "@/stores/userFlagsStore";
 
 import GAlert from "@/components/BaseComponents/GAlert.vue";
+import GProgress from "@/components/BaseComponents/GProgress.vue";
 
 interface Props {
     querySelectionBreak: boolean;
@@ -47,7 +48,13 @@ watch(
         @dismiss-count-down="dismissCountDown = $event">
         <b>Please notice your selection has changed.</b> Manually unselecting items or adding new ones will disable the
         `select all` status.
-        <BProgress variant="info" :max="dismissSecs" :value="dismissCountDown" height="4px" />
+        <GProgress
+            aria-label="Time left before this notice closes"
+            height="6px"
+            variant="info"
+            :max="dismissSecs"
+            :show-progress="false"
+            :value="dismissCountDown" />
         <BLink @click="onDoNotShowAgain">Do not show again</BLink>
     </GAlert>
 </template>
