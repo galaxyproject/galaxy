@@ -10683,8 +10683,10 @@ test_data:
             tool_id="output_filter_on_converted_input_ext",
         )
         assert set(invocation["steps"][1]["output_collections"]) == {"out_tabular"}
-        assert invocation["state"] != "failed"
+        # The invocation completes once its jobs are done, which can be before it is read here.
+        assert invocation["state"] in ("scheduled", "completed")
         assert not invocation["messages"]
+        assert len(invocation["steps"][2]["jobs"]) == 2
         self.dataset_populator.wait_for_history(history_id, assert_ok=True)
         # Each input is converted once, by a job that belongs to the invocation like the jobs of the step.
         converter_jobs = self.dataset_populator.history_jobs_for_tool(history_id, "CONVERTER_fasta_to_tabular")
@@ -10738,7 +10740,11 @@ steps:
             assert len(tool_step["jobs"]) == 2, tool_step
             assert "out_tabular" in tool_step["output_collections"], tool_step
             out_tabular_id = tool_step["output_collections"]["out_tabular"]["id"]
-            out_tabular = self._get(f"histories/{history_id}/contents/dataset_collections/{out_tabular_id}").json()
+            # Both jobs end in error: the step also keeps the collection of out_txt, which the jobs
+            # filter out, and metadata setup fails on its empty elements. So the history is not ok.
+            out_tabular = self.dataset_populator.get_history_collection_details(
+                history_id, content_id=out_tabular_id, assert_ok=False
+            )
             assert all(element["object"] for element in out_tabular["elements"]), out_tabular
 
     @skip_without_tool("cat")
