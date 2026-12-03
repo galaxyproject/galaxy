@@ -75,11 +75,11 @@ class Vault(abc.ABC):
         """
         Eliminate a secret from the target vault.
 
-        Ideally the entry in the target source if removed, but by default the secret is
-        simply overwritten with the empty string as its value.
+        Ideally the entry in the target source is removed, but by default the secret is
+        simply overwritten with the empty string as its value. Deleting a key that was
+        never written is not an error.
 
-        :param key: The key to write to. Typically a hierarchical path such as `/galaxy/user/1/preferences/editor`
-        :param value: The value to write, such as 'vscode'
+        :param key: The key to delete. Typically a hierarchical path such as `/galaxy/user/1/preferences/editor`
         :return:
         """
         self.write_secret(key, "")
@@ -188,6 +188,25 @@ class HashicorpVault(Vault):
             )
             raise
 
+    def delete_secret(self, key: str) -> None:
+        # Overwriting the value would keep the secret in the earlier versions of the key.
+        try:
+            self.client.secrets.kv.v2.delete_metadata_and_all_versions(path=key)
+        except hvac.exceptions.Forbidden:
+            log.warning(
+                "Permission denied deleting secret at key: %s, overwriting it instead. Earlier versions of "
+                "the secret are kept. Allow the Vault token to delete the key's metadata to remove them.",
+                key,
+            )
+            super().delete_secret(key)
+            return
+        # A secret written by Galaxy <= 26.0 and not read since may still be at the legacy key,
+        # which Vault 2.0 rejects.
+        try:
+            self.client.secrets.kv.v2.delete_metadata_and_all_versions(path=f"/{key}")
+        except (hvac.exceptions.InvalidPath, hvac.exceptions.InvalidRequest):
+            pass
+
     def list_secrets(self, key: str) -> list[str]:
         raise NotImplementedError()
 
@@ -233,9 +252,9 @@ class DatabaseVault(Vault):
         self._update_or_create(key=key, value=token.decode("utf-8"))
 
     def delete_secret(self, key: str) -> None:
-        vault_entry = self.sa_session.query(model.Vault).filter_by(key=key).first()
-        self.sa_session.delete(vault_entry)
-        self.sa_session.flush()
+        if vault_entry := self._get_vault_value(key):
+            self.sa_session.delete(vault_entry)
+            self.sa_session.commit()
 
     def list_secrets(self, key: str) -> list[str]:
         raise NotImplementedError()
@@ -258,6 +277,9 @@ class UserVaultWrapper(Vault):
 
     def write_secret(self, key: str, value: str) -> None:
         return self.vault.write_secret(f"user/{self.user.id}/{key}", value)
+
+    def delete_secret(self, key: str) -> None:
+        return self.vault.delete_secret(f"user/{self.user.id}/{key}")
 
     def list_secrets(self, key: str) -> list[str]:
         raise NotImplementedError()
@@ -295,6 +317,10 @@ class VaultKeyValidationWrapper(Vault):
         key = self.normalize_key(key)
         return self.vault.write_secret(key, value)
 
+    def delete_secret(self, key: str) -> None:
+        key = self.normalize_key(key)
+        return self.vault.delete_secret(key)
+
     def list_secrets(self, key: str) -> list[str]:
         raise NotImplementedError()
 
@@ -328,6 +354,9 @@ class VaultKeyPrefixWrapper(Vault):
 
     def write_secret(self, key: str, value: str) -> None:
         return self.vault.write_secret(self._prefixed(key), value)
+
+    def delete_secret(self, key: str) -> None:
+        return self.vault.delete_secret(self._prefixed(key))
 
     def list_secrets(self, key: str) -> list[str]:
         raise NotImplementedError()
