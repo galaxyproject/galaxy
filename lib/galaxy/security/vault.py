@@ -200,8 +200,9 @@ class HashicorpVault(Vault):
             )
             super().delete_secret(key)
             return
-        # A secret written by Galaxy <= 26.0 and not read since may still be at the legacy key,
-        # which Vault 2.0 rejects.
+        # A secret written by Galaxy <= 26.0 and not read since may still be at the legacy key.
+        # Vault 1.x stores it apart from the canonical key. Vault 2.0 redirects the legacy path
+        # to the canonical one, so such a key can't be reached there, as when reading it.
         try:
             self.client.secrets.kv.v2.delete_metadata_and_all_versions(path=f"/{key}")
         except (hvac.exceptions.InvalidPath, hvac.exceptions.InvalidRequest):
