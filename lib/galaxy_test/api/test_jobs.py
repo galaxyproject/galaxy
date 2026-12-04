@@ -868,19 +868,16 @@ steps:
                 )
                 assert not dataset["annotation"]
 
-    def test_create_job_rejects_oversized_annotation(self):
+    def test_create_job_rejects_invalid_annotation(self):
         with self.dataset_populator.test_history() as history_id:
-            response = self.dataset_populator.tool_request_raw(
-                tool_id="cat1", inputs={}, history_id=history_id, annotation="x" * (MAX_ANNOTATION_SIZE + 1)
-            )
-            self._assert_status_code_is(response, 400)
-
-    def test_create_job_rejects_annotation_with_nul(self):
-        with self.dataset_populator.test_history() as history_id:
-            response = self.dataset_populator.tool_request_raw(
-                tool_id="cat1", inputs={}, history_id=history_id, annotation="a\x00b"
-            )
-            self._assert_status_code_is(response, 400)
+            hda = self.dataset_populator.new_dataset(history_id, content="a\n", wait=True)
+            for annotation in ["x" * (MAX_ANNOTATION_SIZE + 1), "a\x00b"]:
+                # Valid inputs, so that only the annotation can be refused.
+                response = self.dataset_populator.tool_request_raw(
+                    tool_id="cat1", inputs=_plain_inputs(hda["id"]), history_id=history_id, annotation=annotation
+                )
+                self._assert_status_code_is(response, 400)
+                assert "annotation" in response.text
 
     def _hack_to_skip_test_if_state_ok(self, job_state):
         if job_state().json()["state"] == "ok":
