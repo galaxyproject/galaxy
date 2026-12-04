@@ -361,6 +361,7 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
                 for name, spec in data.datatype.metadata_spec.items()
                 if not spec.get("readonly") and name in payload
             ]
+            message = "Attributes updated."
             if not self._is_in_use(data):
                 for name, spec in editable_metadata:
                     setattr(data.metadata, name, spec.unwrap(payload.get(name) or None))
@@ -368,12 +369,9 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
                 # if setting metadata previously failed and all required elements have now been set, clear the failed state.
                 if data.state == Dataset.states.FAILED_METADATA and not data.missing_meta():
                     data.set_metadata_success_state()
-                message = f"Attributes updated. {message}" if message else "Attributes updated."
             elif editable_metadata:
                 message = "Attributes updated, but metadata could not be changed because this dataset is currently being used as input or output. You must cancel or wait for these jobs to complete before changing metadata."
                 status = "warning"
-            else:
-                message = "Attributes updated."
             trans.sa_session.commit()
         elif operation in ("datatype", "datatype_detect", "autodetect") and self._is_in_use(data):
             # Checked here because copies of a running job's outputs pass the managers' in-use checks.
