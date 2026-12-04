@@ -31,7 +31,7 @@ A directory that isn't a valid collection is logged at error level (`tool patche
 
 ## Release gating
 
-Each patch records the first Galaxy release series whose changes it needs. On an older Galaxy its patch state is `skipped` and the tool loads unchanged. The project's patches for changes made in Galaxy 26.1, for example, are all `skipped` on this release, so a server can list the collection ahead of an upgrade.
+Each patch records the first Galaxy release series whose changes it needs. On an older Galaxy its patch state is `skipped` and the tool loads unchanged, so a server can list the collection ahead of an upgrade.
 
 ## Choosing which patches apply
 
