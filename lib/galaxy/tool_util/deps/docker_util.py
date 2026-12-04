@@ -60,12 +60,6 @@ def build_docker_cache_command(image: str, **kwds) -> str:
     return cache_command
 
 
-# A Go template understood by Docker, Podman (and other docker-compatible CLIs). Do not use the
-# magic value "json" here: Docker emits one JSON object per line, while Podman emits a single
-# JSON array whose objects use different keys (Names/RepoTags instead of Repository/Tag).
-DOCKER_IMAGES_LIST_FORMAT = "{{.Repository}}:{{.Tag}}"
-
-
 def build_docker_images_command(truncate=True, format: str | None = None, **kwds) -> str | list[str]:
     args = []
     if not truncate:
@@ -73,21 +67,6 @@ def build_docker_images_command(truncate=True, format: str | None = None, **kwds
     if format:
         args.extend(["--format", format])
     return command_shell("images", args, **kwds)
-
-
-def parse_docker_images_output(output: str) -> list[str]:
-    """Parse ``docker images`` output produced with ``DOCKER_IMAGES_LIST_FORMAT``.
-
-    Every non-empty output line is one ``repository:tag`` identifier. Order is preserved and
-    repeated identifiers (Podman lists an image once per name) are collapsed. Dangling images are
-    reported as ``<none>:<none>`` and are dropped here.
-    """
-    identifiers = []
-    for line in output.splitlines():
-        line = line.strip()
-        if line and not line.startswith("<none>"):
-            identifiers.append(line)
-    return list(dict.fromkeys(identifiers))
 
 
 def build_docker_load_command(**kwds) -> str | list[str]:
