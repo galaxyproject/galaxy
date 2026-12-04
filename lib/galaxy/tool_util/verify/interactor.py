@@ -66,6 +66,7 @@ from galaxy.tool_util_models.tool_source import (
 )
 from galaxy.util import requests
 from galaxy.util.bunch import Bunch
+from galaxy.util.checkers import ZIP_LEADING_SIGNATURES
 from galaxy.util.compression_utils import CompressedFile
 from galaxy.util.hash_util import (
     memory_bound_hexdigest,
@@ -704,7 +705,7 @@ class GalaxyInteractorApi:
                     prefix = os.path.basename(filename)
                     path = tempfile.mkdtemp(prefix=prefix)
                     fileobj = io.BytesIO(response.content)
-                    if zipfile.is_zipfile(fileobj):
+                    if response.content[:4] in ZIP_LEADING_SIGNATURES and zipfile.is_zipfile(fileobj):
                         with zipfile.ZipFile(fileobj) as contents:
                             contents.extractall(path=path)
                     else:

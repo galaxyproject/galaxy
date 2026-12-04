@@ -5,6 +5,7 @@ import io
 import os
 import socket
 import struct
+import tarfile
 import threading
 import time
 import zipfile
@@ -247,6 +248,22 @@ def test_directory_input_is_downloaded_under_force_path_paste(interactor, mocked
     assert _read_staged(staged, "reference.ann") == "index contents"
     assert staged["client_local"] is True
     assert "location" not in staged
+
+
+def test_directory_download_reads_tar_ending_in_zip_as_tar(interactor, mocked):
+    # Galaxy < 21.01 sends directories as tars; a zip stored last in one must not be taken for the archive.
+    inner_zip = io.BytesIO()
+    with zipfile.ZipFile(inner_zip, "w") as zf:
+        zf.writestr("inner.txt", "inner")
+    archive = io.BytesIO()
+    with tarfile.open(fileobj=archive, mode="w") as tf:
+        for name, content in (("reference.ann", b"index contents"), ("inner.zip", inner_zip.getvalue())):
+            info = tarfile.TarInfo(name)
+            info.size = len(content)
+            tf.addfile(info, io.BytesIO(content))
+    _mock_test_data_download(mocked, body=archive.getvalue())
+    path = interactor.test_data_download("some_tool", "test-cache", mode="directory", path_only=True)
+    assert sorted(os.listdir(path)) == ["inner.zip", "reference.ann"]
 
 
 def test_directory_input_falls_back_to_local_test_data(tmp_path, mocked):
