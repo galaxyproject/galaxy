@@ -76,8 +76,15 @@ jobs:
     <<: *set_workdir
     steps:
       - *restore_repo_cache
-      - run: sudo apt-get update
-      - run: sudo apt-get install -y libxml2-utils
+      - run:
+          name: Install libxml2-utils
+          command: |-
+              # apt keeps redrawing "0% [Working]" while stalled, so no_output_timeout never fires; bound each attempt by wall clock instead.
+              for attempt in 1 2 3; do
+                  sudo timeout -k 10 180 sh -c 'apt-get -q update && apt-get -q install -y libxml2-utils' && exit 0
+                  echo "apt attempt ${attempt} failed or timed out"
+              done
+              exit 1
       - *install_tox
       - run: tox -e validate_test_tools
 workflows:
