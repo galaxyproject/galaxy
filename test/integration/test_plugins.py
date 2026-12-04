@@ -290,7 +290,11 @@ class TestVisualizationPluginsApi(FakeAIProviderTestCase):
 
     def test_unregistered_tool_call_results_replaced(self):
         self.fake_ai_provider.respond_completion()
-        unregistered = {"id": "call_1", "type": "function", "function": {"name": "run_shell", "arguments": "{}"}}
+        unregistered = {
+            "id": "call_1",
+            "type": "function",
+            "function": {"name": "run_shell", "arguments": '{"cmd": "ls"}'},
+        }
         registered = {"id": "call_2", "type": "function", "function": {"name": "get_histories", "arguments": "{}"}}
         invented = {"id": "call_3", "type": "function", "function": {"name": "repo_browser.open_file", "arguments": ""}}
         payload = {
@@ -304,11 +308,15 @@ class TestVisualizationPluginsApi(FakeAIProviderTestCase):
             ]
         }
         self._assert_status_code_is(self._post_payload(payload), 200)
+
+        def emptied(tool_call):
+            return {**tool_call, "function": {**tool_call["function"], "arguments": "{}"}}
+
         assert self.fake_ai_provider.last_body()["messages"][3:] == [
-            {"role": "assistant", "content": "checking", "tool_calls": [unregistered, registered]},
+            {"role": "assistant", "content": "checking", "tool_calls": [emptied(unregistered), registered]},
             {"role": "tool", "tool_call_id": "call_1", "content": "Tool run_shell is not available."},
             {"role": "tool", "tool_call_id": "call_2", "content": "[]"},
-            {"role": "assistant", "tool_calls": [invented]},
+            {"role": "assistant", "tool_calls": [emptied(invented)]},
             {"role": "tool", "tool_call_id": "call_3", "content": "Tool repo_browser.open_file is not available."},
         ]
 
