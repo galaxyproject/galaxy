@@ -572,19 +572,11 @@ class TestHistoriesApi(ApiTestCase, BaseHistories):
             with_nul = dict(name="With NUL", annotation="a\x00b")
             self._assert_status_code_is(self._post("histories", data=with_nul, json=as_json), 400)
 
-    def test_import_history_with_annotation(self):
-        history_id = self.dataset_populator.new_history(name=f"for_importing_{uuid4()}")
-        self.dataset_populator.make_public(history_id)
-        archive_source = self.dataset_populator.export_url(history_id, {}, check_download=True)
-        annotation = "Imported for the reanalysis"
-        unnamed = dict(archive_source=archive_source, archive_type="url", annotation=annotation)
-        # Without a name, no history is created that the annotation could go on.
-        self._assert_status_code_is(self._post("histories", data=unnamed), 400)
-        response = self._post("histories", data=dict(unnamed, name=f"import_target_{uuid4()}"))
-        self._assert_status_code_is(response, 200)
-        job = response.json()
-        assert self._show(job["history_id"])["annotation"] == annotation
-        self.dataset_populator.wait_for_job(job["id"], assert_ok=True)
+    def test_import_history_refuses_annotation(self):
+        # The history an import fills isn't the one created for `name`, so neither could carry the annotation.
+        for named in [{}, dict(name=f"import_target_{uuid4()}")]:
+            payload = dict(archive_source="https://example.org/history.tar.gz", annotation="Imported", **named)
+            self._assert_status_code_is(self._post("histories", data=payload), 400)
 
     def test_copy_history_with_annotation(self):
         history_id = self._post("histories", data=dict(name="Source", annotation="Original"), json=True).json()["id"]
