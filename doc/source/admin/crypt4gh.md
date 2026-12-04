@@ -129,9 +129,41 @@ decrypts and encrypts the data. The following are **outside** the protection:
   routes, holding a header encrypted to a compute key, can re-encrypt it to a key
   of its choice. With the encrypted dataset, that's the plaintext of the whole
   dataset, until the compute keypair expires. Restrict which hosts can reach these
-  routes (see [Compute service](#compute-service)) and isolate jobs from each other.
-  Without containers, tools can read the compute headers of their inputs in the job
-  directory.
+  routes (see [Compute service](#compute-service)), and protect what lets a process
+  use them (see [What deployers must protect](#what-deployers-must-protect)).
+
+## What deployers must protect
+
+Once Galaxy hands a protected job to the compute hosts, protecting its files, the
+credentials of the job script and the hosts themselves is the responsibility of
+whoever runs the compute hosts. Galaxy reduces the exposure, by keeping the
+protection plan out of the tool's reach and removing the job directory, but can't
+enforce it. On the compute hosts, protect:
+
+- **The protection plans**, with the compute headers of the inputs: in the job
+  directory's `configs/` until the inputs are decrypted, then in `_protected/`,
+  and in the job script's backup of `configs/`, `_configs/`. The job's report on
+  its outputs, `metadata/outputs_populated/protection.json`, holds their compute
+  headers. A compute header, with the encrypted dataset and a call to the compute
+  service, gives the plaintext of the whole dataset until its compute keypair
+  expires, also after the job.
+- **The decrypted data**: `_protected/inputs/`, what the tool writes in the job
+  directory, and files tools write elsewhere, such as in `$TMPDIR`.
+- **The client key for the compute service** (`crypt4gh_recryptor_client_key`).
+  Mutual TLS authenticates whoever holds the key, not Galaxy's code: anything that
+  can read it can call `/recrypt_header_to_job_key`. Make it readable only by the
+  system users running the jobs, never mount it into tool containers, and run
+  every job on hosts holding it in a container, not only protected ones. The key
+  outlives any job: rotate it, and revoke its certificate when a compute host may
+  be compromised.
+- **`/recrypt_header_to_job_key`**, which re-encrypts any compute header to a key
+  of the caller's choice. Only the compute hosts must reach it, see
+  [Compute service](#compute-service). `/recrypt_header_to_user_key` only
+  re-encrypts to the key of the user who authorized the dataset.
+
+Removing the job directory is best effort: plans and plaintext a crashed job left
+behind are the compute deployer's to protect and remove, see
+[Plaintext left behind](#plaintext-left-behind).
 
 ## Deployment requirements
 
@@ -144,7 +176,9 @@ covered by that support.
 - **Job isolation.** Jobs must not be able to read each other's job directories,
   including the protection plans and decrypted inputs in them: run jobs as the real
   user, in containers, or on Pulsar. The job files are only readable by their owner,
-  which doesn't separate jobs running as the same system user.
+  which doesn't separate jobs running as the same system user. When the compute
+  hosts hold a client key for the compute service, tools must run in containers
+  anyway, see [What deployers must protect](#what-deployers-must-protect).
 - **No network egress** from jobs, and a vetted set of tools on the destinations
   that run protected jobs. Use [TPV](https://total-perspective-vortex.readthedocs.io/)
   or tool destination rules to route jobs reading encrypted datasets to them.
@@ -293,6 +327,7 @@ execution:
       runner: slurm
       metadata_strategy: extended
       outputs_to_working_directory: true
+      docker_enabled: true
       crypt4gh_recryptor_url: https://recryptor.internal.example.org:61358
       crypt4gh_recryptor_ca_cert: /etc/galaxy/recryptor-ca.pem
       crypt4gh_recryptor_client_cert: /etc/galaxy/recryptor-client.pem
@@ -520,9 +555,11 @@ session keys at debug level.
 
 Removing the decrypted data is best effort. Nothing runs on a compute host that
 crashes, loses power or is cut off from Galaxy while a protected job runs: its
-decrypted inputs, and whatever the tool wrote in the job directory, stay on the
-host's disk until someone removes them. Files tools write outside the job
-directory, such as in `$TMPDIR`, are never removed by Galaxy.
+decrypted inputs, its protection plan with the compute headers, and whatever the
+tool wrote in the job directory, stay on the host's disk until someone removes
+them. Files tools write outside the job directory, such as in `$TMPDIR`, are never
+removed by Galaxy. Protecting and removing this residual data is the
+responsibility of whoever runs the compute hosts.
 
 Rather than relying on removal alone, make leftover plaintext unreadable or short
 lived on the compute hosts:
@@ -534,7 +571,9 @@ lived on the compute hosts:
   dm-crypt), so data left after a crash can't be read.
 - Set `tmp_dir: true` on destinations running protected jobs, so temporary files
   of tools are created in the job directory and removed with it.
-- Periodically remove `_protected` directories of jobs that are no longer running.
+- Periodically remove the job directories of protected jobs that are no longer
+  running, or at least their `_protected` and `_configs` directories,
+  `configs/protection_plan.json` and `metadata/outputs_populated/protection.json`.
 
 ## Telling users
 
