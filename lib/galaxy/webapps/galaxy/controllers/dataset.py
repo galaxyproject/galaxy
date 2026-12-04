@@ -164,7 +164,7 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
                 )
             self._ensure_not_being_uploaded(data)
             # Name, info and annotation can always be edited; the rest waits for jobs using the dataset to finish.
-            in_use = not data.ok_to_edit_metadata()
+            in_use = self._is_in_use(data)
             # let's not overwrite the imported datatypes module with the variable datatypes?
             # the built-in 'id' is overwritten in lots of places as well
             ldatatypes = [
@@ -361,7 +361,7 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
                 for name, spec in data.datatype.metadata_spec.items()
                 if not spec.get("readonly") and name in payload
             ]
-            if data.ok_to_edit_metadata():
+            if not self._is_in_use(data):
                 for name, spec in editable_metadata:
                     setattr(data.metadata, name, spec.unwrap(payload.get(name) or None))
                 data.datatype.after_setting_metadata(data)
@@ -440,6 +440,11 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
         job = data.dataset.job
         if job and job.tool_id in ("__DATA_FETCH__", "upload1") and job.state not in Job.terminal_states:
             raise MessageException("Please wait until this dataset finishes uploading before attempting to edit it.")
+
+    @staticmethod
+    def _is_in_use(data: HistoryDatasetAssociation) -> bool:
+        # Copies of a job's outputs have no job association of their own, so their state is checked too.
+        return data.state in Dataset.non_ready_states or not data.ok_to_edit_metadata()
 
     def _get_dataset_for_edit(self, trans: GalaxyWebTransaction, dataset_id):
         if dataset_id is not None:
