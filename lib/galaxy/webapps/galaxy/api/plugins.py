@@ -112,8 +112,8 @@ class ChatTool(BaseModel):
 def _message(message: dict[str, Any], registered_tools: dict[str, Any], tool_calls: dict[str, str]) -> dict[str, Any]:
     """Rebuilds a message from its role, text, tool calls and the id of a tool call it answers.
 
-    Records each tool call's name by id in ``tool_calls``. A tool message that answers a call to an unregistered tool
-    gets a fixed text in place of the client's content.
+    Records each tool call's name by id in ``tool_calls``. A call to an unregistered tool keeps its name but gets empty
+    arguments, and a tool message that answers it gets a fixed text in place of the client's content.
     """
     rebuilt: dict[str, Any] = {"role": message["role"]}
     content = message.get("content")
@@ -131,6 +131,8 @@ def _message(message: dict[str, Any], registered_tools: dict[str, Any], tool_cal
             if not (isinstance(name, str) and isinstance(arguments, str) and isinstance(tool_call_id, str)):
                 raise ValueError(f"Tool call is not well formed: {name}.")
             tool_calls[tool_call_id] = name
+            if name not in registered_tools:
+                arguments = "{}"
             rebuilt_calls.append(
                 {"id": tool_call_id, "type": "function", "function": {"name": name, "arguments": arguments}}
             )
