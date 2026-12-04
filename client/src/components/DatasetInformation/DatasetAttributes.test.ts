@@ -14,7 +14,7 @@ const DATASET_ID = "dataset_id";
 const localVue = getLocalVue();
 const { server, http } = useServerMock();
 
-async function mountDatasetAttributes(conversion_disable = false) {
+async function mountDatasetAttributes({ conversion_disable = false, in_use = false, metadata_disable = false } = {}) {
     const pinia = createTestingPinia({ createSpy: vi.fn, stubActions: false });
     setActivePinia(pinia);
 
@@ -28,7 +28,9 @@ async function mountDatasetAttributes(conversion_disable = false) {
                 return HttpResponse.json({
                     attribute_inputs: [{ name: "attribute_text", type: "text" }],
                     conversion_inputs: [{ name: "conversion_text", type: "text" }],
-                    conversion_disable: conversion_disable,
+                    conversion_disable,
+                    in_use,
+                    metadata_disable,
                     datatype_inputs: [{ name: "datatype_text", type: "text" }],
                     permission_inputs: [{ name: "permission_text", type: "text" }],
                 });
@@ -123,7 +125,7 @@ describe("DatasetAttributes", () => {
     });
 
     it("check rendering without conversion option", async () => {
-        const wrapper = await mountDatasetAttributes(true);
+        const wrapper = await mountDatasetAttributes({ conversion_disable: true });
 
         // 5 form buttons (GTabs nav uses <a> tags, not buttons)
         expect(wrapper.findAll("button").length).toBe(5);
@@ -133,6 +135,23 @@ describe("DatasetAttributes", () => {
         expect(wrapper.findAll("#permission_text").length).toBe(1);
         expect(wrapper.findAll(".tab-pane").length).toBe(3);
         expect(wrapper.findAll(".ui-portlet-section").length).toBe(1);
+    });
+
+    it("disables and explains the options a running job blocks, but keeps saving the attributes", async () => {
+        const wrapper = await mountDatasetAttributes({ in_use: true, metadata_disable: true });
+
+        const buttons = wrapper.findAll("button").map((button) => [button.text(), button.attributes("aria-disabled")]);
+
+        expect(buttons).toEqual([
+            ["Save", undefined],
+            ["Auto-detect", "true"],
+            ["Save", "true"],
+            ["Auto-detect", "true"],
+            ["Create Dataset", "true"],
+            ["Save", undefined],
+        ]);
+        expect(wrapper.findAll(".dataset-attributes-in-use").length).toBe(2);
+        expect(wrapper.findAll(".tab-pane").length).toBe(3);
     });
 
     it("doesn't render edit controls with error", async () => {
