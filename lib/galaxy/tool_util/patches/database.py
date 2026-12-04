@@ -589,7 +589,7 @@ def _log_state(state: PatchState) -> None:
 def load_tool_patch_database(
     paths: Sequence[str],
     reproducibility: ReproducibilityLevel = "ordinary_inputs",
-    requirement_changes: bool = False,
+    requirement_changes: bool = True,
     galaxy_series: Optional[str] = None,
 ) -> ToolPatchDatabase:
     """Load collections in order; ``builtin`` names the collection shipped with this package.

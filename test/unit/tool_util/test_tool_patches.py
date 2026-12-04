@@ -1447,12 +1447,21 @@ def test_requirement_changes_policy(tmp_path: Path, enabled: bool) -> None:
         assert state.advisory.code == "requirement_changes_disabled"
 
 
+def test_requirement_changes_apply_by_default(tmp_path: Path) -> None:
+    # Matches the tool_patch_requirement_changes default in Galaxy's config schema.
+    tool = write_tool(tmp_path / "req.xml", REQUIREMENT_TOOL)
+    doc = security_doc(REQUIREMENT_OP, reproducibility="ordinary_inputs", changes_requirements=True)
+    root = write_collection(tmp_path / "c", {LOCAL_PROBE: doc})
+    for db in (load_db(root), ToolPatchDatabase([patch_collection.PatchCollection(str(root))])):
+        assert [s.state for s in patch_states(db.apply_patches(tool))] == ["applied"]
+
+
 def test_policy_and_series_change_the_digest(tmp_path: Path) -> None:
     root = write_collection(tmp_path / "c", {LOCAL_PROBE: security_doc(QUOTE_LABEL)})
     configs: List[Dict[str, Any]] = [
         {},
         {"reproducibility": "rejects_inputs"},
-        {"requirement_changes": True},
+        {"requirement_changes": False},
         {"galaxy_series": "26.1"},
     ]
     digests = {load_db(root, **config).digest_for(LOCAL_KEY) for config in configs}

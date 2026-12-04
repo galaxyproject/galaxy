@@ -499,7 +499,7 @@ class PatchPolicy(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     reproducibility: ReproducibilityLevel = "ordinary_inputs"
-    requirement_changes: bool = False
+    requirement_changes: bool = True
 
 
 class CollectionSummary(BaseModel):
