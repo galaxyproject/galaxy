@@ -171,7 +171,6 @@ include src/galaxy/webapps/base/static/style/masthead.css
 include src/galaxy/webapps/base/static/style/question-octagon-frame.png
 include src/galaxy/webapps/base/static/style/data_running.gif
 include src/galaxy/webapps/base/static/style/circster.css
-include src/galaxy/webapps/base/static/style/library.css
 include src/galaxy/webapps/base/static/style/ok_small.png
 include src/galaxy/webapps/base/static/style/sprite-history-buttons.png
 include src/galaxy/webapps/base/static/style/sprite-fugue.png
