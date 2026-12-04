@@ -2083,7 +2083,7 @@ class CreateHistoryPayload(Model):
         title="Annotation",
         description=(
             "An annotation for the new history; replaces the copied one when copying a history. When importing from an"
-            " archive, it annotates the history created with `name` and needs one."
+            " archive, it annotates the history created with `name` and needs one. Ignored for anonymous users."
         ),
     )
     history_id: DecodedDatabaseIdField | None = Field(
