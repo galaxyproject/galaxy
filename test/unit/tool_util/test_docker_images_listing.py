@@ -2,7 +2,10 @@ import subprocess
 
 import pytest
 
-from galaxy.tool_util.deps.container_resolvers import mulled
+from galaxy.tool_util.deps.container_resolvers import (
+    mulled,
+    ResolutionCache,
+)
 from galaxy.tool_util.deps.docker_util import parse_docker_images_output
 
 DOCKER_IMAGES_OUTPUT = """<none>:<none>
@@ -41,7 +44,7 @@ def test_list_docker_cached_mulled_images_uses_template_format(monkeypatch):
         seen_commands.append(command)
         return DOCKER_IMAGES_OUTPUT
 
-    monkeypatch.setattr(mulled.subprocess, "check_output", check_output)
+    monkeypatch.setattr(subprocess, "check_output", check_output)
 
     images = mulled.list_docker_cached_mulled_images(namespace="biocontainers")
 
@@ -58,7 +61,7 @@ def test_list_docker_cached_mulled_images_returns_empty_when_command_fails(monke
     def check_output(command):
         raise subprocess.CalledProcessError(1, command)
 
-    monkeypatch.setattr(mulled.subprocess, "check_output", check_output)
+    monkeypatch.setattr(subprocess, "check_output", check_output)
 
     assert mulled.list_docker_cached_mulled_images(namespace="biocontainers") == []
 
@@ -70,12 +73,11 @@ def test_list_docker_cached_mulled_images_uses_resolution_cache(monkeypatch):
         calls.append(command)
         return DOCKER_IMAGES_OUTPUT
 
-    monkeypatch.setattr(mulled.subprocess, "check_output", check_output)
-    cache = {
-        "galaxy.tool_util.deps.container_resolvers.mulled:cached_images": [
-            "quay.io/biocontainers/samtools:1.21--h50ea8bc_0"
-        ]
-    }
+    monkeypatch.setattr(subprocess, "check_output", check_output)
+    cache = ResolutionCache()
+    cache["galaxy.tool_util.deps.container_resolvers.mulled:cached_images"] = [
+        "quay.io/biocontainers/samtools:1.21--h50ea8bc_0"
+    ]
 
     images = mulled.list_docker_cached_mulled_images(namespace="biocontainers", resolution_cache=cache)
 
