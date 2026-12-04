@@ -35,6 +35,7 @@ from galaxy.tools.parameters.wrapped_json import data_collection_input_to_path
 from galaxy.tools.wrappers import (
     DatasetCollectionWrapper,
     DatasetFilenameWrapper,
+    DatasetListWrapper,
     InputValueWrapper,
     RawObjectWrapper,
     SelectToolParameterWrapper,
@@ -224,6 +225,19 @@ def test_dataset_wrapper():
     assert wrapper.file_name == MOCK_DATASET_PATH
 
     assert wrapper.ext == MOCK_DATASET_EXT
+
+
+def test_dataset_wrappers_read_inputs_as_given_before_the_job_has_a_compute_environment(sample_datatypes_registry):
+    # As when the job is created, for decrypted inputs read in their inner format.
+    hda = _hda_at("/galaxy/reads.dat", ext="txt")
+    hda.dataset.id = 7
+    input_extensions = {7: "bam"}
+    wrapper = DatasetFilenameWrapper(
+        hda, datatypes_registry=_sample_datatypes_registry(), input_extensions=input_extensions
+    )
+    list_wrapper = DatasetListWrapper(None, [hda], input_extensions=input_extensions)
+    assert (wrapper.ext, wrapper.datatype.file_ext, wrapper.is_of_type("bam")) == ("bam", "bam", True)
+    assert [element.ext for element in list_wrapper] == ["bam"]
 
 
 @pytest.mark.parametrize(
@@ -548,9 +562,17 @@ class StagingComputeEnvironment:
     """
 
     metadata_rewrites: list[str] = field(default_factory=list)
+    # Extensions the tool sees instead of the dataset's own, by file name, as for decrypted inputs.
+    extension_rewrites: dict[str, str] = field(default_factory=dict)
 
     def input_path_rewrite(self, dataset):
         return f"/job/inputs/{os.path.basename(dataset.get_file_name())}"
+
+    def input_extension_rewrite(self, dataset):
+        return self.extension_rewrites.get(os.path.basename(dataset.get_file_name()))
+
+    def input_metadata_files_rewrite(self, dataset):
+        return None
 
     def input_metadata_rewrite(self, dataset, metadata_name, metadata_file):
         metadata_value = metadata_file.get_file_name()
@@ -576,6 +598,27 @@ def test_collection_wrapper_path_accessors_follow_compute_environment():
     assert serialized[0]["metadata_files"] == [
         {"staging_path": "sample1/forward.bam.bai", "source_path": "/job/inputs/metadata_forward_bai.dat"}
     ]
+
+
+def test_collection_wrapper_staging_uses_the_extension_the_tool_sees():
+    compute_environment = StagingComputeEnvironment(extension_rewrites={"reverse.dat": "tabular"})
+    wrapper = _list_paired_wrapper(cast(ComputeEnvironment, compute_environment))
+    assert wrapper.sample1.reverse.ext == "tabular"
+    assert wrapper.get_all_staging_paths() == ["sample1/forward.bam", "sample1/reverse.tabular"]
+    assert [s["ext"] for s in wrapper.serialize()] == ["bam", "tabular"]
+
+
+def test_dataset_wrapper_datatype_is_the_one_the_tool_reads(sample_datatypes_registry):
+    # As for decrypted inputs, read in their inner format.
+    compute_environment = StagingComputeEnvironment(extension_rewrites={"input.dat": "tabular"})
+    wrapper = DatasetFilenameWrapper(
+        _hda_at("/galaxy/input.dat", ext="bam"),
+        compute_environment=cast(ComputeEnvironment, compute_environment),
+        datatypes_registry=_sample_datatypes_registry(),
+    )
+    assert wrapper.datatype.file_ext == "tabular"
+    assert wrapper.is_of_type("tabular")
+    assert not wrapper.is_of_type("bam")
 
 
 def test_output_dataset_wrapper_metadata_files_are_not_staged():

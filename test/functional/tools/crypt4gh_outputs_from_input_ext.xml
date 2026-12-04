@@ -1,0 +1,40 @@
+<!-- Test tool for Crypt4GH support: chooses its outputs from the extension and datatype of its input when
+     the job is created (output filter, change_format, label), the way its command does. -->
+<tool id="crypt4gh_outputs_from_input_ext" name="crypt4gh_outputs_from_input_ext" version="1.0.0" profile="24.0">
+    <description>describes its input from its extension</description>
+    <command><![CDATA[
+#if $input1.ext == 'bam':
+echo 'bam' > '$described' &&
+echo 'bam' > '$described_by_template' &&
+echo 'bam' > '$described_by_type' &&
+cp '$input1' '$only_for_bam'
+#else
+echo 'other' > '$described' &&
+echo 'other' > '$described_by_template' &&
+echo 'other' > '$described_by_type'
+#end if
+    ]]></command>
+    <inputs>
+        <param name="input1" type="data" format="bam,txt" label="Input"/>
+    </inputs>
+    <outputs>
+        <data name="described" format="txt" label="${input1.element_identifier} described">
+            <change_format>
+                <when input_dataset="input1" attribute="ext" value="bam" format="tabular"/>
+            </change_format>
+        </data>
+        <data name="described_by_template" format="txt">
+            <change_format>
+                <when input="input1.ext" value="bam" format="tabular"/>
+            </change_format>
+        </data>
+        <data name="described_by_type" format="txt">
+            <change_format>
+                <when input="input1.datatype.file_ext" value="bam" format="tabular"/>
+            </change_format>
+        </data>
+        <data name="only_for_bam" format_source="input1">
+            <filter>input1.ext == 'bam'</filter>
+        </data>
+    </outputs>
+</tool>

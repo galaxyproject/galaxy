@@ -91,11 +91,15 @@ def determine_output_format(
     random_input_ext: str | None,
     python_template_version: "str | Version | None" = "3",
     execution_cache: ToolExecutionCache | None = None,
+    input_extensions: Mapping[int, str] | None = None,
 ) -> str | None:
     """Determines the output format for a dataset based on an abstract
     description of the output (galaxy.tool_util.parser.ToolOutput), the parameter
     wrappers, a map of the input datasets (name => HDA), and the last input
     extensions in the tool form.
+
+    ``change_format`` checks of an input's extension use ``input_extensions``, the extensions the tool reads
+    inputs as (by dataset id) when it isn't their own. ``format_source`` keeps their own extension.
 
     TODO: Make the input extension used deterministic instead of random.
     """
@@ -142,7 +146,7 @@ def determine_output_format(
                     if dataset is not None and check_value is not None and check_attribute is not None:
                         # See if the attribute to be checked belongs to the HistoryDatasetAssociation object.
                         if hasattr(dataset, check_attribute):
-                            if str(getattr(dataset, check_attribute)) == str(check_value):
+                            if str(_input_attribute(dataset, check_attribute, input_extensions)) == str(check_value):
                                 return check_format
                         # See if the attribute to be checked belongs to the metadata associated with the
                         # HistoryDatasetAssociation object.
@@ -152,6 +156,14 @@ def determine_output_format(
                                 if str(metadata_value) == str(check_value):
                                     return check_format
     return ext
+
+
+def _input_attribute(dataset: "DatasetInstance", attribute: str, input_extensions: Mapping[int, str] | None) -> Any:
+    """An input dataset's attribute as its tool reads it: its extension may be another, e.g. a decrypted input's."""
+    if attribute in ("ext", "extension") and input_extensions and dataset.dataset:
+        if extension := input_extensions.get(dataset.dataset.id):
+            return extension
+    return getattr(dataset, attribute)
 
 
 class OutputPlanner:
@@ -178,6 +190,7 @@ class OutputPlanner:
         mapping_over: bool,
         input_collection_parameters: Mapping[str, "BaseDataToolParameter"],
         unconverted_inputs: Iterable[str],
+        input_extensions: Mapping[int, str] | None = None,
     ):
         """
         :param incoming: populated tool state, read by output filters
@@ -187,6 +200,9 @@ class OutputPlanner:
             ``type_source`` of output collections
         :param unconverted_inputs: inputs left in a datatype a run would convert them from; formats
             that follow them are not known
+        :param input_extensions: the extensions the tool reads inputs as (by dataset id) when it isn't
+            their own, e.g. the inner format of decrypted inputs; seen by output filters and
+            ``change_format``
         """
         self.trans = trans
         self.tool = tool
@@ -203,6 +219,7 @@ class OutputPlanner:
         self.mapping_over = mapping_over
         self.input_collection_parameters = input_collection_parameters
         self.unconverted_inputs = frozenset(unconverted_inputs)
+        self.input_extensions = input_extensions
         # format_source names an input without its section or conditional prefix
         self._unconverted_names = {
             name.rsplit("|", 1)[-1] for name in self.unconverted_inputs
@@ -211,7 +228,7 @@ class OutputPlanner:
     def included_outputs(self) -> Iterator[tuple[str, "ToolOutputBase"]]:
         """Yield the tool outputs that the output filters keep, in tool order."""
         for name, output in self.tool.outputs.items():
-            if not filter_output(self.tool, output, self.incoming):
+            if not filter_output(self.tool, output, self.incoming, self.input_extensions):
                 yield name, output
 
     def format(self, output: "ToolOutput") -> str | None:
@@ -224,6 +241,7 @@ class OutputPlanner:
             self.input_ext,
             python_template_version=self.tool.python_template_version,
             execution_cache=self.execution_cache,
+            input_extensions=self.input_extensions,
         )
 
     def name(self, output: "ToolOutputBase", dataset: "DatasetInstance | None" = None) -> str:

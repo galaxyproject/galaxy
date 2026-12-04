@@ -1,6 +1,7 @@
 from collections import UserDict
 from collections.abc import (
     Callable,
+    Mapping,
     Sequence,
 )
 from typing import (
@@ -86,12 +87,15 @@ class WrappedParameters:
         tool: "Tool",
         incoming: "ToolStateJobInstancePopulatedT",
         input_datasets: LegacyUnprefixedDict | None = None,
+        input_extensions: Mapping[int, str] | None = None,
     ):
+        """``input_extensions`` are the extensions the tool reads inputs as, by dataset id, when it isn't their own."""
         self.trans = trans
         self.tool = tool
         self.incoming = incoming
         self._params = PARAMS_UNWRAPPED
         self._input_datasets = input_datasets
+        self._input_extensions = input_extensions
 
     @property
     def params(self):
@@ -134,10 +138,15 @@ class WrappedParameters:
                     tool=tool,
                     name=input.name,
                     formats=input.formats,
+                    input_extensions=self._input_extensions,
                 )
             elif isinstance(input, DataToolParameter):
                 wrapper_kwds = dict(
-                    datatypes_registry=trans.app.datatypes_registry, tool=tool, name=input.name, formats=input.formats
+                    datatypes_registry=trans.app.datatypes_registry,
+                    tool=tool,
+                    name=input.name,
+                    formats=input.formats,
+                    input_extensions=self._input_extensions,
                 )
                 element_identifier = element_identifier_mapper.identifier(value, input_values)
                 if element_identifier:

@@ -13,6 +13,7 @@ import threading
 import time
 import traceback
 import uuid
+from functools import partial
 from queue import (
     Empty,
     Queue,
@@ -38,6 +39,11 @@ from galaxy.exceptions import (
 from galaxy.job_execution.output_collect import (
     default_exit_code_file,
     read_exit_code_from,
+)
+from galaxy.job_execution.protection import (
+    PROTECTED_INPUTS_SUBDIRECTORY,
+    ProtectionDestination,
+    ProtectionError,
 )
 from galaxy.jobs.command_factory import build_command
 from galaxy.jobs.job_destination import JobDestination
@@ -400,7 +406,8 @@ class BaseJobRunner:
 
         # Prepare the job
         try:
-            if job_wrapper.prepare() is False:
+            protection_destination = partial(self.protection_capabilities, job_wrapper, include_metadata)
+            if job_wrapper.prepare(protection_destination=protection_destination) is False:
                 # job cache
                 return False
             job_wrapper.runner_command_line = self.build_command_line(
@@ -410,7 +417,7 @@ class BaseJobRunner:
                 modify_command_for_container=modify_command_for_container,
                 stream_stdout_stderr=stream_stdout_stderr,
             )
-        except (ParameterValueError, ExpressionTemplateError, InsufficientPermissionsException) as e:
+        except (ParameterValueError, ExpressionTemplateError, InsufficientPermissionsException, ProtectionError) as e:
             log.info("(%s) job rejected while preparing: %s", job_id, unicodify(e))
             job_wrapper.fail(unicodify(e), exception=False)
             return False
@@ -424,6 +431,20 @@ class BaseJobRunner:
             return False
 
         return True
+
+    def protection_capabilities(
+        self, job_wrapper: "MinimalJobWrapper", include_metadata: bool
+    ) -> ProtectionDestination:
+        """What this runner and the job's destination provide for running jobs decrypting protected data.
+
+        ``include_metadata`` is whether the runner collects metadata within the job.
+        """
+        return ProtectionDestination.from_params(
+            job_wrapper.job_destination.params,
+            metadata_strategy=job_wrapper.metadata_strategy or self.app.config.metadata_strategy,
+            metadata_in_job=include_metadata and job_wrapper.requires_setting_metadata,
+            runs_job_script_in_container=self.runs_job_script_in_container,
+        )
 
     # Runners must override the job handling methods
     def queue_job(self, job_wrapper: "MinimalJobWrapper") -> None:
@@ -691,6 +712,8 @@ class BaseJobRunner:
             tool_environment_sets_home=_tool_environment_sets_home(job_wrapper),
             job_directory_type=job_directory_type,
             output_paths=get_disk_paths(self.app.object_store) if job_directory_type == "galaxy" else set(),
+            # The stage-in command decrypts the inputs there before the container starts.
+            extra_job_subdirectories=(PROTECTED_INPUTS_SUBDIRECTORY,) if job_wrapper.protection_plan_path else (),
         )
 
         destination_info = job_wrapper.job_destination.params
@@ -871,8 +894,14 @@ class BaseJobRunner:
             tool_stderr = tool_streams["stderr"] or ("Job cancelled" if cancelled else "")
             eval_error = None
             if any(error["errno"] == errno.ENOENT for error in stdio_errors):
-                # When remote_tool_eval.py fails the tool never runs, so its streams are never written.
+                # When a step running before the tool fails (remote_tool_eval.py, decrypting protected inputs),
+                # the tool never runs, so its streams are never written.
                 eval_error = self._read_remote_tool_eval_error(job_wrapper)
+                if eval_error is None and (
+                    protection_failure := job_wrapper.protection.setup_failure(job_wrapper.working_directory)
+                ):
+                    # Its traceback, for unexpected errors only, is part of the job's stderr.
+                    eval_error = {"message": protection_failure, "traceback": ""}
 
             check_output_detected_state = job_wrapper.check_tool_output(
                 tool_stdout,
@@ -907,10 +936,11 @@ class BaseJobRunner:
                 # collected diagnostics before another collection error can obscure them.
                 if eval_error:
                     message = f"Galaxy failed to prepare this job, so the tool was not run: {eval_error['message']}"
-                    # fail() refreshes the job, so persist the traceback first.
-                    job.traceback = eval_error["traceback"]
-                    self.sa_session.add(job)
-                    self.sa_session.commit()
+                    if eval_error["traceback"]:
+                        # fail() refreshes the job, so persist the traceback first.
+                        job.traceback = eval_error["traceback"]
+                        self.sa_session.add(job)
+                        self.sa_session.commit()
                 else:
                     message = "\n".join(error["desc"] for error in stdio_errors if error["desc"])
                 job_wrapper.fail(

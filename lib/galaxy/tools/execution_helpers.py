@@ -5,13 +5,55 @@ tool execution code, and tool action code.
 """
 
 import logging
-from typing import Any
+from collections.abc import Mapping
+from typing import (
+    Any,
+    TYPE_CHECKING,
+)
 
 from more_itertools import consecutive_groups
 
 from galaxy.managers.context import ProvidesUserContext
+from galaxy.model import (
+    DatasetInstance,
+    datatype_for_extension,
+)
+
+if TYPE_CHECKING:
+    from galaxy.datatypes.data import Data
 
 log = logging.getLogger(__name__)
+
+
+class _FilterInput:
+    """An input dataset as an output filter sees it: with the extension and datatype its tool reads it as, e.g. a
+    decrypted input's inner format, and everything else the dataset's own.
+
+    Filters are Python expressions over the raw inputs and may read any of their attributes, hence the forwarding.
+    """
+
+    def __init__(self, dataset_instance: DatasetInstance, ext: str):
+        self._dataset_instance = dataset_instance
+        self.ext = self.extension = ext
+
+    @property
+    def datatype(self) -> "Data":
+        return datatype_for_extension(self.ext)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._dataset_instance, name)
+
+
+def _filter_inputs(value: Any, input_extensions: Mapping[int, str]) -> Any:
+    if isinstance(value, DatasetInstance):
+        if value.dataset and (ext := input_extensions.get(value.dataset.id)):
+            return _FilterInput(value, ext)
+        return value
+    if isinstance(value, list):
+        return [_filter_inputs(item, input_extensions) for item in value]
+    if isinstance(value, dict):
+        return {key: _filter_inputs(item, input_extensions) for key, item in value.items()}
+    return value
 
 
 class ToolExecutionCache:
@@ -42,7 +84,15 @@ class ToolExecutionCache:
         return chrom_info_pair
 
 
-def filter_output(tool, output, incoming):
+def filter_output(tool, output, incoming, input_extensions: Mapping[int, str] | None = None):
+    """Whether the job doesn't create ``output``.
+
+    ``input_extensions`` are the extensions the tool reads inputs as, by dataset id, when it isn't their own.
+    """
+    if not output.filters:
+        return False
+    if input_extensions:
+        incoming = _filter_inputs(incoming, input_extensions)
     for filter in output.filters:
         try:
             if not eval(filter.text.strip(), globals(), incoming):

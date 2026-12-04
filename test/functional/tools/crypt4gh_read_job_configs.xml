@@ -1,0 +1,19 @@
+<!-- Test tool for Crypt4GH support: lists which copies of its job's protection plan it can read, where its job
+     directory has them: in configs, in the backups the job script makes of configs (Galaxy's _configs, Pulsar's
+     configs.orig) or in _protected. -->
+<tool id="crypt4gh_read_job_configs" name="crypt4gh_read_job_configs" version="1.0.0" profile="24.0">
+    <description>lists the copies of its protection plan it can read</description>
+    <command><![CDATA[
+cat '$input1' > /dev/null &&
+for plan in ../configs/protection_plan.json ../_configs/protection_plan.json ../configs.orig/protection_plan.json ../_protected/protection_plan.json; do
+    if [ -r "\$plan" ]; then echo "\$plan"; fi;
+done > '$readable_plans' &&
+echo 'checked' >> '$readable_plans'
+    ]]></command>
+    <inputs>
+        <param name="input1" type="data" format="data" label="Input"/>
+    </inputs>
+    <outputs>
+        <data name="readable_plans" format="txt"/>
+    </outputs>
+</tool>
