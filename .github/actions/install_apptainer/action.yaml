@@ -27,10 +27,22 @@ runs:
         EOF
       shell: bash
     - name: Install apptainer package
+      # A missing PPA index only makes apt-get update warn, and apt then falls
+      # back to Ubuntu's apptainer, which fails with setgroups errors. Retry.
       run: |
-        sudo apt-get -o Acquire::Retries=5 update
-        # Diagnostic: Check what APT thinks before installing
-        apt policy apptainer
+        for attempt in 1 2 3 4 5; do
+          if sudo apt-get -o Acquire::Retries=5 update; then
+            policy=$(apt-cache policy apptainer)
+            echo "$policy"
+            [[ $policy == *ppa.launchpadcontent.net/apptainer/* ]] && break
+          fi
+          if [ "$attempt" -eq 5 ]; then
+            echo "::error::apptainer is not available from the Apptainer PPA, refusing to install Ubuntu's apptainer"
+            exit 1
+          fi
+          echo "::warning::apptainer is not available from the Apptainer PPA (attempt $attempt), retrying in 30 s"
+          sleep 30
+        done
         # Need to explicitly install squashfuse due to
         # https://bugs.launchpad.net/ubuntu/+source/apptainer/+bug/2152206
         sudo apt-get -o Acquire::Retries=5 -y install apptainer squashfuse
