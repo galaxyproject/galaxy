@@ -949,6 +949,48 @@ galaxy:
   # bio.tools data for tool metadata.
   #biotools_content_directory: null
 
+  # Tool patch collections, in order. Patches apply to the
+  # macro-expanded XML of the matching tool versions when tools load.
+  # Each entry is a collection directory or `builtin` (the collection
+  # shipped with Galaxy); relative directories resolve against Galaxy's
+  # working directory. Patches are keyed by Tool Shed owner, repository,
+  # tool id and version (or tool id and version for tools not installed
+  # from a Tool Shed). The first collection with a file for a tool
+  # supplies its patch; later collections are ignored for that tool. Any
+  # file for the tool counts, a per-changeset override as much as a
+  # version file, whether or not it applies to the installed tool. An
+  # advisory-only file in an earlier collection keeps a later
+  # collection's patch off that tool, and a tool whose supplying
+  # collection has no file that applies to it loads unpatched. Tool
+  # versions are unchanged. Patch state is reported to admins in the
+  # tool API; for a tool with a patch state it names the collection that
+  # supplied the patch and any it shadowed. Collections are read once
+  # per process, so changes need a restart of every Galaxy process (web,
+  # job handlers and Celery workers). The Galaxy project publishes a
+  # collection of patches for Tool Shed tools
+  # (https://galaxyproject.github.io/tool-patches/#/), with instructions
+  # for adding it to this option. Its patch file format reference
+  # (https://galaxyproject.github.io/tool-patches/#/docs/format)
+  # explains how a file's ops decide the reported patch state.
+  #tool_patch_paths: []
+
+  # The highest reproducibility impact of a tool patch that is applied,
+  # by which previously successful jobs would now run differently.
+  # Levels, lowest first: `identical` (none), `rejects_inputs` (some
+  # previously accepted inputs are now rejected), `unusual_inputs` (only
+  # jobs with unusual values, such as quotes, shell metacharacters or
+  # odd characters) and `ordinary_inputs` (ordinary jobs too; Galaxy's
+  # default dataset names such as "data 1" count as ordinary). Patches
+  # above this level are reported as advisories and not applied. Each
+  # patch file declares its level in its `reproducibility` field (see
+  # https://galaxyproject.github.io/tool-patches/#/docs/format).
+  #tool_patch_reproducibility: ordinary_inputs
+
+  # Apply tool patches that change a tool's requirements (packages or
+  # containers). When false, such patches are reported as advisories and
+  # not applied.
+  #tool_patch_requirement_changes: true
+
   # Set this to true to attempt to resolve bio.tools metadata for tools
   # for tool not resovled via biotools_content_directory.
   #biotools_use_api: false
