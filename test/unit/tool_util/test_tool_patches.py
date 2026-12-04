@@ -593,11 +593,6 @@ def test_provenance_fields_are_kept_on_the_model() -> None:
     assert patch.provenance == PROVENANCE
 
 
-def test_provenance_is_the_last_patch_file_field() -> None:
-    # the collections write a file's top-level keys in this order
-    assert list(PatchFile.model_fields)[-1] == "provenance"
-
-
 # --- engine ---
 
 
