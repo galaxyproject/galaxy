@@ -561,11 +561,7 @@ class TestHistoryContentsApi(ApiTestCase):
         email = "running-output-edit@test.galaxyproject.org"
         with self._different_user(email):
             history_id = self.dataset_populator.new_history()
-            hda = self.dataset_populator.new_dataset(history_id, content="1\t2\n", wait=True)
-            run = self.dataset_populator.run_tool(
-                "cat_data_and_sleep", {"sleep_time": 10, "input1": {"src": "hda", "id": hda["id"]}}, history_id
-            )
-            output_id = run["outputs"][0]["id"]
+            output_id = self._start_sleeping_job(history_id)
         with self._browser_session(email) as session:
             form = session.get(urllib.parse.urljoin(self.url, f"dataset/get_edit?dataset_id={output_id}")).json()
             edit_response = session.put(
@@ -598,11 +594,7 @@ class TestHistoryContentsApi(ApiTestCase):
         email = "running-output-copy-edit@test.galaxyproject.org"
         with self._different_user(email):
             history_id = self.dataset_populator.new_history()
-            hda = self.dataset_populator.new_dataset(history_id, content="1\t2\n", wait=True)
-            run = self.dataset_populator.run_tool(
-                "cat_data_and_sleep", {"sleep_time": 10, "input1": {"src": "hda", "id": hda["id"]}}, history_id
-            )
-            copy = self.dataset_populator.copy_hda(history_id, run["outputs"][0]["id"])
+            copy = self.dataset_populator.copy_hda(history_id, self._start_sleeping_job(history_id))
         with self._browser_session(email) as session:
             form = session.get(urllib.parse.urljoin(self.url, f"dataset/get_edit?dataset_id={copy['id']}")).json()
             autodetect_response = session.put(
@@ -614,6 +606,14 @@ class TestHistoryContentsApi(ApiTestCase):
         assert [field["name"] for field in form["attribute_inputs"]] == ["name", "info", "annotation"]
         # Metadata of the copy can't be regenerated while the job that writes its file runs.
         self._assert_status_code_is(autodetect_response, 400)
+
+    def _start_sleeping_job(self, history_id: str) -> str:
+        """Run a job that keeps running for a few seconds and return the id of its output."""
+        hda = self.dataset_populator.new_dataset(history_id, content="1\t2\n", wait=True)
+        run = self.dataset_populator.run_tool(
+            "cat_data_and_sleep", {"sleep_time": 10, "input1": {"src": "hda", "id": hda["id"]}}, history_id
+        )
+        return run["outputs"][0]["id"]
 
     def test_rename_dataset(self, history_id):
         dataset = self.dataset_populator.new_dataset(history_id, wait=True)
