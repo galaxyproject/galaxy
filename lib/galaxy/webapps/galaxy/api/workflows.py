@@ -116,6 +116,7 @@ from galaxy.webapps.galaxy.api import (
     DependsOnTrans,
     DependsOnUser,
     IndexQueryTag,
+    LandingCorsRoute,
     LandingUuidPathParam,
     Router,
     search_query_param,
@@ -1309,7 +1310,7 @@ class FastAPIWorkflows:
     ) -> StoredWorkflowDetailed:
         return self.service.show_workflow(trans, workflow_id, instance, legacy, version)
 
-    @router.post("/api/workflow_landings", public=True, allow_cors=True)
+    @router.post("/api/workflow_landings", public=True, allow_cors=LandingCorsRoute)
     def create_landing(
         self,
         trans: ProvidesUserContext = DependsOnTrans,
