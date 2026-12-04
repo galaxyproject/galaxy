@@ -43,16 +43,16 @@ const IN_USE_METADATA_MESSAGE =
     "This dataset is used by a job that has not finished yet. You can change its name, info and annotation now; its metadata can be edited once the job finishes.";
 
 const inUse = computed(() => Boolean(datasetAttributes.value["in_use"]));
-const showAutodetect = computed(() => !datasetAttributes.value["metadata_disable"] || inUse.value);
+const metadataDisabled = computed(() => Boolean(datasetAttributes.value["metadata_disable"]));
+const showAutodetect = computed(() => !metadataDisabled.value || inUse.value);
 const inUseTitle = computed(() => (inUse.value ? localize(IN_USE_MESSAGE) : undefined));
 const showDatatypesTab = computed(
     () =>
         (!datasetAttributes.value["conversion_disable"] || !datasetAttributes.value["datatype_disable"]) &&
         showAutodetect.value,
 );
-const conversionLocked = computed(() => Boolean(datasetAttributes.value["metadata_disable"]));
 const datatypesInUseMessage = computed(() =>
-    conversionLocked.value || datasetAttributes.value["conversion_disable"]
+    metadataDisabled.value || datasetAttributes.value["conversion_disable"]
         ? localize(IN_USE_MESSAGE)
         : localize(IN_USE_DATATYPE_MESSAGE),
 );
@@ -238,7 +238,7 @@ onMounted(async () => {
                             <div class="mt-2">
                                 <GButton
                                     color="blue"
-                                    :disabled="conversionLocked"
+                                    :disabled="metadataDisabled"
                                     :disabled-title="inUseTitle"
                                     @click="submit('conversion', 'conversion')">
                                     <FontAwesomeIcon :icon="faExchangeAlt" class="mr-1" />
