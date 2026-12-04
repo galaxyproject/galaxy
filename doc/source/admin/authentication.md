@@ -98,6 +98,28 @@ Open the browser's developer tools before logging in, then inspect the redirect 
 
 The IdP determines how it handles these parameters. In particular, `acr_values` requests an authentication level, but Galaxy does not check the `acr` claim returned by the IdP. To require multi-factor authentication, enforce it for Galaxy's client at the IdP as well.
 
+### Passkeys and two-step login through your identity provider
+
+Galaxy has no passkey or second-factor login of its own. To offer either, delegate login to an OIDC identity provider that supports them and require them there. Galaxy then sees only a completed OIDC login, so what counts as a second factor, which passkeys users may register and how they recover a lost device are decided by the IdP.
+
+Any standards-compliant OIDC provider with passkey or multi-factor support works:
+
+- [Keycloak](https://www.keycloak.org/) has its own `keycloak` backend. It supports [passkeys](https://www.keycloak.org/2025/09/passkeys-support-26-4) as well as TOTP, WebAuthn and recovery-code second factors, and can map `acr_values` to authentication levels for step-up login (see the [Server Administration Guide](https://www.keycloak.org/docs/latest/server_admin/index.html)).
+- Other providers, for example [ZITADEL](https://zitadel.com/docs/guides/manage/console/default-settings) (passkeys and a "Force MFA" login policy) or [authentik](https://docs.goauthentik.io/docs/add-secure-apps/flows-stages/stages/authenticator_webauthn/) (WebAuthn stage), connect through the generic `oidc` backend, with `well_known_oidc_config_uri` pointing at the provider's `.well-known/openid-configuration`. These two have not been tested with Galaxy.
+
+To set this up:
+
+1. Configure the provider in Galaxy as described [above](#oidc-and-oauth2-0), and enable [PKCE](#pkce) where the backend supports it.
+2. At the IdP, turn on passkeys and/or a second factor for the client Galaxy uses, in the way the IdP documents. Where the IdP supports it, require verified e-mail addresses, because Galaxy matches IdP users to existing accounts by e-mail address.
+3. Optionally request a specific authentication level with `acr_values`, as shown in [Authorization request parameters](#authorization-request-parameters). The IdP has to enforce the result, since Galaxy does not check the `acr` claim.
+
+Keep in mind what this does not cover:
+
+- **Local login and API keys.** While password login is enabled, users can still log in with their Galaxy password and no second factor. Galaxy API keys do not involve the IdP either. Set `disable_local_accounts: true` in `galaxy.yml` to remove password login, which needs at least one configured OIDC provider; `prefer_oidc_login: true` only moves the OIDC option to the front of the login page. API requests that send an IdP access token as `Authorization: Bearer <token>` are accepted for as long as that token is valid, so the IdP's token lifetimes apply.
+- **Existing accounts.** An OIDC login whose e-mail address matches an existing Galaxy account is linked to it, either automatically when the OIDC provider is the only login method configured, or after the user logs in to that account and confirms the link. See [Removing or replacing an OIDC provider](#removing-or-replacing-an-oidc-provider) for the details. Plan this step before disabling local accounts.
+- **Logout.** By default, logging out of Galaxy leaves the user's IdP session intact. Set `enable_idp_logout` for the provider in `oidc_backends_config_file` to also end it.
+- **Tool Shed.** The Tool Shed does not support OIDC and keeps its own login.
+
 ## Sending users back to another site after login
 
 After login, Galaxy sends users back to the page they came from, but only if that page is on Galaxy itself. If another site, such as a portal or a tool, sends its users to Galaxy to log in and needs them back afterwards, list that site's host in `galaxy.yml`:
