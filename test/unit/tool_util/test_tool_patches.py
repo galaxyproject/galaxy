@@ -181,6 +181,26 @@ def probe(tmp_path: Path) -> XmlToolSource:
 
 # --- model / load-time lint ---
 
+# The collection's own metadata, which Galaxy accepts and ignores.
+UPSTREAM_PROVENANCE: Dict[str, Any] = {
+    "merge_state": "mismatch",
+    "subset": True,
+    "dropped": "the test changes",
+    "variant": "quotes the label instead of validating it",
+}
+UPSTREAM_PROVENANCE_CASES: Dict[str, Dict[str, Any]] = {
+    "merge_state_applied": {"merge_state": "applied"},
+    "merge_state_mismatch": {"merge_state": "mismatch"},
+    "merge_state_null": {"merge_state": None},
+    "dropped": {"dropped": "the test changes"},
+    "variant": {"variant": "quotes the label instead"},
+    # the collection's lint asks for dropped or variant with subset; Galaxy doesn't
+    "subset_alone": {"subset": True},
+    "subset_with_dropped_and_variant": {k: v for k, v in UPSTREAM_PROVENANCE.items() if k != "merge_state"},
+    "all_provenance_fields": UPSTREAM_PROVENANCE,
+}
+PROVENANCE = {"authored_against": {"repo": "owner1/tools", "commit": "0123456"}, "notes": ["first", {"nested": [1]}]}
+
 
 @pytest.mark.parametrize(
     "doc",
@@ -377,6 +397,22 @@ def probe(tmp_path: Path) -> XmlToolSource:
             ),
             id="mixed_advisory_without_kind",
         ),
+        *[
+            pytest.param(security_doc(QUOTE_LABEL, upstream=[{**UPSTREAM, "merge_state": v}]), id=f"merge_state_{v!r}")
+            for v in ("already_applied", "skipped", "", 1)
+        ],
+        *[
+            pytest.param(
+                security_doc(QUOTE_LABEL, upstream=[{**UPSTREAM, "subset": True, field: v}]), id=f"{field}_{v!r}"
+            )
+            for field in ("dropped", "variant")
+            for v in ("", 1)
+        ],
+        *[
+            pytest.param(security_doc(QUOTE_LABEL, provenance=v), id=f"provenance_{type(v).__name__}")
+            for v in (["authored_against"], [["authored_against", "x"]], "authored_against", 1)
+        ],
+        pytest.param(security_doc(QUOTE_LABEL, provenance={1: "x"}), id="provenance_non_string_key"),
     ],
 )
 def test_invalid_patch_files_are_rejected(doc: Dict[str, Any]) -> None:
@@ -529,10 +565,37 @@ def test_unquoted_needed_from_in_yaml_is_rejected() -> None:
             ),
             id="mixed_compat_python2to3",
         ),
+        *[
+            pytest.param(security_doc(QUOTE_LABEL, upstream=[{**UPSTREAM, **fields}]), id=f"upstream_{name}")
+            for name, fields in UPSTREAM_PROVENANCE_CASES.items()
+        ],
+        pytest.param(security_doc(QUOTE_LABEL, provenance=PROVENANCE), id="provenance_nested"),
+        pytest.param(security_doc(QUOTE_LABEL, provenance={}), id="provenance_empty"),
+        pytest.param({**security_doc(QUOTE_LABEL), "provenance": None}, id="provenance_null"),
+        pytest.param(
+            security_doc(**ADVISORY_ONLY_NO_UPSTREAM, advisory=ADVISORY, provenance=PROVENANCE),
+            id="advisory_only_provenance",
+        ),
+        pytest.param(
+            compat_doc(QUOTE_LABEL, upstream=[{**UPSTREAM, **UPSTREAM_PROVENANCE}], provenance=PROVENANCE),
+            id="compat_with_every_provenance_field",
+        ),
     ],
 )
 def test_valid_patch_files_load(doc: Dict[str, Any]) -> None:
     PatchFile.model_validate(doc)
+
+
+def test_provenance_fields_are_kept_on_the_model() -> None:
+    doc = security_doc(QUOTE_LABEL, upstream=[{**UPSTREAM, **UPSTREAM_PROVENANCE}], provenance=PROVENANCE)
+    patch = PatchFile.model_validate(doc)
+    assert patch.upstream[0].model_dump(include=set(UPSTREAM_PROVENANCE)) == UPSTREAM_PROVENANCE
+    assert patch.provenance == PROVENANCE
+
+
+def test_provenance_is_the_last_patch_file_field() -> None:
+    # the collections write a file's top-level keys in this order
+    assert list(PatchFile.model_fields)[-1] == "provenance"
 
 
 # --- engine ---
@@ -1228,6 +1291,70 @@ def test_mixed_file_evaluates_kinds_separately(tmp_path: Path, probe: XmlToolSou
     patched = load_db(write_collection(tmp_path / "c", {LOCAL_PROBE: doc})).apply_patches(probe)
     assert [(s.kind, s.state) for s in patch_states(patched)] == [("security", "applied"), ("compat", "mismatch")]
     assert "echo '$label' >>" in command_text(patched.parse_command())
+
+
+MIXED_SECURITY_APPLIED_COMPAT_MISMATCH = security_doc(
+    {**QUOTE_LABEL, "kind": "security"},
+    {**text_op("absent anchor", "x"), "kind": "compat"},
+    kind="mixed",
+    needed_from="26.1",
+    galaxy_change=GALAXY_CHANGE,
+    upstream=[{**UPSTREAM, "kind": "security"}, {**UPSTREAM, "pr": 2, "kind": "compat"}],
+    advisory={**ADVISORY, "code": "partial_fix", "kind": "security"},
+)
+
+
+@pytest.mark.parametrize(
+    "doc,states",
+    [
+        pytest.param(
+            MIXED_SECURITY_APPLIED_COMPAT_MISMATCH, [("security", "applied"), ("compat", "mismatch")], id="ops"
+        ),
+        pytest.param(
+            security_doc(**ADVISORY_ONLY, advisory={**ADVISORY, "code": "partial_fix"}),
+            [("security", "advisory")],
+            id="advisory_only",
+        ),
+    ],
+)
+def test_provenance_fields_dont_change_evaluation(
+    tmp_path: Path, doc: Dict[str, Any], states: List[Tuple[str, str]]
+) -> None:
+    with_provenance = {
+        **doc,
+        "upstream": [{**u, **UPSTREAM_PROVENANCE} for u in doc["upstream"]],
+        "provenance": PROVENANCE,
+    }
+    results = {}
+    for name, d in {"plain": doc, "provenance": with_provenance}.items():
+        tool = write_tool(tmp_path / name / "probe.xml")
+        db = load_db(write_collection(tmp_path / name / "c", {LOCAL_PROBE: d}, codes=CODES))
+        results[name] = db.apply_patches(tool)
+    plain, provenance = results["plain"], results["provenance"]
+
+    # the file bytes differ, so the digests differ; apart from the upstream entries' provenance, the rest is equal
+    def comparable(tool_source: ToolSource) -> List[Dict[str, Any]]:
+        return [
+            {
+                **s.model_dump(exclude={"digest", "upstream"}),
+                "upstream": [u.model_dump(exclude=set(UPSTREAM_PROVENANCE)) for u in s.upstream],
+            }
+            for s in patch_states(tool_source)
+        ]
+
+    assert [(s.kind, s.state) for s in patch_states(plain)] == states
+    assert comparable(provenance) == comparable(plain)
+    assert [s.digest for s in patch_states(provenance)] != [s.digest for s in patch_states(plain)]
+    # the states carry the upstream entries as the file wrote them
+    for state in patch_states(provenance):
+        assert all(u.model_dump(include=set(UPSTREAM_PROVENANCE)) == UPSTREAM_PROVENANCE for u in state.upstream)
+    # and so does the API form, with nulls for a file without them
+    api = patches_as_dicts(plain.patch_state)
+    assert api is not None
+    plain_upstream = api[0]["upstream"][0]
+    assert [plain_upstream[k] for k in ("merge_state", "dropped", "variant")] == [None, None, None]
+    assert plain.to_string() == provenance.to_string()
+    assert plain.parse_command() == provenance.parse_command()
 
 
 def compiles_on_python3(command: Optional[str]) -> bool:
