@@ -1,49 +1,25 @@
 name: Install Apptainer
-description: Install Apptainer's singularity from the official PPA
+description: Install Ubuntu's Apptainer and allow it to create user namespaces
 runs:
   using: "composite"
   steps:
-    - name: Add Apptainer official PPA
-      # Not add-apt-repository: it fetches the key from the flaky Launchpad API.
-      # Without `Architectures: amd64`, apt prefers Ubuntu's amd64v3 packages.
-      run: |
-        sudo install -D -m 644 "${{ github.action_path }}/apptainer-ppa.asc" /etc/apt/keyrings/apptainer-ppa.asc
-        sudo tee /etc/apt/sources.list.d/apptainer-ppa.sources <<EOF
-        Types: deb
-        URIs: https://ppa.launchpadcontent.net/apptainer/ppa/ubuntu
-        Suites: $(lsb_release -sc)
-        Components: main
-        Architectures: amd64
-        Signed-By: /etc/apt/keyrings/apptainer-ppa.asc
-        EOF
-      shell: bash
-    - name: Prefer the packages from the PPA
-      # The origin of a PPA named "ppa" is "LP-PPA-<owner>", without the PPA name.
-      run: |
-        sudo tee /etc/apt/preferences.d/pin-apptainer-ppa <<EOF
-        Package: *
-        Pin: release o=LP-PPA-apptainer
-        Pin-Priority: 1001
-        EOF
-      shell: bash
     - name: Install apptainer package
-      # A missing PPA index only makes apt-get update warn, and apt then falls
-      # back to Ubuntu's apptainer, which fails with setgroups errors. Retry.
+      # Need to explicitly install squashfuse due to
+      # https://bugs.launchpad.net/ubuntu/+source/apptainer/+bug/2152206
+      run: sudo apt-get -o Acquire::Retries=5 update && sudo apt-get -o Acquire::Retries=5 -y install apptainer squashfuse
+      shell: bash
+    - name: Allow apptainer to create user namespaces
+      # Ubuntu restricts unprivileged user namespaces with AppArmor, and its
+      # apptainer package ships no profile, so starter fails with
+      # "Could not write info to setgroups: Permission denied".
       run: |
-        for attempt in 1 2 3 4 5; do
-          if sudo apt-get -o Acquire::Retries=5 update; then
-            policy=$(apt-cache policy apptainer)
-            echo "$policy"
-            [[ $policy == *ppa.launchpadcontent.net/apptainer/* ]] && break
-          fi
-          if [ "$attempt" -eq 5 ]; then
-            echo "::error::apptainer is not available from the Apptainer PPA, refusing to install Ubuntu's apptainer"
-            exit 1
-          fi
-          echo "::warning::apptainer is not available from the Apptainer PPA (attempt $attempt), retrying in 30 s"
-          sleep 30
-        done
-        # Need to explicitly install squashfuse due to
-        # https://bugs.launchpad.net/ubuntu/+source/apptainer/+bug/2152206
-        sudo apt-get -o Acquire::Retries=5 -y install apptainer squashfuse
+        sudo tee /etc/apparmor.d/apptainer <<'EOF'
+        abi <abi/4.0>,
+        include <tunables/global>
+        profile apptainer /usr/{bin/apptainer,lib/*/apptainer/bin/starter{,-suid}} flags=(unconfined) {
+          userns,
+        }
+        EOF
+        sudo apparmor_parser -r /etc/apparmor.d/apptainer
+        apptainer --version
       shell: bash
