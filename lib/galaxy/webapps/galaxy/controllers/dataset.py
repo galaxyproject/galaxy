@@ -162,11 +162,7 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
                 raise MessageException(
                     "Please wait until this dataset finishes uploading before attempting to edit its metadata."
                 )
-            if self._is_being_fetched(data):
-                # Fetch outputs take their name and info from the upload request when the job finishes.
-                raise MessageException(
-                    "Please wait until this dataset finishes uploading before attempting to edit it."
-                )
+            self._ensure_not_being_uploaded(data)
             # Name, info and annotation can always be edited; the rest waits for jobs using the dataset to finish.
             in_use = not data.ok_to_edit_metadata()
             # let's not overwrite the imported datatypes module with the variable datatypes?
@@ -352,10 +348,7 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
 
         if operation == "attributes":
             # The user clicked the Save button on the 'Edit Attributes' form
-            if self._is_being_fetched(data):
-                raise MessageException(
-                    "Please wait until this dataset finishes uploading before attempting to edit it."
-                )
+            self._ensure_not_being_uploaded(data)
             data.name = payload.get("name")
             data.info = payload.get("info")
             # Sanitize annotation before adding it.
@@ -442,9 +435,11 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
         return {"status": status, "message": sanitize_text(message)}
 
     @staticmethod
-    def _is_being_fetched(data: HistoryDatasetAssociation) -> bool:
-        job = data.creating_job
-        return job is not None and job.tool_id == "__DATA_FETCH__" and job.state not in Job.terminal_states
+    def _ensure_not_being_uploaded(data: HistoryDatasetAssociation) -> None:
+        # Upload jobs set the name and info of their outputs when they finish, overwriting any edit.
+        job = data.dataset.job
+        if job and job.tool_id == "__DATA_FETCH__" and job.state not in Job.terminal_states:
+            raise MessageException("Please wait until this dataset finishes uploading before attempting to edit it.")
 
     def _get_dataset_for_edit(self, trans: GalaxyWebTransaction, dataset_id):
         if dataset_id is not None:
