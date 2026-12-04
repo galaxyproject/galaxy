@@ -289,15 +289,16 @@ class FastAPIPlugins:
 
         # Use the registered definitions of the tools the client names
         tools: list[ChatCompletionToolParam] = []
-        for name in dict.fromkeys(tool.function.name for tool in payload.tools or []):
+        offered = list(dict.fromkeys(tool.function.name for tool in payload.tools or []))
+        for name in offered:
             if name not in registered_tools:
                 return self._create_error(f"Tool is not registered for {plugin_name}: {name}.")
             tools.append(cast(ChatCompletionToolParam, registered_tools[name]))
         tool_choice = payload.tool_choice or omit
         if isinstance(tool_choice, dict):
             function = tool_choice.get("function")
-            if not (isinstance(function, dict) and function.get("name") in registered_tools):
-                return self._create_error(f"Tool choice is not registered for {plugin_name}.")
+            if not (isinstance(function, dict) and function.get("name") in offered):
+                return self._create_error("Tool choice names no offered tool.")
         reasoning_effort = self._get_plugin_config(plugin_name, "reasoning_effort") or omit
         parallel_tool_calls = self._get_plugin_config(plugin_name, "parallel_tool_calls", omit)
 
