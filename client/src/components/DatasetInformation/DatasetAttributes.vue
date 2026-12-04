@@ -2,7 +2,7 @@
 import { faBars, faCog, faDatabase, faExchangeAlt, faRedo, faSave, faUser } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
 import type { AxiosError } from "axios";
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 
 import { fetchDatasetAttributes } from "@/api/datasets";
 import { setAttributes } from "@/components/DatasetInformation/services";
@@ -32,6 +32,30 @@ const messageText = ref<string>();
 const messageVariant = ref("danger");
 const formData = ref<Record<string, any>>({});
 const datasetAttributes = ref<Record<string, any>>({});
+
+const IN_USE_MESSAGE =
+    "This dataset is used by a job that has not finished yet. These options will be available once the job finishes.";
+
+const IN_USE_DATATYPE_MESSAGE =
+    "This dataset is used by a job that has not finished yet. Its datatype can be changed once the job finishes; you can already convert it to a new dataset.";
+
+const IN_USE_METADATA_MESSAGE =
+    "This dataset is used by a job that has not finished yet. You can change its name, info and annotation now; its metadata can be edited once the job finishes.";
+
+const inUse = computed(() => Boolean(datasetAttributes.value["in_use"]));
+const metadataDisabled = computed(() => Boolean(datasetAttributes.value["metadata_disable"]));
+const showAutodetect = computed(() => !metadataDisabled.value || inUse.value);
+const inUseTitle = computed(() => (inUse.value ? localize(IN_USE_MESSAGE) : undefined));
+const showDatatypesTab = computed(
+    () =>
+        (!datasetAttributes.value["conversion_disable"] || !datasetAttributes.value["datatype_disable"]) &&
+        showAutodetect.value,
+);
+const datatypesInUseMessage = computed(() =>
+    metadataDisabled.value || datasetAttributes.value["conversion_disable"]
+        ? localize(IN_USE_MESSAGE)
+        : localize(IN_USE_DATATYPE_MESSAGE),
+);
 
 function onAttribute(data: object) {
     formData.value["attribute"] = data;
@@ -111,6 +135,10 @@ onMounted(async () => {
                         {{ localize("Attributes") }}
                     </template>
 
+                    <GAlert v-if="inUse" class="dataset-attributes-in-use" variant="info" show>
+                        {{ localize(IN_USE_METADATA_MESSAGE) }}
+                    </GAlert>
+
                     <FormDisplay
                         v-if="datasetAttributes['attribute_inputs']"
                         :inputs="datasetAttributes['attribute_inputs']"
@@ -127,8 +155,10 @@ onMounted(async () => {
                         </GButton>
 
                         <GButton
-                            v-if="!datasetAttributes['metadata_disable']"
+                            v-if="showAutodetect"
                             id="dataset-attributes-autodetect-metadata"
+                            :disabled="inUse"
+                            :disabled-title="inUseTitle"
                             @click="submit('attribute', 'autodetect')">
                             <FontAwesomeIcon :icon="faRedo" class="mr-1" />
                             {{ localize("Auto-detect") }}
@@ -136,16 +166,15 @@ onMounted(async () => {
                     </div>
                 </GTab>
 
-                <GTab
-                    v-if="
-                        (!datasetAttributes['conversion_disable'] || !datasetAttributes['datatype_disable']) &&
-                        !datasetAttributes['metadata_disable']
-                    "
-                    title-link-class="dataset-edit-datatype-tab">
+                <GTab v-if="showDatatypesTab" title-link-class="dataset-edit-datatype-tab">
                     <template v-slot:title>
                         <FontAwesomeIcon :icon="faDatabase" class="mr-1" />
                         {{ localize("Datatypes") }}
                     </template>
+
+                    <GAlert v-if="inUse" class="dataset-attributes-in-use" variant="info" show>
+                        {{ datatypesInUseMessage }}
+                    </GAlert>
 
                     <div v-if="!datasetAttributes['datatype_disable']" class="ui-portlet-section">
                         <div class="portlet-header">
@@ -166,13 +195,20 @@ onMounted(async () => {
                                 @onChange="onDatatype" />
 
                             <div class="mt-2">
-                                <GButton color="blue" class="mr-1" @click="submit('datatype', 'datatype')">
+                                <GButton
+                                    color="blue"
+                                    class="mr-1"
+                                    :disabled="inUse"
+                                    :disabled-title="inUseTitle"
+                                    @click="submit('datatype', 'datatype')">
                                     <FontAwesomeIcon :icon="faSave" class="mr-1" />
                                     {{ localize("Save") }}
                                 </GButton>
 
                                 <GButton
                                     id="dataset-attributes-autodetect-datatype"
+                                    :disabled="inUse"
+                                    :disabled-title="inUseTitle"
                                     @click="submit('datatype', 'datatype_detect')">
                                     <FontAwesomeIcon :icon="faRedo" class="mr-1" />
                                     {{ localize("Auto-detect") }}
@@ -200,7 +236,11 @@ onMounted(async () => {
                                 @onChange="onConversion" />
 
                             <div class="mt-2">
-                                <GButton color="blue" @click="submit('conversion', 'conversion')">
+                                <GButton
+                                    color="blue"
+                                    :disabled="metadataDisabled"
+                                    :disabled-title="inUseTitle"
+                                    @click="submit('conversion', 'conversion')">
                                     <FontAwesomeIcon :icon="faExchangeAlt" class="mr-1" />
                                     {{ localize("Create Dataset") }}
                                 </GButton>
