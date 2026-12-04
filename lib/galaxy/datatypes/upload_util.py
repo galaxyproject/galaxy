@@ -68,7 +68,7 @@ def handle_upload(
                 tmp_dir=tmp_dir,
                 in_place=in_place,
                 check_content=check_content,
-                uploaded_file_ext=os.path.splitext(name)[1].lower().lstrip("."),
+                uploaded_file_name=name,
                 convert_to_posix_lines=convert_to_posix_lines,
                 convert_spaces_to_tabs=convert_spaces_to_tabs,
             )
@@ -76,6 +76,8 @@ def handle_upload(
             raise UploadProblemException(exc)
     elif requested_ext == "auto":
         ext = sniff.guess_ext(file_prefix, registry.sniff_order)
+        if name:
+            ext = sniff.infer_ext_from_file_name(name, registry, ext, file_prefix.compressed_format)
     else:
         ext = requested_ext
 
