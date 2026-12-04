@@ -586,8 +586,8 @@ export default {
         "Personalizar Toolbox para mostrar u omitir conjuntos de herramientas",
     "Access your current API key or create a new one.": "Acceder a su clave API actual o crear una nueva",
     "Allows you to change your login credentials.": "Permitir modificar tus credenciales de inicio de sesión ",
-    "Edit your email, addresses and custom parameters or change your public name.":
-        "Edita tus direcciones de correo y personaliza los parámetros o cambia tu nombre público.",
+    "Edit your email and addresses or change your public name.":
+        "Edita tu correo y tus direcciones o cambia tu nombre público.",
     "User preferences": "Preferencias de usuario",
     "You are signed in as": "Iniciaste sesión como",
     "Sign out": "Cerrar sesión",
