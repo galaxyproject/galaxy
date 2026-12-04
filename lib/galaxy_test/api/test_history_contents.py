@@ -535,6 +535,43 @@ class TestHistoryContentsApi(ApiTestCase):
         self._assert_status_code_is(columns_response, 200)
         assert columns_response.json()["data"] == [["y"]]
 
+    @requires_new_user
+    @skip_without_tool("cat_data_and_sleep")
+    def test_set_edit_keeps_name_info_and_annotation_edited_while_job_runs(self):
+        email = "running-output-edit@test.galaxyproject.org"
+        with self._different_user(email):
+            history_id = self.dataset_populator.new_history()
+            hda = self.dataset_populator.new_dataset(history_id, content="1\t2\n", wait=True)
+            run = self.dataset_populator.run_tool(
+                "cat_data_and_sleep", {"sleep_time": 10, "input1": {"src": "hda", "id": hda["id"]}}, history_id
+            )
+            output_id = run["outputs"][0]["id"]
+        with self._browser_session(email) as session:
+            form = session.get(urllib.parse.urljoin(self.url, f"dataset/get_edit?dataset_id={output_id}")).json()
+            edit_response = session.put(
+                urllib.parse.urljoin(self.url, "dataset/set_edit"),
+                json={
+                    "dataset_id": output_id,
+                    "operation": "attributes",
+                    "name": "renamed while running",
+                    "info": "my info",
+                    "annotation": "my annotation",
+                },
+            )
+        with self._different_user(email):
+            self.dataset_populator.wait_for_history(history_id, assert_ok=True)
+            output = self.dataset_populator.get_history_dataset_details(history_id, content_id=output_id)
+
+        assert (output["name"], output["misc_info"], output["annotation"]) == (
+            "renamed while running",
+            "my info",
+            "my annotation",
+        )
+        assert edit_response.json() == {"status": "success", "message": "Attributes updated."}
+        # Only name, info and annotation are offered while the job runs; metadata waits for it to finish.
+        assert form["in_use"] is True
+        assert [field["name"] for field in form["attribute_inputs"]] == ["name", "info", "annotation"]
+
     def test_rename_dataset(self, history_id):
         dataset = self.dataset_populator.new_dataset(history_id, wait=True)
         self.dataset_populator.rename_dataset(dataset["id"])
