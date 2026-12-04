@@ -134,7 +134,8 @@ def test_update_item_annotation(session, item_class):
 def test_new_item_annotation_looks_nothing_up(session, item_class):
     items = [item_class() for _ in range(3)]
     session.add_all(items)
-    session.flush()
+    # Committed, and so expired, as the outputs of a tool request are when they are annotated.
+    session.commit()
     statements: list[str] = []
 
     def record(conn, cursor, statement, *args):
