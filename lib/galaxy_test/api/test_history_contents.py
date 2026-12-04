@@ -617,6 +617,23 @@ class TestHistoryContentsApi(ApiTestCase):
         assert form["in_use"] is True
         assert [field["name"] for field in form["attribute_inputs"]] == ["name", "info", "annotation"]
 
+    @requires_new_user
+    @skip_without_tool("cat_data_and_sleep")
+    def test_copy_of_running_output_is_in_use(self):
+        email = "running-output-copy-edit@test.galaxyproject.org"
+        with self._different_user(email):
+            history_id = self.dataset_populator.new_history()
+            hda = self.dataset_populator.new_dataset(history_id, content="1\t2\n", wait=True)
+            run = self.dataset_populator.run_tool(
+                "cat_data_and_sleep", {"sleep_time": 10, "input1": {"src": "hda", "id": hda["id"]}}, history_id
+            )
+            copy = self.dataset_populator.copy_hda(history_id, run["outputs"][0]["id"])
+        with self._browser_session(email) as session:
+            form = session.get(urllib.parse.urljoin(self.url, f"dataset/get_edit?dataset_id={copy['id']}")).json()
+
+        assert form["in_use"] is True
+        assert [field["name"] for field in form["attribute_inputs"]] == ["name", "info", "annotation"]
+
     def test_rename_dataset(self, history_id):
         dataset = self.dataset_populator.new_dataset(history_id, wait=True)
         self.dataset_populator.rename_dataset(dataset["id"])
