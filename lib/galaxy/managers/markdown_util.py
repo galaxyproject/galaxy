@@ -19,6 +19,7 @@ import re
 import shutil
 import tempfile
 from datetime import datetime
+from html.parser import HTMLParser
 from re import Match
 from typing import (
     Any,
@@ -926,6 +927,119 @@ def to_html(basic_markdown: str) -> str:
     # Allow data: urls so we can embed images.
     html = sanitize_html(markdown.markdown(basic_markdown, extensions=["tables"]), allow_data_urls=True)
     return html
+
+
+class _HtmlToPlainText(HTMLParser):
+    """Turn the HTML that ``to_html`` produces into readable plain text.
+
+    Links become ``text (URL)``, list items ``- item`` (or ``1. item``), table
+    cells are joined with ``|`` and emphasis and code markers are dropped.
+    """
+
+    _BLOCK_TAGS = {"p", "div", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "pre", "table", "hr"}
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self._out = ""
+        # One entry per open list: None for <ul>, the next item number for <ol>.
+        self._lists: list[Optional[int]] = []
+        # href and start offset in self._out of each open <a>.
+        self._links: list[tuple[Optional[str], int]] = []
+        self._cells_in_row = 0
+        self._pre = 0
+
+    def _break(self, newlines: int) -> None:
+        """End the current line, leaving at least ``newlines`` newlines (none at the start)."""
+        self._out = self._out.rstrip(" ")
+        if self._out:
+            missing = newlines - (len(self._out) - len(self._out.rstrip("\n")))
+            self._out += "\n" * max(missing, 0)
+
+    def _after_whitespace(self) -> bool:
+        return not self._out or self._out.endswith(("\n", " "))
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, Optional[str]]]) -> None:
+        if tag in ("ul", "ol"):
+            self._break(1 if self._lists else 2)
+            self._lists.append(None if tag == "ul" else 1)
+        elif tag == "li":
+            self._break(1)
+            marker = "- "
+            if self._lists and self._lists[-1] is not None:
+                marker = f"{self._lists[-1]}. "
+                self._lists[-1] += 1
+            self._out += "  " * max(len(self._lists) - 1, 0) + marker
+        elif tag == "p" and self._in_fresh_item():
+            pass  # A "loose" list wraps item text in <p>, keep it on the marker's line.
+        elif tag in self._BLOCK_TAGS:
+            self._break(2)
+            if tag == "pre":
+                self._pre += 1
+            elif tag == "hr":
+                self._out += "---"
+                self._break(2)
+        elif tag == "br":
+            self._out += "\n"
+        elif tag == "tr":
+            self._break(1)
+            self._cells_in_row = 0
+        elif tag in ("td", "th"):
+            if self._cells_in_row:
+                self._out = self._out.rstrip(" \n") + " | "
+            self._cells_in_row += 1
+        elif tag == "a":
+            self._links.append((dict(attrs).get("href"), len(self._out)))
+        elif tag == "img":
+            attributes = dict(attrs)
+            alt = (attributes.get("alt") or "").strip()
+            src = attributes.get("src") or ""
+            if src.startswith("data:"):
+                src = ""
+            self._out += f"{alt} ({src})" if alt and src else alt or src
+
+    def _in_fresh_item(self) -> bool:
+        line = self._out[self._out.rfind("\n") + 1 :]
+        return bool(self._lists) and bool(re.fullmatch(r" *(-|\d+\.) ", line))
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag in ("ul", "ol"):
+            if self._lists:
+                self._lists.pop()
+            self._break(1 if self._lists else 2)
+        elif tag == "li":
+            self._break(1)
+        elif tag == "p" and self._lists:
+            self._break(1)
+        elif tag in self._BLOCK_TAGS:
+            if tag == "pre":
+                self._pre = max(self._pre - 1, 0)
+            self._break(2)
+        elif tag == "a" and self._links:
+            href, start = self._links.pop()
+            text = self._out[start:].strip()
+            if href and href not in (text, f"mailto:{text}"):
+                self._out += f" ({href})" if text else href
+
+    def handle_data(self, data: str) -> None:
+        if not self._pre:
+            # A line break inside a block stays a line break, other whitespace collapses to a space.
+            data = re.sub(r"[^\S\n]+", " ", data)
+            data = re.sub(r" ?\n[ \n]*", "\n", data)
+            if self._after_whitespace():
+                data = data.lstrip(" \n")
+        self._out += data
+
+    def get_text(self) -> str:
+        lines = (line.rstrip() for line in self._out.splitlines())
+        return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip("\n")
+
+
+def to_plain_text(basic_markdown: str) -> str:
+    """Render basic Markdown as plain text, e.g. for the text/plain part of an email."""
+    parser = _HtmlToPlainText()
+    parser.feed(to_html(basic_markdown))
+    parser.close()
+    return parser.get_text()
 
 
 def to_pdf_raw(basic_markdown: str, css_paths: Optional[list[str]] = None) -> bytes:
