@@ -141,7 +141,7 @@ markupsafe==3.0.4
 mcp==2.3.0
 mcp-types==2.3.0
 mdurl==0.1.2
-mercurial==7.2.4
+mercurial==7.2.6
 mistune==3.3.4
 more-itertools==11.1.0
 mrcfile==1.5.4
