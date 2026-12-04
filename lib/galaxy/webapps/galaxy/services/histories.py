@@ -279,6 +279,10 @@ class HistoriesService(ServiceBase, ConsumesModelStores, ServesExportStores):
             hist_name = restore_text(payload.name)
 
         if payload.archive_source is not None or hasattr(payload.archive_file, "file"):
+            if payload.annotation and not payload.name:
+                raise glx_exceptions.RequestParameterInvalidException(
+                    "An annotation for an import needs a name: it annotates the history created with that name."
+                )
             archive_source = payload.archive_source
             archive_file = payload.archive_file
             if archive_source:
@@ -300,6 +304,8 @@ class HistoriesService(ServiceBase, ConsumesModelStores, ServesExportStores):
                 # A name for a new history was supplied, so we will create a new history and do the import
                 # into that - only useful for non-history imports - e.g. workflow invocations.
                 target_history = self.manager.create(user=trans.user, name=hist_name)
+                if payload.annotation:
+                    self.manager.annotate(target_history, payload.annotation, user=trans.user, flush=False)
             log.info(f"target history for import: {target_history}")
             job = self.manager.queue_history_import(
                 trans, archive_type=archive_type, archive_source=archive_source, target_history=target_history
