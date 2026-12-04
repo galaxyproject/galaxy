@@ -7,10 +7,12 @@ from typing import (
     Union,
 )
 
+from galaxy.tool_util.patches import key_from_ids
 from galaxy.util import unicodify
 from galaxy.util.hash_util import md5_hash_file
 
 if TYPE_CHECKING:
+    from galaxy.tool_util.patches import ToolPatchDatabase
     from galaxy.tools import Tool
     from galaxy.util.path import StrPath
 
@@ -39,9 +41,12 @@ class ToolCache:
                 tool_hash.hash  # noqa: B018
             self._hashes_initialized = True
 
-    def cleanup(self) -> list[str]:
+    def cleanup(self, tool_patches: Optional["ToolPatchDatabase"] = None) -> list[str]:
         """
         Remove uninstalled tools from tool cache if they are not on disk anymore or if their content has changed.
+
+        With ``tool_patches``, also remove tools whose patch digest changed, such as after a Tool Shed update
+        that changes a script guarded by ``script_sha256`` or the checked-out changeset but not the tool file.
 
         Returns list of tool_ids that have been removed.
         """
@@ -49,7 +54,9 @@ class ToolCache:
         try:
             with self._lock:
                 paths_to_cleanup = {
-                    (path, tool) for path, tool in self._tools_by_path.items() if self._should_cleanup(path)
+                    (path, tool)
+                    for path, tool in self._tools_by_path.items()
+                    if self._should_cleanup(path) or _patch_is_stale(tool, path, tool_patches)
                 }
                 for config_filename, tool in paths_to_cleanup:
                     del self._hash_by_tool_paths[config_filename]
@@ -139,6 +146,16 @@ class ToolCache:
             self._new_tool_ids = set()
             self._removed_tool_ids = set()
             self._removed_tools_by_path = {}
+
+
+def _patch_is_stale(tool: "Tool", config_filename: str, tool_patches: Optional["ToolPatchDatabase"]) -> bool:
+    """True when the patch digest recorded on ``tool`` differs from the one its files give now."""
+    if tool_patches is None or tool.tool_source.language != "xml":
+        return False
+    key = key_from_ids(tool.guid, tool.old_id, tool.version)
+    current = tool_patches.tool_digest(key, config_filename) if key else None
+    recorded = tool.patch.digest if tool.patch else None
+    return current != recorded
 
 
 class ToolHash:

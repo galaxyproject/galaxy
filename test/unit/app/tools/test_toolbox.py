@@ -1,3 +1,4 @@
+import hashlib
 import logging
 import string
 import time
@@ -10,7 +11,10 @@ import routes
 from galaxy import model
 from galaxy.app import UniverseApplication
 from galaxy.app_unittest_utils.galaxy_mock import MockTrans
-from galaxy.app_unittest_utils.toolbox_support import BaseToolBoxTestCase
+from galaxy.app_unittest_utils.toolbox_support import (
+    BaseToolBoxTestCase,
+    reload_callback,
+)
 from galaxy.app_unittest_utils.tools_support import SIMPLE_TOOL_CONTENTS
 from galaxy.managers.tools import DynamicToolManager
 from galaxy.tool_util.patches import (
@@ -43,6 +47,11 @@ SHED_TOOL_TEMPLATE = """    <tool file="{path}" guid="{guid}">
         <version>{version}</version>
     </tool>"""
 PATCH_DOC = "Jobs whose text started with a dash now pass it as an operand."
+GUARDED_TOOL = """<tool id="guarded_tool" name="guarded_tool" version="1.0">
+    <command>python '$__tool_directory__/script.py' $param1 > '$out1'</command>
+    <inputs><param name="param1" type="text" value=""/></inputs>
+    <outputs><data name="out1" format="txt"/></outputs>
+</tool>"""
 
 
 class TestToolBox(BaseToolBoxTestCase):
@@ -332,6 +341,33 @@ class TestToolBox(BaseToolBoxTestCase):
         assert reloaded is not old_tool
         assert reloaded.patch is not None and reloaded.patch.states[0].state == "applied"
         assert 'echo -- "$param1"' in reloaded.command
+
+    def test_toolbox_reload_rechecks_a_patch_whose_guarded_script_changed(self):
+        tool_dir = Path(self.test_directory)
+        (tool_dir / "guarded_tool.xml").write_text(GUARDED_TOOL)
+        script = tool_dir / "script.py"
+        script.write_text("print('v1')\n")
+        collection = write_collection(
+            tool_dir / "patches",
+            {
+                "_local/guarded_tool/1.0.yml": security_patch(
+                    [replace_text_op("command", "$param1 >", "'$param1' >")],
+                    "unusual_inputs",
+                    PATCH_DOC,
+                    script_sha256={"path": "script.py", "sha256": hashlib.sha256(script.read_bytes()).hexdigest()},
+                )
+            },
+        )
+        self.app.tool_patches = load_tool_patch_database([str(collection)])
+        self._add_config(f'<toolbox tool_path="{tool_dir}"><tool file="guarded_tool.xml" /></toolbox>')
+        assert [s.state for s in self.toolbox.get_tool("guarded_tool").patch.states] == ["applied"]
+
+        script.write_text("print('v2')\n")
+        reload_callback(self)
+
+        reloaded = self.toolbox.get_tool("guarded_tool")
+        assert [s.state for s in reloaded.patch.states] == ["mismatch"]
+        assert "'$param1' >" not in reloaded.command
 
     def test_tool_shed_properties_only_on_installed_tools(self):
         self._init_tool()
