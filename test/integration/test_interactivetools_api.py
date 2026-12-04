@@ -4,6 +4,7 @@ import os
 from typing import (
     Any,
 )
+from urllib.parse import urlsplit
 
 import pytest
 import requests
@@ -105,6 +106,28 @@ class AbstractTestCases:
             api_asserts.assert_status_code_is(entry_points_response, 200)
             return entry_points_response.json()
 
+        def entry_point_token(self, entry_point_id: str) -> str:
+            # The API doesn't expose the token, but a domain entry point's target starts with "<key>-<token>.", where
+            # the key is the entry point API's id.
+            hostname = urlsplit(self.entry_point_target(entry_point_id)).hostname
+            assert hostname
+            key, token = hostname.split(".", 1)[0].split("-", 1)
+            assert key == entry_point_id
+            return token
+
+        def proxy_state(self, key: str, token: str) -> dict[str, Any]:
+            # Anonymous, as the proxy has no credentials.
+            response = self._get(f"entry_points/{key}/proxy_state", data={"token": token}, anon=True)
+            api_asserts.assert_status_code_is(response, 200)
+            return response.json()
+
+        def wait_on_proxy_state(self, key: str, token: str, state: str) -> dict[str, Any]:
+            def in_state() -> dict[str, Any] | None:
+                proxy_state = self.proxy_state(key, token)
+                return proxy_state if proxy_state["state"] == state else None
+
+            return wait_on(in_state, f"entry point proxy state {state}")
+
     class BaseInteractiveToolsIntegrationTestCase(BaseInteractiveToolsTestCase):
         def test_simple_execution(self, history_id: str) -> None:
             response_dict = self.dataset_populator.run_tool("interactivetool_simple", {}, history_id)
@@ -119,6 +142,23 @@ class AbstractTestCases:
             target = self.entry_point_target(entry_point0["id"])
             content = self.wait_on_proxied_content(target)
             assert content == "moo cow\n", content
+
+        def test_proxy_state(self, history_id: str) -> None:
+            response_dict = self.dataset_populator.run_tool("interactivetool_simple", {}, history_id)
+            job_id = response_dict["jobs"][0]["id"]
+            entry_point = self.wait_on_entry_points_active(job_id)[0]
+            key = entry_point["id"]
+            token = self.entry_point_token(key)
+            assert self.proxy_state(key, token) == {"state": "running", "job_state": "running"}
+
+            assert self.proxy_state(key, "x" * len(token)) == {"state": "not_found"}
+            assert self.proxy_state("notarealkey", token) == {"state": "not_found"}
+            missing_response = self._get(f"entry_points/{key}/proxy_state", anon=True)
+            api_asserts.assert_status_code_is(missing_response, 400)
+
+            self.dataset_populator.cancel_job(job_id).raise_for_status()
+            assert self.proxy_state(key, token)["state"] in ("stopping", "ended")
+            assert self.wait_on_proxy_state(key, token, "ended") == {"state": "ended", "job_state": "deleted"}
 
         def test_multi_server_realtime_tool(self, history_id: str) -> None:
             response_dict = self.dataset_populator.run_tool("interactivetool_two_entry_points", {}, history_id)
@@ -138,9 +178,12 @@ class AbstractTestCases:
 
             content1 = self.wait_on_proxied_content(target1)
             assert content1 == "moo cow\n", content1
+            token0 = self.entry_point_token(entry_point0["id"])
             stop_response = self.dataset_populator._delete(f"entry_points/{entry_point0['id']}")
             stop_response.raise_for_status()
+            assert self.proxy_state(entry_point0["id"], token0)["state"] in ("stopping", "ended")
             self.dataset_populator.wait_for_job(job0["id"], assert_ok=True)
+            assert self.proxy_state(entry_point0["id"], token0) == {"state": "ended", "job_state": "ok"}
             job_details_response = self.dataset_populator.get_job_details(job0["id"], full=True)
             job_details_response.raise_for_status()
             job_details = job_details_response.json()
