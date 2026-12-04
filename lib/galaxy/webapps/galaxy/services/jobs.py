@@ -106,7 +106,8 @@ class JobRequest(BaseModel):
         title="Annotation",
         description=(
             "An annotation for what this request adds to the history: its output datasets and collections, or for a"
-            " request mapped over a collection the collections created in their place and not the datasets in them."
+            " request mapped over a collection the collections created in their place. The datasets inside a"
+            " collection are not annotated."
             " Outputs discovered when a job finishes are not annotated. Ignored for anonymous users."
         ),
     )
