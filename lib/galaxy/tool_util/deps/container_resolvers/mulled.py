@@ -1,6 +1,5 @@
 """This module describes the :class:`MulledContainerResolver` ContainerResolver plugin."""
 
-import json
 import logging
 import os
 import subprocess
@@ -41,7 +40,11 @@ from ..container_classes import (
     DockerContainer,
     SingularityContainer,
 )
-from ..docker_util import build_docker_images_command
+from ..docker_util import (
+    build_docker_images_command,
+    DOCKER_IMAGES_LIST_FORMAT,
+    parse_docker_images_output,
+)
 from ..mulled.mulled_build import (
     ensure_installed,
     InvolucroContext,
@@ -261,26 +264,14 @@ def list_docker_cached_mulled_images(
     if resolution_cache is not None and cache_key in resolution_cache:
         images_and_versions = resolution_cache.get(cache_key)
     else:
-        command = build_docker_images_command(truncate=True, format="json", sudo=False, to_str=False)
+        command = build_docker_images_command(truncate=True, format=DOCKER_IMAGES_LIST_FORMAT, sudo=False, to_str=False)
         try:
             output = unicodify(subprocess.check_output(command)).strip()
         except subprocess.CalledProcessError:
             log.info("Call to `docker images` failed, configured container resolution may be broken")
             return []
 
-        # Parse JSON output from docker images
-        images_and_versions = []
-        for line in output.splitlines():
-            if line.strip():
-                try:
-                    image_info = json.loads(line)
-                    repository = image_info.get("Repository", "")
-                    tag = image_info.get("Tag", "")
-                    if repository and tag:
-                        images_and_versions.append(f"{repository}:{tag}")
-                except json.JSONDecodeError:
-                    log.warning(f"Failed to parse docker image JSON: {line}")
-                    continue
+        images_and_versions = parse_docker_images_output(output)
 
         if resolution_cache is not None:
             resolution_cache[cache_key] = images_and_versions
