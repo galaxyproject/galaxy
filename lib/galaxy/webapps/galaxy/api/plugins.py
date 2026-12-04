@@ -78,6 +78,7 @@ Respond only to scientific, computational, or data analysis related questions.
 
 # Set constants
 MAX_MESSAGES = 1024
+REASONING_FIELDS = ("reasoning", "reasoning_content", "reasoning_details", "reasoning_opaque", "reasoning_text")
 TEMPERATURE = 0.3
 TIMEOUT = 120.0
 TOKENS_DEFAULT = 1024
@@ -110,7 +111,7 @@ class ChatTool(BaseModel):
 
 
 def _message(message: dict[str, Any], registered_tools: dict[str, Any], tool_calls: dict[str, str]) -> dict[str, Any]:
-    """Rebuilds a message from its role, text, tool calls and the id of a tool call it answers.
+    """Rebuilds a message from its role, text, reasoning, tool calls and the id of a tool call it answers.
 
     Records each tool call's name by id in ``tool_calls``. A call to an unregistered tool keeps its name but gets empty
     arguments, and a tool message that answers it gets a fixed text in place of the client's content.
@@ -121,9 +122,10 @@ def _message(message: dict[str, Any], registered_tools: dict[str, Any], tool_cal
         content = [{"type": "text", "text": part["text"]} for part in content]
     if content is not None:
         rebuilt["content"] = content
-    if message["role"] == "assistant" and message.get("tool_calls"):
+    if message["role"] == "assistant":
+        rebuilt.update({key: message[key] for key in REASONING_FIELDS if isinstance(message.get(key), (list, str))})
         rebuilt_calls = []
-        for tool_call in message["tool_calls"]:
+        for tool_call in message.get("tool_calls") or []:
             function = tool_call.get("function") if isinstance(tool_call, dict) else None
             name = function.get("name") if isinstance(function, dict) else None
             arguments = function.get("arguments") if isinstance(function, dict) else None
@@ -136,7 +138,8 @@ def _message(message: dict[str, Any], registered_tools: dict[str, Any], tool_cal
             rebuilt_calls.append(
                 {"id": tool_call_id, "type": "function", "function": {"name": name, "arguments": arguments}}
             )
-        rebuilt["tool_calls"] = rebuilt_calls
+        if rebuilt_calls:
+            rebuilt["tool_calls"] = rebuilt_calls
     if message["role"] == "tool":
         tool_call_id = message.get("tool_call_id")
         name = tool_calls.get(tool_call_id) if isinstance(tool_call_id, str) else None
