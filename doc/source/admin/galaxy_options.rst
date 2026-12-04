@@ -1260,7 +1260,7 @@
     macro-expanded XML of the matching tool versions when tools load.
     Each entry is a collection directory or `builtin` (the collection
     shipped with Galaxy); relative directories resolve against
-    Galaxy's working directory. Patches are keyed by Tool Shed owner,
+    Galaxy's config_dir. Patches are keyed by Tool Shed owner,
     repository, tool id and version (or tool id and version for tools
     not installed from a Tool Shed). The first collection with a file
     for a tool supplies its patch; later collections are ignored for

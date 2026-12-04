@@ -11,6 +11,7 @@ from typing import (
 
 from galaxy.tool_util.parser.interface import ToolSource
 from galaxy.tool_util.patches import (
+    BUILTIN,
     load_tool_patch_database,
     ToolPatchDatabase,
 )
@@ -34,9 +35,10 @@ _databases_lock = threading.Lock()
 def tool_patch_database_from_config(config: "GalaxyAppConfiguration") -> Optional[ToolPatchDatabase]:
     """The configured patch database, or None when ``tool_patch_paths`` is empty.
 
-    Loaded once per config object and settings, so collection changes need a restart.
+    Loaded once per config object and settings, so collection changes need a restart. Relative collection
+    directories resolve against ``config_dir``, like Galaxy's other config files.
     """
-    paths = tuple(config.tool_patch_paths or ())
+    paths = tuple(p if p == BUILTIN else os.path.join(config.config_dir, p) for p in config.tool_patch_paths or ())
     if not paths:
         return None
     reproducibility = cast(ReproducibilityLevel, config.tool_patch_reproducibility)
