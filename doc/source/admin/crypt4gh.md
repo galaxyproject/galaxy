@@ -124,11 +124,12 @@ decrypts and encrypts the data. The following are **outside** the protection:
 - **A shared filesystem.** When the compute hosts share the job directories with
   the Galaxy server, anyone with access to the Galaxy host can read the plaintext
   of running jobs. Such a deployment is a single trust domain.
-- **Direct calls to the compute service.** The compute service does not
-  authenticate its callers. A process on a host allowed to reach its re-encryption
-  routes, holding a header encrypted to a compute key, can re-encrypt it to a key
-  of its choice. With the encrypted dataset, that's the plaintext of the whole
-  dataset, until the compute keypair expires. Restrict which hosts can reach these
+- **Direct calls to the compute service.** The compute service authenticates the
+  callers of its re-encryption routes by a client certificate, not by job or
+  user. A process holding that certificate's key and a header encrypted to a
+  compute key, on a host allowed to reach these routes, can re-encrypt the header
+  to a key of its choice. With the encrypted dataset, that's the plaintext of the
+  whole dataset, until the compute keypair expires. Restrict which hosts can reach these
   routes (see [Compute service](#compute-service)), and protect what lets a process
   use them (see [What deployers must protect](#what-deployers-must-protect)).
 
@@ -328,7 +329,8 @@ execution:
       metadata_strategy: extended
       outputs_to_working_directory: true
       docker_enabled: true
-      crypt4gh_recryptor_url: https://recryptor.internal.example.org:61358
+      # The internal listener of the compute service
+      crypt4gh_recryptor_url: https://recryptor.internal.example.org:61359
       crypt4gh_recryptor_ca_cert: /etc/galaxy/recryptor-ca.pem
       crypt4gh_recryptor_client_cert: /etc/galaxy/recryptor-client.pem
       crypt4gh_recryptor_client_key: /etc/galaxy/recryptor-client-key.pem
@@ -348,56 +350,39 @@ anything are not affected.
 
 ### Compute service
 
-The compute service has three routes, with different callers:
+Use a version of the recryptor service that includes
+[crypt4gh-recryptor-service#4](https://github.com/elixir-europe/crypt4gh-recryptor-service/pull/4),
+from its `main` branch until it is released. Its compute mode serves the routes on
+two HTTPS listeners, for different callers:
 
-| Route                              | Called by                      | Must be reachable from |
-| ---------------------------------- | ------------------------------ | ---------------------- |
-| `POST /get_compute_key_info`       | the user services              | the users' machines    |
-| `POST /recrypt_header_to_job_key`  | jobs, before the tool          | the compute hosts only |
-| `POST /recrypt_header_to_user_key` | jobs, while collecting outputs | the compute hosts only |
+| Route                              | Listener                                                         | Called by                      | Must be reachable from |
+| ---------------------------------- | ---------------------------------------------------------------- | ------------------------------ | ---------------------- |
+| `POST /get_compute_key_info`       | public (`port`), requires a Keycloak access token                | the user services              | the users' machines    |
+| `POST /recrypt_header_to_job_key`  | internal (`pulsar_port`), requires the pinned client certificate | jobs, before the tool          | the compute hosts only |
+| `POST /recrypt_header_to_user_key` | internal                                                         | jobs, while collecting outputs | the compute hosts only |
 
-Run the compute service behind a proxy restricting the two re-encryption routes
-to the compute hosts, ideally with mutual TLS. For example, with nginx:
-
-```nginx
-server {
-    listen 443 ssl;
-    server_name recryptor.example.org;
-    # ssl_certificate, ssl_certificate_key, ...
-    ssl_client_certificate /etc/nginx/compute-hosts-ca.pem;
-    ssl_verify_client optional;
-
-    location = /get_compute_key_info {
-        proxy_pass https://127.0.0.1:61358;
-    }
-
-    location ~ ^/recrypt_header_to_(job|user)_key$ {
-        if ($ssl_client_verify != SUCCESS) {
-            return 403;
-        }
-        allow 10.1.0.0/16;  # compute hosts
-        deny all;
-        proxy_pass https://127.0.0.1:61358;
-    }
-
-    location / {
-        return 404;
-    }
-}
-```
+Point `crypt4gh_recryptor_url` of the destinations running protected jobs to the
+internal listener, and set `crypt4gh_recryptor_client_cert` and
+`crypt4gh_recryptor_client_key` to the client certificate the compute service
+pins (`pulsar_client_certificate`) and its private key. Every compute host uses
+this key, and it authenticates whoever holds it: protect it as described in
+[What deployers must protect](#what-deployers-must-protect), and also restrict
+the internal listener to the compute hosts with your firewall. The
+[recryptor service's documentation](https://github.com/elixir-europe/crypt4gh-recryptor-service)
+describes the Keycloak settings.
 
 Users configure their user service's `compute_host` and `compute_port` to point
-to the public address of the compute service, and the user service must trust
-its TLS certificate. The user service always connects to
-`https://<compute_host>:<compute_port>`, so `compute_port` is the port of the
-proxy (`443` in the example above), not the compute service's own port.
+to the public listener, and the user service must trust its TLS certificate.
+The user service always connects to `https://<compute_host>:<compute_port>`, so
+behind a proxy, `compute_port` is the port of the proxy.
 
-The user service is called by the user's browser from the Galaxy web page. The
-released user service accepts requests from any origin. A setting restricting it
-to configured origins is proposed in
-[crypt4gh-recryptor-service#3](https://github.com/elixir-europe/crypt4gh-recryptor-service/pull/3);
-once available, users must add the Galaxy server's origin to it. The browser must
-also trust the user service's certificate, which the service creates with
+The user service is called by the user's browser from the Galaxy web page. It
+only accepts requests from the origins in its `allowed_origins` setting, which is
+empty by default, so users must add the Galaxy server's origin, for example
+`https://galaxy.example.org`. When it starts, it opens a browser for the user to
+sign in to Keycloak, and it re-encrypts nothing before they do. Once the sign-in
+expires, users restart it to sign in again. The browser must also trust the user
+service's certificate, which the service creates with
 [mkcert](https://github.com/FiloSottile/mkcert).
 
 ## Lifetimes
@@ -578,8 +563,10 @@ lived on the compute hosts:
 ## Telling users
 
 Users need the recryptor service running on their machine in user mode, with
-their Crypt4GH key pair and its `compute_host` and `compute_port` pointing to your
-compute service. Let them know that:
+their Crypt4GH key pair, its `compute_host` and `compute_port` pointing to the
+public listener of your compute service, and your Galaxy server's origin in its
+`allowed_origins`. They sign in to Keycloak when they start it, and restart it to
+sign in again when the sign-in expires. Let them know that:
 
 - encrypted uploads are detected automatically;
 - the key icon of an encrypted dataset authorizes their own jobs to use it, and
