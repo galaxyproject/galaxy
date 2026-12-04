@@ -861,6 +861,12 @@ steps:
                 history_id, content_id=job["output_collections"]["paired_output"]["id"]
             )
             assert pair["annotation"] == annotation
+            # The datasets inside the pair are not annotated one by one.
+            for element in pair["elements"]:
+                dataset = self.dataset_populator.get_history_dataset_details(
+                    history_id, dataset_id=element["object"]["id"]
+                )
+                assert not dataset["annotation"]
 
     def test_create_job_rejects_oversized_annotation(self):
         with self.dataset_populator.test_history() as history_id:

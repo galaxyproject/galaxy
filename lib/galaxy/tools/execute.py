@@ -604,8 +604,9 @@ class ExecutionTracker:
     def apply_annotation(self, sa_session, user, annotation: str) -> None:
         """Annotate what this request adds to the history.
 
-        A mapped run is annotated on its implicit collections only: its datasets are hidden inside
-        them, and annotating each would store the text once per element.
+        Datasets hidden inside a collection are not annotated, only the collection: a mapped run is
+        annotated on its implicit collections, and an output collection of any other run on itself
+        and not on its elements. Annotating each would store the text once per element.
         """
         if user is None:
             # An annotation belongs to the user who wrote it.
@@ -614,7 +615,11 @@ class ExecutionTracker:
         if self.collection_info is not None:
             items = list(self.implicit_collections.values())
         else:
-            items = [hda for _, hda in self.output_datasets] + [hdca for _, hdca in self.output_collections]
+            items = [
+                hda
+                for name, hda in self.output_datasets
+                if not ToolOutputCollectionPart.is_named_collection_part_name(name)
+            ] + [hdca for _, hdca in self.output_collections]
         sa_session.add_all(new_item_annotation(user, item, annotation) for item in items)
 
     def apply_post_job_actions_to_job(self, job: model.Job) -> None:
