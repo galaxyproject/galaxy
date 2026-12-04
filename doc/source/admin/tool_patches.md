@@ -17,6 +17,8 @@ Tool patching is off until you list a collection. The Galaxy project maintains a
 
 3. Restart every Galaxy process: web, job handlers and Celery workers. Galaxy reads collections once per process, so updating a collection (a `git pull`, say) also takes a restart.
 
+With the cached toolbox (see [Tool Source Storage](tool_source_storage.rst)), running `populate_store.py` after a collection change doesn't replace the restart: the next toolbox reload of a process that has not restarted undoes it. A read-only tool source store is used as published, so its tools keep the patches they were built with whatever `tool_patch_paths` lists.
+
 On startup each process logs one line per collection it loaded:
 
 ```
@@ -86,7 +88,7 @@ The patch file named by `path`, inside the collection, says what the patch chang
 
 ## Jobs and reproducibility
 
-A patched tool keeps its version, so jobs run before and after a patch show the same tool version. Galaxy does not record on a job whether a patch applied. The job cache treats patched tools like any other tool, and a cached job from before a patch can be reused. Removing a collection from `tool_patch_paths` and restarting returns every tool to its installed content.
+A patched tool keeps its version, so jobs run before and after a patch show the same tool version. Galaxy does not record on a job whether a patch applied. The job cache treats patched tools like any other tool, and a cached job from before a patch can be reused. Removing a collection from `tool_patch_paths` and restarting returns every tool to its installed content, except tools from a read-only tool source store, which keep the patches they were built with.
 
 ## Further reading
 
