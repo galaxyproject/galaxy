@@ -223,7 +223,9 @@ class PatchCollection:
             if tool_id is None:
                 continue
             if tool_id.startswith(REFUSED_LOCAL_PREFIXES):
-                self._refuse(tool.path, "Galaxy-bundled tools never get patch keys")
+                self._refuse(
+                    tool.path, "tool ids starting with CONVERTER_ or __ are reserved for Galaxy's internal tools"
+                )
                 continue
             self._walk_tool((LOCAL, tool_id), tool)
 
