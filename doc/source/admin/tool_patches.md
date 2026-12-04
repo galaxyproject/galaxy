@@ -31,7 +31,7 @@ A directory that isn't a valid collection is logged at error level (`tool patche
 
 ## Release gating
 
-Each patch records the first Galaxy release series whose changes it needs. On an older Galaxy its patch state is `skipped` and the tool loads unchanged, so a server can list the collection ahead of an upgrade.
+A compatibility (`compat`) change records the first Galaxy release series that needs it, for the whole file or for one change. On an older Galaxy, Galaxy leaves those changes out, and when it leaves out every compat change in a file, the file's `compat` patch state is `skipped`. A server can therefore list the collection ahead of an upgrade. Other kinds of change in the same file, such as security fixes, aren't tied to a release and apply as usual.
 
 ## Choosing which patches apply
 
@@ -53,7 +53,7 @@ The outcome for each patched tool is its **patch state**:
 | `applied` | Galaxy applied the patch. | Nothing. |
 | `already_applied` | The installed tool already contains the fix. | Nothing. |
 | `mismatch` | The installed tool's content differs from what the patch was written for, so it loads unpatched. | Update the repository to its latest installable revision at that version. If it persists, report it to the collection. |
-| `skipped` | The patch is for a later Galaxy release (see [Release gating](#release-gating)). | Nothing. |
+| `skipped` | Every compat change in the file is for a later Galaxy release (see [Release gating](#release-gating)). | Nothing. |
 | `advisory` | Nothing was applied. Either a policy limit held the patch back, or the collection has an advisory for this tool version instead of a patch. | Follow the advisory's message, which may ask you to raise a limit or upgrade the tool. |
 
 Galaxy logs each state as the tool loads: `applied` at info level (as a warning while the patch file's advisory is still open), `mismatch` and `advisory` as warnings, and the others at debug level. The lines start with `tool patches:` and name the tool (by Tool Shed owner, repository, tool id and version), the collection and the patch file:
