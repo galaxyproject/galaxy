@@ -31,6 +31,7 @@ from galaxy.managers.histories import HistoryManager
 from galaxy.model import (
     Dataset,
     HistoryDatasetAssociation,
+    Job,
 )
 from galaxy.model.db.role import get_private_role_user_emails_dict
 from galaxy.model.item_attrs import (
@@ -161,6 +162,13 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
                 raise MessageException(
                     "Please wait until this dataset finishes uploading before attempting to edit its metadata."
                 )
+            if self._is_being_fetched(data):
+                # Fetch outputs take their name and info from the upload request when the job finishes.
+                raise MessageException(
+                    "Please wait until this dataset finishes uploading before attempting to edit it."
+                )
+            # Name, info and annotation can always be edited; the rest waits for jobs using the dataset to finish.
+            in_use = not data.ok_to_edit_metadata()
             # let's not overwrite the imported datatypes module with the variable datatypes?
             # the built-in 'id' is overwritten in lots of places as well
             ldatatypes = [
@@ -187,7 +195,7 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
                 },
             ]
             for name, spec in data_metadata:
-                if spec.visible:
+                if spec.visible and not in_use:
                     attributes = data.metadata.get_metadata_parameter(name, trans=trans)
                     if type(attributes) is form_builder.SelectField:
                         attribute_inputs.append(
@@ -211,7 +219,7 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
                                 "readonly": spec.get("readonly"),
                             }
                         )
-            if data.missing_meta():
+            if not in_use and data.missing_meta():
                 message = 'Required metadata values are missing. Some of these values may not be editable by the user. Selecting "Auto-detect" will attempt to fix these values.'
                 status = "warning"
             metadata_disable = data.state not in [
@@ -317,6 +325,7 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
                 "message": message,
                 "status": status,
                 "dataset_id": dataset_id,
+                "in_use": in_use,
                 "metadata_disable": metadata_disable,
                 "attribute_inputs": attribute_inputs,
                 "conversion_inputs": conversion_inputs,
@@ -343,25 +352,33 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
 
         if operation == "attributes":
             # The user clicked the Save button on the 'Edit Attributes' form
+            if self._is_being_fetched(data):
+                raise MessageException(
+                    "Please wait until this dataset finishes uploading before attempting to edit it."
+                )
             data.name = payload.get("name")
             data.info = payload.get("info")
+            # Sanitize annotation before adding it.
+            if payload.get("annotation"):
+                annotation = sanitize_html(payload.get("annotation"))
+                self.add_item_annotation(trans.sa_session, trans.get_user(), data, annotation)
+            editable_metadata = [
+                (name, spec) for name, spec in data.datatype.metadata_spec.items() if not spec.get("readonly")
+            ]
             if data.ok_to_edit_metadata():
                 # The following for loop will save all metadata_spec items
-                for name, spec in data.datatype.metadata_spec.items():
-                    if not spec.get("readonly"):
-                        setattr(data.metadata, name, spec.unwrap(payload.get(name) or None))
+                for name, spec in editable_metadata:
+                    setattr(data.metadata, name, spec.unwrap(payload.get(name) or None))
                 data.datatype.after_setting_metadata(data)
-                # Sanitize annotation before adding it.
-                if payload.get("annotation"):
-                    annotation = sanitize_html(payload.get("annotation"))
-                    self.add_item_annotation(trans.sa_session, trans.get_user(), data, annotation)
                 # if setting metadata previously failed and all required elements have now been set, clear the failed state.
                 if data.state == Dataset.states.FAILED_METADATA and not data.missing_meta():
                     data.set_metadata_success_state()
                 message = f"Attributes updated. {message}" if message else "Attributes updated."
-            else:
+            elif any(name in payload for name, _ in editable_metadata):
                 message = "Attributes updated, but metadata could not be changed because this dataset is currently being used as input or output. You must cancel or wait for these jobs to complete before changing metadata."
                 status = "warning"
+            else:
+                message = "Attributes updated."
             trans.sa_session.commit()
         elif operation == "datatype":
             # The user clicked the Save button on the 'Change data type' form
@@ -421,6 +438,11 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
         else:
             raise MessageException(f"Invalid operation identifier ({operation}).")
         return {"status": status, "message": sanitize_text(message)}
+
+    @staticmethod
+    def _is_being_fetched(data: HistoryDatasetAssociation) -> bool:
+        job = data.creating_job
+        return job is not None and job.tool_id == "__DATA_FETCH__" and job.state not in Job.terminal_states
 
     def _get_dataset_for_edit(self, trans: GalaxyWebTransaction, dataset_id):
         if dataset_id is not None:
