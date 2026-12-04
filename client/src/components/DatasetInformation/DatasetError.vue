@@ -15,6 +15,7 @@ import EmailReportForm from "../Common/EmailReportForm.vue";
 import LoadingSpan from "../LoadingSpan.vue";
 import GAlert from "@/components/BaseComponents/GAlert.vue";
 import DatasetErrorDetails from "@/components/DatasetInformation/DatasetErrorDetails.vue";
+import ExternalLink from "@/components/ExternalLink.vue";
 import GalaxyWizard from "@/components/GalaxyWizard.vue";
 
 interface Props {
@@ -201,7 +202,16 @@ onMounted(async () => {
                 </b>
             </p>
 
-            <EmailReportForm :submit="submit" />
+            <EmailReportForm v-if="isConfigLoaded && config.enable_user_error_reports" :submit="submit" />
+            <p v-else-if="isConfigLoaded" data-description="error-reporting-disabled">
+                <span v-localize>
+                    Error reporting is not configured for this Galaxy instance. Please contact the instance
+                    administrators for assistance.
+                </span>
+                <ExternalLink v-if="config.support_url" :href="config.support_url">
+                    <span v-localize>Get Support</span>
+                </ExternalLink>
+            </p>
         </div>
     </div>
 </template>

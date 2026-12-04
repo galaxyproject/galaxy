@@ -18053,6 +18053,14 @@ export interface components {
              */
             workflow_step_index_path?: number[] | null;
         };
+        /** InvocationErrorSummary */
+        InvocationErrorSummary: {
+            /**
+             * Error messages
+             * @description The messages returned from error reporting plugins for the specified workflow invocation.
+             */
+            messages: string[][];
+        };
         /** InvocationEvaluationWarningWorkflowOutputNotFoundResponse */
         InvocationEvaluationWarningWorkflowOutputNotFoundResponse: {
             /**
@@ -45647,11 +45655,13 @@ export interface operations {
         };
         responses: {
             /** @description Successful Response */
-            204: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["InvocationErrorSummary"];
+                };
             };
             /** @description Request Error */
             "4XX": {

@@ -4,6 +4,7 @@ import { computed, ref, watch } from "vue";
 import { GalaxyApi } from "@/api";
 import type { InvocationMessage, StepJobSummary, WorkflowInvocationElementView } from "@/api/invocations";
 import type { WorkflowStepTyped } from "@/api/workflows";
+import { useConfig } from "@/composables/config";
 import { stepJobSummaryLookup, useInvocationGraph } from "@/composables/useInvocationGraph";
 import { useWorkflowInstance } from "@/composables/useWorkflowInstance";
 import { errorMessageAsString } from "@/utils/simple-error";
@@ -15,6 +16,7 @@ import EmailReportForm from "../Common/EmailReportForm.vue";
 import InvocationMessageView from "./InvocationMessage.vue";
 import WorkflowInvocationStep from "./WorkflowInvocationStep.vue";
 import GAlert from "@/components/BaseComponents/GAlert.vue";
+import ExternalLink from "@/components/ExternalLink.vue";
 
 const props = defineProps<{
     invocationId: string;
@@ -22,6 +24,8 @@ const props = defineProps<{
     invocation: WorkflowInvocationElementView;
     invocationMessages: InvocationMessage[];
 }>();
+
+const { config, isConfigLoaded } = useConfig();
 
 const { workflow } = useWorkflowInstance(props.invocation.workflow_id);
 
@@ -69,7 +73,7 @@ const stepsWithErrors = computed(() => {
 });
 
 async function submit(message: string): Promise<string[][] | undefined> {
-    const { error } = await GalaxyApi().POST("/api/invocations/{invocation_id}/error", {
+    const { data, error } = await GalaxyApi().POST("/api/invocations/{invocation_id}/error", {
         params: {
             path: { invocation_id: props.invocation.id },
         },
@@ -83,6 +87,10 @@ async function submit(message: string): Promise<string[][] | undefined> {
     if (error) {
         // just pass the error message to the child component which already handles that
         return [[errorMessageAsString(error), "danger"]];
+    }
+
+    if (data?.messages?.length) {
+        return data.messages;
     }
 
     return [["Your email has been sent successfully. Thank you for your report.", "success"]];
@@ -142,6 +150,19 @@ async function submit(message: string): Promise<string[][] | undefined> {
             </div>
         </div>
 
-        <EmailReportForm class="mt-3" require-login :submit="submit" />
+        <EmailReportForm
+            v-if="isConfigLoaded && config.enable_user_invocation_error_reports"
+            class="mt-3"
+            require-login
+            :submit="submit" />
+        <p v-else-if="isConfigLoaded" class="mt-3" data-description="error-reporting-disabled">
+            <span v-localize>
+                Error reporting is not configured for this Galaxy instance. Please contact the instance administrators
+                for assistance.
+            </span>
+            <ExternalLink v-if="config.support_url" :href="config.support_url">
+                <span v-localize>Get Support</span>
+            </ExternalLink>
+        </p>
     </div>
 </template>
