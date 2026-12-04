@@ -1123,10 +1123,14 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
                 galaxy_job_id = self.app.model.session.execute(stmt).scalar_one()
             else:
                 galaxy_job_id = remote_job_id
-            assert isinstance(self.app.job_manager.job_handler.job_queue, JobHandlerQueue)
-            job, job_wrapper = self.app.job_manager.job_handler.job_queue.job_pair_for_id(galaxy_job_id)
+            job_queue = self.app.job_manager.job_handler.job_queue
+            assert isinstance(job_queue, JobHandlerQueue)
+            job = self.sa_session.get(model.Job, galaxy_job_id)
+            assert job is not None
+            # Decide before building the JobWrapper, which recreates the job's working directory.
             if self._ignores_update_for(job):
                 return
+            job_wrapper = job_queue.job_wrapper(job, use_persisted_destination=True)
             job_state = self._job_state(job, job_wrapper)
             self._update_job_state_for_status(job_state, full_status["status"], full_status=full_status)
         except Exception:
