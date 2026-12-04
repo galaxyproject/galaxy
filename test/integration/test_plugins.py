@@ -272,7 +272,14 @@ class TestVisualizationPluginsApi(FakeAIProviderTestCase):
         payload = {
             "messages": [
                 {"role": "user", "content": "hi"},
-                {"role": "assistant", "content": None, "tool_calls": [tool_call], "reasoning_content": "client"},
+                {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [tool_call],
+                    "reasoning_content": "client",
+                    "reasoning_details": [{"type": "reasoning.encrypted", "data": "client"}],
+                    "reasoning_opaque": "client",
+                },
                 {"role": "tool", "tool_call_id": "call_1", "content": "[]", "name": "get_histories"},
             ],
             "tools": [_client_tool("get_histories")],
@@ -281,6 +288,9 @@ class TestVisualizationPluginsApi(FakeAIProviderTestCase):
         assert self.fake_ai_provider.last_body()["messages"][3:5] == [
             {
                 "role": "assistant",
+                "reasoning_content": "client",
+                "reasoning_details": [{"type": "reasoning.encrypted", "data": "client"}],
+                "reasoning_opaque": "client",
                 "tool_calls": [
                     {"id": "call_1", "type": "function", "function": {"name": "get_histories", "arguments": "{}"}}
                 ],
