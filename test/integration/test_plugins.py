@@ -356,8 +356,9 @@ class TestVisualizationPluginsApi(FakeAIProviderTestCase):
         }
         self._assert_status_code_is(self._post_payload(payload), 200)
         assert self.fake_ai_provider.last_body()["tool_choice"] == {"type": "function", "function": {"name": "finish"}}
-        payload["tool_choice"] = {"type": "function", "function": {"name": "run_shell"}}
-        self._assert_status_code_is(self._post_payload(payload), 400)
+        for name in ("run_shell", "get_histories"):
+            payload["tool_choice"] = {"type": "function", "function": {"name": name}}
+            self._assert_status_code_is(self._post_payload(payload), 400)
 
     def test_provider_error_body_forwarded(self):
         # 4xx: the OpenAI client retries 5xx and 429 with backoff.
