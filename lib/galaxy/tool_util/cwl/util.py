@@ -141,70 +141,80 @@ class CollectionCreateFunc(Protocol):
         """Create a collection from these identifiers."""
 
 
-def galactic_job_json(
-    job: dict[str, Any],
-    test_data_directory: str,
-    upload_func: Callable[["UploadTarget"], dict[str, Any]],
-    collection_create_func: CollectionCreateFunc,
-    tool_or_workflow: Literal["tool", "workflow"] = "workflow",
-    resolve_data: Callable[[str], str | None] | None = None,
-) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """Adapt a CWL job object to the Galaxy API.
+class JobStager:
+    """Stage single job values: upload files and create collections for them.
 
-    CWL derived tools in Galaxy can consume a job description sort of like
-    CWL job objects via the API but paths need to be replaced with datasets
-    and records and arrays with collection references. This function will
-    stage files and modify the job description to adapt to these changes
-    for Galaxy.
+    ``stage`` picks how to stage a value from its shape: a ``class: File``,
+    ``Directory`` or ``Collection`` dictionary becomes a dataset or collection,
+    a list a list collection and any other dictionary a record collection. In
+    workflow mode a scalar is uploaded as an ``expression.json`` dataset.
+    ``datasets`` and ``dataset_collections`` accumulate what was created.
     """
 
-    datasets: list[dict[str, Any]] = []
-    dataset_collections: list[dict[str, Any]] = []
+    def __init__(
+        self,
+        test_data_directory: str,
+        upload_func: Callable[["UploadTarget"], dict[str, Any]],
+        collection_create_func: CollectionCreateFunc,
+        tool_or_workflow: Literal["tool", "workflow"] = "workflow",
+        resolve_data: Callable[[str], str | None] | None = None,
+    ) -> None:
+        self.test_data_directory = test_data_directory
+        self.upload_func = upload_func
+        self.collection_create_func = collection_create_func
+        self.tool_or_workflow = tool_or_workflow
+        self.resolve_data = resolve_data
+        self.datasets: list[dict[str, Any]] = []
+        self.dataset_collections: list[dict[str, Any]] = []
 
-    def response_to_hda(target: UploadTarget, upload_response: dict[str, Any]) -> dict[str, str]:
+    def _response_to_hda(self, target: "UploadTarget", upload_response: dict[str, Any]) -> dict[str, str]:
         assert isinstance(upload_response, dict), upload_response
         assert "outputs" in upload_response, upload_response
         assert len(upload_response["outputs"]) > 0, upload_response
         dataset = upload_response["outputs"][0]
-        datasets.append(dataset)
+        self.datasets.append(dataset)
         dataset_id = dataset["id"]
         return {"src": "hda", "id": dataset_id}
 
-    def upload_file(
-        file_path: str, secondary_files: str | None, client_local: bool = False, **kwargs
+    def _upload_file(
+        self, file_path: str, secondary_files: str | None, client_local: bool = False, **kwargs
     ) -> dict[str, str]:
-        file_path = abs_path_or_uri(file_path, test_data_directory, resolve_data=resolve_data)
+        file_path = abs_path_or_uri(file_path, self.test_data_directory, resolve_data=self.resolve_data)
         target = FileUploadTarget(file_path, secondary_files, client_local=client_local, **kwargs)
-        upload_response = upload_func(target)
-        return response_to_hda(target, upload_response)
+        upload_response = self.upload_func(target)
+        return self._response_to_hda(target, upload_response)
 
-    def upload_file_literal(contents: str, **kwd) -> dict[str, str]:
+    def _upload_file_literal(self, contents: str, **kwd) -> dict[str, str]:
         target = FileLiteralTarget(contents, **kwd)
-        upload_response = upload_func(target)
-        return response_to_hda(target, upload_response)
+        upload_response = self.upload_func(target)
+        return self._response_to_hda(target, upload_response)
 
-    def upload_tar(file_path: str, file_type: str = "directory", name: str = "uploaded tar file") -> dict[str, str]:
-        file_path = abs_path_or_uri(file_path, test_data_directory, resolve_data=resolve_data)
+    def _upload_tar(
+        self, file_path: str, file_type: str = "directory", name: str = "uploaded tar file"
+    ) -> dict[str, str]:
+        file_path = abs_path_or_uri(file_path, self.test_data_directory, resolve_data=self.resolve_data)
         target = DirectoryUploadTarget(file_path, file_type=file_type, name=name)
-        upload_response = upload_func(target)
-        return response_to_hda(target, upload_response)
+        upload_response = self.upload_func(target)
+        return self._response_to_hda(target, upload_response)
 
-    def upload_file_with_composite_data(file_path: str | None, composite_data, **kwargs) -> dict[str, str]:
+    def _upload_file_with_composite_data(self, file_path: str | None, composite_data, **kwargs) -> dict[str, str]:
         if file_path is not None:
-            file_path = abs_path_or_uri(file_path, test_data_directory, resolve_data=resolve_data)
+            file_path = abs_path_or_uri(file_path, self.test_data_directory, resolve_data=self.resolve_data)
         composite_data_resolved = []
         for cd in composite_data:
-            composite_data_resolved.append(abs_path_or_uri(cd, test_data_directory, resolve_data=resolve_data))
+            composite_data_resolved.append(
+                abs_path_or_uri(cd, self.test_data_directory, resolve_data=self.resolve_data)
+            )
         target = FileUploadTarget(file_path, composite_data=composite_data_resolved, **kwargs)
-        upload_response = upload_func(target)
-        return response_to_hda(target, upload_response)
+        upload_response = self.upload_func(target)
+        return self._response_to_hda(target, upload_response)
 
-    def upload_object(the_object: Any) -> dict[str, str]:
+    def _upload_object(self, the_object: Any) -> dict[str, str]:
         target = ObjectUploadTarget(the_object)
-        upload_response = upload_func(target)
-        return response_to_hda(target, upload_response)
+        upload_response = self.upload_func(target)
+        return self._response_to_hda(target, upload_response)
 
-    def replacement_item(value, force_to_file: bool = False):
+    def stage(self, value: Any, force_to_file: bool = False) -> Any:
         is_dict = isinstance(value, dict)
         item_class = None if not is_dict else value.get("class", None)
         is_file = item_class == "File"
@@ -213,29 +223,29 @@ def galactic_job_json(
 
         if force_to_file:
             if is_file:
-                return replacement_file(value)
+                return self._replacement_file(value)
             else:
-                return upload_object(value)
+                return self._upload_object(value)
 
         if isinstance(value, list):
-            return replacement_list(value)
+            return self._replacement_list(value)
         elif not isinstance(value, dict):
-            if tool_or_workflow == "workflow":
+            if self.tool_or_workflow == "workflow":
                 # All inputs represented as dataset or collection parameters
-                return upload_object(value)
+                return self._upload_object(value)
             else:
                 return value
 
         if is_file:
-            return replacement_file(value)
+            return self._replacement_file(value)
         elif is_directory:
-            return replacement_directory(value)
+            return self._replacement_directory(value)
         elif is_collection:
-            return replacement_collection(value)
+            return self._replacement_collection(value)
         else:
-            return replacement_record(value)
+            return self._replacement_record(value)
 
-    def replacement_file(value):
+    def _replacement_file(self, value):
         if value.get("galaxy_id"):
             return {"src": "hda", "id": str(value["galaxy_id"])}
         file_path = value.get("location") or value.get("path")
@@ -264,13 +274,13 @@ def galactic_job_json(
                 else:
                     path = entry
                 composite_data.append(path)
-            rval_c = upload_file_with_composite_data(None, composite_data, filetype=filetype, **kwd)
+            rval_c = self._upload_file_with_composite_data(None, composite_data, filetype=filetype, **kwd)
             return rval_c
 
         if file_path is None:
             contents = value.get("contents")
             if contents is not None:
-                return upload_file_literal(contents, filetype=filetype, **kwd)
+                return self._upload_file_literal(contents, filetype=filetype, **kwd)
 
             return value
 
@@ -283,7 +293,7 @@ def galactic_job_json(
             for secondary_file in secondary_files:
                 secondary_file_path = secondary_file.get("location", None) or secondary_file.get("path", None)
                 assert secondary_file_path, f"Invalid secondaryFile entry found [{secondary_file}]"
-                full_secondary_file_path = os.path.join(test_data_directory, secondary_file_path)
+                full_secondary_file_path = os.path.join(self.test_data_directory, secondary_file_path)
                 basename = secondary_file.get("basename") or os.path.basename(secondary_file_path)
                 order.append(unicodify(basename))
                 tf.add(full_secondary_file_path, os.path.join(SECONDARY_FILES_EXTRA_PREFIX, basename))
@@ -296,7 +306,7 @@ def galactic_job_json(
             tmp.close()
             secondary_files_tar_path = tmp.name
 
-        return upload_file(
+        return self._upload_file(
             file_path,
             secondary_files_tar_path,
             client_local=bool(value.get("client_local")),
@@ -304,11 +314,11 @@ def galactic_job_json(
             **kwd,
         )
 
-    def replacement_directory(value: dict[str, Any]) -> dict[str, Any]:
+    def _replacement_directory(self, value: dict[str, Any]) -> dict[str, Any]:
         file_path = value.get("location", None) or value.get("path", None)
         if file_path is None:
             return value
-        file_path = abs_path_or_uri(file_path, test_data_directory, resolve_data=resolve_data)
+        file_path = abs_path_or_uri(file_path, self.test_data_directory, resolve_data=self.resolve_data)
 
         file_type = value.get("filetype", None) or value.get("format", None) or "directory"
 
@@ -319,23 +329,23 @@ def galactic_job_json(
         # tarfile does not close a passed-in fileobj; flush it before it is read by path.
         tmp.close()
 
-        return upload_tar(tmp.name, file_type=file_type, name=os.path.basename(file_path))
+        return self._upload_tar(tmp.name, file_type=file_type, name=os.path.basename(file_path))
 
-    def replacement_list(value) -> dict[str, str]:
+    def _replacement_list(self, value) -> dict[str, str]:
         collection_element_identifiers = []
         for i, item in enumerate(value):
-            dataset = replacement_item(item, force_to_file=True)
+            dataset = self.stage(item, force_to_file=True)
             collection_element = dataset.copy()
             collection_element["name"] = str(i)
             collection_element_identifiers.append(collection_element)
 
         # TODO: handle nested lists/arrays
-        collection = collection_create_func(collection_element_identifiers, "list")
-        dataset_collections.append(collection)
+        collection = self.collection_create_func(collection_element_identifiers, "list")
+        self.dataset_collections.append(collection)
         hdca_id = collection["id"]
         return {"src": "hdca", "id": hdca_id}
 
-    def to_elements(value, rank_collection_type: str) -> list[dict[str, Any]]:
+    def _to_elements(self, value, rank_collection_type: str) -> list[dict[str, Any]]:
         collection_element_identifiers = []
         assert "elements" in value
         elements = value["elements"]
@@ -344,7 +354,7 @@ def galactic_job_json(
         for element in elements:
             if not is_nested_collection:
                 # flat collection
-                dataset = replacement_item(element, force_to_file=True)
+                dataset = self.stage(element, force_to_file=True)
                 collection_element = dataset.copy()
                 collection_element["name"] = element["identifier"]
                 collection_element_identifiers.append(collection_element)
@@ -355,52 +365,77 @@ def galactic_job_json(
                     "name": element["identifier"],
                     "src": "new_collection",
                     "collection_type": sub_collection_type,
-                    "element_identifiers": to_elements(element, sub_collection_type),
+                    "element_identifiers": self._to_elements(element, sub_collection_type),
                 }
                 collection_element_identifiers.append(collection_element)
 
         return collection_element_identifiers
 
-    def replacement_collection(value: dict[str, Any]) -> dict[str, str]:
+    def _replacement_collection(self, value: dict[str, Any]) -> dict[str, str]:
         if value.get("galaxy_id"):
             return {"src": "hdca", "id": str(value["galaxy_id"])}
         assert "collection_type" in value
         collection_type = value["collection_type"]
-        elements = to_elements(value, collection_type)
+        elements = self._to_elements(value, collection_type)
         kwds = {}
         if collection_type.startswith("sample_sheet"):
             kwds["rows"] = value.get("rows")
         if "name" in value:
             kwds["name"] = value["name"]
-        collection = collection_create_func(elements, collection_type, **kwds)
-        dataset_collections.append(collection)
+        collection = self.collection_create_func(elements, collection_type, **kwds)
+        self.dataset_collections.append(collection)
         hdca_id = collection["id"]
         return {"src": "hdca", "id": hdca_id}
 
-    def replacement_record(value):
+    def _replacement_record(self, value):
         collection_element_identifiers = []
         for record_key, record_value in value.items():
             if not isinstance(record_value, dict) or record_value.get("class") != "File":
-                dataset = replacement_item(record_value, force_to_file=True)
+                dataset = self.stage(record_value, force_to_file=True)
                 collection_element = dataset.copy()
             else:
-                dataset = upload_file(record_value["location"], None)
+                dataset = self._upload_file(record_value["location"], None)
                 collection_element = dataset.copy()
 
             collection_element["name"] = record_key
             collection_element_identifiers.append(collection_element)
 
-        collection = collection_create_func(collection_element_identifiers, "record")
-        dataset_collections.append(collection)
+        collection = self.collection_create_func(collection_element_identifiers, "record")
+        self.dataset_collections.append(collection)
         hdca_id = collection["id"]
         return {"src": "hdca", "id": hdca_id}
 
+
+def galactic_job_json(
+    job: dict[str, Any],
+    test_data_directory: str,
+    upload_func: Callable[["UploadTarget"], dict[str, Any]],
+    collection_create_func: CollectionCreateFunc,
+    tool_or_workflow: Literal["tool", "workflow"] = "workflow",
+    resolve_data: Callable[[str], str | None] | None = None,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Adapt a CWL job object to the Galaxy API.
+
+    CWL derived tools in Galaxy can consume a job description sort of like
+    CWL job objects via the API but paths need to be replaced with datasets
+    and records and arrays with collection references. This function will
+    stage files and modify the job description to adapt to these changes
+    for Galaxy.
+    """
+
+    stager = JobStager(
+        test_data_directory,
+        upload_func,
+        collection_create_func,
+        tool_or_workflow=tool_or_workflow,
+        resolve_data=resolve_data,
+    )
     replace_keys = {}
     for key, value in job.items():
-        replace_keys[key] = replacement_item(value)
+        replace_keys[key] = stager.stage(value)
 
     job.update(replace_keys)
-    return job, datasets
+    return job, stager.datasets
 
 
 def _ensure_file_exists(file_path: str) -> None:
