@@ -44,6 +44,7 @@ from galaxy.schema.jobs import (
     JobOutputCollectionAssociation,
 )
 from galaxy.schema.schema import (
+    ANNOTATION_PATTERN,
     AsyncTaskResultSummary,
     JobIndexQueryPayload,
     MAX_ANNOTATION_SIZE,
@@ -101,6 +102,7 @@ class JobRequest(BaseModel):
     annotation: str | None = Field(
         default=None,
         max_length=MAX_ANNOTATION_SIZE,
+        pattern=ANNOTATION_PATTERN,
         title="Annotation",
         description=(
             "An annotation for what this request adds to the history: its output datasets and collections, or for a"

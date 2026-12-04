@@ -85,6 +85,8 @@ from galaxy.util.user_input import (
 )
 
 MAX_ANNOTATION_SIZE = 65536  # Unicode characters, not UTF-8 bytes.
+# PostgreSQL text can't hold U+0000.
+ANNOTATION_PATTERN = r"^[^\x00]*$"
 
 USER_MODEL_CLASS = Literal["User"]
 GROUP_MODEL_CLASS = Literal["Group"]
@@ -2077,6 +2079,7 @@ class CreateHistoryPayload(Model):
     annotation: str | None = Field(
         default=None,
         max_length=MAX_ANNOTATION_SIZE,
+        pattern=ANNOTATION_PATTERN,
         title="Annotation",
         description="An annotation for the new history; replaces the copied one when copying a history. Not applied when importing from an archive.",
     )

@@ -875,6 +875,13 @@ steps:
             )
             self._assert_status_code_is(response, 400)
 
+    def test_create_job_rejects_annotation_with_nul(self):
+        with self.dataset_populator.test_history() as history_id:
+            response = self.dataset_populator.tool_request_raw(
+                tool_id="cat1", inputs={}, history_id=history_id, annotation="a\x00b"
+            )
+            self._assert_status_code_is(response, 400)
+
     def _hack_to_skip_test_if_state_ok(self, job_state):
         if job_state().json()["state"] == "ok":
             message = "Job state switch from running to ok too quickly - the rest of the test requires the job to be in a running state. Skipping test."
