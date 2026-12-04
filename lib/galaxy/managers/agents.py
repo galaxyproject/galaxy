@@ -12,6 +12,10 @@ from galaxy.agents import GalaxyAgentDependencies
 from galaxy.agents.registry import AgentRegistry
 from galaxy.agents.router import QueryRouterAgent
 from galaxy.config import GalaxyAppConfiguration
+from galaxy.managers.inference import (
+    AGENT,
+    InferenceGovernance,
+)
 from galaxy.managers.jobs import JobManager
 from galaxy.model import User
 from galaxy.schema.agents import AgentResponse
@@ -28,10 +32,12 @@ class AgentService:
         config: GalaxyAppConfiguration,
         job_manager: JobManager,
         registry: AgentRegistry,
+        inference_governance: InferenceGovernance,
     ):
         self.config = config
         self.job_manager = job_manager
         self.registry = registry
+        self.inference_governance = inference_governance
 
     def create_dependencies(self, trans: SessionRequestContext, user: User) -> GalaxyAgentDependencies:
         """Create agent dependencies for dependency injection."""
@@ -44,6 +50,9 @@ class AgentService:
             toolbox=toolbox,
             get_agent=self.registry.get_agent,
             get_capability_blurb=self.registry.get_capability_blurb,
+            record_usage=partial(
+                self.inference_governance.record, user.id, AGENT, "session" if trans.galaxy_session else "api_key"
+            ),
         )
 
     async def execute_agent(
@@ -55,6 +64,7 @@ class AgentService:
         context: dict[str, Any] | None = None,
     ) -> AgentResponse:
         """Execute a specific agent and return response."""
+        await self.inference_governance.admit(user, AGENT, agent_type)
         deps = self.create_dependencies(trans, user)
 
         if context is None:

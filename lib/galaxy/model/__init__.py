@@ -28,6 +28,7 @@ from collections.abc import (
 )
 from dataclasses import dataclass
 from datetime import (
+    date,
     datetime,
     timedelta,
 )
@@ -13650,6 +13651,28 @@ class CeleryUserRateLimit(Base):
             f"CeleryUserRateLimit(id_type={self.id_type!r}, "
             f"id={self.id!r}, last_scheduled_time={self.last_scheduled_time!r})"
         )
+
+
+class InferenceUsage(Base):
+    """Inference requests and tokens per user, UTC day and plugin or agent."""
+
+    __tablename__ = "inference_usage"
+    __table_args__ = (UniqueConstraint("user_id", "day", "scope", name="inference_usage_user_id_day_scope_key"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("galaxy_user.id", ondelete="CASCADE"))
+    day: Mapped[date] = mapped_column(index=True)
+    scope: Mapped[str] = mapped_column(String(255))
+    requests: Mapped[int] = mapped_column(default=0)
+    input_tokens: Mapped[int] = mapped_column(BigInteger, default=0)
+    output_tokens: Mapped[int] = mapped_column(BigInteger, default=0)
+    estimated: Mapped[int] = mapped_column(default=0)
+    update_time: Mapped[datetime] = mapped_column(default=now, onupdate=now)
+
+    @classmethod
+    def prune(cls, sa_session, retention_days: int = 90):
+        sa_session.execute(delete(cls).where(cls.day < now().date() - timedelta(days=retention_days)))
+        sa_session.commit()
 
 
 class CeleryUserActiveTask(Base):

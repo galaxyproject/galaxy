@@ -1,0 +1,153 @@
+import asyncio
+from datetime import timedelta
+from typing import (
+    cast,
+    TYPE_CHECKING,
+)
+
+import pytest
+from sqlalchemy import select
+
+from galaxy.exceptions import (
+    ConfigurationError,
+    InsufficientPermissionsException,
+    TooManyRequestsException,
+)
+from galaxy.managers.inference import (
+    AGENT,
+    InferenceGovernance,
+    PLUGIN,
+)
+from galaxy.model import (
+    InferenceUsage,
+    mapping,
+    User,
+)
+from galaxy.util import now
+from galaxy.util.bunch import Bunch
+
+if TYPE_CHECKING:
+    from galaxy.config import GalaxyAppConfiguration
+
+
+def _user(user_id=1):
+    return Bunch(id=user_id)
+
+
+def _governance(inference_services=None, model=None, budget=0):
+    config = Bunch(inference_services=inference_services, ai_user_daily_token_budget=budget)
+    return InferenceGovernance(cast("GalaxyAppConfiguration", config), model)
+
+
+def _model_with_users(tmp_path, count=1):
+    model = mapping.init(str(tmp_path), f"sqlite:///{tmp_path}/galaxy.sqlite", create_tables=True)
+    users = [User(email=f"user{i}@galaxy.test", password="password") for i in range(count)]
+    model.session.add_all(users)
+    model.session.commit()
+    return model, users
+
+
+def test_service_config_cascade():
+    governance = _governance({"default": {"rate_limit": "5/minute", "x": 1}, "olit": {"rate_limit": "9/minute"}})
+    assert governance.service_config("olit", "rate_limit") == "9/minute"
+    assert governance.service_config("jupyterlite", "rate_limit") == "5/minute"
+    assert governance.service_config("olit", "x") == 1
+    assert governance.service_config("olit", "missing", "fallback") == "fallback"
+    assert _governance(None).service_config("olit", "rate_limit", "fallback") == "fallback"
+
+
+def test_rate_limit_counted_per_user_and_service():
+    governance = _governance({"default": {"rate_limit": "1/minute"}})
+    governance.check(_user(1), PLUGIN, "olit")
+    governance.check(_user(2), PLUGIN, "olit")
+    governance.check(_user(1), PLUGIN, "jupyterlite")
+    governance.check(_user(1), AGENT, "olit")
+    with pytest.raises(TooManyRequestsException) as exc_info:
+        governance.check(_user(1), PLUGIN, "olit")
+    assert 1 <= (exc_info.value.retry_after or 0) <= 60
+
+
+def test_default_rate_limits():
+    governance = _governance()
+    for _ in range(30):
+        governance.check(_user(), PLUGIN, "olit")
+    with pytest.raises(TooManyRequestsException):
+        governance.check(_user(), PLUGIN, "olit")
+    for _ in range(40):
+        governance.check(_user(), AGENT, "router")
+
+
+def test_rate_limit_disabled():
+    governance = _governance({"olit": {"rate_limit": None}})
+    for _ in range(40):
+        governance.check(_user(), PLUGIN, "olit")
+
+
+def test_disabled_plugin():
+    governance = _governance({"olit": {"enabled": False}})
+    with pytest.raises(InsufficientPermissionsException):
+        governance.check(_user(), PLUGIN, "olit")
+    governance.check(_user(), PLUGIN, "jupyterlite")
+
+
+def test_invalid_rate_limit():
+    with pytest.raises(ConfigurationError, match="inference_services.olit.rate_limit"):
+        _governance({"olit": {"rate_limit": "30/min"}})
+
+
+def test_valid_configuration_with_other_keys():
+    _governance({"static_responses": "static.yml", "default": {"rate_limit": "10/second;100/hour"}})
+
+
+def test_record_adds_usage_per_user_day_and_scope(tmp_path):
+    model, users = _model_with_users(tmp_path, 2)
+    governance = _governance(model=model)
+
+    async def record():
+        await governance.record(users[0].id, PLUGIN, "session", "olit", "model", 100, 10)
+        await governance.record(users[0].id, PLUGIN, "api_key", "olit", "model", 50, 5, estimated=True)
+        await governance.record(users[0].id, AGENT, "session", "router", "model", 7, 3)
+        await governance.record(users[1].id, PLUGIN, "session", "olit", "model", 0, 0)
+
+    asyncio.run(record())
+    with model.new_session() as session:
+        rows = session.scalars(select(InferenceUsage).order_by(InferenceUsage.user_id, InferenceUsage.scope)).all()
+        assert [
+            (row.user_id, row.scope, row.requests, row.input_tokens, row.output_tokens, row.estimated) for row in rows
+        ] == [
+            (users[0].id, "agent:router", 1, 7, 3, 0),
+            (users[0].id, "plugin:olit", 2, 150, 15, 1),
+            (users[1].id, "plugin:olit", 1, 0, 0, 0),
+        ]
+
+
+def test_prune_keeps_recent_days(tmp_path):
+    model = mapping.init(str(tmp_path), f"sqlite:///{tmp_path}/galaxy.sqlite", create_tables=True)
+    user = User(email="user@galaxy.test", password="password")
+    model.session.add(user)
+    model.session.commit()
+    today = now().date()
+    for days in (0, 3, 4):
+        model.session.add(InferenceUsage(user_id=user.id, day=today - timedelta(days=days), scope="plugin:olit"))
+    model.session.commit()
+    InferenceUsage.prune(model.session, 3)
+    assert sorted(row.day for row in model.session.scalars(select(InferenceUsage))) == [
+        today - timedelta(days=3),
+        today,
+    ]
+
+
+def test_daily_budget_across_services(tmp_path):
+    model, users = _model_with_users(tmp_path, 2)
+    governance = _governance(model=model, budget=100)
+
+    async def run():
+        await governance.record(users[0].id, PLUGIN, "session", "olit", "model", 60, 0)
+        await governance.admit(users[0], AGENT, "router")
+        await governance.record(users[0].id, AGENT, "session", "router", "model", 30, 10)
+        with pytest.raises(TooManyRequestsException) as exc_info:
+            await governance.admit(users[0], PLUGIN, "jupyterlite")
+        assert 1 <= (exc_info.value.retry_after or 0) <= 24 * 60 * 60
+        await governance.admit(users[1], PLUGIN, "jupyterlite")
+
+    asyncio.run(run())

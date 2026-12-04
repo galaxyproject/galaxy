@@ -16,7 +16,6 @@ from fastapi import (
     Body,
     Path,
     Query,
-    Request,
 )
 from fastapi.responses import JSONResponse
 from openai import (
@@ -45,6 +44,10 @@ from galaxy.managers import (
     hdas,
     histories,
 )
+from galaxy.managers.inference import (
+    InferenceGovernance,
+    PLUGIN,
+)
 from galaxy.model import (
     HistoryDatasetAssociation,
     User,
@@ -63,7 +66,6 @@ from galaxy.webapps.galaxy.api import (
     DependsOnUser,
     Router,
 )
-from galaxy.webapps.galaxy.fast_app import limiter
 from galaxy.work.context import SessionRequestContext
 
 log = logging.getLogger(__name__)
@@ -111,6 +113,21 @@ class ChatTool(BaseModel):
     model_config = dict(extra="allow")
 
 
+def _streamed_characters(chunk: dict[str, Any]) -> int:
+    """Counts the generated characters in a streamed chunk: content, reasoning and tool call arguments."""
+    characters = 0
+    for choice in chunk.get("choices") or []:
+        delta = choice.get("delta") or {}
+        for key in ("content", "reasoning", "reasoning_content"):
+            if isinstance(delta.get(key), str):
+                characters += len(delta[key])
+        for tool_call in delta.get("tool_calls") or []:
+            arguments = (tool_call.get("function") or {}).get("arguments")
+            if isinstance(arguments, str):
+                characters += len(arguments)
+    return characters
+
+
 class ChatCompletionRequest(BaseModel):
     messages: list[ChatMessage]
     tools: list[ChatTool] | None = None
@@ -141,12 +158,11 @@ class FastAPIPlugins:
     config: GalaxyAppConfiguration = depends(GalaxyAppConfiguration)
     hda_manager: hdas.HDAManager = depends(hdas.HDAManager)
     history_manager: histories.HistoryManager = depends(histories.HistoryManager)
+    inference_governance: InferenceGovernance = depends(InferenceGovernance)
 
     @router.post("/api/plugins/{plugin_name}/chat/completions", unstable=True)
-    @limiter.limit("30/minute")
     async def plugins_chat_adapter(
         self,
-        request: Request,
         payload: ChatCompletionRequest = Body(...),
         user: User = DependsOnUser,
         trans: SessionRequestContext = DependsOnTrans,
@@ -166,6 +182,7 @@ class FastAPIPlugins:
             plugin_specs = plugin and plugin.config.get("specs")
             plugin_ai_prompt = plugin_specs and plugin_specs.get("ai_prompt")
             if plugin_ai_prompt:
+                await self.inference_governance.admit(user, PLUGIN, plugin_name)
                 return await self._open_ai_adapter(trans, payload, plugin_ai_prompt, plugin_name)
             else:
                 return self._create_error("Selected plugin has no AI prompt.")
@@ -221,6 +238,8 @@ class FastAPIPlugins:
         timeout = float(self._get_plugin_config(plugin_name, "timeout", TIMEOUT))
         tokens_max = int(self._get_plugin_config(plugin_name, "max_tokens", TOKENS_MAX))
         top_p = float(self._get_plugin_config(plugin_name, "top_p", TOP_P))
+        user_attribution = self._get_plugin_config(plugin_name, "user_attribution_enabled", False)
+        upstream_user = trans.security.encode_id(trans.user.id) if user_attribution and trans.user else omit
 
         # Limit max tokens
         max_tokens = min(payload.max_tokens or TOKENS_DEFAULT, tokens_max)
@@ -276,6 +295,17 @@ class FastAPIPlugins:
             log.debug("Failed to initialize OpenAI client.", exc_info=e)
             return self._create_error("Failed to initialize OpenAI client.", 500)
 
+        input_estimate = len(json.dumps([messages, tools]).encode("utf-8")) // 4
+        record = partial(
+            self.inference_governance.record,
+            trans.user.id,
+            PLUGIN,
+            "session" if trans.galaxy_session else "api_key",
+            plugin_name,
+            ai_model,
+        )
+        client_requested_usage = bool(stream and payload.stream_options and payload.stream_options.get("include_usage"))
+
         # Release the request-scoped DB session and its session slot before the
         # (potentially long) upstream call. All DB work for this request is done;
         # proxying to the AI provider and streaming its response back never touches
@@ -295,13 +325,19 @@ class FastAPIPlugins:
                 parallel_tool_calls=omit if payload.parallel_tool_calls is None else payload.parallel_tool_calls,
                 reasoning_effort=payload.reasoning_effort or omit,
                 stream=stream,
-                stream_options=payload.stream_options if stream and payload.stream_options else omit,
+                stream_options=(
+                    ChatCompletionStreamOptionsParam(**{**(payload.stream_options or {}), "include_usage": True})
+                    if stream
+                    else omit
+                ),
                 temperature=temperature,
                 tool_choice=payload.tool_choice or omit,
                 tools=tools or omit,
                 top_p=top_p,
+                user=upstream_user,
             )
         except APIError as e:
+            await record(0, 0)
             log.debug("Failed to complete OpenAI request.", exc_info=e)
             status_code = getattr(e, "status_code", 500)
             if hasattr(e, "body") and isinstance(e.body, dict):
@@ -313,12 +349,26 @@ class FastAPIPlugins:
             stream_response: AsyncStream[ChatCompletionChunk] = cast(AsyncStream[ChatCompletionChunk], response)
 
             async def generate():
+                usage = None
+                output_characters = 0
                 try:
                     async for chunk in stream_response:
-                        yield f"data: {json.dumps(chunk.model_dump())}\n\n"
+                        data = chunk.model_dump()
+                        if chunk.usage:
+                            usage = chunk.usage
+                            if not client_requested_usage:
+                                data["usage"] = None
+                        output_characters += _streamed_characters(data)
+                        if data["choices"] or not chunk.usage or client_requested_usage:
+                            yield f"data: {json.dumps(data)}\n\n"
                     yield "data: [DONE]\n\n"
                 finally:
-                    await client.close()
+                    with anyio.CancelScope(shield=True):
+                        await client.close()
+                        if usage:
+                            await record(usage.prompt_tokens, usage.completion_tokens)
+                        else:
+                            await record(input_estimate, output_characters // 4, estimated=True)
 
             return GalaxyStreamingResponse(
                 generate(),
@@ -331,7 +381,12 @@ class FastAPIPlugins:
             )
         else:
             completion_response: ChatCompletion = cast(ChatCompletion, response)
-            return JSONResponse(content=completion_response.model_dump())
+            content = completion_response.model_dump()
+            if completion_response.usage:
+                await record(completion_response.usage.prompt_tokens, completion_response.usage.completion_tokens)
+            else:
+                await record(input_estimate, len(json.dumps(content["choices"])) // 4, estimated=True)
+            return JSONResponse(content=content)
 
     def _create_error(self, message: str, status_code=400):
         """Error handling helper."""
