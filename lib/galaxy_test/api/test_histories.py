@@ -576,7 +576,9 @@ class TestHistoriesApi(ApiTestCase, BaseHistories):
         # The history an import fills isn't the one created for `name`, so neither could carry the annotation.
         for named in [{}, dict(name=f"import_target_{uuid4()}")]:
             payload = dict(archive_source="https://example.org/history.tar.gz", annotation="Imported", **named)
-            self._assert_status_code_is(self._post("histories", data=payload), 400)
+            response = self._post("histories", data=payload)
+            self._assert_status_code_is(response, 400)
+            assert "annotat" in response.json()["err_msg"]
 
     def test_copy_history_with_annotation(self):
         history_id = self._post("histories", data=dict(name="Source", annotation="Original"), json=True).json()["id"]
