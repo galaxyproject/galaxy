@@ -438,7 +438,7 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
     def _ensure_not_being_uploaded(data: HistoryDatasetAssociation) -> None:
         # Upload jobs set the name and info of their outputs when they finish, overwriting any edit.
         job = data.dataset.job
-        if job and job.tool_id == "__DATA_FETCH__" and job.state not in Job.terminal_states:
+        if job and job.tool_id in ("__DATA_FETCH__", "upload1") and job.state not in Job.terminal_states:
             raise MessageException("Please wait until this dataset finishes uploading before attempting to edit it.")
 
     def _get_dataset_for_edit(self, trans: GalaxyWebTransaction, dataset_id):
