@@ -1147,7 +1147,7 @@ def test_unusable_file_in_the_first_collection_still_shadows(
         f"tool patches: {SHED_PROBE} loads unpatched: first 2026.11.25 has no usable file for it"
         " and shadows second 2026.11.25"
     )
-    assert [(r.levelname, r.getMessage()) for r in unpatched] == [("INFO", expected)]
+    assert [(r.levelname, r.getMessage()) for r in unpatched] == [("WARNING", expected)]
 
 
 def test_no_unpatched_line_without_shadowing_or_with_a_state(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
@@ -1208,7 +1208,7 @@ def test_digest_follows_the_shadowed_collections_but_not_their_files(tmp_path: P
     assert load_db(first, second).digest_for(LOCAL_KEY) != shadowing
 
 
-def test_each_shadowed_key_logs_once_at_startup(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+def test_each_shadowed_key_logs_once_at_startup_at_debug(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     first = write_collection(
         tmp_path / "first",
         {LOCAL_PROBE: security_doc(QUOTE_LABEL), OTHER_PROBE: security_doc(QUOTE_LABEL)},
@@ -1224,10 +1224,10 @@ def test_each_shadowed_key_logs_once_at_startup(tmp_path: Path, caplog: pytest.L
         {LOCAL_PROBE: security_doc(QUOTE_LABEL), f"{SHED_PROBE}.yml": security_doc(QUOTE_LABEL)},
         name="third",
     )
-    with caplog.at_level(logging.INFO, logger="galaxy.tool_util.patches"):
+    with caplog.at_level(logging.DEBUG, logger="galaxy.tool_util.patches"):
         load_db(first, second, third)
     shadowing = [r for r in caplog.records if "shadows" in r.getMessage()]
-    assert {r.levelname for r in shadowing} == {"INFO"}
+    assert {r.levelname for r in shadowing} == {"DEBUG"}
     assert sorted(r.getMessage() for r in shadowing) == [
         "tool patches: _local/patch_probe/1.0+galaxy0 from first 2026.11.25; shadows second 2026.11.25, third 2026.11.25",
         "tool patches: owner1/repo_a/patch_probe/1.0+galaxy0 from second 2026.11.25; shadows third 2026.11.25",

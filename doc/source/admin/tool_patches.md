@@ -27,7 +27,7 @@ A directory that isn't a valid collection is logged at error level (`tool patche
 
 ### Several collections
 
-`tool_patch_paths` is ordered. For each tool version, the first listed collection that has a file for that tool supplies its patch, and later collections are ignored for that tool. To override the project's patch for one tool, put your own collection first. Relative paths resolve against Galaxy's working directory. The entry `builtin` names a collection packaged with Galaxy, which holds no patches in this release.
+`tool_patch_paths` is ordered. For each tool version, the first listed collection that has a file for that tool supplies its patch, and later collections are ignored for that tool. To override the project's patch for one tool, put your own collection first. Any file for the tool counts, even one that doesn't apply to the installed tool or fails to load, so such a file keeps a later collection's patch off that tool. Galaxy then loads the tool unpatched and logs a warning (`tool patches: ... loads unpatched: ... shadows ...`); the tool API shows no `patches` for it. Relative paths resolve against Galaxy's working directory. The entry `builtin` names a collection packaged with Galaxy, which holds no patches in this release.
 
 ## Release gating
 

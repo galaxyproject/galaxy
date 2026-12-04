@@ -244,7 +244,7 @@ class ToolPatchDatabase:
         for key in sorted(keys):
             supplier, *shadowed = self._holders(key)
             if shadowed:
-                log.info(
+                log.debug(
                     "tool patches: %s from %s; shadows %s",
                     key_string(key),
                     _collection_label(supplier),
@@ -346,7 +346,7 @@ class ToolPatchDatabase:
             shadowed = [CollectionRef(name=c.name, version=c.version) for c in others]
             states = [s.model_copy(update={"shadowed": list(shadowed)}) for s in states]
             if not states:
-                log.info(
+                log.warning(
                     "tool patches: %s loads unpatched: %s has no usable file for it and shadows %s",
                     key_string(key),
                     _collection_label(supplier),
