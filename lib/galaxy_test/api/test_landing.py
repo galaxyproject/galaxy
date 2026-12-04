@@ -386,7 +386,7 @@ class TestLandingApi(ApiTestCase):
         )
         # CORS preflight request should succeed, doesn't matter that the payload is invalid
         assert response.status_code == 200
-        assert response.headers["Access-Control-Allow-Origin"] == "https://foo.example"
+        assert response.headers["Access-Control-Allow-Origin"] == "*"
         response = self._post(
             "workflow_landings",
             data=request,
@@ -394,7 +394,7 @@ class TestLandingApi(ApiTestCase):
             json=True,
         )
         assert response.status_code == 400
-        assert response.headers["Access-Control-Allow-Origin"] == "https://foo.example"
+        assert response.headers["Access-Control-Allow-Origin"] == "*"
         assert "Field required" in response.json()["err_msg"]
 
     @skip_without_tool("cat1")
