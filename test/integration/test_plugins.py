@@ -360,10 +360,31 @@ class TestVisualizationPluginsApi(FakeAIProviderTestCase):
                 {"role": "tool", "tool_call_id": "call_1", "content": "[]"},
                 {"role": "assistant", "content": "", "tool_calls": [tool_call]},
             ],
+            [
+                {"role": "assistant", "content": "", "tool_calls": [tool_call]},
+                {"role": "tool", "tool_call_id": "call_1", "content": "[]"},
+                {"role": "tool", "tool_call_id": "call_1", "content": "[]"},
+            ],
+            [
+                {"role": "assistant", "content": "", "tool_calls": [tool_call]},
+                {"role": "assistant", "content": "later"},
+                {"role": "tool", "tool_call_id": "call_1", "content": "[]"},
+            ],
+            [{"role": "assistant", "content": "", "tool_calls": [tool_call, tool_call]}],
         ):
             payload = {"messages": [{"role": "user", "content": "hi"}, *messages]}
             self._assert_status_code_is(self._post_payload(payload), 400)
         assert not self.fake_ai_provider.requests
+
+    def test_tool_call_id_reused_in_later_turn(self):
+        self.fake_ai_provider.respond_completion()
+        tool_call = {"id": "call_0", "type": "function", "function": {"name": "get_histories", "arguments": "{}"}}
+        turn = [
+            {"role": "assistant", "content": "", "tool_calls": [tool_call]},
+            {"role": "tool", "tool_call_id": "call_0", "content": "[]"},
+        ]
+        payload = {"messages": [{"role": "user", "content": "hi"}, *turn, *turn]}
+        self._assert_status_code_is(self._post_payload(payload), 200)
 
     def test_named_tool_choice(self):
         self.fake_ai_provider.respond_completion()
