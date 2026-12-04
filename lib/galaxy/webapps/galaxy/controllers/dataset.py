@@ -362,11 +362,13 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
             if payload.get("annotation"):
                 annotation = sanitize_html(payload.get("annotation"))
                 self.add_item_annotation(trans.sa_session, trans.get_user(), data, annotation)
+            # A form loaded while a job used the dataset has no metadata fields, so only save the fields it sent.
             editable_metadata = [
-                (name, spec) for name, spec in data.datatype.metadata_spec.items() if not spec.get("readonly")
+                (name, spec)
+                for name, spec in data.datatype.metadata_spec.items()
+                if not spec.get("readonly") and name in payload
             ]
             if data.ok_to_edit_metadata():
-                # The following for loop will save all metadata_spec items
                 for name, spec in editable_metadata:
                     setattr(data.metadata, name, spec.unwrap(payload.get(name) or None))
                 data.datatype.after_setting_metadata(data)
@@ -374,7 +376,7 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
                 if data.state == Dataset.states.FAILED_METADATA and not data.missing_meta():
                     data.set_metadata_success_state()
                 message = f"Attributes updated. {message}" if message else "Attributes updated."
-            elif any(name in payload for name, _ in editable_metadata):
+            elif editable_metadata:
                 message = "Attributes updated, but metadata could not be changed because this dataset is currently being used as input or output. You must cancel or wait for these jobs to complete before changing metadata."
                 status = "warning"
             else:
