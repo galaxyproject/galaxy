@@ -231,6 +231,7 @@ onMounted(async () => {
                                 <GButton
                                     color="blue"
                                     :disabled="conversionLocked"
+                                    :disabled-title="inUseTitle"
                                     @click="submit('conversion', 'conversion')">
                                     <FontAwesomeIcon :icon="faExchangeAlt" class="mr-1" />
                                     {{ localize("Create Dataset") }}
