@@ -605,9 +605,15 @@ class TestHistoryContentsApi(ApiTestCase):
             copy = self.dataset_populator.copy_hda(history_id, run["outputs"][0]["id"])
         with self._browser_session(email) as session:
             form = session.get(urllib.parse.urljoin(self.url, f"dataset/get_edit?dataset_id={copy['id']}")).json()
+            autodetect_response = session.put(
+                urllib.parse.urljoin(self.url, "dataset/set_edit"),
+                json={"dataset_id": copy["id"], "operation": "autodetect"},
+            )
 
         assert form["in_use"] is True
         assert [field["name"] for field in form["attribute_inputs"]] == ["name", "info", "annotation"]
+        # Metadata of the copy can't be regenerated while the job that writes its file runs.
+        self._assert_status_code_is(autodetect_response, 400)
 
     def test_rename_dataset(self, history_id):
         dataset = self.dataset_populator.new_dataset(history_id, wait=True)

@@ -375,6 +375,11 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
             else:
                 message = "Attributes updated."
             trans.sa_session.commit()
+        elif operation in ("datatype", "datatype_detect", "autodetect") and self._is_in_use(data):
+            # Checked here because copies of a running job's outputs pass the managers' in-use checks.
+            raise MessageException(
+                "This dataset is currently being used as input or output. You cannot change its datatype or metadata until the jobs have completed or you have canceled them."
+            )
         elif operation == "datatype":
             # The user clicked the Save button on the 'Change data type' form
             datatype = payload.get("datatype")
@@ -383,25 +388,19 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
         elif operation == "datatype_detect":
             # The user clicked the 'Detect datatype' button on the 'Change data type' form
             if data.datatype.is_datatype_change_allowed():
-                # prevent modifying datatype when dataset is queued or running as input/output
-                if not data.ok_to_edit_metadata():
-                    raise MessageException(
-                        "This dataset is currently being used as input or output.  You cannot change datatype until the jobs have completed or you have canceled them."
-                    )
-                else:
-                    # we can't detect datatype if the dataset is not on disk
-                    self.hda_manager.ensure_dataset_on_disk(trans, data)
-                    path = data.dataset.get_file_name()
-                    datatype = guess_ext(path, trans.app.datatypes_registry.sniff_order)
-                    trans.app.datatypes_registry.change_datatype(data, datatype)
-                    trans.sa_session.commit()
-                    job, *_ = trans.app.datatypes_registry.set_external_metadata_tool.tool_action.execute(
-                        trans.app.datatypes_registry.set_external_metadata_tool,
-                        trans,
-                        incoming={"input1": data},
-                    )
-                    trans.app.job_manager.enqueue(job, tool=trans.app.datatypes_registry.set_external_metadata_tool)
-                    message = f"Detection was finished and changed the datatype to {datatype}."
+                # we can't detect datatype if the dataset is not on disk
+                self.hda_manager.ensure_dataset_on_disk(trans, data)
+                path = data.dataset.get_file_name()
+                datatype = guess_ext(path, trans.app.datatypes_registry.sniff_order)
+                trans.app.datatypes_registry.change_datatype(data, datatype)
+                trans.sa_session.commit()
+                job, *_ = trans.app.datatypes_registry.set_external_metadata_tool.tool_action.execute(
+                    trans.app.datatypes_registry.set_external_metadata_tool,
+                    trans,
+                    incoming={"input1": data},
+                )
+                trans.app.job_manager.enqueue(job, tool=trans.app.datatypes_registry.set_external_metadata_tool)
+                message = f"Detection was finished and changed the datatype to {datatype}."
             else:
                 raise MessageException(f'Changing datatype "{data.extension}" is not allowed.')
         elif operation == "autodetect":
