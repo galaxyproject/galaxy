@@ -113,8 +113,9 @@ class ChatTool(BaseModel):
 def _message(message: dict[str, Any], registered_tools: dict[str, Any], tool_calls: dict[str, str]) -> dict[str, Any]:
     """Rebuilds a message from its role, text, reasoning, tool calls and the id of a tool call it answers.
 
-    Records each tool call's name by id in ``tool_calls``. A call to an unregistered tool keeps its name but gets empty
-    arguments, and a tool message that answers it gets a fixed text in place of the client's content.
+    Keeps the unanswered tool calls of the latest assistant message by id in ``tool_calls``. A call to an unregistered
+    tool keeps its name but gets empty arguments, and a tool message that answers it gets a fixed text in place of the
+    client's content.
     """
     rebuilt: dict[str, Any] = {"role": message["role"]}
     content = message.get("content")
@@ -124,6 +125,7 @@ def _message(message: dict[str, Any], registered_tools: dict[str, Any], tool_cal
         rebuilt["content"] = content
     if message["role"] == "assistant":
         rebuilt.update({key: message[key] for key in REASONING_FIELDS if isinstance(message.get(key), (list, str))})
+        tool_calls.clear()
         rebuilt_calls = []
         for tool_call in message.get("tool_calls") or []:
             function = tool_call.get("function") if isinstance(tool_call, dict) else None
@@ -132,6 +134,8 @@ def _message(message: dict[str, Any], registered_tools: dict[str, Any], tool_cal
             tool_call_id = tool_call.get("id") if isinstance(tool_call, dict) else None
             if not (isinstance(name, str) and isinstance(arguments, str) and isinstance(tool_call_id, str)):
                 raise ValueError(f"Tool call is not well formed: {name}.")
+            if tool_call_id in tool_calls:
+                raise ValueError(f"Tool call id is not unique: {tool_call_id}.")
             tool_calls[tool_call_id] = name
             if name not in registered_tools:
                 arguments = "{}"
@@ -142,9 +146,9 @@ def _message(message: dict[str, Any], registered_tools: dict[str, Any], tool_cal
             rebuilt["tool_calls"] = rebuilt_calls
     if message["role"] == "tool":
         tool_call_id = message.get("tool_call_id")
-        name = tool_calls.get(tool_call_id) if isinstance(tool_call_id, str) else None
+        name = tool_calls.pop(tool_call_id, None) if isinstance(tool_call_id, str) else None
         if name is None:
-            raise ValueError("Tool message does not answer an earlier tool call.")
+            raise ValueError("Tool message does not answer an open tool call.")
         if name not in registered_tools:
             rebuilt["content"] = f"Tool {name} is not available."
         rebuilt["tool_call_id"] = tool_call_id
