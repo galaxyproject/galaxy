@@ -36,6 +36,9 @@ const datasetAttributes = ref<Record<string, any>>({});
 const IN_USE_MESSAGE =
     "This dataset is used by a job that has not finished yet. These options will be available once the job finishes.";
 
+const IN_USE_DATATYPE_MESSAGE =
+    "This dataset is used by a job that has not finished yet. Its datatype can be changed once the job finishes; you can already convert it to a new dataset.";
+
 const IN_USE_METADATA_MESSAGE =
     "This dataset is used by a job that has not finished yet. You can change its name, info and annotation now; its metadata can be edited once the job finishes.";
 
@@ -48,6 +51,11 @@ const showDatatypesTab = computed(
         showAutodetect.value,
 );
 const conversionLocked = computed(() => Boolean(datasetAttributes.value["metadata_disable"]));
+const datatypesInUseMessage = computed(() =>
+    conversionLocked.value || datasetAttributes.value["conversion_disable"]
+        ? localize(IN_USE_MESSAGE)
+        : localize(IN_USE_DATATYPE_MESSAGE),
+);
 
 function onAttribute(data: object) {
     formData.value["attribute"] = data;
@@ -165,7 +173,7 @@ onMounted(async () => {
                     </template>
 
                     <GAlert v-if="inUse" class="dataset-attributes-in-use" variant="info" show>
-                        {{ localize(IN_USE_MESSAGE) }}
+                        {{ datatypesInUseMessage }}
                     </GAlert>
 
                     <div v-if="!datasetAttributes['datatype_disable']" class="ui-portlet-section">
