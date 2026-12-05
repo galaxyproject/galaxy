@@ -72,6 +72,8 @@ class TestHistoriesServiceCreate:
         self.history_manager.annotate(source, "what the source is for", user=self.user)
 
         self.create(history_id=self.app.security.encode_id(source.id), annotation="what the copy is for")
+        # Only what was committed is left.
+        self.trans.sa_session.rollback()
 
         copy = self.trans.sa_session.scalars(select(model.History).order_by(model.History.id.desc())).first()
         assert self.annotations_of(copy) == ["what the copy is for"]
@@ -81,6 +83,8 @@ class TestHistoriesServiceCreate:
         self.history_manager.annotate(source, "what the source is for", user=self.user)
 
         self.create(history_id=self.app.security.encode_id(source.id), annotation="")
+        # Only what was committed is left.
+        self.trans.sa_session.rollback()
 
         copy = self.trans.sa_session.scalars(select(model.History).order_by(model.History.id.desc())).first()
         assert self.annotations_of(copy) == []
