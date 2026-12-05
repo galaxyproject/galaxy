@@ -182,6 +182,19 @@ def test_copy_from_the_same_source_twice_copies_metadata_files_once():
         assert owned == [target.metadata.bam_index]
 
 
+def test_history_copy_without_flush_leaves_the_transaction_to_the_caller():
+    with _setup_mapping_and_user() as (test_config, object_store, model, old_history):
+        _create_hda(model, object_store, old_history, test_config.write("moo", "original"))
+        session = model.context
+        session.commit()
+
+        new_history = old_history.copy(name="new name", target_user=old_history.user, flush=False)
+        assert new_history.id is not None
+        session.rollback()
+
+        assert session.scalar(select(func.count(model.History.id))) == 1
+
+
 def test_copy_from_leaves_the_transaction_to_the_caller():
     # Job.copy_from_job holds row locks until it commits; the default disk object store stores by id.
     with _setup_mapping_and_user() as (test_config, object_store, model, history):
