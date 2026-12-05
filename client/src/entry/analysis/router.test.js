@@ -19,10 +19,12 @@ describe("router", () => {
             "/datasets/f9cad7b01a4721351e55571568079ab4/details",
             "DatasetDetails",
         ],
+        ["/dataset/details?dataset_id=a&dataset_id=b&displayOnly=true", "/datasets/a/details", "DatasetDetails"],
+        ["/dataset/details?dataset_id=x%3Fy%23z", "/datasets/x%3Fy%23z/details", "DatasetDetails"],
         ["/dataset/details", "/dataset/details", "PageNotFound"],
     ])("redirects legacy link %s to %s", async (link, target, name) => {
         await router.push(link);
-        expect(router.currentRoute.value.path).toBe(target);
+        expect(router.currentRoute.value.fullPath).toBe(target);
         expect(router.currentRoute.value.name).toBe(name);
     });
 

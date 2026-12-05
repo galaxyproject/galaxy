@@ -288,10 +288,12 @@ export function getRouter(Galaxy) {
                     {
                         // Error report emails sent by 26.2 linked here
                         path: "dataset/details",
-                        redirect: (to) =>
-                            to.query.dataset_id
-                                ? `/datasets/${to.query.dataset_id}/details`
-                                : { name: "PageNotFound", params: { pathMatch: ["dataset", "details"] } },
+                        redirect: (to) => {
+                            const datasetId = [to.query.dataset_id].flat()[0];
+                            return datasetId
+                                ? { name: "DatasetDetails", params: { datasetId, tab: "details" }, query: {} }
+                                : { name: "PageNotFound", params: { pathMatch: ["dataset", "details"] } };
+                        },
                     },
                     {
                         path: "datatypes",
