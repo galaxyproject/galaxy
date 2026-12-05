@@ -256,7 +256,7 @@ class WorkflowsAPIController(
                         trs_version=payload.get("trs_version_id"),
                         trs_server=payload.get("trs_server"),
                     )
-                    return self.__api_import_response(workflow)
+                    return self.__api_import_response(trans, workflow)
                 else:
                     try:
                         archive_data = stream_url_to_str(
@@ -634,9 +634,9 @@ class WorkflowsAPIController(
         workflow, missing_tool_tups = self._workflow_from_dict(
             trans, raw_workflow_description, workflow_create_options, source=source
         )
-        return self.__api_import_response(workflow)
+        return self.__api_import_response(trans, workflow)
 
-    def __api_import_response(self, stored_workflow: model.StoredWorkflow):
+    def __api_import_response(self, trans: ProvidesHistoryContext, stored_workflow: model.StoredWorkflow):
         workflow = stored_workflow.latest_workflow
         assert workflow
         response = {
@@ -645,7 +645,14 @@ class WorkflowsAPIController(
             "id": self.app.security.encode_id(stored_workflow.id),
         }
         if workflow.has_errors:
-            response["message"] = "Imported, but some steps in this workflow have validation errors."
+            input_errors = [
+                input_error
+                for step in workflow.steps
+                if step.type == "parameter_input"
+                and (input_error := module_factory.from_workflow_step(trans, step).get_errors())
+            ]
+            message = "Imported, but some steps in this workflow have validation errors."
+            response["message"] = " ".join([message, *input_errors])
             response["status"] = "error"
         elif len(workflow.steps) == 0:
             response["message"] = "Imported, but this workflow has no steps."
