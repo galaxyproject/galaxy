@@ -13,6 +13,7 @@ import type { ToolIdentifier } from "@/api/tools";
 import type { DataOption } from "@/components/Form/Elements/FormData/types";
 import { DEFAULT_OPTIONS_PAGE_SIZE } from "@/components/Form/Elements/FormData/types";
 import type { FormParameterTypes } from "@/components/Form/parameterTypes";
+import { inputWarnings } from "@/components/Form/utilities";
 import { isWorkflowInput, omitUnsetWorkflowInput } from "@/components/Workflow/constants";
 import { useConfig } from "@/composables/config";
 import { useFileSources } from "@/composables/fileSources";
@@ -146,6 +147,7 @@ const computedActiveNodeId = computed<number | undefined>(() => {
 // step-input object inside ``formInputs.value`` so the paginated-fetch
 // handlers can locate and mutate it in O(1) without walking the array.
 const formInputs = ref<any[]>([]);
+const formWarnings = computed(() => inputWarnings(formInputs.value));
 const stepInputByIndex = new Map<string, any>();
 
 function buildFormInputs() {
@@ -722,6 +724,7 @@ onBeforeMount(() => {
                         </template>
                         <FormDisplay
                             :inputs="formInputs"
+                            :warnings="formWarnings"
                             :reject-empty-required-inputs="true"
                             :sync-with-graph="showGraph"
                             :active-node-id="computedActiveNodeId"

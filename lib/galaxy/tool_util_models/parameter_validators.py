@@ -696,7 +696,7 @@ def raise_error_if_validation_fails(
     if not message:
         message = DEFAULT_VALIDATOR_MESSAGE
     assert message is not None
-    if value_to_show and "%s" in message:
+    if value_to_show is not None and "%s" in message:
         message = message % value_to_show
     negate = validator.negate
     if (not negate and value) or (negate and not value):
