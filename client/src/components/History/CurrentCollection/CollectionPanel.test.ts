@@ -20,6 +20,7 @@ const NUM_ELEMENTS = 3;
 
 let elementsState = "running";
 let firstElementDeleted = false;
+let firstElementPurged = false;
 let elementsExtension = "txt";
 const fetchElementsSpy = vi.fn();
 
@@ -84,7 +85,7 @@ function mockElement(i: number): DCESummary {
             history_id: history.id,
             tags: [],
             accessible: true,
-            purged: false,
+            purged: i === 0 && firstElementPurged,
             deleted: i === 0 && firstElementDeleted,
             extension: elementsExtension,
         },
@@ -115,6 +116,7 @@ describe("CollectionPanel", () => {
         setActivePinia(createTestingPinia({ createSpy: vi.fn, stubActions: false }));
         elementsState = "running";
         firstElementDeleted = false;
+        firstElementPurged = false;
         elementsExtension = "txt";
         fetchElementsSpy.mockClear();
         server.use(
@@ -163,7 +165,7 @@ describe("CollectionPanel", () => {
         expect(renderedStates(wrapper)).toEqual(["ok", "ok", "ok"]);
     });
 
-    it("refreshes elements when deletion or datatype changes without a state change", async () => {
+    it("refreshes elements when deletion, purge, or datatype changes without a state change", async () => {
         const collection = mockCollection();
         const wrapper = mountPanel(collection);
         const firstDataset = () =>
@@ -177,10 +179,15 @@ describe("CollectionPanel", () => {
         await waitForFetch();
         expect(firstDataset().deleted).toBe(true);
 
+        firstElementPurged = true;
+        collection.elements_purged = 1;
+        await waitForFetch();
+        expect(firstDataset().purged).toBe(true);
+
         elementsExtension = "tabular";
         collection.elements_datatypes = ["tabular"];
         await waitForFetch();
         expect(firstDataset().extension).toBe("tabular");
-        expect(fetchElementsSpy).toHaveBeenCalledTimes(3);
+        expect(fetchElementsSpy).toHaveBeenCalledTimes(4);
     });
 });
