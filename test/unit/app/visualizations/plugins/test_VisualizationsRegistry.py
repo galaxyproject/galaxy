@@ -13,11 +13,13 @@ from galaxy.util import (
     clean_multiline_string,
     galaxy_directory,
 )
+from galaxy.util.bunch import Bunch
 from galaxy.visualization.plugins import plugin
 from galaxy.visualization.plugins.registry import VisualizationsRegistry
 from . import VisualizationsBase_TestCase
 
 if TYPE_CHECKING:
+    from galaxy.managers.context import ProvidesAppContext
     from galaxy.structured_app import StructuredApp
 
 glx_dir = galaxy_directory()
@@ -165,4 +167,35 @@ class TestVisualizationsRegistry(VisualizationsBase_TestCase):
         assert entry_point_attr["container"] == "mycontainer"
         assert entry_point_attr["src"] == "mysrc"
         assert entry_point_attr["css"] == "mycss"
+        mock_app_dir.remove()
+
+    def test_leaves_the_ai_chat_plugin_out_of_the_list(self):
+        visualization = clean_multiline_string("""\
+        <?xml version="1.0" encoding="UTF-8"?>
+        <visualization name="{name}">
+            <data_sources>
+                <data_source>
+                    <model_class>HistoryDatasetAssociation</model_class>
+                </data_source>
+            </data_sources>
+            <entry_point src="script.js" />
+        </visualization>
+        """)
+        mock_app_dir = galaxy_mock.MockDir(
+            {
+                "plugins": {
+                    name: {"static": {f"{name}.xml": visualization.format(name=name)}} for name in ("chat", "plot")
+                }
+            }
+        )
+        mock_app = cast("StructuredApp", galaxy_mock.MockApp(root=mock_app_dir.root_path))
+        plugin_mgr = VisualizationsRegistry(mock_app, directories_setting="plugins")
+
+        def listed(ai_chat_plugin):
+            trans = cast("ProvidesAppContext", Bunch(app=Bunch(config=Bunch(ai_chat_plugin=ai_chat_plugin))))
+            return sorted(entry["name"] for entry in plugin_mgr.get_visualizations(trans))
+
+        assert listed(None) == ["chat", "plot"]
+        assert listed("chat") == ["plot"]
+        assert "chat" in plugin_mgr.plugins
         mock_app_dir.remove()
