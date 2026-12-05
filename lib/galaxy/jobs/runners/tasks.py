@@ -1,10 +1,12 @@
 import errno
 import logging
 import os
+from dataclasses import replace
 from time import sleep
 from typing import TYPE_CHECKING
 
 from galaxy import model
+from galaxy.job_execution.protection import ProtectionDestination
 from galaxy.jobs import (
     JobWrapper,
     TaskWrapper,
@@ -33,6 +35,11 @@ class TaskedJobRunner(BaseJobRunner):
         """Start the job runner with 'nworkers' worker threads"""
         super().__init__(app, nworkers, **kwargs)
         self._init_worker_threads()
+
+    def protection_capabilities(
+        self, job_wrapper: "MinimalJobWrapper", include_metadata: bool
+    ) -> ProtectionDestination:
+        return replace(super().protection_capabilities(job_wrapper, include_metadata), has_tasks=True)
 
     def queue_job(self, job_wrapper: "MinimalJobWrapper") -> None:
         # prepare the job

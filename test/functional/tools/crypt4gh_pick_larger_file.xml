@@ -1,0 +1,16 @@
+<!-- Test tool for Crypt4GH support: an expression tool taking encrypted inputs as they are, whose output copies one. -->
+<tool id="crypt4gh_pick_larger_file" name="crypt4gh_pick_larger_file" version="1.0.0" tool_type="expression">
+    <description>picks the larger of two files</description>
+    <expression type="ecma5.1"><![CDATA[
+        {
+            return {'output': $job.input1.file_size >= $job.input2.file_size ? $job.input1.src : $job.input2.src};
+        }
+    ]]></expression>
+    <inputs>
+        <param name="input1" type="data" format="data,c4gh" label="First file"/>
+        <param name="input2" type="data" format="data,c4gh" label="Second file"/>
+    </inputs>
+    <outputs>
+        <output name="larger_file" type="data" from="output" format_source="input1"/>
+    </outputs>
+</tool>

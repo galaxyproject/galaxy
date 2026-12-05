@@ -29,7 +29,6 @@ from galaxy.celery import (
     galaxy_task,
 )
 from galaxy.config import GalaxyAppConfiguration
-from galaxy.datatypes import sniff
 from galaxy.datatypes.registry import Registry as DatatypesRegistry
 from galaxy.exceptions import ObjectNotFound
 from galaxy.gtn import GTNSearchDB
@@ -325,11 +324,16 @@ def change_datatype(
     if not can_change_datatype:
         log.info(f"Changing datatype is not allowed for {model_class} {dataset_instance.id}")
         return
-    if datatype == "auto":
-        path = dataset_instance.dataset.get_file_name()
-        datatype = sniff.guess_ext(path, datatypes_registry.sniff_order)
-    datatypes_registry.change_datatype(dataset_instance, datatype)
-    sa_session.commit()
+    detected = datatype == "auto"
+    if detected:
+        datatype = datatypes_registry.redetect_ext(dataset_instance)
+    if not detected and (refusal := datatypes_registry.datatype_change_refusal(dataset_instance, datatype)):
+        # Checked when the change was requested, the dataset may have been relabelled since. Setting the
+        # metadata still takes the dataset out of the setting metadata state.
+        log.info("Not changing the datatype of %s %s to %s: %s", model_class, dataset_instance.id, datatype, refusal)
+    else:
+        datatypes_registry.change_datatype(dataset_instance, datatype, detected=detected)
+        sa_session.commit()
     set_metadata(hda_manager, ldda_manager, sa_session, dataset_id, model_class)
 
 

@@ -102,6 +102,12 @@ class ChangeDatatypeAction(DefaultJobAction):
     verbose_name = "Change Datatype"
 
     @classmethod
+    def _change_datatype(cls, datatypes_registry, dataset_instance, newtype):
+        datatypes_registry.change_datatype(
+            dataset_instance, datatypes_registry.requested_datatype(dataset_instance, newtype)
+        )
+
+    @classmethod
     def execute_on_mapped_over(
         cls, trans, sa_session, action, step_inputs, step_outputs, replacement_dict, final_job_state=None
     ):
@@ -110,7 +116,7 @@ class ChangeDatatypeAction(DefaultJobAction):
             for name, step_output in step_outputs.items():
                 if action.output_name == "" or name == action.output_name:
                     for dataset_instance in cls.mapped_over_dataset_instances(step_output):
-                        trans.app.datatypes_registry.change_datatype(dataset_instance, newtype)
+                        cls._change_datatype(trans.app.datatypes_registry, dataset_instance, newtype)
 
     @classmethod
     def execute(cls, app, sa_session, action, job, replacement_dict=None, final_job_state=None):
@@ -119,7 +125,7 @@ class ChangeDatatypeAction(DefaultJobAction):
             return
         for dataset_assoc in job.output_datasets:
             if action.output_name == "" or dataset_assoc.name == action.output_name:
-                app.datatypes_registry.change_datatype(dataset_assoc.dataset, action.action_arguments["newtype"])
+                cls._change_datatype(app.datatypes_registry, dataset_assoc.dataset, action.action_arguments["newtype"])
                 return
         for dataset_collection_assoc in job.output_dataset_collection_instances:
             if action.output_name == "" or dataset_collection_assoc.name == action.output_name:
@@ -127,7 +133,9 @@ class ChangeDatatypeAction(DefaultJobAction):
                 if dataset_instances:
                     for dataset_instance in dataset_instances:
                         if dataset_instance:
-                            app.datatypes_registry.change_datatype(dataset_instance, action.action_arguments["newtype"])
+                            cls._change_datatype(
+                                app.datatypes_registry, dataset_instance, action.action_arguments["newtype"]
+                            )
                 else:
                     # dynamic collection, add as PJA
                     pjaa = PostJobActionAssociation(action, job)

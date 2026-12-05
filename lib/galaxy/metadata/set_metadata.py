@@ -16,7 +16,6 @@ import json
 import logging
 import os
 import sys
-import traceback
 from functools import partial
 from pathlib import Path
 
@@ -45,6 +44,7 @@ from galaxy.job_execution.output_collect import (
     SessionlessJobContext,
     validate_unnamed_outputs,
 )
+from galaxy.job_execution.protection.outputs import output_persistence_for_job
 from galaxy.job_execution.setup import TOOL_PROVIDED_JOB_METADATA_KEYS
 from galaxy.metadata import job_metadata_directory
 from galaxy.model import (
@@ -67,6 +67,7 @@ from galaxy.model.store.discover import (
 from galaxy.objectstore import (
     build_object_store_from_config,
     ObjectStore,
+    persist_extra_files,
 )
 from galaxy.tool_util.output_checker import (
     AnyJobMessage,
@@ -362,6 +363,9 @@ def set_metadata_portable(
         max_discovered_files=max_discovered_files,
         job=job,
     )
+    output_persistence = output_persistence_for_job(metadata_params, datatypes_registry)
+    output_persistence.start(extended_metadata_collection)
+    job_context.output_persistence = output_persistence
 
     output_collection_security_error = None
     try:
@@ -373,6 +377,7 @@ def set_metadata_portable(
     except OutputCollectionSecurityError as e:
         output_collection_security_error = e
         unnamed_outputs = []
+    output_persistence.check_unnamed_outputs(unnamed_outputs, str(tool_job_working_directory))
 
     if extended_metadata_collection:
         if not export_store:
@@ -431,11 +436,16 @@ def set_metadata_portable(
             discovery_failed = True
             final_job_state = Job.states.ERROR
             if job:
-                job.traceback = unicodify(traceback.format_exc(), strip_null=True)
+                job.traceback = unicodify(output_persistence.format_exc(), strip_null=True)
             job_messages.append(output_discovery_job_message())
 
         if job:
-            job.set_streams(tool_stdout=tool_stdout, tool_stderr=tool_stderr, job_messages=job_messages)
+            job.set_streams(
+                tool_stdout=tool_stdout,
+                tool_stderr=tool_stderr,
+                job_messages=job_messages,
+                store_tool_output=output_persistence.stores_tool_output,
+            )
             job.state = final_job_state
             if os.path.exists(tool_script_file):
                 with open(tool_script_file) as command_fh:
@@ -567,15 +577,25 @@ def set_metadata_portable(
                 if MetadataTempFile.is_JSONified_value(metadata_file_override):
                     metadata_file_override = MetadataTempFile.from_JSON(metadata_file_override)
                 setattr(dataset.metadata, metadata_name, metadata_file_override)
-            if output_dict.get("validate", False):
+            # Validating protected outputs reads the decrypted data, and errors may quote it.
+            if output_dict.get("validate", False) and output_persistence.validates_outputs:
                 set_validated_state(dataset)
+            # Outputs assigned a discovered file (assign_primary_output) may be stored already, the declared
+            # file isn't their content then.
+            stored_from_discovery = output_persistence.before_storing_declared(
+                dataset,
+                # Unset for deferred outputs.
+                external_filename=None if is_deferred else external_filename,
+                link_data_only=not is_deferred and bool(link_data_only),
+            )
+            file_dict = output_persistence.tool_provided_attributes(file_dict)
 
             if extended_metadata_collection:
                 if not object_store or not export_store:
                     # Can't happen, but type system doesn't know
                     raise Exception("object_store not built")
                 if not is_deferred and not link_data_only:
-                    if dataset_instance_id not in unnamed_id_to_path:
+                    if dataset_instance_id not in unnamed_id_to_path and not stored_from_discovery:
                         object_store_update_actions.append(
                             partial(push_if_necessary, object_store, dataset, external_filename)
                         )
@@ -583,15 +603,20 @@ def set_metadata_portable(
                 object_store_update_actions.append(partial(dataset.set_total_size))
                 object_store_update_actions.append(partial(export_store.add_dataset, dataset))
                 if dataset_instance_id not in unnamed_id_to_path and not dataset.dataset.purged:
-                    object_store_update_actions.append(
-                        partial(
-                            collect_extra_files,
-                            object_store,
-                            dataset,
-                            str(tool_job_working_directory),
-                            extra_files_dir_name=job_extra_files_dir_name,
+                    if output_persistence.collects_extra_files:
+                        object_store_update_actions.append(
+                            partial(
+                                collect_extra_files,
+                                object_store,
+                                dataset,
+                                str(tool_job_working_directory),
+                                extra_files_dir_name=job_extra_files_dir_name,
+                            )
                         )
-                    )
+                    elif extra_files_path := dataset.dataset.external_extra_files_path:
+                        object_store_update_actions.append(
+                            partial(persist_extra_files, object_store, extra_files_path, dataset)
+                        )
                     dataset_state = "deferred" if (is_deferred and final_job_state == "ok") else final_job_state
                     if not dataset.state == dataset.states.ERROR:
                         # Don't overwrite failed state (for invalid content) here
@@ -601,18 +626,17 @@ def set_metadata_portable(
                     if not dataset.dataset.purged:
                         set_meta(dataset, file_dict, groom_directory_content)
                 # TODO: merge expression_context into tool_provided_metadata so we don't have to special case this (here and in _finish_dataset)
-                meta = tool_provided_metadata.get_dataset_meta(output_name, dataset.dataset.id, dataset.dataset.uuid)
-                if meta:
-                    context = ExpressionContext(meta, expression_context)
+                if file_dict:
+                    context = ExpressionContext(file_dict, expression_context)
                 else:
                     context = expression_context
                 dataset.blurb = "done"
                 dataset.peek = "no peek"
                 dataset.info = dataset.info or ""
-                if context["stdout"].strip():
+                if output_persistence.stores_tool_output and context["stdout"].strip():
                     # Ensure white space between entries
                     dataset.info = f"{dataset.info.rstrip()}\n{context['stdout'].strip()}"
-                if context["stderr"].strip():
+                if output_persistence.stores_tool_output and context["stderr"].strip():
                     # Ensure white space between entries
                     dataset.info = f"{dataset.info.rstrip()}\n{context['stderr'].strip()}"
                 dataset.tool_version = version_string
@@ -634,7 +658,7 @@ def set_metadata_portable(
                 json.dump((True, "Metadata has been set successfully"), tf)  # setting metadata has succeeded
         except Exception:
             with open(filename_results_code, "w+") as tf:
-                json.dump((False, traceback.format_exc()), tf)  # setting metadata has failed somehow
+                json.dump((False, output_persistence.format_exc()), tf)  # setting metadata has failed somehow
             if export_store and not object_store_update_actions and not output_collection_security_error:
                 # The output was not collected, export it in error state so it isn't left queued.
                 # A rejected output is not exported: the job is exported in error state with the
@@ -649,6 +673,11 @@ def set_metadata_portable(
                 action()
 
     if export_store:
+        all_persisted = output_persistence.finish(
+            [*output_instances.values(), *export_store.included_datasets], str(tool_job_working_directory)
+        )
+        if not all_persisted and job:
+            job.state = Job.states.ERROR
         export_store.push_metadata_files()
         export_store._finalize()
         if discovery_failed and job:
@@ -661,7 +690,7 @@ def set_metadata_portable(
             # once here so perform_import on the host side picks it up from
             # the jobs attrs file.
             export_store.export_job(job, include_job_data=False)
-    if not extended_metadata_collection:
+    if not extended_metadata_collection and output_persistence.writes_job_metadata:
         # Galaxy discovers the galaxy.json datasets after the job and reads their metadata from the
         # rewritten galaxy.json. With extended metadata they were discovered above, and setting metadata
         # again on a placeholder dataset that is not in the object store fails for metadata files.

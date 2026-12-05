@@ -65,6 +65,7 @@ from galaxy.exceptions import (
 from galaxy.files import ProvidesFileSourcesUserContext
 from galaxy.job_execution.actions.post import ActionBox
 from galaxy.job_execution.compute_environment import (
+    ProtectedInputsComputeEnvironment,
     remote_evaluation_paths,
     SharedComputeEnvironment,
 )
@@ -75,6 +76,14 @@ from galaxy.job_execution.output_collect import (
     escape_preserving_wildcards,
     PermissionProvider,
     rejected_work_dir_outputs_file,
+)
+from galaxy.job_execution.protection import (
+    DATATYPES_CONFIG_FILENAME,
+    JobProtectionPolicy,
+    PLAN_FILENAME,
+    ProtectionDestination,
+    ProtectionError,
+    ProtectionPlan,
 )
 from galaxy.job_execution.setup import (
     ensure_configs_directory,
@@ -1299,6 +1308,11 @@ class MinimalJobWrapper(HasResourceParameters):
         return self._job_io
 
     @property
+    def protection_plan_path(self) -> str | None:
+        """Where the compute host finds the protection plan, for jobs decrypting protected inputs."""
+        return self._job_io.protection_plan_path if self._job_io else None
+
+    @property
     def outputs_directory(self):
         """Default location of ``outputs_to_working_directory``."""
         return None if self.created_with_galaxy_version < Version("20.01") else "outputs"
@@ -1322,8 +1336,15 @@ class MinimalJobWrapper(HasResourceParameters):
         return self._dependency_shell_commands
 
     @property
+    def protection(self) -> JobProtectionPolicy:
+        """How the job keeps the data it decrypts safe, see :class:`JobProtectionPolicy`."""
+        return self.app.dataset_protection.job_policy(self.get_job())
+
+    @property
     def cleanup_job(self):
         """Remove the job after it is complete, should return "always", "onsuccess", or "never"."""
+        if not self.protection.keeps_job_directory:
+            return "always"
         return self.get_destination_configuration("cleanup_job", DEFAULT_CLEANUP_JOB)
 
     @property
@@ -1461,10 +1482,17 @@ class MinimalJobWrapper(HasResourceParameters):
                     raise
             paramfile_parameter.value = json.dumps(new)
 
-    def prepare(self, compute_environment=None):
+    def prepare(
+        self,
+        compute_environment=None,
+        protection_destination: Callable[[], ProtectionDestination] | None = None,
+    ):
         """
         Prepare the job to run by creating the working directory and the
         config files.
+
+        ``protection_destination`` describes what the job's runner provides for protected jobs, it is only
+        called for jobs decrypting protected inputs.
         """
         prepare_timer = util.ExecutionTimer()
 
@@ -1499,6 +1527,8 @@ class MinimalJobWrapper(HasResourceParameters):
 
         tool_evaluator = self._get_tool_evaluator(job)
         compute_environment = compute_environment or self.default_compute_environment(job)
+        if protection_plan := self._authorize_protected_job(job, compute_environment, protection_destination):
+            compute_environment = ProtectedInputsComputeEnvironment(compute_environment, protection_plan)
         tool_evaluator.set_compute_environment(compute_environment, get_special=get_special)
         (
             self.command_line,
@@ -1507,7 +1537,15 @@ class MinimalJobWrapper(HasResourceParameters):
             self.environment_variables,
             self.interactivetools,
         ) = tool_evaluator.build()
-        if tool_evaluator.use_cached_job and job.user and job.tool_id and not tool_evaluator.consumes_names:
+        if protection_plan:
+            self.extra_filenames.extend(self._write_protection_plan(protection_plan))
+        if (
+            tool_evaluator.use_cached_job
+            and job.user
+            and job.tool_id
+            and not tool_evaluator.consumes_names
+            and self.protection.may_use_cached_job
+        ):
             # search again, now we know tool doesn't require name match
             assert self.tool
             # Some wrappers (e.g. QIIME2) declare __-prefixed input sections.
@@ -1628,15 +1666,71 @@ class MinimalJobWrapper(HasResourceParameters):
             return
 
         jwd = JobWorkingDirectory(job, self.object_store)
-        base = jwd.cleared_contents_base()
-        date_str = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-        arc_dir = os.path.join(base, date_str)
-        shutil.move(self.working_directory, arc_dir)
+        if not self.protection.keeps_job_directory:
+            # E.g. decrypted data an interrupted protected job left behind.
+            if jwd.delete():
+                log.debug("(%s) Previous working directory deleted", self.job_id)
+            else:
+                log.error(
+                    "(%s) Could not delete the previous working directory %s",
+                    self.job_id,
+                    self.working_directory,
+                )
+        else:
+            base = jwd.cleared_contents_base()
+            date_str = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+            arc_dir = os.path.join(base, date_str)
+            shutil.move(self.working_directory, arc_dir)
+            log.debug("(%s) Previous working directory moved to %s", self.job_id, arc_dir)
         self._setup_working_directory(job=job)
         # Flush so the working_directory column survives the sa_session.refresh()
         # that mark_as_resubmitted() performs at the end of the resubmit flow.
         self.sa_session.flush()
-        log.debug("(%s) Previous working directory moved to %s", self.job_id, arc_dir)
+
+    def _authorize_protected_job(
+        self,
+        job: Job,
+        compute_environment,
+        protection_destination: Callable[[], ProtectionDestination] | None,
+    ) -> ProtectionPlan | None:
+        """Refuse jobs that may not decrypt their inputs, plan the decryption of the others."""
+        protection = self.app.dataset_protection
+        job.protection_scheme = None
+        self.job_io.protection_plan_path = None
+        if not protection.enabled or not protection.has_protected_inputs(job):
+            # Most jobs: don't look at their parameters and destination.
+            return None
+        assert self.tool
+        destination_id = self.job_destination.id
+
+        def unknown_destination() -> ProtectionDestination:
+            # Only asked for jobs decrypting their inputs, the runner didn't say what it provides for them.
+            raise ProtectionError(f"The job runner of destination '{destination_id}' can't run protected jobs.")
+
+        plan = protection.authorize_job(
+            job,
+            self.tool,
+            self.tool.get_param_values(job),
+            protection_destination or unknown_destination,
+            compute_environment,
+        )
+        if plan:
+            # Where the command line finds the plan on the compute host.
+            self.job_io.protection_plan_path = os.path.join(compute_environment.config_directory(), PLAN_FILENAME)
+        return plan
+
+    def _write_protection_plan(self, plan: ProtectionPlan) -> list[str]:
+        """Write the plan and the files it needs into the configs directory, return their paths."""
+        configs_directory = ensure_configs_directory(self.working_directory)
+        path = os.path.join(configs_directory, PLAN_FILENAME)
+        plan.write(path)
+        paths = [path]
+        if plan.datatypes_config:
+            # The compute host creates the metadata files of inputs with the datatypes of this Galaxy.
+            datatypes_config = os.path.join(configs_directory, DATATYPES_CONFIG_FILENAME)
+            self.app.datatypes_registry.to_xml_file(path=datatypes_config)
+            paths.append(datatypes_config)
+        return paths
 
     def default_compute_environment(self, job=None):
         if not job:
@@ -1729,7 +1823,12 @@ class MinimalJobWrapper(HasResourceParameters):
                 etype, evalue, tb = sys.exc_info()
 
             try:
-                if self.outputs_to_working_directory and not self.__link_file_check() and working_directory_exists:
+                if (
+                    self.outputs_to_working_directory
+                    and not self.__link_file_check()
+                    and working_directory_exists
+                    and self.protection.stores_outputs_of_failed_jobs
+                ):
                     for dataset_path in self.job_io.get_output_fnames():
                         try:
                             self._move_working_directory_output(dataset_path)
@@ -1740,6 +1839,19 @@ class MinimalJobWrapper(HasResourceParameters):
                             log.warning("fail(): Not moving %s: %s", dataset_path.false_path, e)
             except Exception as e:
                 log.exception(str(e))
+            protection = self.protection
+            if not protection.stores_outputs_of_failed_jobs:
+                # The policy cleans up what the tool wrote instead.
+                try:
+                    if protection_error := protection.fail(job, self.working_directory):
+                        # Keep why the job failed, the protection errors are a consequence of it.
+                        message = f"{message} {protection_error}" if message else protection_error
+                except Exception:
+                    log.exception(
+                        "(%s) fail(): Could not remove the outputs of a failed protected job", self.get_id_tag()
+                    )
+                # Before refreshing the outputs below, which would discard the removal of their data.
+                self.sa_session.flush()
             # finish() sets the total size of the outputs in the same transaction that charges them to the user,
             # so outputs without a total size haven't been charged yet
             uncharged_datasets = [
@@ -1779,7 +1891,13 @@ class MinimalJobWrapper(HasResourceParameters):
             job.info = message
             # TODO: Put setting the stdout, stderr, and exit code in one place
             # (not duplicated with the finish method).
-            job.set_streams(tool_stdout, tool_stderr, job_stdout=job_stdout, job_stderr=job_stderr)
+            job.set_streams(
+                tool_stdout,
+                tool_stderr,
+                job_stdout=job_stdout,
+                job_stderr=job_stderr,
+                store_tool_output=self.protection.stores_tool_output,
+            )
             # Let the exit code be Null if one is not provided:
             if exit_code is not None:
                 job.exit_code = exit_code
@@ -2297,12 +2415,13 @@ class MinimalJobWrapper(HasResourceParameters):
         dataset.blurb = "done"
         dataset.peek = "no peek"
         dataset.info = dataset.info or ""
-        if context["stdout"].strip():
-            # Ensure white space between entries
-            dataset.info = f"{dataset.info.rstrip()}\n{context['stdout'].strip()}"
-        if context["stderr"].strip():
-            # Ensure white space between entries
-            dataset.info = f"{dataset.info.rstrip()}\n{context['stderr'].strip()}"
+        if self.protection.stores_tool_output:
+            if context["stdout"].strip():
+                # Ensure white space between entries
+                dataset.info = f"{dataset.info.rstrip()}\n{context['stdout'].strip()}"
+            if context["stderr"].strip():
+                # Ensure white space between entries
+                dataset.info = f"{dataset.info.rstrip()}\n{context['stderr'].strip()}"
         dataset.tool_version = self.version_string
         self.__update_output(job, dataset)
         if not purged:
@@ -2428,6 +2547,19 @@ class MinimalJobWrapper(HasResourceParameters):
             # the tasks failed. So include the stderr, stdout, and exit code:
             return fail()
 
+        if setup_failure := self.protection.setup_failure(self.working_directory):
+            # The tool never ran, there are no outputs to collect. Runners only staging back
+            # outputs_populated (Pulsar with remote extended metadata) don't see missing tool streams.
+            return self.fail(
+                f"Galaxy failed to prepare this job, so the tool was not run: {setup_failure}",
+                tool_stdout="",
+                tool_stderr="",
+                exit_code=tool_exit_code,
+                job_stdout=job_stdout,
+                job_stderr=job_stderr,
+                job_metrics_directory=job_metrics_directory,
+            )
+
         extended_metadata = self.external_output_metadata.extended
 
         # We collect the stderr from tools that write their stderr to galaxy.json
@@ -2495,6 +2627,8 @@ class MinimalJobWrapper(HasResourceParameters):
 
         job_context = ExpressionContext(dict(stdout=tool_stdout, stderr=tool_stderr))
         assert self.tool is not None
+        # Importing the compute host's report may purge outputs too, protected jobs check its claims against these.
+        purged_outputs = self.protection.purged_outputs(job)
         if extended_metadata:
             # Commit the tool's streams and messages first, so that a refused or failed import can roll back
             # everything it imported.
@@ -2656,6 +2790,12 @@ class MinimalJobWrapper(HasResourceParameters):
                 for existing in job_messages
             ):
                 job.job_messages = [*job_messages, message]
+        if protection_error := self.protection.finish(job, self.working_directory, purged_outputs):
+            log.warning("(%s) Protected job failed: %s", self.get_id_tag(), protection_error)
+            final_job_state = job.states.ERROR
+            job.info = protection_error
+            for dataset_assoc in output_dataset_associations:
+                dataset_assoc.dataset.info = protection_error
 
         if job.states.ERROR == final_job_state:
             for dataset_assoc in output_dataset_associations:
@@ -2860,7 +3000,12 @@ class MinimalJobWrapper(HasResourceParameters):
         # Store the modified stdout and stderr in the job:
         if job is not None:
             job.set_streams(
-                tool_stdout, tool_stderr, job_messages=job_messages, job_stdout=job_stdout, job_stderr=job_stderr
+                tool_stdout,
+                tool_stderr,
+                job_messages=job_messages,
+                job_stdout=job_stdout,
+                job_stderr=job_stderr,
+                store_tool_output=self.protection.stores_tool_output,
             )
 
         return state
@@ -3093,6 +3238,7 @@ class MinimalJobWrapper(HasResourceParameters):
             max_discovered_files=self.app.config.max_discovered_files,
             validate_outputs=self.validate_outputs,
             link_data_only=self.__link_file_check(),
+            protection_plan=self.protection_plan_path,
             **kwds,
         )
         if resolve_metadata_dependencies:
@@ -3418,10 +3564,12 @@ class TaskWrapper(JobWrapper):
         # For compatibility with drmaa job runner and TaskWrapper, instead of using job_id directly
         return self.get_task().get_id_tag()
 
-    def prepare(self, compute_environment=None):
+    def prepare(self, compute_environment=None, protection_destination=None):
         """
         Prepare the job to run by creating the working directory and the
         config files.
+
+        Tasks don't check ``protection_destination``: jobs split into tasks can't decrypt protected inputs.
         """
         # Restore parameters from the database
         job = self._load_job()
@@ -3547,7 +3695,7 @@ class TaskWrapper(JobWrapper):
             task.state = task.states.ERROR
 
         # Save stdout and stderr
-        task.set_streams(stdout, stderr)
+        task.set_streams(stdout, stderr, store_tool_output=self.protection.stores_tool_output)
         self._collect_metrics(task)
         task.exit_code = tool_exit_code
         task.command_line = self.command_line
