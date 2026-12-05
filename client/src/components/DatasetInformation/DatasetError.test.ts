@@ -21,7 +21,12 @@ const { server, http } = useServerMock();
 
 type RegexJobMessage = components["schemas"]["RegexJobMessage"];
 
-async function montDatasetError(has_duplicate_inputs = true, has_empty_inputs = true, user_email = "") {
+async function montDatasetError(
+    has_duplicate_inputs = true,
+    has_empty_inputs = true,
+    user_email = "",
+    historyAccessible = true,
+) {
     const pinia = createPinia();
     const error1: RegexJobMessage = {
         desc: "message_1",
@@ -49,8 +54,17 @@ async function montDatasetError(has_duplicate_inputs = true, has_empty_inputs = 
                 HttpResponse.json({
                     id: DATASET_ID,
                     creating_job: "creating_job",
+                    name: "failed output",
+                    history_id: "history_id",
                 }),
             );
+        }),
+
+        http.get("/api/histories/{history_id}", ({ response }) => {
+            if (!historyAccessible) {
+                return response.untyped(HttpResponse.json({}, { status: 403 }));
+            }
+            return response.untyped(HttpResponse.json({ id: "history_id", name: "failed analysis" }));
         }),
 
         http.get("/api/jobs/{job_id}", ({ response }) => {
@@ -110,6 +124,23 @@ describe("DatasetError", () => {
 
         expect(wrapper.find("#dataset-error-has-empty-inputs")).toBeDefined();
         expect(wrapper.find("#dataset-error-has-duplicate-inputs")).toBeDefined();
+    });
+
+    it("shows the output dataset and history name", async () => {
+        const wrapper = await montDatasetError();
+
+        const context = wrapper.find("#dataset-error-context").text();
+        expect(context).toContain("failed output");
+        expect(context).toContain("failed analysis");
+    });
+
+    it("shows the history ID when the history cannot be loaded", async () => {
+        const wrapper = await montDatasetError(true, true, "", false);
+
+        const context = wrapper.find("#dataset-error-context").text();
+        expect(context).toContain("failed output");
+        expect(context).toContain("history_id");
+        expect(wrapper.find("#email-report-form").exists()).toBe(true);
     });
 
     it("check props without common problems", async () => {
