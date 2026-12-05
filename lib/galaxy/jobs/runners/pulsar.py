@@ -1593,20 +1593,36 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
                 galaxy_job_id = self.app.model.session.execute(stmt).scalar_one()
             else:
                 galaxy_job_id = remote_job_id
-            assert isinstance(self.app.job_manager.job_handler.job_queue, JobHandlerQueue)
-            job, job_wrapper = self.app.job_manager.job_handler.job_queue.job_pair_for_id(galaxy_job_id)
+            job_queue = self.app.job_manager.job_handler.job_queue
+            assert isinstance(job_queue, JobHandlerQueue)
+            job = self.sa_session.get(model.Job, galaxy_job_id)
+            assert job is not None
+            # Decide before building the JobWrapper, which recreates the job's working directory,
+            # and before claiming the job: pulsar-relay delivers every message to every handler.
+            if self._ignores_update_for(job):
+                return
             if full_status["status"] in ("complete", "cancelled") and job.handler != self.app.config.server_name:
                 # Claim the job: startup recovery only picks up jobs whose handler is this
                 # server, and the terminal message arrived here rather than at the old owner.
                 # Commit now - the finish work runs on another thread with its own session.
                 job.handler = self.app.config.server_name
                 self.sa_session.commit()
+            job_wrapper = job_queue.persisted_job_wrapper(job)
             job_state = self._job_state(job, job_wrapper)
             self._update_job_state_for_status(job_state, full_status["status"], full_status=full_status)
         except Exception:
             log.exception(f"Failed to update Pulsar job status for job_id ({galaxy_job_id}/{remote_job_id})")
             raise
             # Nothing else to do? - Attempt to fail the job?
+
+    def _ignores_update_for(self, job: model.Job) -> bool:
+        """Whether this handler leaves a status update to the handler that owns the job.
+
+        An AMQP queue hands each message to one consumer, so whichever handler receives it acts on it.
+        pulsar-relay hands every message to every handler polling the topic, so without this check all
+        of them would finish the same job at once.
+        """
+        return bool(self.runner_params.get("relay_url")) and job.handler != self.app.config.server_name
 
 
 def _lacks_exit_code(full_status: dict[str, Any]) -> bool:
