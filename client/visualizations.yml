@@ -53,7 +53,7 @@ jsonviewer:
     version: 0.0.0
 jupyterlite:
     package: "@galaxyproject/jupyterlite"
-    version: 0.0.32
+    version: 0.0.34
 kepler:
     package: "@galaxyproject/kepler"
     version: 0.0.3
@@ -80,7 +80,7 @@ nora:
     version: 1.2.4
 olit:
     package: "@galaxyproject/olit"
-    version: 0.0.20
+    version: 0.0.22
 openlayers:
     package: "@galaxyproject/openlayers"
     version: 0.0.9
