@@ -44,3 +44,32 @@ def test_single_requirement_job_keeps_individual_conda_resolution(tmp_path):
     assert manager.requirements_to_dependencies(ToolRequirements([requirement]), job_directory=str(tmp_path)) == {
         requirement: dependency
     }
+
+
+def test_multi_requirement_job_tries_the_next_resolver_after_conda_misses(tmp_path):
+    manager = DependencyManager(str(tmp_path), app_config={"dependency_resolvers": []})
+    conda = Mock(spec=CondaDependencyResolver)
+    conda.resolve_all.return_value = []
+    fallback = Mock(spec=CondaDependencyResolver)
+    requirements = [ToolRequirement(name=name, type="package") for name in ("alpha", "beta")]
+    merged = [Mock(spec=MergedCondaDependency), Mock(spec=MergedCondaDependency)]
+    fallback.resolve_all.return_value = merged
+    manager.dependency_resolvers = [conda, fallback]
+
+    resolved = manager.requirements_to_dependencies(ToolRequirements(requirements), job_directory=str(tmp_path))
+
+    assert resolved == dict(zip(requirements, merged))
+    conda.resolve.assert_not_called()
+    fallback.resolve.assert_not_called()
+
+
+def test_resolution_without_job_directory_keeps_individual_conda_resolution(tmp_path):
+    manager = DependencyManager(str(tmp_path), app_config={"dependency_resolvers": []})
+    conda = Mock(spec=CondaDependencyResolver)
+    conda.resolve_all.return_value = []
+    requirements = [ToolRequirement(name=name, type="package") for name in ("alpha", "beta")]
+    installed = Mock(spec=CondaDependency)
+    conda.resolve.side_effect = [installed, NullDependency()]
+    manager.dependency_resolvers = [conda]
+
+    assert manager.requirements_to_dependencies(ToolRequirements(requirements)) == {requirements[0]: installed}
