@@ -347,7 +347,7 @@ def validate_non_local(uri: str, ip_allowlist: list[IpAllowedListEntryT]) -> str
                 pass
             else:
                 # Otherwise, we deny access.
-                raise ConfigDoesNotAllowException("Access to this address in not permitted by server configuration")
+                raise ConfigDoesNotAllowException("Access to this address is not permitted by server configuration")
     return url
 
 

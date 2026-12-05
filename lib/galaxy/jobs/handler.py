@@ -320,9 +320,13 @@ class JobHandlerQueue(BaseJobHandlerQueue):
     def job_pair_for_id(self, id: int) -> tuple[model.Job, JobWrapper]:
         job = self.sa_session.get(model.Job, id)
         assert job is not None
+        return job, self.persisted_job_wrapper(job)
+
+    def persisted_job_wrapper(self, job: model.Job) -> JobWrapper:
+        """Wrap a job on its persisted destination, with the fields that are not persisted restored from the job config."""
         job_wrapper = self.job_wrapper(job, use_persisted_destination=True)
         self._restore_unpersisted_destination_fields(job, job_wrapper.job_destination)
-        return job, job_wrapper
+        return job_wrapper
 
     def _restore_unpersisted_destination_fields(self, job: model.Job, job_destination: JobDestination) -> None:
         """Add back what a persisted destination lacks from the job config, e.g. its resubmit rules."""
