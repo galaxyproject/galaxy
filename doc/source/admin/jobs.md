@@ -39,7 +39,7 @@ only learns them while evaluating the template. They must be readable at the
 same path where the job runs, for example from CVMFS or a shared reference data
 mount.
 
-## job_conf.yml syntax
+## job_conf.yml Syntax
 
 Use `runners` to load job runner plugins by ID. Set each runner's `load` to its
 Python module and class, and optionally set `workers` to configure its number of
@@ -77,8 +77,8 @@ tools:
 
 For deployments with multiple Galaxy processes, use `handling` to configure
 job handler assignment and define handlers. Use `limits` to set job
-concurrency and other execution limits. The linked sample shows the available
-settings and additional runner examples.
+concurrency and other execution limits. The [YAML sample](https://github.com/galaxyproject/galaxy/blob/dev/lib/galaxy/config/sample/job_conf.sample.yml)
+shows the available settings and additional runner examples.
 
 ## job_conf.xml Syntax
 
