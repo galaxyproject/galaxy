@@ -21,7 +21,7 @@ const TASKS_CONFIG = {
 const FALLBACK_URL = "http://cow.com/direct_download";
 const DOWNLOAD_ENDPOINT = "http://cow.com/prepare_download";
 const STORAGE_REQUEST_ID = "moocow1235";
-const POLL_DELAY = 200;
+const POLL_DELAY = 1000;
 
 async function mountStsDownloadButtonWrapper(config) {
     setupMockConfig(config);
@@ -85,6 +85,36 @@ describe("StsDownloadButton", () => {
         await wrapper.find("button").trigger("click");
         await flushPromises();
         expect(wrapper.find(".fa-spinner").exists()).toBeTruthy();
+    });
+
+    it("backs off while the download is being prepared", async () => {
+        let requests = 0;
+        server.use(
+            http.untyped.post(DOWNLOAD_ENDPOINT, () => HttpResponse.json({ storage_request_id: STORAGE_REQUEST_ID })),
+            http.untyped.get(`api/short_term_storage/${STORAGE_REQUEST_ID}/ready`, () => {
+                requests++;
+                return HttpResponse.json(false);
+            }),
+        );
+        const wrapper = await mountStsDownloadButtonWrapper(TASKS_CONFIG);
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        try {
+            await wrapper.find("button").trigger("click");
+            await flushPromises();
+            expect(requests).toBe(1);
+
+            for (const delay of [1000, 2000, 4000, 8000, 15000, 15000]) {
+                const previous = requests;
+                await vi.advanceTimersByTimeAsync(delay - 1);
+                expect(requests).toBe(previous);
+                await vi.advanceTimersByTimeAsync(1);
+                await flushPromises();
+                expect(requests).toBe(previous + 1);
+            }
+        } finally {
+            wrapper.unmount();
+            vi.useRealTimers();
+        }
     });
 
     it.each([
