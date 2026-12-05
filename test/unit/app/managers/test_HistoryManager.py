@@ -123,9 +123,11 @@ class TestHistoryManager(BaseTestCase):
         user2 = self.user_manager.create(**user2_data)
         history = self.history_manager.create(name="history", user=user2)
         self.history_manager.annotate(history, "annotation", user=user2)
+        assert len(history.annotations) == 1
 
         self.history_manager.annotate(history, None, user=user2, flush=False)
         assert self.history_manager.annotation(history) is None
+        assert history.annotations == []
         self.trans.sa_session.rollback()
 
         assert self.history_manager.annotation(history) == "annotation"

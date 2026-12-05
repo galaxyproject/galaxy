@@ -100,6 +100,8 @@ class UsesAnnotations:
                 db_session.commit()
             else:
                 db_session.flush()
+                # Until the commit expires it, the item still lists the deleted annotation.
+                db_session.expire(item, ["annotations"])
 
     def copy_item_annotation(self, db_session, source_user, source_item, target_user, target_item):
         """Copy an annotation from a user/item source to a user/item target."""
