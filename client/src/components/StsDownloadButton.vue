@@ -17,7 +17,8 @@ import { withPrefix } from "@/utils/redirect";
 
 import GButton from "@/components/BaseComponents/GButton.vue";
 
-const POLL_DELAY = 200;
+const POLL_DELAY = 1000;
+const MAX_POLL_DELAY = 15000;
 
 interface Props {
     /** Endpoint that starts preparing the download */
@@ -64,7 +65,7 @@ const { config, isConfigLoaded } = useConfig();
 const waiting = ref(false);
 const storageRequestId = ref<string>();
 
-const { waitForTask, isCompleted, hasFailed, taskStatus } = useShortTermStorageMonitor();
+const { waitForTask, isCompleted, hasFailed, taskStatus } = useShortTermStorageMonitor(MAX_POLL_DELAY);
 const { downloadObjectByRequestId } = useShortTermStorage();
 
 const canDownload = computed(() => {
