@@ -190,6 +190,23 @@ At runtime, each agent resolves its configuration through a four-level cascade. 
 
 This means you can set a cheap model as the global default and override only the agents that need a more capable (and more expensive) model.
 
+## Governing Inference Use
+
+These settings apply to AI agents and to browser plugins using Galaxy's chat completions endpoint (`/api/plugins/<plugin>/chat/completions`).
+
+| Setting | Where | Default | Effect |
+| ------- | ----- | ------- | ------ |
+| `enabled` | `inference_services` | `true` | Turns a plugin's or agent's inference on or off |
+| `rate_limit` | `inference_services` | plugins `30/minute`, agents none | Requests per user |
+| `user_attribution_enabled` | `inference_services` | `false` | Sends the encoded user id as the OpenAI `user` field |
+| `ai_user_daily_token_budget` | top level | `0` (none) | Tokens per user and UTC day |
+
+Rate limits are counted per web worker process. The token budget is checked before each request, so concurrent requests can exceed it.
+
+Galaxy records requests and tokens per user, UTC day and plugin or agent in the `inference_usage` table and keeps them for 90 days.
+
+A gateway in front of the model can enforce its own per-user limits from the `user` field instead.
+
 ## Available Agents
 
 Galaxy registers the following agent types:

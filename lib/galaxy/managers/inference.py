@@ -1,0 +1,167 @@
+"""Per-user governance of the inference Galaxy provides to browser plugins and AI agents."""
+
+import logging
+import math
+import time
+from datetime import timedelta
+from functools import partial
+from typing import Any
+
+import anyio
+from limits import parse_many
+from limits.storage import MemoryStorage
+from limits.strategies import FixedWindowRateLimiter
+from sqlalchemy import (
+    func,
+    select,
+)
+from sqlalchemy.dialects.postgresql import insert as postgresql_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+
+from galaxy.config import GalaxyAppConfiguration
+from galaxy.exceptions import (
+    ConfigurationError,
+    InsufficientPermissionsException,
+    TooManyRequestsException,
+)
+from galaxy.model import (
+    InferenceUsage,
+    User,
+)
+from galaxy.model.base import SharedModelMapping
+from galaxy.util import now
+
+log = logging.getLogger(__name__)
+
+PLUGIN = "plugin"
+AGENT = "agent"
+DEFAULT_RATE_LIMITS = {PLUGIN: "30/minute"}
+
+
+class InferenceGovernance:
+    """Admits inference requests per user according to the ``inference_services`` configuration.
+
+    Rate limits are counted in the memory of each web worker process; usage and the daily token
+    budget are kept in the database.
+    """
+
+    def __init__(self, config: GalaxyAppConfiguration, model: SharedModelMapping):
+        self.config = config
+        self.model = model
+        self.rate_limiter = FixedWindowRateLimiter(MemoryStorage())
+        self._validate()
+
+    def service_config(self, service: str, key: str, default: Any = None) -> Any:
+        """Returns a service's setting from its own block, else the default block, else ``default``."""
+        inference_services = getattr(self.config, "inference_services", None)
+        if isinstance(inference_services, dict):
+            for name in (service, "default"):
+                block = inference_services.get(name)
+                if isinstance(block, dict) and key in block:
+                    return block[key]
+        return default
+
+    async def admit(self, user: User, kind: str, service: str) -> None:
+        """Runs ``check`` off the event loop."""
+        await anyio.to_thread.run_sync(partial(self.check, user, kind, service))
+
+    def check(self, user: User, kind: str, service: str) -> None:
+        """Raises a 403 or 429 when the user may not send an inference request to the service now."""
+        if kind == PLUGIN and not self.service_config(service, "enabled", True):
+            raise InsufficientPermissionsException(f"Inference is disabled for {service}.")
+        rate_limit = self.service_config(service, "rate_limit", DEFAULT_RATE_LIMITS.get(kind))
+        if rate_limit:
+            identifiers = (kind, service, str(user.id))
+            for item in parse_many(rate_limit):
+                if not self.rate_limiter.hit(item, *identifiers):
+                    reset_time, _remaining = self.rate_limiter.get_window_stats(item, *identifiers)
+                    error = TooManyRequestsException(f"Rate limit exceeded for {service}: {rate_limit}")
+                    error.retry_after = max(1, math.ceil(reset_time - time.time()))
+                    raise error
+        budget = self.config.ai_user_daily_token_budget
+        if budget and self._tokens_today(user.id) >= budget:
+            timestamp = now()
+            midnight = (timestamp + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+            error = TooManyRequestsException("Daily inference token budget exhausted.")
+            error.retry_after = max(1, math.ceil((midnight - timestamp).total_seconds()))
+            raise error
+
+    def _tokens_today(self, user_id: int) -> int:
+        with self.model.new_session() as session:
+            total = session.scalar(
+                select(func.coalesce(func.sum(InferenceUsage.input_tokens + InferenceUsage.output_tokens), 0)).where(
+                    InferenceUsage.user_id == user_id, InferenceUsage.day == now().date()
+                )
+            )
+        return int(total or 0)
+
+    async def record(
+        self,
+        user_id: int,
+        kind: str,
+        via: str,
+        service: str,
+        model: str | None,
+        input_tokens: int,
+        output_tokens: int,
+        estimated: bool = False,
+    ) -> None:
+        """Adds a model call to the user's usage of the day and logs it."""
+        log.info(
+            "Inference usage: user=%s scope=%s:%s model=%s via=%s input_tokens=%s output_tokens=%s estimated=%s",
+            user_id,
+            kind,
+            service,
+            model,
+            via,
+            input_tokens,
+            output_tokens,
+            estimated,
+        )
+        try:
+            await anyio.to_thread.run_sync(
+                partial(self._add_usage, user_id, f"{kind}:{service}", input_tokens, output_tokens, estimated)
+            )
+        except Exception:
+            log.exception("Failed to record inference usage.")
+
+    def _add_usage(self, user_id: int, scope: str, input_tokens: int, output_tokens: int, estimated: bool) -> None:
+        with self.model.new_session() as session:
+            insert = postgresql_insert if session.get_bind().dialect.name == "postgresql" else sqlite_insert
+            timestamp = now()
+            statement = insert(InferenceUsage).values(
+                user_id=user_id,
+                day=timestamp.date(),
+                scope=scope,
+                requests=1,
+                input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                estimated=int(estimated),
+                update_time=timestamp,
+            )
+            session.execute(
+                statement.on_conflict_do_update(
+                    index_elements=["user_id", "day", "scope"],
+                    set_={
+                        "requests": InferenceUsage.requests + statement.excluded.requests,
+                        "input_tokens": InferenceUsage.input_tokens + statement.excluded.input_tokens,
+                        "output_tokens": InferenceUsage.output_tokens + statement.excluded.output_tokens,
+                        "estimated": InferenceUsage.estimated + statement.excluded.estimated,
+                        "update_time": statement.excluded.update_time,
+                    },
+                )
+            )
+            session.commit()
+
+    def _validate(self) -> None:
+        inference_services = getattr(self.config, "inference_services", None)
+        if isinstance(inference_services, dict):
+            for name, block in inference_services.items():
+                if isinstance(block, dict):
+                    if rate_limit := block.get("rate_limit"):
+                        try:
+                            parse_many(rate_limit)
+                        except ValueError as e:
+                            raise ConfigurationError(
+                                f"Invalid value for inference_services.{name}.rate_limit ({rate_limit!r}): {e}"
+                            ) from e

@@ -20,15 +20,18 @@ import urllib.parse
 from typing import cast
 
 import pytest
+import requests
 import yaml
 from fastmcp import (
     Client,
     FastMCP,
 )
 from fastmcp.exceptions import ToolError
+from sqlalchemy import select
 
 from galaxy.agents.operations import AgentOperationsManager
 from galaxy.managers.context import ProvidesUserContext
+from galaxy.model import InferenceUsage
 from galaxy.util.unittest_utils import pytestmark_live_llm
 from galaxy.util.unittest_utils.test_http_server import RecordingHttpServer
 from galaxy.webapps.galaxy.api.mcp import get_mcp_app
@@ -237,6 +240,48 @@ class TestAgentsApiFakeProvider(UsesFakeAIProvider, AgentIntegrationTestCase):
         assert self.fake_ai_provider.last_request().headers["Authorization"] == "Bearer fake_api_key"
         assert any("exit code 137" in str(message.get("content")) for message in sent["messages"])
         assert [tool["function"]["name"] for tool in sent["tools"]] == ["final_result"]
+        assert "user" not in sent
+
+
+class TestAgentsApiGovernance(UsesFakeAIProvider, AgentIntegrationTestCase):
+    @classmethod
+    def handle_galaxy_config_kwds(cls, config):
+        cls._configure_fake_ai_provider(config)
+        config["inference_services"] = {
+            "error_analysis": {"rate_limit": "1/minute", "user_attribution_enabled": True},
+            "workflow_report": {"rate_limit": "1/minute"},
+        }
+
+    def test_rate_limit_and_user_attribution(self):
+        self.fake_ai_provider.respond_tool_call(
+            "final_result",
+            {
+                "error_category": "resource_limits",
+                "error_severity": "high",
+                "likely_cause": "Out of memory.",
+                "solution_steps": ["Rerun with more memory"],
+                "confidence": "high",
+            },
+        )
+        payload = {"query": "Killed, exit code 137"}
+        self._assert_status_code_is_ok(self._post("ai/agents/error-analysis", data=payload, json=True))
+        assert self.fake_ai_provider.last_body()["user"] == self._get("users/current").json()["id"]
+        response = self._post("ai/agents/error-analysis", data=payload, json=True)
+        self._assert_status_code_is(response, 429)
+        assert 1 <= int(response.headers["Retry-After"]) <= 60
+        response = self._post("chat?agent_type=error_analysis", data=payload, json=True)
+        self._assert_status_code_is(response, 429)
+        user_id = self._app.security.decode_id(self._get("users/current").json()["id"])
+        with self._app.model.new_session() as session:
+            rows = session.scalars(select(InferenceUsage).where(InferenceUsage.user_id == user_id)).all()
+            assert [(row.scope, row.requests) for row in rows] == [("agent:error_analysis", 1)]
+
+    def test_workflow_report_governed(self):
+        workflow_id = self.workflow_populator.simple_workflow("governed report")
+        self.fake_ai_provider.respond_error(500, {"error": {"message": "unavailable"}})
+        url = self._api_url(f"chat/{workflow_id}/generate_report", use_key=True)
+        requests.get(url, timeout=60)
+        self._assert_status_code_is(requests.get(url, timeout=60), 429)
 
 
 # ============================================================================
