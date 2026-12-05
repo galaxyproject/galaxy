@@ -39,6 +39,47 @@ only learns them while evaluating the template. They must be readable at the
 same path where the job runs, for example from CVMFS or a shared reference data
 mount.
 
+## job_conf.yml syntax
+
+Use `runners` to load job runner plugins by ID. Set each runner's `load` to its
+Python module and class, and optionally set `workers` to configure its number of
+worker threads.
+
+Use `execution.environments` to define destinations. Each environment selects
+a runner by ID. Set `execution.default` to the destination ID to use when no
+tool-specific mapping applies. In `tools`, map a tool ID to a destination with
+the `environment` key.
+
+For example, the following configuration sends jobs to the local runner by
+default. Jobs for `my_tool` use the `serial` environment instead:
+
+```yaml
+runners:
+  local:
+    load: galaxy.jobs.runners.local:LocalJobRunner
+    workers: 4
+  serial:
+    load: galaxy.jobs.runners.local:LocalJobRunner
+    workers: 1
+
+execution:
+  default: local
+  environments:
+    local:
+      runner: local
+    serial:
+      runner: serial
+
+tools:
+  - id: my_tool
+    environment: serial
+```
+
+For deployments with multiple Galaxy processes, use `handling` to configure
+job handler assignment and define handlers. Use `limits` to set job
+concurrency and other execution limits. The linked sample shows the available
+settings and additional runner examples.
+
 ## job_conf.xml Syntax
 
 The root element is `<job_conf>`.
