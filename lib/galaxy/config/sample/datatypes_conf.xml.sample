@@ -354,6 +354,11 @@
     <datatype extension="ndpi" type="galaxy.datatypes.images:Hamamatsu" subclass="true" display_in_upload="false"/>
     <datatype extension="mrxs" type="galaxy.datatypes.images:Mirax" mimetype="image/mirax"/>
     <datatype extension="svslide" type="galaxy.datatypes.images:Sakura" mimetype="image/sakura"/>
+    <datatype extension="czi" type="galaxy.datatypes.images:Czi" mimetype="image/czi" display_in_upload="true" description="Carl Zeiss Image format" description_url="https://bio-formats.readthedocs.io/en/latest/supported-formats.html"/>
+    <datatype extension="lif" type="galaxy.datatypes.images:Lif" mimetype="image/lif" display_in_upload="true" description="Leica Image File format" description_url="https://bio-formats.readthedocs.io/en/latest/supported-formats.html"/>
+    <datatype extension="obf" type="galaxy.datatypes.images:Obf" mimetype="image/obf" display_in_upload="true" description="Abberior/Imspector OBF format" description_url="https://bio-formats.readthedocs.io/en/latest/supported-formats.html"/>
+    <datatype extension="nd2" type="galaxy.datatypes.images:Nd2" mimetype="image/nd2" display_in_upload="true" description="Nikon NIS-Elements ND2 format" description_url="https://bio-formats.readthedocs.io/en/latest/supported-formats.html"/>
+    <datatype extension="oib" type="galaxy.datatypes.images:Oib" mimetype="image/oib" display_in_upload="true" description="Olympus FluoView OIB format" description_url="https://bio-formats.readthedocs.io/en/latest/supported-formats.html"/>
     <datatype extension="bmp" type="galaxy.datatypes.images:Bmp" mimetype="image/bmp"/>
     <datatype extension="im" type="galaxy.datatypes.images:Im" mimetype="image/im"/>
     <datatype extension="pcd" type="galaxy.datatypes.images:Pcd" mimetype="image/pcd"/>
@@ -1566,6 +1571,10 @@
     <sniffer type="galaxy.datatypes.binary:RDS"/>
     <sniffer type="galaxy.datatypes.images:Mrc2014"/>
     <sniffer type="galaxy.datatypes.images:Jpg"/>
+    <sniffer type="galaxy.datatypes.images:Czi"/>
+    <sniffer type="galaxy.datatypes.images:Lif"/>
+    <sniffer type="galaxy.datatypes.images:Obf"/>
+    <sniffer type="galaxy.datatypes.images:Nd2"/>
     <sniffer type="galaxy.datatypes.images:Png"/>
     <sniffer type="galaxy.datatypes.images:OMETiff"/>
     <sniffer type="galaxy.datatypes.images:Tiff"/>
