@@ -85,9 +85,7 @@ class FastAPIObjectStore:
         selectable_ids = self.object_store.object_store_ids_allowing_selection()
         instances = [self._model_for(selectable_id) for selectable_id in selectable_ids]
         if trans.user:
-            user_object_stores = trans.user.object_stores
-            for user_object_store in user_object_stores:
-                instances.append(self.object_store_instance_manager._to_model(trans, user_object_store))
+            instances.extend(self.object_store_instance_manager.index(trans))
         return instances
 
     @router.post(
