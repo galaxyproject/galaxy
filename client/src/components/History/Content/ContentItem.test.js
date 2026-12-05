@@ -102,6 +102,14 @@ describe("ContentItem", () => {
         vi.restoreAllMocks();
     });
 
+    it("shows a folder icon after the history ID for collections only", async () => {
+        expect(wrapper.find('[data-icon="folder"]').exists()).toBe(false);
+
+        await wrapper.setProps({ isDataset: false, item: { ...deletedCollection, deleted: false } });
+
+        expect(wrapper.find('.hid + [data-icon="folder"]').exists()).toBe(true);
+    });
+
     it("keeps the item queue and updates the new editor across a row remount", async () => {
         const first = deferred();
         const second = deferred();
