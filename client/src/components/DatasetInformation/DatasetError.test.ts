@@ -26,6 +26,7 @@ async function montDatasetError(
     has_empty_inputs = true,
     user_email = "",
     historyAccessible = true,
+    historyName = "failed analysis",
 ) {
     const pinia = createPinia();
     const error1: RegexJobMessage = {
@@ -64,7 +65,7 @@ async function montDatasetError(
             if (!historyAccessible) {
                 return response.untyped(HttpResponse.json({}, { status: 403 }));
             }
-            return response.untyped(HttpResponse.json({ id: "history_id", name: "failed analysis" }));
+            return response.untyped(HttpResponse.json({ id: "history_id", name: historyName }));
         }),
 
         http.get("/api/jobs/{job_id}", ({ response }) => {
@@ -134,8 +135,11 @@ describe("DatasetError", () => {
         expect(context).toContain("failed analysis");
     });
 
-    it("shows the history ID when the history cannot be loaded", async () => {
-        const wrapper = await montDatasetError(true, true, "", false);
+    it.each([
+        [false, "failed analysis"],
+        [true, ""],
+    ])("shows the history ID when the history is inaccessible or unnamed (%s, %s)", async (accessible, name) => {
+        const wrapper = await montDatasetError(true, true, "", accessible, name);
 
         const context = wrapper.find("#dataset-error-context").text();
         expect(context).toContain("failed output");

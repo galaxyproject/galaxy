@@ -162,12 +162,11 @@ onMounted(async () => {
                 <b id="dataset-error-tool-id" class="text-break">{{ jobDetails.tool_id }}</b
                 >.
             </p>
-            <p v-if="dataset.name" id="dataset-error-context">
-                Output dataset <b class="text-break">{{ dataset.name }}</b>
-                <template v-if="dataset.history_id">
-                    in history <b class="text-break">{{ historyName ?? dataset.history_id }}</b
-                    >.
-                </template>
+            <p id="dataset-error-context">
+                Output dataset <b class="text-break">{{ dataset.name || dataset.id }}</b
+                ><template v-if="dataset.history_id">
+                    in history <b class="text-break">{{ historyName || dataset.history_id }}</b></template
+                >.
             </p>
             <template v-if="showWizard">
                 <h4 class="mb-3 h-md">Possible Causes</h4>
