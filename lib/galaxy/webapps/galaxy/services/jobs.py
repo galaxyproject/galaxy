@@ -44,8 +44,10 @@ from galaxy.schema.jobs import (
     JobOutputCollectionAssociation,
 )
 from galaxy.schema.schema import (
+    ANNOTATION_PATTERN,
     AsyncTaskResultSummary,
     JobIndexQueryPayload,
+    MAX_ANNOTATION_SIZE,
 )
 from galaxy.schema.tasks import (
     QueueJobs,
@@ -97,6 +99,18 @@ class JobRequest(BaseModel):
     )
     preferred_object_store_id: str | None = Field(default=None, title="Preferred Object Store ID")
     tags: list[str] | None = Field(default=None, title="Tags")
+    annotation: str | None = Field(
+        default=None,
+        max_length=MAX_ANNOTATION_SIZE,
+        pattern=ANNOTATION_PATTERN,
+        title="Annotation",
+        description=(
+            "An annotation for what this request adds to the history: its output datasets and collections, or for a"
+            " request mapped over a collection the collections created in their place. The datasets inside a"
+            " collection are not annotated."
+            " Outputs discovered when a job finishes are not annotated. Ignored for anonymous users."
+        ),
+    )
     output_actions: ToolOutputActionsByName = Field(
         default_factory=dict,
         title="Output Actions",
@@ -298,6 +312,7 @@ class JobsService(ServiceBase):
             rerun_remap_job_id=job_request.rerun_remap_job_id,
             preferred_object_store_id=job_request.preferred_object_store_id,
             tags=job_request.tags,
+            annotation=job_request.annotation,
             output_actions=job_request.output_actions,
             data_manager_mode=job_request.data_manager_mode,
             send_email_notification=job_request.send_email_notification,

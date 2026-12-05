@@ -1,6 +1,9 @@
 import logging
 
-from sqlalchemy import select
+from sqlalchemy import (
+    inspect,
+    select,
+)
 from sqlalchemy.sql.expression import func
 
 # Cannot import galaxy.model b/c it creates a circular import graph.
@@ -168,6 +171,23 @@ def add_item_annotation(db_session, user, item, annotation):
     # Set annotation.
     annotation_assoc.annotation = annotation
     return annotation_assoc
+
+
+def new_item_annotation(user, item, annotation):
+    """An annotation for an item that cannot have one yet, such as one the current request created.
+
+    Unlike `add_item_annotation` this looks nothing up, not even an expired item's own row, so
+    annotating many items costs one batched INSERT. The item must already be in the database. The
+    caller adds the result to the session.
+    """
+    annotation_assoc_class = _get_annotation_assoc_class(item)
+    if not annotation_assoc_class:
+        return None
+    # Set the foreign key from the item's identity rather than the relationship, which would reload
+    # an expired item to read its id.
+    item_column = get_foreign_key(annotation_assoc_class, type(item)).parent
+    item_key = inspect(annotation_assoc_class).get_property_by_column(item_column).key
+    return annotation_assoc_class(**{item_key: inspect(item).identity[0]}, user=user, annotation=annotation)
 
 
 def _get_annotation_assoc_class(item):

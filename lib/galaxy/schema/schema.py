@@ -85,6 +85,8 @@ from galaxy.util.user_input import (
 )
 
 MAX_ANNOTATION_SIZE = 65536  # Unicode characters, not UTF-8 bytes.
+# PostgreSQL text can't hold U+0000.
+ANNOTATION_PATTERN = r"^[^\x00]*$"
 
 USER_MODEL_CLASS = Literal["User"]
 GROUP_MODEL_CLASS = Literal["Group"]
@@ -1450,6 +1452,11 @@ class HDCADetailed(HDCASummary):
         None,
         description="Encoded ID for the ICJ object describing the collection of jobs corresponding to this collection",
     )
+    annotation: str | None = Field(
+        None,
+        title="Annotation",
+        description="The requesting user's annotation of this collection.",
+    )
     column_definitions: SampleSheetColumnDefinitions | None = Field(
         None,
         description="Column data associated with each element of this collection.",
@@ -2068,6 +2075,16 @@ class CreateHistoryPayload(Model):
         default=None,
         title="Name",
         description="The new history name.",
+    )
+    annotation: str | None = Field(
+        default=None,
+        max_length=MAX_ANNOTATION_SIZE,
+        pattern=ANNOTATION_PATTERN,
+        title="Annotation",
+        description=(
+            "An annotation for the new history; replaces the copied one when copying a history. When importing from an"
+            " archive, it is refused. Ignored for anonymous users."
+        ),
     )
     history_id: DecodedDatabaseIdField | None = Field(
         default=None,
