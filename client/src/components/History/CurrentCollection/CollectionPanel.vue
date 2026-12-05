@@ -128,12 +128,20 @@ function refreshCollectionElements() {
     collectionElementsStore.fetchMissingElements(dsc.value, offset.value);
 }
 
-// Changes whenever a job or dataset inside the root collection changes state, including those of nested collections,
+// Changes when the history payload reports updated job or dataset summaries, including those of nested collections,
 // which carry no state of their own on the client. Compared as a string because the history watcher replaces these
 // objects on every update, even when their contents are the same.
 const rootCollectionStates = computed(() => {
     const root = rootCollection.value;
-    return JSON.stringify([root.populated_state, root.element_count, root.elements_states, root.job_state_summary]);
+    return JSON.stringify([
+        root.populated_state,
+        root.element_count,
+        root.elements_states,
+        root.job_state_summary,
+        root.elements_deleted,
+        root.elements_purged,
+        root.elements_datatypes,
+    ]);
 });
 watch(rootCollectionStates, refreshCollectionElements);
 </script>

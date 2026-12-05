@@ -19,6 +19,8 @@ const { server, http } = useServerMock();
 const NUM_ELEMENTS = 3;
 
 let elementsState = "running";
+let firstElementDeleted = false;
+let elementsExtension = "txt";
 const fetchElementsSpy = vi.fn();
 
 const history: HistorySummary = {
@@ -83,6 +85,8 @@ function mockElement(i: number): DCESummary {
             tags: [],
             accessible: true,
             purged: false,
+            deleted: i === 0 && firstElementDeleted,
+            extension: elementsExtension,
         },
     } as DCESummary;
 }
@@ -110,6 +114,8 @@ describe("CollectionPanel", () => {
         vi.useFakeTimers();
         setActivePinia(createTestingPinia({ createSpy: vi.fn, stubActions: false }));
         elementsState = "running";
+        firstElementDeleted = false;
+        elementsExtension = "txt";
         fetchElementsSpy.mockClear();
         server.use(
             http.get("/api/dataset_collections/{hdca_id}/contents/{parent_id}", ({ response }) => {
@@ -155,5 +161,26 @@ describe("CollectionPanel", () => {
 
         expect(fetchElementsSpy).toHaveBeenCalledTimes(2);
         expect(renderedStates(wrapper)).toEqual(["ok", "ok", "ok"]);
+    });
+
+    it("refreshes elements when deletion or datatype changes without a state change", async () => {
+        const collection = mockCollection();
+        const wrapper = mountPanel(collection);
+        const firstDataset = () =>
+            (wrapper.findComponent(ListingLayout).props("items")[0] as DCESummary).object as HDASummary;
+        await waitForFetch();
+        expect(firstDataset().deleted).toBe(false);
+        expect(firstDataset().extension).toBe("txt");
+
+        firstElementDeleted = true;
+        collection.elements_deleted = 1;
+        await waitForFetch();
+        expect(firstDataset().deleted).toBe(true);
+
+        elementsExtension = "tabular";
+        collection.elements_datatypes = ["tabular"];
+        await waitForFetch();
+        expect(firstDataset().extension).toBe("tabular");
+        expect(fetchElementsSpy).toHaveBeenCalledTimes(3);
     });
 });
