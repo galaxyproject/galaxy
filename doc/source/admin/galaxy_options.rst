@@ -6042,6 +6042,20 @@
 :Type: str
 
 
+~~~~~~~~~~~~~~~~~~
+``ai_chat_plugin``
+~~~~~~~~~~~~~~~~~~
+
+:Description:
+    Name of the browser plugin to use as Galaxy AI's chat assistant
+    (e.g. "olit"). The plugin must declare a webcomponent entry point
+    and support the Galaxy AI chat plugin interface. When configured,
+    the selected plugin is excluded from the visualization list. If
+    unset, Galaxy uses its built-in AI assistant.
+:Default: ``None``
+:Type: str
+
+
 ~~~~~~~~~~~~~~~~~~~~~~
 ``inference_services``
 ~~~~~~~~~~~~~~~~~~~~~~

@@ -160,7 +160,7 @@ class VisualizationsRegistry:
         """
         result = []
         for vis_name, vis_plugin in self.plugins.items():
-            if vis_plugin.config.get("hidden"):
+            if vis_plugin.config.get("hidden") or vis_name == trans.app.config.ai_chat_plugin:
                 continue
             if embeddable and not vis_plugin.config.get("embeddable"):
                 continue
