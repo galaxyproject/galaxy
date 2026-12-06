@@ -97,7 +97,8 @@ class TestJobOutputStagingIntegration(integration_util.IntegrationTestCase):
         sa_session = self.sa_session
         history = sa_session.get(model.History, self._app.security.decode_id(self.target_history_id))
         assert history is not None
-        output = model.HistoryDatasetAssociation(history=history, create_dataset=True, sa_session=sa_session)
+        output = model.HistoryDatasetAssociation(create_dataset=True, sa_session=sa_session)
+        history.add_dataset(output)
         job = model.Job()
         job.history = history
         ensure_object_added_to_session(job, object_in_session=history)
