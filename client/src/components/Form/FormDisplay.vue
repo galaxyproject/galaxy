@@ -153,6 +153,10 @@ function updateActiveNode(activeNodeId: number): void {
 cloneInputs(props.inputs);
 formData.value = buildFormData();
 emit("onChange", formData.value);
+// The workflow run form blocks Run on a required input that starts empty, before any edit.
+if (props.workflowRun && validation.value) {
+    emit("onValidation", validation.value);
+}
 applyWarnings(props.warnings);
 applyErrors(props.errors);
 

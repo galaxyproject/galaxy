@@ -1,4 +1,7 @@
+import "@/composables/__mocks__/filter";
+
 import { faCaretSquareDown, faCaretSquareUp } from "@fortawesome/free-regular-svg-icons";
+import { createTestingPinia } from "@pinia/testing";
 import { getLocalVue } from "@tests/vitest/helpers";
 import { mount } from "@vue/test-utils";
 import flushPromises from "flush-promises";
@@ -224,4 +227,54 @@ describe("FormDisplay", () => {
             expect(wrapper.emitted("search-change")).toHaveLength(2);
         },
     );
+});
+
+describe("FormDisplay workflow run select", () => {
+    function mountRunForm(input) {
+        return mount(FormDisplay, {
+            propsData: {
+                inputs: [
+                    {
+                        name: "0",
+                        label: "Strandedness",
+                        type: "select",
+                        optional: false,
+                        value: null,
+                        options: [
+                            ["stranded - forward", "stranded - forward", false],
+                            ["stranded - reverse", "stranded - reverse", false],
+                            ["unstranded", "unstranded", false],
+                        ],
+                        ...input,
+                    },
+                ],
+                workflowRun: true,
+                rejectEmptyRequiredInputs: true,
+            },
+            global: { ...localVue, plugins: [...localVue.plugins, createTestingPinia({ createSpy: vi.fn })] },
+        });
+    }
+
+    it("leaves a required select without a default unset and invalid", async () => {
+        const wrapper = mountRunForm({ default_to_first_option: false });
+        await flushPromises();
+        expect(wrapper.find(".multiselect__single").exists()).toBe(false);
+        expect(wrapper.find(".multiselect__placeholder").text()).toBe("Select Value");
+        expect(wrapper.find(".ui-form-title-message.warning").text()).toBe("required");
+        expect(wrapper.emitted("onChange").at(-1)[0]).toEqual({ 0: null });
+        expect(wrapper.emitted("onValidation").at(-1)[0]).toEqual(["0", "Please provide a value for this option."]);
+
+        await wrapper.find(".multiselect__select").trigger("mousedown");
+        await wrapper.find("[data-option-value='unstranded']").trigger("click");
+        expect(wrapper.emitted("onChange").at(-1)[0]).toEqual({ 0: "unstranded" });
+        expect(wrapper.emitted("onValidation").at(-1)[0]).toBeNull();
+    });
+
+    it("starts a required tool select on its first option", async () => {
+        const wrapper = mountRunForm({});
+        await flushPromises();
+        expect(wrapper.find(".multiselect__single").text()).toBe("stranded - forward");
+        expect(wrapper.find(".ui-form-title-message.warning").exists()).toBe(false);
+        expect(wrapper.emitted("onChange").at(-1)[0]).toEqual({ 0: "stranded - forward" });
+    });
 });

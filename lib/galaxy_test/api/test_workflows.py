@@ -11903,6 +11903,33 @@ steps:
         assert len(options) == 5
         assert options[0] == ["Ex1", "--ex1", False]
 
+    def test_required_restricted_text_without_default_has_no_preselected_value(self):
+        workflow_id = self.workflow_populator.upload_yaml_workflow("""
+class: GalaxyWorkflow
+inputs:
+  select_text:
+     type: text
+     restrictOnConnections: true
+  strandedness:
+     type: text
+     restrictions: ["stranded - forward", "stranded - reverse", "unstranded"]
+steps:
+  select:
+    tool_id: multi_select
+    in:
+      select_ex: select_text
+""")
+        with self.dataset_populator.test_history() as history_id:
+            run_workflow = self._download_workflow(workflow_id, style="run", history_id=history_id)
+        for step in run_workflow["steps"][:2]:
+            run_input = step["inputs"][0]
+            assert run_input["type"] == "select"
+            assert run_input["optional"] is False
+            assert run_input["options"]
+            assert not any(selected for _, _, selected in run_input["options"])
+            assert run_input["value"] is None
+            assert run_input["default_to_first_option"] is False
+
     def test_value_restriction_selects_multiple_text_list_default(self):
         workflow_id = self.workflow_populator.upload_yaml_workflow("""
 class: GalaxyWorkflow
