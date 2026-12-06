@@ -41,6 +41,8 @@ vi.mock("@/stores/workflowStore", () => ({
     })),
 }));
 
+const importLink = '[data-description="history import link"]';
+
 const localVue = getLocalVue();
 const pinia = createTestingPinia({ createSpy: vi.fn, stubActions: false });
 
@@ -135,9 +137,9 @@ describe("MarkdownContainer", () => {
                 enableHistoryPost: true,
             },
         );
-        expect(wrapper.find("a").text()).toBe("Click to Import History: ...");
+        expect(wrapper.find(importLink).text()).toBe("Click to Import History: ...");
         await flushPromises();
-        const link = wrapper.find("a");
+        const link = wrapper.find(importLink);
         expect(link.text()).toBe("Click to Import History: history_name");
         await link.trigger("click");
         await flushPromises();
@@ -152,7 +154,7 @@ describe("MarkdownContainer", () => {
         const wrapper = mountComponent({
             content: "history_link(history_id=test_history_id)",
         });
-        await wrapper.find("a").trigger("click");
+        await wrapper.find(importLink).trigger("click");
         await flushPromises();
         const error = wrapper.find(".text-danger");
         const message = error.find("span");
