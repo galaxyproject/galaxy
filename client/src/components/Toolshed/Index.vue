@@ -3,17 +3,17 @@
         <div v-if="error" class="alert alert-danger">{{ error }}</div>
         <div v-else>
             <BInputGroup class="mb-3">
-                <BFormInput
+                <GFormInput
                     id="toolshed-repo-search"
-                    v-model="queryInput"
+                    :model-value="queryInput"
                     placeholder="Search Repositories"
-                    @input="delayQuery"
-                    @change="setQuery"
-                    @keydown.esc="setQuery()" />
+                    @change="onChange"
+                    @keydown.esc="setQuery()"
+                    @update:model-value="onInput" />
                 <BInputGroupAppend v-g-tooltip.hover :title="titleClearSearch">
-                    <BButton @click="setQuery()">
+                    <GButton @click="setQuery()">
                         <i class="fa fa-times" />
-                    </BButton>
+                    </GButton>
                 </BInputGroupAppend>
             </BInputGroup>
             <GRadioGroup v-model="tabValue" class="mb-3" :aria-label="titleTabs" :options="tabOptions" />
@@ -27,20 +27,22 @@
     </div>
 </template>
 <script>
-import { BButton, BFormInput, BInputGroup, BInputGroupAppend } from "bootstrap-vue";
+import { BInputGroup, BInputGroupAppend } from "bootstrap-vue";
 
 import _l from "@/utils/localization";
 
 import InstalledList from "./InstalledList/Index.vue";
 import SearchList from "./SearchList/Index.vue";
+import GFormInput from "@/components/BaseComponents/Form/GFormInput.vue";
+import GButton from "@/components/BaseComponents/GButton.vue";
 import GRadioGroup from "@/components/BaseComponents/GRadioGroup.vue";
 
 export default {
     components: {
-        BButton,
-        BFormInput,
         BInputGroup,
         BInputGroupAppend,
+        GButton,
+        GFormInput,
         GRadioGroup,
         SearchList,
         InstalledList,
@@ -85,6 +87,13 @@ export default {
             } else {
                 this.setQuery(query);
             }
+        },
+        onChange(event) {
+            this.setQuery(event.target.value);
+        },
+        onInput(value) {
+            this.queryInput = value;
+            this.delayQuery(value);
         },
         setError(error) {
             this.error = error;
