@@ -1875,6 +1875,56 @@ def test_store_that_cannot_list_says_so_rather_than_listing_nothing():
             object_store.list_files(MockDataset(1), extra_dir=EXTRA_FILES_DIR)
 
 
+HIERARCHICAL_WITH_PITHOS_TEST_CONFIG_YAML = """
+type: hierarchical
+backends:
+   - id: files1
+     type: disk
+     files_dir: "${temp_directory}/files1"
+     extra_dirs:
+     - type: temp
+       path: "${temp_directory}/tmp1"
+     - type: job_work
+       path: "${temp_directory}/job_working_directory1"
+   - id: pithos
+     type: pithos
+     auth:
+       url: http://example.org/
+       token: extoken123
+     container:
+       name: foo
+       project: cow
+     extra_dirs:
+     - type: temp
+       path: "${temp_directory}/tmp_pithos"
+     - type: job_work
+       path: "${temp_directory}/working_pithos"
+"""
+
+
+def _pithos_backend_seeing_no_directories(object_store):
+    # As iRODS and Rucio do for a directory that is only in the store.
+    (pithos,) = [backend for backend in object_store.backends.values() if backend.store_type == "pithos"]
+    return patch.object(pithos, "_exists", return_value=False)
+
+
+@patch_object_stores_to_skip_initialize
+def test_hierarchical_store_with_a_backend_that_cannot_list_says_so_rather_than_listing_nothing():
+    with TestConfig(HIERARCHICAL_WITH_PITHOS_TEST_CONFIG_YAML) as (directory, object_store):
+        with _pithos_backend_seeing_no_directories(object_store), pytest.raises(NotImplementedError):
+            object_store.list_files(MockDataset(1), extra_dir=EXTRA_FILES_DIR)
+
+
+@patch_object_stores_to_skip_initialize
+def test_hierarchical_store_lists_the_files_a_backend_holds_beside_one_that_cannot_list():
+    with TestConfig(HIERARCHICAL_WITH_PITHOS_TEST_CONFIG_YAML) as (directory, object_store):
+        for name in EXTRA_FILES:
+            directory.write(name, f"files1/000/{EXTRA_FILES_DIR}/{name}")
+
+        with _pithos_backend_seeing_no_directories(object_store):
+            assert object_store.list_files(MockDataset(1), extra_dir=EXTRA_FILES_DIR) == EXTRA_FILES
+
+
 @patch_object_stores_to_skip_initialize
 def test_config_parse_boto3_custom_connection():
     for config_str in [get_example("boto3_custom_connection.xml"), get_example("boto3_custom_connection.yml")]:
