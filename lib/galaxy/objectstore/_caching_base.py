@@ -73,6 +73,21 @@ class RemoteDataStream(AbstractContextManager[Iterator[bytes]]):
             self._close()
 
 
+def _checked_size(chunks: Iterable[bytes], expected_size: int, cache_path: str) -> Iterator[bytes]:
+    """Yield ``chunks``, raising once they end unless they came to ``expected_size`` bytes.
+
+    A stream that ends early without an error would otherwise pass for the whole object.
+    """
+    streamed_size = 0
+    for chunk in chunks:
+        streamed_size += len(chunk)
+        yield chunk
+    if streamed_size != expected_size:
+        raise OSError(
+            f"Streaming '{cache_path}' from the object store returned {streamed_size} bytes, expected {expected_size}"
+        )
+
+
 class _ClosingIterator(Iterator[bytes]):
     """An iterator whose owner can release resources before the first ``next`` call."""
 
@@ -302,22 +317,16 @@ class CachingConcreteObjectStore(ConcreteObjectStore):
         in the cache are streamed straight through.
         """
         with stream as chunks:
+            checked_chunks = _checked_size(chunks, expected_size, cache_path)
             if not write_cache:
-                yield from chunks
+                yield from checked_chunks
                 return
             os.makedirs(os.path.dirname(cache_path), exist_ok=True)
             with self._atomic_download(cache_path) as tmp_path:
-                streamed_size = 0
                 with open(tmp_path, "wb") as tmp_file:
-                    for chunk in chunks:
+                    for chunk in checked_chunks:
                         tmp_file.write(chunk)
-                        streamed_size += len(chunk)
                         yield chunk
-                if streamed_size != expected_size:
-                    raise OSError(
-                        f"Streaming '{cache_path}' from the object store returned {streamed_size} bytes, "
-                        f"expected {expected_size}"
-                    )
             fix_permissions(self.config, os.path.dirname(cache_path))
 
     def _exists(self, obj, **kwargs) -> bool:

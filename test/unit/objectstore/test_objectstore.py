@@ -1006,6 +1006,11 @@ extra_dirs:
   path: "${temp_directory}/tmp_s3"
 """
 
+# A cache of about a byte (its size is in gigabytes), so that any object is bigger than it.
+BOTO3_TEE_STREAMING_TINY_CACHE_TEST_CONFIG_YAML = BOTO3_TEE_STREAMING_TEST_CONFIG_YAML.replace(
+    "size: 1000", "size: 0.000000001"
+)
+
 
 # The examples cache under a relative ``database/``, shared by every test run from the checkout.
 AZURE_TEMP_CACHE_TEST_CONFIG_YAML = get_example("azure_simple.yml").replace("database/", "${temp_directory}/")
@@ -1111,12 +1116,11 @@ def test_get_data_stream_discards_partial_cache_when_remote_read_fails():
 
 @patch_object_stores_to_skip_initialize
 def test_get_data_stream_bypasses_cache_when_object_is_bigger_than_cache():
-    with TestConfig(BOTO3_TEE_STREAMING_TEST_CONFIG_YAML) as (directory, object_store):
+    with TestConfig(BOTO3_TEE_STREAMING_TINY_CACHE_TEST_CONFIG_YAML) as (directory, object_store):
         dataset = MockDataset(1)
-        one_terabyte = 1024**4
         with (
             patch.object(object_store, "_stream_remote", return_value=_remote_stream([b"chunk1", b"chunk2"])),
-            patch.object(object_store, "_get_remote_size", return_value=one_terabyte),
+            patch.object(object_store, "_get_remote_size", return_value=12),
         ):
             stream = object_store.get_data_stream(dataset)
             assert stream is not None
@@ -1288,6 +1292,20 @@ def test_get_data_stream_does_not_cache_a_truncated_object():
 
 
 @patch_object_stores_to_skip_initialize
+def test_get_data_stream_left_out_of_the_cache_rejects_a_truncated_object():
+    # A reader given fewer bytes than the store's size, with no error, takes the object as complete.
+    with TestConfig(BOTO3_TEE_STREAMING_TEST_CONFIG_YAML) as (directory, object_store):
+        with (
+            patch.object(object_store, "_stream_remote", return_value=_remote_stream([b"chunk1"])),
+            patch.object(object_store, "_get_remote_size", return_value=12),
+        ):
+            stream = object_store.get_data_stream(MockDataset(1), write_cache=False)
+            assert stream is not None
+            with pytest.raises(OSError, match="returned 6 bytes, expected 12"):
+                b"".join(stream)
+
+
+@patch_object_stores_to_skip_initialize
 def test_get_data_stream_returns_none_when_remote_size_is_unknown():
     with TestConfig(BOTO3_TEE_STREAMING_TEST_CONFIG_YAML) as (directory, object_store):
         # Backends report an unknown size as a negative number; without a size there is nothing to
@@ -1381,16 +1399,15 @@ def test_get_data_stream_releases_the_remote_read_when_it_errors():
 
 @patch_object_stores_to_skip_initialize
 def test_get_data_stream_releases_the_remote_read_when_it_is_not_cached():
-    with TestConfig(BOTO3_TEE_STREAMING_TEST_CONFIG_YAML) as (directory, object_store):
+    with TestConfig(BOTO3_TEE_STREAMING_TINY_CACHE_TEST_CONFIG_YAML) as (directory, object_store):
         closed = []
-        one_terabyte = 1024**4
         with (
             patch.object(
                 object_store,
                 "_stream_remote",
                 return_value=_remote_stream([b"chunk1", b"chunk2"], on_close=lambda: closed.append(True)),
             ),
-            patch.object(object_store, "_get_remote_size", return_value=one_terabyte),
+            patch.object(object_store, "_get_remote_size", return_value=12),
         ):
             stream = object_store.get_data_stream(MockDataset(1))
             assert stream is not None
