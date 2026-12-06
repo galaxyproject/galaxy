@@ -1,4 +1,4 @@
-import { createTestRouter, getLocalVue } from "@tests/vitest/helpers";
+import { createTestRouter, getLocalVue, withPlugins } from "@tests/vitest/helpers";
 import { mount } from "@vue/test-utils";
 import { describe, expect, it, vi } from "vitest";
 
@@ -67,6 +67,21 @@ describe("FromUrl", () => {
 
             expect(lastPostRequest.get("archive_source")).toEqual(invalidUrl);
         }
+    });
+});
+
+describe("FromUrl input", () => {
+    it("renders a URL GFormInput and reports whether it holds a value", async () => {
+        const wrapper = mount(FromUrl as object, { global: withPlugins(localVue, createTestRouter()) });
+        const input = wrapper.find("#workflow-import-url-input");
+        expect(input.classes()).toContain("g-form-input");
+        expect(input.attributes("type")).toBe("url");
+        expect(input.attributes("aria-label")).toBe("Workflow Import URL");
+
+        await input.setValue(sharedUrl);
+        await input.setValue("");
+
+        expect(wrapper.emitted("input-valid")).toEqual([[true], [false]]);
     });
 });
 
