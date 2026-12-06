@@ -340,7 +340,7 @@ history_panel:
 
       dataset_operations: '${_} .dataset-actions'
 
-      expiration_indicator_badge: '${_} .expiration-indicator .badge'
+      expiration_indicator_badge: '${_} .expiration-indicator .g-badge'
 
   # re-usable history editor, scoped for use in different layout scenarios (multi, etc.)
   editor:
