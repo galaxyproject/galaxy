@@ -41,6 +41,7 @@ const props = defineProps<{
 const emit = defineEmits<{
     (e: "focus"): void;
     (e: "uploaded-data", data: DataOption[]): void;
+    (e: "failed-data", data: Pick<DataOption, "id" | "src">): void;
     (e: "update:workflow-tab", value: string): void;
 }>();
 
@@ -88,6 +89,10 @@ function collectionCreated(collection: HDCASummary) {
     };
     addUploadedFiles([dataOption], false);
     emit("focus");
+}
+
+function collectionFailed(collectionId: string) {
+    emit("failed-data", { id: collectionId, src: "hdca" });
 }
 
 const creatorIndex = ref();
@@ -144,6 +149,7 @@ watch(
                 :suggested-name="props.stepTitle"
                 :extended-collection-type="extendedCollectionType"
                 @created-collection="collectionCreated"
+                @failed-collection="collectionFailed"
                 @on-hide="goToFirstWorkflowTab" />
         </div>
     </div>

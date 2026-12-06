@@ -1136,6 +1136,7 @@ workflow_run:
     selectors:
       _: '[data-label="${label}"]'
       upload: '${_} [data-description="upload"]'
+      selected_value: '${_} .multiselect__single'
       collection_tab_build_link: '${_} [data-description="collection create tab build"]'
       collection_tab_upload: '${_} [data-description="collection create tab upload"]'
 
@@ -1155,6 +1156,7 @@ workflow_run:
         grid_cell: '[row-index="${row_index}"] .ag-cell-value[col-id="${column_name}"]'
         grid_cell_input: '[row-index="${row_index}"] .ag-cell-value[col-id="${column_name}"] input'
         collection_created_message: '[data-description="collection created"]'
+        collection_importing_message: '[data-description="collection importing"]'
         select_picker: '.ag-picker-field-icon'
         select_popup:
           type: xpath

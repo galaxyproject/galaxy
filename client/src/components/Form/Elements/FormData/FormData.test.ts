@@ -964,6 +964,35 @@ describe("FormData", () => {
         expect(select_2.length).toBe(3);
         expect(nth(select_2, 2).text()).toContain("3: hdaName3");
     });
+
+    it("drops a created collection from the selection and options once its import fails", async () => {
+        const wrapper = createTarget({
+            value: null,
+            optional: true,
+            options: { hdca: [{ id: "hdca5", hid: 5, name: "hdcaName5", src: "hdca" }] },
+            type: "data_collection",
+            collectionTypes: ["sample_sheet"],
+            workflowRun: true,
+        });
+        const tabs = wrapper.findComponent({ name: "FormDataWorkflowRunTabs" });
+        tabs.vm.$emit("uploaded-data", [{ id: "importing", name: "my sheet", src: "hdca", keep: true, tags: [] }]);
+        const selected = emittedArg(wrapper, "input", -1);
+        expect(selected).toEqual({
+            batch: false,
+            product: false,
+            values: [expect.objectContaining({ id: "importing" })],
+        });
+        await wrapper.setProps({ value: selected });
+
+        tabs.vm.$emit("failed-data", { id: "importing", src: "hdca" });
+        await wrapper.vm.$nextTick();
+
+        expect(emittedArg(wrapper, "input", -1)).toEqual(null);
+        await wrapper.setProps({ value: null });
+        await openMultiselect(wrapper);
+        const optionTexts = wrapper.findAll(SELECT_OPTIONS).map((option) => option.text());
+        expect(optionTexts).toEqual(["Nothing selected", "5: hdcaName5"]);
+    });
 });
 
 describe("FormData batch hint", () => {

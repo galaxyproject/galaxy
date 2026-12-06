@@ -4,7 +4,7 @@ import { mount, type VueWrapper } from "@vue/test-utils";
 import flushPromises from "flush-promises";
 import { setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { h } from "vue";
+import { h, onMounted, type SetupContext } from "vue";
 
 import type { SampleSheetColumnDefinitions } from "@/api";
 import { useServerMock } from "@/api/client/__mocks__";
@@ -16,12 +16,22 @@ vi.mock("./sheet/SampleSheetGrid.vue", () => ({
     default: {
         name: "SampleSheetGrid",
         props: ["initialElements"],
-        render: () => h("div"),
+        emits: ["on-fetch-target"],
+        setup(_props: unknown, { emit }: SetupContext) {
+            return () =>
+                h("div", [h("button", { class: "grid-import", onClick: () => emit("on-fetch-target", FETCH_TARGET) })]);
+        },
     },
 }));
 
 const localVue = getLocalVue(true);
-const { server, http } = useServerMock();
+
+const FETCH_TARGET = {
+    destination: { type: "hdca" },
+    collection_type: "sample_sheet",
+    name: "my sheet",
+    elements: [{ src: "url", url: "https://example.org/sample1.fastq", name: "sample1" }],
+};
 
 const BASE = "https://zenodo.org/records/13987631/files";
 const SAMPLES = ["SRR5085167", "SRR5085168", "SRR5085169", "SRR5085170"];
@@ -34,9 +44,42 @@ function reverseUri(sample: string) {
     return `${BASE}/${sample}_reverse.fastqsanger.gz`;
 }
 
-function mountWizard(columnDefinitions: SampleSheetColumnDefinitions = []) {
+const PasteDataStub = {
+    emits: ["onChange"],
+    setup(_props: unknown, { emit }: SetupContext) {
+        onMounted(() => emit("onChange", [["https://example.org/sample1.fastq"]]));
+        return () => h("div");
+    },
+};
+
+const { server, http } = useServerMock();
+
+function serveFetchJob(jobState: string) {
+    server.use(
+        http.post("/api/tools/fetch", ({ response }) =>
+            response.untyped(
+                Response.json({
+                    jobs: [{ id: "job-1" }],
+                    outputs: [],
+                    output_collections: [{ id: "hdca-1", name: "my sheet", hid: 3, output_name: "output" }],
+                }),
+            ),
+        ),
+        http.get("/api/jobs/{job_id}", ({ response }) =>
+            response.untyped(Response.json({ id: "job-1", state: jobState, stderr: "" })),
+        ),
+    );
+}
+
+interface MountOptions {
+    columnDefinitions?: SampleSheetColumnDefinitions;
+    stubs?: Record<string, object>;
+}
+
+function mountWizard(collectionType: string, { columnDefinitions = [], stubs = {} }: MountOptions = {}) {
     const pinia = createTestingPinia({
         createSpy: vi.fn,
+        stubActions: false,
         initialState: {
             historyStore: {
                 storedCurrentHistoryId: "history-1",
@@ -47,12 +90,22 @@ function mountWizard(columnDefinitions: SampleSheetColumnDefinitions = []) {
     setActivePinia(pinia);
     return mount(SampleSheetWizard as object, {
         props: {
-            collectionType: "sample_sheet:paired",
+            collectionType,
             fileSourcesConfigured: false,
             extendedCollectionType: { columnDefinitions },
         },
-        global: withPlugins(localVue, pinia),
+        global: { ...withPlugins(localVue, pinia), stubs },
     });
+}
+
+async function mountAtFillGrid() {
+    const wrapper = mountWizard("sample_sheet", { stubs: { PasteData: PasteDataStub } });
+    await wrapper.find('[data-import-source-from="pasted_table"]').trigger("click");
+    await wrapper.find(".go-next-btn").trigger("click");
+    await flushPromises();
+    await wrapper.find(".go-next-btn").trigger("click");
+    await flushPromises();
+    return wrapper;
 }
 
 async function clickNext(wrapper: VueWrapper) {
@@ -73,8 +126,38 @@ function gridInitialElements(wrapper: VueWrapper) {
 }
 
 describe("SampleSheetWizard", () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+    });
+
+    it("emits the fetched collection while its import job is still running", async () => {
+        serveFetchJob("running");
+        const wrapper = await mountAtFillGrid();
+
+        await wrapper.find(".grid-import").trigger("click");
+        await flushPromises();
+
+        expect(wrapper.emitted("created-collection")).toEqual([[expect.objectContaining({ id: "hdca-1" })]]);
+        expect(wrapper.find('[data-description="collection importing"]').exists()).toBe(true);
+        expect(wrapper.find('[data-description="collection created"]').exists()).toBe(false);
+        expect(wrapper.emitted("failed-collection")).toBeUndefined();
+    });
+
+    it("reports the collection as failed when its import job fails", async () => {
+        serveFetchJob("error");
+        const wrapper = await mountAtFillGrid();
+
+        await wrapper.find(".grid-import").trigger("click");
+        await flushPromises();
+
+        expect(wrapper.emitted("created-collection")).toEqual([[expect.objectContaining({ id: "hdca-1" })]]);
+        expect(wrapper.emitted("failed-collection")).toEqual([["hdca-1"]]);
+        expect(wrapper.find('[data-description="collection importing"]').exists()).toBe(false);
+        expect(wrapper.text()).toContain("Failed to create sample sheet collection");
+    });
+
     it("fills the sheet with pairs found by custom auto-pairing filters", async () => {
-        const wrapper = mountWizard();
+        const wrapper = mountWizard("sample_sheet:paired");
         const uris = SAMPLES.flatMap((sample) => [forwardUri(sample), reverseUri(sample)]);
         await pasteTable(wrapper, uris.join("\n"));
 
@@ -95,7 +178,7 @@ describe("SampleSheetWizard", () => {
     });
 
     it("fills the sheet with a pasted two-column table as is", async () => {
-        const wrapper = mountWizard();
+        const wrapper = mountWizard("sample_sheet:paired");
         const rows = SAMPLES.map((sample) => `${forwardUri(sample)}\t${reverseUri(sample)}`);
         await pasteTable(wrapper, rows.join("\n"));
 
@@ -146,7 +229,7 @@ describe("SampleSheetWizard pasted table with a header row", () => {
     }
 
     it("fills the sheet from the parsed table", async () => {
-        const wrapper = mountWizard(COLUMNS);
+        const wrapper = mountWizard("sample_sheet:paired", { columnDefinitions: COLUMNS });
         await pasteWithHeader(wrapper, PASTED_TSV);
 
         expect(parseRequests).toHaveLength(1);
@@ -168,7 +251,7 @@ describe("SampleSheetWizard pasted table with a header row", () => {
     });
 
     it("explains a header whose columns are out of order and does not continue", async () => {
-        const wrapper = mountWizard(COLUMNS);
+        const wrapper = mountWizard("sample_sheet:paired", { columnDefinitions: COLUMNS });
         await pasteWithHeader(wrapper, PASTED_TSV.replace("Condition\tReplicate", "Replicate\tCondition"));
 
         expect(parseRequests).toHaveLength(0);

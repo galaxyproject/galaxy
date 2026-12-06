@@ -1,7 +1,13 @@
 import { computed, type Ref, ref, watch } from "vue";
 
 import { ERROR_STATES, TERMINAL_STATES } from "@/api/jobs";
-import { type FetchDataPayload, fetchDatasetsToJobId, fetchJobErrorMessage } from "@/api/tools";
+import {
+    type FetchDataPayload,
+    type FetchDataResponse,
+    fetchDatasetsToResponse,
+    fetchJobErrorMessage,
+    fetchResponseToJobId,
+} from "@/api/tools";
 import { useJobDetails } from "@/composables/jobDetails";
 import { useResourceWatcher } from "@/composables/resourceWatcher";
 import { useJobStore } from "@/stores/jobStore";
@@ -55,6 +61,7 @@ export function useFetchJobMonitor() {
 
     const { job, jobRequestError } = useJobWatcher(fetchJobId);
 
+    const fetchResponse = ref<FetchDataResponse | undefined>(undefined);
     const fetchComplete = ref(false);
     const fetchRequestError = ref<string | undefined>(undefined);
     const jobFailedError = ref<string | undefined>(undefined);
@@ -63,8 +70,9 @@ export function useFetchJobMonitor() {
     async function fetchAndWatch(payload: FetchDataPayload) {
         waitingOnFetch.value = true;
         try {
-            const jobId = await fetchDatasetsToJobId(payload);
-            fetchJobId.value = jobId;
+            const response = await fetchDatasetsToResponse(payload);
+            fetchJobId.value = fetchResponseToJobId(response);
+            fetchResponse.value = response;
         } catch (e) {
             fetchRequestError.value = `Error importing data: ${errorMessageAsString(e)}`;
             waitingOnFetch.value = false;
@@ -92,6 +100,7 @@ export function useFetchJobMonitor() {
         fetchAndWatch,
         fetchComplete,
         fetchError,
+        fetchResponse,
         job,
         waitingOnFetch,
     };
