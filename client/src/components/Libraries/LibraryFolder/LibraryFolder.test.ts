@@ -1,16 +1,18 @@
 import { createTestRouter, getLocalVue, withPlugins } from "@tests/vitest/helpers";
 import { mount } from "@vue/test-utils";
 import flushPromises from "flush-promises";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import LibraryFolder from "./LibraryFolder.vue";
+
+const { totalRows } = vi.hoisted(() => ({ totalRows: { value: 1 } }));
 
 vi.mock("./services", () => ({
     Services: class {
         getFolderContents() {
             return Promise.resolve({
                 folder_contents: [{ id: "dataset_id", type: "file", name: "reads.fastq", deleted: false }],
-                metadata: { can_add_library_item: true, total_rows: 1, full_path: [] },
+                metadata: { can_add_library_item: true, total_rows: totalRows.value, full_path: [] },
             });
         }
     },
@@ -22,11 +24,11 @@ const routes = [
     { path: "/libraries/folders/:folder_id/dataset/:dataset_id", name: "LibraryDataset", component: {} },
 ];
 
-async function mountLibraryFolder() {
+async function mountLibraryFolder(router = createTestRouter(routes), page?: number) {
     const wrapper = mount(LibraryFolder as object, {
-        props: { folder_id: "folder_id" },
+        props: { folder_id: "folder_id", page },
         global: {
-            ...withPlugins(localVue, createTestRouter(routes)),
+            ...withPlugins(localVue, router),
             stubs: { ...localVue.stubs, FolderTopBar: true },
         },
     });
@@ -39,6 +41,10 @@ function rowCheckboxNames(wrapper: ReturnType<typeof mount>) {
 }
 
 describe("LibraryFolder", () => {
+    beforeEach(() => {
+        totalRows.value = 1;
+    });
+
     it("names each row's selection checkbox after the row", async () => {
         const wrapper = await mountLibraryFolder();
 
@@ -52,5 +58,36 @@ describe("LibraryFolder", () => {
         await flushPromises();
 
         expect(rowCheckboxNames(wrapper)).toEqual(["Select for bulk actions", "Select reads.fastq"]);
+    });
+
+    it("routes to the clicked page of the folder", async () => {
+        totalRows.value = 25;
+        const router = createTestRouter(routes);
+        const push = vi.spyOn(router, "push").mockResolvedValue(undefined);
+        const wrapper = await mountLibraryFolder(router);
+
+        await wrapper.find("nav[aria-label='Pagination'] button[data-page='2']").trigger("click");
+
+        expect(push).toHaveBeenCalledWith({ name: "LibraryFolder", params: { folder_id: "folder_id", page: 2 } });
+    });
+
+    it("moves to the last page when the current page is past the end", async () => {
+        totalRows.value = 25;
+        const router = createTestRouter(routes);
+        const push = vi.spyOn(router, "push").mockResolvedValue(undefined);
+
+        await mountLibraryFolder(router, 5);
+
+        expect(push).toHaveBeenCalledWith({ name: "LibraryFolder", params: { folder_id: "folder_id", page: 3 } });
+    });
+
+    it("stays on a page that exists", async () => {
+        totalRows.value = 25;
+        const router = createTestRouter(routes);
+        const push = vi.spyOn(router, "push").mockResolvedValue(undefined);
+
+        await mountLibraryFolder(router, 3);
+
+        expect(push).not.toHaveBeenCalled();
     });
 });

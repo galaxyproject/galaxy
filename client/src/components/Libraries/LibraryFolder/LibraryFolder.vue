@@ -240,13 +240,12 @@
                             <div v-if="isBusy">
                                 <LoadingSpan />
                             </div>
-                            <BPagination
+                            <GPagination
                                 v-else
-                                :value="currentPage"
+                                :model-value="currentPage"
                                 :total-rows="total_rows"
-                                :per-page="perPage"
-                                @input="changePage">
-                            </BPagination>
+                                :per-page="Number(perPage)"
+                                @update:model-value="changePage" />
                         </BCol>
 
                         <BCol cols="1.5">
@@ -293,7 +292,7 @@ import {
     faUsers,
 } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
-import { BCol, BContainer, BFormInput, BLink, BPagination, BRow } from "bootstrap-vue";
+import { BCol, BContainer, BFormInput, BLink, BRow } from "bootstrap-vue";
 import linkifyHtml from "linkify-html";
 import { mapState } from "pinia";
 
@@ -313,6 +312,7 @@ import { fields } from "./table-fields";
 
 import FolderTopBar from "./TopToolbar/FolderTopBar.vue";
 import GButton from "@/components/BaseComponents/GButton.vue";
+import GPagination from "@/components/BaseComponents/GPagination.vue";
 import GTable from "@/components/Common/GTable.vue";
 import LoadingSpan from "@/components/LoadingSpan.vue";
 import UtcDate from "@/components/UtcDate.vue";
@@ -336,17 +336,17 @@ export default {
         BContainer,
         BFormInput,
         BLink,
-        BPagination,
         BRow,
         FolderTopBar,
         FontAwesomeIcon,
         GButton,
+        GPagination,
         GTable,
         LoadingSpan,
         UtcDate,
     },
     beforeRouteUpdate(to) {
-        this.getFolder(to.params.folder_id, to.params.page);
+        this.getFolder(to.params.folder_id, to.params.page ? Number(to.params.page) : to.params.page);
     },
     props: {
         folder_id: {
@@ -467,6 +467,11 @@ export default {
                     this.folder_metadata = response.metadata;
                     this.canAddLibraryItem = response.metadata.can_add_library_item;
                     this.total_rows = response.metadata.total_rows;
+                    // The pager does not clamp a page past the end, which would leave an empty table
+                    const lastPage = Math.max(Math.ceil(this.total_rows / this.perPage), 1);
+                    if (this.currentPage > lastPage) {
+                        this.changePage(lastPage);
+                    }
                     if (this.isAllSelectedMode) {
                         this.selected = [];
                         this.selectAllRenderedRows();

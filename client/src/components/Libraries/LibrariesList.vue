@@ -172,7 +172,7 @@
         <BContainer>
             <BRow class="justify-content-md-center">
                 <BCol md="auto">
-                    <BPagination v-model="currentPage" :total-rows="totalRows" :per-page="perPage" />
+                    <GPagination v-model="currentPage" :total-rows="totalRows" :per-page="Number(perPage)" />
                 </BCol>
 
                 <BCol cols="1.5">
@@ -217,7 +217,7 @@ import {
     faUsers,
 } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
-import { BCard, BCol, BContainer, BFormInput, BInputGroup, BPagination, BRow } from "bootstrap-vue";
+import { BCard, BCol, BContainer, BFormInput, BInputGroup, BRow } from "bootstrap-vue";
 import { mapState } from "pinia";
 
 import { DEFAULT_PER_PAGE, onError } from "@/components/Libraries/library-utils";
@@ -233,6 +233,7 @@ import GButton from "@/components/BaseComponents/GButton.vue";
 import GCheckbox from "@/components/BaseComponents/GCheckbox.vue";
 import GCollapse from "@/components/BaseComponents/GCollapse.vue";
 import GLink from "@/components/BaseComponents/GLink.vue";
+import GPagination from "@/components/BaseComponents/GPagination.vue";
 import GTable from "@/components/Common/GTable.vue";
 import LibraryEditField from "@/components/Libraries/LibraryEditField.vue";
 import SearchField from "@/components/Libraries/LibraryFolder/SearchField.vue";
@@ -244,13 +245,13 @@ export default {
         BContainer,
         BFormInput,
         BInputGroup,
-        BPagination,
         BRow,
         FontAwesomeIcon,
         GButton,
         GCheckbox,
         GCollapse,
         GLink,
+        GPagination,
         GTable,
         LibraryEditField,
         SearchField,
