@@ -10,8 +10,13 @@
                     @change="onChange"
                     @keydown.esc="setQuery()"
                     @update:model-value="onInput" />
-                <BInputGroupAppend v-g-tooltip.hover :title="titleClearSearch">
-                    <GButton @click="setQuery()">
+                <BInputGroupAppend>
+                    <GButton
+                        class="toolshed-clear-button"
+                        tooltip
+                        :aria-label="titleClearSearch"
+                        :title="titleClearSearch"
+                        @click="setQuery()">
                         <i class="fa fa-times" />
                     </GButton>
                 </BInputGroupAppend>
@@ -108,3 +113,10 @@ export default {
     },
 };
 </script>
+
+<style scoped lang="scss">
+// The button renders its tooltip inside itself, so the input group's overflow: hidden would clip it
+.input-group-append .toolshed-clear-button {
+    overflow: visible;
+}
+</style>

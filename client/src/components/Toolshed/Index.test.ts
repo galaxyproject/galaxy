@@ -1,5 +1,5 @@
 import { getLocalVue } from "@tests/vitest/helpers";
-import { mount } from "@vue/test-utils";
+import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import Index from "./Index.vue";
@@ -60,6 +60,24 @@ describe("Toolshed Index", () => {
             await input.setValue("bwa");
             await input.trigger("change");
             expect(searchQuery(wrapper)).toBe("bwa");
+        });
+
+        it("names the clear button", () => {
+            const wrapper = mountIndex();
+            expect(wrapper.find("button").attributes("aria-label")).toBe("clear search (esc)");
+        });
+
+        it("shows the clear button tooltip on keyboard focus", async () => {
+            const wrapper = mount(Index as object, {
+                attachTo: document.body,
+                global: { ...localVue, stubs: { ...localVue.stubs, InstalledList: true, SearchList: true } },
+            });
+            await flushPromises();
+            const button = wrapper.find<HTMLButtonElement>("button");
+            button.element.focus();
+            await flushPromises();
+            expect(wrapper.find("[role=tooltip]").attributes("data-show")).toBe("true");
+            wrapper.unmount();
         });
 
         it("clears the search from the clear button", async () => {
