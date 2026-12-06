@@ -1,6 +1,8 @@
 <script setup lang="ts">
-import { BFormGroup, BFormInput } from "bootstrap-vue";
+import { BFormGroup } from "bootstrap-vue";
 import { computed, ref, watch } from "vue";
+
+import GFormInput from "@/components/BaseComponents/Form/GFormInput.vue";
 
 interface Props {
     queryTrsUrl?: string;
@@ -56,7 +58,7 @@ if (props.queryTrsUrl) {
 <template>
     <form class="mt-4" @submit="submit">
         <BFormGroup label="TRS URL:" label-class="font-weight-bold">
-            <BFormInput id="trs-import-url-input" v-model="trsUrl" aria-label="TRS URL" type="url" />
+            <GFormInput id="trs-import-url-input" v-model="trsUrl" aria-label="TRS URL" type="url" />
             If the workflow is accessible via a TRS URL, enter the URL above and click Import.
         </BFormGroup>
     </form>
