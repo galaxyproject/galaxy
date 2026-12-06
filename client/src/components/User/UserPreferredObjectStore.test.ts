@@ -130,7 +130,7 @@ describe("UserPreferredObjectStore.vue", () => {
         expect(wrapper.emitted("reset")).toHaveLength(1);
     });
 
-    it("stores the selection in the user store so reopening shows it", async () => {
+    it("updates the user store with the new selection", async () => {
         const userStore = useUserStore();
         userStore.currentUser = getFakeRegisteredUser({ preferred_object_store_id: null });
 
