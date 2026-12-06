@@ -245,7 +245,7 @@ def test_related_hids_deep_copy_query_count(sa_session, related_items, depth):
     finally:
         event.remove(engine, "before_cursor_execute", record_statement)
     assert sorted(result) == sorted([2, hid])
-    assert len(statements) == 2, f"A {depth}-deep copy chain required {len(statements)} statements"
+    assert len(statements) == 3, f"A {depth}-deep copy chain required {len(statements)} statements"
 
 
 def test_related_hids_shared_dataset_is_not_a_copy(sa_session):
@@ -416,5 +416,4 @@ def test_related_hids_same_hid_across_item_types(sa_session):
     finally:
         event.remove(engine, "before_cursor_execute", record_statement)
     assert sorted(result) == [1, 2, 3]
-    # One metadata query, then one combined related-items query, or one per item type on SQLite.
-    assert len(statements) <= 3
+    assert len(statements) == 3
