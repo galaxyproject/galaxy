@@ -11,7 +11,7 @@
                 :style="style"
                 @focus="onFocus"
                 @blur="onBlur" />
-            <BFormInput
+            <GFormInput
                 v-else
                 :id="id"
                 v-model="currentValue"
@@ -32,10 +32,12 @@
 </template>
 
 <script>
-import { BCol, BFormInput, BFormTextarea, BRow } from "bootstrap-vue";
+import { BCol, BFormTextarea, BRow } from "bootstrap-vue";
+
+import GFormInput from "@/components/BaseComponents/Form/GFormInput.vue";
 
 export default {
-    components: { BCol, BFormInput, BFormTextarea, BRow },
+    components: { BCol, BFormTextarea, BRow, GFormInput },
     props: {
         modelValue: {
             // String; Array for multiple
