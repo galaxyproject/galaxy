@@ -35,4 +35,20 @@ describe("FormDataContextButtons", () => {
         expect(wrapper.text()).toContain("List of pairs");
         expect(wrapper.text()).toContain("Mixed list of paired and unpaired");
     });
+
+    it("keeps the close button of the open creator out of the Create button group", () => {
+        const wrapper = mount(FormDataContextButtons as object, {
+            props: {
+                collectionTypes: ["list:paired_or_unpaired"],
+                compact: true,
+                currentSource: "hdca",
+                workflowTab: "create",
+                showViewCreateOptions: true,
+            },
+            global: localVue,
+        });
+        const close = wrapper.find<HTMLElement>("button[title='Hide Collection Creator']");
+        expect(close.exists()).toBe(true);
+        expect(close.element.closest("[role=group]")).toBeNull();
+    });
 });
