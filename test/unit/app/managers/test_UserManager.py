@@ -617,6 +617,43 @@ class TestUserManager(BaseTestCase):
 
         assert self._oidc_tokens_for(user2) == []
 
+    def test_purge_drops_activity(self):
+        self.log("purging a user should drop their session details, chats, API keys and password reset tokens")
+        self.trans.app.config.allow_user_deletion = True
+        user2 = self.user_manager.create(**user2_data)
+        user3 = self.user_manager.create(**user3_data)
+        api_key_manager = ApiKeyManager(self.app)
+        for user in (user2, user3):
+            self.trans.sa_session.add(
+                model.GalaxySession(
+                    user=user,
+                    remote_addr="203.0.113.7",
+                    remote_host="client.example.org",
+                    referer="https://example.org/page",
+                    is_valid=True,
+                )
+            )
+            self.trans.sa_session.add(model.ChatExchange(user=user, message="a question"))
+            self.trans.sa_session.add(model.PasswordResetToken(user))
+            api_key_manager.create_api_key(user)
+        self.trans.sa_session.commit()
+
+        self.user_manager.purge(user2)
+        self.trans.sa_session.expire_all()
+
+        sessions = self._rows_for(model.GalaxySession, user2)
+        assert [(s.remote_addr, s.remote_host, s.referer, s.is_valid) for s in sessions] == [(None, None, None, False)]
+        assert self._chat_messages_for(user2) == []
+        assert self._rows_for(model.ChatExchange, user2) == []
+        assert self._rows_for(model.APIKeys, user2) == []
+        assert self._rows_for(model.PasswordResetToken, user2) == []
+        # Another user's rows are left alone.
+        sessions = self._rows_for(model.GalaxySession, user3)
+        assert [(s.remote_addr, s.is_valid) for s in sessions] == [("203.0.113.7", True)]
+        assert self._chat_messages_for(user3) == ["a question"]
+        assert [key.deleted for key in self._rows_for(model.APIKeys, user3)] == [False]
+        assert len(self._rows_for(model.PasswordResetToken, user3)) == 1
+
     def test_purge_logs_compliance_event_with_user_id(self, caplog):
         self.log("purging a user should log the user ID, not their PII, to the compliance logger")
         self.trans.app.config.allow_user_deletion = True
@@ -747,6 +784,17 @@ class TestUserManager(BaseTestCase):
 
     def _oidc_tokens_for(self, user):
         stmt = select(model.UserAuthnzToken).where(model.UserAuthnzToken.user_id == user.id)
+        return list(self.trans.sa_session.scalars(stmt))
+
+    def _rows_for(self, model_class, user):
+        return list(self.trans.sa_session.scalars(select(model_class).where(model_class.user_id == user.id)))
+
+    def _chat_messages_for(self, user):
+        stmt = (
+            select(model.ChatExchangeMessage.message)
+            .join(model.ChatExchange)
+            .where(model.ChatExchange.user_id == user.id)
+        )
         return list(self.trans.sa_session.scalars(stmt))
 
 
