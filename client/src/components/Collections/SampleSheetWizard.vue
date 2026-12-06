@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useDebounceFn } from "@vueuse/core";
 import { BCardGroup, BLink } from "bootstrap-vue";
 import { storeToRefs } from "pinia";
 import { computed, nextTick, ref, watch } from "vue";
@@ -32,11 +33,13 @@ import { errorMessageAsString } from "@/utils/simple-error";
 
 import { attemptCreate, type CollectionCreatorComponent } from "./common/useCollectionCreator";
 import { useAutoPairing } from "./usePairing";
+import { checkPastedHeader, sampleSheetPasteHeader, tableToBase64Tsv } from "./wizard/pastedSampleSheet";
 import type { RulesSourceFrom } from "./wizard/types";
 import { useFileSetSources } from "./wizard/useFileSetSources";
 
 import SampleSheetGrid from "./sheet/SampleSheetGrid.vue";
 import PasteData from "./wizard/PasteData.vue";
+import PasteSampleSheetHeaderHelp from "./wizard/PasteSampleSheetHeaderHelp.vue";
 import SelectCollection from "./wizard/SelectCollection.vue";
 import SelectDataset from "./wizard/SelectDataset.vue";
 import SelectFolder from "./wizard/SelectFolder.vue";
@@ -185,7 +188,10 @@ const wizard = useWizard({
     "paste-data": {
         label: "Paste data",
         instructions: "Paste data containing URIs and optional extra metadata.",
-        isValid: () => sourceFrom.value === "pasted_table" && pasteData.value.length > 0,
+        isValid: () =>
+            sourceFrom.value === "pasted_table" &&
+            pasteData.value.length > 0 &&
+            (!pastedTableHasHeader.value || Boolean(pastedWorkbook.value)),
         isSkippable: () => sourceFrom.value !== "pasted_table",
     },
     "select-dataset": {
@@ -234,6 +240,8 @@ const initialElements = computed<InitialElements>(() => {
     if (parsedWorkbook.value) {
         // just short cut all the rest - we have an upload with actual sample sheet data...
         return parsedWorkbook.value;
+    } else if (pastedTableHasHeader.value && pastedWorkbook.value) {
+        return pastedWorkbook.value;
     } else {
         if (pairs.value) {
             // if we have pairs, we return them as initial elements.
@@ -288,6 +296,49 @@ const pastedDataLooksPrePaired = computed(() => {
     }
 });
 
+const pasteHeader = computed(() => sampleSheetPasteHeader(props.collectionType, columnDefinitions.value));
+const pastedHeaderCheck = computed(() =>
+    checkPastedHeader(pasteData.value, props.collectionType, columnDefinitions.value),
+);
+const pastedTableHasHeader = computed(() => sourceFrom.value === "pasted_table" && pastedHeaderCheck.value.hasHeader);
+const pastedWorkbook = ref<AnyParsedSampleSheetWorkbook | undefined>(undefined);
+const pastedWorkbookError = ref<string | undefined>(undefined);
+const parsingPastedWorkbook = ref<boolean>(false);
+const pasteError = computed(
+    () => (pastedHeaderCheck.value.hasHeader && pastedHeaderCheck.value.error) || pastedWorkbookError.value,
+);
+let pastedWorkbookRequest = 0;
+
+const parsePastedWorkbook = useDebounceFn(async (request: number, table: string[][]) => {
+    let result: Awaited<ReturnType<typeof parseWorkbook>> | undefined;
+    let failure: unknown;
+    try {
+        result = await parseWorkbook(props.collectionType, columnDefinitions.value, "URI", tableToBase64Tsv(table));
+    } catch (error) {
+        failure = error;
+    }
+    if (request !== pastedWorkbookRequest) {
+        return;
+    }
+    parsingPastedWorkbook.value = false;
+    if (result?.data) {
+        pastedWorkbook.value = result.data;
+    } else {
+        pastedWorkbookError.value = errorMessageAsString(failure ?? result?.error);
+    }
+}, 300);
+
+watch(pasteData, (table) => {
+    pastedWorkbookRequest++;
+    pastedWorkbook.value = undefined;
+    pastedWorkbookError.value = undefined;
+    const check = pastedHeaderCheck.value;
+    parsingPastedWorkbook.value = check.hasHeader && !check.error;
+    if (parsingPastedWorkbook.value) {
+        parsePastedWorkbook(pastedWorkbookRequest, table);
+    }
+});
+
 function guessUriFilename(uri: string): string {
     const parts = uri.split("/");
     const last_part = parts[parts.length - 1] ?? uri;
@@ -305,8 +356,9 @@ function adaptUriToAutoPair(uri: string): { name: string; uri: string } {
 
 const toAutoPair = computed(() => {
     if (props.collectionType === "sample_sheet:paired" || props.collectionType === "sample_sheet:paired_or_unpaired") {
-        if (pastedDataLooksPrePaired.value) {
-            // don't auto-pair anything - the data was pasted in two clean columns - take it as is.
+        if (pastedDataLooksPrePaired.value || pastedTableHasHeader.value) {
+            // don't auto-pair anything - the data was pasted in two clean columns or with
+            // sample sheet headers - take it as is.
             return undefined;
         }
         if (sourceFrom.value == "pasted_table") {
@@ -386,6 +438,7 @@ async function onCollectionCreatePayload(payload: CreateNewCollectionPayload) {
 const wizardIsBusy = computed(() => {
     return (
         sourceIsBusy.value ||
+        parsingPastedWorkbook.value ||
         fetchingCollection.value ||
         waitingOnCollectionCreateApi.value ||
         waitingOnFetch.value ||
@@ -424,6 +477,7 @@ async function download() {
             </BCardGroup>
         </div>
         <div v-else-if="wizard.isCurrent('paste-data')">
+            <PasteSampleSheetHeaderHelp v-if="pasteHeader" :header="pasteHeader" :error="pasteError" />
             <PasteData @onChange="setPasteTable" />
         </div>
         <div v-else-if="wizard.isCurrent('select-remote-files-folder')">
