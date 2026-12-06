@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { faBug, faChartBar, faEye, faFileAlt, faInfoCircle, faLaptop, faPen } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
-import { BLink, BNav, BNavItem } from "bootstrap-vue";
+import { BNav, BNavItem } from "bootstrap-vue";
 import { computed, ref, watch } from "vue";
 
 import { useConfig } from "@/composables/config";
@@ -21,6 +21,7 @@ import DatasetDisplay from "./DatasetDisplay.vue";
 import DatasetExplore from "./DatasetExplore.vue";
 import DatasetState from "./DatasetState.vue";
 import GAlert from "@/components/BaseComponents/GAlert.vue";
+import GLink from "@/components/BaseComponents/GLink.vue";
 import Heading from "@/components/Common/Heading.vue";
 import DatasetAttributes from "@/components/DatasetInformation/DatasetAttributes.vue";
 import DatasetDetails from "@/components/DatasetInformation/DatasetDetails.vue";
@@ -172,13 +173,9 @@ watch(
                         <span v-if="isPurged" class="value font-weight-bold" data-label="Database/Build">
                             {{ dataset.genome_build }}
                         </span>
-                        <BLink
-                            v-else
-                            class="value font-weight-bold"
-                            data-label="Database/Build"
-                            :to="`/datasets/${datasetId}/edit`">
+                        <GLink v-else class="value" data-label="Database/Build" :to="`/datasets/${datasetId}/edit`">
                             {{ dataset.genome_build }}
-                        </BLink>
+                        </GLink>
                     </span>
                     <span v-if="dataset.file_size" class="filesize">
                         <span v-localize class="prompt">size</span>
