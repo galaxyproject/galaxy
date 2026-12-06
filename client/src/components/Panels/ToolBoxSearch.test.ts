@@ -136,6 +136,7 @@ describe("ToolBox search", () => {
         vi.advanceTimersByTime(250);
         await flushPromises();
         expect(wrapper.text()).toContain("Search term is too short");
+        expect(wrapper.find(".alert-info").attributes("role")).toBe("status");
 
         await input.setValue("Zi");
         vi.advanceTimersByTime(250);
@@ -714,7 +715,8 @@ describe("ToolBox — Request Tool Installation button", () => {
         const wrapper = await mountDefaultPanelToolBox();
         await searchFor(wrapper, "xyznonexistenttool123");
 
-        expect(wrapper.find(".alert-warning").exists()).toBe(true);
+        // A search result is announced politely, unlike the assertive default of a warning alert
+        expect(wrapper.find(".alert-warning").attributes("role")).toBe("status");
         expect(wrapper.find(REQUEST_BUTTON).exists()).toBe(true);
     });
 

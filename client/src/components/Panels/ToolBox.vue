@@ -2,7 +2,6 @@
 import { faEye, faEyeSlash } from "@fortawesome/free-regular-svg-icons";
 import { faArrowDown, faWrench } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
-import { BBadge } from "bootstrap-vue";
 import { storeToRefs } from "pinia";
 import { computed, ref, watch } from "vue";
 
@@ -37,6 +36,8 @@ import ToolInstallationRequestForm from "../Tool/ToolInstallationRequestForm.vue
 import ToolSearch from "./Common/ToolSearch.vue";
 import ToolSection from "./Common/ToolSection.vue";
 import MyToolsLanding from "./MyToolsLanding.vue";
+import GAlert from "@/components/BaseComponents/GAlert.vue";
+import GBadge from "@/components/BaseComponents/GBadge.vue";
 
 /** Section IDs that are only valid for the workflow editor toolbox, and should be excluded from the regular toolbox. */
 const WORKFLOW_ONLY_SECTION_IDS = ["expression_tools"];
@@ -451,10 +452,10 @@ function onLabelToggle(labelId: string) {
                     </GButton>
                 </div>
                 <div v-else-if="queryTooShort" class="pb-2">
-                    <BBadge class="alert-info w-100">Search term is too short</BBadge>
+                    <GAlert show class="mb-0" variant="info">Search term is too short</GAlert>
                 </div>
                 <div v-else-if="queryFinished && !hasResults" class="pb-2">
-                    <BBadge class="alert-warning w-100">No results found</BBadge>
+                    <GAlert show class="mb-0" role="status" variant="warning">No results found</GAlert>
                     <div v-if="showRequestToolButton" class="mt-2">
                         <GButton
                             size="small"
@@ -467,13 +468,13 @@ function onLabelToggle(labelId: string) {
                     </div>
                 </div>
                 <div v-if="closestTerm" class="pb-2">
-                    <BBadge class="alert-danger w-100">
+                    <GBadge class="w-100" variant="outline-danger">
                         Did you mean:
                         <i>
                             <a href="javascript:void(0)" @click="query = closestTerm">{{ closestTerm }}</a>
                         </i>
                         ?
-                    </BBadge>
+                    </GBadge>
                 </div>
             </section>
         </div>
