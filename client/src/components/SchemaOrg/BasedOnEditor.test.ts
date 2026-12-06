@@ -66,6 +66,25 @@ describe("BasedOnEditor", () => {
         ]);
     });
 
+    it("marks the name and URL fields invalid until they are focused again", async () => {
+        const wrapper = mountEditor();
+
+        await wrapper.find("#based-on-add").trigger("click");
+        await wrapper.find("#based-on-url").setValue("github.com/nf-core/rnaseq");
+        await wrapper.find("#based-on-save").trigger("click");
+
+        expect(wrapper.find("#based-on-name").classes()).toContain("g-invalid");
+        expect(wrapper.find("#based-on-url").classes()).toContain("g-invalid");
+        expect(wrapper.find("#based-on-url").attributes("type")).toBe("url");
+        expect(wrapper.find("#based-on-version").classes()).not.toContain("g-invalid");
+
+        await wrapper.find("#based-on-name").trigger("focus");
+        await wrapper.find("#based-on-url").trigger("focus");
+
+        expect(wrapper.find("#based-on-name").classes()).not.toContain("g-invalid");
+        expect(wrapper.find("#based-on-url").classes()).not.toContain("g-invalid");
+    });
+
     it("keeps attributes the form does not edit and drops cleared ones", async () => {
         const wrapper = mountEditor([NF_CORE_DEMO]);
 
