@@ -1268,13 +1268,19 @@ def test_input_extra_files_are_listed_once_however_often_the_tool_reads_their_pa
     list_files.assert_called_once()
 
 
-def test_input_extra_files_rewrite_fails_for_a_store_that_cannot_list_them(tmp_path):
-    # Raised while the job is prepared, so the job fails with the store's message.
+def test_input_extra_files_rewrite_for_a_store_that_cannot_list_them_says_to_stage_by_path(tmp_path):
+    # Raised while the job is prepared, so the job fails with this message.
     app = GalaxyDataTestApp()
     hda = _composite_hda(app, tmp_path)
     cannot_list = NotImplementedError("IRODSObjectStore cannot list the files in a directory")
 
     compute_environment = _staging_compute_environment_for_rewrites("stream")
     with mock.patch.object(app.object_store, "list_files", side_effect=cannot_list):
-        with pytest.raises(NotImplementedError, match="IRODSObjectStore cannot list"):
+        with pytest.raises(ConfigurationError) as raised:
             compute_environment.input_extra_files_rewrite(hda)
+    message = str(raised.value)
+    assert message.startswith(
+        "Galaxy is misconfigured, please contact administrator. object_store_staging cannot stage the extra files"
+    )
+    assert "IRODSObjectStore cannot list the files in a directory" in message
+    assert "by path" in message

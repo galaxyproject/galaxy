@@ -1960,8 +1960,15 @@ class PulsarComputeEnvironment(ComputeEnvironment):
         if self.object_store_staging in OBJECT_STORE_STAGING_MODES and dataset.dataset.id is not None:
             local_extra_files_path = dataset.dataset.get_extra_files_path(sync_cache=False)
             if local_extra_files_path not in self.input_extra_files:
-                # Listed now, so a store that can't list fails the job here with its reason.
-                names = dataset.dataset.list_extra_files()
+                # Listed now, so a store that can't list fails the job while it is prepared.
+                try:
+                    names = dataset.dataset.list_extra_files()
+                except NotImplementedError as e:
+                    raise ConfigurationError(
+                        f"{MISCONFIGURED_ERROR} object_store_staging cannot stage the extra files of dataset "
+                        f"{dataset.dataset.id} from its object store ({e}); stage this destination's inputs by path, "
+                        "without object_store_staging."
+                    ) from e
                 self.input_extra_files[local_extra_files_path] = (dataset.dataset.id, names)
         else:
             local_extra_files_path = dataset.extra_files_path
