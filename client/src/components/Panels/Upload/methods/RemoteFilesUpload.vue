@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { faFolder, faGlobe, faPlus, faTrash, faUser } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
-import { BPagination } from "bootstrap-vue";
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useRouter } from "vue-router";
 
@@ -46,6 +45,7 @@ import GFormInput from "@/components/BaseComponents/Form/GFormInput.vue";
 import GAlert from "@/components/BaseComponents/GAlert.vue";
 import GButton from "@/components/BaseComponents/GButton.vue";
 import GCheckbox from "@/components/BaseComponents/GCheckbox.vue";
+import GPagination from "@/components/BaseComponents/GPagination.vue";
 import BreadcrumbNavigation from "@/components/Common/BreadcrumbNavigation.vue";
 import GTable from "@/components/Common/GTable.vue";
 import FtpUploadHelp from "@/components/FilesDialog/FtpUploadHelp.vue";
@@ -751,12 +751,12 @@ defineExpose<UploadMethodComponent>({ prepareUpload, reset });
 
             <!-- Pagination -->
             <div v-if="hasPagination" class="mt-2">
-                <BPagination
+                <GPagination
                     v-model="currentPage"
                     :total-rows="totalMatches"
                     :per-page="perPage"
                     align="center"
-                    size="sm"
+                    size="small"
                     @change="onPageChange" />
             </div>
 
