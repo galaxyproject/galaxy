@@ -100,8 +100,17 @@ const {
 
 type UriForAutoPairing = { name: string; uri: string };
 
-const { countPaired, currentForwardFilter, currentReverseFilter, AutoPairing, autoPair, onFilters, pairs, unpaired } =
-    useAutoPairing<UriForAutoPairing>();
+const {
+    countPaired,
+    currentForwardFilter,
+    currentReverseFilter,
+    AutoPairing,
+    autoPair,
+    clearPairs,
+    onFilters,
+    pairs,
+    unpaired,
+} = useAutoPairing<UriForAutoPairing>();
 
 const sourceFrom = ref<RulesSourceFrom>("remote_files");
 const prefixColumnsType = ref<PrefixColumnsType>("URI");
@@ -309,13 +318,16 @@ const toAutoPair = computed(() => {
     }
 });
 
-const allPaired = computed<boolean>(() => {
-    return !!(toAutoPair.value && countPaired.value === toAutoPair.value.length / 2);
-});
+// Whether the built-in filters paired every URI, which makes the auto-pairing step skippable.
+const allPaired = ref<boolean>(false);
 
 watch(toAutoPair, (value) => {
     if (value !== undefined) {
         autoPair(value);
+        allPaired.value = countPaired.value === value.length / 2;
+    } else {
+        clearPairs();
+        allPaired.value = false;
     }
 });
 
