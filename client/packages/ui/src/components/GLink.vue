@@ -111,6 +111,8 @@ const linkElementRef = useResolveElement(linkRef);
     display: inline;
     line-height: unset;
     vertical-align: unset;
+    // A <button> root defaults to centered text, which would center wrapped lines
+    text-align: inherit;
     user-select: text;
     font-weight: bold;
     text-decoration: none;
