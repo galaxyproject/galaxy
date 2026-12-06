@@ -87,19 +87,19 @@
                                     rows="3" />
                             </div>
                             <div v-else-if="!row.item.deleted">
-                                <BLink
+                                <GLink
                                     v-if="row.item.type === 'folder'"
                                     :to="{ name: `LibraryFolder`, params: { folder_id: `${row.item.id}` } }">
                                     {{ row.item.name }}
-                                </BLink>
-                                <BLink
+                                </GLink>
+                                <GLink
                                     v-else
                                     :to="{
                                         name: `LibraryDataset`,
                                         params: { folder_id: folder_id, dataset_id: `${row.item.id}` },
                                     }">
                                     {{ row.item.name }}
-                                </BLink>
+                                </GLink>
                             </div>
                             <!-- Deleted Item-->
                             <div v-else>
@@ -292,7 +292,7 @@ import {
     faUsers,
 } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
-import { BCol, BContainer, BFormInput, BLink, BRow } from "bootstrap-vue";
+import { BCol, BContainer, BFormInput, BRow } from "bootstrap-vue";
 import linkifyHtml from "linkify-html";
 import { mapState } from "pinia";
 
@@ -312,6 +312,7 @@ import { fields } from "./table-fields";
 
 import FolderTopBar from "./TopToolbar/FolderTopBar.vue";
 import GButton from "@/components/BaseComponents/GButton.vue";
+import GLink from "@/components/BaseComponents/GLink.vue";
 import GPagination from "@/components/BaseComponents/GPagination.vue";
 import GTable from "@/components/Common/GTable.vue";
 import LoadingSpan from "@/components/LoadingSpan.vue";
@@ -335,11 +336,11 @@ export default {
         BCol,
         BContainer,
         BFormInput,
-        BLink,
         BRow,
         FolderTopBar,
         FontAwesomeIcon,
         GButton,
+        GLink,
         GPagination,
         GTable,
         LoadingSpan,

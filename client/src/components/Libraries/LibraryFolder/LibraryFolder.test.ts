@@ -60,6 +60,12 @@ describe("LibraryFolder", () => {
         expect(rowCheckboxNames(wrapper)).toEqual(["Select for bulk actions", "Select reads.fastq"]);
     });
 
+    it("links each dataset row to its dataset route", async () => {
+        const wrapper = await mountLibraryFolder();
+
+        expect(wrapper.find("tbody a").attributes("href")).toBe("/libraries/folders/folder_id/dataset/dataset_id");
+    });
+
     it("routes to the clicked page of the folder", async () => {
         totalRows.value = 25;
         const router = createTestRouter(routes);
