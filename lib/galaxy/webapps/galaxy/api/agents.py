@@ -10,9 +10,11 @@ from typing import (
 import anyio
 from fastapi import Body
 
+from galaxy.config import GalaxyAppConfiguration
 from galaxy.exceptions import ConfigurationError
 from galaxy.managers.agents import AgentService
 from galaxy.managers.chat import ChatManager
+from galaxy.managers.configuration import ensure_llm_api_configured
 from galaxy.managers.context import ProvidesUserContext
 from galaxy.managers.jobs import JobManager
 from galaxy.model import User
@@ -45,6 +47,7 @@ class AgentAPI:
     **BETA**: This API is experimental and may change without notice.
     """
 
+    config: GalaxyAppConfiguration = depends(GalaxyAppConfiguration)
     agent_service: AgentService = depends(AgentService)
     chat_manager: ChatManager = depends(ChatManager)
     job_manager: JobManager = depends(JobManager)
@@ -102,6 +105,7 @@ class AgentAPI:
         """
         log.warning("DEPRECATED: /api/ai/agents/query is deprecated. Use /api/chat instead.")
 
+        ensure_llm_api_configured(self.config)
         start_time = time.time()
 
         try:
@@ -138,6 +142,7 @@ class AgentAPI:
 
         Set save_exchange=True to enable feedback tracking on the response.
         """
+        ensure_llm_api_configured(self.config)
         try:
             # Build context
             context = error_details or {}
@@ -191,6 +196,7 @@ class AgentAPI:
         Note: Returns AgentResponse with tool_yaml in metadata.
         Set save_exchange=True to enable feedback tracking on the response.
         """
+        ensure_llm_api_configured(self.config)
         try:
             response = await self.agent_service.execute_agent(
                 agent_type="custom_tool",
@@ -228,6 +234,7 @@ class AgentAPI:
         Analysis Pipeline, Tools and Parameters, Outputs, Notes). Suitable
         for inclusion in a history notebook or methods section.
         """
+        ensure_llm_api_configured(self.config)
         query = (
             f"Generate a comprehensive analysis report for Galaxy history {history_id}.\n\n"
             f"Call get_history_graph(history_id='{history_id}') with no seed for the "
