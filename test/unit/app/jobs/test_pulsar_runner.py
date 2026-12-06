@@ -1205,7 +1205,7 @@ def test_input_extra_files_rewrite_fails_for_a_store_that_cannot_list_them(tmp_p
 
 
 OUTPUT_STAGING_DIRECTORY = "/pulsar/staging/7/object_store_staging"
-OUTPUT_STAGING_JOB_CONFIG = {"object_store_staging_directory": OUTPUT_STAGING_DIRECTORY, "pulsar_version": "0.16.4"}
+OUTPUT_STAGING_JOB_CONFIG = {"object_store_staging_directory": OUTPUT_STAGING_DIRECTORY, "pulsar_version": "0.16.5"}
 
 
 def _output_staging_runner(app):
@@ -1263,9 +1263,9 @@ def test_outputs_go_back_as_before_unless_staged_with_remote_extended_metadata(
 @pytest.mark.parametrize(
     "remote_job_config",
     [
-        {"pulsar_version": "0.16.4"},
-        # 0.16.3 stages inputs from URLs but cannot upload outputs.
-        {"object_store_staging_directory": OUTPUT_STAGING_DIRECTORY, "pulsar_version": "0.16.3"},
+        {"pulsar_version": "0.16.5"},
+        # 0.16.4 stages inputs from URLs but cannot upload outputs.
+        {"object_store_staging_directory": OUTPUT_STAGING_DIRECTORY, "pulsar_version": "0.16.4"},
     ],
 )
 def test_pulsar_that_cannot_upload_outputs_is_refused(remote_job_config):

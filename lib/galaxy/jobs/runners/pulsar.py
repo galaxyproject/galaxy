@@ -122,7 +122,7 @@ MINIMUM_PULSAR_VERSIONS = {
     "remote_container_handling": Version("0.9.1.dev0"),  # probably 0.10 ultimately?
     "dataset_collector_descriptions": Version("0.15.13.dev0"),  # Support for directory-aware pattern matching
     "object_store_staging_redirect": Version("0.15.16"),  # curl transport follows redirects
-    "object_store_staging_outputs": Version("0.16.4.dev0"),  # uploads outputs to targets Galaxy issues
+    "object_store_staging_outputs": Version("0.16.5.dev0"),  # uploads outputs to targets Galaxy issues
 }
 OBJECT_STORE_STAGING_MODES = ("stream", "redirect")
 # File actions that fetch an input from its URL rather than its path on Galaxy.
@@ -670,6 +670,10 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
                 tool_directory_required_files = RequiredFiles.from_dict(
                     {"includes": [{"path": "", "path_type": "prefix"}]}
                 )
+            # Passed only for a job that uploads its outputs, which needs a Pulsar client that can.
+            output_targets = {}
+            if compute_environment and compute_environment.output_targets_url:
+                output_targets["output_targets_url"] = compute_environment.output_targets_url
             client_job_description = ClientJobDescription(
                 command_line=command_line,
                 input_files=input_files,
@@ -689,7 +693,7 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
                 container=None if not remote_container else remote_container.container_id,
                 guest_ports=job_wrapper.guest_ports,
                 tool_directory_required_files=tool_directory_required_files,
-                output_targets_url=compute_environment.output_targets_url if compute_environment else None,
+                **output_targets,
             )
             external_job_id = pulsar_submit_job(client, client_job_description, remote_job_config)
             log.info(f"Pulsar job submitted with job_id {external_job_id}")

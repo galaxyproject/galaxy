@@ -964,7 +964,7 @@ execution:
        # Input URLs are bearer credentials in the query string, valid until the
        # job finishes, so keep query strings out of access logs.
        # With remote_metadata and the extended metadata strategy, Pulsar
-       # (0.16.4 or later) also uploads outputs without store credentials: to
+       # (0.16.5 or later) also uploads outputs without store credentials: to
        # a presigned URL if the store has enable_direct_upload set, else
        # through Galaxy. Outputs must then be stored by uuid.
        #object_store_staging: stream
