@@ -111,8 +111,28 @@ class JobObjectStagingManager:
         redirect: bool = False,
         path: str = "",
     ) -> StagedInput:
-        if not self._signer.verify(job_id, kind, object_id, path, expires, signature):
-            raise exceptions.ItemAccessibilityException("Invalid or expired staging URL.")
+        try:
+            return self._staged_input(job_id, kind, object_id, expires, signature, head, redirect, path)
+        except exceptions.MessageException as e:
+            # The API logs no error below 500 and Pulsar drops the response body: this is the only record of why.
+            log.warning(
+                "Refused staging %s %s%s of job %s: %s", kind, object_id, f" ({path})" if path else "", job_id, e
+            )
+            raise
+
+    def _staged_input(
+        self,
+        job_id: int,
+        kind: StagedInputKind,
+        object_id: int,
+        expires: int,
+        signature: str,
+        head: bool,
+        redirect: bool,
+        path: str,
+    ) -> StagedInput:
+        if refusal := self._signer.refusal(job_id, kind, object_id, path, expires, signature):
+            raise exceptions.ItemAccessibilityException(f"Staging URL refused: {refusal}.")
         job = self._sa_session.get(Job, job_id)
         if job is None or job.state not in Job.non_ready_states:
             raise exceptions.ItemAccessibilityException("Attempting to stage an input of a job that is not active.")

@@ -160,6 +160,63 @@ def test_input_missing_from_the_object_store_is_not_found(app, manager, redirect
             manager.staged_input(**_signed(app, job, "dataset", _dataset(hda).id, redirect=redirect), head=head)
 
 
+def _bad_signature(app, job, hda, other):
+    return {**_signed(app, job, "dataset", _dataset(hda).id), "object_id": _dataset(other).id}, _dataset(other).id
+
+
+def _expired(app, job, hda, other):
+    return _signed(app, job, "dataset", _dataset(hda).id, expires=int(time.time()) - 1), _dataset(hda).id
+
+
+def _job_not_active(app, job, hda, other):
+    request = _signed(app, job, "dataset", _dataset(hda).id)
+    job.state = Job.states.OK
+    app.model.session.commit()
+    return request, _dataset(hda).id
+
+
+def _not_an_input(app, job, hda, other):
+    return _signed(app, job, "dataset", _dataset(other).id), _dataset(other).id
+
+
+def _purged(app, job, hda, other):
+    _dataset(hda).purged = True
+    app.model.session.commit()
+    return _signed(app, job, "dataset", _dataset(hda).id), _dataset(hda).id
+
+
+def _missing_from_the_store(app, job, hda, other):
+    app.object_store.delete(_dataset(hda))
+    return _signed(app, job, "dataset", _dataset(hda).id), _dataset(hda).id
+
+
+@pytest.mark.parametrize(
+    "refused,reason",
+    [
+        (_bad_signature, "bad signature"),
+        (_expired, "expired"),
+        (_job_not_active, "not active"),
+        (_not_an_input, "not an input of this job"),
+        (_purged, "purged"),
+        (_missing_from_the_store, "not in the object store"),
+    ],
+)
+def test_refused_request_is_logged_with_its_reason_but_not_its_signature(app, manager, caplog, refused, reason):
+    # The API logs no refusal (all are below 500) and the runner drops the response body, so this is the only trace.
+    hda, other = _stored_hda(app), _stored_hda(app)
+    job = _running_job(app, hda)
+    request, object_id = refused(app, job, hda, other)
+    with caplog.at_level("WARNING", logger="galaxy.managers.job_object_staging"):
+        with pytest.raises(exceptions.MessageException):
+            manager.staged_input(**request)
+    (record,) = [r for r in caplog.records if r.name == "galaxy.managers.job_object_staging"]
+    assert record.levelname == "WARNING"
+    message = record.getMessage()
+    assert f"dataset {object_id} of job {job.id}" in message
+    assert reason in message
+    assert request["signature"] not in message
+
+
 def test_empty_input_is_served_empty(app, manager):
     hda = _stored_hda(app, content=b"")
     job = _running_job(app, hda)
