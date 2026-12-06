@@ -454,6 +454,55 @@ class Sakura(Image):
     display_behavior = "download"  # Proprietary microscopy format, not browser-displayable
 
 
+@build_sniff_from_prefix
+class Czi(Image):
+    file_ext = "czi"
+    display_behavior = "download"  # Proprietary microscopy format (Carl Zeiss Image format), not browser-displayable
+
+    def sniff_prefix(self, file_prefix: FilePrefix) -> bool:
+        return file_prefix.startswith_bytes(b"ZISRAWFILE")
+
+
+@build_sniff_from_prefix
+class Lif(Image):
+    file_ext = "lif"
+    display_behavior = "download"  # Proprietary microscopy format (Leica Image File format), not browser-displayable
+
+    def sniff_prefix(self, file_prefix: FilePrefix) -> bool:
+        header = file_prefix.contents_header_bytes
+        return header[0:4] == b"\x70\x00\x00\x00" and header[8:9] == b"\x2a"
+
+
+@build_sniff_from_prefix
+class Obf(Image):
+    file_ext = "obf"
+    display_behavior = (
+        "download"  # Proprietary microscopy format (Abberior/Imspector OBF format), not browser-displayable
+    )
+
+    def sniff_prefix(self, file_prefix: FilePrefix) -> bool:
+        return file_prefix.startswith_bytes(b"OMAS_BF\n\xff\xff")
+
+
+@build_sniff_from_prefix
+class Nd2(Image):
+    file_ext = "nd2"
+    display_behavior = (
+        "download"  # Proprietary microscopy format (Nikon NIS-Elements ND2 format), not browser-displayable
+    )
+
+    def sniff_prefix(self, file_prefix: FilePrefix) -> bool:
+        header = file_prefix.contents_header_bytes
+        return header[0:4] == b"\xda\xce\xbe\x0a" and header[16:48] == b"ND2 FILE SIGNATURE CHUNK NAME01!"
+
+
+class Oib(Image):
+    file_ext = "oib"
+    display_behavior = (
+        "download"  # Proprietary microscopy format (Olympus FluoView OIB format), not browser-displayable
+    )
+
+
 class Nrrd(Image):
     file_ext = "nrrd"
     display_behavior = "download"  # Medical imaging format, not browser-displayable
