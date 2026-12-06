@@ -34,7 +34,11 @@
                         label="Cutoff in minutes"
                         description="Display jobs that had their state updated in the given time period.">
                         <BInputGroup>
-                            <BFormInput id="cutoff" v-model="cutoffMin" type="number"> </BFormInput>
+                            <GFormInput
+                                id="cutoff"
+                                type="number"
+                                :model-value="String(cutoffMin)"
+                                @update:model-value="cutoffMin = $event" />
                         </BInputGroup>
                     </BFormGroup>
                 </BForm>
@@ -105,8 +109,7 @@
             <BForm v-if="unfinishedJobs.length && selectedStopJobIds.length" @submit.prevent="onStopJobs">
                 <BFormGroup label="Stop Selected Jobs" description="Stop message will be displayed to the user">
                     <BInputGroup>
-                        <BFormInput id="stop-message" v-model="stopMessage" placeholder="Stop message" required>
-                        </BFormInput>
+                        <GFormInput id="stop-message" v-model="stopMessage" placeholder="Stop message" required />
                         <BInputGroupAppend>
                             <GButton type="submit" :disabled="stopping" data-description="stop selected jobs">
                                 Submit
@@ -171,7 +174,7 @@
 </template>
 
 <script>
-import { BCol, BForm, BFormGroup, BFormInput, BInputGroup, BInputGroupAppend, BRow } from "bootstrap-vue";
+import { BCol, BForm, BFormGroup, BInputGroup, BInputGroupAppend, BRow } from "bootstrap-vue";
 import { ref } from "vue";
 
 import { GalaxyApi } from "@/api";
@@ -185,6 +188,7 @@ import { commonJobFields } from "./JobFields";
 
 import JobLock from "./JobLock.vue";
 import JobsTable from "@/components/admin/JobsTable.vue";
+import GFormInput from "@/components/BaseComponents/Form/GFormInput.vue";
 import GAlert from "@/components/BaseComponents/GAlert.vue";
 import GButton from "@/components/BaseComponents/GButton.vue";
 import GCheckbox from "@/components/BaseComponents/GCheckbox.vue";
@@ -196,13 +200,13 @@ export default {
         BCol,
         BForm,
         BFormGroup,
-        BFormInput,
         BInputGroup,
         BInputGroupAppend,
         BRow,
         GAlert,
         GButton,
         GCheckbox,
+        GFormInput,
         FilterMenu,
         JobLock,
         JobsTable,
