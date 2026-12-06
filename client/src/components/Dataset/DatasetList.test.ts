@@ -47,10 +47,10 @@ const COLLECTION = {
     hid: 2,
 };
 
-async function mountList(items: object[] = [DATASET]) {
+async function mountList(items: object[] = [DATASET], totalMatches = items.length) {
     vi.mocked(loadDatasets).mockResolvedValue({
         data: items.map((item) => ({ ...item })),
-        totalMatches: items.length,
+        totalMatches,
     } as never);
     return mountDatasetList();
 }
@@ -168,5 +168,16 @@ describe("DatasetList", () => {
             .findAll("#g-table-dataset-table td[id^='g-table-cell-name-'] > span")
             .map((name) => name.text());
         expect(listed).toEqual(["live.fastq"]);
+    });
+
+    it("loads the clicked page of datasets", async () => {
+        const wrapper = await mountList([DATASET], 60);
+        expect(loadDatasets).toHaveBeenCalledTimes(1);
+
+        await wrapper.find("nav[aria-label='Pagination'] button[data-page='2']").trigger("click");
+        await flushPromises();
+
+        expect(loadDatasets).toHaveBeenCalledTimes(2);
+        expect(loadDatasets).toHaveBeenLastCalledWith(expect.objectContaining({ limit: 24, offset: 24 }));
     });
 });

@@ -161,9 +161,9 @@ describe("FilesDialog, paginated file source", () => {
     }
 
     it("should keep the pager after selecting a folder", async () => {
-        expect(wrapper.find(".pagination").exists()).toBe(true);
+        expect(wrapper.find("nav[aria-label='Pagination']").exists()).toBe(true);
         await clickOn(findRow(`${sourceRoot}/folder5`));
-        expect(wrapper.find(".pagination").exists()).toBe(true);
+        expect(wrapper.find("nav[aria-label='Pagination']").exists()).toBe(true);
     });
 
     it("should keep the selection of other pages when selecting all on a page", async () => {
