@@ -74,6 +74,20 @@ describe("RegisterForm", () => {
         expect(postRequests[0]?.data.password).toBe("test_pwd");
     });
 
+    it("renders the account fields as GFormInput with their names and autocomplete hints", () => {
+        const fields = ["email", "password", "confirm", "username"].map((name) => ({
+            name,
+            input: wrapper.get(`input[name='${name}']`),
+        }));
+        for (const { name, input } of fields) {
+            expect(input.classes()).toContain("g-form-input");
+            expect(input.attributes("id")).toBe(`register-form-${name}`);
+            expect(input.attributes("required")).toBeDefined();
+        }
+        expect(wrapper.get("input[name='password']").attributes("autocomplete")).toBe("new-password");
+        expect(wrapper.get("input[name='confirm']").attributes("autocomplete")).toBe("new-password");
+    });
+
     it("sends the mailing list subscription when its checkbox is checked", async () => {
         await wrapper.setProps({ mailingJoinAddr: "announce@example.org", serverMailConfigured: true });
 
