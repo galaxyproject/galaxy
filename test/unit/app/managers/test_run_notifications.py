@@ -48,7 +48,9 @@ def app_factory(tmp_path):
 
     def create_app():
         app = cast(MinimalManagerApp, MockApp(database_connection=f"sqlite:///{tmp_path / 'notifications.sqlite'}"))
-        app.config.galaxy_infrastructure_url = "https://galaxy.example.org"
+        # Emails link to the public URL, not to the address jobs and containers reach Galaxy at.
+        app.config.galaxy_infrastructure_url = "http://galaxy-internal:8080"
+        app.config.instance_access_url = "https://galaxy.example.org"
         app[NotificationManager] = NotificationManager(app[galaxy_scoped_session], app.config)
         apps.append(app)
         return app
@@ -146,9 +148,32 @@ def test_empty_map_waits_for_population_and_links_to_the_requested_history(app, 
     assert notification.content["job_id"] is None
     assert notification.content["subject"] == "Tool run completed"
     assert "0 jobs" in notification.content["message"]
-    assert f"https://galaxy.example.org/histories/view?id={history_id}" in notification.content["message"]
+    # In-app links stay on the origin the user browses Galaxy on, whatever galaxy_infrastructure_url says.
+    assert f"[View history](/histories/view?id={history_id})" in notification.content["message"]
     assert ("some jobs could not be created" in notification.content["message"]) is (population == "failed")
     assert notification.variant == ("warning" if population == "failed" else "info")
+
+
+@pytest.mark.parametrize("workflow", [False, True])
+def test_completion_email_links_absolutely_to_galaxy(app, manager, history, tmp_path, workflow):
+    app.config.enable_notification_system = False
+    app.config.enable_celery_tasks = False
+    email_dir = tmp_path / "emails"
+    email_dir.mkdir()
+    app.config.smtp_server = f"mock_emails_to_path://{email_dir}"
+    if workflow:
+        request, _, root, child = request_workflow_notification(history, ["ok"])
+        root.state = child.state = "scheduled"
+        app.model.context.commit()
+        link = f"https://galaxy.example.org/workflows/invocations/{app.security.encode_id(root.id)}"
+    else:
+        request, _ = request_notification(history, ["ok"])
+        link = f"https://galaxy.example.org/histories/view?id={app.security.encode_id(history.id)}"
+    assert manager.check_and_notify(request.id)
+    app[NotificationManager].dispatch_completion_emails()
+    [email] = read_mock_emails(email_dir)
+    assert f"]({link})" in email["body"]
+    assert f'href="{link}"' in email["html"]
 
 
 @pytest.mark.parametrize("state", ["paused", "ok"])
@@ -594,6 +619,10 @@ def test_nested_workflow_watch_outlives_completion_record_without_loading_mapped
         assert [n.content["event"] for n in notifications] == ["needs_attention", "completed"]
         assert "ok: 1000" in notifications[-1].content["message"]
         assert notifications[-1].content["invocation_id"] == app.security.encode_id(root_id)
+        assert (
+            f"[View Invocation Details](/workflows/invocations/{app.security.encode_id(root_id)})"
+            in notifications[-1].content["message"]
+        )
         # Completion hooks and their original snapshot are untouched.
         assert completions.check_and_record_completion(root_id) is None
         preserved = completions.get_completion(root_id)

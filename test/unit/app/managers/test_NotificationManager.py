@@ -274,6 +274,8 @@ class TestUserNotifications(NotificationManagerBaseTestCase):
         self._assert_notification_expected(actual_notification, expected_notification)
 
     def test_send_storage_operation_notification(self):
+        self.app.config.galaxy_infrastructure_url = "http://galaxy-internal:8080"
+        self.app.config.instance_access_url = "https://galaxy.example.org"
         user = self._create_test_user()
 
         run = DatasetStorageOperationRun(
@@ -303,6 +305,14 @@ class TestUserNotifications(NotificationManagerBaseTestCase):
         assert content["state"] == StorageOperationRunState.completed.value
         assert content["history_id"] == "encoded-11"
         assert content["run_id"] == "encoded-7"
+        # In-app links stay on the origin the user browses Galaxy on; the email links to the public URL.
+        assert content["run_url"] == "/histories/encoded-11/storage/runs/encoded-7"
+        category = PersonalNotificationCategory.storage_operation
+        builder_class = EmailNotificationChannelPlugin.email_templates_by_category[category]
+        builder = builder_class(self.app.config, notification, user)
+        run_url = "https://galaxy.example.org/histories/encoded-11/storage/runs/encoded-7"
+        assert run_url in builder.get_body(TemplateFormats.TXT)
+        assert f'href="{run_url}"' in builder.get_body(TemplateFormats.HTML)
 
     def test_notifications_expire_six_months_after_they_are_created(self):
         user = self._create_test_users(num_users=1)[0]

@@ -3,9 +3,10 @@ import { getLocalVue } from "@tests/vitest/helpers";
 import { mount, RouterLinkStub, type VueWrapper } from "@vue/test-utils";
 import flushPromises from "flush-promises";
 import { setActivePinia } from "pinia";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { nextTick } from "vue";
 
+import type { StorageOperationNotification, ToolCompletionNotification } from "@/api/notifications";
 import {
     generateMessageNotification,
     generateNewSharedItemNotification,
@@ -15,6 +16,18 @@ import { sanitizeHtml } from "@/directives/sanitizeHtml";
 import { useNotificationsStore } from "@/stores/notificationsStore";
 
 import NotificationCard from "@/components/Notifications/NotificationCard.vue";
+
+const { appRoot, routerPush } = vi.hoisted(() => ({ appRoot: { value: "/" }, routerPush: vi.fn() }));
+
+vi.mock("vue-router", async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    useRouter: () => ({ push: routerPush }),
+}));
+
+vi.mock("@/onload/loadConfig", async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    getAppRoot: () => appRoot.value,
+}));
 
 const localVue = getLocalVue(true);
 
@@ -156,6 +169,94 @@ describe("Notifications categories", () => {
         expect(call?.[1]).toBe("default");
         expect(call?.[0]).toContain('<a href="/histories/list">link</a>');
         expect(call?.[0]).toContain("&lt;b&gt;raw&lt;/b&gt;");
+    });
+
+    describe("message links", () => {
+        function toolCompletionNotification(link: string): ToolCompletionNotification {
+            return {
+                ...generateMessageNotification(),
+                source: "galaxy",
+                category: "tool_execution_completed",
+                content: {
+                    category: "tool_execution_completed",
+                    event: "completed",
+                    subject: "Tool 'Cut' completed",
+                    message: `Your tool run has completed (1 ok).\n\n[View history](${link})`,
+                    job_id: "job-id",
+                },
+            };
+        }
+
+        async function clickMessageLink(notification: object) {
+            routerPush.mockClear();
+            const wrapper = await mountComponent(NotificationCard, { notification });
+            const click = new MouseEvent("click", { bubbles: true, cancelable: true });
+            wrapper.find(".notification-message a").element.dispatchEvent(click);
+            return click;
+        }
+
+        afterEach(() => {
+            appRoot.value = "/";
+        });
+
+        it("routes a run completion link in-app", async () => {
+            const click = await clickMessageLink(toolCompletionNotification("/histories/view?id=abc"));
+            expect(click.defaultPrevented).toBe(true);
+            expect(routerPush).toHaveBeenCalledWith("/histories/view?id=abc");
+        });
+
+        it("routes a run completion link stored with another origin in-app", async () => {
+            // Notifications sent before the links became relative point at galaxy_infrastructure_url.
+            const click = await clickMessageLink(
+                toolCompletionNotification("http://localhost:8080/histories/view?id=abc"),
+            );
+            expect(click.defaultPrevented).toBe(true);
+            expect(routerPush).toHaveBeenCalledWith("/histories/view?id=abc");
+        });
+
+        it("drops the app root from a link to a Galaxy served under a prefix", async () => {
+            appRoot.value = "/galaxy/";
+            await clickMessageLink(
+                toolCompletionNotification("https://galaxy.example.org/galaxy/histories/view?id=abc"),
+            );
+            expect(routerPush).toHaveBeenCalledWith("/histories/view?id=abc");
+        });
+
+        it.each([
+            ["/histories/h1/storage/runs/r1"],
+            // Notifications sent before the link became relative point at galaxy_infrastructure_url.
+            ["http://localhost:8080/histories/h1/storage/runs/r1"],
+        ])("links the storage operation run %s in-app", async (runUrl) => {
+            const notification: StorageOperationNotification = {
+                ...generateMessageNotification(),
+                source: "galaxy",
+                category: "storage_operation",
+                content: {
+                    category: "storage_operation",
+                    subject: "Storage operation completed",
+                    message: "Bulk move completed.",
+                    history_id: "h1",
+                    run_id: "r1",
+                    run_url: runUrl,
+                    mode: "move",
+                    state: "completed",
+                    total_count: 1,
+                    succeeded_count: 1,
+                    failed_count: 0,
+                    skipped_count: 0,
+                },
+            };
+            const wrapper = await mountComponent(NotificationCard, { notification });
+            expect(wrapper.findComponent(RouterLinkStub).props("to")).toBe("/histories/h1/storage/runs/r1");
+        });
+
+        it("follows a message's link to another site", async () => {
+            const notification = generateMessageNotification();
+            notification.content.message = "Read the [news](https://galaxyproject.org/news/)";
+            const click = await clickMessageLink(notification);
+            expect(click.defaultPrevented).toBe(false);
+            expect(routerPush).not.toHaveBeenCalled();
+        });
     });
 
     it("tool_installation_request notification shows tool name in title and details in description", async () => {
