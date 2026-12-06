@@ -173,6 +173,7 @@ from galaxy.tool_util.data import (
     DataTableColumnMismatch,
     tool_data_table_config_sources,
     ToolDataTableManager as BaseToolDataTableManager,
+    UserToolTableAccess,
 )
 from galaxy.tool_util.deps import containers
 from galaxy.tool_util.deps.dependencies import AppInfo
@@ -610,6 +611,10 @@ class MinimalGalaxyApplication(BasicSharedApp, HaltableContainer, SentryClientMi
                 config_sources=sources,
                 other_config_dict=self.config,
                 on_registration=self._tool_data_tables_registered,
+                user_tool_access=UserToolTableAccess(
+                    allowed=self.config.user_defined_tool_data_tables,
+                    denied=self.config.user_defined_tool_denied_data_tables,
+                ),
             )
         except DataTableColumnMismatch as e:
             raise ConfigurationError(data_table_conflict_message(e, self.config.shed_tool_data_table_config)) from e
