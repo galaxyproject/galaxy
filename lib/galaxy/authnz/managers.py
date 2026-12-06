@@ -27,6 +27,7 @@ from galaxy.util.resources import (
     resource_path,
 )
 from .psa_authnz import (
+    AuthUserDeleted,
     BACKENDS,
     BACKENDS_NAME,
     PSAAuthnz,
@@ -361,6 +362,9 @@ class AuthnzManager:
             )
             log.warning(msg)
             return False, msg, (None, None)
+        except AuthUserDeleted as e:
+            log.warning("Refused login with `%s` for a deleted user", provider)
+            return False, str(e), (None, None)
         except AuthTokenError:
             msg = (
                 f"Authentication session with `{provider}` has expired or is invalid. "
@@ -427,6 +431,10 @@ class AuthnzManager:
                 log.exception("Could not decode access token")
                 raise exceptions.AuthenticationFailed(err_msg="Invalid access token or an unexpected error occurred.")
             if user and jwt:
+                if user.deleted:
+                    raise exceptions.AuthenticationFailed(
+                        err_msg="User account is deactivated, please contact an administrator."
+                    )
                 self._validate_permissions(user, jwt)
                 return user
             elif not user and jwt:
