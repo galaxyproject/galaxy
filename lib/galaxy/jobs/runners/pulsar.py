@@ -27,6 +27,10 @@ from typing import (
 import pulsar.core
 import yaml
 from packaging.version import Version
+from pulsar.client.action_mapper import (
+    BaseRemoteTransferAction,
+    path_type,
+)
 from pulsar.client.coexecution_manager import build_client_manager
 from pulsar.client.destination import url_to_destination_params
 from pulsar.client.exceptions import PulsarClientTransportError
@@ -689,6 +693,10 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
             # Set the job destination here (unlike other runners) because there are likely additional job destination
             # params from the Pulsar client.
             job_wrapper.set_job_destination(job_destination, external_id=external_job_id, flush=True, job=job)
+        except ConfigurationError as e:
+            job_wrapper.fail(str(e))
+            log.error("failure running job %d: %s", job_wrapper.job_id, e)
+            return
         except Exception:
             job_wrapper.fail("failure running job", exception=True)
             log.exception("failure running job %d", job_wrapper.job_id)
@@ -1015,6 +1023,8 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
             client_inputs_list.append(
                 ClientInput(input_metadata_path, CLIENT_INPUT_PATH_TYPES.INPUT_METADATA_PATH, url=url)
             )
+        if issue_url:
+            _check_url_inputs_are_fetched(compute_environment.path_mapper.action_mapper, client_inputs_list)
         return ClientInputs(client_inputs_list)
 
     def get_client(
@@ -1701,6 +1711,32 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
         of them would finish the same job at once.
         """
         return bool(self.runner_params.get("relay_url")) and job.handler != self.app.config.server_name
+
+
+def _check_url_inputs_are_fetched(action_mapper, client_inputs: list[ClientInput]) -> None:
+    """Raise unless each input staged from a URL gets a file action that fetches it from there, as Pulsar stages it.
+
+    Galaxy does not pull such an input into its cache, so a ``file_actions`` path rule giving it an action that
+    reads its path there would find nothing.
+    """
+    for client_input in client_inputs:
+        if client_input.extra_files:
+            sources = [
+                {"path": os.path.join(client_input.path, name), "url": url}
+                for name, url in client_input.extra_files.items()
+            ]
+        elif client_input.url:
+            sources = [{"path": client_input.path, "url": client_input.url}]
+        else:
+            continue
+        for source in sources:
+            action = action_mapper.action(source, path_type.INPUT)
+            if not isinstance(action, BaseRemoteTransferAction):
+                raise ConfigurationError(
+                    f"{MISCONFIGURED_ERROR} object_store_staging stages {source['path']} from a URL, but the "
+                    f"destination's file_actions give it the {action.action_type!r} action, which reads its path. "
+                    f"Stage it with {' or '.join(URL_FILE_ACTIONS)}."
+                )
 
 
 def _lacks_exit_code(full_status: dict[str, Any]) -> bool:
