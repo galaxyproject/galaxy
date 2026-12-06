@@ -4,7 +4,7 @@ import "@/composables/__mocks__/filter";
 import { createTestingPinia } from "@pinia/testing";
 import { dispatchEvent, emittedArg, getLocalVue, nth } from "@tests/vitest/helpers";
 import { mount } from "@vue/test-utils";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { SampleSheetColumnDefinition } from "@/api";
 import { useServerMock } from "@/api/client/__mocks__";
@@ -1218,11 +1218,13 @@ describe("FormData batch hint", () => {
 });
 
 describe("FormData sample sheet column summary", () => {
-    server.use(
-        http.get("/api/dataset_collections/{hdca_id}", ({ response }) => {
-            return response(200).json({} as never);
-        }),
-    );
+    beforeEach(() => {
+        server.use(
+            http.get("/api/dataset_collections/{hdca_id}", ({ response }) => {
+                return response(200).json({} as never);
+            }),
+        );
+    });
 
     const sampleSheetOption = { id: "hdca1", hid: 1, name: "samples", src: "hdca", tags: [] };
 

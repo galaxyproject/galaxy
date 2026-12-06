@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import type { SampleSheetColumnDefinition } from "@/api";
 import { useServerMock } from "@/api/client/__mocks__";
+import { useDatasetCollectionStore } from "@/stores/datasetCollectionStore";
 
 import MountTarget from "./FormDataSampleSheetSummary.vue";
 
@@ -97,6 +98,17 @@ describe("FormDataSampleSheetSummary", () => {
         expect(summary.text()).toContain("Condition, Replicate, Batch_1, Notes, Comment");
         expect(wrapper.find("[data-description='sample sheet populating']").exists()).toBe(true);
         expect(columnTexts(wrapper)).toEqual([]);
+    });
+
+    it("keeps the summary while a history update refetches the collection", async () => {
+        const collection = sampleSheetCollection(ROWS);
+        const wrapper = await mountSummary(collection);
+        const { elements: _elements, ...summary } = collection;
+
+        useDatasetCollectionStore().saveCollection(summary as never);
+        await wrapper.vm.$nextTick();
+
+        expect(columnTexts(wrapper)).toEqual(["Condition: wt, mut", "Replicate: 1, 2", "Batch_1: b1, b2"]);
     });
 
     it("renders nothing for a collection that is not a sample sheet", async () => {

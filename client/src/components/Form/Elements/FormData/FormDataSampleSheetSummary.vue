@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, shallowRef, watch } from "vue";
 
-import type { SampleSheetColumnDefinition } from "@/api";
+import type { HDCADetailed, SampleSheetColumnDefinition } from "@/api";
 import { useDetailedCollection } from "@/composables/datasetCollections";
 
 import { MAX_SUMMARY_VALUES, summarizeSampleSheetColumns } from "./sampleSheetSummary";
@@ -16,7 +16,23 @@ const props = withDefaults(
     },
 );
 
-const { collection } = useDetailedCollection(props);
+const { collection: detailedCollection } = useDetailedCollection(props);
+
+// A history update replaces the cached detail with a summary until the detail is fetched again;
+// keep showing the last detail meanwhile.
+const lastDetailedCollection = shallowRef<HDCADetailed | null>(null);
+watch(
+    detailedCollection,
+    (value) => {
+        if (value) {
+            lastDetailedCollection.value = value;
+        }
+    },
+    { immediate: true },
+);
+const collection = computed(() =>
+    lastDetailedCollection.value?.id === props.collectionId ? lastDetailedCollection.value : null,
+);
 
 const columnDefinitions = computed<SampleSheetColumnDefinition[]>(() => {
     const value = collection.value;
@@ -43,12 +59,12 @@ const columnSummaries = computed(() => {
         class="form-data-sample-sheet-summary small text-muted mt-1"
         data-description="sample sheet column summary">
         <template v-if="isPopulating">
-            <span class="font-weight-bold">Columns:</span>
+            <span class="font-weight-bold mr-1">Columns:</span>
             {{ columnDefinitions.map((column) => column.name).join(", ") }}
             <span data-description="sample sheet populating">(values appear once the sample sheet is populated)</span>
         </template>
         <template v-else>
-            <span class="font-weight-bold">Columns:</span>
+            <span class="font-weight-bold mr-1">Columns:</span>
             <span
                 v-for="(column, index) in columnSummaries"
                 :key="column.name"
