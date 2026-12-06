@@ -132,7 +132,9 @@ MISSING_EXIT_CODE_REMOTE_ERROR = (
     "the job script probably failed before or while running the tool."
 )
 
-UPGRADE_PULSAR_ERROR = "Galaxy is misconfigured, please contact administrator. The target Pulsar server is unsupported, this version of Galaxy requires Pulsar version %s or newer."
+# Begins each error a user sees for a destination that cannot run their job as configured.
+MISCONFIGURED_ERROR = "Galaxy is misconfigured, please contact administrator."
+UPGRADE_PULSAR_ERROR = f"{MISCONFIGURED_ERROR} The target Pulsar server is unsupported, this version of Galaxy requires Pulsar version %s or newer."
 
 
 def _job_metrics_directory(job_wrapper: "MinimalJobWrapper") -> str:
@@ -1518,15 +1520,16 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
             return
         if staging not in OBJECT_STORE_STAGING_MODES:
             raise ConfigurationError(
-                f"object_store_staging must be one of {OBJECT_STORE_STAGING_MODES}, not {staging!r}"
+                f"{MISCONFIGURED_ERROR} object_store_staging must be one of {OBJECT_STORE_STAGING_MODES}, not {staging!r}"
             )
         if not rewrite_parameters:
             # Galaxy would hand Pulsar its own paths, with no object store identity to stage by.
-            raise ConfigurationError("object_store_staging needs rewrite_parameters")
+            raise ConfigurationError(f"{MISCONFIGURED_ERROR} object_store_staging needs rewrite_parameters")
         # Galaxy no longer pulls these inputs into its cache, so an action reading their path finds nothing.
         if pulsar_client.default_file_action not in URL_FILE_ACTIONS:
             raise ConfigurationError(
-                f"object_store_staging needs a default_file_action of {' or '.join(URL_FILE_ACTIONS)}, "
+                f"{MISCONFIGURED_ERROR} object_store_staging needs a default_file_action of "
+                f"{' or '.join(URL_FILE_ACTIONS)}, "
                 f"not {pulsar_client.default_file_action!r}"
             )
 

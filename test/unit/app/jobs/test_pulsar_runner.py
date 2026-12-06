@@ -1125,6 +1125,22 @@ def test_object_store_staging_without_rewrite_parameters_fails_the_job_unprepare
     assert "object_store_staging needs rewrite_parameters" in fail_message
 
 
+@pytest.mark.parametrize(
+    "destination_params,default_file_action",
+    [
+        ({"object_store_staging": "stream", "rewrite_parameters": "true"}, "transfer"),
+        ({"object_store_staging": "true", "rewrite_parameters": "true"}, "remote_transfer"),
+        ({"object_store_staging": "stream"}, "remote_transfer"),
+    ],
+    ids=["file-action", "mode", "rewrite-parameters"],
+)
+def test_object_store_staging_misconfiguration_tells_the_user_to_contact_an_administrator(
+    monkeypatch, destination_params, default_file_action
+):
+    _, (fail_message,) = _prepare_job(monkeypatch, destination_params, default_file_action)
+    assert fail_message.startswith("Galaxy is misconfigured, please contact administrator. object_store_staging ")
+
+
 def test_input_path_rewrite_keeps_the_local_path_without_object_store_staging():
     compute_environment = _staging_compute_environment_for_rewrites(None)
     assert compute_environment.input_path_rewrite(object()) == "/pulsar/inputs/dataset_5.dat"
