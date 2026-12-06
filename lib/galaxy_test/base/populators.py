@@ -1361,12 +1361,15 @@ class BaseDatasetPopulator(BasePopulator):
         tool_uuid: str | None = None,
         send_notification: bool = False,
         use_cached_jobs: bool = False,
+        annotation: str | None = None,
     ) -> Response:
         payload: dict[str, Any] = {
             "history_id": history_id,
             "inputs": inputs,
             "strict": strict,
         }
+        if annotation is not None:
+            payload["annotation"] = annotation
         if tool_id is not None:
             payload["tool_id"] = tool_id
         if tool_uuid is not None:
