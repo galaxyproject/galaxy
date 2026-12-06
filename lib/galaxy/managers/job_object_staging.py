@@ -155,6 +155,10 @@ class JobObjectStagingManager:
         write_cache = kind != "extra_file"
         if (stream := self._object_store.get_data_stream(obj, write_cache=write_cache, **path_kwargs)) is not None:
             return StagedInput(size=size, stream=stream)
+        if kind == "extra_file":
+            # Pulls the whole directory, so the file is not cached alone. A directory already cached in part
+            # (single file views do that) is taken as it is, and the file then pulled alone, as those views do.
+            self._object_store.get_filename(dataset, dir_only=True, extra_dir=path_kwargs["extra_dir"])
         return StagedInput(size=size, path=self._object_store.get_filename(obj, **path_kwargs))
 
     def _input_object(

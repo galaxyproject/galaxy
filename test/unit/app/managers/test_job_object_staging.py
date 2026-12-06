@@ -7,6 +7,7 @@ from urllib.parse import (
 )
 
 import pytest
+from botocore.exceptions import ClientError
 from sqlalchemy import event
 
 from galaxy import exceptions
@@ -22,6 +23,8 @@ from galaxy.model import (
     MetadataFile,
 )
 from galaxy.model.unittest_utils import GalaxyDataTestApp
+from galaxy.objectstore.s3_boto3 import S3ObjectStore as Boto3ObjectStore
+from galaxy.objectstore.unittest_utils import Config as StoreConfig
 
 GALAXY_URL = "https://galaxy.test"
 CONTENT = b"input content"
@@ -466,3 +469,113 @@ def test_extra_file_of_a_dataset_that_is_not_an_input_is_refused(app, manager):
     job = _running_job(app, hda)
     with pytest.raises(exceptions.ItemAccessibilityException):
         manager.staged_input(**_signed(app, job, "extra_file", _dataset(not_an_input).id, path="Sequences"))
+
+
+class _Bucket:
+    """The calls a boto3 store makes of its client, answered from objects in memory; streams fail to open."""
+
+    def __init__(self):
+        self.objects: dict[str, bytes] = {}
+
+    def head_object(self, Bucket, Key):
+        if Key not in self.objects:
+            raise ClientError({"Error": {"Code": "404"}}, "HeadObject")
+        return {"ContentLength": len(self.objects[Key])}
+
+    def get_object(self, **kwargs):
+        raise ClientError({"Error": {"Code": "503"}}, "GetObject")
+
+    def get_paginator(self, name):
+        objects = self.objects
+
+        class Paginator:
+            def paginate(self, Bucket, Prefix, StartAfter=""):
+                keys = sorted(k for k in objects if k.startswith(Prefix) and k > StartAfter)
+                return [{"Contents": [{"Key": k, "Size": len(objects[k])} for k in keys]}]
+
+        return Paginator()
+
+    def download_file(self, bucket, key, filename, **kwargs):
+        with open(filename, "wb") as f:
+            f.write(self.objects[key])
+
+    def put_object(self, Body, Bucket, Key):
+        self.objects[Key] = Body
+
+    def upload_file(self, source_file, bucket, key, **kwargs):
+        with open(source_file, "rb") as f:
+            self.objects[key] = f.read()
+
+
+class _UninitializedBoto3ObjectStore(Boto3ObjectStore):
+    def _initialize(self):
+        pass
+
+
+BOTO3_CONFIG = """
+type: boto3
+auth:
+  access_key: access_moo
+  secret_key: secret_cow
+bucket:
+  name: unique_bucket_name_all_lowercase
+"""
+
+
+@pytest.fixture
+def unstreamable_store():
+    """A caching store whose objects cannot be streamed, with none of them in its cache."""
+    with StoreConfig(BOTO3_CONFIG, clazz=_UninitializedBoto3ObjectStore) as (_, store):
+        store._ensure_staging_path_writable()
+        store._client = _Bucket()
+        yield store
+
+
+def _extra_files_in_the_store(store, hda, files) -> str:
+    """Put ``files`` in the store as ``hda``'s extra files, none of them cached; where the cache would keep them."""
+    dataset = _dataset(hda)
+    for name, content in files.items():
+        store._client.objects[store.construct_path(dataset, **dataset.extra_file_object_store_path_kwargs(name))] = (
+            content
+        )
+    return store.get_filename(dataset, dir_only=True, extra_dir=dataset.extra_files_path_name, sync_cache=False)
+
+
+def _files_under(directory) -> list[str]:
+    return sorted(
+        os.path.relpath(os.path.join(root, f), directory) for root, _, files in os.walk(directory) for f in files
+    )
+
+
+def test_extra_file_that_cannot_be_streamed_is_served_from_its_whole_directory_pulled_into_the_cache(
+    app, unstreamable_store
+):
+    # A directory cached in part would look complete to its readers.
+    hda = _stored_hda(app)
+    cached_directory = _extra_files_in_the_store(unstreamable_store, hda, EXTRA_FILES)
+    job = _running_job(app, hda)
+    manager = JobObjectStagingManager(app.model.session, unstreamable_store, app.security)
+
+    staged = manager.staged_input(**_signed(app, job, "extra_file", _dataset(hda).id, path="Sequences"))
+
+    assert staged.path is not None
+    with open(staged.path, "rb") as f:
+        assert f.read() == EXTRA_FILES["Sequences"]
+    assert _files_under(cached_directory) == sorted(EXTRA_FILES)
+
+
+def test_extra_file_missing_from_a_directory_already_cached_in_part_is_pulled_alone(app, unstreamable_store):
+    # Galaxy's views of single extra files cache them one at a time, and a cached directory with any file in it is
+    # taken as complete.
+    hda = _stored_hda(app)
+    cached_directory = _extra_files_in_the_store(unstreamable_store, hda, EXTRA_FILES)
+    unstreamable_store.get_filename(_dataset(hda), **_dataset(hda).extra_file_object_store_path_kwargs("sub/deep.txt"))
+    job = _running_job(app, hda)
+    manager = JobObjectStagingManager(app.model.session, unstreamable_store, app.security)
+
+    staged = manager.staged_input(**_signed(app, job, "extra_file", _dataset(hda).id, path="Sequences"))
+
+    assert staged.path is not None
+    with open(staged.path, "rb") as f:
+        assert f.read() == EXTRA_FILES["Sequences"]
+    assert _files_under(cached_directory) == sorted(EXTRA_FILES)
