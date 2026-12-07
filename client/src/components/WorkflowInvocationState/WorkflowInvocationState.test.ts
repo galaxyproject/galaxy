@@ -1,5 +1,5 @@
 import { createTestingPinia } from "@pinia/testing";
-import { getLocalVue } from "@tests/vitest/helpers";
+import { getLocalVue, withPlugins } from "@tests/vitest/helpers";
 import { shallowMount, type VueWrapper } from "@vue/test-utils";
 import flushPromises from "flush-promises";
 import { setActivePinia } from "pinia";
@@ -169,8 +169,7 @@ async function mountWorkflowInvocationState(invocationId: string, isFullPage = f
             isFullPage,
         },
         global: {
-            ...localVue,
-            plugins: [pinia, router],
+            ...withPlugins(localVue, pinia, router),
             stubs: renderNavigation ? { BNav: false, BNavItem: false } : {},
         },
     });

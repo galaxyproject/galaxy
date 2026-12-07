@@ -1,4 +1,5 @@
 import { createTestingPinia } from "@pinia/testing";
+import { getLocalVue, withPlugins } from "@tests/vitest/helpers";
 import { mount } from "@vue/test-utils";
 import flushPromises from "flush-promises";
 import { http as mswHttp, HttpResponse } from "msw";
@@ -66,7 +67,7 @@ it("keeps output selection scoped to the active card and follows same-mounted st
         return mount(WorkflowInvocationStep, {
             props: { invocation, workflowStep: { id, type: "tool" } as WorkflowStepTyped, expanded: true },
             global: {
-                plugins: [createTestingPinia({ createSpy: vi.fn })],
+                ...withPlugins(getLocalVue(), createTestingPinia({ createSpy: vi.fn })),
                 stubs: { GenericHistoryItem: true, WorkflowInvocationStepHeader: true },
             },
         });
@@ -118,7 +119,7 @@ it("opens a config URL immediately and follows later config and output tab chang
             expanded: true,
         },
         global: {
-            plugins: [createTestingPinia({ createSpy: vi.fn })],
+            ...withPlugins(getLocalVue(), createTestingPinia({ createSpy: vi.fn })),
             stubs: { GenericHistoryItem: true, WorkflowInvocationStepHeader: true, FormTool: true },
         },
     });
@@ -181,7 +182,7 @@ it("preserves named tabs when a running step gains outputs", async () => {
             expanded: true,
         },
         global: {
-            plugins: [createTestingPinia({ createSpy: vi.fn })],
+            ...withPlugins(getLocalVue(), createTestingPinia({ createSpy: vi.fn })),
             stubs: { GenericHistoryItem: true, WorkflowInvocationStepHeader: true, FormTool: true },
         },
     });
@@ -225,7 +226,7 @@ it("drops a tab, job or output link once the step is terminal and cannot show it
             expanded: true,
         },
         global: {
-            plugins: [createTestingPinia({ createSpy: vi.fn })],
+            ...withPlugins(getLocalVue(), createTestingPinia({ createSpy: vi.fn })),
             stubs: { GenericHistoryItem: true, WorkflowInvocationStepHeader: true, JobStep: true },
         },
     });

@@ -1,5 +1,5 @@
 import { createTestingPinia } from "@pinia/testing";
-import { getLocalVue, nth } from "@tests/vitest/helpers";
+import { getLocalVue, nth, withPlugins } from "@tests/vitest/helpers";
 import { mount, type VueWrapper } from "@vue/test-utils";
 import flushPromises from "flush-promises";
 import { describe, expect, it, vi } from "vitest";
@@ -220,7 +220,7 @@ describe("workflow output URL selection", () => {
                 terminal: true,
             },
             global: {
-                plugins: [createTestingPinia({ createSpy: vi.fn })],
+                ...withPlugins(getLocalVue(), createTestingPinia({ createSpy: vi.fn })),
                 stubs: { GenericHistoryItem: true },
             },
         });
@@ -263,7 +263,7 @@ describe("workflow output URL selection", () => {
                 tab: "outputs",
                 terminal: false,
             },
-            global: { plugins: [createTestingPinia({ createSpy: vi.fn })] },
+            global: withPlugins(getLocalVue(), createTestingPinia({ createSpy: vi.fn })),
         });
         await flushPromises();
         expect(selection.output.value).toBe("later");
