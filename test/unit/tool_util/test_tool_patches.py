@@ -1313,10 +1313,10 @@ def test_an_element_without_text_reads_as_empty() -> None:
     "negate,negated",
     [
         pytest.param(None, False, id="absent"),
-        *[pytest.param(v, True, id=v) for v in ("true", "True", "yes", "1", " on ")],
-        *[pytest.param(v, False, id=v) for v in ("false", "False", "no", "0")],
-        # a value Galaxy can't read never satisfies a check
-        pytest.param("maybe", True, id="unreadable"),
+        *[pytest.param(v, True, id=v) for v in ("true", "True", " yes ", "1", " on ", "Y", "t")],
+        *[pytest.param(v, False, id=v) for v in ("false", "False", "no", "0", "")],
+        # any other value isn't negated
+        pytest.param("maybe", False, id="other"),
     ],
 )
 def test_negate_rule(negate: Optional[str], negated: bool) -> None:
@@ -1327,14 +1327,14 @@ def test_negate_rule(negate: Optional[str], negated: bool) -> None:
 @pytest.mark.parametrize(
     "negate,counted",
     [
-        pytest.param("true", False, id="true"),
-        pytest.param("yes", False, id="yes"),
-        pytest.param("false", True, id="false"),
+        *[pytest.param(v, False, id=v) for v in ("true", "True", " yes ", "1")],
+        *[pytest.param(v, True, id=v) for v in ("false", "no", "maybe")],
+        pytest.param(None, True, id="missing"),
     ],
 )
-def test_present_checks_dont_count_negated_elements(negate: str, counted: bool) -> None:
+def test_present_checks_dont_count_negated_elements(negate: Optional[str], counted: bool) -> None:
     flipped = ".//param[@name='flipped']/validator"
-    tool = CHECK_TOOL.replace('negate="true"', f'negate="{negate}"')
+    tool = CHECK_TOOL.replace(' negate="true"', "" if negate is None else f' negate="{negate}"')
     assert passes("present", tool, path=flipped, pattern=r"\[a-z\]") is counted
     assert passes("present", tool, path=flipped) is counted
     assert passes("present", tool, within=".//param[@name='flipped']", path="validator") is counted

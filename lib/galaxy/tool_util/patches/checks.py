@@ -25,8 +25,8 @@ def is_negated(element: etree._Element) -> bool:
     """The negate rule: a ``present`` check doesn't count an element Galaxy reads as negated.
 
     A negated validator inverts what it accepts, so its text no longer means what the check looks for. The element's
-    ``negate`` attribute is read as Galaxy reads a validator's (``galaxy.util.asbool``); a value it can't read
-    counts as negated, so it never satisfies a check.
+    ``negate`` attribute is read as Galaxy reads a validator's (``galaxy.util.asbool``: trimmed, any case, one of
+    true, yes, on, y, t, 1). Any other value, or no attribute, is not negated.
     """
     value = element.get("negate")
     if value is None:
@@ -34,7 +34,7 @@ def is_negated(element: etree._Element) -> bool:
     try:
         return asbool(value)
     except ValueError:
-        return True
+        return False
 
 
 def _text(element: etree._Element) -> str:
