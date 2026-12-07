@@ -3,7 +3,10 @@
 import logging
 import math
 import time
-from datetime import timedelta
+from datetime import (
+    date,
+    timedelta,
+)
 from functools import partial
 from typing import Any
 from urllib.parse import urlparse
@@ -23,6 +26,7 @@ from galaxy.config import GalaxyAppConfiguration
 from galaxy.exceptions import (
     ConfigurationError,
     InsufficientPermissionsException,
+    RequestParameterInvalidException,
     TooManyRequestsException,
 )
 from galaxy.model import (
@@ -31,6 +35,11 @@ from galaxy.model import (
 )
 from galaxy.model.base import SharedModelMapping
 from galaxy.model.db.user import get_user_groups
+from galaxy.schema.inference import (
+    InferenceSourceUsage,
+    InferenceUsageRecord,
+    InferenceUserUsage,
+)
 from galaxy.util import now
 
 log = logging.getLogger(__name__)
@@ -38,6 +47,7 @@ log = logging.getLogger(__name__)
 PLUGIN = "plugin"
 AGENT = "agent"
 DEFAULT_RATE_LIMITS = {PLUGIN: "30/minute"}
+RETENTION_DAYS = 90
 
 
 class InferenceGovernance:
@@ -240,6 +250,90 @@ class InferenceGovernance:
             )
             session.commit()
 
+    def usage_today(self, user_id: int) -> list[InferenceSourceUsage]:
+        """Returns the user's usage today on all sources together, then per source, with the budgets."""
+        with self.model.new_session() as session:
+            rows = session.execute(
+                select(
+                    InferenceUsage.source,
+                    func.sum(InferenceUsage.requests),
+                    func.sum(InferenceUsage.input_tokens),
+                    func.sum(InferenceUsage.output_tokens),
+                    func.sum(InferenceUsage.estimated),
+                )
+                .where(InferenceUsage.user_id == user_id, InferenceUsage.day == now().date())
+                .group_by(InferenceUsage.source)
+            ).all()
+        used = {row[0]: tuple(int(value or 0) for value in row[1:]) for row in rows}
+        budgets = self._source_budgets()
+        everything = tuple(sum(values) for values in zip((0, 0, 0, 0), *used.values()))
+        result = [self._source_usage(None, everything, self._user_budget(user_id) or None)]
+        for source in sorted(set(used) | set(budgets)):
+            result.append(self._source_usage(source, used.get(source, (0, 0, 0, 0)), budgets.get(source)))
+        return result
+
+    def daily_usage(self, user_id: int, start: date | None, end: date | None) -> list[InferenceUsageRecord]:
+        """Returns the user's usage per UTC day, plugin or agent, model and source, newest day first."""
+        start, end = self._date_range(start, end)
+        with self.model.new_session() as session:
+            rows = session.scalars(
+                select(InferenceUsage)
+                .where(InferenceUsage.user_id == user_id, InferenceUsage.day.between(start, end))
+                .order_by(InferenceUsage.day.desc(), InferenceUsage.scope, InferenceUsage.model)
+            ).all()
+            return [
+                InferenceUsageRecord(
+                    day=row.day,
+                    scope=row.scope,
+                    model=row.model,
+                    source=row.source,
+                    requests=row.requests,
+                    input_tokens=row.input_tokens,
+                    output_tokens=row.output_tokens,
+                    estimated=row.estimated,
+                )
+                for row in rows
+            ]
+
+    def usage_by_user(
+        self, start: date | None, end: date | None, limit: int = 100, offset: int = 0
+    ) -> list[InferenceUserUsage]:
+        """Returns each user's usage per model and source over the days, the most tokens first."""
+        start, end = self._date_range(start, end)
+        tokens = func.sum(InferenceUsage.input_tokens + InferenceUsage.output_tokens)
+        with self.model.new_session() as session:
+            rows = session.execute(
+                select(
+                    InferenceUsage.user_id,
+                    User.email,
+                    InferenceUsage.model,
+                    InferenceUsage.source,
+                    func.sum(InferenceUsage.requests),
+                    func.sum(InferenceUsage.input_tokens),
+                    func.sum(InferenceUsage.output_tokens),
+                    func.sum(InferenceUsage.estimated),
+                )
+                .join(User, User.id == InferenceUsage.user_id)
+                .where(InferenceUsage.day.between(start, end))
+                .group_by(InferenceUsage.user_id, User.email, InferenceUsage.model, InferenceUsage.source)
+                .order_by(tokens.desc(), InferenceUsage.user_id, InferenceUsage.model, InferenceUsage.source)
+                .limit(limit)
+                .offset(offset)
+            ).all()
+        return [
+            InferenceUserUsage(
+                user_id=user_id,
+                user_email=email,
+                model=model,
+                source=source,
+                requests=int(requests or 0),
+                input_tokens=int(input_tokens or 0),
+                output_tokens=int(output_tokens or 0),
+                estimated=int(estimated or 0),
+            )
+            for user_id, email, model, source, requests, input_tokens, output_tokens, estimated in rows
+        ]
+
     def _source_budgets(self) -> dict[str, int]:
         """The lowest daily_token_budget a configured service sets on each source."""
         inference_services = getattr(self.config, "inference_services", None)
@@ -252,6 +346,32 @@ class InferenceGovernance:
                 source = self.source(service)
                 budgets[source] = min(budget, budgets.get(source, budget))
         return budgets
+
+    @staticmethod
+    def _source_usage(source: str | None, used: tuple[int, ...], budget: int | None) -> InferenceSourceUsage:
+        requests, input_tokens, output_tokens, estimated = used
+        total = input_tokens + output_tokens
+        return InferenceSourceUsage(
+            source=source,
+            requests=requests,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            estimated=estimated,
+            total_tokens=total,
+            daily_token_budget=budget,
+            remaining_tokens=max(0, budget - total) if budget else None,
+            budget_percent=round(100 * total / budget, 1) if budget else None,
+        )
+
+    @staticmethod
+    def _date_range(start: date | None, end: date | None) -> tuple[date, date]:
+        end = end or now().date()
+        start = start or end - timedelta(days=29)
+        if start > end:
+            raise RequestParameterInvalidException("start_date must not be after end_date.")
+        if (end - start).days >= RETENTION_DAYS:
+            raise RequestParameterInvalidException(f"Usage is kept for {RETENTION_DAYS} days; ask for fewer days.")
+        return start, end
 
     def _validate(self) -> None:
         inference_services = getattr(self.config, "inference_services", None)

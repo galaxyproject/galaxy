@@ -282,7 +282,12 @@ class TestAgentsApiGovernance(UsesFakeAIProvider, AgentIntegrationTestCase):
     def handle_galaxy_config_kwds(cls, config):
         cls._configure_fake_ai_provider(config)
         config["inference_services"] = {
-            "error_analysis": {"rate_limit": "1/minute", "user_attribution_enabled": True},
+            "error_analysis": {
+                "rate_limit": "1/minute",
+                "user_attribution_enabled": True,
+                "source": "fake",
+                "daily_token_budget": 1000000,
+            },
             "workflow_report": {"rate_limit": "1/minute"},
         }
 
@@ -316,6 +321,48 @@ class TestAgentsApiGovernance(UsesFakeAIProvider, AgentIntegrationTestCase):
         url = self._api_url(f"chat/{workflow_id}/generate_report", use_key=True)
         requests.get(url, timeout=60)
         self._assert_status_code_is(requests.get(url, timeout=60), 429)
+
+    def test_usage_api(self):
+        self.fake_ai_provider.respond_tool_call(
+            "final_result",
+            {
+                "error_category": "resource_limits",
+                "error_severity": "high",
+                "likely_cause": "Out of memory.",
+                "solution_steps": ["Rerun with more memory"],
+                "confidence": "high",
+            },
+        )
+        default_user_id = self._get("users/current").json()["id"]
+        with self._different_user("inference-usage@galaxy.test"):
+            payload = {"query": "Killed, exit code 137"}
+            self._assert_status_code_is_ok(self._post("ai/agents/error-analysis", data=payload, json=True))
+            user_id = self._get("users/current").json()["id"]
+            usage = self._get("users/current/inference_usage").json()
+            assert [entry["source"] for entry in usage] == [None, "fake"]
+            fake = usage[1]
+            assert fake["requests"] == 1
+            assert fake["total_tokens"] == fake["input_tokens"] + fake["output_tokens"]
+            assert fake["daily_token_budget"] == 1000000
+            assert fake["remaining_tokens"] == 1000000 - fake["total_tokens"]
+            daily = self._get("users/current/inference_usage/daily").json()
+            assert [(row["scope"], row["source"], row["requests"]) for row in daily] == [
+                ("agent:error_analysis", "fake", 1)
+            ]
+            # a user cannot read someone else's usage or the overview
+            self._assert_status_code_is(self._get(f"users/{default_user_id}/inference_usage"), 400)
+            self._assert_status_code_is(self._get("inference_usage"), 403)
+        self._assert_status_code_is(self._get(f"users/{user_id}/inference_usage"), 400)
+        assert self._get(f"users/{user_id}/inference_usage", admin=True).json()[1]["requests"] == 1
+        overview = self._get("inference_usage", admin=True).json()
+        assert [(row["user_id"], row["source"], row["requests"]) for row in overview if row["user_id"] == user_id] == [
+            (user_id, "fake", 1)
+        ]
+        self._assert_status_code_is(
+            self._get("inference_usage?start_date=2026-01-02&end_date=2026-01-01", admin=True), 400
+        )
+        with self._different_user(anon=True):
+            assert self._get("users/current/inference_usage").json() == []
 
 
 # ============================================================================

@@ -4,7 +4,10 @@ from typing import (
     cast,
     TYPE_CHECKING,
 )
-from unittest.mock import patch
+from unittest.mock import (
+    MagicMock,
+    patch,
+)
 
 import pytest
 from sqlalchemy import select
@@ -12,6 +15,7 @@ from sqlalchemy import select
 from galaxy.exceptions import (
     ConfigurationError,
     InsufficientPermissionsException,
+    RequestParameterInvalidException,
     TooManyRequestsException,
 )
 from galaxy.managers.inference import (
@@ -26,6 +30,7 @@ from galaxy.model import (
     User,
     UserGroupAssociation,
 )
+from galaxy.schema.fields import Security
 from galaxy.util import now
 from galaxy.util.bunch import Bunch
 
@@ -322,9 +327,114 @@ def test_groups_not_read_without_group_budgets():
         get_user_groups.assert_not_called()
 
 
+def test_usage_today_shows_the_group_budget(tmp_path):
+    model, users = _model_with_users(tmp_path)
+    _join(model, users[0], "students")
+
+    async def record():
+        await governance.record(users[0].id, AGENT, "session", "router", "model", 100, 10)
+
+    governance = _governance(model=model, budget=1000, group_budgets={"students": 200})
+    asyncio.run(record())
+    everything = governance.usage_today(users[0].id)[0]
+    assert (everything.daily_token_budget, everything.remaining_tokens, everything.budget_percent) == (200, 90, 55)
+    governance = _governance(model=model, budget=1000, group_budgets={"students": 0})
+    everything = governance.usage_today(users[0].id)[0]
+    assert (everything.daily_token_budget, everything.remaining_tokens) == (None, None)
+
+
 def test_invalid_group_daily_token_budgets():
     for group_budgets in ({"students": -1}, {"students": "1000"}, {"students": 1.5}, {"students": True}, ["students"]):
         with pytest.raises(ConfigurationError, match="ai_group_daily_token_budgets"):
             _governance(group_budgets=group_budgets)
     with pytest.raises(ConfigurationError, match="quote it"):
         _governance(group_budgets={2024: 10})
+
+
+def test_usage_today_matches_the_budget_check(tmp_path):
+    model, users = _model_with_users(tmp_path)
+    governance = _governance(
+        {
+            "olit": {"source": "e-infra", "daily_token_budget": 100},
+            "jupyterlite": {"source": "e-infra", "daily_token_budget": 300},
+            "router": {"source": "freiburg"},
+            "static_responses": "agents.yml",
+        },
+        model=model,
+        budget=1000,
+    )
+
+    async def run():
+        await governance.record(users[0].id, PLUGIN, "session", "jupyterlite", "big", 90, 10)
+        await governance.record(users[0].id, AGENT, "session", "router", "big", 5, 5, estimated=True)
+        with pytest.raises(TooManyRequestsException):
+            await governance.admit_model_call(users[0].id, "olit")
+
+    asyncio.run(run())
+    usage = {entry.source: entry for entry in governance.usage_today(users[0].id)}
+    # sources with usage or a budget; the default server has neither
+    assert list(usage) == [None, "e-infra", "freiburg"]
+    assert (usage[None].total_tokens, usage[None].requests, usage[None].estimated) == (110, 2, 1)
+    assert (usage[None].daily_token_budget, usage[None].remaining_tokens, usage[None].budget_percent) == (1000, 890, 11)
+    e_infra = usage["e-infra"]
+    assert (e_infra.total_tokens, e_infra.daily_token_budget, e_infra.remaining_tokens, e_infra.budget_percent) == (
+        100,
+        100,
+        0,
+        100,
+    )
+    assert usage["freiburg"].daily_token_budget is None and usage["freiburg"].remaining_tokens is None
+
+
+def test_daily_usage_and_usage_by_user(tmp_path):
+    model, users = _model_with_users(tmp_path, 2)
+    governance = _governance(model=model)
+    today = now().date()
+    with model.new_session() as session:
+        session.add_all(
+            [
+                InferenceUsage(
+                    user_id=users[0].id,
+                    day=today - timedelta(days=days),
+                    scope="plugin:olit",
+                    model="big",
+                    source="e-infra",
+                    requests=1,
+                    input_tokens=10 * (days + 1),
+                    output_tokens=1,
+                    estimated=0,
+                )
+                for days in (0, 1, 40)
+            ]
+            + [
+                InferenceUsage(
+                    user_id=users[1].id,
+                    day=today,
+                    scope="agent:router",
+                    model="small",
+                    source="freiburg",
+                    requests=3,
+                    input_tokens=500,
+                    output_tokens=0,
+                    estimated=1,
+                )
+            ]
+        )
+        session.commit()
+
+    daily = governance.daily_usage(users[0].id, None, None)
+    assert [(row.day, row.input_tokens) for row in daily] == [(today, 10), (today - timedelta(days=1), 20)]
+    assert len(governance.daily_usage(users[0].id, today - timedelta(days=45), today)) == 3
+
+    with patch.object(Security, "security", MagicMock(encode_id=lambda value: f"encoded-{value}"), create=True):
+        overview = governance.usage_by_user(None, None)
+    assert [(row.user_email, row.source, row.input_tokens, row.requests) for row in overview] == [
+        ("user1@galaxy.test", "freiburg", 500, 3),
+        ("user0@galaxy.test", "e-infra", 30, 2),
+    ]
+    assert overview[0].user_id == f"encoded-{users[1].id}"
+
+    with pytest.raises(RequestParameterInvalidException):
+        governance.daily_usage(users[0].id, today, today - timedelta(days=1))
+    with pytest.raises(RequestParameterInvalidException):
+        governance.usage_by_user(today - timedelta(days=90), today)
