@@ -60,7 +60,10 @@ from galaxy.managers.base import (
     decode_id,
     security_check,
 )
-from galaxy.managers.context import ProvidesUserContext
+from galaxy.managers.context import (
+    ProvidesHistoryContext,
+    ProvidesUserContext,
+)
 from galaxy.managers.executables import artifact_class
 from galaxy.managers.tools import DynamicToolManager
 from galaxy.model import (
@@ -112,7 +115,10 @@ from galaxy.util.search import (
     parse_filters_structured,
     RawTextTerm,
 )
-from galaxy.work.context import WorkRequestContext
+from galaxy.work.context import (
+    proxy_work_context_for_history,
+    WorkRequestContext,
+)
 from galaxy.workflow.modules import (
     ConnectedInputName,
     module_factory,
@@ -1178,7 +1184,7 @@ class WorkflowContentsManager(UsesAnnotations):
                 f.write(wf_dict["yaml_content"])
 
     def _workflow_to_dict_run(
-        self, trans: ProvidesUserContext, stored: StoredWorkflow, workflow: Workflow, history: History | None = None
+        self, trans: ProvidesHistoryContext, stored: StoredWorkflow, workflow: Workflow, history: History | None = None
     ) -> dict[str, Any]:
         """
         Builds workflow dictionary used by run workflow form
@@ -1218,6 +1224,9 @@ class WorkflowContentsManager(UsesAnnotations):
         for step in workflow.steps:
             step_order_indices[step.id] = step.order_index
         step_models = []
+        history_context = proxy_work_context_for_history(
+            trans, history, workflow_building_mode=workflow_building_modes.USE_HISTORY
+        )
         for step in workflow.steps:
             assert step.module is not None
             step_model = None
@@ -1249,7 +1258,7 @@ class WorkflowContentsManager(UsesAnnotations):
                 inputs = step.module.get_runtime_inputs(step, connections=step.output_connections)
                 input_dicts = []
                 for input in inputs.values():
-                    input_dict = input.to_dict(trans)
+                    input_dict = input.to_dict(history_context)
                     # Frontend paginates ``data`` / ``data_collection`` workflow
                     # input dropdowns directly against ``/api/histories/{id}/contents``;
                     # ship the precomputed accept-set (formats ∪ implicit-conversion
