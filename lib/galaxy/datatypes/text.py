@@ -680,6 +680,20 @@ class CytoscapeJson(Json):
         return False
 
 
+GEOJSON_GEOMETRY_TYPES = (
+    "GeometryCollection",
+    "LineString",
+    "MultiLineString",
+    "MultiPoint",
+    "MultiPolygon",
+    "Point",
+    "Polygon",
+)
+GEOJSON_GEOMETRY_PATHS = ("type", "geometry.type", "features.item.geometry.type")
+GEOJSON_PROPERTIES_PATHS = ("properties", "features.item.properties")
+GEOJSON_PROPERTY_TYPE_ORDER = ("int", "float", "list", "str")
+
+
 @build_sniff_from_prefix
 class GeoJson(Json):
     """
@@ -688,11 +702,72 @@ class GeoJson(Json):
     """
 
     file_ext = "geojson"
+    MetadataElement(
+        name="geometry_types",
+        default=[],
+        desc="Geometry types",
+        readonly=True,
+        visible=False,
+        optional=True,
+        no_value=[],
+    )
+    MetadataElement(
+        name="property_names",
+        default=[],
+        desc="Feature property names",
+        readonly=True,
+        visible=False,
+        optional=True,
+        no_value=[],
+    )
+    MetadataElement(
+        name="property_types",
+        default=[],
+        desc="Feature property types",
+        readonly=True,
+        visible=False,
+        optional=True,
+        no_value=[],
+    )
 
     def set_peek(self, dataset: DatasetProtocol, **kwd) -> None:
         super().set_peek(dataset)
         if not dataset.dataset.purged:
             dataset.blurb = "GeoJSON"
+
+    def set_meta(self, dataset: DatasetProtocol, overwrite: bool = True, **kwd) -> None:
+        """
+        Store the geometry types and the feature property names and types.
+        """
+        super().set_meta(dataset, overwrite=overwrite, **kwd)
+        if dataset.has_data():
+            geometry_types = set()
+            property_types: dict[str, set[str]] = {}
+            property_name = None
+            try:
+                with open(dataset.get_file_name(), "rb") as fh:
+                    for prefix, event, value in ijson.parse(fh):
+                        if property_name is not None:
+                            if event == "number":
+                                property_types[property_name].add("int" if isinstance(value, int) else "float")
+                            elif event == "start_array":
+                                property_types[property_name].add("list")
+                            elif event != "null":
+                                property_types[property_name].add("str")
+                            property_name = None
+                        if event == "string" and prefix in GEOJSON_GEOMETRY_PATHS and value in GEOJSON_GEOMETRY_TYPES:
+                            geometry_types.add(value)
+                        elif event == "map_key" and prefix in GEOJSON_PROPERTIES_PATHS:
+                            property_types.setdefault(value, set())
+                            property_name = value
+                dataset.metadata.geometry_types = sorted(geometry_types)
+                dataset.metadata.property_names = list(property_types)
+                dataset.metadata.property_types = [
+                    max(types, key=GEOJSON_PROPERTY_TYPE_ORDER.index, default="str")
+                    for types in property_types.values()
+                ]
+            except ijson.JSONError:
+                log.warning("Could not parse GeoJSON metadata from %s", dataset.get_file_name())
 
     def sniff_prefix(self, file_prefix: FilePrefix) -> bool:
         """
