@@ -1,7 +1,10 @@
 import random
 
 import pytest
-from sqlalchemy import inspect
+from sqlalchemy import (
+    inspect,
+    update,
+)
 
 from galaxy import model as m
 from galaxy.model.unittest_utils.db_helpers import get_hdca_by_name
@@ -387,3 +390,109 @@ def test_ok_to_edit_metadata_ldda_in_use(session, make_ldda, make_job, add_assoc
     session.commit()
 
     assert ldda.ok_to_edit_metadata()
+
+
+PAUSE_MESSAGE = "Execution of this dataset's job is paused"
+
+
+def test_job_info_follows_the_info_of_outputs_and_copies(session, make_job, make_history, make_hda, make_ldda):
+    job = make_job()
+    output = make_hda(history=make_history(), create_dataset=True, sa_session=session, info="my info")
+    job.add_output_dataset("out_file1", output)
+    library_output = make_ldda(create_dataset=True, sa_session=session)
+    job.add_output_library_dataset("out_file2", library_output)
+    copy = output.copy()
+    copy.info = "info of the copy"
+
+    job.show_info(PAUSE_MESSAGE)
+
+    assert (job.info, output.info, library_output.info, copy.info) == (
+        PAUSE_MESSAGE,
+        f"my info\n{PAUSE_MESSAGE}",
+        PAUSE_MESSAGE,
+        f"info of the copy\n{PAUSE_MESSAGE}",
+    )
+
+
+def test_job_info_follows_info_edited_since_the_output_was_loaded(session, make_job, make_history, make_hda):
+    job = make_job()
+    output = make_hda(history=make_history(), create_dataset=True, sa_session=session, info="info at load")
+    job.add_output_dataset("out_file1", output)
+    session.commit()
+    assert output.info == "info at load"
+    # Edited by another request
+    session.execute(
+        update(m.HistoryDatasetAssociation)
+        .where(m.HistoryDatasetAssociation.id == output.id)
+        .values(info="my info")
+        .execution_options(synchronize_session=False)
+    )
+
+    job.show_info(PAUSE_MESSAGE)
+
+    assert output.info == f"my info\n{PAUSE_MESSAGE}"
+
+
+def test_job_info_replaces_the_previous_job_info_on_outputs(session, make_job, make_history, make_hda):
+    job = make_job()
+    output = make_hda(history=make_history(), create_dataset=True, sa_session=session, info="my info")
+    job.add_output_dataset("out_file1", output)
+    job.show_info("Resubmitted because the job ran out of memory.")
+
+    job.show_info("Resubmitted because the job ran out of time.")
+
+    assert output.info == "my info\nResubmitted because the job ran out of time."
+
+
+def test_resume_removes_the_pause_message_and_keeps_edited_info(session, make_job, make_history, make_hda, make_ldda):
+    job = make_job()
+    output = make_hda(history=make_history(), create_dataset=True, sa_session=session)
+    job.add_output_dataset("out_file1", output)
+    library_output = make_ldda(create_dataset=True, sa_session=session)
+    job.add_output_library_dataset("out_file2", library_output)
+    copy = output.copy()
+    job.show_info(PAUSE_MESSAGE)
+    job.state = m.Job.states.PAUSED
+    output.state = m.Dataset.states.PAUSED
+    # Edited while the job was paused
+    output.info = f"my info\n{PAUSE_MESSAGE}"
+
+    job.resume()
+
+    assert (job.state, job.info, output.info, library_output.info, copy.info) == (
+        m.Job.states.NEW,
+        None,
+        "my info",
+        None,
+        None,
+    )
+
+
+def test_resume_of_job_paused_without_info_clears_the_info_of_outputs(session, make_job, make_history, make_hda):
+    job = make_job()
+    job.state = m.Job.states.PAUSED
+    output = make_hda(history=make_history(), create_dataset=True, sa_session=session, info=PAUSE_MESSAGE)
+    output.state = m.Dataset.states.PAUSED
+    job.add_output_dataset("out_file1", output)
+    copy = output.copy()
+
+    job.resume()
+
+    assert (output.info, copy.info) == (None, None)
+
+
+def test_state_change_keeps_the_info_of_outputs(session, make_job, make_history, make_hda):
+    job = make_job()
+    output = make_hda(history=make_history(), create_dataset=True, sa_session=session, info="my info")
+    job.add_output_dataset("out_file1", output)
+    job.show_info("Resubmitted because the job ran out of memory.")
+    session.commit()
+    output.info = "edited after the resubmission"
+    session.commit()
+
+    job.state = m.Job.states.RUNNING
+    job.update_output_states(supports_skip_locked=False)
+    session.commit()
+    session.refresh(output)
+
+    assert output.info == "edited after the resubmission"

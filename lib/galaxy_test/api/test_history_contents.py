@@ -582,11 +582,18 @@ class TestHistoryContentsApi(ApiTestCase):
 
     @requires_new_user
     @skip_without_tool("cat_data_and_sleep")
-    def test_set_edit_keeps_name_info_and_annotation_edited_while_job_runs(self):
+    def test_set_edit_keeps_name_info_and_annotation_edited_before_job_finishes(self):
         email = "running-output-edit@test.galaxyproject.org"
         with self._different_user(email):
             history_id = self.dataset_populator.new_history()
-            output_id = self._start_sleeping_job(history_id)
+            # The job waits for the sleeping job, so the edit lands before it is queued and it then goes through
+            # every state change.
+            run = self.dataset_populator.run_tool(
+                "cat_data_and_sleep",
+                {"sleep_time": 0, "input1": {"src": "hda", "id": self._start_sleeping_job(history_id)}},
+                history_id,
+            )
+            output_id = run["outputs"][0]["id"]
         with self._browser_session(email) as session:
             form = session.get(urllib.parse.urljoin(self.url, f"dataset/get_edit?dataset_id={output_id}")).json()
             edit_response = session.put(
@@ -594,7 +601,7 @@ class TestHistoryContentsApi(ApiTestCase):
                 json={
                     "dataset_id": output_id,
                     "operation": "attributes",
-                    "name": "renamed while running",
+                    "name": "renamed before job finished",
                     "info": "my info",
                     "annotation": "my annotation",
                 },
@@ -604,12 +611,12 @@ class TestHistoryContentsApi(ApiTestCase):
             output = self.dataset_populator.get_history_dataset_details(history_id, content_id=output_id)
 
         assert (output["name"], output["misc_info"], output["annotation"]) == (
-            "renamed while running",
+            "renamed before job finished",
             "my info",
             "my annotation",
         )
         assert edit_response.json() == {"status": "success", "message": "Attributes updated."}
-        # Only name, info and annotation are offered while the job runs; metadata waits for it to finish.
+        # Only name, info and annotation are offered before the job finishes; metadata waits for it.
         assert form["in_use"] is True
         assert [field["name"] for field in form["attribute_inputs"]] == ["name", "info", "annotation"]
 
@@ -659,6 +666,49 @@ class TestHistoryContentsApi(ApiTestCase):
             form = session.get(urllib.parse.urljoin(self.url, f"dataset/get_edit?dataset_id={copy['id']}")).json()
 
         assert (paused_output["state"], form["in_use"]) == ("paused", True)
+
+    @requires_new_user
+    @skip_without_tool("cat_data_and_sleep")
+    def test_pause_message_follows_info_edited_before_the_job_paused(self):
+        email = "paused-output-info-edit@test.galaxyproject.org"
+        with self._different_user(email):
+            history_id = self.dataset_populator.new_history()
+            deleted_input = self.dataset_populator.new_dataset(history_id, content="1\t2\n", wait=True)
+            run = self.dataset_populator.run_tool(
+                "cat1",
+                {
+                    "input1": {"src": "hda", "id": self._start_sleeping_job(history_id)},
+                    "queries_0|input2": {"src": "hda", "id": deleted_input["id"]},
+                },
+                history_id,
+            )
+            output_id = run["outputs"][0]["id"]
+        with self._browser_session(email) as session:
+            edit_response = session.put(
+                urllib.parse.urljoin(self.url, "dataset/set_edit"),
+                json={"dataset_id": output_id, "operation": "attributes", "name": "cat1 output", "info": "my info"},
+            )
+        with self._different_user(email):
+            # The job pauses once the sleeping job finishes, as one of its inputs is deleted.
+            self.dataset_populator.delete_dataset(history_id, deleted_input["id"])
+            self.dataset_populator.wait_for_history_jobs(history_id)
+            paused = self.dataset_populator.get_history_dataset_details(history_id, content_id=output_id, wait=False)
+            undelete_response = self._put(
+                f"histories/{history_id}/contents/{deleted_input['id']}", data={"deleted": False}, json=True
+            )
+            resume_response = self._put(f"jobs/{run['jobs'][0]['id']}/resume")
+            self.dataset_populator.wait_for_history(history_id, assert_ok=True)
+            resumed = self.dataset_populator.get_history_dataset_details(history_id, content_id=output_id)
+
+        assert edit_response.json() == {"status": "success", "message": "Attributes updated."}
+        self._assert_status_code_is(undelete_response, 200)
+        self._assert_status_code_is(resume_response, 200)
+        pause_message = (
+            f"Input dataset '{deleted_input['name']}' was deleted before the job started. "
+            "To resume this job fix the input dataset(s)."
+        )
+        assert (paused["state"], paused["misc_info"]) == ("paused", f"my info\n{pause_message}")
+        assert resumed["misc_info"] == "my info"
 
     def _start_sleeping_job(self, history_id: str) -> str:
         """Run a job that keeps running for a few seconds and return the id of its output."""
