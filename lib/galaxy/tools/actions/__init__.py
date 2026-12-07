@@ -775,76 +775,69 @@ class DefaultToolAction(ToolAction):
 
         child_dataset_names: set[str] = set()
 
+        def known_element_identifiers(output, create_element) -> list[dict[str, Any]]:
+            """Build the element identifiers of an output collection whose structure is known up front."""
+            element_identifiers: list[dict[str, Any]] = []
+            known_outputs = output.known_outputs(input_collections, app.dataset_collection_manager.type_registry)
+            # Just to echo TODO elsewhere - this should be restructured to allow
+            # nested collections.
+            for output_part_def in known_outputs:
+                # Add elements to top-level collection, unless nested...
+                current_element_identifiers = element_identifiers
+                current_collection_type = output.structure.collection_type
+                assert current_collection_type
+
+                for parent_id in output_part_def.parent_ids or []:
+                    # Get subcollection type
+                    # TODO: replace following line with formal abstractions for doing this.
+                    current_collection_type = current_collection_type.partition(":")[2]
+                    name_to_index = {value["name"]: index for (index, value) in enumerate(current_element_identifiers)}
+                    if parent_id not in name_to_index:
+                        if parent_id not in current_element_identifiers:
+                            index = len(current_element_identifiers)
+                            current_element_identifiers.append(
+                                dict(
+                                    name=parent_id,
+                                    collection_type=current_collection_type,
+                                    src="new_collection",
+                                    element_identifiers=[],
+                                )
+                            )
+                        else:
+                            index = name_to_index[parent_id]
+                    current_element_identifiers = current_element_identifiers[index]["element_identifiers"]
+
+                current_element_identifiers.append(
+                    {
+                        "__object__": create_element(output_part_def),
+                        "name": output_part_def.element_identifier,
+                    }
+                )
+            return element_identifiers
+
+        def handle_collection_part(output_part_def):
+            effective_output_name = output_part_def.effective_output_name
+            child_dataset_names.add(effective_output_name)
+            element = handle_output(effective_output_name, output_part_def.output_def, hidden=True)
+            history.stage_addition(element)
+            # TODO: this shouldn't exist in the top-level of the history at all
+            # but for now we are still working around that by hiding the contents
+            # there.
+            # Following hack causes dataset to no be added to history...
+            trans.sa_session.add(element)
+            return element
+
         for name, output in planner.included_outputs():
             handle_output_timer = ExecutionTimer()
             if tool_output_is_collection(output):  # Only XML tools include collections in tool.outputs
                 if completed_job and dataset_collection_elements and name in dataset_collection_elements:
                     # Output collection is mapped over and has already been copied from original job
                     continue
-                collections_manager = app.dataset_collection_manager
-                element_identifiers: list[dict[str, str | list[dict[str, str | list[Any]]]]] = []
-                # mypy doesn't yet support recursive type definitions
-                known_outputs = output.known_outputs(input_collections, collections_manager.type_registry)
-                # Just to echo TODO elsewhere - this should be restructured to allow
-                # nested collections.
-                for output_part_def in known_outputs:
-                    # Add elements to top-level collection, unless nested...
-                    current_element_identifiers = element_identifiers
-                    current_collection_type = output.structure.collection_type
-                    assert current_collection_type
-
-                    for parent_id in output_part_def.parent_ids or []:
-                        # Get subcollection type
-                        # TODO: replace following line with formal abstractions for doing this.
-                        current_collection_type = current_collection_type.partition(":")[2]
-                        name_to_index = {
-                            value["name"]: index for (index, value) in enumerate(current_element_identifiers)
-                        }
-                        if parent_id not in name_to_index:
-                            if parent_id not in current_element_identifiers:
-                                index = len(current_element_identifiers)
-                                current_element_identifiers.append(
-                                    dict(
-                                        name=parent_id,
-                                        collection_type=current_collection_type,
-                                        src="new_collection",
-                                        element_identifiers=[],
-                                    )
-                                )
-                            else:
-                                index = name_to_index[parent_id]
-                        current_element_identifiers = cast(
-                            list[
-                                dict[
-                                    str,
-                                    str | list[dict[str, str | list[Any]]],
-                                ]
-                            ],
-                            current_element_identifiers[index]["element_identifiers"],
-                        )
-
-                    effective_output_name = output_part_def.effective_output_name
-                    child_dataset_names.add(effective_output_name)
-                    element = handle_output(effective_output_name, output_part_def.output_def, hidden=True)
-                    history.stage_addition(element)
-                    # TODO: this shouldn't exist in the top-level of the history at all
-                    # but for now we are still working around that by hiding the contents
-                    # there.
-                    # Following hack causes dataset to no be added to history...
-                    trans.sa_session.add(element)
-                    current_element_identifiers.append(
-                        {
-                            "__object__": element,
-                            "name": output_part_def.element_identifier,
-                        }
-                    )
-
                 if output.dynamic_structure:
-                    assert not element_identifiers  # known_outputs must have been empty
-                    element_kwds = dict(elements=collections_manager.ELEMENTS_UNINITIALIZED)
+                    element_kwds = dict(elements=app.dataset_collection_manager.ELEMENTS_UNINITIALIZED)
                 else:
                     element_kwds = dict(
-                        element_identifiers=element_identifiers,
+                        element_identifiers=known_element_identifiers(output, handle_collection_part),
                         fields=output.structure.fields,
                     )
                 output_collections.create_collection(
@@ -1432,7 +1425,7 @@ class OutputCollections:
             check_elements(elements)
 
         if self.dataset_collection_elements is not None:
-            dc = collections_manager.create_dataset_collection(
+            dc = app.dataset_collection_manager.create_dataset_collection(
                 self.trans, collection_type=collection_type, **element_kwds
             )
             if name in self.dataset_collection_elements:
