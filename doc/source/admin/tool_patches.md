@@ -27,7 +27,7 @@ A directory that isn't a valid collection is logged at error level (`tool patche
 
 ### Several collections
 
-`tool_patch_paths` is ordered. For each tool version, the first listed collection that has a file for that tool supplies its patch, and later collections are ignored for that tool. To override the project's patch for one tool, put your own collection first. Any file for the tool counts, even one that doesn't apply to the installed tool or fails to load, so such a file keeps a later collection's patch off that tool. Galaxy then loads the tool unpatched and logs a warning (`tool patches: ... loads unpatched: ... shadows ...`); the tool API shows no `patches` for it. Relative paths resolve against Galaxy's `config_dir`, the directory that holds `galaxy.yml` by default. The entry `builtin` names a collection packaged with Galaxy, which holds no patches in this release.
+`tool_patch_paths` is ordered. For each tool version, the first listed collection that has a file for that tool supplies its patch, and later collections' patches are ignored for that tool (their [checks](#checks) still run). To override the project's patch for one tool, put your own collection first. Any file for the tool counts, even one that doesn't apply to the installed tool or fails to load, so such a file keeps a later collection's patch off that tool. When the first collection's file gives no patch state at all (it fails to load, say), Galaxy loads the tool unpatched, logs a warning (`tool patches: ... loads unpatched: ... shadows ...`), and the tool API lists each later collection's file for the tool as `shadowed`. Relative paths resolve against Galaxy's `config_dir`, the directory that holds `galaxy.yml` by default. The entry `builtin` names a collection packaged with Galaxy, which holds no patches in this release.
 
 ## Release gating
 
@@ -44,6 +44,18 @@ Two options limit which patches Galaxy applies. A patch over either limit is not
 
 A patch at `identical` leaves job outputs byte-identical, so every setting allows it. The full descriptions are in [Configuration Options](options.rst).
 
+## Checks
+
+A patch file with security changes can also carry checks: what must be absent from, or present in, the loaded tool once the problem its patch fixes is gone. Unlike patches, checks come from every listed collection with a file for the tool, including shadowed collections and files Galaxy couldn't apply. They run on the tool as Galaxy finally loads it, after patching and macro expansion, whatever fixed it or left it unfixed: that collection's patch, your own collection listed first, an edit of the tool, or an upgrade.
+
+When a collection's check fails, the problem its patch fixes is still present in the loaded tool, and the tool gets the patch state `exposed`, naming that collection, its patch file and the failing checks' reasons. Galaxy still loads the tool and runs its jobs as usual, and each process logs one warning per tool:
+
+```
+tool patches: <owner>/<repo>/<tool_id>/<version> is exposed: <collection> <collection_version> <patch_file> fails "<reason>"
+```
+
+To clear it, get the fix onto the tool: list that collection before the one that shadows it, or fix your own collection's file for the tool; upgrade the tool to a version with the fix; or fix the tool some other way. A `mismatch` whose checks pass means the tool was fixed some other way. How checks are written is part of the [patch file format](https://galaxyproject.github.io/tool-patches/#/docs/format).
+
 ## Checking what applied
 
 The outcome for each patched tool is its **patch state**:
@@ -55,14 +67,16 @@ The outcome for each patched tool is its **patch state**:
 | `mismatch` | The installed tool's content differs from what the patch was written for, so it loads unpatched. | Update the repository to its latest installable revision at that version. If it persists, report it to the collection. |
 | `skipped` | Every compat change in the file is for a later Galaxy release (see [Release gating](#release-gating)). | Nothing. |
 | `advisory` | Nothing was applied. Either a policy limit held the patch back, or the collection has an advisory for this tool version instead of a patch. | Follow the advisory's message, which may ask you to raise a limit or upgrade the tool. |
+| `exposed` | A collection's check found the problem its patch fixes still present in the loaded tool (see [Checks](#checks)). The tool loads as usual. | Get that collection's fix onto the tool, upgrade the tool, or fix it otherwise. |
+| `shadowed` | An earlier collection supplies this tool's patch but its file gave no patch state (it fails to load, say), so this later collection's file was not applied (see [Several collections](#several-collections)). | Fix or remove the earlier collection's file, or reorder `tool_patch_paths`. |
 
-Galaxy logs each state as the tool loads: `applied` at info level (as a warning while the patch file's advisory is still open), `mismatch` and `advisory` as warnings, and the others at debug level. The lines start with `tool patches:` and name the tool (by Tool Shed owner, repository, tool id and version), the collection and the patch file:
+Galaxy logs each state as the tool loads: `applied` at info level (as a warning while the patch file's advisory is still open), `mismatch` and `advisory` as warnings, and the others at debug level; an `exposed` tool also gets the warning described in [Checks](#checks). The lines start with `tool patches:` and name the tool (by Tool Shed owner, repository, tool id and version), the collection and the patch file:
 
 ```
 tool patches: <owner>/<repo>/<tool_id>/<version> compat patch applied from galaxyproject/tool-patches:patches/<owner>/<repo>/<tool_id>/<version>.yml
 ```
 
-Admins also see the states in the tool API. `GET /api/tools/{tool_id}` adds a `patches` list for a patched tool, with one entry per kind of change the patch file makes, giving `state`, `kind`, the supplying `collection`, the patch file's `path`, any `advisory`, and any later collections it `shadowed`. Other users never see `patches`.
+Admins also see the states in the tool API. `GET /api/tools/{tool_id}` adds a `patches` list for a patched tool, with one entry per kind of change the patch file makes and one per `exposed` or `shadowed` file, giving `state`, `kind`, the `collection` and patch file `path` the entry comes from, any `advisory`, and any later collections the supplying collection `shadowed`. For a patch file with checks, `checks` is `passed` or `failed` and `failed_checks` lists the failing checks' reasons. Other users never see `patches`.
 
 The patch file named by `path`, inside the collection, says what the patch changes and which jobs it affects.
 
