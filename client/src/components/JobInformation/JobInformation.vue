@@ -235,7 +235,7 @@ function onJobInfoLeave(el: Element, done: () => void) {
                         @enter="onJobInfoEnter"
                         @after-enter="onJobInfoAfterEnter"
                         @leave="onJobInfoLeave">
-                        <GAlert v-if="error" variant="danger">{{ errorMessageAsString(error) }}</GAlert>
+                        <GAlert v-if="error && !job" variant="danger">{{ errorMessageAsString(error) }}</GAlert>
                         <div
                             v-else-if="!job"
                             key="skeleton"

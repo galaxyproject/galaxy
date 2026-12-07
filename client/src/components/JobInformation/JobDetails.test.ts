@@ -32,7 +32,7 @@ describe("JobDetails", () => {
         expect(wrapper.text()).toContain("Traceback (most recent call last): ...");
     });
 
-    it("mounts no fetching children when the job fails to load", async () => {
+    it("mounts no parameters or metrics when the job fails to load", async () => {
         server.use(
             http.get("/api/jobs/{job_id}", ({ response }) =>
                 response.untyped(HttpResponse.json({ err_msg: "Invalid id" }, { status: 400 })),
@@ -43,15 +43,13 @@ describe("JobDetails", () => {
             global: {
                 ...localVue,
                 plugins: [createTestingPinia({ createSpy: vi.fn, stubActions: false })],
-                stubs: { JobInformation: true, JobParameters: true, JobMetrics: true },
+                stubs: { JobParameters: true, JobMetrics: true },
             },
         });
         await flushPromises();
 
-        expect(wrapper.text()).toContain("Invalid id");
-        ["JobInformation", "JobParameters", "JobMetrics"].forEach((name) =>
-            expect(wrapper.findComponent({ name }).exists()).toBe(false),
-        );
+        expect(wrapper.findComponent({ name: "JobInformation" }).text()).toContain("Invalid id");
+        ["JobParameters", "JobMetrics"].forEach((name) => expect(wrapper.findComponent({ name }).exists()).toBe(false));
     });
 
     it("keeps the loaded job mounted when a later poll fails", async () => {
