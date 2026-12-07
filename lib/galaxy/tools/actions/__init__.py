@@ -63,8 +63,10 @@ from galaxy.tools.execute import (
 )
 from galaxy.tools.execution_helpers import (
     filter_output,
+    implicitly_converted_dataset,
     on_text_for_dataset_and_collections,
     ToolExecutionCache,
+    UNRESOLVED_EXTENSIONS,
 )
 from galaxy.tools.job_parameters import (
     CHROM_INFO,
@@ -213,21 +215,14 @@ class DefaultToolAction(ToolAction):
 
                 data = getattr(data, "hda", data)
 
-                direct_match, target_ext, converted_dataset = data.find_conversion_destination(formats)
-                if not direct_match and target_ext:
-                    element_identifier = getattr(data, "element_identifier", None)
-                    if converted_dataset:
-                        data = converted_dataset
-                    else:
-                        data = data.get_converted_dataset(
-                            trans,
-                            target_ext,
-                            target_context=param_values,
-                            history=history,
-                            use_cached_job=param_values.get("__use_cached_job__", False),
-                        )
-                    if element_identifier is not None:
-                        data.element_identifier = element_identifier
+                data = implicitly_converted_dataset(
+                    trans,
+                    data,
+                    formats,
+                    target_context=param_values,
+                    history=history,
+                    use_cached_job=param_values.get("__use_cached_job__", False),
+                )
 
                 input_name = prefixed_name
                 # Checked security of whole collection all at once if mapping over this input, else
@@ -354,7 +349,7 @@ class DefaultToolAction(ToolAction):
                 conversion_required = False
                 for ext in extensions:
                     if ext:
-                        if ext in ("auto", "_sniff_"):
+                        if ext in UNRESOLVED_EXTENSIONS:
                             # A member that finished without resolving its datatype
                             # must not hide another one that may still resolve.
                             dependencies = input_readiness_dependencies(

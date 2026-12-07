@@ -3130,6 +3130,23 @@ class TestToolsApi(ApiTestCase, TestsTools):
         assert len(implicit_collections) == 2
         self._check_implicit_collection_populated(create)
 
+    @skip_without_tool("output_filter_on_converted_input_ext")
+    def test_map_over_with_output_filter_on_converted_input(self, history_id):
+        # The jobs get the tabular conversion of the fasta inputs, so they create out_tabular and not out_txt.
+        hdca = self.dataset_collection_populator.create_list_of_named_datasets(
+            history_id, [("A", ">A\nACGT\n"), ("B", ">B\nACGT\n")], ext="fasta"
+        )
+        inputs = {
+            "input_1": {"batch": True, "values": [{"src": "hdca", "id": hdca["id"]}]},
+        }
+        create = self._run("output_filter_on_converted_input_ext", history_id, inputs, assert_ok=True)
+        assert len(create["jobs"]) == 2
+        assert [c["output_name"] for c in create["implicit_collections"]] == ["out_tabular"]
+        self._check_implicit_collection_populated(create)
+        self.dataset_populator.wait_for_history(history_id, assert_ok=True)
+        # Each input is converted once.
+        assert len(self.dataset_populator.history_jobs_for_tool(history_id, "CONVERTER_fasta_to_tabular")) == 2
+
     @skip_without_tool("Cut1")
     def test_map_over_with_complex_output_actions(self, history_id):
         hdca_id = self._bed_list(history_id)

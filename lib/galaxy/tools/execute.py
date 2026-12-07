@@ -22,6 +22,7 @@ from boltons.iterutils import remap
 from packaging.version import Version
 
 from galaxy import model
+from galaxy.datatypes.data import DatatypeConverterNotFoundException
 from galaxy.exceptions import (
     ToolInputsNotOKException,
     ToolInputsNotReadyException,
@@ -44,11 +45,14 @@ from galaxy.tool_util.parameters.state import (
 from galaxy.tool_util.parser import ToolOutputCollectionPart
 from galaxy.tools.execution_helpers import (
     filter_output,
+    implicitly_converted_dataset,
     on_text_for_dataset_and_collections,
     ToolExecutionCache,
+    UNRESOLVED_EXTENSIONS,
 )
 from galaxy.tools.job_parameters import DATA_MANAGER_MODE
 from galaxy.tools.parameters import visit_input_values
+from galaxy.tools.parameters.basic import DataToolParameter
 from galaxy.tools.parameters.workflow_utils import (
     is_runtime_value,
     NO_REPLACEMENT,
@@ -75,9 +79,16 @@ BATCH_EXECUTION_MESSAGE = "Created ${job_count} job(s) for tool ${tool_id} reque
 
 CompletedJobsT = dict[int, model.Job | None]
 JobCallbackT: TypeAlias = Callable
+SetJobParamsT: TypeAlias = Callable[[dict[str, Any]], None]
 WorkflowResourceParametersT = dict[str, Any]
 DatasetCollectionElementsSliceT = dict[str, model.DatasetCollectionElement]
 DEFAULT_USE_CACHED_JOB = False
+# Raised before a conversion job is created.
+CONVERSION_NOT_POSSIBLE_EXCEPTIONS = (
+    model.NoConverterException,
+    model.ConverterDependencyException,
+    DatatypeConverterNotFoundException,
+)
 DEFAULT_PREFERRED_OBJECT_STORE_ID: str | None = None
 DEFAULT_RERUN_REMAP_JOB_ID: int | None = None
 DEFAULT_JOB_CALLBACK: JobCallbackT | None = None
@@ -307,11 +318,8 @@ def _execute(
         )
     execution_cache = ToolExecutionCache(trans)
 
-    def execute_single_job(execution_slice: "ExecutionSlice", completed_job: model.Job | None, skip: bool = False):
-        job_timer = tool.app.execution_timer_factory.get_timer(
-            "internals.galaxy.tools.execute.job_single", SINGLE_EXECUTION_SUCCESS_MESSAGE
-        )
-        params = execution_slice.param_combination
+    def set_job_params(params: dict[str, Any]) -> None:
+        """Set the parameters every job of this execution gets on top of its own state."""
         request_state = mapping_params.param_template
         if DATA_MANAGER_MODE in request_state:
             params[DATA_MANAGER_MODE] = request_state[DATA_MANAGER_MODE]
@@ -331,6 +339,13 @@ def _execute(
             del params["__workflow_resource_params__"]
         if validate_outputs:
             params["__validate_outputs__"] = True
+
+    def execute_single_job(execution_slice: "ExecutionSlice", completed_job: model.Job | None, skip: bool = False):
+        job_timer = tool.app.execution_timer_factory.get_timer(
+            "internals.galaxy.tools.execute.job_single", SINGLE_EXECUTION_SUCCESS_MESSAGE
+        )
+        params = execution_slice.param_combination
+        set_job_params(params)
         job, result = tool.handle_single_execution(
             trans,
             rerun_remap_job_id,
@@ -378,7 +393,9 @@ def _execute(
             except ToolInputsNotOKException as e:
                 execution_tracker.record_error(e)
 
-    execution_tracker.ensure_implicit_collections_populated(history, mapping_params.param_template, tool_request)
+    execution_tracker.ensure_implicit_collections_populated(
+        history, mapping_params.param_template, tool_request, set_job_params
+    )
     job_count = len(execution_tracker.param_combinations)
 
     jobs_executed = 0
@@ -722,15 +739,19 @@ class ExecutionTracker:
         mapped_output_structure = mapping_structure.multiply(output_structure)
         return mapped_output_structure
 
-    def ensure_implicit_collections_populated(self, history, params, tool_request: ToolRequest | None):
+    def ensure_implicit_collections_populated(
+        self, history, params, tool_request: ToolRequest | None, set_job_params: SetJobParamsT
+    ):
         if not self.collection_info:
             return
 
         history = history or self.tool.get_default_history_by_trans(self.trans)
         # params = param_combinations[0] if param_combinations else mapping_params.param_template
-        self.precreate_output_collections(history, params, tool_request)
+        self.precreate_output_collections(history, params, tool_request, set_job_params)
 
-    def precreate_output_collections(self, history, params, tool_request: ToolRequest | None):
+    def precreate_output_collections(
+        self, history, params, tool_request: ToolRequest | None, set_job_params: SetJobParamsT
+    ):
         # params is just one sample tool param execution with parallelized
         # collection replaced with a specific dataset. Need to replace this
         # with the collection and wrap everything up so can evaluate output
@@ -771,6 +792,10 @@ class ExecutionTracker:
                 no_replacement_value=NO_REPLACEMENT,
             )
 
+        # Like a job, so that a conversion started here is the one the first job starts otherwise.
+        set_job_params(example_params)
+        example_params.pop("__when_value__", None)
+        self._replace_data_inputs_with_job_datasets(example_params, history)
         for output_name, output in self.tool.outputs.items():
             if filter_output(self.tool, output, example_params):
                 continue
@@ -800,6 +825,43 @@ class ExecutionTracker:
         trans.sa_session.commit()
         self.implicit_collections = collection_instances
         self._implicit_collection_jobs = implicit_collection_jobs
+
+    def _replace_data_inputs_with_job_datasets(self, params: dict[str, Any], history: model.History) -> None:
+        """Replace the data inputs in ``params`` with the datasets a job gets for them.
+
+        A workflow step maps over collection elements, and a job gets the dataset
+        of its element. If an input does not accept the format of a dataset, a job
+        gets the implicit conversion of that dataset. An output filter that reads
+        an input, e.g. ``input.ext``, gives the same result as in the jobs only on
+        these datasets. On a collection element it fails, which keeps the output.
+        """
+        use_cached_job = params.get("__use_cached_job__", False)
+
+        def job_dataset(param: DataToolParameter, value: Any) -> Any:
+            if isinstance(value, model.DatasetCollectionElement) and value.hda:
+                if value.hda.ext in UNRESOLVED_EXTENSIONS:
+                    # A step delayed after this keeps its output collections, and its jobs
+                    # get the resolved datatype. Leave the element, which keeps the outputs.
+                    return value
+                value = value.hda
+            if isinstance(value, model.DatasetInstance):
+                try:
+                    value = implicitly_converted_dataset(
+                        self.trans, value, param.formats, params, history, use_cached_job
+                    )
+                except CONVERSION_NOT_POSSIBLE_EXCEPTIONS as e:
+                    # The job that gets this input fails on the same error and reports it.
+                    log.debug("Cannot convert an input of tool %s for its output filters: %s", self.tool.id, e)
+            return value
+
+        def visitor(input, value, **kwargs):
+            if not isinstance(input, DataToolParameter):
+                return None
+            if isinstance(value, list):
+                return [job_dataset(input, v) for v in value]
+            return job_dataset(input, value)
+
+        visit_input_values(self.tool.inputs, params, visitor)
 
     @property
     def implicit_collection_jobs(self) -> model.ImplicitCollectionJobs | None:
@@ -1028,7 +1090,9 @@ class WorkflowStepExecutionTracker(ExecutionTracker):
 
             yield ExecutionSlice(job_index, param_combination, validated_param_combination, dataset_collection_elements)
 
-    def ensure_implicit_collections_populated(self, history, params, tool_request: ToolRequest | None):
+    def ensure_implicit_collections_populated(
+        self, history, params, tool_request: ToolRequest | None, set_job_params: SetJobParamsT
+    ):
         if not self.collection_info:
             return
 
@@ -1036,7 +1100,7 @@ class WorkflowStepExecutionTracker(ExecutionTracker):
         # A step delayed after precreating its output collections stays new, so reuse
         # the collections of that attempt instead of adding another set to the history.
         if self.invocation_step.is_new and not self.invocation_step.output_dataset_collections:
-            self.precreate_output_collections(history, params, tool_request)
+            self.precreate_output_collections(history, params, tool_request, set_job_params)
             for output_name, implicit_collection in self.implicit_collections.items():
                 self.invocation_step.add_output(output_name, implicit_collection)
         else:
