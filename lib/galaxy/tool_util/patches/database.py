@@ -352,7 +352,7 @@ class ToolPatchDatabase:
                     _collection_label(supplier),
                     ", ".join(_collection_label(c) for c in others),
                 )
-        info = ToolPatchInfo(digest=self._digest(key, changeset, scripts), states=states)
+        info = ToolPatchInfo(key=key, digest=self._digest(key, changeset, scripts), states=states)
         patched: ToolSource = tool_source
         if result.tree is not None:
             patched = get_tool_source(

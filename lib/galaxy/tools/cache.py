@@ -7,7 +7,6 @@ from typing import (
     Union,
 )
 
-from galaxy.tool_util.patches import key_from_ids
 from galaxy.util import unicodify
 from galaxy.util.hash_util import md5_hash_file
 
@@ -149,13 +148,16 @@ class ToolCache:
 
 
 def _patch_is_stale(tool: "Tool", config_filename: str, tool_patches: Optional["ToolPatchDatabase"]) -> bool:
-    """True when the patch digest recorded on ``tool`` differs from the one its files give now."""
-    if tool_patches is None or tool.tool_source.language != "xml":
+    """True when the patch digest recorded on ``tool`` differs from the one its files give now.
+
+    Checks the key the tool loaded under, which uses the XML's own version rather than ``tool.version``
+    (1.0.0 when the XML has none). A tool without patch info had no file for its key when it loaded,
+    and the patch database only changes on a restart.
+    """
+    patch = tool.patch
+    if tool_patches is None or patch is None or patch.key is None:
         return False
-    key = key_from_ids(tool.guid, tool.old_id, tool.version)
-    current = tool_patches.tool_digest(key, config_filename) if key else None
-    recorded = tool.patch.digest if tool.patch else None
-    return current != recorded
+    return tool_patches.tool_digest(patch.key, config_filename) != patch.digest
 
 
 class ToolHash:

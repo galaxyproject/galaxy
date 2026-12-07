@@ -52,6 +52,12 @@ GUARDED_TOOL = """<tool id="guarded_tool" name="guarded_tool" version="1.0">
     <inputs><param name="param1" type="text" value=""/></inputs>
     <outputs><data name="out1" format="txt"/></outputs>
 </tool>"""
+# No version attribute: the tool gets version 1.0.0, while patch keys use only the XML's version.
+UNVERSIONED_TOOL = """<tool id="unversioned_tool" name="unversioned_tool">
+    <command>echo $param1 > '$out1'</command>
+    <inputs><param name="param1" type="text" value=""/></inputs>
+    <outputs><data name="out1" format="txt"/></outputs>
+</tool>"""
 
 
 class TestToolBox(BaseToolBoxTestCase):
@@ -368,6 +374,35 @@ class TestToolBox(BaseToolBoxTestCase):
         reloaded = self.toolbox.get_tool("guarded_tool")
         assert [s.state for s in reloaded.patch.states] == ["mismatch"]
         assert "'$param1' >" not in reloaded.command
+
+    def test_toolbox_reload_keys_an_unversioned_tool_like_its_load(self):
+        tool_dir = Path(self.test_directory)
+        tool_file = tool_dir / "unversioned_tool.xml"
+        tool_file.write_text(UNVERSIONED_TOOL)
+        collection = write_collection(
+            tool_dir / "patches",
+            {
+                "_local/unversioned_tool/1.0.0.yml": security_patch(
+                    [replace_text_op("command", "$param1 >", "'$param1' >")], "unusual_inputs", PATCH_DOC
+                )
+            },
+        )
+        self.app.tool_patches = load_tool_patch_database([str(collection)])
+        self._add_config(f'<toolbox tool_path="{tool_dir}"><tool file="unversioned_tool.xml" /></toolbox>')
+        tool = self.toolbox.get_tool("unversioned_tool")
+        # Loading has no key for the tool, so the 1.0.0 file doesn't apply to it.
+        assert tool.version == "1.0.0"
+        assert tool.patch is None
+
+        reload_callback(self)
+        assert self.toolbox.get_tool("unversioned_tool") is tool
+
+        tool_file.write_text(UNVERSIONED_TOOL.replace("echo", "echo -n"))
+        reload_callback(self)
+        reloaded = self.toolbox.get_tool("unversioned_tool")
+        assert reloaded is not tool
+        assert reloaded.patch is None
+        assert "echo -n" in reloaded.command
 
     def test_tool_shed_properties_only_on_installed_tools(self):
         self._init_tool()
