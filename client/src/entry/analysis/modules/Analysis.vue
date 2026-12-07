@@ -59,7 +59,7 @@ const routerViewKey = computed(() => {
     if (route.path.startsWith("/galaxyai")) {
         return "/galaxyai";
     }
-    return route.path === "/tools/list" || route.meta.reuseOnQueryChange ? route.path : route.fullPath;
+    return route.meta.reuseOnQueryChange ? route.path : route.fullPath;
 });
 
 const showCenter = ref(false);

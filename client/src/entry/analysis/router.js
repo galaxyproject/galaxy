@@ -624,6 +624,7 @@ export function getRouter(Galaxy) {
                     {
                         path: "tools/list",
                         component: ToolsList,
+                        meta: { reuseOnQueryChange: true },
                         props: (route) => {
                             return {
                                 ...route.query,
