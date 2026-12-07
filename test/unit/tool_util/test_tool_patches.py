@@ -642,10 +642,10 @@ def test_unknown_advisory_values_read_as_their_fallback(advisory: Dict[str, Any]
 
 
 @pytest.mark.parametrize("value", ["already_applied", "skipped", ""])
-def test_unknown_merge_state_reads_as_none(value: str) -> None:
+def test_unknown_merge_state_reads_as_mismatch(value: str) -> None:
     patch = PatchFile.model_validate(security_doc(QUOTE_LABEL, upstream=[{**UPSTREAM, "merge_state": value}]))
-    assert patch.upstream[0].merge_state is None
-    assert patch.ignored == [f"upstream[0].merge_state {value!r} (read as None)"]
+    assert patch.upstream[0].merge_state == "mismatch"
+    assert patch.ignored == [f"upstream[0].merge_state {value!r} (read as 'mismatch')"]
 
 
 @pytest.mark.parametrize(
@@ -2139,9 +2139,9 @@ def test_unknown_code_actions_read_as_info(tmp_path: Path) -> None:
     assert entry is not None and entry.actions == ["info"]
 
 
-def test_unknown_merge_state_shows_as_none(tmp_path: Path) -> None:
+def test_unknown_merge_state_shows_as_mismatch(tmp_path: Path) -> None:
     state = fallback_state(tmp_path, security_doc(QUOTE_LABEL, upstream=[{**UPSTREAM, "merge_state": "partial"}]))
-    assert [u.merge_state for u in state.upstream] == [None]
+    assert [u.merge_state for u in state.upstream] == ["mismatch"]
 
 
 def test_walk_refuses_hidden_and_bundled_keys(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:

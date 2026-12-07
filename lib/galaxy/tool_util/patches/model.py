@@ -410,8 +410,8 @@ class UpstreamRef(_MetadataModel):
     # with subset: how the fix differs from upstream's
     variant: Optional[NonEmptyStr] = None
 
-    # an unknown merge state is dropped: the entry reads as if it had none
-    fallbacks = {"merge_state": (MERGE_STATES, None)}
+    # An unknown merge state reads as mismatch, the state that asks for scrutiny: none would claim already_applied.
+    fallbacks = {"merge_state": (MERGE_STATES, "mismatch")}
 
 
 class GalaxyChange(_MetadataModel):
