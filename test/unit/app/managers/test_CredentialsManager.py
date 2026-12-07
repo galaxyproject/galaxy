@@ -23,7 +23,7 @@ from .base import BaseTestCase
 class TestCredentialsManager(BaseTestCase):
     def set_up_managers(self):
         super().set_up_managers()
-        self.credentials_manager = CredentialsManager(self.trans.sa_session)
+        self.credentials_manager = CredentialsManager(self.trans.sa_session, NullVault())
 
     def test_user_credentials(self):
         user = self._create_test_user()
@@ -152,7 +152,7 @@ class TestCredentialsManager(BaseTestCase):
             self.credentials_manager.add_group(user_credentials_id, "empty")
         self.trans.sa_session.commit()
 
-        self.credentials_manager.purge(user, NullVault())
+        self.credentials_manager.purge(user)
 
         for model_class, filter_ in (
             (UserCredentials, UserCredentials.user_id == user.id),
@@ -185,7 +185,7 @@ class TestCredentialsManager(BaseTestCase):
         self.trans.sa_session.commit()
         vault.touched.clear()
 
-        self.credentials_manager.purge(user, vault)
+        CredentialsManager(self.trans.sa_session, vault).purge(user)
 
         assert vault.touched == {f"user/{user.id}/{ref}" for ref in refs[user.id]}
         assert not any(vault.read_secret(key) for key in vault.touched)

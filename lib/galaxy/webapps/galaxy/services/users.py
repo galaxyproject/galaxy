@@ -38,7 +38,6 @@ from galaxy.schema.schema import (
     UserRolesUpdatePayload,
 )
 from galaxy.security.idencoding import IdEncodingHelper
-from galaxy.security.vault import Vault
 from galaxy.webapps.galaxy.services.base import ServiceBase
 from galaxy.webapps.galaxy.services.roles import role_to_model
 
@@ -63,7 +62,6 @@ class UsersService(ServiceBase):
         quota_agent: QuotaAgent,
         extra_preferences_manager: ExtraPreferencesManager,
         credentials_manager: CredentialsManager,
-        vault: Vault,
     ):
         super().__init__(security)
         self.user_manager = user_manager
@@ -73,7 +71,6 @@ class UsersService(ServiceBase):
         self.quota_agent = quota_agent
         self.extra_preferences_manager = extra_preferences_manager
         self.credentials_manager = credentials_manager
-        self.vault = vault
 
     def recalculate_disk_usage(
         self,
@@ -125,7 +122,7 @@ class UsersService(ServiceBase):
         self.user_manager.purge(user)
         # After the user is purged, so a failed purge leaves the vault as it was.
         self.extra_preferences_manager.purge(user)
-        self.credentials_manager.purge(user, self.vault)
+        self.credentials_manager.purge(user)
 
     def get_user(self, trans: ProvidesUserContext, user_id):
         user = trans.user

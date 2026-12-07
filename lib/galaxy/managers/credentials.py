@@ -125,8 +125,9 @@ def build_vault_credential_reference(
 class CredentialsManager:
     """Manager object shared by controllers for interacting with credentials."""
 
-    def __init__(self, session: galaxy_scoped_session) -> None:
+    def __init__(self, session: galaxy_scoped_session, vault: Vault) -> None:
         self.session = session
+        self.vault = vault
 
     def get_user_credentials(
         self,
@@ -257,12 +258,12 @@ class CredentialsManager:
             self.session.delete(row)
         self.session.commit()
 
-    def purge(self, user: User, vault: Vault) -> None:
+    def purge(self, user: User) -> None:
         """Remove every credential of ``user``, from the database and the vault."""
         # Every secret, not only those set: clearing a secret writes an empty value to the
         # vault, and a vault that keeps versions still holds the earlier ones.
-        if is_vault_configured(vault):
-            user_vault = UserVaultWrapper(vault, user)
+        if is_vault_configured(self.vault):
+            user_vault = UserVaultWrapper(self.vault, user)
             secrets_stmt = (
                 select(UserCredentials, CredentialsGroup.id, Credential.name)
                 .join(CredentialsGroup, CredentialsGroup.user_credentials_id == UserCredentials.id)
