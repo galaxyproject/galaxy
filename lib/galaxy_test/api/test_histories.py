@@ -590,6 +590,7 @@ class TestHistoriesApi(ApiTestCase, BaseHistories):
         history_id = self._create_history("TestHistoryForUpdatingInvalidTypes")["id"]
         for str_key in ["name", "annotation"]:
             assert self._update(history_id, {str_key: False}).status_code == 400
+        assert self._update(history_id, {"annotation": "a\x00b"}).status_code == 400
 
         for bool_key in ["deleted", "importable", "published"]:
             assert self._update(history_id, {bool_key: "a string"}).status_code == 400
