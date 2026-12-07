@@ -169,8 +169,14 @@ const isDragging = ref(false);
 provide("isDragging", isDragging);
 provide("transform", transform);
 
+// The step to center on, once it has a measured size and its final position (after any first layout).
 const readyScrollTarget = computed(() => {
-    if (props.scrollToId === null || elementBounding.width.value <= 0 || elementBounding.height.value <= 0) {
+    if (
+        props.scrollToId === null ||
+        stateStore.needsInitialLayout ||
+        elementBounding.width.value <= 0 ||
+        elementBounding.height.value <= 0
+    ) {
         return null;
     }
     const bounds = stateStore.stepPosition[props.scrollToId];
