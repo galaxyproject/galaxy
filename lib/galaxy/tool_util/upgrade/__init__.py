@@ -235,7 +235,7 @@ class ProfileMigration23_0(ProfileMigration):
     @classmethod
     def advise(cls, advice_collection: AdviceCollection, xml_file: str) -> None:
         tool_source = _xml_tool_source(xml_file)
-        for text_param in _find_all(tool_source, ".//input[@type='text']"):
+        for text_param in _find_all(tool_source, ".//inputs//param[@type='text']"):
             optional_tag_set = text_param.get("optional", None) is not None
             if not optional_tag_set:
                 advice_collection.add("23_0_consider_optional_text")

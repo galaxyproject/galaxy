@@ -1,5 +1,3 @@
-# Not yet tested:
-# - 23_0_consider_optional_text
 import os
 
 import pytest
@@ -42,6 +40,16 @@ NESTED_CONDITIONAL_INPUT = """<tool id="nested_collection_reference" name="neste
   </inputs>
   <outputs>
     <collection name="output" type="paired" {reference} />
+  </outputs>
+</tool>
+"""
+TEXT_PARAM_TOOL = """<tool id="text_param" name="text_param" version="1.0" profile="21.09">
+  <command>echo '$text' > '$output'</command>
+  <inputs>
+    <param name="text" type="text" {reference} />
+  </inputs>
+  <outputs>
+    <data name="output" format="txt" />
   </outputs>
 </tool>
 """
@@ -280,6 +288,14 @@ def test_24_0_request_cleaning():
     simple_constructs = _tool_path("simple_constructs.xml")
     advice = advise_on_upgrade(simple_constructs)
     assert_not_has_advice(advice, "24_0_request_cleaning")
+
+
+def test_23_0_optional_text(tmp_path):
+    advice = advise_on_upgrade(_write_tool(tmp_path, TEXT_PARAM_TOOL, ""), "23.0")
+    assert_has_advice(advice, "23_0_consider_optional_text")
+
+    advice = advise_on_upgrade(_write_tool(tmp_path, TEXT_PARAM_TOOL, 'optional="true"'), "23.0")
+    assert_not_has_advice(advice, "23_0_consider_optional_text")
 
 
 def test_24_2_test_case_validation():
