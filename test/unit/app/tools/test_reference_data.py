@@ -85,7 +85,7 @@ class ToolApp(GalaxyDataTestApp):
 
 
 # Open only the tables the XML marks user_accessible, so tests can tell open tables from closed ones.
-ATTRIBUTE_ONLY = UserToolTableAccess(allowed=())
+ATTRIBUTE_ONLY = UserToolTableAccess(denied=["*"])
 
 
 @pytest.fixture
@@ -170,26 +170,16 @@ def test_user_tool_is_offered_nothing_from_a_table_admins_have_not_opened(app):
     assert _values(app, _tool(app, table="closed_refs")) == []
 
 
-@pytest.mark.parametrize(
-    "user_tool_access",
-    [None, UserToolTableAccess(allowed=["closed_refs"]), UserToolTableAccess(allowed=["*"])],
-    ids=["unset", "named", "star"],
-)
-def test_galaxy_config_opens_tables_to_user_tools(tmp_path, user_tool_access):
-    app = _app(tmp_path, user_tool_access)
+def test_user_tool_reads_every_table_by_default(tmp_path):
+    app = _app(tmp_path)
     tool = _tool(app, table="closed_refs")
     assert _values(app, tool) == ["hg38", "mm10"]
     assert _evaluated_reference(app, tool, _job("hg38"), tmp_path)["path"] == "/refs/hg38/hg38.fa"
 
 
-def test_galaxy_config_opening_another_table_keeps_this_one_closed(tmp_path):
-    app = _app(tmp_path, UserToolTableAccess(allowed=["no_paths"]))
-    assert _values(app, _tool(app, table="closed_refs")) == []
-
-
-@pytest.mark.parametrize("allowed", [["*"], ["closed_refs"]], ids=["star", "named"])
-def test_galaxy_config_denied_table_is_closed_to_user_tools(tmp_path, allowed):
-    app = _app(tmp_path, UserToolTableAccess(allowed=allowed, denied=["closed_refs"]))
+@pytest.mark.parametrize("denied", [["closed_refs"], ["*"]], ids=["named", "star"])
+def test_galaxy_config_denied_table_is_closed_to_user_tools(tmp_path, denied):
+    app = _app(tmp_path, UserToolTableAccess(denied=denied))
     assert _values(app, _tool(app, table="closed_refs")) == []
     with pytest.raises(ValueError, match="not available to user-defined tools"):
         setup_for_reference_data(app, None, trusted=False)("closed_refs", "hg38")
@@ -200,8 +190,9 @@ def test_galaxy_config_denying_a_table_keeps_the_others_open(tmp_path):
     assert _values(app, _tool(app, table="closed_refs")) == ["hg38", "mm10"]
 
 
-def test_galaxy_config_denying_a_table_marked_user_accessible_keeps_it_open(tmp_path):
-    app = _app(tmp_path, UserToolTableAccess(denied=["open_refs"]))
+@pytest.mark.parametrize("denied", [["open_refs"], ["*"]], ids=["named", "star"])
+def test_table_marked_user_accessible_stays_open_when_denied(tmp_path, denied):
+    app = _app(tmp_path, UserToolTableAccess(denied=denied))
     assert _values(app, _tool(app)) == ["hg38", "mm10"]
 
 
@@ -420,8 +411,8 @@ def _as_remote_tool_evaluation_sees_it(app):
 
 @pytest.mark.parametrize(
     "user_tool_access, table",
-    [(ATTRIBUTE_ONLY, "open_refs"), (UserToolTableAccess(allowed=["closed_refs"]), "closed_refs")],
-    ids=["attribute", "configuration"],
+    [(ATTRIBUTE_ONLY, "open_refs"), (None, "closed_refs")],
+    ids=["attribute", "default"],
 )
 def test_remote_evaluation_resolves_an_entry_of_an_opened_table(tmp_path, user_tool_access, table):
     app = _as_remote_tool_evaluation_sees_it(_app(tmp_path, user_tool_access))

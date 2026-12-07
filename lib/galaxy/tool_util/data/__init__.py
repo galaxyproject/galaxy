@@ -90,13 +90,11 @@ class StoresConfigFilePaths(Protocol):
 class UserToolTableAccess:
     """The tool data tables Galaxy's configuration opens to user-defined tools."""
 
-    # Table names, or "*" for every table.
-    allowed: Collection[str] = ("*",)
-    # Table names closed even when allowed names them or holds "*".
+    # Names of closed tables, or "*" to close every table.
     denied: Collection[str] = ()
 
     def opens(self, table_name: str) -> bool:
-        return table_name not in self.denied and ("*" in self.allowed or table_name in self.allowed)
+        return "*" not in self.denied and table_name not in self.denied
 
 
 class ToolDataFilesystem(Protocol):

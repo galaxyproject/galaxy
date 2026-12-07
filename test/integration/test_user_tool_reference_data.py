@@ -8,7 +8,7 @@ from galaxy_test.base.api_asserts import (
 from galaxy_test.base.populators import DatasetPopulator
 from galaxy_test.driver import integration_util
 
-# testalpha isn't marked user_accessible, so with no tables opened in galaxy.yml it is closed.
+# testalpha isn't marked user_accessible, so denying it in galaxy.yml closes it.
 TOOL_READING_TESTALPHA = {
     "class": "GalaxyUserTool",
     "id": "reference_data_tool",
@@ -27,7 +27,7 @@ class TestUserToolReferenceDataRestrictedTables(integration_util.IntegrationTest
     @classmethod
     def handle_galaxy_config_kwds(cls, config):
         super().handle_galaxy_config_kwds(config)
-        config["user_defined_tool_data_tables"] = []
+        config["user_defined_tool_denied_data_tables"] = ["testalpha"]
 
     def setUp(self):
         super().setUp()

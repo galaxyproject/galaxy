@@ -186,17 +186,7 @@ This check gives users an early, clear error and protects servers whose compute 
 
 A user-defined tool reads reference data with a `reference_data` input, which offers the entries of a [tool data table](https://galaxyproject.org/admin/data-tables/) and passes the selected entry to the command as `inputs.<name>.path`, with the table's other columns under `inputs.<name>.metadata`. With `multiple: true`, users can select several entries and `inputs.<name>` is a list of them.
 
-By default every tool data table is open to user-defined tools, including tables installed from the Tool Shed later, so anyone allowed to run user-defined tools can select any entry of any table. The default volumes already let these tools read the files of every table stored under `$tool_data_path`, `$shed_tool_data_path` or `$galaxy_data_manager_data_path` (see below), so closing such a table only hides its entries from the input. To open only some tables, list them in `user_defined_tool_data_tables` in `galaxy.yml`; set an empty list to open none:
-
-```yaml
-galaxy:
-  # The default is ["*"], every table.
-  user_defined_tool_data_tables:
-    - fasta_indexes
-    - bowtie2_indexes
-```
-
-To close a few tables and keep every other table open, including tables installed later, list them in `user_defined_tool_denied_data_tables`. It closes the tables it names even when `user_defined_tool_data_tables` names them or holds `*`:
+By default every tool data table is open to user-defined tools, including tables installed from the Tool Shed later, so anyone allowed to run user-defined tools can select any entry of any table. The default volumes already let these tools read the files of every table stored under `$tool_data_path`, `$shed_tool_data_path` or `$galaxy_data_manager_data_path` (see below), so closing such a table only hides its entries from the input. To close tables, list them in `user_defined_tool_denied_data_tables` in `galaxy.yml`; every other table stays open, including tables installed later:
 
 ```yaml
 galaxy:
@@ -204,7 +194,7 @@ galaxy:
     - private_assemblies
 ```
 
-You can also open a table by adding `user_accessible="true"` to it in `tool_data_table_conf.xml`, whatever `user_defined_tool_data_tables` and `user_defined_tool_denied_data_tables` say:
+A lone `*` closes every table. To keep a table open whatever `user_defined_tool_denied_data_tables` says, for example while `*` closes the rest, add `user_accessible="true"` to it in `tool_data_table_conf.xml`:
 
 ```xml
 <table name="fasta_indexes" comment_char="#" user_accessible="true">
@@ -213,7 +203,7 @@ You can also open a table by adding `user_accessible="true"` to it in `tool_data
 </table>
 ```
 
-Galaxy ignores this attribute in a `tool_data_table_conf.xml` supplied by a Tool Shed repository; name such a table in `user_defined_tool_data_tables` instead. None of these settings affect the tool data table API. Admin-installed `GalaxyTool` YAML tools can read every table.
+Galaxy ignores this attribute in a `tool_data_table_conf.xml` supplied by a Tool Shed repository, so while `*` closes every table, a table installed from the Tool Shed only opens if you copy its definition into a configuration file you manage and mark it there. Neither setting affects the tool data table API. Admin-installed `GalaxyTool` YAML tools can read every table.
 
 The container has to be able to see the files. `$tool_data_path` and `$shed_tool_data_path` are part of the default container volumes; a table whose `path` column points elsewhere, such as CVMFS, needs that location added to `docker_volumes` or `singularity_volumes` on the destination.
 

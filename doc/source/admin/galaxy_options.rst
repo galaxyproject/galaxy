@@ -6784,38 +6784,19 @@
 :Type: seq
 
 
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-``user_defined_tool_data_tables``
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-:Description:
-    Tool data tables that user defined tools may read through a
-    ``reference_data`` input. The default, a lone ``*``, opens every
-    table, including tables installed from the Tool Shed later, so
-    anyone allowed to run user defined tools can read all of their
-    entries. List table names to open only those, or set an empty list
-    to open none. To close a few tables and keep the rest open, list
-    them in ``user_defined_tool_denied_data_tables`` instead. Tables
-    marked ``user_accessible="true"`` in a tool data table
-    configuration file are open whatever this option says. Opening a
-    table doesn't decide which files a user defined tool can read; see
-    the user defined tools admin documentation.
-:Default: ``['*']``
-:Type: seq
-
-
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 ``user_defined_tool_denied_data_tables``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 :Description:
     Tool data tables that user defined tools may not read through a
-    ``reference_data`` input, even when
-    ``user_defined_tool_data_tables`` opens them. With that option's
-    default, ``*``, every other table stays open, including tables
-    installed from the Tool Shed later. Tables marked
-    ``user_accessible="true"`` in a tool data table configuration file
-    are open whatever this option says.
+    ``reference_data`` input. Every other table is open, including
+    tables installed from the Tool Shed later, so anyone allowed to
+    run user defined tools can read their entries. A lone ``*`` closes
+    every table. A table marked ``user_accessible="true"`` in a tool
+    data table configuration file stays open whatever this option
+    says. Closing a table doesn't decide which files a user defined
+    tool can read; see the user defined tools admin documentation.
 :Default: ``[]``
 :Type: seq
 
