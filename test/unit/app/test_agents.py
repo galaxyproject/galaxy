@@ -1685,6 +1685,14 @@ class TestAgentUnitMocked:
             assert "memory limits" in response.content
 
     @pytest.mark.asyncio
+    async def test_workflow_orchestrator_passes_budget_refusal_on(self):
+        agent = WorkflowOrchestratorAgent(self.deps)
+        refusal = TooManyRequestsException("Daily inference token budget for e-infra exhausted.")
+        with patch.object(agent, "_get_agent_plan", side_effect=refusal):
+            with pytest.raises(TooManyRequestsException):
+                await agent.process("Why did my job fail?")
+
+    @pytest.mark.asyncio
     async def test_workflow_orchestrator_sequential_execution(self):
         agent = WorkflowOrchestratorAgent(self.deps)
 

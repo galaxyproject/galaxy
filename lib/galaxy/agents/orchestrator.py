@@ -15,6 +15,7 @@ import anyio
 from pydantic import BaseModel
 from pydantic_ai import Agent
 
+from galaxy.exceptions import TooManyRequestsException
 from galaxy.schema.agents import ConfidenceLevel
 from .base import (
     AgentResponse,
@@ -144,6 +145,8 @@ class WorkflowOrchestratorAgent(BaseGalaxyAgent):
                 },
             )
 
+        except TooManyRequestsException:
+            raise
         except Exception as e:
             log.error(f"Orchestration error: {e}")
             return self._get_fallback_response(query, str(e))
