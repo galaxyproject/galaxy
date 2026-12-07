@@ -7,10 +7,10 @@ import ContentOptions from "./ContentOptions.vue";
 
 const localVue = getLocalVue();
 
-function mountContentOptions(state: string) {
+function mountContentOptions(state: string, isDataset = true) {
     return mount(ContentOptions as object, {
         props: {
-            isDataset: true,
+            isDataset,
             isHistoryItem: true,
             state,
             itemUrls: { edit: "datasets/dataset-id/edit" },
@@ -36,6 +36,16 @@ describe("ContentOptions", () => {
 
     it.each(["upload", "discarded"])("does not let the user edit a dataset in state %s", async (state) => {
         const wrapper = mountContentOptions(state);
+        const editButton = wrapper.find(".edit-btn");
+
+        await editButton.trigger("click");
+
+        expect(editButton.attributes("aria-disabled")).toBe("true");
+        expect(wrapper.emitted("edit")).toBeUndefined();
+    });
+
+    it.each(["new", "queued", "running"])("does not let the user edit a collection in state %s", async (state) => {
+        const wrapper = mountContentOptions(state, false);
         const editButton = wrapper.find(".edit-btn");
 
         await editButton.trigger("click");
