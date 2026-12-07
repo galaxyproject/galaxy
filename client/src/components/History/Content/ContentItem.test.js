@@ -40,13 +40,19 @@ const item = {
     visible: true,
 };
 
-const deletedCollection = {
+const collection = {
     ...item,
     collection_type: "list",
     history_content_type: "dataset_collection",
     element_count: 2,
     elements_datatypes: [],
     elements_states: { ok: 2 },
+    elements_deleted: 0,
+    elements_purged: 0,
+};
+
+const deletedCollection = {
+    ...collection,
     elements_deleted: 2,
     elements_purged: 2,
     deleted: true,
@@ -105,9 +111,11 @@ describe("ContentItem", () => {
     it("shows a folder icon after the history ID for collections only", async () => {
         expect(wrapper.find('[data-icon="folder"]').exists()).toBe(false);
 
-        await wrapper.setProps({ isDataset: false, item: { ...deletedCollection, deleted: false } });
+        await wrapper.setProps({ isDataset: false, item: collection });
 
-        expect(wrapper.find('.hid + [data-icon="folder"]').exists()).toBe(true);
+        const folder = wrapper.find('.hid + [data-icon="folder"]');
+        expect(folder.exists()).toBe(true);
+        expect(folder.find("title").text()).toBe("Collection");
     });
 
     it("keeps the item queue and updates the new editor across a row remount", async () => {

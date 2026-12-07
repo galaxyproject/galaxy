@@ -393,10 +393,7 @@ function unexpandedClick(event: Event) {
                             :title="item.populated_state_message || contentState.text" />
                     </span>
                     <span class="id hid">{{ id }}: </span>
-                    <template v-if="!isDataset">
-                        <FontAwesomeIcon class="mr-1" :icon="faFolder" />
-                        <span class="sr-only">{{ localize("Collection") }}</span>
-                    </template>
+                    <FontAwesomeIcon v-if="!isDataset" :icon="faFolder" :title="localize('Collection')" />
                     <span class="content-title name font-weight-bold">{{ name }}</span>
                 </span>
                 <span v-if="isPurged" class="content-purged ml-auto align-self-start btn-group p-1">
