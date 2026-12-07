@@ -5,9 +5,14 @@ Selectors have the ops' semantics (``.`` and '' select the root); a check reads 
 validated.
 """
 
+import logging
+import threading
 from typing import (
     List,
+    Optional,
     Sequence,
+    Set,
+    Tuple,
 )
 
 from lxml import etree
@@ -19,6 +24,12 @@ from .model import (
     PresentCheck,
 )
 from .xmlutil import find
+
+log = logging.getLogger(__name__)
+
+# (path, within, error) of the checks already reported as unevaluable in this process
+_unevaluable: Set[Tuple[str, Optional[str], str]] = set()
+_unevaluable_lock = threading.Lock()
 
 
 def is_negated(element: etree._Element) -> bool:
@@ -69,12 +80,30 @@ def _passes_on_tool(root: etree._Element, check: PatchCheck) -> bool:
     """``check_passes``, with a check lxml can't evaluate on this tool failing rather than stopping its load.
 
     lxml checks some tag names only when it compares them with an element, so a selector that validated can still
-    be refused on a tool that has the elements before it.
+    be refused on a tool that has the elements before it. Such a check is logged once per selector and error in
+    this process, however many tools or loads it fails on.
     """
     try:
         return check_passes(root, check)
-    except (SyntaxError, KeyError, TypeError, ValueError):
+    except (SyntaxError, KeyError, TypeError, ValueError) as e:
+        _warn_unevaluable(check, e)
         return False
+
+
+def _warn_unevaluable(check: PatchCheck, error: Exception) -> None:
+    body = check.body
+    within = body.within if isinstance(body, PresentCheck) else None
+    seen = (body.path, within, f"{type(error).__name__}: {error}")
+    with _unevaluable_lock:
+        if seen in _unevaluable:
+            return
+        _unevaluable.add(seen)
+    log.warning(
+        "tool patches: a check with path %r%s can't be evaluated on a tool, counted as failing: %s",
+        body.path,
+        f" within {within!r}" if within is not None else "",
+        seen[2],
+    )
 
 
 def failed_checks(root: etree._Element, checks: Sequence[PatchCheck]) -> List[str]:

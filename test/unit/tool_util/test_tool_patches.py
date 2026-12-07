@@ -1369,6 +1369,23 @@ def test_a_check_lxml_refuses_on_the_tool_fails_without_stopping_it(kind: str, b
     assert failed_checks(root, [check, make_check("absent", path="command", pattern="rm")]) == ["r"]
 
 
+def test_a_check_lxml_refuses_on_a_tool_warns_once_per_selector(caplog: pytest.LogCaptureFixture) -> None:
+    # selectors no other test evaluates: the warning is once per selector and error in the process
+    checks = [
+        make_check("absent", path="inputs/param/{", pattern="x"),
+        make_check("present", path="param/{", within="inputs"),
+    ]
+    with caplog.at_level(logging.WARNING, logger="galaxy.tool_util.patches"):
+        for _ in range(2):  # another tool, or the same one reloaded
+            assert failed_checks(etree.fromstring(CHECK_TOOL), checks) == ["r", "r"]
+    warnings = [r.getMessage() for r in caplog.records if "can't be evaluated" in r.getMessage()]
+    prefix = "tool patches: a check with path"
+    assert [message.rsplit(": ", 1)[0] for message in warnings] == [
+        f"{prefix} 'inputs/param/{{' can't be evaluated on a tool, counted as failing: ValueError",
+        f"{prefix} 'param/{{' within 'inputs' can't be evaluated on a tool, counted as failing: ValueError",
+    ]
+
+
 MIXED_WITHOUT_SECURITY_OPS = compat_doc(
     {**QUOTE_LABEL, "kind": "compat"}, {**NE_OP, "kind": "python2to3"}, kind="mixed"
 )
