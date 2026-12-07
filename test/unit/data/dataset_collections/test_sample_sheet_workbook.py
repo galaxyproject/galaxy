@@ -345,6 +345,23 @@ class TestWorkbookParsing:
         assert result.rows[19]["list_identifiers"] == "SRR1234520"
         assert result.rows[19]["replicate number"] == 20
 
+    def test_parse_extra_columns_after_unrecognized_column(self):
+        tsv = "\n".join(
+            [
+                "URI\tElement identifier\treplicate number\ttreatment\tis control?\tNotes\tdbkey",
+                "https://example.org/s1.fastq.gz\ts1\t1\ttreatment1\tfalse\tlow coverage\thg38",
+            ]
+        )
+        parse_payload = ParseWorkbook(
+            collection_type="sample_sheet",
+            column_definitions=TEST_COLUMN_DEFINITIONS_1,
+            content=base64.b64encode(tsv.encode("utf-8")).decode("utf-8"),
+        )
+        result = parse_workbook(parse_payload)
+        assert [column.type for column in result.extra_columns] == ["dbkey"]
+        assert result.rows[0]["dbkey"] == "hg38"
+        assert result.rows[0]["is control?"] is False
+
     def test_parse_from_collection(self):
         content_base64 = _unittest_file_to_base64("filled_in_workbook_from_collection.xlsx")
         collection = _make_collection("list", ["sample1"])
