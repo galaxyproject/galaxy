@@ -187,3 +187,70 @@ class TestToolPatchFirstCollectionSupplies(BaseToolPatchesIntegrationTestCase):
             "copy-input-lines-test",
             [],
         )
+
+
+SITE_COLLECTION = {"name": "identifier-single-unsanitized-site-test", "version": "2026.12.07"}
+CHECKS_COLLECTION = {"name": "identifier-single-unsanitized-checks-test", "version": "2026.12.07"}
+PATCH_PATH = f"patches/_local/{TOOL_ID}/1.0.0.yml"
+CHECK_REASON = "The input's element identifier reaches the command unchanged."
+
+
+class TestToolPatchExposed(BaseToolPatchesIntegrationTestCase):
+    """A collection listed first has a file for the tool without its fix. The later collection's check finds the
+    loaded tool unfixed: the tool is exposed, and still loads and runs unpatched."""
+
+    @classmethod
+    def handle_galaxy_config_kwds(cls, config) -> None:
+        super().handle_galaxy_config_kwds(config)
+        config["tool_patch_paths"] = [
+            os.path.join(FIXTURES, name)
+            for name in ("identifier_single_unsanitized_site_advisory", "identifier_single_unsanitized_checks")
+        ]
+
+    def test_api_reports_the_exposed_state(self):
+        advisory, exposed = self._patch_states()
+        assert (advisory["state"], advisory["collection"], advisory["checks"]) == ("advisory", SITE_COLLECTION, None)
+        assert advisory["shadowed"] == [CHECKS_COLLECTION]
+        assert {
+            key: exposed[key]
+            for key in ("state", "kind", "key", "collection", "path", "detail", "shadowed", "checks", "failed_checks")
+        } == {
+            "state": "exposed",
+            "kind": "security",
+            "key": f"_local/{TOOL_ID}/1.0.0",
+            "collection": CHECKS_COLLECTION,
+            "path": PATCH_PATH,
+            "detail": f"shadowed by {SITE_COLLECTION['name']} {SITE_COLLECTION['version']}",
+            "shadowed": [],
+            "checks": "failed",
+            "failed_checks": [CHECK_REASON],
+        }
+        assert self._listed_tool(admin=True)["patches"] == [advisory, exposed]
+
+    def test_exposed_tool_loads_and_runs_unpatched(self):
+        unpatched = get_tool_source(os.path.join(FUNCTIONAL_TOOLS, f"{TOOL_ID}.xml"))
+        assert self._raw_tool_source() == unpatched.to_string()
+        with self.dataset_populator.test_history() as history_id:
+            hda = self.dataset_populator.new_dataset(history_id, content="1\n", name="a.b", wait=True)
+            run = self._run_tool(history_id, hda["id"])
+            content = self.dataset_populator.get_history_dataset_content(history_id, dataset=run["outputs"][0])
+            assert content.splitlines()[0] == "identifier a.b"
+
+
+class TestToolPatchChecksPass(BaseToolPatchesIntegrationTestCase):
+    """The collection with the fix and its check listed first: the patch applies and the check passes on the
+    patched tool, so nothing is exposed."""
+
+    @classmethod
+    def handle_galaxy_config_kwds(cls, config) -> None:
+        super().handle_galaxy_config_kwds(config)
+        config["tool_patch_paths"] = [
+            os.path.join(FIXTURES, name)
+            for name in ("identifier_single_unsanitized_checks", "identifier_single_unsanitized_site_advisory")
+        ]
+
+    def test_api_reports_the_passing_checks(self):
+        (state,) = self._patch_states()
+        assert (state["state"], state["collection"], state["path"]) == ("applied", CHECKS_COLLECTION, PATCH_PATH)
+        assert (state["checks"], state["failed_checks"], state["shadowed"]) == ("passed", [], [SITE_COLLECTION])
+        assert "#set $clean_identifier" in self._raw_tool_source()
