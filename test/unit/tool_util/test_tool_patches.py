@@ -49,9 +49,11 @@ from galaxy.tool_util.patches.keys import (
     patch_key,
 )
 from galaxy.tool_util.patches.model import (
+    AbsentCheck,
     CodesFile,
     PatchFile,
     PatchOp,
+    PresentCheck,
     ScriptGuard,
 )
 from galaxy.tool_util.unittest_utils import functional_test_tool_path
@@ -554,6 +556,168 @@ def test_unquoted_needed_from_in_yaml_is_rejected() -> None:
         PatchFile.model_validate(doc)
 
 
+# --- checks: the model ---
+
+ABSENT_BODY = {"path": "command", "pattern": r"echo \$label >>", "reason": "The label reaches the shell unquoted."}
+PRESENT_BODY = {
+    "within": ".//param[@name='label']",
+    "path": "validator",
+    "pattern": r"^\^\[a-z\]\+\$$",
+    "reason": "The label has no validator.",
+}
+ABSENT_CHECK = {"absent": ABSENT_BODY}
+PRESENT_CHECK = {"present": PRESENT_BODY}
+CHECKS = [ABSENT_CHECK, PRESENT_CHECK]
+MIXED_SECURITY_AND_COMPAT = security_doc(
+    {**QUOTE_LABEL, "kind": "security"},
+    {**text_op("cat", "cat -"), "kind": "compat"},
+    kind="mixed",
+    needed_from="26.1",
+    galaxy_change=GALAXY_CHANGE,
+    upstream=[{**UPSTREAM, "kind": "security"}],
+)
+
+
+def without(body: Dict[str, Any], *keys: str) -> Dict[str, Any]:
+    return {k: v for k, v in body.items() if k not in keys}
+
+
+@pytest.mark.parametrize(
+    "checks,match",
+    [
+        pytest.param([{"absent": {**ABSENT_BODY, "note": "x"}}], "note", id="unknown_key_in_absent"),
+        pytest.param([{"present": {**PRESENT_BODY, "note": "x"}}], "note", id="unknown_key_in_present"),
+        pytest.param([{**ABSENT_CHECK, "note": "x"}], "note", id="unknown_key_beside_check_type"),
+        pytest.param([{"forbidden": ABSENT_BODY}], "forbidden", id="unknown_check_type"),
+        pytest.param([{**ABSENT_CHECK, **PRESENT_CHECK}], "exactly one of absent, present", id="two_check_types"),
+        pytest.param([{}], "exactly one of absent, present", id="no_check_type"),
+        pytest.param([{"absent": without(ABSENT_BODY, "path")}], "path", id="absent_without_path"),
+        pytest.param([{"absent": without(ABSENT_BODY, "pattern")}], "pattern", id="absent_without_pattern"),
+        pytest.param([{"absent": without(ABSENT_BODY, "reason")}], "reason", id="absent_without_reason"),
+        pytest.param([{"present": without(PRESENT_BODY, "path")}], "path", id="present_without_path"),
+        pytest.param([{"present": without(PRESENT_BODY, "reason")}], "reason", id="present_without_reason"),
+        pytest.param([{"absent": {**ABSENT_BODY, "pattern": ""}}], "pattern", id="empty_absent_pattern"),
+        pytest.param([{"absent": {**ABSENT_BODY, "reason": ""}}], "reason", id="empty_absent_reason"),
+        pytest.param([{"present": {**PRESENT_BODY, "pattern": ""}}], "pattern", id="empty_present_pattern"),
+        pytest.param([{"present": {**PRESENT_BODY, "reason": ""}}], "reason", id="empty_present_reason"),
+        pytest.param([{"present": {**PRESENT_BODY, "within": ""}}], "within", id="empty_within"),
+        pytest.param([{"absent": {**ABSENT_BODY, "path": 1}}], "path", id="path_not_a_string"),
+        pytest.param([{"absent": {**ABSENT_BODY, "pattern": 1}}], "pattern", id="pattern_not_a_string"),
+        pytest.param([{"absent": {**ABSENT_BODY, "reason": ["r"]}}], "reason", id="reason_not_a_string"),
+        pytest.param([{"present": {**PRESENT_BODY, "within": True}}], "within", id="within_not_a_string"),
+        pytest.param([{"absent": {**ABSENT_BODY, "pattern": "echo ("}}], "doesn't compile", id="absent_pattern"),
+        pytest.param([{"present": {**PRESENT_BODY, "pattern": "[a-"}}], "doesn't compile", id="present_pattern"),
+        pytest.param([{"absent": {**ABSENT_BODY, "path": "inputs["}}], "invalid selector", id="invalid_path"),
+        pytest.param([{"absent": {**ABSENT_BODY, "path": "./@id"}}], "root identity", id="path_root_identity"),
+        pytest.param([{"present": {**PRESENT_BODY, "within": "x[0]"}}], "invalid selector", id="invalid_within"),
+        pytest.param([{"present": {**PRESENT_BODY, "within": "@version"}}], "root identity", id="within_identity"),
+        pytest.param([{"absent": {**ABSENT_BODY, "within": "inputs"}}], "within", id="within_on_absent"),
+        pytest.param([], "checks", id="empty_list"),
+        pytest.param(ABSENT_CHECK, "checks", id="not_a_list"),
+    ],
+)
+def test_invalid_checks_reject_the_file(checks: Any, match: str) -> None:
+    with pytest.raises(ValidationError, match=match):
+        PatchFile.model_validate(security_doc(QUOTE_LABEL, checks=checks))
+
+
+@pytest.mark.parametrize(
+    "doc,what",
+    [
+        pytest.param(compat_doc(QUOTE_LABEL), "a compat file", id="compat"),
+        pytest.param(
+            compat_doc(QUOTE_LABEL, advisory={**ADVISORY, "kind": "security"}), "a compat file", id="compat_advisory"
+        ),
+        pytest.param(python2to3_doc(NE_OP), "a python2to3 file", id="python2to3"),
+        pytest.param(
+            security_doc(**ADVISORY_ONLY_NO_UPSTREAM, advisory=ADVISORY),
+            "a security file without ops",
+            id="advisory_only_security",
+        ),
+        pytest.param(
+            compat_doc({**QUOTE_LABEL, "kind": "compat"}, {**NE_OP, "kind": "python2to3"}, kind="mixed"),
+            "a mixed file without security ops",
+            id="mixed_without_security_ops",
+        ),
+        pytest.param(
+            compat_doc(
+                {**QUOTE_LABEL, "kind": "compat"},
+                {**NE_OP, "kind": "python2to3"},
+                kind="mixed",
+                advisory={**ADVISORY, "kind": "security"},
+            ),
+            "a mixed file without security ops",
+            id="mixed_with_only_a_security_advisory",
+        ),
+    ],
+)
+def test_checks_on_a_file_without_security_ops_reject_it(doc: Dict[str, Any], what: str) -> None:
+    with pytest.raises(ValidationError, match=f"checks are only for .*, not {what}"):
+        PatchFile.model_validate({**doc, "checks": [ABSENT_CHECK]})
+
+
+def test_an_invalid_check_rejects_the_file_beside_droppable_metadata() -> None:
+    doc = security_doc(QUOTE_LABEL, upstream=[{**UPSTREAM, "pr": "12"}], checks=[{"absent": {**ABSENT_BODY, "x": 1}}])
+    with pytest.raises(ValidationError, match="x"):
+        PatchFile.model_validate(doc)
+
+
+@pytest.mark.parametrize(
+    "doc,checks",
+    [
+        pytest.param(security_doc(QUOTE_LABEL), None, id="no_checks"),
+        pytest.param(security_doc(QUOTE_LABEL, checks=[ABSENT_CHECK]), [ABSENT_CHECK], id="absent"),
+        pytest.param(security_doc(QUOTE_LABEL, checks=[PRESENT_CHECK]), [PRESENT_CHECK], id="present"),
+        *[
+            pytest.param(
+                security_doc(QUOTE_LABEL, checks=[{"present": without(PRESENT_BODY, *keys)}]),
+                [{"present": without(PRESENT_BODY, *keys)}],
+                id=f"present_without_{'_and_'.join(keys)}",
+            )
+            for keys in (("within",), ("pattern",), ("within", "pattern"))
+        ],
+        *[
+            pytest.param(
+                security_doc(QUOTE_LABEL, checks=[{"absent": {**ABSENT_BODY, "path": path}}]),
+                [{"absent": {**ABSENT_BODY, "path": path}}],
+                id=f"root_path_{path!r}",
+            )
+            for path in (".", "")
+        ],
+        pytest.param(security_doc(QUOTE_LABEL, checks=CHECKS), CHECKS, id="both_types"),
+        pytest.param({**MIXED_SECURITY_AND_COMPAT, "checks": CHECKS}, CHECKS, id="mixed_with_security_ops"),
+        pytest.param(
+            mixed_python2to3_doc({**QUOTE_LABEL, "kind": "security"}, {**NE_OP, "kind": "python2to3"}, checks=CHECKS),
+            CHECKS,
+            id="mixed_security_python2to3",
+        ),
+        pytest.param(
+            security_doc(QUOTE_LABEL, advisory={**ADVISORY, "code": "partial_fix"}, checks=CHECKS),
+            CHECKS,
+            id="ops_and_advisory",
+        ),
+    ],
+)
+def test_valid_checks_load_silently(doc: Dict[str, Any], checks: Optional[List[Dict[str, Any]]]) -> None:
+    patch = PatchFile.model_validate(doc)
+    assert (patch.ignored, patch.dropped) == ([], [])
+    loaded = None if patch.checks is None else [c.model_dump(exclude_unset=True) for c in patch.checks]
+    assert loaded == checks
+
+
+def test_check_patterns_are_compiled_once_when_the_file_is_validated() -> None:
+    patch = PatchFile.model_validate(
+        security_doc(QUOTE_LABEL, checks=[*CHECKS, {"present": without(PRESENT_BODY, "pattern")}])
+    )
+    assert patch.checks is not None
+    absent, present, no_pattern = (c.body for c in patch.checks)
+    assert isinstance(absent, AbsentCheck)
+    assert isinstance(present, PresentCheck) and isinstance(no_pattern, PresentCheck)
+    assert absent.compiled.pattern == ABSENT_BODY["pattern"] and absent.compiled is absent.compiled
+    assert present.compiled is not None and present.compiled.pattern == PRESENT_BODY["pattern"]
+    assert no_pattern.compiled is None
+
+
 # Authoring rules the collection's own lint checks; Galaxy doesn't act on what they cover.
 @pytest.mark.parametrize(
     "doc",
@@ -599,9 +763,11 @@ def test_authoring_rules_are_left_to_the_collection(doc: Dict[str, Any]) -> None
             ["collection_fix", "review_finding"],
             id="removed_collection_fix_and_review_finding",
         ),
+        # the collection's lint reads param_model; Galaxy doesn't. checks are read, so a valid list isn't named
+        pytest.param(security_doc(QUOTE_LABEL, param_model="unknown"), ["param_model"], id="param_model"),
         pytest.param(
-            security_doc(QUOTE_LABEL, checks=[{"name": "quoted", "expect": "x"}], param_model="unknown"),
-            ["checks", "param_model"],
+            security_doc(QUOTE_LABEL, checks=CHECKS, param_model="unknown"),
+            ["param_model"],
             id="checks_and_param_model",
         ),
         pytest.param(
@@ -1877,6 +2043,11 @@ def test_advisory_only_file_uses_codes_table(tmp_path: Path, probe: XmlToolSourc
             id="expanded_sha256_outside_override",
         ),
         pytest.param(yaml.safe_dump(security_doc({**QUOTE_LABEL, "note": "x"})), id="unknown_key_in_op"),
+        pytest.param(
+            yaml.safe_dump(security_doc(QUOTE_LABEL, checks=[{"absent": {**ABSENT_BODY, "pattern": "echo ("}}])),
+            id="invalid_check",
+        ),
+        pytest.param(yaml.safe_dump(compat_doc(QUOTE_LABEL, checks=[ABSENT_CHECK])), id="checks_on_a_compat_file"),
     ],
 )
 def test_invalid_file_loads_tool_unpatched(
@@ -1891,8 +2062,6 @@ def test_invalid_file_loads_tool_unpatched(
 
 
 # --- metadata this Galaxy doesn't know ---
-
-CHECKS = [{"name": "quoted", "expect": "echo '$label'"}]
 
 
 def ignored_warnings(caplog: pytest.LogCaptureFixture) -> List[Tuple[str, str]]:
@@ -1916,11 +2085,10 @@ def ignored_line(rel: str, names: str, collection: str = "test-patches") -> str:
             "advisory.action 'escalate' (read as 'info')",
             id="advisory_action",
         ),
-        pytest.param({"checks": CHECKS}, "checks", id="checks"),
         pytest.param(
             {"checks": CHECKS, "reviewed_by": "someone", "upstream": [{**UPSTREAM, "note": "x"}]},
-            "checks, reviewed_by, upstream[0].note",
-            id="several",
+            "reviewed_by, upstream[0].note",
+            id="several_beside_checks",
         ),
     ],
 )
@@ -1935,6 +2103,14 @@ def test_file_with_unknown_metadata_applies_with_one_warning(
         assert states_of(tool) == ["applied"]
         assert "echo '$label' >>" in command_text(tool.parse_command())
     assert ignored_warnings(caplog) == [("WARNING", ignored_line(f"patches/{LOCAL_PROBE}", names))]
+
+
+def test_file_with_checks_applies_without_a_warning(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    db = load_db(write_collection(tmp_path / "c", {LOCAL_PROBE: security_doc(QUOTE_LABEL, checks=CHECKS)}, codes=CODES))
+    with caplog.at_level(logging.WARNING, logger="galaxy.tool_util.patches"):
+        patched = db.apply_patches(write_tool(tmp_path / "tools" / "probe.xml"))
+    assert states_of(patched) == ["applied"]
+    assert [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING] == []
 
 
 def test_site_file_with_unknown_metadata_still_supplies_its_patch(
