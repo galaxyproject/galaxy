@@ -176,7 +176,11 @@ afterEach(() => {
  * @param fullPage Whether to render the header as well or just the invocation state tabs
  * @returns The mounted wrapper
  */
-async function mountWorkflowInvocationState(invocationId: string, isFullPage = false, renderNavigation = false) {
+async function mountWorkflowInvocationState(
+    invocationId: string,
+    isFullPage = false,
+    renderNavigation = false,
+): Promise<VueWrapper<any>> {
     const pinia = createTestingPinia({ createSpy: vi.fn });
     setActivePinia(pinia);
     const router = createRouter({
