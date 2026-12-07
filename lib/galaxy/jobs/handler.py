@@ -650,8 +650,10 @@ class JobHandlerQueue(BaseJobHandlerQueue):
                     for dataset_assoc in job.output_datasets + job.output_library_datasets:
                         assert dataset_assoc.dataset.dataset is not None
                         dataset_assoc.dataset.dataset.state = model.Dataset.states.PAUSED
-                        dataset_assoc.dataset.info = "Execution of this dataset's job is paused because you were over your total job runtime at the time it was ready to run"
                         self.sa_session.add(dataset_assoc.dataset.dataset)
+                    job.show_info(
+                        "Execution of this dataset's job is paused because you were over your total job runtime at the time it was ready to run"
+                    )
                     self.sa_session.add(job)
                 elif job_state == JOB_ERROR:
                     # A more informative message is shown wherever the job state is set to error
