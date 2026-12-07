@@ -164,7 +164,7 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
                 raise MessageException(
                     "Please wait until this dataset finishes uploading before attempting to edit its metadata."
                 )
-            self._ensure_not_being_uploaded(data)
+            self._ensure_not_being_uploaded(trans, data)
             # Name, info and annotation can always be edited; the rest waits for jobs using the dataset to finish.
             in_use = self._is_in_use(data)
             # let's not overwrite the imported datatypes module with the variable datatypes?
@@ -350,7 +350,7 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
 
         if operation == "attributes":
             # The user clicked the Save button on the 'Edit Attributes' form
-            self._ensure_not_being_uploaded(data)
+            self._ensure_not_being_uploaded(trans, data)
             data.name = payload.get("name")
             data.info = payload.get("info")
             # Sanitize annotation before adding it.
@@ -433,12 +433,18 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
             raise MessageException(f"Invalid operation identifier ({operation}).")
         return {"status": status, "message": sanitize_text(message)}
 
-    @staticmethod
-    def _ensure_not_being_uploaded(data: HistoryDatasetAssociation) -> None:
-        # Upload jobs set the name and info of their outputs when they finish, overwriting any edit.
+    def _ensure_not_being_uploaded(self, trans: GalaxyWebTransaction, data: HistoryDatasetAssociation) -> None:
+        # Upload jobs set the name and info of their outputs when they finish, and data source tools set them
+        # when their job starts, overwriting any edit.
         job = data.dataset.job if data.dataset else None
         # A paused upload still runs once resumed; one that failed or was stopped never will.
-        if job and job.tool_id in ("__DATA_FETCH__", "upload1") and job.state in UNFINISHED_UPLOAD_JOB_STATES:
+        if not job or job.state not in UNFINISHED_UPLOAD_JOB_STATES:
+            return
+        is_upload = job.tool_id in ("__DATA_FETCH__", "upload1")
+        if not is_upload:
+            tool = trans.app.toolbox.get_tool(job.tool_id, tool_version=job.tool_version)
+            is_upload = bool(tool) and tool.tool_type in ("data_source", "data_source_async")
+        if is_upload:
             raise MessageException("Please wait until this dataset finishes uploading before attempting to edit it.")
 
     @staticmethod
