@@ -2,6 +2,7 @@ import { getLocalVue } from "@tests/vitest/helpers";
 import { mount } from "@vue/test-utils";
 import flushPromises from "flush-promises";
 import { describe, expect, it, vi } from "vitest";
+import { h } from "vue";
 
 import FormNumber from "./FormNumber.vue";
 
@@ -213,5 +214,148 @@ describe("FormNumber", () => {
         for (let index = 0; index < testValues.length; index++) {
             expectStep(testValues[index].value, testValues[index].step);
         }
+    });
+
+    it.each([
+        ["above max", { modelValue: 10, type: "integer", min: 1, max: 5 }, "10 is out of range! (10 > 5)"],
+        ["below min", { modelValue: -2, type: "integer", min: 1, max: 5 }, "-2 is out of range! (-2 < 1)"],
+        ["below min-only bound", { modelValue: 3, type: "integer", min: 5, max: null }, "3 is out of range! (3 < 5)"],
+        ["above max-only bound", { modelValue: 7, type: "integer", min: null, max: 5 }, "7 is out of range! (7 > 5)"],
+        ["0 below min", { modelValue: 0, type: "integer", min: 1, max: 5 }, "0 is out of range! (0 < 1)"],
+        ["float above max", { modelValue: 3.5, type: "float", min: 0.5, max: 2.5 }, "3.5 is out of range! (3.5 > 2.5)"],
+        ["above equal bounds", { modelValue: 7, type: "integer", min: 5, max: 5 }, "7 is out of range! (7 > 5)"],
+        ["below equal bounds", { modelValue: 3, type: "integer", min: 5, max: 5 }, "3 is out of range! (3 < 5)"],
+    ])("shows a persistent warning on mount without clamping when %s", async (_label, props, expectedMessage) => {
+        vi.useFakeTimers();
+        try {
+            const wrapper = await mountFormNumber(props);
+            const input = await getInput(wrapper);
+
+            expect(input.element.value).toBe(String(props.modelValue));
+            expect(wrapper.emitted("update:modelValue")).toBeUndefined();
+
+            const alerts = wrapper.findAll(".alert");
+            expect(alerts).toHaveLength(1);
+            expect(alerts[0].classes()).toContain("alert-warning");
+            expect(alerts[0].text()).toContain(expectedMessage);
+            expect(wrapper.find(".progress").exists()).toBe(false);
+
+            vi.advanceTimersByTime(10000);
+            await flushPromises();
+
+            const persistedAlert = await getAlert(wrapper);
+            expect(persistedAlert.exists()).toBe(true);
+            expect(persistedAlert.text()).toContain(expectedMessage);
+            expect(wrapper.emitted("update:modelValue")).toBeUndefined();
+            wrapper.unmount();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it.each([
+        ["0 within bounds", { modelValue: 0, type: "integer", min: 0, max: 5 }],
+        ["equal bounds matching value", { modelValue: 5, type: "integer", min: 5, max: 5 }],
+        ["empty string", { modelValue: "", type: "integer", min: 1, max: 5 }],
+        ["null", { modelValue: null, type: "integer", min: 1, max: 5 }],
+        ["undefined", { modelValue: undefined, type: "integer", min: 1, max: 5 }],
+        [
+            "workflow parameter expression",
+            { modelValue: "${foo}", type: "integer", min: 1, max: 5, workflowBuildingMode: true },
+        ],
+        ["non-numeric string", { modelValue: "abc", type: "float", min: 1, max: 5, workflowBuildingMode: true }],
+        ["inverted bounds with value inside", { modelValue: 3, type: "integer", min: 5, max: 1 }],
+        ["inverted bounds with value outside", { modelValue: 7, type: "integer", min: 5, max: 1 }],
+    ])("does not show a load warning for %s", async (_label, props) => {
+        const wrapper = await mountFormNumber(props);
+        expect((await getAlert(wrapper)).exists()).toBe(false);
+        expect(wrapper.emitted("update:modelValue")).toBeUndefined();
+        wrapper.unmount();
+    });
+
+    it("clears the persistent warning when modelValue or bounds become valid", async () => {
+        const wrapper = await mountFormNumber({ modelValue: 10, type: "integer", min: 1, max: 5 });
+        expect((await getAlert(wrapper)).text()).toContain("10 is out of range! (10 > 5)");
+
+        await wrapper.setProps({ modelValue: 3 });
+        expect((await getAlert(wrapper)).exists()).toBe(false);
+
+        await wrapper.setProps({ max: 2 });
+        expect((await getAlert(wrapper)).text()).toContain("3 is out of range! (3 > 2)");
+        expect(wrapper.emitted("update:modelValue")).toBeUndefined();
+
+        await wrapper.setProps({ max: 10 });
+        expect((await getAlert(wrapper)).exists()).toBe(false);
+        wrapper.unmount();
+    });
+
+    it("does not render duplicate alerts when @change clamps an already out-of-range value", async () => {
+        const wrapper = await mountFormNumber({ modelValue: 10, type: "integer", min: 1, max: 5 });
+        expect(wrapper.findAll(".alert")).toHaveLength(1);
+
+        const input = await getInput(wrapper);
+        await input.trigger("change");
+
+        const alerts = wrapper.findAll(".alert");
+        expect(alerts).toHaveLength(1);
+        expect(alerts[0].text()).toContain("10 is out of range! (10 > 5)");
+        expect(lastEmittedValue(wrapper)).toEqual([5]);
+        wrapper.unmount();
+    });
+
+    it("suppresses the out-of-range warning while typing and restores it on blur if still out of range", async () => {
+        const wrapper = await mount(
+            {
+                data: () => ({ value: 50 }),
+                render() {
+                    return h(FormNumber, {
+                        modelValue: this.value,
+                        type: "integer",
+                        min: 10,
+                        max: 100,
+                        "onUpdate:modelValue": (val) => {
+                            this.value = val;
+                        },
+                    });
+                },
+            },
+            { global: localVue },
+        );
+        const input = await getInput(wrapper);
+
+        input.element.value = "";
+        await input.trigger("input");
+        expect((await getAlert(wrapper)).exists()).toBe(false);
+
+        input.element.value = "1";
+        await input.trigger("input");
+        expect(wrapper.vm.value).toBe("1");
+        expect((await getAlert(wrapper)).exists()).toBe(false);
+
+        await input.trigger("blur");
+        const alertAfterBlur = await getAlert(wrapper);
+        expect(alertAfterBlur.exists()).toBe(true);
+        expect(alertAfterBlur.classes()).toContain("alert-warning");
+        expect(alertAfterBlur.text()).toContain("1 is out of range! (1 < 10)");
+
+        input.element.value = "15";
+        await input.trigger("input");
+        expect((await getAlert(wrapper)).exists()).toBe(false);
+
+        await input.trigger("change");
+        expect(wrapper.vm.value).toBe("15");
+        expect((await getAlert(wrapper)).exists()).toBe(false);
+        wrapper.unmount();
+    });
+
+    it("leaves the value untouched on change when bounds are inverted", async () => {
+        const wrapper = await mountFormNumber({ modelValue: 7, type: "integer", min: 10, max: 5 });
+        const input = await getInput(wrapper);
+
+        await input.trigger("change");
+
+        expect(wrapper.emitted("update:modelValue")).toBeUndefined();
+        expect((await getAlert(wrapper)).exists()).toBe(false);
+        wrapper.unmount();
     });
 });

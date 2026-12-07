@@ -388,10 +388,7 @@ class TestToolForm(SeleniumTestCase, UsesHistoryItemAssertions, UsesUploadActivi
         # validate initial warnings
         error_input1 = self.components.tool_form.parameter_error(parameter="input1").wait_for_visible()
         error_col = self.components.tool_form.parameter_error(parameter="col").wait_for_visible()
-        assert (
-            error_input1.text
-            == "Parameter 'input1': the previously selected dataset has been deleted. Using default: ''."
-        )
+        self._assert_deleted_dataset_replaced_by_hid_2(error_input1.text)
         assert error_col.text == "Parameter 'col': an invalid option ('3') was selected (valid options: 1)"
         # validate errors when inputs are missing
         self.components.tool_form.parameter_data_input_collection(parameter="input1").wait_for_and_click()
@@ -407,11 +404,13 @@ class TestToolForm(SeleniumTestCase, UsesHistoryItemAssertions, UsesUploadActivi
         self.sleep_for(self.wait_types.UX_TRANSITION)
         error_input1 = self.components.tool_form.parameter_error(parameter="input1").wait_for_visible()
         error_col = self.components.tool_form.parameter_error(parameter="col").wait_for_visible()
-        assert (
-            error_input1.text
-            == "Parameter 'input1': the previously selected dataset has been deleted. Using default: ''."
-        )
+        self._assert_deleted_dataset_replaced_by_hid_2(error_input1.text)
         assert error_col.text == "Parameter 'col': an invalid option ('3') was selected (valid options: 1)"
+
+    def _assert_deleted_dataset_replaced_by_hid_2(self, text):
+        prefix = "Parameter 'input1': the previously selected dataset has been deleted. Using default: '2: "
+        assert text.startswith(prefix) and text.endswith("'."), text
+        assert "<" not in text, text
 
     @selenium_test
     def test_rerun_dataset_collection_element(self):

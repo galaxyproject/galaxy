@@ -5,6 +5,7 @@
                 <FormDisplay
                     v-if="hasInputs"
                     :inputs="inputs"
+                    :warnings="warnings"
                     :validation-scroll-to="formValidationScrollTo"
                     @onChange="onChange"
                     @onValidation="onValidation"
@@ -24,6 +25,7 @@ import type { HistoryItemSummary } from "@/api";
 import type { FormData, FormInputNode } from "@/components/Form/composables/useFormState";
 import type { DataOption } from "@/components/Form/Elements/FormData/types";
 import { DEFAULT_OPTIONS_PAGE_SIZE } from "@/components/Form/Elements/FormData/types";
+import { inputWarnings } from "@/components/Form/utilities";
 import WorkflowIcons from "@/components/Workflow/icons";
 
 import { searchHistoryContents } from "./services";
@@ -66,6 +68,7 @@ const localInputs = ref<StepInput[]>(buildLocalInputs());
 const icon = computed(() => (WorkflowIcons as Record<string, string>)[props.model.step_type]);
 
 const inputs = computed(() => localInputs.value);
+const warnings = computed(() => inputWarnings(localInputs.value));
 
 const hasInputs = computed(() => inputs.value.length > 0);
 

@@ -150,6 +150,7 @@ from galaxy.work.context import WorkRequestContext
 from galaxy.workflow.curated import parse_curated_search
 from galaxy.workflow.modules import (
     ConnectedInputName,
+    InputParameterModule,
     module_factory,
     PickValueModule,
     SubWorkflowModule,
@@ -891,6 +892,8 @@ class CreatedWorkflow(NamedTuple):
     stored_workflow: StoredWorkflow
     workflow: model.Workflow
     missing_tools: MissingToolsT
+    # validation errors of the workflow's input parameter steps, for the import response
+    input_errors: list[str]
 
 
 class SubworkflowUpgradeTarget(NamedTuple):
@@ -1046,7 +1049,7 @@ class WorkflowContentsManager(UsesAnnotations):
             name = f"{workflow_input_name} {imported_sufix}"
         else:
             name = workflow_input_name
-        workflow, missing_tool_tups = self._workflow_from_raw_description(
+        workflow, missing_tool_tups, input_errors = self._workflow_from_raw_description(
             trans,
             raw_workflow_description,
             workflow_create_options,
@@ -1087,7 +1090,9 @@ class WorkflowContentsManager(UsesAnnotations):
 
         commit_unless_deferred(trans.sa_session)
 
-        return CreatedWorkflow(stored_workflow=stored, workflow=workflow, missing_tools=missing_tool_tups)
+        return CreatedWorkflow(
+            stored_workflow=stored, workflow=workflow, missing_tools=missing_tool_tups, input_errors=input_errors
+        )
 
     def update_workflow_from_raw_description(
         self,
@@ -1101,7 +1106,7 @@ class WorkflowContentsManager(UsesAnnotations):
         # Put parameters in workflow mode
         trans.workflow_building_mode = workflow_building_modes.ENABLED
         dry_run = workflow_update_options.dry_run
-        workflow, missing_tool_tups = self._workflow_from_raw_description(
+        workflow, missing_tool_tups, _ = self._workflow_from_raw_description(
             trans,
             raw_workflow_description,
             workflow_update_options,
@@ -1176,7 +1181,7 @@ class WorkflowContentsManager(UsesAnnotations):
         name,
         is_subworkflow: bool = False,
         **kwds,
-    ) -> tuple[model.Workflow, MissingToolsT]:
+    ) -> tuple[model.Workflow, MissingToolsT, list[str]]:
         # don't commit the workflow or attach its part to the sa session - just build a
         # a transient model to operate on or render.
         dry_run = kwds.pop("dry_run", False)
@@ -1254,6 +1259,7 @@ class WorkflowContentsManager(UsesAnnotations):
         # the local Galaxy instance.  Each tuple in the list of missing_tool_tups
         # will be (tool_id, tool_name, tool_version, step_id).
         missing_tool_tups = []
+        input_errors: list[str] = []
         for step_dict in self.__walk_step_dicts(data):
             if not dry_run:
                 self.__load_subworkflows(
@@ -1277,8 +1283,10 @@ class WorkflowContentsManager(UsesAnnotations):
                 missing_tool_tup = (module.tool_id, module.get_name(), module.tool_version, step_dict["id"])
                 if missing_tool_tup not in missing_tool_tups:
                     missing_tool_tups.append(missing_tool_tup)
-            if module.get_errors():
+            if step_errors := module.get_errors():
                 workflow.has_errors = True
+                if isinstance(module, InputParameterModule):
+                    input_errors.append(step_errors)
 
         # Second pass to deal with connections between steps
         self.__connect_workflow_steps(steps, steps_by_external_id, dry_run)
@@ -1319,7 +1327,7 @@ class WorkflowContentsManager(UsesAnnotations):
             # Order the steps if possible
             attach_ordered_steps(workflow)
 
-        return workflow, missing_tool_tups
+        return workflow, missing_tool_tups, input_errors
 
     def workflow_to_dict(
         self,
@@ -1540,6 +1548,9 @@ class WorkflowContentsManager(UsesAnnotations):
                         # Start with no selection so the default is used unless a dataset is picked.
                         input_dict["value"] = None
                     input_dicts.append(input_dict)
+                if isinstance(step.module, InputParameterModule) and (warning := step.module.get_run_form_warning()):
+                    for input_dict in input_dicts:
+                        input_dict["warning"] = warning
                 step_model = {"inputs": input_dicts}
             step_model["when"] = step.when_expression
             step_model["replacement_parameters"] = step.module.get_informal_replacement_parameters(step)

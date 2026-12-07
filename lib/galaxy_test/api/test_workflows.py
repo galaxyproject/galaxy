@@ -12356,16 +12356,57 @@ steps:
         export_steps = self._download_workflow(workflow_id)["steps"]
         assert export_steps["0"]["errors"] == message
 
-    def _upload_bounded_integer_workflow(self, minimum: int, maximum: int) -> str:
-        return self.workflow_populator.upload_yaml_workflow(f"""
+    def test_numeric_input_invalid_default_flagged_on_import_edit_and_run(self):
+        response = self._post(
+            "workflows",
+            files={"archive_file": io.StringIO(self._bounded_integer_workflow_yaml(1, 5, default=9))},
+        )
+        self._assert_status_code_is(response, 200)
+        import_response = response.json()
+        message = "Workflow input 'count' has an invalid default value (9): Value ('9') must fulfill (1 <= value <= 5)."
+        assert import_response["status"] == "error"
+        assert import_response["message"].endswith(message)
+        workflow_id = import_response["id"]
+        editor_steps = self._download_workflow(workflow_id, style="editor")["steps"]
+        assert editor_steps["0"]["errors"] == message
+        export_steps = self._download_workflow(workflow_id)["steps"]
+        assert export_steps["0"]["errors"] == message
+        with self.dataset_populator.test_history() as history_id:
+            run_workflow = self._download_workflow(workflow_id, style="run", history_id=history_id)
+        count_input = run_workflow["steps"][0]["inputs"][0]
+        assert count_input["value"] == "9"
+        assert count_input["min"] == 1 and count_input["max"] == 5
+        assert "warning" not in count_input
+
+    def test_integer_input_fractional_default_kept_and_flagged(self):
+        response = self._post(
+            "workflows",
+            files={"archive_file": io.StringIO(self._bounded_integer_workflow_yaml(1, 5, default=2.7))},
+        )
+        self._assert_status_code_is(response, 200)
+        workflow_id = response.json()["id"]
+        message = "Workflow input 'count' has an invalid default value (2.7): an integer is required."
+        export_step = self._download_workflow(workflow_id)["steps"]["0"]
+        assert json.loads(export_step["tool_state"])["default"] == 2.7
+        assert export_step["errors"] == message
+        with self.dataset_populator.test_history() as history_id:
+            run_workflow = self._download_workflow(workflow_id, style="run", history_id=history_id)
+        assert run_workflow["steps"][0]["inputs"][0]["warning"] == message
+
+    def _bounded_integer_workflow_yaml(self, minimum: int, maximum: int, default: float | None = None) -> str:
+        default_line = f"    default: {default}\n" if default is not None else ""
+        return f"""
 class: GalaxyWorkflow
 inputs:
   count:
     type: int
     min: {minimum}
     max: {maximum}
-steps: []
-""")
+{default_line}steps: []
+"""
+
+    def _upload_bounded_integer_workflow(self, minimum: int, maximum: int) -> str:
+        return self.workflow_populator.upload_yaml_workflow(self._bounded_integer_workflow_yaml(minimum, maximum))
 
     def test_value_restriction_static_default_selected(self):
         workflow_id = self.workflow_populator.upload_yaml_workflow("""

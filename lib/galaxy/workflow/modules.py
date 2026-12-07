@@ -187,6 +187,8 @@ from galaxy.workflow.workflow_parameter_input_definitions import (
     get_default_parameter,
     INPUT_PARAMETER_TYPES,
     numeric_bounds_inverted,
+    numeric_default_changes_when_parsed,
+    numeric_default_error,
     NumericBounds,
     split_numeric_bounds,
     validators_from_form,
@@ -1479,6 +1481,19 @@ class InputParameterModule(WorkflowModule):
     optional = default_optional
     default_value = default_default_value
 
+    def recover_state(self, state, **kwds):
+        super().recover_state(state, **kwds)
+        if kwds.get("from_tool_form", False):
+            return
+        # Decoding parses the default as the input's type. A default that parsing would change stays as saved,
+        # so it is reported by get_errors and exported unchanged.
+        saved_state = safe_loads(state)
+        if "default" in saved_state and numeric_default_changes_when_parsed(
+            saved_state["parameter_type"], saved_state["default"]
+        ):
+            specify_default = self.state.inputs["parameter_definition"]["optional"]["specify_default"]
+            specify_default["default"] = saved_state["default"]
+
     def populate_state_from_tool_form(
         self, incoming: ToolStateJobInstanceT, errors: ParameterValidationErrorsT
     ) -> dict[str, Any]:
@@ -1831,14 +1846,36 @@ class InputParameterModule(WorkflowModule):
             log.debug("Failed to generate options for text parameter, falling back to free text.", exc_info=True)
 
     def get_errors(self, **kwargs):
-        bounds, _ = split_numeric_bounds(self._parse_state_into_dict())
-        return self._inverted_bounds_error(bounds) if bounds else None
+        return self._definition_error(check_default_range=True)
+
+    def get_run_form_warning(self) -> str | None:
+        """The step error to show with the input on the run form.
+
+        The run form's number fields report a value outside the input's bounds themselves, so an out-of-range
+        default is left to them.
+        """
+        return self._definition_error(check_default_range=False)
+
+    def _definition_error(self, check_default_range: bool) -> str | None:
+        parameter_def = self._parse_state_into_dict()
+        bounds, _ = split_numeric_bounds(parameter_def)
+        if bounds and (inverted_bounds_error := self._inverted_bounds_error(bounds)):
+            return inverted_bounds_error
+        return self._default_error(parameter_def, check_range=check_default_range)
+
+    def _input_name(self) -> str:
+        return f"Workflow input '{self.label}'" if self.label else "A workflow input"
 
     def _inverted_bounds_error(self, bounds: NumericBounds) -> str | None:
         if not numeric_bounds_inverted(bounds):
             return None
-        input_name = f"Workflow input '{self.label}'" if self.label else "A workflow input"
-        return f"{input_name} has a minimum ({bounds['min']}) greater than its maximum ({bounds['max']})."
+        return f"{self._input_name()} has a minimum ({bounds['min']}) greater than its maximum ({bounds['max']})."
+
+    def _default_error(self, parameter_def: dict[str, Any], check_range: bool) -> str | None:
+        reason = numeric_default_error(parameter_def, check_range=check_range)
+        if reason is None:
+            return None
+        return f"{self._input_name()} has an invalid default value ({parameter_def['default']}): {reason}."
 
     def get_runtime_inputs(self, step, connections: Iterable[WorkflowStepConnection] | None = None):
         parameter_def = self._parse_state_into_dict()
