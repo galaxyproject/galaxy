@@ -1227,6 +1227,7 @@ steps:
         self.assert_modal_has_text("Using version '0.2' instead of version '0.0.1'")
         self.screenshot("workflow_editor_tool_upgrade")
         self.components.workflow_editor.state_upgrade_modal_close.wait_for_and_click()
+        self.components.workflow_editor.state_upgrade_modal.wait_for_absent_or_hidden()
         self.assert_workflow_has_changes_and_save()
 
     @selenium_test
