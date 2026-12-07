@@ -72,6 +72,8 @@ SIMPLE_CAT_TOOL_CONTENTS = """<tool id="${tool_id}" name="Test Tool" version="$v
 
 
 class MockActionI:
+    produces_real_jobs = True
+
     def execute(self, tool, trans, **kwds):
         pass
 

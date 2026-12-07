@@ -152,6 +152,7 @@
   <tool file="async_repeat_unqualified_no_min.xml" />
   <tool file="output_empty_work_dir.xml" />
   <tool file="output_filter_with_input.xml" />
+  <tool file="skipped_value_consumer.xml" />
   <tool file="output_filter_with_input_optional.xml" />
   <tool file="output_filter_all_by_param.xml" />
   <tool file="output_filter_exception_1.xml" />

@@ -1,0 +1,13 @@
+<tool id="skipped_value_consumer" name="skipped_value_consumer" version="0.1.0" profile="24.0">
+    <command><![CDATA[
+echo -n 'consumed: ' > '$out1' && cat '$input1' >> '$out1'
+    ]]></command>
+    <inputs>
+        <param name="input1" type="data" format="txt" />
+    </inputs>
+    <outputs>
+        <data name="out1" format="txt" />
+    </outputs>
+    <tests>
+    </tests>
+</tool>
