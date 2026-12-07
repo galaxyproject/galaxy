@@ -17,6 +17,7 @@ from typing import (
 from markupsafe import escape
 from sqlalchemy import (
     and_,
+    delete,
     exc,
     false,
     select,
@@ -51,7 +52,12 @@ from galaxy.managers.extra_preferences import (
     ExtraPreferencesManager,
 )
 from galaxy.model import (
+    APIKeys,
+    ChatExchange,
+    ChatExchangeMessage,
+    GalaxySession,
     Job,
+    PasswordResetToken,
     User,
     UserAddress,
     UserQuotaUsage,
@@ -401,8 +407,23 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
                 addr.country = new_secure_hash_v2(addr.country + pseudorandom_value)
                 addr.phone = new_secure_hash_v2(addr.phone + pseudorandom_value)
                 self.session().add(addr)
+        self._purge_activity(user)
         # Purge the user
         super().purge(user, flush=flush)
+
+    def _purge_activity(self, user: User) -> None:
+        """Drop the client details of the user's sessions, their AI chats, API keys and password reset tokens."""
+        session = self.session()
+        session.execute(
+            update(GalaxySession)
+            .where(GalaxySession.user_id == user.id)
+            .values(remote_host=None, remote_addr=None, referer=None, is_valid=False)
+        )
+        exchange_ids = select(ChatExchange.id).where(ChatExchange.user_id == user.id)
+        session.execute(delete(ChatExchangeMessage).where(ChatExchangeMessage.chat_exchange_id.in_(exchange_ids)))
+        session.execute(delete(ChatExchange).where(ChatExchange.user_id == user.id))
+        session.execute(delete(APIKeys).where(APIKeys.user_id == user.id))
+        session.execute(delete(PasswordResetToken).where(PasswordResetToken.user_id == user.id))
 
     def _error_on_duplicate_email(self, email: str) -> None:
         """
