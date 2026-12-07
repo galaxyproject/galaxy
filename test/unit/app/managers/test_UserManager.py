@@ -229,6 +229,19 @@ class TestUserManager(BaseTestCase):
         assert result_user is not None
         assert user.active
 
+    def test_reset_token_for_previous_email_does_not_activate_changed_email(self):
+        self.app.config.user_activation_on = True
+        user = self.user_manager.create(email="original@example.com", username="mover")
+        _, prt = self.user_manager.get_reset_token(self.trans, user.email)
+        self.user_manager.update_email(self.trans, user, "changed@example.com", send_activation_email=False)
+        assert not user.active
+        result_user, message = self.user_manager.change_password(
+            self.trans, token=prt.token, password=changed_password, confirm=changed_password
+        )
+        assert result_user is None
+        assert message == "Invalid or expired password reset token, please request a new one."
+        assert not user.active
+
     def test_set_password_invalidates_sessions_of_a_caller_without_one(self):
         user = self.user_manager.create(**user2_data)
         session = model.GalaxySession(user=user, is_valid=True)

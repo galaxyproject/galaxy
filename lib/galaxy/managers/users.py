@@ -238,6 +238,8 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
         user.email = new_email
         session = self.session()
         session.add_all([user, private_role])
+        # Reset links were mailed to the previous address and must not work for the new one.
+        self.expire_reset_tokens(trans, user)
         if trans.app.config.user_activation_on:
             user.active = False
             # A token mailed to the previous address must not verify this one.
