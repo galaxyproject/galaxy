@@ -1,8 +1,10 @@
 import os
+from collections.abc import Callable
 from dataclasses import (
     dataclass,
     replace,
 )
+from functools import cache
 from re import compile
 from typing import (
     Any,
@@ -11,6 +13,7 @@ from typing import (
 )
 
 from packaging.version import Version
+from pydantic import BaseModel
 
 from galaxy.exceptions import RequestParameterInvalidException
 from galaxy.tool_util.parser.interface import (
@@ -62,6 +65,22 @@ COLUMN_NAME_STR_PATTERN = compile(r"^c(\d+): .*$")
 # unambigious test cases are being loaded.
 WARN_ON_UNTYPED_XML_STRINGS = False
 
+TestCaseModelFactory = Callable[[], type[BaseModel]]
+
+
+def lazy_test_case_model(tool_parameter_bundle: list[ToolParameterT], name: str | None = None) -> TestCaseModelFactory:
+    """Return a function that builds the tool's test-case model on first call and reuses it afterwards.
+
+    Building the model is expensive and it only depends on the tool's parameters, so share one
+    factory across all tests of a tool. A failed build is retried on the next call.
+    """
+
+    @cache
+    def build() -> type[BaseModel]:
+        return TestCaseToolState.parameter_model_for(tool_parameter_bundle, name=name)
+
+    return build
+
 
 @dataclass
 class TestCaseStateAndWarnings:
@@ -70,7 +89,12 @@ class TestCaseStateAndWarnings:
     unhandled_inputs: list[str]
     expect_failure: bool = False
 
-    def validate(self, tool_parameter_bundle: list[ToolParameterT], name: str | None = None) -> None:
+    def validate(
+        self,
+        tool_parameter_bundle: list[ToolParameterT],
+        name: str | None = None,
+        test_case_model: TestCaseModelFactory | None = None,
+    ) -> None:
         """Run the full validation sequence against this built state.
 
         Shared by ``test_case_state`` (the request parsing path) and ``test_case_validation``
@@ -78,11 +102,15 @@ class TestCaseStateAndWarnings:
 
         Tests expecting failure may supply values the tool rejects (e.g. to exercise a
         validator) - Galaxy rejects those at submission, so only parameter names are checked.
+
+        Pass ``test_case_model`` (see ``lazy_test_case_model``) when validating several tests of
+        the same tool, so the model is built once instead of once per test.
         """
         for input_name in self.unhandled_inputs:
             raise RequestParameterInvalidException(f"Invalid parameter name found {input_name}")
         if not self.expect_failure:
-            self.tool_state.validate(tool_parameter_bundle, name=name)
+            model_factory = test_case_model or lazy_test_case_model(tool_parameter_bundle, name)
+            self.tool_state._validate(model_factory())
 
 
 @dataclass
@@ -329,6 +357,7 @@ def test_case_state(
     profile: str,
     validate: bool = True,
     name: str | None = None,
+    test_case_model: TestCaseModelFactory | None = None,
 ) -> TestCaseStateAndWarnings:
     warnings: list[str] = []
     inputs: ToolSourceTestInputs = test_dict["inputs"]
@@ -350,7 +379,7 @@ def test_case_state(
         TestCaseToolState(state), warnings, unhandled_inputs, expect_failure=test_dict.get("expect_failure", False)
     )
     if validate:
-        result.validate(tool_parameter_bundle, name=name)
+        result.validate(tool_parameter_bundle, name=name, test_case_model=test_case_model)
     return result
 
 
@@ -373,13 +402,17 @@ def _input_name_was_handled_by_legacy_fallback(input_name: str, handled_inputs: 
 
 
 def test_case_validation(
-    test_dict: ToolSourceTest, tool_parameter_bundle: list[ToolParameterT], profile: str, name: str | None = None
+    test_dict: ToolSourceTest,
+    tool_parameter_bundle: list[ToolParameterT],
+    profile: str,
+    name: str | None = None,
+    test_case_model: TestCaseModelFactory | None = None,
 ) -> TestCaseStateValidationResult:
     exception: Exception | None = None
     built = TestCaseStateAndWarnings(TestCaseToolState({}), [], [])
     try:
         built = test_case_state(test_dict, tool_parameter_bundle, profile, validate=False)
-        built.validate(tool_parameter_bundle, name=name)
+        built.validate(tool_parameter_bundle, name=name, test_case_model=test_case_model)
     except Exception as e:
         exception = e
     return TestCaseStateValidationResult(
@@ -698,8 +731,12 @@ def validate_test_cases_for_tool_source(
         test_cases: list[ToolSourceTest] = tool_source.parse_tests_to_dict()["tests"]
     except Exception as e:
         return [TestCaseStateValidationResult(TestCaseToolState({}), [], e, [], profile)]
+    parameters = tool_parameter_bundle.parameters
+    test_case_model = lazy_test_case_model(parameters, name)
     results_by_test: list[TestCaseStateValidationResult] = []
     for test_case in test_cases:
-        validation_result = test_case_validation(test_case, tool_parameter_bundle.parameters, profile, name=name)
+        validation_result = test_case_validation(
+            test_case, parameters, profile, name=name, test_case_model=test_case_model
+        )
         results_by_test.append(validation_result)
     return results_by_test
