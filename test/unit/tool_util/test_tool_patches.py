@@ -2044,14 +2044,53 @@ def test_unknown_collection_format_is_skipped(tmp_path: Path, caplog: pytest.Log
         ),
     ],
 )
-def test_codes_file_with_a_wrongly_typed_entry_skips_the_collection(
+def test_codes_file_with_a_wrongly_typed_entry_leaves_out_only_that_entry(
     tmp_path: Path, codes: Dict[str, Any], caplog: pytest.LogCaptureFixture
 ) -> None:
-    root = write_collection(tmp_path / "c", {LOCAL_PROBE: security_doc(QUOTE_LABEL)}, codes=codes)
+    other = {"level": "consider", "actions": ["info"], "message": "Look at {fixed_in}."}
+    doc = security_doc(QUOTE_LABEL, advisory=APPLIED_ADVISORY)
+    root = write_collection(tmp_path / "c", {LOCAL_PROBE: doc}, codes={**codes, "other_code": other})
     with caplog.at_level(logging.ERROR, logger="galaxy.tool_util.patches"):
         db = load_db(root)
-    assert db.collections == []
-    assert any("invalid codes.yml" in r.getMessage() for r in caplog.records if r.levelno == logging.ERROR)
+        patched = db.apply_patches(write_tool(tmp_path / "tools" / "probe.xml"))
+
+    (collection,) = db.collections
+    assert collection.code("partial_fix") is None
+    assert collection.code("other_code") is not None
+    (state,) = patch_states(patched)
+    assert state.state == "applied" and state.advisory is not None
+    # the advisory's code is gone from the table, so it shows without a level or message
+    assert (state.advisory.level, state.advisory.message) == (None, None)
+    (error,) = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
+    assert error.startswith("tool patches: test-patches: codes.yml has invalid entries, left out: codes.partial_fix ")
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        pytest.param("format_version: [", id="yaml_syntax"),
+        pytest.param(yaml.safe_dump(["partial_fix"]), id="not_a_mapping"),
+        pytest.param(yaml.safe_dump({"format_version": 1}), id="no_codes"),
+        pytest.param(yaml.safe_dump({"format_version": 1, "codes": ["partial_fix"]}), id="codes_not_a_mapping"),
+        pytest.param(yaml.safe_dump({"format_version": 2, "codes": CODES}), id="format_version"),
+    ],
+)
+def test_unusable_codes_file_reads_as_absent(tmp_path: Path, content: str, caplog: pytest.LogCaptureFixture) -> None:
+    root = write_collection(tmp_path / "c", {LOCAL_PROBE: security_doc(QUOTE_LABEL, advisory=APPLIED_ADVISORY)})
+    (root / "codes.yml").write_text(content)
+    with caplog.at_level(logging.ERROR, logger="galaxy.tool_util.patches"):
+        db = load_db(root)
+        patched = db.apply_patches(write_tool(tmp_path / "tools" / "probe.xml"))
+
+    (collection,) = db.collections
+    assert collection.code("partial_fix") is None
+    # the file still counts towards the digests
+    assert collection.codes_sha256 == sha256_text(content)
+    (state,) = patch_states(patched)
+    assert state.state == "applied" and state.advisory is not None
+    assert (state.advisory.level, state.advisory.message) == (None, None)
+    (error,) = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
+    assert error.startswith("tool patches: test-patches: codes.yml is unusable, read without it: ")
 
 
 def test_builtin_collection_is_empty(tmp_path: Path) -> None:

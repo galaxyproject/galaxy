@@ -145,7 +145,13 @@ class PatchCollection:
         try:
             codes = CodesFile.model_validate(_read_yaml(path))
         except (OSError, yaml.YAMLError, ValidationError) as e:
-            raise CollectionError(f"invalid codes.yml: {e}")
+            # codes.yml only gives advisories their level and message, so the patches still load without it
+            log.error("tool patches: %s: codes.yml is unusable, read without it: %s", self.name, e)
+            return None
+        if codes.dropped:
+            log.error(
+                "tool patches: %s: codes.yml has invalid entries, left out: %s", self.name, ", ".join(codes.dropped)
+            )
         self._warn_ignored("codes.yml", codes.ignored)
         return codes.codes
 
