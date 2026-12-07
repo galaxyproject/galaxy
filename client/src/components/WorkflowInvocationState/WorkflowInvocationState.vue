@@ -258,6 +258,7 @@ watch(
         clearTimeout(jobStatesInterval.value);
         completionWatcher.stopWatchingResource();
         sawRunning = false;
+        completionChecksLeft = 0;
 
         // Prevent the page from reloading when you switch tabs. We set the boolean as soon as we know that
         // the invocation exists in the store, and with this, when we change tabs there isn't a refresh every time.
