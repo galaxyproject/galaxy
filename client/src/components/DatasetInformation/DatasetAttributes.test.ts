@@ -160,7 +160,7 @@ describe("DatasetAttributes", () => {
         expect(wrapper.findAll(".tab-pane").length).toBe(3);
     });
 
-    it("disables saving the attributes while the dataset is uploaded, but keeps the permissions", async () => {
+    it("disables saving the attributes while the dataset is being uploaded, but keeps the permissions", async () => {
         const wrapper = await mountDatasetAttributes({ in_use: true, metadata_disable: true, uploading: true });
 
         const buttons = wrapper.findAll("button").map((button) => [button.text(), button.attributes("aria-disabled")]);
