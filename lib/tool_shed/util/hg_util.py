@@ -284,7 +284,6 @@ __all__ = (
     "get_ctx_file_path_from_manifest",
     "get_file_context_from_ctx",
     "get_named_tmpfile_from_ctx",
-    "hg_command",
     "get_readable_ctx_date",
     "get_repository_heads",
     "get_reversed_changelog_changesets",

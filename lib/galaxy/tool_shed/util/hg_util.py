@@ -14,7 +14,7 @@ INITIAL_CHANGELOG_HASH = "000000000000"
 
 # Tool shed repositories never use subrepositories. Disabling them is Mercurial's mitigation for
 # configuration injection through a malicious .hgsub (HG-SA-2026-004).
-HG_SAFE_CONFIG = ["--config", "subrepos.allowed=no"]
+HG_SAFE_CONFIG = ["--config", "subrepos.allowed=false"]
 
 
 def hg_command(*args: str) -> list[str]:
