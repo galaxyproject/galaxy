@@ -312,6 +312,39 @@ class TestWorkbookParsing:
         assert result.rows[1]["treatment"] == "treatment2"
         assert result.rows[1]["is control?"] is True
 
+    def test_parse_paired_tsv_longer_than_sniff_sample(self):
+        header = [
+            "URI 1 (forward)",
+            "URI 2 (reverse)",
+            "Element identifier",
+            "replicate number",
+            "treatment",
+            "is control?",
+        ]
+        rows = [
+            [
+                f"https://ftp.sra.ebi.ac.uk/vol1/fastq/SRR123/00{i}/SRR12345{i:02d}/SRR12345{i:02d}_1.fastq.gz",
+                f"https://ftp.sra.ebi.ac.uk/vol1/fastq/SRR123/00{i}/SRR12345{i:02d}/SRR12345{i:02d}_2.fastq.gz",
+                f"SRR12345{i:02d}",
+                str(i),
+                "treatment1",
+                "false",
+            ]
+            for i in range(1, 21)
+        ]
+        tsv = "\n".join("\t".join(row) for row in [header, *rows])
+        assert len(tsv) > 1024
+        parse_payload = ParseWorkbook(
+            collection_type="sample_sheet:paired",
+            column_definitions=TEST_COLUMN_DEFINITIONS_1,
+            content=base64.b64encode(tsv.encode("utf-8")).decode("utf-8"),
+        )
+        result = parse_workbook(parse_payload)
+        assert len(result.rows) == 20
+        assert result.rows[19]["url_1"] == rows[19][1]
+        assert result.rows[19]["list_identifiers"] == "SRR1234520"
+        assert result.rows[19]["replicate number"] == 20
+
     def test_parse_from_collection(self):
         content_base64 = _unittest_file_to_base64("filled_in_workbook_from_collection.xlsx")
         collection = _make_collection("list", ["sample1"])
