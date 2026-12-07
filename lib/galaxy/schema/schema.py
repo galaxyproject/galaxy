@@ -2081,10 +2081,7 @@ class CreateHistoryPayload(Model):
         max_length=MAX_ANNOTATION_SIZE,
         pattern=ANNOTATION_PATTERN,
         title="Annotation",
-        description=(
-            "An annotation for the new history; replaces the copied one when copying a history. When importing from an"
-            " archive, it is refused. Ignored for anonymous users."
-        ),
+        description="The new history annotation.",
     )
     history_id: DecodedDatabaseIdField | None = Field(
         default=None,
