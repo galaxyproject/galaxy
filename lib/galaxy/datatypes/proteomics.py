@@ -144,7 +144,8 @@ class MzTab(Text):
     False
     """
 
-    edam_data = "data_3681"
+    edam_data = "data_2536"
+    edam_format = "format_3681"
     file_ext = "mztab"
     # section names (except MTD)
     _sections = ["PRH", "PRT", "PEH", "PEP", "PSH", "PSM", "SMH", "SML", "COM"]
@@ -216,7 +217,8 @@ class MzTab2(MzTab):
     [('mzTab-version', '2.1.0-M'), ('mzTab-ID', 'id1')]
     """
 
-    edam_data = "data_4058"
+    edam_data = "data_2536"
+    edam_format = "format_4058"
     file_ext = "mztab2"
     # section names (except MTD)
     _sections = ["SMH", "SML", "SFH", "SMF", "SEH", "SME", "COM"]
