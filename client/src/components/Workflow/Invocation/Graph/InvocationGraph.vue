@@ -138,6 +138,9 @@ const initialPosition = computed(() => ({
 }));
 
 const activeStep = computed(() => (activeNodeId.value !== null ? props.workflow.steps[activeNodeId.value] : undefined));
+const activeInvocationStep = computed(() =>
+    props.invocation.steps.find((step) => step.order_index === activeNodeId.value),
+);
 
 /** Updates and loads the invocation graph */
 async function loadGraph() {
@@ -262,7 +265,7 @@ function toggleDetailedView() {
                         class="mr-2"
                         :workflow-step="activeStep"
                         :graph-step="steps[activeNodeId]"
-                        :invocation-step="props.invocation.steps.find((step) => step.order_index === activeNodeId)" />
+                        :invocation-step="activeInvocationStep" />
                     <div class="d-flex flex-gapx-1">
                         <GButton
                             v-if="!props.fitToPage"
@@ -336,7 +339,7 @@ function toggleDetailedView() {
                             class="mr-2"
                             :workflow-step="activeStep"
                             :graph-step="steps[activeNodeId]"
-                            :invocation-step="props.invocation.steps[activeNodeId]" />
+                            :invocation-step="activeInvocationStep" />
                     </template>
                     <div :id="stepModalTargetId" />
                 </GModal>
