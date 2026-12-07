@@ -19,6 +19,10 @@ from galaxy.tool_util.parameters import (
     ToolParameterBundleModel,
     ToolParameterT,
 )
+from galaxy.tool_util.parameters.case import (
+    lazy_test_case_model,
+    TestCaseModelFactory,
+)
 from galaxy.tool_util.parser.interface import (
     InputSource,
     TestCollectionDef,
@@ -72,6 +76,7 @@ def parse_tool_test_descriptions(
 
     raw_tests_dict: ToolSourceTests = tool_source.parse_tests_to_dict()
     tests: list[ToolTestDescription] = []
+    test_case_model: TestCaseModelFactory | None = None
 
     for i, raw_test_dict in enumerate(raw_tests_dict.get("tests", [])):
         validation_exception: Exception | None = None
@@ -81,10 +86,14 @@ def parse_tool_test_descriptions(
             if parameters is None:
                 tool_parameter_bundle = input_models_for_tool_source(tool_source)
                 parameters = tool_parameter_bundle.parameters
+            if test_case_model is None:
+                test_case_model = lazy_test_case_model(parameters)
             qualified_test_dict = cast(
                 ToolSourceTest, {**raw_test_dict, "inputs": _qualify_test_inputs(tool_source, raw_test_dict)}
             )
-            validated_test_case = case_state(qualified_test_dict, parameters, profile, validate=validate_on_load)
+            validated_test_case = case_state(
+                qualified_test_dict, parameters, profile, validate=validate_on_load, test_case_model=test_case_model
+            )
             if validated_test_case.unhandled_inputs:
                 # Inputs that map to no parameter (e.g. legacy unqualified repeats) can't be
                 # represented in a modern request; fall back to the legacy API.
