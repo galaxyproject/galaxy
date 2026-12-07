@@ -19,7 +19,10 @@ import ijson
 from galaxy import util
 from galaxy.datatypes import data
 from galaxy.datatypes.binary import Binary
-from galaxy.datatypes.data import Text
+from galaxy.datatypes.data import (
+    DatatypeValidation,
+    Text,
+)
 from galaxy.datatypes.metadata import MetadataElement
 from galaxy.datatypes.protocols import (
     DatasetHasHidProtocol,
@@ -218,6 +221,7 @@ class MzTab2(MzTab):
     # section names (except MTD)
     _sections = ["SMH", "SML", "SFH", "SMF", "SEH", "SME", "COM"]
     _version_re = r"(2)(\.[0-9]+)?(\.[0-9]+)?-M$"
+    _supported_version_re = re.compile(r"2\.[01]\.[0-9]+-M")
     # mandatory metadata fields and list of allowed entries (in lower case)
     # (or None if everything is allowed)
     _man_mtd = {"mzTab-ID": None}
@@ -255,7 +259,8 @@ class MzTab2(MzTab):
             if not line.startswith("MTD\t"):
                 return
             _, key, *value = line.split("\t", 2)
-            yield key, value[0] if value else ""
+            # some writers pad MTD lines with trailing tabs
+            yield key, value[0].strip() if value else ""
 
     @staticmethod
     def _infer_profile(lines: Iterable[str]) -> str:
@@ -270,6 +275,21 @@ class MzTab2(MzTab):
                 # last table header, the rest of the file is evidence rows
                 return profile + "+E"
         return profile
+
+    def validate(self, dataset: DatasetProtocol, **kwd) -> DatatypeValidation:
+        """Check the rules mzTab-M 2.0 and 2.1 share: the first two MTD fields are mzTab-version and mzTab-ID."""
+        with open(dataset.get_file_name(), encoding="utf-8-sig", errors="replace") as f:
+            fields = list(islice(self._mtd_fields(util.iter_start_of_line(f, 1024)), 2))
+        errors = []
+        if not fields or fields[0][0] != "mzTab-version":
+            errors.append("The first MTD field must be mzTab-version.")
+        elif self._supported_version_re.fullmatch(fields[0][1]) is None:
+            errors.append(f"Unsupported mzTab-version '{fields[0][1]}', expected 2.0.x-M or 2.1.x-M.")
+        if len(fields) < 2 or fields[1][0] != "mzTab-ID":
+            errors.append("The second MTD field must be mzTab-ID.")
+        if errors:
+            return DatatypeValidation.invalid("\n".join(errors))
+        return DatatypeValidation.validated()
 
     def set_meta(self, dataset: DatasetProtocol, *, overwrite: bool = True, **kwd) -> None:
         """Set the mzTab-M version and profile."""

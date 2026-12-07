@@ -162,3 +162,67 @@ def test_set_meta_without_version_has_no_profile(tmp_path):
     dataset = _set_meta(_write(tmp_path, "MTD\ttitle\tx\n" + _tables("SMH"), name="x.mztab2"))
     assert dataset.metadata.mztab2_version is None
     assert dataset.metadata.mztab2_profile is None
+
+
+def _validate(path):
+    return MzTab2().validate(_dataset(path))
+
+
+@pytest.mark.parametrize("fname", ["test.mztab2", "test_2_1.mztab2"])
+def test_validate_examples(fname):
+    assert _validate(get_test_fname(fname)).state == "ok"
+
+
+def test_validate_bom_crlf_and_leading_comments(tmp_path):
+    content = "\ufeffCOM\tnote\r\n\r\n" + MZTAB2_0.replace("\n", "\r\n")
+    assert _validate(_write(tmp_path, content, name="x.mztab2")).state == "ok"
+
+
+def test_validate_non_utf8_bytes(tmp_path):
+    path = tmp_path / "x.mztab2"
+    path.write_bytes(MZTAB2_0.encode() + b"MTD\ttitle\tcaf\xe9\n")
+    assert _validate(str(path)).state == "ok"
+
+
+@pytest.mark.parametrize("version", ["2.0.0-M", "2.0.1-M", "2.1.0-M", "2.1.12-M"])
+def test_validate_supported_versions(tmp_path, version):
+    path = _write(tmp_path, MZTAB2_0.replace("2.0.0-M", version), name="x.mztab2")
+    assert _validate(path).state == "ok"
+
+
+@pytest.mark.parametrize("version", ["1.0.0", "2.0.0", "2.0.0-P", "2.2.0-M", "3.0.0-M", ""])
+def test_validate_unsupported_version(tmp_path, version):
+    path = _write(tmp_path, MZTAB2_0.replace("2.0.0-M", version), name="x.mztab2")
+    result = _validate(path)
+    assert result.state == "invalid"
+    assert "mzTab-version" in result.message
+
+
+@pytest.mark.parametrize(
+    "content, expected",
+    [
+        ("MTD\ttitle\tx\n", "mzTab-version"),
+        ("", "mzTab-version"),
+        ("MTD\tmzTab-version\t2.0.0-M\n", "mzTab-ID"),
+        ("MTD\tmzTab-version\t2.0.0-M\nMTD\ttitle\tx\nMTD\tmzTab-ID\tid\n", "mzTab-ID"),
+        ("MTD\tmzTab-ID\tid\nMTD\tmzTab-version\t2.0.0-M\n", "mzTab-version"),
+    ],
+)
+def test_validate_header_fields(tmp_path, content, expected):
+    result = _validate(_write(tmp_path, content, name="x.mztab2"))
+    assert result.state == "invalid"
+    assert expected in result.message
+
+
+def test_validate_does_not_judge_profile(tmp_path):
+    # the profile list is still draft: unknown or discouraged values are not errors
+    content = MZTAB2_0 + "MTD\tmzTab-profile\tM+S+F\n"
+    assert _validate(_write(tmp_path, content, name="x.mztab2")).state == "ok"
+
+
+def test_header_values_ignore_trailing_tabs(tmp_path):
+    content = MZTAB2_0.replace("2.0.0-M\n", "2.0.0-M\t\t\t\n").replace("TEST-1\n", "TEST-1\t\t\t\n")
+    path = _write(tmp_path, content, name="x.mztab2")
+    assert _validate(path).state == "ok"
+    dataset = _set_meta(path)
+    assert dataset.metadata.mztab2_version == "2.0.0-M"
