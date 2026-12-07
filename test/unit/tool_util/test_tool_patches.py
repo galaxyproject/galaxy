@@ -413,6 +413,35 @@ PROVENANCE = {"authored_against": {"repo": "owner1/tools", "commit": "0123456"},
             for v in (["authored_against"], [["authored_against", "x"]], "authored_against", 1)
         ],
         pytest.param(security_doc(QUOTE_LABEL, provenance={1: "x"}), id="provenance_non_string_key"),
+        pytest.param(
+            security_doc({"replace_text": {**QUOTE_LABEL["replace_text"], "note": "x"}}), id="unknown_key_in_op_body"
+        ),
+        pytest.param(security_doc({**QUOTE_LABEL, "note": "x"}), id="unknown_key_beside_op_type"),
+        pytest.param(
+            security_doc(QUOTE_LABEL, script_sha256={"path": "s.py", "sha256": "0" * 64, "note": "x"}),
+            id="unknown_key_in_script_sha256",
+        ),
+        pytest.param(security_doc(QUOTE_LABEL, upstream=[{**UPSTREAM, "kind": "other"}]), id="upstream_unknown_kind"),
+        pytest.param(security_doc(QUOTE_LABEL, advisory={**ADVISORY, "kind": "other"}), id="advisory_unknown_kind"),
+        pytest.param(
+            security_doc(
+                {**QUOTE_LABEL, "kind": "security"},
+                {
+                    "replace_element": {
+                        "path": "requirements/requirement",
+                        "old": '<requirement type="package">a</requirement>',
+                        "new": '<requirement type="package" version="2">a</requirement>',
+                        "occurrences": 1,
+                    },
+                    "kind": "compat",
+                },
+                kind="mixed",
+                needed_from="26.1",
+                galaxy_change=GALAXY_CHANGE,
+                upstream=[],
+            ),
+            id="mixed_compat_op_touches_requirements",
+        ),
     ],
 )
 def test_invalid_patch_files_are_rejected(doc: Dict[str, Any]) -> None:
@@ -1666,6 +1695,7 @@ def test_advisory_only_file_uses_codes_table(tmp_path: Path, probe: XmlToolSourc
             ),
             id="expanded_sha256_outside_override",
         ),
+        pytest.param(yaml.safe_dump(security_doc({**QUOTE_LABEL, "note": "x"})), id="unknown_key_in_op"),
     ],
 )
 def test_invalid_file_loads_tool_unpatched(
@@ -1734,6 +1764,26 @@ def test_unknown_collection_format_is_skipped(tmp_path: Path, caplog: pytest.Log
     assert [c.name for c in db.collections_summary().collections] == ["good"]
     errors = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
     assert len(errors) == 2 and "format_version" in errors[0]
+
+
+@pytest.mark.parametrize(
+    "codes",
+    [
+        pytest.param({"partial_fix": {**CODES["partial_fix"], "level": 1}}, id="level_not_a_string"),
+        pytest.param({"partial_fix": {**CODES["partial_fix"], "actions": "upgrade"}}, id="actions_not_a_list"),
+        pytest.param(
+            {"partial_fix": {k: v for k, v in CODES["partial_fix"].items() if k != "message"}}, id="no_message"
+        ),
+    ],
+)
+def test_codes_file_with_a_wrongly_typed_entry_skips_the_collection(
+    tmp_path: Path, codes: Dict[str, Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    root = write_collection(tmp_path / "c", {LOCAL_PROBE: security_doc(QUOTE_LABEL)}, codes=codes)
+    with caplog.at_level(logging.ERROR, logger="galaxy.tool_util.patches"):
+        db = load_db(root)
+    assert db.collections == []
+    assert any("invalid codes.yml" in r.getMessage() for r in caplog.records if r.levelno == logging.ERROR)
 
 
 def test_builtin_collection_is_empty(tmp_path: Path) -> None:
