@@ -7,6 +7,9 @@ ignored, an unknown value of a metadata enum is read as a fallback that tells th
 fails validation (an ``upstream`` or ``galaxy_change`` entry, a ``reproducibility_reason``, ``provenance``, a
 ``codes.yml`` entry) is left out. A patch file names all of these in one warning, so a collection written for a
 newer Galaxy still loads. Authoring rules live in the collection's own lint.
+
+Because Galaxy ignores metadata it doesn't know, a new field that changes whether or how ops apply needs a
+``format_version`` bump: older releases would otherwise apply the ops without it.
 """
 
 import posixpath
