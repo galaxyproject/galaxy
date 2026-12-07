@@ -39,6 +39,7 @@ from pydantic import (
     PrivateAttr,
     StrictBool,
     StrictStr,
+    TypeAdapter,
     ValidationError,
     ValidatorFunctionWrapHandler,
 )
@@ -66,7 +67,8 @@ FileAdvisoryAction = Literal["upgrade", "update_revision", "info"]
 AdvisoryLevel = Literal["must_fix", "consider", "info"]
 Vulnerable = Literal[True, "unknown"]
 MergeState = Literal["applied", "mismatch"]
-PatchStateName = Literal["applied", "already_applied", "mismatch", "skipped", "advisory"]
+PatchStateName = Literal["applied", "already_applied", "mismatch", "skipped", "advisory", "exposed", "shadowed"]
+ChecksOutcome = Literal["passed", "failed"]
 
 REPRODUCIBILITY_LEVELS: Tuple[ReproducibilityLevel, ...] = get_args(ReproducibilityLevel)
 CHANGE_KINDS: Tuple[ChangeKind, ...] = get_args(ChangeKind)
@@ -685,6 +687,32 @@ class PatchFile(_MetadataFile):
             raise ValueError(f"changes_requirements must be {touches} for these ops")
 
 
+_CHECK_LIST: TypeAdapter[List[PatchCheck]] = TypeAdapter(Annotated[List[PatchCheck], Field(min_length=1)])
+
+
+def standalone_checks(data: Any) -> Optional[List[PatchCheck]]:
+    """The checks of a patch file that fails to load, read on their own; None when they don't validate.
+
+    Only a file whose raw kind and ops allow checks has them: a security file with ops, or a mixed file with an op
+    of kind security.
+    """
+    if not isinstance(data, dict) or data.get("checks") is None:
+        return None
+    ops = data.get("ops")
+    if not isinstance(ops, list) or not ops:
+        return None
+    if data.get("kind") == "mixed":
+        allowed = any(isinstance(op, dict) and op.get("kind") == SECURITY for op in ops)
+    else:
+        allowed = data.get("kind") == SECURITY
+    if not allowed:
+        return None
+    try:
+        return _CHECK_LIST.validate_python(data["checks"])
+    except ValidationError:
+        return None
+
+
 class CodeEntry(_MetadataModel):
     level: AdvisoryLevel
     message: StrictStr
@@ -747,6 +775,10 @@ class PatchState(BaseModel):
     detail: Optional[str] = None
     # later collections with a file for this key, in order, ignored for the tool
     shadowed: List[CollectionRef] = Field(default_factory=list)
+    # the outcome on the loaded tool of the checks of the file this state comes from; None when it has none
+    checks: Optional[ChecksOutcome] = None
+    # the failing checks' reasons, in file order
+    failed_checks: List[str] = Field(default_factory=list)
 
 
 class ToolPatchInfo(BaseModel):

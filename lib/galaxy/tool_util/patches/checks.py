@@ -65,6 +65,18 @@ def check_passes(root: etree._Element, check: PatchCheck) -> bool:
     return all(_present_under(site, body) for site in find(root, body.within))
 
 
+def _passes_on_tool(root: etree._Element, check: PatchCheck) -> bool:
+    """``check_passes``, with a check lxml can't evaluate on this tool failing rather than stopping its load.
+
+    lxml checks some tag names only when it compares them with an element, so a selector that validated can still
+    be refused on a tool that has the elements before it.
+    """
+    try:
+        return check_passes(root, check)
+    except (SyntaxError, KeyError, TypeError, ValueError):
+        return False
+
+
 def failed_checks(root: etree._Element, checks: Sequence[PatchCheck]) -> List[str]:
     """The reasons of the checks that fail on ``root``, in file order; empty when every check passes."""
-    return [check.body.reason for check in checks if not check_passes(root, check)]
+    return [check.body.reason for check in checks if not _passes_on_tool(root, check)]

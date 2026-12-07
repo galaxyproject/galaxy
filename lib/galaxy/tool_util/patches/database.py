@@ -1,4 +1,5 @@
-"""Pick the patch collection for each tool and apply its patch to tool sources under a site policy."""
+"""Pick the patch collection for each tool, apply its patch to tool sources under a site policy, and run the checks
+of every collection with a file for the tool."""
 
 import hashlib
 import logging
@@ -23,12 +24,16 @@ from typing import (
     Sequence,
     Set,
     Tuple,
+    Union,
 )
+
+from lxml import etree
 
 from galaxy.tool_util.parser.factory import get_tool_source
 from galaxy.tool_util.parser.interface import ToolSource
 from galaxy.tool_util.parser.xml import XmlToolSource
 from galaxy.util import ElementTree
+from .checks import failed_checks
 from .codes import (
     GENERATED_CODES,
     render_message,
@@ -62,12 +67,14 @@ from .keys import (
 )
 from .model import (
     AdvisoryInfo,
+    CHANGE_KINDS,
     ChangeKind,
     CollectionRef,
     CollectionSummary,
     level_index,
     NEEDED_FROM_PATTERN,
     op_touches_requirements,
+    PatchCheck,
     PatchFile,
     PatchPolicy,
     PatchState,
@@ -90,6 +97,8 @@ ENGINE_VERSION = 1
 BUILTIN = "builtin"
 BUILTIN_COLLECTION_DIR = os.path.join(os.path.dirname(__file__), "builtin")
 ADVISORY: Final = "advisory"
+EXPOSED: Final = "exposed"
+SHADOWED: Final = "shadowed"
 
 
 def _sha256(text: str) -> str:
@@ -191,13 +200,28 @@ class _Input:
 class _FileResult:
     states: List[PatchState]
     tree: Optional[ElementTree]
+    # the file these states come from or, without states, the last file tried: (its path, whether an override)
+    source: Optional[Tuple[str, bool]] = None
+
+
+@dataclass(frozen=True)
+class _CheckSource:
+    """A collection's file whose checks run on the tool as finally loaded."""
+
+    collection: PatchCollection
+    rel: str
+    digest: str
+    # None when the file fails to load and only its checks are read
+    patch: Optional[PatchFile]
+    checks: List[PatchCheck]
 
 
 class ToolPatchDatabase:
     """Ordered patch collections plus the site policy and the running Galaxy release series.
 
     For each key the first collection with a file for it (a version file or any per-changeset override) supplies
-    the patch; later collections with a file for the key are shadowed and ignored for that tool.
+    the patch; later collections with a file for the key are shadowed, their ops ignored for that tool. The checks
+    of every collection with a file for the key run on the tool as finally loaded, shadowed ones included.
     """
 
     def __init__(
@@ -216,6 +240,9 @@ class ToolPatchDatabase:
         self._changeset_lock = threading.Lock()
         self._state_counts: Counter[str] = Counter()
         self._counts_lock = threading.Lock()
+        # (key, exposed files as (collection name, version, path, failing checks' reasons)) warned about
+        self._warned_exposures: Set[Tuple[str, Tuple[Tuple[str, str, str, Tuple[str, ...]], ...]]] = set()
+        self._warned_lock = threading.Lock()
         self._warn_shared_names()
         self._log_shadowed_keys()
 
@@ -309,12 +336,11 @@ class ToolPatchDatabase:
     def changeset_for(self, key: PatchKey, tool_path: Optional[str]) -> Optional[str]:
         """Checked-out changeset of the repository holding tool_path (a file or directory) when an override could apply.
 
-        Only the supplying collection's overrides count.
+        Every collection's overrides for the key count: the supplier's for its ops, the others' for their checks.
         """
         if not is_shed_key(key):
             return None
-        holders = self._holders(key)
-        if not holders or not holders[0].has_overrides(key):
+        if not any(c.has_overrides(key) for c in self._holders(key)):
             return None
         return self._checked_out_changeset(tool_path)
 
@@ -341,17 +367,19 @@ class ToolPatchDatabase:
         scripts = _ScriptCheck(tool_dir)
         current = _Input(tree=tool_source.xml_tree, text=tool_source.to_string)
         result = self._apply_collection(supplier, key, changeset, current, scripts)
-        states = result.states
-        if others:
-            shadowed = [CollectionRef(name=c.name, version=c.version) for c in others]
-            states = [s.model_copy(update={"shadowed": list(shadowed)}) for s in states]
-            if not states:
-                log.warning(
-                    "tool patches: %s loads unpatched: %s has no usable file for it and shadows %s",
-                    key_string(key),
-                    _collection_label(supplier),
-                    ", ".join(_collection_label(c) for c in others),
-                )
+        if others and not result.states:
+            log.warning(
+                "tool patches: %s loads unpatched: %s has no usable file for it and shadows %s",
+                key_string(key),
+                _collection_label(supplier),
+                ", ".join(_collection_label(c) for c in others),
+            )
+        loaded_root = (result.tree if result.tree is not None else current.tree).getroot()
+        states = self._supplier_states(supplier, key, result, current, loaded_root, others)
+        states += self._shadowed_states(others, supplier, key, changeset, current, loaded_root, bool(result.states))
+        exposed = [state for state in states if state.state == EXPOSED]
+        if exposed:
+            self._warn_exposed(key, exposed)
         info = ToolPatchInfo(key=key, digest=self._digest(key, changeset, scripts), states=states)
         patched: ToolSource = tool_source
         if result.tree is not None:
@@ -408,13 +436,13 @@ class ToolPatchDatabase:
             if result is not None and _override_usable(result.states):
                 return result
             if version_rel is None:
-                return result or _FileResult([], None)
+                return result or _FileResult([], None, (override_rel, True))
             log.info(
                 "tool patches: %s override %s not used, falling back to %s", key_string(key), override_rel, version_rel
             )
         if version_rel is None:
             return _FileResult([], None)
-        return self._apply_file(c, key, version_rel, current, scripts) or _FileResult([], None)
+        return self._apply_file(c, key, version_rel, current, scripts) or _FileResult([], None, (version_rel, False))
 
     def _apply_file(
         self,
@@ -435,15 +463,7 @@ class ToolPatchDatabase:
             return None
 
         def state(kind: ChangeKind, name: PatchStateName, **fields: Any) -> PatchState:
-            return PatchState(
-                state=name,
-                kind=kind,
-                key=key_string(key),
-                collection=CollectionRef(name=c.name, version=c.version),
-                path=rel,
-                digest=loaded.sha256,
-                **{**self._unit_fields(patch, kind), **fields},
-            )
+            return self._state(c, key, rel, loaded.sha256, patch, kind, name, **fields)
 
         file_advisory = self._file_advisory(c, patch, key)
         # The ops are written for the installed script the guard names: any other script mismatches every unit.
@@ -482,7 +502,169 @@ class ToolPatchDatabase:
         advisory_kind = patch.advisory_kind
         if file_advisory is not None and advisory_kind is not None and advisory_kind not in {u.kind for u in units}:
             states.append(state(advisory_kind, ADVISORY, advisory=file_advisory))
-        return _FileResult(states, tree if tree is not current.tree else None)
+        return _FileResult(states, tree if tree is not current.tree else None, (rel, override))
+
+    def _state(
+        self,
+        c: PatchCollection,
+        key: PatchKey,
+        rel: str,
+        digest: str,
+        patch: Optional[PatchFile],
+        kind: ChangeKind,
+        name: PatchStateName,
+        **fields: Any,
+    ) -> PatchState:
+        unit_fields = self._unit_fields(patch, kind) if patch is not None else {}
+        return PatchState(
+            state=name,
+            kind=kind,
+            key=key_string(key),
+            collection=CollectionRef(name=c.name, version=c.version),
+            path=rel,
+            digest=digest,
+            **{**unit_fields, **fields},
+        )
+
+    # --- checks ---
+
+    def _check_source(self, c: PatchCollection, rel: str, override: bool, current: _Input) -> Optional[_CheckSource]:
+        """The file at rel as a source of checks: None when it can't be read, or is an override for other content.
+
+        A file that fails to load still gives the checks it holds when they validate on their own.
+        """
+        loaded = c.load(rel)
+        if loaded is not None:
+            patch = loaded.patch
+            expected_sha256 = patch.advisory.expanded_sha256 if patch.advisory else None
+            source = _CheckSource(c, rel, loaded.sha256, patch, patch.checks or [])
+        else:
+            unloaded = c.unloaded(rel)
+            if unloaded is None:
+                return None
+            expected_sha256 = unloaded.expanded_sha256
+            source = _CheckSource(c, rel, unloaded.sha256, None, unloaded.checks or [])
+        if override and expected_sha256 and expected_sha256 != current.sha256():
+            return None
+        return source
+
+    def _shadowed_source(
+        self, c: PatchCollection, key: PatchKey, changeset: Optional[str], current: _Input
+    ) -> Optional[_CheckSource]:
+        """A shadowed collection's file for the tool: its override for the changeset when that is for this
+        content, else its version file. Its ops don't run, so whether they would apply doesn't matter."""
+        override_rel = c.override_for(key, changeset)
+        if override_rel is not None:
+            source = self._check_source(c, override_rel, True, current)
+            if source is not None:
+                return source
+        version_rel = c.version_file(key)
+        return self._check_source(c, version_rel, False, current) if version_rel is not None else None
+
+    def _supplier_states(
+        self,
+        c: PatchCollection,
+        key: PatchKey,
+        result: _FileResult,
+        current: _Input,
+        loaded_root: etree._Element,
+        others: Sequence[PatchCollection],
+    ) -> List[PatchState]:
+        """The supplier's states, its security unit's with the outcome of its file's checks, then ``exposed`` when
+        they fail. Each names the shadowed collections."""
+        states = result.states
+        source = self._check_source(c, *result.source, current) if result.source else None
+        if source is not None and source.checks:
+            failed = failed_checks(loaded_root, source.checks)
+            states = [s.model_copy(update=_checks_fields(failed)) if s.kind == SECURITY else s for s in states]
+            if failed:
+                states.append(self._exposed_state(key, source, failed))
+        if others:
+            shadowed = [CollectionRef(name=other.name, version=other.version) for other in others]
+            states = [s.model_copy(update={"shadowed": list(shadowed)}) for s in states]
+        return states
+
+    def _shadowed_states(
+        self,
+        others: Sequence[PatchCollection],
+        supplier: PatchCollection,
+        key: PatchKey,
+        changeset: Optional[str],
+        current: _Input,
+        loaded_root: etree._Element,
+        supplier_reported: bool,
+    ) -> List[PatchState]:
+        """``exposed`` for each shadowed file whose checks fail; when the supplier reported nothing, also a
+        ``shadowed`` state for each shadowed file that loads, so the tool shows its patch files."""
+        states: List[PatchState] = []
+        for c in others:
+            source = self._shadowed_source(c, key, changeset, current)
+            if source is None:
+                continue
+            failed = failed_checks(loaded_root, source.checks) if source.checks else None
+            if not supplier_reported and source.patch is not None:
+                states.append(self._shadowed_state(key, source, supplier, failed))
+            if failed:
+                states.append(self._exposed_state(key, source, failed, shadowed_by=supplier))
+        return states
+
+    def _exposed_state(
+        self, key: PatchKey, source: _CheckSource, failed: List[str], shadowed_by: Optional[PatchCollection] = None
+    ) -> PatchState:
+        details = []
+        if shadowed_by is not None:
+            details.append(f"shadowed by {_collection_label(shadowed_by)}")
+        if source.patch is None:
+            details.append("the file doesn't load, only its checks ran")
+        return self._state(
+            source.collection,
+            key,
+            source.rel,
+            source.digest,
+            source.patch,
+            SECURITY,
+            EXPOSED,
+            detail="; ".join(details) or None,
+            **_checks_fields(failed),
+        )
+
+    def _shadowed_state(
+        self, key: PatchKey, source: _CheckSource, supplier: PatchCollection, failed: Optional[List[str]]
+    ) -> PatchState:
+        patch = source.patch
+        assert patch is not None
+        kinds = [kind for kind in CHANGE_KINDS if patch.ops_of_kind(kind)]
+        if patch.advisory_kind is not None:
+            kinds.append(patch.advisory_kind)
+        kind = SECURITY if SECURITY in kinds else kinds[0]
+        return self._state(
+            source.collection,
+            key,
+            source.rel,
+            source.digest,
+            patch,
+            kind,
+            SHADOWED,
+            detail=f"{_collection_label(supplier)} supplies this tool's patches and has no usable file for it",
+            **_checks_fields(failed),
+        )
+
+    def _warn_exposed(self, key: PatchKey, exposed: Sequence[PatchState]) -> None:
+        """One warning per tool and exposure in this process, however often the tool loads."""
+        files = tuple((s.collection.name, s.collection.version, s.path, tuple(s.failed_checks)) for s in exposed)
+        with self._warned_lock:
+            if (key_string(key), files) in self._warned_exposures:
+                return
+            self._warned_exposures.add((key_string(key), files))
+        log.warning(
+            "tool patches: %s is exposed: %s",
+            key_string(key),
+            "; ".join(
+                f"{_collection_label(s.collection)} {s.path} fails "
+                + ", ".join(f'"{reason}"' for reason in s.failed_checks)
+                for s in exposed
+            ),
+        )
 
     def _unit_fields(self, patch: PatchFile, kind: ChangeKind) -> Dict[str, Any]:
         upstream = [u for u in patch.upstream if patch.upstream_kind(u) == kind]
@@ -549,8 +731,15 @@ class ToolPatchDatabase:
         )
 
 
-def _collection_label(c: PatchCollection) -> str:
+def _collection_label(c: Union[PatchCollection, CollectionRef]) -> str:
     return f"{c.name} {c.version}"
+
+
+def _checks_fields(failed: Optional[List[str]]) -> Dict[str, Any]:
+    """The PatchState fields giving a file's checks outcome; none for a file without checks."""
+    if failed is None:
+        return {}
+    return {"checks": "failed" if failed else "passed", "failed_checks": list(failed)}
 
 
 def _override_usable(states: Sequence[PatchState]) -> bool:

@@ -33,6 +33,7 @@ from galaxy.tool_util.unittest_utils.tool_patches import (
     write_collection,
 )
 from galaxy.tool_util_models.dynamic_tool_models import DynamicToolCreatePayload
+from galaxy.tools.cache import ToolCache
 from galaxy.workflow import modules
 
 log = logging.getLogger(__name__)
@@ -58,6 +59,14 @@ PATCHED_TOOL_TEMPLATE = """<tool id="{id}" name="{id}" version="1.0">
     <inputs><param name="param1" type="text" value=""/></inputs>
     <outputs><data name="out1" format="txt"/></outputs>
 </tool>"""
+QUOTED_PARAM = replace_text_op("command", "$param1 >", "'$param1' >")
+# The fix above passes it; the tool without the fix fails it.
+UNQUOTED_CHECK = {
+    "absent": {"path": "command", "pattern": r"\$param1 >", "reason": "The text reaches the shell unquoted."}
+}
+# No validator in the tool, patched or not.
+VALIDATOR_CHECK = {"present": {"path": "inputs/param/validator", "reason": "The text has no validator."}}
+
 # No version attribute: the tool gets version 1.0.0, while patch keys use only the XML's version.
 UNVERSIONED_TOOL = """<tool id="unversioned_tool" name="unversioned_tool">
     <command>echo $param1 > '$out1'</command>
@@ -447,6 +456,49 @@ class TestToolBox(BaseToolBoxTestCase):
         assert (
             warning == f"Reloading tool failing_tool from {failing_path}: can't check its patch digest: digest failed"
         )
+
+    def _exposed_tool(self, checks) -> Path:
+        tool_dir = Path(self.test_directory)
+        tool_file = tool_dir / "exposed_tool.xml"
+        tool_file.write_text(PATCHED_TOOL_TEMPLATE.format(id="exposed_tool"))
+        collection = write_collection(
+            tool_dir / "patches",
+            {"_local/exposed_tool/1.0.yml": security_patch([QUOTED_PARAM], "unusual_inputs", PATCH_DOC, checks=checks)},
+        )
+        self.app.tool_patches = load_tool_patch_database([str(collection)])
+        self._add_config(f'<toolbox tool_path="{tool_dir}"><tool file="exposed_tool.xml" /></toolbox>')
+        return collection
+
+    def test_exposed_tool_loads_shows_its_failing_checks_and_warns_once(self, caplog):
+        self._exposed_tool([UNQUOTED_CHECK, VALIDATOR_CHECK])
+        with caplog.at_level(logging.WARNING, logger="galaxy.tool_util.patches"):
+            tool = self.toolbox.get_tool("exposed_tool")
+            message, status = self.toolbox.reload_tool_by_id("exposed_tool")
+            assert status == "done", message
+            reloaded = self.toolbox.get_tool("exposed_tool", tool_version="1.0", exact=True)
+            # a second toolbox, parsing the tool again
+            self.app.tool_cache = ToolCache()
+            reload_callback(self)
+            fresh = self.toolbox.get_tool("exposed_tool")
+
+        assert (tool is reloaded, reloaded is fresh, tool is fresh) == (False, False, False)
+        for loaded in (tool, reloaded, fresh):
+            assert "'$param1' >" in loaded.command
+            assert [(s.state, s.checks, s.failed_checks) for s in loaded.patch.states] == [
+                ("applied", "failed", ["The text has no validator."]),
+                ("exposed", "failed", ["The text has no validator."]),
+            ]
+        patches = tool.to_dict(mock_trans(is_admin=True))["patches"]
+        assert patches == patches_as_dicts(tool.patch)
+        assert [(p["state"], p["checks"], p["failed_checks"]) for p in patches] == [
+            ("applied", "failed", ["The text has no validator."]),
+            ("exposed", "failed", ["The text has no validator."]),
+        ]
+        exposed = [r.getMessage() for r in caplog.records if " is exposed: " in r.getMessage()]
+        assert exposed == [
+            "tool patches: _local/exposed_tool/1.0 is exposed: test-patches 2026.11.25"
+            ' patches/_local/exposed_tool/1.0.yml fails "The text has no validator."'
+        ]
 
     def _edit_tool_file(self, path: Path, text: str) -> None:
         """Rewrite a cached tool's file so the next cleanup sees the change.

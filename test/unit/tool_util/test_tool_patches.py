@@ -62,6 +62,7 @@ from galaxy.tool_util.patches.model import (
     PatchOp,
     PresentCheck,
     ScriptGuard,
+    standalone_checks,
 )
 from galaxy.tool_util.unittest_utils import functional_test_tool_path
 from galaxy.tool_util.unittest_utils.tool_patches import (
@@ -575,6 +576,8 @@ PRESENT_BODY = {
 ABSENT_CHECK = {"absent": ABSENT_BODY}
 PRESENT_CHECK = {"present": PRESENT_BODY}
 CHECKS = [ABSENT_CHECK, PRESENT_CHECK]
+# QUOTE_LABEL's fix passes it; the probe tool without the fix fails it
+PASSING_CHECKS = [ABSENT_CHECK]
 MIXED_SECURITY_AND_COMPAT = security_doc(
     {**QUOTE_LABEL, "kind": "security"},
     {**text_op("cat", "cat -"), "kind": "compat"},
@@ -1356,6 +1359,47 @@ def test_failed_checks_lists_the_failing_reasons_in_file_order() -> None:
     assert failed_checks(root, [checks[1], checks[3]]) == []
 
 
+@pytest.mark.parametrize("kind,body", [("absent", {"pattern": "x"}), ("present", {})], ids=["absent", "present"])
+def test_a_check_lxml_refuses_on_the_tool_fails_without_stopping_it(kind: str, body: Dict[str, str]) -> None:
+    # valid on the probe <tool><x/></tool>; lxml refuses "{" once it compares it with the children of inputs
+    check = make_check(kind, path="inputs/{", **body)
+    root = etree.fromstring(CHECK_TOOL)
+    with pytest.raises(ValueError):
+        check_passes(root, check)
+    assert failed_checks(root, [check, make_check("absent", path="command", pattern="rm")]) == ["r"]
+
+
+MIXED_WITHOUT_SECURITY_OPS = compat_doc(
+    {**QUOTE_LABEL, "kind": "compat"}, {**NE_OP, "kind": "python2to3"}, kind="mixed"
+)
+
+
+@pytest.mark.parametrize(
+    "doc,read",
+    [
+        pytest.param({**security_doc({**QUOTE_LABEL, "note": "x"}), "checks": CHECKS}, True, id="security_with_ops"),
+        pytest.param(
+            {**MIXED_SECURITY_AND_COMPAT, "reproducibility": "unknown", "checks": CHECKS}, True, id="mixed_security_op"
+        ),
+        pytest.param({**security_doc(QUOTE_LABEL), "ops": [], "checks": CHECKS}, False, id="security_without_ops"),
+        pytest.param({**security_doc(QUOTE_LABEL), "ops": "x", "checks": CHECKS}, False, id="ops_not_a_list"),
+        pytest.param({**compat_doc(QUOTE_LABEL), "checks": CHECKS}, False, id="compat"),
+        pytest.param({**MIXED_WITHOUT_SECURITY_OPS, "checks": CHECKS}, False, id="mixed_without_security_op"),
+        pytest.param({**security_doc(QUOTE_LABEL), "checks": [*CHECKS, {"absent": {}}]}, False, id="invalid_check"),
+        pytest.param({**security_doc(QUOTE_LABEL), "checks": []}, False, id="empty_checks"),
+        pytest.param(security_doc(QUOTE_LABEL), False, id="no_checks"),
+        pytest.param(["not", "a", "mapping"], False, id="not_a_mapping"),
+    ],
+)
+def test_standalone_checks_of_a_file_that_fails_to_load(doc: Any, read: bool) -> None:
+    checks = standalone_checks(doc)
+    if read:
+        assert checks is not None
+        assert [c.body.reason for c in checks] == [ABSENT_BODY["reason"], PRESENT_BODY["reason"]]
+    else:
+        assert checks is None
+
+
 def test_checks_reuse_the_patterns_compiled_with_the_file(monkeypatch: pytest.MonkeyPatch) -> None:
     patch = PatchFile.model_validate(security_doc(QUOTE_LABEL, checks=CHECKS))
     assert patch.checks is not None
@@ -1721,13 +1765,12 @@ def test_collection_order_beats_override_specificity(tmp_path: Path, order: str)
         assert (state.collection.name, state.path) == ("versions", f"patches/{SHED_PROBE}.yml")
         assert shadowed_of(state) == refs("overrides")
         assert "echo '$label' >>" in command and "cat -- " not in command
-        # only the supplier's overrides count, so no changeset is read
-        assert db.changeset_for(SHED_KEY, str(tool.source_path)) is None
     else:
         assert (state.collection.name, state.path) == ("overrides", f"patches/{OVERRIDE_REL}")
         assert shadowed_of(state) == refs("versions")
         assert "cat -- '$input1'" in command and "echo $label >>" in command
-        assert db.changeset_for(SHED_KEY, str(tool.source_path)) == NODE_HEX
+    # a shadowed collection's override selects the file whose checks run, so the changeset is read either way
+    assert db.changeset_for(SHED_KEY, str(tool.source_path)) == NODE_HEX
     assert patched.patch_state is not None
     assert db.tool_digest(SHED_KEY, str(tool.source_path)) == patched.patch_state.digest
 
@@ -1753,7 +1796,17 @@ def test_unusable_file_in_the_first_collection_still_shadows(
         patched = db.apply_patches(tool, guid=SHED_GUID)
 
     assert patched is tool and patched.patch_state is not None
-    assert patched.patch_state.states == []
+    # the second collection's file shows, with the supplier that has no usable file for the tool
+    (state,) = patched.patch_state.states
+    assert (state.state, state.kind, state.collection.name, state.path, state.shadowed) == (
+        "shadowed",
+        "security",
+        "second",
+        f"patches/{SHED_PROBE}.yml",
+        [],
+    )
+    assert state.detail == "first 2026.11.25 supplies this tool's patches and has no usable file for it"
+    assert (state.checks, state.failed_checks) == (None, [])
     assert patched.patch_state.digest == db.tool_digest(SHED_KEY, str(tool.source_path))
     assert (patched.patch_state.digest is None) == (case == "other_changeset")
     unpatched = [r for r in caplog.records if "loads unpatched" in r.getMessage()]
@@ -2320,7 +2373,7 @@ def ignored_line(rel: str, names: str, collection: str = "test-patches") -> str:
             id="advisory_action",
         ),
         pytest.param(
-            {"checks": CHECKS, "reviewed_by": "someone", "upstream": [{**UPSTREAM, "note": "x"}]},
+            {"checks": PASSING_CHECKS, "reviewed_by": "someone", "upstream": [{**UPSTREAM, "note": "x"}]},
             "reviewed_by, upstream[0].note",
             id="several_beside_checks",
         ),
@@ -2340,10 +2393,11 @@ def test_file_with_unknown_metadata_applies_with_one_warning(
 
 
 def test_file_with_checks_applies_without_a_warning(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
-    db = load_db(write_collection(tmp_path / "c", {LOCAL_PROBE: security_doc(QUOTE_LABEL, checks=CHECKS)}, codes=CODES))
+    doc = security_doc(QUOTE_LABEL, checks=PASSING_CHECKS)
+    db = load_db(write_collection(tmp_path / "c", {LOCAL_PROBE: doc}, codes=CODES))
     with caplog.at_level(logging.WARNING, logger="galaxy.tool_util.patches"):
         patched = db.apply_patches(write_tool(tmp_path / "tools" / "probe.xml"))
-    assert states_of(patched) == ["applied"]
+    assert [(s.state, s.checks) for s in patch_states(patched)] == [("applied", "passed")]
     assert [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING] == []
 
 
@@ -2440,7 +2494,8 @@ def test_site_file_with_an_invalid_advisory_is_rejected_and_shadows(
     with caplog.at_level(logging.WARNING, logger="galaxy.tool_util.patches"):
         patched = load_db(site, public).apply_patches(tool)
 
-    assert patched is tool and states_of(tool) == []
+    assert patched is tool
+    assert [(s.state, s.collection.name) for s in patch_states(tool)] == [("shadowed", "public")]
     (error,) = [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR]
     assert f"patches/{GUARD_REL} is invalid, skipped" in error and "advisory.reason" in error
     assert [r for r in caplog.records if "loads unpatched" in r.getMessage()]
@@ -2457,7 +2512,8 @@ def test_unknown_key_in_an_op_still_rejects_the_file_and_shadows(
     with caplog.at_level(logging.WARNING, logger="galaxy.tool_util.patches"):
         patched = load_db(first, second).apply_patches(probe)
 
-    assert patched is probe and states_of(probe) == []
+    assert patched is probe
+    assert [(s.state, s.collection.name) for s in patch_states(probe)] == [("shadowed", "second")]
     (error,) = [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR]
     assert f"patches/{LOCAL_PROBE} is invalid, skipped" in error and "note" in error
     assert [r for r in caplog.records if "loads unpatched" in r.getMessage()]
@@ -2920,10 +2976,12 @@ def test_summary_counts_applied_states(tmp_path: Path, probe: XmlToolSource) -> 
     db = load_db(write_collection(tmp_path / "c", {LOCAL_PROBE: security_doc(QUOTE_LABEL)}))
     db.apply_patches(probe)
     db.apply_patches(db.apply_patches(write_tool(tmp_path / "again" / "probe.xml")))
-    assert db.summary().endswith("; applied 2, already_applied 1, mismatch 0, skipped 0, advisory 0")
+    tally = "applied 2, already_applied 1, mismatch 0, skipped 0, advisory 0, exposed 0, shadowed 0"
+    assert db.summary().endswith(f"; {tally}")
     since = db.state_counts()
     db.apply_patches(write_tool(tmp_path / "third" / "probe.xml"))
-    assert db.summary(since=since).endswith("; applied 1, already_applied 0, mismatch 0, skipped 0, advisory 0")
+    tally = "applied 1, already_applied 0, mismatch 0, skipped 0, advisory 0, exposed 0, shadowed 0"
+    assert db.summary(since=since).endswith(f"; {tally}")
     assert db.summary().startswith("tool patches: test-patches 2026.11.25 digest ")
 
 
@@ -3309,3 +3367,399 @@ def test_mismatched_unit_logs_its_mismatch_and_advisory(tmp_path: Path, caplog: 
     assert [level for level, _ in logged] == ["WARNING", "WARNING"]
     assert " security patch mismatch from " in logged[0][1]
     assert logged[1][1].endswith(f"security advisory partial_fix from test-patches:patches/{LOCAL_PROBE}")
+
+
+# --- checks on the loaded tool: states and the warning ---
+
+ABSENT_REASON = ABSENT_BODY["reason"]
+PRESENT_REASON = PRESENT_BODY["reason"]
+# fixed some other way: QUOTE_LABEL mismatches, ABSENT_CHECK passes
+OTHERWISE_FIXED_TOOL = PROBE_TOOL.replace("echo $label >>", 'echo -- "$label" >>')
+# QUOTE_LABEL's anchor twice: the op mismatches, ABSENT_CHECK fails
+TWICE_TOOL = PROBE_TOOL.replace("echo $label >> '$output1'", "echo $label >> '$output1' &&\necho $label >> '$output1'")
+NO_ANCHOR_OP = text_op("absent anchor", "x")
+PARTIAL_FIX_ADVISORY = {**ADVISORY, "code": "partial_fix"}
+
+
+def checks_of(tool_source: ToolSource) -> List[Tuple[str, str, Optional[str], List[str]]]:
+    return [(s.state, s.collection.name, s.checks, s.failed_checks) for s in patch_states(tool_source)]
+
+
+def exposed_warnings(caplog: pytest.LogCaptureFixture) -> List[str]:
+    return [
+        r.getMessage() for r in caplog.records if r.levelno == logging.WARNING and " is exposed: " in r.getMessage()
+    ]
+
+
+def test_failing_checks_give_an_exposed_state(tmp_path: Path, probe: XmlToolSource) -> None:
+    root = write_collection(tmp_path / "c", {LOCAL_PROBE: security_doc(QUOTE_LABEL, checks=CHECKS)})
+    db = load_db(root)
+
+    patched = db.apply_patches(probe)
+
+    # the tool loads, patched, and its states say what still fails
+    assert "echo '$label' >>" in command_text(patched.parse_command())
+    assert checks_of(patched) == [
+        ("applied", "test-patches", "failed", [PRESENT_REASON]),
+        ("exposed", "test-patches", "failed", [PRESENT_REASON]),
+    ]
+    assert patched.patch_state is not None and patched.patch_state.digest == db.tool_digest(LOCAL_KEY)
+    applied, exposed = patches_as_dicts(patched.patch_state) or []
+    assert exposed == {
+        "state": "exposed",
+        "kind": "security",
+        "key": "_local/patch_probe/1.0+galaxy0",
+        "collection": {"name": "test-patches", "version": "2026.11.25"},
+        "path": f"patches/{LOCAL_PROBE}",
+        "digest": hashlib.sha256((root / "patches" / LOCAL_PROBE).read_bytes()).hexdigest(),
+        "upstream": [
+            {
+                **UPSTREAM,
+                "kind": None,
+                "subset": None,
+                "merge_state": None,
+                "dropped": None,
+                "variant": None,
+            }
+        ],
+        "reproducibility": "unusual_inputs",
+        "reproducibility_doc": DOC,
+        "changes_requirements": False,
+        "advisory": None,
+        "detail": None,
+        "shadowed": [],
+        "checks": "failed",
+        "failed_checks": [PRESENT_REASON],
+    }
+    assert applied == {**exposed, "state": "applied"}
+
+
+def test_passing_checks_are_recorded_on_the_applied_state(tmp_path: Path, probe: XmlToolSource) -> None:
+    root = write_collection(tmp_path / "c", {LOCAL_PROBE: security_doc(QUOTE_LABEL, checks=PASSING_CHECKS)})
+    patched = load_db(root).apply_patches(probe)
+    assert checks_of(patched) == [("applied", "test-patches", "passed", [])]
+    (as_dict,) = patches_as_dicts(patched.patch_state) or []
+    assert (as_dict["checks"], as_dict["failed_checks"]) == ("passed", [])
+
+
+def test_a_mismatch_whose_checks_pass_was_fixed_some_other_way(tmp_path: Path) -> None:
+    tool = write_tool(tmp_path / "tools" / "probe.xml", OTHERWISE_FIXED_TOOL)
+    root = write_collection(tmp_path / "c", {LOCAL_PROBE: security_doc(QUOTE_LABEL, checks=PASSING_CHECKS)})
+    patched = load_db(root).apply_patches(tool)
+    assert patched is tool
+    assert checks_of(patched) == [("mismatch", "test-patches", "passed", [])]
+
+
+def test_a_file_without_checks_has_no_checks_outcome(tmp_path: Path, probe: XmlToolSource) -> None:
+    patched = load_db(write_collection(tmp_path / "c", {LOCAL_PROBE: security_doc(QUOTE_LABEL)})).apply_patches(probe)
+    assert checks_of(patched) == [("applied", "test-patches", None, [])]
+
+
+def test_a_policy_cap_with_failing_checks_is_exposed(tmp_path: Path, probe: XmlToolSource) -> None:
+    root = write_collection(tmp_path / "c", {LOCAL_PROBE: security_doc(QUOTE_LABEL, checks=PASSING_CHECKS)})
+    patched = load_db(root, reproducibility="rejects_inputs").apply_patches(probe)
+    assert patched is probe
+    assert checks_of(patched) == [
+        ("advisory", "test-patches", "failed", [ABSENT_REASON]),
+        ("exposed", "test-patches", "failed", [ABSENT_REASON]),
+    ]
+
+
+def test_a_guard_failure_with_failing_checks_is_exposed(tmp_path: Path) -> None:
+    tool = guarded_probe(tmp_path, script=None)
+    patched = guarded_db(tmp_path, checks=PASSING_CHECKS).apply_patches(tool)
+    assert patched is tool
+    assert checks_of(patched) == [
+        ("mismatch", "test-patches", "failed", [ABSENT_REASON]),
+        ("exposed", "test-patches", "failed", [ABSENT_REASON]),
+    ]
+
+
+def test_checks_belong_to_the_security_unit(tmp_path: Path, probe: XmlToolSource) -> None:
+    doc = {**MIXED_SECURITY_AND_COMPAT, "checks": CHECKS}
+    patched = load_db(write_collection(tmp_path / "c", {LOCAL_PROBE: doc})).apply_patches(probe)
+    assert [(s.kind, s.state, s.checks) for s in patch_states(patched)] == [
+        ("security", "applied", "failed"),
+        ("compat", "applied", None),
+        ("security", "exposed", "failed"),
+    ]
+
+
+def test_each_file_with_failing_checks_gives_its_own_exposed_state(
+    tmp_path: Path, probe: XmlToolSource, caplog: pytest.LogCaptureFixture
+) -> None:
+    first = write_collection(
+        tmp_path / "first", {LOCAL_PROBE: security_doc(NO_ANCHOR_OP, checks=PASSING_CHECKS)}, name="first"
+    )
+    second = write_collection(
+        tmp_path / "second", {LOCAL_PROBE: security_doc(QUOTE_LABEL, checks=CHECKS)}, name="second"
+    )
+    db = load_db(first, second)
+
+    with caplog.at_level(logging.WARNING, logger="galaxy.tool_util.patches"):
+        patched = db.apply_patches(probe)
+
+    states = patch_states(patched)
+    assert checks_of(patched) == [
+        ("mismatch", "first", "failed", [ABSENT_REASON]),
+        ("exposed", "first", "failed", [ABSENT_REASON]),
+        ("exposed", "second", "failed", [ABSENT_REASON, PRESENT_REASON]),
+    ]
+    # the supplier's states name the collections it shadows; the shadowed file's exposed state names the supplier
+    assert [shadowed_of(s) for s in states] == [refs("second"), refs("second"), []]
+    assert [s.detail for s in states[1:]] == [None, "shadowed by first 2026.11.25"]
+    assert [s.path for s in states[1:]] == [f"patches/{LOCAL_PROBE}"] * 2
+    assert patched.patch_state is not None and patched.patch_state.digest == db.tool_digest(LOCAL_KEY)
+    assert exposed_warnings(caplog) == [
+        f"tool patches: _local/patch_probe/1.0+galaxy0 is exposed: first 2026.11.25 patches/{LOCAL_PROBE} fails"
+        f' "{ABSENT_REASON}"; second 2026.11.25 patches/{LOCAL_PROBE} fails "{ABSENT_REASON}", "{PRESENT_REASON}"'
+    ]
+
+
+@pytest.mark.parametrize(
+    "site_doc,site_state",
+    [
+        pytest.param(security_doc(**ADVISORY_ONLY, advisory=PARTIAL_FIX_ADVISORY), "advisory", id="advisory_only"),
+        pytest.param(security_doc(NO_ANCHOR_OP), "mismatch", id="ops_mismatch"),
+    ],
+)
+def test_a_shadowed_collection_whose_fix_is_missing_is_exposed(
+    tmp_path: Path, probe: XmlToolSource, site_doc: Dict[str, Any], site_state: str
+) -> None:
+    site = write_collection(tmp_path / "site", {LOCAL_PROBE: site_doc}, name="site", codes=CODES)
+    public = write_collection(
+        tmp_path / "public", {LOCAL_PROBE: security_doc(QUOTE_LABEL, checks=PASSING_CHECKS)}, name="public"
+    )
+
+    patched = load_db(site, public).apply_patches(probe)
+
+    assert patched is probe
+    *site_states, exposed = patch_states(patched)
+    assert {s.state for s in site_states} == {site_state}
+    assert all((s.collection.name, s.checks, shadowed_of(s)) == ("site", None, refs("public")) for s in site_states)
+    assert (exposed.state, exposed.kind, exposed.collection.name, exposed.path) == (
+        "exposed",
+        "security",
+        "public",
+        f"patches/{LOCAL_PROBE}",
+    )
+    assert (exposed.failed_checks, exposed.detail, exposed.shadowed) == (
+        [ABSENT_REASON],
+        "shadowed by site 2026.11.25",
+        [],
+    )
+    assert (exposed.reproducibility, exposed.upstream[0].pr) == ("unusual_inputs", 1)
+
+
+@pytest.mark.parametrize("fix", [QUOTE_LABEL, text_op("echo $label >>", 'echo -- "$label" >>')], ids=["same", "other"])
+def test_a_site_file_that_fixes_the_tool_passes_the_shadowed_checks(
+    tmp_path: Path, probe: XmlToolSource, fix: Dict[str, Any]
+) -> None:
+    site = write_collection(tmp_path / "site", {LOCAL_PROBE: security_doc(fix)}, name="site")
+    public = write_collection(
+        tmp_path / "public", {LOCAL_PROBE: security_doc(QUOTE_LABEL, checks=PASSING_CHECKS)}, name="public"
+    )
+    patched = load_db(site, public).apply_patches(probe)
+    # the shadowed file's passing checks give it no state of its own while the supplier reports one
+    assert checks_of(patched) == [("applied", "site", None, [])]
+
+
+@pytest.mark.parametrize("shadowed", [False, True], ids=["supplier", "shadowed"])
+@pytest.mark.parametrize(
+    "doc,runs",
+    [
+        pytest.param(security_doc({**QUOTE_LABEL, "note": "x"}, checks=PASSING_CHECKS), True, id="unknown_op_key"),
+        pytest.param(security_doc(QUOTE_LABEL, reproducibility="x", checks=PASSING_CHECKS), True, id="bad_level"),
+        pytest.param(
+            {**MIXED_SECURITY_AND_COMPAT, "needed_from": None, "checks": PASSING_CHECKS},
+            True,
+            id="mixed_no_needed_from",
+        ),
+        pytest.param(
+            security_doc({**QUOTE_LABEL, "note": "x"}, checks=[*PASSING_CHECKS, {"absent": {"path": "command"}}]),
+            False,
+            id="invalid_check",
+        ),
+        pytest.param({**compat_doc(QUOTE_LABEL), "checks": PASSING_CHECKS}, False, id="compat_file_with_checks"),
+        pytest.param("kind: [", False, id="not_yaml"),
+    ],
+)
+def test_checks_of_a_file_that_fails_to_load_still_run(
+    tmp_path: Path, probe: XmlToolSource, doc: Any, runs: bool, shadowed: bool
+) -> None:
+    roots = [write_collection(tmp_path / "broken", {LOCAL_PROBE: doc}, name="broken")]
+    if shadowed:
+        # a site collection first, with a file whose ops leave the tool as it is
+        roots.insert(0, write_collection(tmp_path / "site", {LOCAL_PROBE: security_doc(NO_ANCHOR_OP)}, name="site"))
+    db = load_db(*roots)
+
+    patched = db.apply_patches(probe)
+
+    states = [s for s in patch_states(patched) if s.collection.name == "broken"]
+    if not runs:
+        assert states == []
+        return
+    (state,) = states
+    detail = "the file doesn't load, only its checks ran"
+    assert (state.state, state.kind, state.checks, state.failed_checks) == (
+        "exposed",
+        "security",
+        "failed",
+        [ABSENT_REASON],
+    )
+    assert state.detail == ("shadowed by site 2026.11.25; " if shadowed else "") + detail
+    raw = (tmp_path / "broken" / "patches" / LOCAL_PROBE).read_bytes()
+    assert (state.digest, state.upstream, state.reproducibility) == (hashlib.sha256(raw).hexdigest(), [], None)
+    # on a tool the checks pass on, the broken file shows nothing
+    fixed = db.apply_patches(write_tool(tmp_path / "fixed" / "probe.xml", OTHERWISE_FIXED_TOOL))
+    assert [s for s in patch_states(fixed) if s.collection.name == "broken"] == []
+
+
+@pytest.mark.parametrize(
+    "tool,checks,failed",
+    [
+        pytest.param(PROBE_TOOL, "failed", [ABSENT_REASON], id="failing"),
+        pytest.param(OTHERWISE_FIXED_TOOL, "passed", [], id="passing"),
+    ],
+)
+def test_a_shadowed_file_shows_when_the_supplier_reports_nothing(
+    tmp_path: Path, tool: str, checks: str, failed: List[str]
+) -> None:
+    tool_source = write_tool(_hg_dir(tmp_path, DIRSTATE_V1, "store\n") / "tools" / "probe.xml", tool)
+    first = write_collection(
+        tmp_path / "first", {f"{SHED_PROBE}/@ffffffffffff.yml": security_doc(OVERRIDE_OP)}, name="first"
+    )
+    second = write_collection(
+        tmp_path / "second", {f"{SHED_PROBE}.yml": security_doc(QUOTE_LABEL, checks=PASSING_CHECKS)}, name="second"
+    )
+
+    patched = load_db(first, second).apply_patches(tool_source, guid=SHED_GUID)
+
+    assert patched is tool_source
+    states = patch_states(patched)
+    assert [(s.state, s.kind, s.collection.name, s.checks, s.failed_checks) for s in states] == [
+        ("shadowed", "security", "second", checks, failed),
+        *([("exposed", "security", "second", checks, failed)] if failed else []),
+    ]
+    assert states[0].detail == "first 2026.11.25 supplies this tool's patches and has no usable file for it"
+    assert (states[0].path, states[0].reproducibility, states[0].shadowed) == (
+        f"patches/{SHED_PROBE}.yml",
+        "unusual_inputs",
+        [],
+    )
+
+
+@pytest.mark.parametrize(
+    "doc,kind",
+    [
+        pytest.param(compat_doc(QUOTE_LABEL), "compat", id="compat"),
+        pytest.param(python2to3_doc(NE_OP), "python2to3", id="python2to3"),
+        pytest.param(MIXED_SECURITY_AND_COMPAT, "security", id="mixed_with_security_ops"),
+        pytest.param(MIXED_WITHOUT_SECURITY_OPS, "python2to3", id="mixed_without_security_ops"),
+        pytest.param(
+            {**MIXED_WITHOUT_SECURITY_OPS, "advisory": {**ADVISORY, "kind": "security"}},
+            "security",
+            id="mixed_with_a_security_advisory",
+        ),
+        pytest.param(security_doc(**ADVISORY_ONLY, advisory=ADVISORY), "security", id="advisory_only"),
+    ],
+)
+def test_a_shadowed_state_takes_the_files_security_kind_or_its_first(
+    tmp_path: Path, probe: XmlToolSource, doc: Dict[str, Any], kind: str
+) -> None:
+    first = write_collection(tmp_path / "first", {LOCAL_PROBE: "kind: ["}, name="first")
+    second = write_collection(tmp_path / "second", {LOCAL_PROBE: doc}, name="second")
+    patched = load_db(first, second, galaxy_series="26.1").apply_patches(probe)
+    assert [(s.state, s.kind, s.checks) for s in patch_states(patched)] == [("shadowed", kind, None)]
+
+
+@pytest.mark.parametrize("override_for", ["this_content", "other_content", "any_content"])
+def test_a_shadowed_collection_runs_the_checks_of_its_file_for_this_changeset(
+    tmp_path: Path, override_for: str
+) -> None:
+    tool = shed_repo_tool(tmp_path)
+    sha256 = {"this_content": sha256_text(tool.to_string()), "other_content": "0" * 64, "any_content": None}
+    advisory = {**PARTIAL_FIX_ADVISORY, "expanded_sha256": sha256[override_for]}
+    override_check = {"present": {"path": "help", "pattern": "never", "reason": "from the override"}}
+    override = security_doc(OVERRIDE_OP, checks=[override_check], advisory={k: v for k, v in advisory.items() if v})
+    version_check = {"present": {"path": "help", "pattern": "never", "reason": "from the version file"}}
+    first = write_collection(tmp_path / "first", {f"{SHED_PROBE}.yml": security_doc(QUOTE_LABEL)}, name="first")
+    second = write_collection(
+        tmp_path / "second",
+        {f"{SHED_PROBE}.yml": security_doc(QUOTE_LABEL, checks=[version_check]), OVERRIDE_REL: override},
+        name="second",
+        codes=CODES,
+    )
+    db = load_db(first, second)
+
+    patched = db.apply_patches(tool, guid=SHED_GUID)
+
+    # only the shadowed collection has overrides, and its override decides which checks run
+    assert db.changeset_for(SHED_KEY, str(tool.source_path)) == NODE_HEX
+    *_, exposed = patch_states(patched)
+    from_override = override_for != "other_content"
+    assert exposed.failed_checks == ["from the override" if from_override else "from the version file"]
+    assert exposed.path == (f"patches/{OVERRIDE_REL}" if from_override else f"patches/{SHED_PROBE}.yml")
+
+
+def test_an_exposed_tool_warns_once_per_exposure(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    db = load_db(write_collection(tmp_path / "c", {LOCAL_PROBE: security_doc(QUOTE_LABEL, checks=CHECKS)}))
+    where = f"test-patches 2026.11.25 patches/{LOCAL_PROBE}"
+
+    with caplog.at_level(logging.DEBUG, logger="galaxy.tool_util.patches"):
+        for name in ("first", "second"):
+            assert "exposed" in states_of(db.apply_patches(write_tool(tmp_path / name / "probe.xml")))
+        twice = db.apply_patches(write_tool(tmp_path / "twice" / "probe.xml", TWICE_TOOL))
+        again = db.apply_patches(write_tool(tmp_path / "again" / "probe.xml"))
+
+    assert states_of(twice) == ["mismatch", "exposed"] and states_of(again) == ["applied", "exposed"]
+    # a changed exposure warns again, a repeated one doesn't
+    assert exposed_warnings(caplog) == [
+        f'tool patches: _local/patch_probe/1.0+galaxy0 is exposed: {where} fails "{PRESENT_REASON}"',
+        f'tool patches: _local/patch_probe/1.0+galaxy0 is exposed: {where} fails "{ABSENT_REASON}", "{PRESENT_REASON}"',
+    ]
+    # each exposed state is logged at debug
+    debug = [
+        r.getMessage() for r in caplog.records if r.levelno == logging.DEBUG and " exposed from " in r.getMessage()
+    ]
+    assert (
+        debug
+        == [f"tool patches: _local/patch_probe/1.0+galaxy0 security exposed from test-patches:patches/{LOCAL_PROBE}"]
+        * 4
+    )
+
+
+def test_summary_counts_exposed_and_shadowed_states(tmp_path: Path, probe: XmlToolSource) -> None:
+    first = write_collection(tmp_path / "first", {LOCAL_PROBE: "kind: ["}, name="first")
+    second = write_collection(
+        tmp_path / "second", {LOCAL_PROBE: security_doc(QUOTE_LABEL, checks=PASSING_CHECKS)}, name="second"
+    )
+    db = load_db(first, second)
+    db.apply_patches(probe)
+    assert db.summary().endswith(
+        "; applied 0, already_applied 0, mismatch 0, skipped 0, advisory 0, exposed 1, shadowed 1"
+    )
+
+
+def test_holder_files_without_checks_cost_no_evaluation(
+    tmp_path: Path, probe: XmlToolSource, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: List[int] = []
+    evaluate = failed_checks
+
+    def counting(root: Any, checks: Any) -> List[str]:
+        calls.append(len(checks))
+        return evaluate(root, checks)
+
+    monkeypatch.setattr(patch_database, "failed_checks", counting)
+    first = write_collection(tmp_path / "first", {LOCAL_PROBE: security_doc(QUOTE_LABEL)}, name="first")
+    second = write_collection(tmp_path / "second", {LOCAL_PROBE: security_doc(QUOTE_LABEL)}, name="second")
+    db = load_db(first, second)
+    db.apply_patches(probe)
+    db.apply_patches(
+        write_tool(tmp_path / "other" / "other.xml", PROBE_TOOL.replace('id="patch_probe"', 'id="no_file"'))
+    )
+    assert calls == []
+    write_collection(second, {LOCAL_PROBE: security_doc(QUOTE_LABEL, checks=CHECKS)}, name="second")
+    load_db(first, second).apply_patches(write_tool(tmp_path / "again" / "probe.xml"))
+    assert calls == [2]
