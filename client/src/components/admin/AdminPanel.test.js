@@ -109,4 +109,12 @@ describe("AdminPanel", () => {
         const local = wrapper.find("a#admin-link-ext-anvil-welcome");
         expect(local.attributes("href")).toBe("/galaxy/static/welcome.html");
     });
+
+    it("includes a link to AI Usage", () => {
+        const wrapper = createTarget();
+        const link = wrapper.find("#admin-link-inference-usage");
+        expect(link.exists()).toBe(true);
+        expect(link.attributes("to")).toBe("/admin/inference_usage");
+        expect(link.text()).toBe("AI Usage");
+    });
 });

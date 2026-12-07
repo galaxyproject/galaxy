@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { BProgress, BProgressBar } from "bootstrap-vue";
-import { computed, ref } from "vue";
+import { computed } from "vue";
 
 import { useQuotaSourceNames } from "@/composables/quotaSourceNames";
 import localize from "@/utils/localization";
@@ -13,18 +13,26 @@ interface QuotaUsageBarProps {
     compact?: boolean;
     /** Name the default source too, as when it is shown among others */
     showDefaultSourceName?: boolean;
+    quotaLabel?: string;
+    resolveSourceName?: (sourceLabel: string | null) => string;
 }
 
 const props = withDefaults(defineProps<QuotaUsageBarProps>(), {
     embedded: false,
     compact: false,
     showDefaultSourceName: false,
+    quotaLabel: "disk quota",
+    resolveSourceName: undefined,
 });
 
 const { quotaSourceName } = useQuotaSourceNames();
-const sourceName = computed(() => quotaSourceName(props.quotaUsage.rawSourceLabel));
+const sourceName = computed(() =>
+    props.resolveSourceName
+        ? props.resolveSourceName(props.quotaUsage.rawSourceLabel)
+        : quotaSourceName(props.quotaUsage.rawSourceLabel),
+);
 
-const percentOfDiskQuotaUsedText = ref(localize("% of disk quota used"));
+const percentUsedText = computed(() => localize(`% of ${props.quotaLabel} used`));
 
 const isDefaultQuota = computed(() => {
     return props.quotaUsage.rawSourceLabel === null;
@@ -83,13 +91,13 @@ defineExpose({
             <span v-if="quotaHasLimit"> of {{ quotaUsage.niceQuota }}</span> used
         </component>
         <span v-if="quotaHasLimit && !compact" class="quota-percent-text" :data-quota-percent="quotaUsage.quotaPercent">
-            {{ quotaUsage.quotaPercent }}{{ percentOfDiskQuotaUsedText }}
+            {{ quotaUsage.quotaPercent }}{{ percentUsedText }}
         </span>
         <BProgress v-if="quotaHasLimit || !(embedded || compact)" max="100">
             <BProgressBar
                 :value="quotaUsage.quotaPercent"
                 :variant="progressVariant"
-                :aria-label="`${sourceName} disk quota used`" />
+                :aria-label="`${sourceName} ${props.quotaLabel} used`" />
         </BProgress>
     </div>
 </template>

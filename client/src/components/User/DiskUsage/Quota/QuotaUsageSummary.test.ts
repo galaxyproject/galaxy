@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { useServerMock } from "@/api/client/__mocks__";
 
-import { type QuotaUsage, toQuotaUsage } from "./model";
+import { formatTokens, type QuotaUsage, toQuotaUsage, toTokenUsage } from "./model";
 
 import QuotaUsageSummary from "./QuotaUsageSummary.vue";
 
@@ -103,5 +103,38 @@ describe("QuotaUsageSummary.vue", () => {
         it("leaves the default source unnamed when it is the only one", async () => {
             expect(await sourceNamesShownFor([DEFAULT_SOURCE_USAGE])).toEqual([]);
         });
+    });
+
+    it("renders token summaries and per-source bars when given a token formatter", async () => {
+        const tokenUsages = [
+            toTokenUsage({
+                quota_source_label: null,
+                quota_bytes: 10000,
+                total_disk_usage: 3000,
+                quota_percent: 30,
+            }),
+            toTokenUsage({
+                quota_source_label: "openai",
+                quota_bytes: 5000,
+                total_disk_usage: 3000,
+                quota_percent: 60,
+            }),
+        ];
+        const wrapper = mount(QuotaUsageSummary as object, {
+            props: {
+                quotaUsages: tokenUsages,
+                formatAmount: formatTokens,
+                quotaLabel: "daily budget",
+                resolveSourceName: (source: string | null) => source ?? "All sources",
+            },
+            localVue,
+        });
+
+        expect(wrapper.find("h2").text()).toContain(`${(15000).toLocaleString()} tokens`);
+        expect(wrapper.find("h2").text()).toContain("of total daily budget");
+        expect(wrapper.findAll(".storage-source-label").map((el) => el.text())).toEqual(["All sources", "openai"]);
+        const usages = wrapper.findAll(".quota-usage").map((el) => el.text());
+        expect(usages[0]).toContain(`${(3000).toLocaleString()} tokens of ${(10000).toLocaleString()} tokens used`);
+        expect(usages[1]).toContain(`${(3000).toLocaleString()} tokens of ${(5000).toLocaleString()} tokens used`);
     });
 });

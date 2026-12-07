@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 
-import { toQuotaUsage, type UserQuotaUsageData } from "./QuotaUsage";
+import { formatTokens, toQuotaUsage, toTokenUsage, type UserQuotaUsageData } from "./QuotaUsage";
 
 const RAW_DEFAULT_QUOTA_USAGE: UserQuotaUsageData = {
     quota_source_label: undefined,
@@ -52,5 +52,43 @@ describe("QuotaUsage", () => {
     ])("is over quota is $isOverQuota for a source $case", ({ quota, usage, isOverQuota }) => {
         const quotaUsage = toQuotaUsage({ quota_source_label: "a", quota_bytes: quota, total_disk_usage: usage });
         expect(quotaUsage.isOverQuota).toBe(isOverQuota);
+    });
+
+    test("formats bytes by default", () => {
+        const usage = toQuotaUsage({ quota_source_label: null, quota_bytes: 0, total_disk_usage: 1000000 });
+        expect(usage.niceTotalDiskUsage).toBe("1 MB");
+        expect(usage.niceQuota).toBe("unlimited");
+
+        const zeroUsage = toQuotaUsage({ quota_source_label: null, quota_bytes: 1000000, total_disk_usage: 0 });
+        expect(zeroUsage.niceTotalDiskUsage).toBe("0 b");
+        expect(zeroUsage.niceQuota).toBe("1 MB");
+    });
+
+    test("formatTokens formats singular, zero, and plural token counts", () => {
+        expect(formatTokens(0)).toBe("0 tokens");
+        expect(formatTokens(1)).toBe("1 token");
+        expect(formatTokens(12500)).toBe(`${(12500).toLocaleString()} tokens`);
+    });
+
+    test("toTokenUsage formats quota and usage in tokens", () => {
+        const limited = toTokenUsage({
+            quota_source_label: "openai",
+            quota_bytes: 50000,
+            total_disk_usage: 12500,
+            quota_percent: 25,
+        });
+        expect(limited.niceTotalDiskUsage).toBe(`${(12500).toLocaleString()} tokens`);
+        expect(limited.niceQuota).toBe(`${(50000).toLocaleString()} tokens`);
+        expect(limited.isUnlimited).toBe(false);
+
+        const unlimited = toTokenUsage({
+            quota_source_label: "openai",
+            quota_bytes: null,
+            total_disk_usage: 1,
+            quota_percent: null,
+        });
+        expect(unlimited.niceTotalDiskUsage).toBe("1 token");
+        expect(unlimited.niceQuota).toBe("unlimited");
+        expect(unlimited.isUnlimited).toBe(true);
     });
 });

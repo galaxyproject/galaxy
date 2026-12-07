@@ -45,20 +45,37 @@ export interface QuotaUsage {
     isOverQuota: boolean;
 }
 
+export type QuotaFormatter = (amount: number) => string;
+
+export const formatBytes: QuotaFormatter = (amount: number) => bytesToString(amount, true, undefined);
+
+export function formatTokens(amount: number): string {
+    return `${amount.toLocaleString()} ${amount === 1 ? "token" : "tokens"}`;
+}
+
 /**
  * Converts a raw UserQuotaUsageData response to a QuotaUsage object.
  * @param data The raw UserQuotaUsageData response.
  * @returns The QuotaUsage object.
  */
 export function toQuotaUsage(data: UserQuotaUsageData): QuotaUsage {
-    return new QuotaUsageModel(data);
+    return new QuotaUsageModel(data, formatBytes);
+}
+
+/**
+ * Converts usage counted in tokens, shaped like UserQuotaUsageData, to a QuotaUsage object.
+ */
+export function toTokenUsage(data: UserQuotaUsageData): QuotaUsage {
+    return new QuotaUsageModel(data, formatTokens);
 }
 
 class QuotaUsageModel implements QuotaUsage {
     private _data: UserQuotaUsageData;
+    private _formatAmount: QuotaFormatter;
 
-    constructor(data: UserQuotaUsageData) {
+    constructor(data: UserQuotaUsageData, formatAmount: QuotaFormatter = formatBytes) {
         this._data = data;
+        this._formatAmount = formatAmount;
     }
 
     get rawSourceLabel(): string | null {
@@ -82,13 +99,13 @@ class QuotaUsageModel implements QuotaUsage {
             return "unlimited";
         }
         if (this.quotaInBytes !== undefined && this.quotaInBytes !== null) {
-            return bytesToString(this.quotaInBytes, true, undefined);
+            return this._formatAmount(this.quotaInBytes);
         }
         return "unknown";
     }
 
     get niceTotalDiskUsage(): string {
-        return bytesToString(this.totalDiskUsageInBytes, true, undefined);
+        return this._formatAmount(this.totalDiskUsageInBytes);
     }
 
     get isUnlimited(): boolean {

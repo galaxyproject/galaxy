@@ -20,6 +20,7 @@ import ToolboxDependencies from "@/components/admin/Dependencies/Landing.vue";
 import DisplayApplications from "@/components/admin/DisplayApplications.vue";
 import ErrorStack from "@/components/admin/ErrorStack.vue";
 import GroupForm from "@/components/admin/GroupForm.vue";
+import InferenceUsage from "@/components/admin/InferenceUsage.vue";
 import JobsList from "@/components/admin/JobsList.vue";
 import BroadcastForm from "@/components/admin/Notifications/BroadcastForm.vue";
 import NotificationForm from "@/components/admin/Notifications/NotificationForm.vue";
@@ -69,6 +70,7 @@ const adminRoutes: RouteRecordRaw[] = [
                 },
             },
             { path: "jobs", component: JobsList },
+            { path: "inference_usage", component: InferenceUsage },
             { path: "reset_metadata", component: ResetMetadata },
             { path: "sanitize_allow", component: SanitizeAllow },
             { path: "toolbox_dependencies", component: ToolboxDependencies },

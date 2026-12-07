@@ -5,6 +5,7 @@ import { useRouter } from "vue-router";
 import localize from "@/utils/localization";
 
 import DiskUsageSummary from "./DiskUsageSummary.vue";
+import InferenceUsageSection from "./InferenceUsageSection.vue";
 import GButton from "@/components/BaseComponents/GButton.vue";
 import BreadcrumbHeading from "@/components/Common/BreadcrumbHeading.vue";
 import Heading from "@/components/Common/Heading.vue";
@@ -70,5 +71,7 @@ const cards = [
                 </div>
             </BCard>
         </BCardGroup>
+
+        <InferenceUsageSection class="mx-3 mt-4" />
     </div>
 </template>

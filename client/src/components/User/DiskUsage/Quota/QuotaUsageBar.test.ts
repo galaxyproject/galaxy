@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import { useServerMock } from "@/api/client/__mocks__";
 
-import { type QuotaUsage, toQuotaUsage } from "./model";
+import { type QuotaUsage, toQuotaUsage, toTokenUsage } from "./model";
 
 import QuotaUsageBar from "./QuotaUsageBar.vue";
 
@@ -79,5 +79,31 @@ describe("QuotaUsageBar.vue", () => {
         // TODO: explicit any because the type of the vm is not correctly inferred, remove when fixed
         expect((wrapper.vm as any).quotaHasLimit).toBe(false);
         expect(percentText.exists()).toBe(false);
+    });
+});
+
+describe("QuotaUsageBar.vue token mode", () => {
+    it("displays formatted token counts, daily budget label, and custom source name without object_stores lookup", () => {
+        const tokenUsage = toTokenUsage({
+            quota_source_label: null,
+            quota_bytes: 10000,
+            total_disk_usage: 2500,
+            quota_percent: 25,
+        });
+        const wrapper = mount(QuotaUsageBar as object, {
+            props: {
+                quotaUsage: tokenUsage,
+                showDefaultSourceName: true,
+                quotaLabel: "daily budget",
+                resolveSourceName: (source: string | null) => source ?? "All sources",
+            },
+            localVue,
+        });
+
+        expect(wrapper.find(".storage-source-label").text()).toBe("All sources");
+        expect(wrapper.find(".quota-usage").text()).toContain(`${(2500).toLocaleString()} tokens`);
+        expect(wrapper.find(".quota-usage").text()).toContain(`${(10000).toLocaleString()} tokens`);
+        expect(wrapper.find(".quota-percent-text").text()).toBe("25% of daily budget used");
+        expect(wrapper.get('[role="progressbar"]').attributes("aria-label")).toBe("All sources daily budget used");
     });
 });

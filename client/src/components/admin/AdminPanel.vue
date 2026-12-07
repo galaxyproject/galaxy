@@ -83,6 +83,11 @@ const sections = computed<PanelSection[]>(() => {
                     route: "/admin/invocations",
                 },
                 {
+                    id: "admin-link-inference-usage",
+                    title: "AI Usage",
+                    route: "/admin/inference_usage",
+                },
+                {
                     id: "admin-link-local-data",
                     title: "Local Data",
                     route: "/admin/data_manager",
