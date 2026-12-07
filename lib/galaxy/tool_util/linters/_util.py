@@ -65,7 +65,7 @@ class InputReferences:
         for child in element:
             name = child.attrib.get("name")
             if child.tag == "param":
-                name = _param_name(child)
+                name = param_name(child)
                 if name:
                     self.references.append(
                         InputReference(
@@ -106,7 +106,7 @@ class InputReferences:
         return sorted({r.qualified for r in self.references if r.name == name})
 
 
-def _param_name(param: "Element") -> str | None:
+def param_name(param: "Element") -> str | None:
     name: str | None = param.attrib.get("name")
     if not name:
         argument: str | None = param.attrib.get("argument")

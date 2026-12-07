@@ -351,6 +351,14 @@ def test_26_2_optional_boolean():
     assert_not_has_advice(advice, "26_2_consider_optional_boolean_unset")
 
 
+def test_26_2_optional_boolean_named_by_argument(tmp_path):
+    tool = TEXT_PARAM_TOOL.replace('profile="21.09"', 'profile="26.1"').replace(
+        '<param name="text" type="text" {reference} />', '<param argument="--keep-going" type="boolean" {reference} />'
+    )
+    advice = advise_on_upgrade(_write_tool(tmp_path, tool, 'optional="true"'))
+    assert "'keep_going'" in _advice_message(advice, "26_2_consider_optional_boolean_unset")
+
+
 def test_26_2_tool_provided_metadata():
     advice = advise_on_upgrade(_tool_path("tool_provided_metadata_6.xml"))
     assert_has_advice(advice, "26_2_consider_tool_provided_metadata")

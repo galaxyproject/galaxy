@@ -21,6 +21,7 @@ from typing_extensions import (
 
 from galaxy.tool_util.linters._util import (
     InputReferences,
+    param_name,
     writes_galaxy_json,
 )
 from galaxy.tool_util.parameters.case import validate_test_cases_for_tool_source
@@ -331,7 +332,7 @@ class ProfileMigration26_2(ProfileMigration):
         for param in _find_all(tool_source, ".//inputs//param[@type='boolean']"):
             if string_as_bool(param.get("optional", "false")) and param.get("checked") is None:
                 advice_collection.add(
-                    "26_2_consider_optional_boolean_unset", f"Optional boolean parameter '{param.get('name')}'."
+                    "26_2_consider_optional_boolean_unset", f"Optional boolean parameter '{param_name(param)}'."
                 )
 
         if tool_source.parse_tool_type() != "interactive" and writes_galaxy_json(tool_source.xml_tree):
