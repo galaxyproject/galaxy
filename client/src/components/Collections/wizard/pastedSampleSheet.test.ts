@@ -75,6 +75,17 @@ describe("checkPastedHeader", () => {
         );
     });
 
+    it("names the first cell when a table without a header starts with something other than a URI", () => {
+        const table = [
+            ["s1", URI, "treated", "1"],
+            ["s2", URI, "control", "2"],
+        ];
+        const check = checkPastedHeader(table, "sample_sheet", COLUMNS);
+        expect(check.hasHeader && check.error).toContain(
+            'The first row is read as a header row because its first cell "s1" is not a URI.',
+        );
+    });
+
     it("reports a header without data rows", () => {
         const check = checkPastedHeader(
             [["URI", "Element identifier", "Condition", "Replicate"]],

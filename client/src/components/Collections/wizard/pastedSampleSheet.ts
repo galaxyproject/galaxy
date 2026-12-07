@@ -1,7 +1,10 @@
 import type { SampleSheetColumnDefinitions } from "@/api";
 import type { SampleSheetCollectionType } from "@/api/datasetCollections";
 
-/** Leading column titles of the downloadable sample sheet workbook, so a copied header matches a filled-in template. */
+/**
+ * Leading column titles of the downloadable sample sheet workbook, so a copied header matches a filled-in template.
+ * Keep in step with `prefix_columns` in lib/galaxy/model/dataset_collections/types/sample_sheet_workbook.py.
+ */
 const WORKBOOK_PREFIX_TITLES: Partial<Record<SampleSheetCollectionType, string[]>> = {
     sample_sheet: ["URI", "Element identifier"],
     "sample_sheet:paired": ["URI 1 (forward)", "URI 2 (reverse)", "Element identifier"],
@@ -41,10 +44,11 @@ export function checkPastedHeader(
         return { hasHeader: false };
     }
     const expectedText = expected.join(", ");
+    const readAsHeader = `The first row is read as a header row because its first cell "${header[0] ?? ""}" is not a URI.`;
     if (header.length < expected.length) {
         return {
             hasHeader: true,
-            error: `The header row has ${header.length} columns, expected at least ${expected.length}: ${expectedText}.`,
+            error: `${readAsHeader} The header row has ${header.length} columns, expected at least ${expected.length}: ${expectedText}.`,
         };
     }
     const prefixCount = expected.length - (columnDefinitions?.length ?? 0);
@@ -54,7 +58,7 @@ export function checkPastedHeader(
         if (found.toLowerCase() !== wanted.toLowerCase()) {
             return {
                 hasHeader: true,
-                error: `Column ${index + 1} of the header row is "${found}", expected "${wanted}". Columns must be in this order: ${expectedText}.`,
+                error: `${readAsHeader} Column ${index + 1} of the header row is "${found}", expected "${wanted}". Columns must be in this order: ${expectedText}.`,
             };
         }
     }
