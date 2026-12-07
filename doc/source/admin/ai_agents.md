@@ -203,7 +203,7 @@ These settings apply to AI agents and to browser plugins using Galaxy's chat com
 | `daily_token_budget` | `inference_services` | none | Tokens per user and UTC day on the service's source |
 | `ai_user_daily_token_budget` | top level | `0` (none) | Tokens per user and UTC day, all sources together |
 
-Rate limits are counted per web worker process. Token budgets are checked before each plugin request and before each model call of an agent, so concurrent requests can exceed them. A service's `daily_token_budget` counts the user's tokens on its source, including tokens other services spent there; renaming a source starts its count again. A service takes `source` and `daily_token_budget` from the `default` block only when it sends to the same server as `default`.
+Rate limits are counted per web worker process. Token budgets are checked before each plugin request and before each model call of an agent, so concurrent requests can exceed them. A `daily_token_budget` caps the user's tokens on the service's source, for every service that sends there; when several services on one source set one, the lowest applies. Renaming a source starts its count again. A service takes `source` and `daily_token_budget` from the `default` block only when it sends to the same server as `default`. Users see source names in budget errors, so name internal servers with `source`.
 
 Galaxy records requests and tokens per user, UTC day, plugin or agent, model and source in the `inference_usage` table and keeps them for 90 days.
 

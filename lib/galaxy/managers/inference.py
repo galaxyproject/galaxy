@@ -113,13 +113,16 @@ class InferenceGovernance:
         await anyio.to_thread.run_sync(partial(self.check_budget, user_id, service))
 
     def check_budget(self, user_id: int, service: str) -> None:
-        """Raises a 429 when the user's tokens today reach the global budget or the budget of the service's source."""
+        """Raises a 429 when the user's tokens today reach the global budget or the budget of the service's source.
+
+        A source's budget is the lowest ``daily_token_budget`` any service sending to it sets, so it caps them all.
+        """
         budget = self.config.ai_user_daily_token_budget
         if budget and self._tokens_today(user_id) >= budget:
             raise self._budget_exhausted("Daily inference token budget exhausted.")
-        source_budget = self._backend_config(service, "daily_token_budget")
+        source = self.source(service)
+        source_budget = self._source_budgets().get(source)
         if source_budget:
-            source = self.source(service)
             if self._tokens_today(user_id, source) >= source_budget:
                 raise self._budget_exhausted(f"Daily inference token budget for {source} exhausted.")
 
@@ -220,6 +223,19 @@ class InferenceGovernance:
                 )
             )
             session.commit()
+
+    def _source_budgets(self) -> dict[str, int]:
+        """The lowest daily_token_budget a configured service sets on each source."""
+        inference_services = getattr(self.config, "inference_services", None)
+        services = {"default"}
+        if isinstance(inference_services, dict):
+            services.update(name for name, block in inference_services.items() if isinstance(block, dict))
+        budgets: dict[str, int] = {}
+        for service in services:
+            if budget := self._backend_config(service, "daily_token_budget"):
+                source = self.source(service)
+                budgets[source] = min(budget, budgets.get(source, budget))
+        return budgets
 
     def _validate(self) -> None:
         inference_services = getattr(self.config, "inference_services", None)

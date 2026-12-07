@@ -224,8 +224,9 @@ def test_daily_budget_per_source(tmp_path):
         with pytest.raises(TooManyRequestsException, match="e-infra"):
             await governance.admit_model_call(users[0].id, "olit")
         await governance.admit_model_call(users[0].id, "router")
-        # jupyterlite shares the e-infra source but sets no budget of its own
-        await governance.admit_model_call(users[0].id, "jupyterlite")
+        # olit's budget caps the whole e-infra source, so jupyterlite is refused too
+        with pytest.raises(TooManyRequestsException, match="e-infra"):
+            await governance.admit_model_call(users[0].id, "jupyterlite")
 
     asyncio.run(run())
 

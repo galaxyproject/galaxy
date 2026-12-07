@@ -6080,7 +6080,8 @@
     the encoded user id as the OpenAI user field. Plugins and agents
     accept source, the name of their backend in usage records
     (default: the host of api_base_url). Plugins and agents accept
-    daily_token_budget, tokens per user and UTC day on their source.
+    daily_token_budget, tokens per user and UTC day on their source;
+    the lowest budget on a source caps every service sending to it.
     Set static_responses to a YAML file path to replace all LLM calls
     with deterministic responses for testing: inference_services: {
     static_responses: test/integration/static_agents.yml } Per-agent
