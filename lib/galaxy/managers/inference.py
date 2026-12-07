@@ -63,9 +63,26 @@ class InferenceGovernance:
         return default
 
     def source(self, service: str) -> str:
-        """Names the backend a service sends to: its ``source`` setting, else the host of its base URL."""
-        if label := self.service_config(service, "source"):
-            return str(label)
+        """Names the backend a service sends to: its ``source`` setting, else the host of its server."""
+        return str(self._backend_config(service, "source") or self._server(service))
+
+    def _backend_config(self, service: str, key: str) -> Any:
+        """Returns a setting that describes a server, such as ``source`` or ``daily_token_budget``.
+
+        A service inherits it from the default block only when it sends to the default block's server.
+        """
+        inference_services = getattr(self.config, "inference_services", None)
+        if not isinstance(inference_services, dict):
+            return None
+        block = inference_services.get(service)
+        if isinstance(block, dict) and key in block:
+            return block[key]
+        default = inference_services.get("default")
+        if isinstance(default, dict) and self._server(service) == self._server("default"):
+            return default.get(key)
+        return None
+
+    def _server(self, service: str) -> str:
         provider = str(self.service_config(service, "model", self.config.ai_model) or "").split(":", 1)[0]
         if provider in ("anthropic", "google"):
             return provider
@@ -100,7 +117,7 @@ class InferenceGovernance:
         budget = self.config.ai_user_daily_token_budget
         if budget and self._tokens_today(user_id) >= budget:
             raise self._budget_exhausted("Daily inference token budget exhausted.")
-        source_budget = self.service_config(service, "daily_token_budget")
+        source_budget = self._backend_config(service, "daily_token_budget")
         if source_budget:
             source = self.source(service)
             if self._tokens_today(user_id, source) >= source_budget:

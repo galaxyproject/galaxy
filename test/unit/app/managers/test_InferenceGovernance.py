@@ -118,6 +118,35 @@ def test_source():
     assert governance.source("router") == "llm.example.org"
 
 
+def test_default_source_and_budget_only_for_the_default_server(tmp_path):
+    model, users = _model_with_users(tmp_path)
+    governance = _governance(
+        {
+            "default": {
+                "source": "uni-freiburg",
+                "api_base_url": "https://llmlb.example.org/v1",
+                "daily_token_budget": 100,
+            },
+            "jupyterlite": {"api_base_url": "https://llm.e-infra.example.org/v1"},
+            "custom_tool": {"model": "other-model"},
+        },
+        model=model,
+    )
+    assert governance.source("router") == "uni-freiburg"
+    assert governance.source("custom_tool") == "uni-freiburg"
+    assert governance.source("jupyterlite") == "llm.e-infra.example.org"
+
+    async def run():
+        await governance.record(users[0].id, PLUGIN, "session", "jupyterlite", "model", 500, 0)
+        await governance.admit_model_call(users[0].id, "router")
+        await governance.admit_model_call(users[0].id, "jupyterlite")
+        await governance.record(users[0].id, AGENT, "session", "router", "model", 100, 0)
+        with pytest.raises(TooManyRequestsException, match="uni-freiburg"):
+            await governance.admit_model_call(users[0].id, "custom_tool")
+
+    asyncio.run(run())
+
+
 def test_record_adds_usage_per_user_day_scope_model_and_source(tmp_path):
     model, users = _model_with_users(tmp_path, 2)
     governance = _governance({"olit": {"source": "e-infra"}}, model=model)
