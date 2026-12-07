@@ -53,6 +53,8 @@ from ..api import depends
 
 log = logging.getLogger(__name__)
 
+UNFINISHED_UPLOAD_JOB_STATES = (*Job.non_ready_states, Job.states.PAUSED)
+
 comptypes = []
 
 try:
@@ -435,13 +437,14 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
     def _ensure_not_being_uploaded(data: HistoryDatasetAssociation) -> None:
         # Upload jobs set the name and info of their outputs when they finish, overwriting any edit.
         job = data.dataset.job if data.dataset else None
-        if job and job.tool_id in ("__DATA_FETCH__", "upload1") and job.state not in Job.terminal_states:
+        # A paused upload still runs once resumed; one that failed or was stopped never will.
+        if job and job.tool_id in ("__DATA_FETCH__", "upload1") and job.state in UNFINISHED_UPLOAD_JOB_STATES:
             raise MessageException("Please wait until this dataset finishes uploading before attempting to edit it.")
 
     @staticmethod
     def _is_in_use(data: HistoryDatasetAssociation) -> bool:
         # Copies of a job's outputs have no job association of their own, so their state is checked too.
-        return data.state in Dataset.non_ready_states or not data.ok_to_edit_metadata()
+        return data.state in (*Dataset.non_ready_states, Dataset.states.PAUSED) or not data.ok_to_edit_metadata()
 
     def _get_dataset_for_edit(self, trans: GalaxyWebTransaction, dataset_id):
         if dataset_id is not None:

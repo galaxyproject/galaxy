@@ -632,6 +632,34 @@ class TestHistoryContentsApi(ApiTestCase):
         # Metadata of the copy can't be regenerated while the job that writes its file runs.
         self._assert_status_code_is(autodetect_response, 400)
 
+    @requires_new_user
+    @skip_without_tool("cat_data_and_sleep")
+    def test_copy_of_paused_output_is_in_use(self):
+        email = "paused-output-copy-edit@test.galaxyproject.org"
+        with self._different_user(email):
+            history_id = self.dataset_populator.new_history()
+            deleted_input = self.dataset_populator.new_dataset(history_id, content="1\t2\n", wait=True)
+            run = self.dataset_populator.run_tool(
+                "cat1",
+                {
+                    "input1": {"src": "hda", "id": self._start_sleeping_job(history_id)},
+                    "queries_0|input2": {"src": "hda", "id": deleted_input["id"]},
+                },
+                history_id,
+            )
+            # The job pauses once the sleeping job finishes, as one of its inputs is deleted.
+            self.dataset_populator.delete_dataset(history_id, deleted_input["id"])
+            self.dataset_populator.wait_for_history_jobs(history_id)
+            paused_output_id = run["outputs"][0]["id"]
+            paused_output = self.dataset_populator.get_history_dataset_details(
+                history_id, content_id=paused_output_id, wait=False
+            )
+            copy = self.dataset_populator.copy_hda(history_id, paused_output_id)
+        with self._browser_session(email) as session:
+            form = session.get(urllib.parse.urljoin(self.url, f"dataset/get_edit?dataset_id={copy['id']}")).json()
+
+        assert (paused_output["state"], form["in_use"]) == ("paused", True)
+
     def _start_sleeping_job(self, history_id: str) -> str:
         """Run a job that keeps running for a few seconds and return the id of its output."""
         hda = self.dataset_populator.new_dataset(history_id, content="1\t2\n", wait=True)
