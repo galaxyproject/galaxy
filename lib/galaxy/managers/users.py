@@ -604,12 +604,13 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
             if not token_result or not token_result.expiration_time > now():
                 return None, "Invalid or expired password reset token, please request a new one."
             user = token_result.user
-            if self.app_type == "galaxy" and not user.active:
-                # email ownership proved by token redemption
-                user.active = True
             message = self.__set_password(trans, user, password, confirm)
             if message:
                 return None, message
+            if self.app_type == "galaxy" and not user.active:
+                # email ownership proved by token redemption
+                user.activation_token = None
+                self.activate(user)
             log.info("Password reset token redeemed for user %s.", user.id)
             return user, "Password has been changed. Token has been invalidated."
         else:
