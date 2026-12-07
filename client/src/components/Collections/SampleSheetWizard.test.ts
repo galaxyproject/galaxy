@@ -54,20 +54,24 @@ const PasteDataStub = {
 
 const { server, http } = useServerMock();
 
-function serveFetchJob(jobState: string) {
+/** Serves one fetch per import: import N creates `hdca-N` with a job `job-N` that ends in `jobStates[N - 1]`. */
+function serveFetchJobs(...jobStates: string[]) {
+    let fetchCount = 0;
     server.use(
-        http.post("/api/tools/fetch", ({ response }) =>
-            response.untyped(
+        http.post("/api/tools/fetch", ({ response }) => {
+            fetchCount++;
+            return response.untyped(
                 Response.json({
-                    jobs: [{ id: "job-1" }],
+                    jobs: [{ id: `job-${fetchCount}` }],
                     outputs: [],
-                    output_collections: [{ id: "hdca-1", name: "my sheet", hid: 3, output_name: "output" }],
+                    output_collections: [{ id: `hdca-${fetchCount}`, name: "my sheet", hid: 3, output_name: "output" }],
                 }),
-            ),
-        ),
-        http.get("/api/jobs/{job_id}", ({ response }) =>
-            response.untyped(Response.json({ id: "job-1", state: jobState, stderr: "" })),
-        ),
+            );
+        }),
+        http.get("/api/jobs/{job_id}", ({ params, response }) => {
+            const jobNumber = Number(params.job_id.replace("job-", ""));
+            return response.untyped(Response.json({ id: params.job_id, state: jobStates[jobNumber - 1], stderr: "" }));
+        }),
     );
 }
 
@@ -131,7 +135,7 @@ describe("SampleSheetWizard", () => {
     });
 
     it("emits the fetched collection while its import job is still running", async () => {
-        serveFetchJob("running");
+        serveFetchJobs("running");
         const wrapper = await mountAtFillGrid();
 
         await wrapper.find(".grid-import").trigger("click");
@@ -144,7 +148,7 @@ describe("SampleSheetWizard", () => {
     });
 
     it("reports the collection as failed when its import job fails", async () => {
-        serveFetchJob("error");
+        serveFetchJobs("error");
         const wrapper = await mountAtFillGrid();
 
         await wrapper.find(".grid-import").trigger("click");
@@ -154,6 +158,18 @@ describe("SampleSheetWizard", () => {
         expect(wrapper.emitted("failed-collection")).toEqual([["hdca-1"]]);
         expect(wrapper.find('[data-description="collection importing"]').exists()).toBe(false);
         expect(wrapper.text()).toContain("Failed to create sample sheet collection");
+    });
+
+    it("reports each failed import when the import is retried with the same error", async () => {
+        serveFetchJobs("error", "error");
+        const wrapper = await mountAtFillGrid();
+
+        await wrapper.find(".grid-import").trigger("click");
+        await flushPromises();
+        await wrapper.find(".grid-import").trigger("click");
+        await flushPromises();
+
+        expect(wrapper.emitted("failed-collection")).toEqual([["hdca-1"], ["hdca-2"]]);
     });
 
     it("fills the sheet with pairs found by custom auto-pairing filters", async () => {

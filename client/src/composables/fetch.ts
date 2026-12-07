@@ -69,6 +69,8 @@ export function useFetchJobMonitor() {
 
     async function fetchAndWatch(payload: FetchDataPayload) {
         waitingOnFetch.value = true;
+        fetchRequestError.value = undefined;
+        jobFailedError.value = undefined;
         try {
             const response = await fetchDatasetsToResponse(payload);
             fetchJobId.value = fetchResponseToJobId(response);
