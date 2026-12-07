@@ -1066,12 +1066,10 @@ def test_inputs_staged_by_path_keep_any_file_action(staging, dataset_id):
     assert [client_input.url for client_input in client_inputs] == [None]
 
 
-def test_job_whose_input_a_file_action_would_read_from_galaxy_fails_naming_it(tmp_path):
-    compute_environment = _staging_compute_environment(
-        "stream", file_actions=[{"path": INPUT_CACHE_PATH, "action": "copy"}]
-    )
+def _queue_job(tmp_path, compute_environment):
+    """Queue a job prepared with ``compute_environment``: the messages it failed with."""
     compute_environment.path_rewrites_unstructured = {}
-    compute_environment.output_names = lambda: []
+    compute_environment.output_names = getattr(compute_environment, "output_names", lambda: [])
     client = SimpleNamespace(destination_params={"rewrite_parameters": "true"})
     runner = _staging_runner()
     runner._populate_parameter_defaults = lambda job_destination: None
@@ -1093,9 +1091,29 @@ def test_job_whose_input_a_file_action_would_read_from_galaxy_fails_naming_it(tm
 
     runner.queue_job(job_wrapper)
 
-    (fail_message,) = fail_messages
-    assert fail_message.startswith("Galaxy is misconfigured")
+    return fail_messages
+
+
+def test_job_whose_input_a_file_action_would_read_from_galaxy_fails_naming_it(tmp_path):
+    compute_environment = _staging_compute_environment(
+        "stream", file_actions=[{"path": INPUT_CACHE_PATH, "action": "copy"}]
+    )
+
+    (fail_message,) = _queue_job(tmp_path, compute_environment)
+
+    assert fail_message.startswith(MISCONFIGURED)
     assert INPUT_CACHE_PATH in fail_message
+
+
+def test_job_failing_on_a_configuration_error_not_meant_for_users_fails_without_its_message(tmp_path):
+    compute_environment = _staging_compute_environment("stream")
+
+    def output_names():
+        raise ConfigurationError("an internal detail")
+
+    compute_environment.output_names = output_names
+
+    assert _queue_job(tmp_path, compute_environment) == ["failure running job"]
 
 
 def _staging_compute_environment_for_rewrites(staging):
@@ -1137,6 +1155,10 @@ def test_input_metadata_rewrite_records_the_metadata_file_to_stage_by_identity(t
     remote_path = compute_environment.input_metadata_rewrite(hda, "bam_index", metadata_file)
     assert remote_path == f"/pulsar/inputs/{os.path.basename(metadata_path)}"
     assert compute_environment.input_metadata_file_ids == {metadata_path: metadata_file.id}
+
+
+# The job fails with these messages, so they tell users to contact their administrator.
+MISCONFIGURED = "Galaxy is misconfigured, please contact administrator. "
 
 
 def _prepare_job(monkeypatch, destination_params, default_file_action="remote_transfer"):
@@ -1198,6 +1220,7 @@ def test_object_store_staging_with_a_default_file_action_that_cannot_fetch_urls_
     prepared, fail_messages = _prepare_job(monkeypatch, destination_params, default_file_action)
     assert prepared == []
     (fail_message,) = fail_messages
+    assert fail_message.startswith(MISCONFIGURED)
     assert re.search(f"default_file_action.*not '{default_file_action}'", fail_message)
 
 
@@ -1205,6 +1228,7 @@ def test_unknown_object_store_staging_mode_fails_the_job_unprepared(monkeypatch)
     prepared, fail_messages = _prepare_job(monkeypatch, {"object_store_staging": "true", "rewrite_parameters": "true"})
     assert prepared == []
     (fail_message,) = fail_messages
+    assert fail_message.startswith(MISCONFIGURED)
     assert "object_store_staging must be one of" in fail_message
 
 
@@ -1213,23 +1237,8 @@ def test_object_store_staging_without_rewrite_parameters_fails_the_job_unprepare
     prepared, fail_messages = _prepare_job(monkeypatch, {"object_store_staging": "stream"})
     assert prepared == []
     (fail_message,) = fail_messages
+    assert fail_message.startswith(MISCONFIGURED)
     assert "object_store_staging needs rewrite_parameters" in fail_message
-
-
-@pytest.mark.parametrize(
-    "destination_params,default_file_action",
-    [
-        ({"object_store_staging": "stream", "rewrite_parameters": "true"}, "transfer"),
-        ({"object_store_staging": "true", "rewrite_parameters": "true"}, "remote_transfer"),
-        ({"object_store_staging": "stream"}, "remote_transfer"),
-    ],
-    ids=["file-action", "mode", "rewrite-parameters"],
-)
-def test_object_store_staging_misconfiguration_tells_the_user_to_contact_an_administrator(
-    monkeypatch, destination_params, default_file_action
-):
-    _, (fail_message,) = _prepare_job(monkeypatch, destination_params, default_file_action)
-    assert fail_message.startswith("Galaxy is misconfigured, please contact administrator. object_store_staging ")
 
 
 def test_input_path_rewrite_keeps_the_local_path_without_object_store_staging():

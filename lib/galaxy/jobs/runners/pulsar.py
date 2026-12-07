@@ -693,7 +693,7 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
             # Set the job destination here (unlike other runners) because there are likely additional job destination
             # params from the Pulsar client.
             job_wrapper.set_job_destination(job_destination, external_id=external_job_id, flush=True, job=job)
-        except ConfigurationError as e:
+        except GalaxyMisconfiguredException as e:
             job_wrapper.fail(str(e))
             log.error("failure running job %d: %s", job_wrapper.job_id, e)
             return
@@ -1529,16 +1529,16 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
         if staging is None:
             return
         if staging not in OBJECT_STORE_STAGING_MODES:
-            raise ConfigurationError(
-                f"{MISCONFIGURED_ERROR} object_store_staging must be one of {OBJECT_STORE_STAGING_MODES}, not {staging!r}"
+            raise GalaxyMisconfiguredException(
+                f"object_store_staging must be one of {OBJECT_STORE_STAGING_MODES}, not {staging!r}"
             )
         if not rewrite_parameters:
             # Galaxy would hand Pulsar its own paths, with no object store identity to stage by.
-            raise ConfigurationError(f"{MISCONFIGURED_ERROR} object_store_staging needs rewrite_parameters")
+            raise GalaxyMisconfiguredException("object_store_staging needs rewrite_parameters")
         # Galaxy no longer pulls these inputs into its cache, so an action reading their path finds nothing.
         if pulsar_client.default_file_action not in URL_FILE_ACTIONS:
-            raise ConfigurationError(
-                f"{MISCONFIGURED_ERROR} object_store_staging needs a default_file_action of "
+            raise GalaxyMisconfiguredException(
+                "object_store_staging needs a default_file_action of "
                 f"{' or '.join(URL_FILE_ACTIONS)}, "
                 f"not {pulsar_client.default_file_action!r}"
             )
@@ -1732,8 +1732,8 @@ def _check_url_inputs_are_fetched(action_mapper, client_inputs: list[ClientInput
         for source in sources:
             action = action_mapper.action(source, path_type.INPUT)
             if not isinstance(action, BaseRemoteTransferAction) and not os.path.exists(source["path"]):
-                raise ConfigurationError(
-                    f"{MISCONFIGURED_ERROR} object_store_staging stages {source['path']} from a URL, but the "
+                raise GalaxyMisconfiguredException(
+                    f"object_store_staging stages {source['path']} from a URL, but the "
                     f"destination's file_actions give it the {action.action_type!r} action, which reads its path, "
                     f"and Galaxy has not pulled it there. Stage it with {' or '.join(URL_FILE_ACTIONS)}."
                 )
@@ -1964,8 +1964,8 @@ class PulsarComputeEnvironment(ComputeEnvironment):
                 try:
                     names = dataset.dataset.list_extra_files()
                 except NotImplementedError as e:
-                    raise ConfigurationError(
-                        f"{MISCONFIGURED_ERROR} object_store_staging cannot stage the extra files of dataset "
+                    raise GalaxyMisconfiguredException(
+                        f"object_store_staging cannot stage the extra files of dataset "
                         f"{dataset.dataset.id} from its object store ({e}); stage this destination's inputs by path, "
                         "without object_store_staging."
                     ) from e
@@ -2099,3 +2099,10 @@ class PulsarComputeEnvironment(ComputeEnvironment):
 class UnsupportedPulsarException(Exception):
     def __init__(self, needed):
         super().__init__(UPGRADE_PULSAR_ERROR % needed)
+
+
+class GalaxyMisconfiguredException(ConfigurationError):
+    """A destination misconfiguration the job fails with, so its message tells users to contact their administrator."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__(f"{MISCONFIGURED_ERROR} {message}")
