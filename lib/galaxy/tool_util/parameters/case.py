@@ -49,6 +49,7 @@ from galaxy.util import (
     string_as_bool,
 )
 from .factory import input_models_for_tool_source
+from .model_validation import validate_against_model
 from .state import TestCaseToolState
 from .visitor import (
     flat_state_path,
@@ -89,12 +90,7 @@ class TestCaseStateAndWarnings:
     unhandled_inputs: list[str]
     expect_failure: bool = False
 
-    def validate(
-        self,
-        tool_parameter_bundle: list[ToolParameterT],
-        name: str | None = None,
-        test_case_model: TestCaseModelFactory | None = None,
-    ) -> None:
+    def validate(self, test_case_model: TestCaseModelFactory) -> None:
         """Run the full validation sequence against this built state.
 
         Shared by ``test_case_state`` (the request parsing path) and ``test_case_validation``
@@ -102,15 +98,11 @@ class TestCaseStateAndWarnings:
 
         Tests expecting failure may supply values the tool rejects (e.g. to exercise a
         validator) - Galaxy rejects those at submission, so only parameter names are checked.
-
-        Pass ``test_case_model`` (see ``lazy_test_case_model``) when validating several tests of
-        the same tool, so the model is built once instead of once per test.
         """
         for input_name in self.unhandled_inputs:
             raise RequestParameterInvalidException(f"Invalid parameter name found {input_name}")
         if not self.expect_failure:
-            model_factory = test_case_model or lazy_test_case_model(tool_parameter_bundle, name)
-            self.tool_state._validate(model_factory())
+            validate_against_model(test_case_model(), self.tool_state.input_state)
 
 
 @dataclass
@@ -379,7 +371,7 @@ def test_case_state(
         TestCaseToolState(state), warnings, unhandled_inputs, expect_failure=test_dict.get("expect_failure", False)
     )
     if validate:
-        result.validate(tool_parameter_bundle, name=name, test_case_model=test_case_model)
+        result.validate(test_case_model or lazy_test_case_model(tool_parameter_bundle, name))
     return result
 
 
@@ -412,7 +404,7 @@ def test_case_validation(
     built = TestCaseStateAndWarnings(TestCaseToolState({}), [], [])
     try:
         built = test_case_state(test_dict, tool_parameter_bundle, profile, validate=False)
-        built.validate(tool_parameter_bundle, name=name, test_case_model=test_case_model)
+        built.validate(test_case_model or lazy_test_case_model(tool_parameter_bundle, name))
     except Exception as e:
         exception = e
     return TestCaseStateValidationResult(
@@ -735,8 +727,6 @@ def validate_test_cases_for_tool_source(
     test_case_model = lazy_test_case_model(parameters, name)
     results_by_test: list[TestCaseStateValidationResult] = []
     for test_case in test_cases:
-        validation_result = test_case_validation(
-            test_case, parameters, profile, name=name, test_case_model=test_case_model
-        )
+        validation_result = test_case_validation(test_case, parameters, profile, test_case_model=test_case_model)
         results_by_test.append(validation_result)
     return results_by_test
