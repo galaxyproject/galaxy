@@ -536,8 +536,6 @@ class TestCredentialsApi(integration_util.IntegrationTestCase, integration_util.
         else:
             assert (
                 stored_value is None
-                # Ideally we would check for None, but some vault implementations write an empty string when deleting
-                or stored_value == ""
             ), f"Expected vault entry '{vault_ref}' to not exist, but found value '{stored_value}'"
 
     def _get_vault_ref(self, payload: dict, group_id: str, secret_name: str) -> str:

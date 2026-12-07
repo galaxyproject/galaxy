@@ -506,9 +506,7 @@ class TestUserObjectStoreTestCase(BaseTestCase):
         assert self._read_secret(user_object_store, secret_name) == expected_value
 
     def _assert_secret_absent(self, user_object_store: UserConcreteObjectStoreModel, secret_name: str):
-        sec_val = self._read_secret(user_object_store, secret_name)
-        # deleting vs never inserted...
-        assert sec_val in ["", None]
+        assert self._read_secret(user_object_store, secret_name) is None
 
     def _init_and_create_simple(self, tmp_path) -> UserConcreteObjectStoreModel:
         self._init_managers(tmp_path, simple_vault_template(tmp_path))
