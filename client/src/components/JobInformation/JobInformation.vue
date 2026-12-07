@@ -328,7 +328,7 @@ function onJobInfoLeave(el: Element, done: () => void) {
                                     <tr v-if="job.copied_from_job_id">
                                         <td>Copied from Job API ID</td>
                                         <td id="encoded-copied-from-job-id">
-                                            <JobIdChip :id="job.copied_from_job_id" />
+                                            <JobIdChip :id="job.copied_from_job_id" label="Source Job API ID" />
                                         </td>
                                     </tr>
                                     <tr v-if="fetchedInvocationId">

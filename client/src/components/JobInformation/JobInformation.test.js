@@ -143,6 +143,8 @@ describe("JobInformation/JobInformation.vue", () => {
         verifyValues(rendered_entries, jobInfoTable, jobResponse);
         expect(wrapper.find('td[data-description="galaxy-job-state"]').exists()).toBe(true);
         expect(wrapper.find("#encoded-job-id").text()).toContain(JOB_ID);
+        expect(wrapper.find("#encoded-job-id button").attributes("title")).toBe("Copy Job API ID");
+        expect(wrapper.find("#encoded-copied-from-job-id button").attributes("title")).toBe("Copy Source Job API ID");
     });
 });
 

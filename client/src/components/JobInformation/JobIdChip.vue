@@ -4,10 +4,15 @@ import { ref, watch } from "vue";
 import CopyToClipboard from "@/components/CopyToClipboard.vue";
 import DecodedId from "@/components/DecodedId.vue";
 
-const props = defineProps<{
-    /** The encoded job ID to display. */
-    id: string;
-}>();
+const props = withDefaults(
+    defineProps<{
+        /** The encoded job ID to display. */
+        id: string;
+        /** Names the ID in the copy button's title and message, so several chips can be told apart. */
+        label?: string;
+    }>(),
+    { label: "Job API ID" },
+);
 
 /** Briefly true right after `id` changes (e.g. paginating between jobs), to replay the reveal
  * animation on the short id text so the change is noticeable even if the text looks similar. */
@@ -33,9 +38,9 @@ watch(
         <span class="job-id-chip-value" :class="{ 'job-id-chip-value-reveal': justChanged }">{{ props.id }}</span>
         <DecodedId :id="props.id" />
         <CopyToClipboard
-            message="Job API ID was copied to your clipboard"
+            :message="`${props.label} was copied to your clipboard`"
             :text="props.id"
-            title="Copy Job API ID"
+            :title="`Copy ${props.label}`"
             size="small" />
     </span>
 </template>
