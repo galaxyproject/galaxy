@@ -370,6 +370,22 @@ def test_parameter_input_inverted_bounds_error_precedes_invalid_default():
         assert module.get_errors() == "Workflow input 'Count' has a minimum (5) greater than its maximum (1)."
 
 
+@pytest.mark.parametrize(
+    "parameter_type,min,max,default,warning",
+    [
+        ("integer", 1, 5, 9, None),
+        ("integer", 1, 5, [2, 9], None),
+        ("integer", 1, 5, 3, None),
+        ("integer", 1, 5, 2.7, "Workflow input 'Count' has an invalid default value (2.7): an integer is required."),
+        ("integer", 5, 1, 3, "Workflow input 'Count' has a minimum (5) greater than its maximum (1)."),
+    ],
+)
+def test_parameter_input_run_form_warning_leaves_range_to_number_field(parameter_type, min, max, default, warning):
+    multiple = isinstance(default, list)
+    module = __numeric_editor_module(parameter_type, min, max, multiple=multiple, default=default)
+    assert module.get_run_form_warning() == warning
+
+
 def test_parameter_input_unlabeled_invalid_default_error():
     step = __step(
         type="parameter_input",

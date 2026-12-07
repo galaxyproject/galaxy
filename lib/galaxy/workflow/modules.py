@@ -1841,11 +1841,22 @@ class InputParameterModule(WorkflowModule):
             log.debug("Failed to generate options for text parameter, falling back to free text.", exc_info=True)
 
     def get_errors(self, **kwargs):
+        return self._definition_error(check_default_range=True)
+
+    def get_run_form_warning(self) -> str | None:
+        """The step error to show with the input on the run form.
+
+        The run form's number fields report a value outside the input's bounds themselves, so an out-of-range
+        default is left to them.
+        """
+        return self._definition_error(check_default_range=False)
+
+    def _definition_error(self, check_default_range: bool) -> str | None:
         parameter_def = self._parse_state_into_dict()
         bounds, _ = split_numeric_bounds(parameter_def)
         if bounds and (inverted_bounds_error := self._inverted_bounds_error(bounds)):
             return inverted_bounds_error
-        return self._default_error(parameter_def)
+        return self._default_error(parameter_def, check_range=check_default_range)
 
     def _input_name(self) -> str:
         return f"Workflow input '{self.label}'" if self.label else "A workflow input"
@@ -1855,8 +1866,8 @@ class InputParameterModule(WorkflowModule):
             return None
         return f"{self._input_name()} has a minimum ({bounds['min']}) greater than its maximum ({bounds['max']})."
 
-    def _default_error(self, parameter_def: dict[str, Any]) -> str | None:
-        reason = numeric_default_error(parameter_def)
+    def _default_error(self, parameter_def: dict[str, Any], check_range: bool) -> str | None:
+        reason = numeric_default_error(parameter_def, check_range=check_range)
         if reason is None:
             return None
         return f"{self._input_name()} has an invalid default value ({parameter_def['default']}): {reason}."

@@ -1489,9 +1489,9 @@ class WorkflowContentsManager(UsesAnnotations):
                         # Start with no selection so the default is used unless a dataset is picked.
                         input_dict["value"] = None
                     input_dicts.append(input_dict)
-                if step.type == "parameter_input" and (input_error := step.module.get_errors()):
+                if isinstance(step.module, InputParameterModule) and (warning := step.module.get_run_form_warning()):
                     for input_dict in input_dicts:
-                        input_dict["warning"] = input_error
+                        input_dict["warning"] = warning
                 step_model = {"inputs": input_dicts}
             step_model["when"] = step.when_expression
             step_model["replacement_parameters"] = step.module.get_informal_replacement_parameters(step)

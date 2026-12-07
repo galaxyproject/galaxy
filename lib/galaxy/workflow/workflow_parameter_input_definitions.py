@@ -83,12 +83,12 @@ def numeric_bounds_inverted(bounds: NumericBounds) -> bool:
     return lower is not None and upper is not None and lower > upper
 
 
-def numeric_default_error(parameter_def: dict[str, Any]) -> str | None:
+def numeric_default_error(parameter_def: dict[str, Any], check_range: bool = True) -> str | None:
     """Why the default of an integer or float input is not a value that input accepts, if it is not.
 
     The parameter behind the editor's Default Value field parses and validates the default, so type, range
     and ``multiple`` are judged as they are for an entered value. A default that only fits the type by
-    changing its value is reported too.
+    changing its value is reported too. With ``check_range`` false the input's bounds are not applied.
     """
     parameter_type = parameter_def["parameter_type"]
     default = parameter_def.get("default")
@@ -98,7 +98,7 @@ def numeric_default_error(parameter_def: dict[str, Any]) -> str | None:
     if numeric_default_changes_when_parsed(parameter_type, default):
         return wrong_type
     bounds, _ = split_numeric_bounds(parameter_def)
-    if bounds and numeric_bounds_inverted(bounds):
+    if not check_range or (bounds and numeric_bounds_inverted(bounds)):
         bounds = None
     parameter = get_default_parameter(parameter_type, multiple=bool(parameter_def.get("multiple")), bounds=bounds)
     try:

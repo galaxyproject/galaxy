@@ -62,9 +62,8 @@ describe("WorkflowRunInputStep", () => {
     });
 
     it("passes warnings the server attached to the step inputs to the form", () => {
-        const warning =
-            "Workflow input 'count' has an invalid default value (9): Value ('9') must fulfill (1 <= value <= 5).";
-        const wrapper = mountStep({ inputs: [{ name: "input", type: "integer", value: "9", warning }] });
+        const warning = "Workflow input 'count' has an invalid default value (2.7): an integer is required.";
+        const wrapper = mountStep({ inputs: [{ name: "input", type: "integer", value: "2", warning }] });
         expect(wrapper.findComponent({ name: "FormDisplay" }).props("warnings")).toEqual({ input: warning });
     });
 

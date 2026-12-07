@@ -11896,7 +11896,8 @@ steps:
             run_workflow = self._download_workflow(workflow_id, style="run", history_id=history_id)
         count_input = run_workflow["steps"][0]["inputs"][0]
         assert count_input["value"] == "9"
-        assert count_input["warning"] == message
+        assert count_input["min"] == 1 and count_input["max"] == 5
+        assert "warning" not in count_input
 
     def test_integer_input_fractional_default_kept_and_flagged(self):
         response = self._post(
@@ -11905,12 +11906,13 @@ steps:
         )
         self._assert_status_code_is(response, 200)
         workflow_id = response.json()["id"]
+        message = "Workflow input 'count' has an invalid default value (2.7): an integer is required."
         export_step = self._download_workflow(workflow_id)["steps"]["0"]
         assert json.loads(export_step["tool_state"])["default"] == 2.7
-        assert (
-            export_step["errors"]
-            == "Workflow input 'count' has an invalid default value (2.7): an integer is required."
-        )
+        assert export_step["errors"] == message
+        with self.dataset_populator.test_history() as history_id:
+            run_workflow = self._download_workflow(workflow_id, style="run", history_id=history_id)
+        assert run_workflow["steps"][0]["inputs"][0]["warning"] == message
 
     def _bounded_integer_workflow_yaml(self, minimum: int, maximum: int, default: float | None = None) -> str:
         default_line = f"    default: {default}\n" if default is not None else ""
