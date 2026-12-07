@@ -311,7 +311,8 @@ class ProfileMigration26_1(ProfileMigration):
                 parse_citation_elem(citation_el)
             except Exception as e:
                 advice_collection.add(
-                    "26_1_fix_invalid_citation", f"Citation '{(citation_el.text or '').strip()}': {e}"
+                    "26_1_fix_invalid_citation",
+                    f"Citation '{(citation_el.text or '').strip()}': {str(e) or 'citation content must not be empty'}",
                 )
 
         before = validate_test_cases_for_tool_source(tool_source, profile="26.0")

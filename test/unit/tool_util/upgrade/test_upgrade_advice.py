@@ -323,6 +323,11 @@ def test_26_1_invalid_citation(tmp_path):
     assert "not a doi" in _advice_message(advice, "26_1_fix_invalid_citation")
 
 
+def test_26_1_empty_citation(tmp_path):
+    advice = advise_on_upgrade(_write_tool(tmp_path, CITATION_TOOL, ""))
+    assert "must not be empty" in _advice_message(advice, "26_1_fix_invalid_citation")
+
+
 def test_26_1_valid_citation(tmp_path):
     advice = advise_on_upgrade(_write_tool(tmp_path, CITATION_TOOL, "10.1093/bioinformatics/bts252"))
     assert_not_has_advice(advice, "26_1_fix_invalid_citation")
