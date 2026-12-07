@@ -428,6 +428,8 @@ class ChatAPI:
             raise MessageException(f"AI model error ({e.status_code}): {body_msg}")
         except UnexpectedModelBehavior as e:
             raise MessageException(f"AI model returned an unexpected response: {e}")
+        except TooManyRequestsException:
+            raise
         except Exception as e:
             raise MessageException(f"Failed to generate workflow report: {e}")
 

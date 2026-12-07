@@ -106,7 +106,10 @@ from galaxy.agents.page_assistant import (
     FullReplacementEdit,
     SectionPatchEdit,
 )
-from galaxy.exceptions import ConfigurationError
+from galaxy.exceptions import (
+    ConfigurationError,
+    TooManyRequestsException,
+)
 from galaxy.gtn.search import (
     FAQResult,
     SearchResult,
@@ -302,6 +305,38 @@ class TestAgentUnitMocked:
             ("router", "test", result.usage.input_tokens, result.usage.output_tokens),
             ("router", failing.model_name, 0, 0),
         ]
+
+    def test_usage_recording_model_checks_budget_first(self):
+        recorded = []
+        calls = []
+
+        async def record_usage(*args):
+            recorded.append(args)
+
+        async def over_budget():
+            raise TooManyRequestsException("Daily inference token budget for e-infra exhausted.")
+
+        def answer(messages, info):
+            calls.append(messages)
+            return ModelResponse(parts=[TextPart("hi")])
+
+        model = UsageRecordingModel(FunctionModel(answer), partial(record_usage, "router"), over_budget)
+        with pytest.raises(TooManyRequestsException):
+            asyncio.run(Agent(model).run("hello"))
+        assert calls == [] and recorded == []
+
+    @pytest.mark.asyncio
+    async def test_router_handoff_refused_over_budget(self):
+        router = QueryRouterAgent(self.deps)
+        refused_agent = AsyncMock()
+        refused_agent.process.side_effect = TooManyRequestsException(
+            "Daily inference token budget for e-infra exhausted."
+        )
+        self.deps.get_agent = MagicMock(return_value=refused_agent)
+
+        response = await router._create_history_handoff()(SimpleNamespace(deps=self.deps), "Summarize")
+
+        assert "cannot run now" in response and "e-infra" in response
 
     def test_get_retries_resolution(self):
         # Unset -> builtin default (bumped above pydantic-ai's default of 1).

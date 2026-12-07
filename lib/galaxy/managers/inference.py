@@ -89,21 +89,39 @@ class InferenceGovernance:
                     error = TooManyRequestsException(f"Rate limit exceeded for {service}: {rate_limit}")
                     error.retry_after = max(1, math.ceil(reset_time - time.time()))
                     raise error
-        budget = self.config.ai_user_daily_token_budget
-        if budget and self._tokens_today(user.id) >= budget:
-            timestamp = now()
-            midnight = (timestamp + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
-            error = TooManyRequestsException("Daily inference token budget exhausted.")
-            error.retry_after = max(1, math.ceil((midnight - timestamp).total_seconds()))
-            raise error
+        self.check_budget(user.id, service)
 
-    def _tokens_today(self, user_id: int) -> int:
+    async def admit_model_call(self, user_id: int, service: str) -> None:
+        """Runs ``check_budget`` off the event loop."""
+        await anyio.to_thread.run_sync(partial(self.check_budget, user_id, service))
+
+    def check_budget(self, user_id: int, service: str) -> None:
+        """Raises a 429 when the user's tokens today reach the global budget or the budget of the service's source."""
+        budget = self.config.ai_user_daily_token_budget
+        if budget and self._tokens_today(user_id) >= budget:
+            raise self._budget_exhausted("Daily inference token budget exhausted.")
+        source_budget = self.service_config(service, "daily_token_budget")
+        if source_budget:
+            source = self.source(service)
+            if self._tokens_today(user_id, source) >= source_budget:
+                raise self._budget_exhausted(f"Daily inference token budget for {source} exhausted.")
+
+    @staticmethod
+    def _budget_exhausted(message: str) -> TooManyRequestsException:
+        timestamp = now()
+        midnight = (timestamp + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+        error = TooManyRequestsException(message)
+        error.retry_after = max(1, math.ceil((midnight - timestamp).total_seconds()))
+        return error
+
+    def _tokens_today(self, user_id: int, source: str | None = None) -> int:
+        query = select(func.coalesce(func.sum(InferenceUsage.input_tokens + InferenceUsage.output_tokens), 0)).where(
+            InferenceUsage.user_id == user_id, InferenceUsage.day == now().date()
+        )
+        if source is not None:
+            query = query.where(InferenceUsage.source == source)
         with self.model.new_session() as session:
-            total = session.scalar(
-                select(func.coalesce(func.sum(InferenceUsage.input_tokens + InferenceUsage.output_tokens), 0)).where(
-                    InferenceUsage.user_id == user_id, InferenceUsage.day == now().date()
-                )
-            )
+            total = session.scalar(query)
         return int(total or 0)
 
     async def record(
@@ -198,3 +216,9 @@ class InferenceGovernance:
                             raise ConfigurationError(
                                 f"Invalid value for inference_services.{name}.rate_limit ({rate_limit!r}): {e}"
                             ) from e
+                    budget = block.get("daily_token_budget")
+                    if budget is not None and (not isinstance(budget, int) or isinstance(budget, bool) or budget < 0):
+                        raise ConfigurationError(
+                            f"Invalid value for inference_services.{name}.daily_token_budget ({budget!r}): "
+                            "expected a non-negative integer"
+                        )

@@ -176,3 +176,32 @@ def test_daily_budget_across_services(tmp_path):
         await governance.admit(users[1], PLUGIN, "jupyterlite")
 
     asyncio.run(run())
+
+
+def test_daily_budget_per_source(tmp_path):
+    model, users = _model_with_users(tmp_path)
+    governance = _governance(
+        {
+            "olit": {"source": "e-infra", "daily_token_budget": 100},
+            "jupyterlite": {"source": "e-infra"},
+            "router": {"source": "freiburg", "daily_token_budget": 100},
+        },
+        model=model,
+    )
+
+    async def run():
+        await governance.record(users[0].id, PLUGIN, "session", "jupyterlite", "model", 90, 10)
+        await governance.record(users[0].id, AGENT, "session", "router", "model", 50, 0)
+        with pytest.raises(TooManyRequestsException, match="e-infra"):
+            await governance.admit_model_call(users[0].id, "olit")
+        await governance.admit_model_call(users[0].id, "router")
+        # jupyterlite shares the e-infra source but sets no budget of its own
+        await governance.admit_model_call(users[0].id, "jupyterlite")
+
+    asyncio.run(run())
+
+
+def test_invalid_daily_token_budget():
+    for budget in (-1, "1000", 1.5, True):
+        with pytest.raises(ConfigurationError, match="daily_token_budget"):
+            _governance({"olit": {"daily_token_budget": budget}})

@@ -200,9 +200,10 @@ These settings apply to AI agents and to browser plugins using Galaxy's chat com
 | `rate_limit` | `inference_services` | plugins `30/minute`, agents none | Requests per user |
 | `user_attribution_enabled` | `inference_services` | `false` | Sends the encoded user id as the OpenAI `user` field |
 | `source` | `inference_services` | host of `api_base_url` | Names the backend in usage records |
-| `ai_user_daily_token_budget` | top level | `0` (none) | Tokens per user and UTC day |
+| `daily_token_budget` | `inference_services` | none | Tokens per user and UTC day on the service's source |
+| `ai_user_daily_token_budget` | top level | `0` (none) | Tokens per user and UTC day, all sources together |
 
-Rate limits are counted per web worker process. The token budget is checked before each request, so concurrent requests can exceed it.
+Rate limits are counted per web worker process. Token budgets are checked before each plugin request and before each model call of an agent, so concurrent requests can exceed them. A service's `daily_token_budget` counts the user's tokens on its source, including tokens other services spent there; renaming a source starts its count again.
 
 Galaxy records requests and tokens per user, UTC day, plugin or agent, model and source in the `inference_usage` table and keeps them for 90 days.
 

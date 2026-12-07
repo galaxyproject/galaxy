@@ -33,7 +33,10 @@ from typing import (
 import anyio
 import yaml
 
-from galaxy.exceptions import ConfigurationError
+from galaxy.exceptions import (
+    ConfigurationError,
+    TooManyRequestsException,
+)
 from galaxy.model import User
 from galaxy.schema.agents import (
     ActionSuggestion,
@@ -448,14 +451,25 @@ class GalaxyAgentDependencies:
     model_factory: Callable[[], Any] | None = None
     # Records a model call's usage: agent type, model name, input tokens, output tokens.
     record_usage: Callable[[str, str, int, int], Awaitable[None]] | None = None
+    # Raises a 429 when the user's token budget for an agent type's source is used up.
+    check_budget: Callable[[str], Awaitable[None]] | None = None
 
 
 class UsageRecordingModel(WrapperModel):
-    """Passes each model call's token usage to ``record_usage``; a failed call counts with no tokens."""
+    """Checks the budget before each model call and passes its token usage to ``record_usage``.
 
-    def __init__(self, wrapped: Model, record_usage: Callable[[str, int, int], Awaitable[None]]):
+    A failed call counts with no tokens.
+    """
+
+    def __init__(
+        self,
+        wrapped: Model,
+        record_usage: Callable[[str, int, int], Awaitable[None]],
+        check_budget: Callable[[], Awaitable[None]] | None = None,
+    ):
         super().__init__(wrapped)
         self._record_usage = record_usage
+        self._check_budget = check_budget
 
     async def request(
         self,
@@ -463,6 +477,8 @@ class UsageRecordingModel(WrapperModel):
         model_settings: ModelSettings | None,
         model_request_parameters: ModelRequestParameters,
     ) -> ModelResponse:
+        if self._check_budget:
+            await self._check_budget()
         try:
             response = await super().request(messages, model_settings, model_request_parameters)
         except Exception:
@@ -479,6 +495,8 @@ class UsageRecordingModel(WrapperModel):
         model_request_parameters: ModelRequestParameters,
         run_context: RunContext[Any] | None = None,
     ) -> AsyncGenerator[StreamedResponse]:
+        if self._check_budget:
+            await self._check_budget()
         async with super().request_stream(messages, model_settings, model_request_parameters, run_context) as stream:
             try:
                 yield stream
@@ -667,6 +685,8 @@ class BaseGalaxyAgent(ABC):
                     message_history=message_history,
                 )
 
+            except TooManyRequestsException:
+                raise
             except Exception as e:
                 last_exception = e
                 error_msg = str(e).lower()
@@ -998,7 +1018,8 @@ class BaseGalaxyAgent(ABC):
         """Get the configured model, recording the usage of each model call when configured."""
         model = self._build_model()
         if self.deps.record_usage:
-            model = UsageRecordingModel(model, partial(self.deps.record_usage, self.agent_type))
+            check_budget = partial(self.deps.check_budget, self.agent_type) if self.deps.check_budget else None
+            model = UsageRecordingModel(model, partial(self.deps.record_usage, self.agent_type), check_budget)
         return model
 
     def _build_model(self):

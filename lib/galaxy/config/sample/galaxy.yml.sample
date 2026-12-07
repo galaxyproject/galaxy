@@ -3337,12 +3337,14 @@ galaxy:
   # accept user_attribution_enabled, which sends the encoded user id as
   # the OpenAI user field. Plugins and agents accept source, the name of
   # their backend in usage records (default: the host of api_base_url).
-  # Set static_responses to a YAML file path to replace all LLM calls
-  # with deterministic responses for testing: inference_services: {
-  # static_responses: test/integration/static_agents.yml } Per-agent or
-  # default-block ``structured_output_override: true|false`` beats the
-  # model capability table -- see ``agent_model_capabilities_file`` for
-  # the table's location and contents. Per-agent or default-block
+  # Plugins and agents accept daily_token_budget, tokens per user and
+  # UTC day on their source. Set static_responses to a YAML file path to
+  # replace all LLM calls with deterministic responses for testing:
+  # inference_services: { static_responses:
+  # test/integration/static_agents.yml } Per-agent or default-block
+  # ``structured_output_override: true|false`` beats the model
+  # capability table -- see ``agent_model_capabilities_file`` for the
+  # table's location and contents. Per-agent or default-block
   # ``retries`` sets the pydantic-ai retry budget (tool calls and output
   # validation); it defaults to 3. Raise it if a model intermittently
   # fails to produce conforming output ("Exceeded maximum output
