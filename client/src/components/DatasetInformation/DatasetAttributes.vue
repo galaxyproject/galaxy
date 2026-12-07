@@ -61,7 +61,8 @@ const showDatatypesTab = computed(
         showAutodetect.value,
 );
 const datatypesInUseMessage = computed(() => {
-    // With no datatype change offered, a dataset that is ready can still be converted, so nothing here waits for the job.
+    // With no datatype change offered, a dataset that is ready can still be converted,
+    // so nothing in this tab waits for the job.
     if (!inUse.value || (!metadataDisabled.value && datasetAttributes.value["datatype_disable"])) {
         return undefined;
     }
