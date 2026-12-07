@@ -41,6 +41,9 @@ TARGET_TOO_NEW = (
     "Target upgrade version is too new for this script, consider upgrading this script for the latest advice."
 )
 
+# Formats in the sample datatypes_conf.xml whose delimiter metadata can be something other than a tab.
+NON_TAB_DELIMITED_FORMATS = frozenset(("csv", "dta", "dta2d", "edta", "feff", "gds", "geocsv", "mtx", "sp"))
+
 TYPE_LEVEL = Literal["must_fix", "consider", "ready", "info"]
 
 
@@ -336,8 +339,13 @@ class ProfileMigration26_2(ProfileMigration):
             if not tool_requests_provided_metadata(tool_source, list(outputs.values())):
                 advice_collection.add("26_2_consider_tool_provided_metadata")
 
-        if any("sep" not in el.attrib for el in _find_all(tool_source, ".//tests//has_n_columns")):
-            advice_collection.add("26_2_consider_tabular_assertion_separator")
+        for assertion in _find_all(tool_source, ".//tests//has_n_columns"):
+            if "sep" in assertion.attrib:
+                continue
+            formats = _asserted_output_formats(tool_source, assertion)
+            if formats is None or formats & NON_TAB_DELIMITED_FORMATS:
+                advice_collection.add("26_2_consider_tabular_assertion_separator")
+                break
 
 
 profile_migrations: list[type[ProfileMigration]] = [
@@ -390,6 +398,26 @@ def _xml_tool_source(xml_file: str) -> XmlToolSource:
 
 def _has_matching_xpath(tool_source: XmlToolSource, xpath: str) -> bool:
     return tool_source.xml_tree.find(xpath) is not None
+
+
+def _asserted_output_formats(tool_source: XmlToolSource, assertion: Element) -> set[str] | None:
+    """Formats the dataset an assertion checks can have, or None when they are not known statically."""
+    for ancestor in assertion.iterancestors():
+        if ancestor.tag in ("assert_stdout", "assert_stderr", "assert_command", "assert_command_version"):
+            return set()
+        if ancestor.tag in ("output", "element", "discovered_dataset") and (ftype := ancestor.get("ftype")):
+            return {ftype}
+        if ancestor.tag in ("element", "discovered_dataset", "output_collection"):
+            return None
+        if ancestor.tag == "output":
+            name = ancestor.get("name")
+            data = next((el for el in _find_all(tool_source, "./outputs/data") if el.get("name") == name), None)
+            if data is None or data.get("format_source") or data.get("format") == "auto":
+                return None
+            formats = {data.get("format", "data")}
+            formats.update(f for when in data.findall("./change_format/when") if (f := when.get("format")))
+            return formats
+    return None
 
 
 def _find_all(tool_source: XmlToolSource, xpath: str) -> list[Element]:

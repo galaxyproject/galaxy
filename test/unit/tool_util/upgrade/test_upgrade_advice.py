@@ -95,7 +95,7 @@ N_COLUMNS_TOOL = """<tool id="n_columns" name="n_columns" version="1.0" profile=
   <command>echo 'a,b' > '$output'</command>
   <inputs />
   <outputs>
-    <data name="output" format="txt" />
+    <data name="output" format="csv" />
   </outputs>
   <tests>
     <test>
@@ -390,6 +390,27 @@ def test_26_2_tabular_assertion_with_separator(tmp_path):
 
     advice = advise_on_upgrade(_write_tool(tmp_path, N_COLUMNS_TOOL, ""))
     assert_has_advice(advice, "26_2_consider_tabular_assertion_separator")
+
+
+def test_26_2_tabular_assertion_on_tab_delimited_output(tmp_path):
+    for output_format in ("tabular", "txt"):
+        tool = N_COLUMNS_TOOL.replace('format="csv"', f'format="{output_format}"')
+        advice = advise_on_upgrade(_write_tool(tmp_path, tool, ""))
+        assert_not_has_advice(advice, "26_2_consider_tabular_assertion_separator")
+
+
+def test_26_2_tabular_assertion_on_output_with_unknown_format(tmp_path):
+    advice = advise_on_upgrade(_write_tool(tmp_path, N_COLUMNS_TOOL.replace('format="csv"', 'format="auto"'), ""))
+    assert_has_advice(advice, "26_2_consider_tabular_assertion_separator")
+
+
+def test_26_2_tabular_assertion_on_stdout(tmp_path):
+    tool = N_COLUMNS_TOOL.replace(
+        '<output name="output"><assert_contents><has_n_columns n="2" {reference} /></assert_contents></output>',
+        '<assert_stdout><has_n_columns n="2" {reference} /></assert_stdout>',
+    )
+    advice = advise_on_upgrade(_write_tool(tmp_path, tool, ""))
+    assert_not_has_advice(advice, "26_2_consider_tabular_assertion_separator")
 
 
 def _write_tool(tmp_path, template: str, reference: str) -> str:
