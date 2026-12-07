@@ -3695,7 +3695,8 @@ def test_a_shadowed_state_takes_the_files_security_kind_or_its_first(
 
 
 @pytest.mark.parametrize(
-    "override_for", ["this_content", "other_content", "any_content", "broken", "broken_with_checks"]
+    "override_for",
+    ["this_content", "other_content", "any_content", "broken", "broken_with_checks", "broken_with_checks_alone"],
 )
 def test_a_shadowed_collection_runs_the_checks_of_its_file_for_this_changeset(
     tmp_path: Path, override_for: str
@@ -3707,16 +3708,16 @@ def test_a_shadowed_collection_runs_the_checks_of_its_file_for_this_changeset(
     override = security_doc(OVERRIDE_OP, checks=[override_check], advisory={k: v for k, v in advisory.items() if v})
     if override_for.startswith("broken"):
         # an override that fails to load (an unknown op key); an invalid check leaves it no checks of its own
-        broken_checks = [override_check] if override_for == "broken_with_checks" else [{"absent": {"path": "help"}}]
+        broken_checks = (
+            [override_check] if override_for.startswith("broken_with_checks") else [{"absent": {"path": "help"}}]
+        )
         override = {**override, "ops": [{**OVERRIDE_OP, "note": "x"}], "checks": broken_checks}
     version_check = {"present": {"path": "help", "pattern": "never", "reason": "from the version file"}}
     first = write_collection(tmp_path / "first", {f"{SHED_PROBE}.yml": security_doc(QUOTE_LABEL)}, name="first")
-    second = write_collection(
-        tmp_path / "second",
-        {f"{SHED_PROBE}.yml": security_doc(QUOTE_LABEL, checks=[version_check]), OVERRIDE_REL: override},
-        name="second",
-        codes=CODES,
-    )
+    files = {OVERRIDE_REL: override}
+    if override_for != "broken_with_checks_alone":
+        files[f"{SHED_PROBE}.yml"] = security_doc(QUOTE_LABEL, checks=[version_check])
+    second = write_collection(tmp_path / "second", files, name="second", codes=CODES)
     db = load_db(first, second)
 
     patched = db.apply_patches(tool, guid=SHED_GUID)
@@ -3724,8 +3725,8 @@ def test_a_shadowed_collection_runs_the_checks_of_its_file_for_this_changeset(
     # only the shadowed collection has overrides, and its override decides which checks run
     assert db.changeset_for(SHED_KEY, str(tool.source_path)) == NODE_HEX
     *_, exposed = patch_states(patched)
-    # an override that doesn't load and has no checks of its own gives way to the version file, as for the supplier
-    from_override = override_for not in ("other_content", "broken")
+    # as for the supplier, an override that doesn't load gives way to the version file; without one its checks run
+    from_override = override_for in ("this_content", "any_content", "broken_with_checks_alone")
     assert exposed.failed_checks == ["from the override" if from_override else "from the version file"]
     assert exposed.path == (f"patches/{OVERRIDE_REL}" if from_override else f"patches/{SHED_PROBE}.yml")
 
