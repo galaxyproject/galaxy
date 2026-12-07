@@ -45,6 +45,8 @@ PATCH_SUFFIX = ".yml"
 SCRIPT_GUARD_FIELD = b"script_sha256"
 REFUSED_LOCAL_PREFIXES = ("CONVERTER_", "__")
 _OVERRIDE_NAME = re.compile(r"^@([0-9a-f]{12}|[0-9a-f]{40})\.yml$")
+# collection.yml keys Galaxy knows but doesn't read: the collection's own digest (Galaxy computes its own)
+_UNREAD_COLLECTION_KEYS = frozenset({"digest"})
 
 
 class CollectionError(Exception):
@@ -116,8 +118,12 @@ class PatchCollection:
             raise CollectionError(f"invalid collection.yml: {e}")
         self.name = metadata.name
         self.version = metadata.version
+        self._warn_ignored(
+            "collection.yml",
+            [str(k) for k in raw if k not in CollectionMetadata.model_fields and k not in _UNREAD_COLLECTION_KEYS],
+        )
         self._codes = self._load_codes()
-        # Advisory levels and file validity depend on codes.yml, so digests fold it in.
+        # Advisory levels and messages depend on codes.yml, so digests fold it in.
         self.codes_sha256 = _file_sha256(os.path.join(self.root, "codes.yml")) or ""
         self._files: Dict[PatchKey, str] = {}
         self._overrides: Dict[PatchKey, Dict[str, str]] = {}
@@ -137,9 +143,21 @@ class PatchCollection:
         if not os.path.exists(path):
             return None
         try:
-            return CodesFile.model_validate(_read_yaml(path)).codes
+            codes = CodesFile.model_validate(_read_yaml(path))
         except (OSError, yaml.YAMLError, ValidationError) as e:
             raise CollectionError(f"invalid codes.yml: {e}")
+        self._warn_ignored("codes.yml", codes.ignored)
+        return codes.codes
+
+    def _warn_ignored(self, rel: str, ignored: List[str]) -> None:
+        """One warning per file naming what it holds that this Galaxy doesn't know (and so leaves out)."""
+        if ignored:
+            log.warning(
+                "tool patches: %s: %s has what this Galaxy doesn't know, ignored: %s",
+                self.name,
+                rel,
+                ", ".join(ignored),
+            )
 
     # --- walk ---
 
@@ -325,7 +343,6 @@ class PatchCollection:
             return None
         try:
             patch = PatchFile.model_validate(parse_patch_yaml(data))
-            self._check_codes(patch)
             if patch.advisory and patch.advisory.expanded_sha256 and not os.path.basename(rel).startswith("@"):
                 raise ValueError("expanded_sha256 is only for per-changeset overrides")
             if patch.script_sha256 is not None and SCRIPT_GUARD_FIELD not in data:
@@ -334,16 +351,8 @@ class PatchCollection:
         except (yaml.YAMLError, ValidationError, ValueError) as e:
             log.error("tool patches: %s: %s is invalid, skipped: %s", self.name, rel, e)
             return None
+        self._warn_ignored(rel, patch.ignored)
         return LoadedPatch(patch=patch, path=rel, sha256=sha256)
-
-    def _check_codes(self, patch: PatchFile) -> None:
-        if self._codes is None or patch.advisory is None:
-            return
-        entry = self._codes.get(patch.advisory.code)
-        if entry is None:
-            raise ValueError(f"unknown advisory code {patch.advisory.code!r}")
-        if patch.advisory.action not in entry.actions:
-            raise ValueError(f"code {patch.advisory.code!r} doesn't allow action {patch.advisory.action!r}")
 
     def code(self, code: str) -> Optional[CodeEntry]:
         return self._codes.get(code) if self._codes else None

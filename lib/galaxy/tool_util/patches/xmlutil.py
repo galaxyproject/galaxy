@@ -3,10 +3,7 @@
 import copy
 import re
 from functools import lru_cache
-from typing import (
-    List,
-    Optional,
-)
+from typing import List
 
 from lxml import etree
 
@@ -17,7 +14,6 @@ REQUIREMENT_TAGS = frozenset({"requirements", "requirement", "container"})
 ROOT_PATHS = (".", "")
 
 _FRAGMENT_PARSER = etree.XMLParser(resolve_entities=False, no_network=True, huge_tree=False)
-_PREDICATE = re.compile(r"\[[^\]]*\]")
 _REQUIREMENT_SELECTOR = re.compile(r"requirement|container")
 _ROOT_IDENTITY_ATTR = re.compile(r"(^|/)\.?/?@(id|version|profile|tool_type)\b")
 _ROOT_SELF = re.compile(r"^\.?(\[[^\]]*\])*$")
@@ -93,14 +89,6 @@ def selects_root(path: str) -> bool:
 
 def targets_root_identity(path: str) -> bool:
     return bool(_ROOT_IDENTITY_ATTR.search(path))
-
-
-def selector_tag(path: str) -> Optional[str]:
-    """Tag of the last ElementPath step with predicates stripped; None for the root."""
-    if selects_root(path):
-        return None
-    last = _PREDICATE.sub("", path).rstrip("/").split("/")[-1]
-    return last or None
 
 
 def selector_mentions_requirements(path: str) -> bool:

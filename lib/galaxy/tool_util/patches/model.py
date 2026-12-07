@@ -1,15 +1,22 @@
-"""Pydantic models for tool patch files and the runtime patch state."""
+"""Pydantic models for tool patch files and the runtime patch state.
+
+Galaxy reads strictly what it acts on: the ops, the file's kind, the fields that gate the ops (``needed_from``,
+``reproducibility``, ``changes_requirements``, ``script_sha256``) and the rules tying them together. The rest of
+a file, and ``codes.yml``, is metadata: a key this Galaxy doesn't know is ignored, and an unknown value of a
+metadata enum is read as a fallback that tells the admin no less. Both are named in one warning per file, so a
+collection written for a newer Galaxy still loads. Authoring rules live in the collection's own lint.
+"""
 
 import posixpath
 import re
 from typing import (
     Any,
+    ClassVar,
     Dict,
     get_args,
     List,
     Literal,
     Optional,
-    Set,
     Tuple,
     Union,
 )
@@ -21,8 +28,10 @@ from pydantic import (
     Field,
     field_validator,
     model_validator,
+    PrivateAttr,
     StrictBool,
     StrictStr,
+    ValidatorFunctionWrapHandler,
 )
 from typing_extensions import (
     Annotated,
@@ -35,7 +44,6 @@ from .xmlutil import (
     parse_fragment,
     selector_is_valid,
     selector_mentions_requirements,
-    selector_tag,
     selects_root,
     targets_root_identity,
 )
@@ -53,6 +61,11 @@ PatchStateName = Literal["applied", "already_applied", "mismatch", "skipped", "a
 
 REPRODUCIBILITY_LEVELS: Tuple[ReproducibilityLevel, ...] = get_args(ReproducibilityLevel)
 CHANGE_KINDS: Tuple[ChangeKind, ...] = get_args(ChangeKind)
+ADVISORY_ACTIONS: Tuple[AdvisoryAction, ...] = get_args(AdvisoryAction)
+FILE_ADVISORY_ACTIONS: Tuple[FileAdvisoryAction, ...] = get_args(FileAdvisoryAction)
+ADVISORY_LEVELS: Tuple[AdvisoryLevel, ...] = get_args(AdvisoryLevel)
+VULNERABLE_VALUES: Tuple[Vulnerable, ...] = get_args(Vulnerable)
+MERGE_STATES: Tuple[MergeState, ...] = get_args(MergeState)
 SECURITY: ChangeKind = "security"
 COMPAT: ChangeKind = "compat"
 PYTHON2TO3: ChangeKind = "python2to3"
@@ -68,10 +81,6 @@ GitSha = Annotated[str, Field(strict=True, pattern=r"^[0-9a-f]{7,40}$")]
 RepoName = Annotated[str, Field(strict=True, pattern=r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")]
 PositiveInt = Annotated[int, Field(strict=True, gt=0)]
 
-# Generator proposal (validator-only < sanitizer/command/configfile < everything else).
-_STRUCTURAL_TAGS = frozenset({"tool", "inputs", "section", "conditional", "when", "repeat"})
-_VALIDATOR_TAGS = frozenset({"validator", "param"})
-_UNUSUAL_TAGS = frozenset({"sanitizer", "valid", "mapping", "add", "remove", "command", "configfile", "configfiles"})
 _OPS_ONLY_FIELDS = frozenset(
     {
         "reproducibility",
@@ -107,7 +116,76 @@ def _check_fragment(text: str, field: str) -> None:
 
 
 class _FileModel(BaseModel):
+    """What Galaxy acts on: a key it doesn't know rejects the file."""
+
     model_config = ConfigDict(extra="forbid")
+
+
+class _MetadataModel(BaseModel):
+    """Metadata Galaxy doesn't act on: a key it doesn't know is ignored."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    # field -> (the values this Galaxy knows, what any other value of the same type is read as)
+    fallbacks: ClassVar[Dict[str, Tuple[Tuple[Any, ...], Any]]] = {}
+
+    @classmethod
+    def read_leniently(cls, data: Any, where: str, ignored: List[str]) -> Any:
+        """``data`` with unknown enum values replaced by their fallback; appends what it ignores to ``ignored``.
+
+        Unknown keys are named (``where`` prefixes them) and left for ``extra="ignore"`` to drop. Values of another
+        type are left as they are, so a wrongly typed field still fails validation.
+        """
+        if not isinstance(data, dict):
+            return data
+        ignored.extend(f"{where}{key}" for key in data if key not in cls.model_fields)
+        data = dict(data)
+        for name, (known, fallback) in cls.fallbacks.items():
+            value = data.get(name)
+            if isinstance(value, list):
+                values: List[Any] = []
+                for i, item in enumerate(value):
+                    read = _known_value(item, known, fallback, f"{where}{name}[{i}]", ignored)
+                    if read not in values:
+                        values.append(read)
+                data[name] = values
+            elif name in data:
+                data[name] = _known_value(value, known, fallback, f"{where}{name}", ignored)
+        return data
+
+
+def _known_value(value: Any, known: Tuple[Any, ...], fallback: Any, where: str, ignored: List[str]) -> Any:
+    if isinstance(value, tuple({type(k) for k in known})) and value not in known:
+        ignored.append(f"{where} {value!r} (read as {fallback!r})")
+        return fallback
+    return value
+
+
+class _MetadataFile(_MetadataModel):
+    """A whole file read leniently: ``ignored`` lists what it holds that this Galaxy doesn't know."""
+
+    _ignored: List[str] = PrivateAttr(default_factory=list)
+
+    @property
+    def ignored(self) -> List[str]:
+        """Unknown keys as dotted paths, and unknown values with what they were read as."""
+        return self._ignored
+
+    @classmethod
+    def _read_nested_leniently(cls, data: Dict[Any, Any], ignored: List[str]) -> None:
+        """Read the metadata models nested in ``data`` leniently, replacing them in place."""
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _read_leniently_first(cls, data: Any, handler: ValidatorFunctionWrapHandler) -> Any:
+        if not isinstance(data, dict):
+            return handler(data)
+        ignored: List[str] = []
+        data = cls.read_leniently(data, "", ignored)
+        cls._read_nested_leniently(data, ignored)
+        parsed = handler(data)
+        parsed._ignored = ignored
+        return parsed
 
 
 class ReplaceText(_FileModel):
@@ -233,28 +311,7 @@ def op_touches_requirements(body: OpBody) -> bool:
     return any(fragment_touches_requirements(f) for f in body.fragments)
 
 
-def _op_tags(body: OpBody) -> Set[str]:
-    tags = {selector_tag(body.selector)} | {str(parse_fragment(f).tag) for f in body.fragments}
-    return {t for t in tags if t is not None} - _STRUCTURAL_TAGS
-
-
-def propose_level(bodies: List[OpBody]) -> ReproducibilityLevel:
-    """Lowest level the op targets allow; never identical."""
-    unusual = False
-    for body in bodies:
-        tags = _op_tags(body)
-        if op_touches_requirements(body):
-            return "ordinary_inputs"
-        if "validator" in tags and tags <= _VALIDATOR_TAGS:
-            continue
-        if tags & _UNUSUAL_TAGS:
-            unusual = True
-        else:
-            return "ordinary_inputs"
-    return "unusual_inputs" if unusual else "rejects_inputs"
-
-
-class UpstreamRef(_FileModel):
+class UpstreamRef(_MetadataModel):
     repo: RepoName
     pr: PositiveInt
     merge_commit: GitSha
@@ -268,20 +325,17 @@ class UpstreamRef(_FileModel):
     # with subset: how the fix differs from upstream's
     variant: Optional[NonEmptyStr] = None
 
+    # an unknown merge state is dropped: the entry reads as if it had none
+    fallbacks = {"merge_state": (MERGE_STATES, None)}
 
-class GalaxyChange(_FileModel):
+
+class GalaxyChange(_MetadataModel):
     repo: RepoName
     pr: Optional[PositiveInt] = None
     commit: Optional[GitSha] = None
 
-    @model_validator(mode="after")
-    def _check(self) -> Self:
-        if (self.pr is None) == (self.commit is None):
-            raise ValueError("galaxy_change needs exactly one of pr or commit")
-        return self
 
-
-class Advisory(_FileModel):
+class Advisory(_MetadataModel):
     fixed_in: NonEmptyStr
     vulnerable: Vulnerable
     action: FileAdvisoryAction
@@ -290,6 +344,13 @@ class Advisory(_FileModel):
     kind: Optional[ChangeKind] = None
     # advisory overrides only: ignored unless it equals the unpatched expanded sha256
     expanded_sha256: Optional[Sha256] = None
+
+    # Neither is acted on; both are shown to admins. An unknown action reads as info, and an unknown vulnerable
+    # (false included) as unknown, never as not vulnerable.
+    fallbacks = {
+        "action": (FILE_ADVISORY_ACTIONS, "info"),
+        "vulnerable": (VULNERABLE_VALUES, "unknown"),
+    }
 
 
 class ScriptGuard(_FileModel):
@@ -314,7 +375,7 @@ class ScriptGuard(_FileModel):
         return path
 
 
-class PatchFile(_FileModel):
+class PatchFile(_MetadataFile):
     format_version: Literal[1]
     kind: FileKind
     # the upstream PRs the file follows, for reference; a fix the collection authored, or an advisory no upstream
@@ -333,6 +394,20 @@ class PatchFile(_FileModel):
     advisory: Optional[Advisory] = None
     # the collection's own metadata: any mapping with string keys, its contents unvalidated like fixes; not acted on
     provenance: Optional[Dict[str, Any]] = None
+
+    @classmethod
+    def _read_nested_leniently(cls, data: Dict[Any, Any], ignored: List[str]) -> None:
+        if isinstance(data.get("upstream"), list):
+            data["upstream"] = [
+                UpstreamRef.read_leniently(u, f"upstream[{i}].", ignored) for i, u in enumerate(data["upstream"])
+            ]
+        if isinstance(data.get("galaxy_change"), list):
+            data["galaxy_change"] = [
+                GalaxyChange.read_leniently(g, f"galaxy_change[{i}].", ignored)
+                for i, g in enumerate(data["galaxy_change"])
+            ]
+        if "advisory" in data:
+            data["advisory"] = Advisory.read_leniently(data["advisory"], "advisory.", ignored)
 
     def _default_kind(self) -> Optional[ChangeKind]:
         return None if self.kind == "mixed" else self.kind
@@ -381,8 +456,6 @@ class PatchFile(_FileModel):
         if self.kind == "mixed":
             if any(op.kind is None for op in ops):
                 raise ValueError("every op in a mixed file needs kind")
-            if any(u.kind is None for u in self.upstream):
-                raise ValueError("every upstream entry in a mixed file needs kind")
             if self.advisory is not None and self.advisory.kind is None:
                 raise ValueError("the advisory in a mixed file needs kind")
             if len({self.op_kind(op) for op in ops}) < 2:
@@ -403,8 +476,6 @@ class PatchFile(_FileModel):
         has_compat = bool(self.ops_of_kind(COMPAT))
         if self.needed_from is not None and not has_compat:
             raise ValueError("needed_from is only for files with compat ops")
-        if has_compat != (self.galaxy_change is not None):
-            raise ValueError("galaxy_change is required with compat ops and forbidden otherwise")
         if ops:
             self._check_ops_fields()
         else:
@@ -418,34 +489,40 @@ class PatchFile(_FileModel):
             raise ValueError("reproducibility is required with ops")
         if not (self.reproducibility_doc or "").strip():
             raise ValueError("reproducibility_doc is required with ops")
-        if self.reproducibility_reason is not None and not self.reproducibility_reason.strip():
-            raise ValueError("reproducibility_reason must be non-empty when present")
         if not self.ops_of_kind(SECURITY) and self.reproducibility != "identical":
             what = "a mixed file without security ops" if self.kind == "mixed" else f"{self.kind} ops"
             raise ValueError(f"{what} must be reproducibility: identical")
         if self.kind == "mixed" and any(op_touches_requirements(op.body) for op in self.ops_of_kind(COMPAT)):
             raise ValueError("compat ops in a mixed file can't touch requirements")
-        bodies = [op.body for op in self.policy_ops()]
-        touches = any(op_touches_requirements(b) for b in bodies)
+        touches = any(op_touches_requirements(op.body) for op in self.policy_ops())
         if touches != self.changes_requirements:
             raise ValueError(f"changes_requirements must be {touches} for these ops")
-        if self.kind == PYTHON2TO3:
-            return  # identical by construction (the collection proves it), not by op targets
-        proposed = propose_level(bodies)
-        if level_index(self.reproducibility) < level_index(proposed) and not self.reproducibility_reason:
-            raise ValueError(f"reproducibility below the proposed {proposed!r} needs reproducibility_reason")
 
 
-class CodeEntry(_FileModel):
+class CodeEntry(_MetadataModel):
     level: AdvisoryLevel
     message: StrictStr
     url: Optional[StrictStr] = None
     actions: List[AdvisoryAction]
 
+    # An unknown level reads as must_fix, the most urgent; an unknown action as info. Galaxy acts on neither.
+    fallbacks = {
+        "level": (ADVISORY_LEVELS, "must_fix"),
+        "actions": (ADVISORY_ACTIONS, "info"),
+    }
 
-class CodesFile(_FileModel):
+
+class CodesFile(_MetadataFile):
     format_version: Literal[1]
     codes: Dict[str, CodeEntry]
+
+    @classmethod
+    def _read_nested_leniently(cls, data: Dict[Any, Any], ignored: List[str]) -> None:
+        if isinstance(data.get("codes"), dict):
+            data["codes"] = {
+                name: CodeEntry.read_leniently(entry, f"codes.{name}.", ignored)
+                for name, entry in data["codes"].items()
+            }
 
 
 # --- runtime state (serialized onto index entries and tools) ---
