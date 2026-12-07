@@ -3,6 +3,7 @@
 import hashlib
 import logging
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -35,6 +36,11 @@ from galaxy.tool_util.patches import (
     PatchState,
     ToolPatchDatabase,
 )
+from galaxy.tool_util.patches.checks import (
+    check_passes,
+    failed_checks,
+    is_negated,
+)
 from galaxy.tool_util.patches.engine import (
     ALREADY_APPLIED,
     APPLIED,
@@ -51,6 +57,7 @@ from galaxy.tool_util.patches.keys import (
 from galaxy.tool_util.patches.model import (
     AbsentCheck,
     CodesFile,
+    PatchCheck,
     PatchFile,
     PatchOp,
     PresentCheck,
@@ -1157,6 +1164,203 @@ def test_ops_outside_inputs_skip_the_parameter_model(probe: XmlToolSource, monke
     }
     assert run(probe, add_validator).state == APPLIED
     assert len(calls) == 2
+
+
+# --- checks: evaluation ---
+
+CHECK_TOOL = """<tool id="check_probe" name="Check Probe" version="1.0">
+    <command><![CDATA[
+echo $label > '$output1'
+    ]]></command>
+    <inputs>
+        <param name="label" type="text" value="x">
+            <validator type="regex">^[a-z]+$</validator>
+        </param>
+        <param name="note" type="text" value="x">
+            <validator type="regex">^[a-z ]+$</validator>
+        </param>
+        <param name="bare" type="text" value="x"/>
+        <param name="flipped" type="text" value="x">
+            <validator type="regex" negate="true">^[a-z]+$</validator>
+        </param>
+    </inputs>
+    <outputs>
+        <data name="output1" format="txt"/>
+    </outputs>
+</tool>
+"""
+LABEL_VALIDATOR = ".//param[@name='label']/validator"
+LABEL_PATTERN = r"^\^\[a-z\]\+\$$"
+
+
+def make_check(kind: str, **body: Optional[str]) -> PatchCheck:
+    return PatchCheck.model_validate({kind: {"reason": "r", **{k: v for k, v in body.items() if v is not None}}})
+
+
+def passes(kind: str, tool: str = CHECK_TOOL, **body: Optional[str]) -> bool:
+    return check_passes(etree.fromstring(tool), make_check(kind, **body))
+
+
+@pytest.mark.parametrize(
+    "path,pattern,expected",
+    [
+        pytest.param("command", r"echo \$label", False, id="hit"),
+        pytest.param(".//param/validator", r"\[a-z \]", False, id="hit_in_one_of_several"),
+        pytest.param("command", r"rm ", True, id="miss"),
+        pytest.param(".//param[@name='missing']", r".", True, id="no_element"),
+    ],
+)
+def test_absent_check(path: str, pattern: str, expected: bool) -> None:
+    assert passes("absent", path=path, pattern=pattern) is expected
+
+
+@pytest.mark.parametrize(
+    "path,pattern,expected",
+    [
+        pytest.param(LABEL_VALIDATOR, LABEL_PATTERN, True, id="pattern_hit"),
+        pytest.param(".//param/validator", r"\[a-z \]", True, id="pattern_hit_in_one_of_several"),
+        pytest.param(LABEL_VALIDATOR, r"\[0-9\]", False, id="pattern_miss"),
+        pytest.param(".//param[@name='bare']/validator", r".?", False, id="pattern_no_element"),
+        pytest.param(LABEL_VALIDATOR, None, True, id="no_pattern_element"),
+        pytest.param(".//param[@name='bare']/validator", None, False, id="no_pattern_no_element"),
+    ],
+)
+def test_present_check(path: str, pattern: Optional[str], expected: bool) -> None:
+    assert passes("present", path=path, pattern=pattern) is expected
+
+
+@pytest.mark.parametrize(
+    "within,path,pattern,expected",
+    [
+        pytest.param(".//param[@name='label']", "validator", LABEL_PATTERN, True, id="all"),
+        pytest.param(".//param[@type='text']", "validator", None, False, id="some_by_element"),
+        # the only validator under one of them is negated
+        pytest.param(".//param[validator]", "validator", None, False, id="some_by_negate"),
+        pytest.param(".//param[@name='missing']", "validator", None, True, id="none_selected"),
+        # path is relative to each within element
+        pytest.param("inputs", "param[@name='label']/validator", LABEL_PATTERN, True, id="relative"),
+        pytest.param("inputs", "validator", None, False, id="relative_no_element"),
+        pytest.param(LABEL_VALIDATOR, ".", LABEL_PATTERN, True, id="within_element_itself"),
+    ],
+)
+def test_present_check_within(within: str, path: str, pattern: Optional[str], expected: bool) -> None:
+    assert passes("present", within=within, path=path, pattern=pattern) is expected
+
+
+@pytest.mark.parametrize(
+    "pattern,expected",
+    [
+        pytest.param(None, True, id="all_without_pattern"),
+        pytest.param(r"^\^\[a-z", True, id="all_by_pattern"),
+        pytest.param(r"\[a-z\]", False, id="some_by_pattern"),
+    ],
+)
+def test_present_check_within_needs_a_match_under_every_element(pattern: Optional[str], expected: bool) -> None:
+    tool = CHECK_TOOL.replace(' negate="true"', "")
+    assert passes("present", tool, within=".//param[validator]", path="validator", pattern=pattern) is expected
+
+
+@pytest.mark.parametrize("root", [".", ""])
+def test_root_paths_select_the_tool_root(root: str) -> None:
+    assert passes("present", path=root)
+    # the root's own text is the whitespace before its first child
+    assert passes("present", path=root, pattern=r"^\s+$")
+    assert passes("absent", path=root, pattern=r"\S")
+
+
+def test_an_element_without_text_reads_as_empty() -> None:
+    bare = ".//param[@name='bare']"
+    element = etree.fromstring(CHECK_TOOL).find(bare)
+    assert element is not None and element.text is None
+    assert passes("present", path=bare, pattern="^$")
+    assert not passes("absent", path=bare, pattern="^$")
+
+
+@pytest.mark.parametrize(
+    "negate,negated",
+    [
+        pytest.param(None, False, id="absent"),
+        *[pytest.param(v, True, id=v) for v in ("true", "True", "yes", "1", " on ")],
+        *[pytest.param(v, False, id=v) for v in ("false", "False", "no", "0")],
+        # a value Galaxy can't read never satisfies a check
+        pytest.param("maybe", True, id="unreadable"),
+    ],
+)
+def test_negate_rule(negate: Optional[str], negated: bool) -> None:
+    attrs = {} if negate is None else {"negate": negate}
+    assert is_negated(etree.Element("validator", attrs)) is negated
+
+
+@pytest.mark.parametrize(
+    "negate,counted",
+    [
+        pytest.param("true", False, id="true"),
+        pytest.param("yes", False, id="yes"),
+        pytest.param("false", True, id="false"),
+    ],
+)
+def test_present_checks_dont_count_negated_elements(negate: str, counted: bool) -> None:
+    flipped = ".//param[@name='flipped']/validator"
+    tool = CHECK_TOOL.replace('negate="true"', f'negate="{negate}"')
+    assert passes("present", tool, path=flipped, pattern=r"\[a-z\]") is counted
+    assert passes("present", tool, path=flipped) is counted
+    assert passes("present", tool, within=".//param[@name='flipped']", path="validator") is counted
+
+
+def test_absent_checks_and_within_elements_ignore_negate() -> None:
+    assert not passes("absent", path=".//param[@name='flipped']/validator", pattern=r"\[a-z\]")
+    negated_param = CHECK_TOOL.replace('<param name="label" type="text" value="x">', '<param name="label" negate="1">')
+    assert passes("present", negated_param, within=".//param[@name='label']", path="validator", pattern=LABEL_PATTERN)
+
+
+def test_failed_checks_lists_the_failing_reasons_in_file_order() -> None:
+    checks = [
+        PatchCheck.model_validate({"absent": {"path": "command", "pattern": r"\$label", "reason": "first"}}),
+        PatchCheck.model_validate({"present": {"path": LABEL_VALIDATOR, "reason": "second"}}),
+        PatchCheck.model_validate({"present": {"path": "help", "reason": "third"}}),
+        PatchCheck.model_validate({"absent": {"path": "command", "pattern": "rm", "reason": "fourth"}}),
+    ]
+    root = etree.fromstring(CHECK_TOOL)
+    assert failed_checks(root, checks) == ["first", "third"]
+    assert failed_checks(root, checks[1:]) == ["third"]
+    assert failed_checks(root, [checks[1], checks[3]]) == []
+
+
+def test_checks_reuse_the_patterns_compiled_with_the_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    patch = PatchFile.model_validate(security_doc(QUOTE_LABEL, checks=CHECKS))
+    assert patch.checks is not None
+    root = etree.fromstring(PROBE_TOOL)
+
+    def no_compile(*args: Any, **kwds: Any) -> Any:
+        raise AssertionError("pattern compiled again")
+
+    monkeypatch.setattr(re, "compile", no_compile)
+    for _ in range(2):
+        assert failed_checks(root, patch.checks) == [ABSENT_BODY["reason"], PRESENT_BODY["reason"]]
+
+
+# the format's example check, for Galaxy's test tool
+IDENTIFIER_CHECK = {
+    "absent": {
+        "path": "command",
+        "pattern": r"\$\{?input1\.element_identifier\}?(?!\.replace\()",
+        "reason": "The input's element identifier reaches the shell unsanitized.",
+    }
+}
+
+
+@pytest.mark.parametrize(
+    "tool,failed",
+    [
+        pytest.param("identifier_single_unsanitized.xml", [IDENTIFIER_CHECK["absent"]["reason"]], id="unfixed"),
+        pytest.param("identifier_single_unsanitized_fixed.xml", [], id="fixed"),
+    ],
+)
+def test_identifier_check_on_the_test_tool(tool: str, failed: List[str]) -> None:
+    tool_source = get_tool_source(functional_test_tool_path(tool))
+    assert isinstance(tool_source, XmlToolSource)
+    check = PatchCheck.model_validate(IDENTIFIER_CHECK)
+    assert failed_checks(tool_source.xml_tree.getroot(), [check]) == failed
 
 
 # --- keys ---

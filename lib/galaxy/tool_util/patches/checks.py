@@ -1,0 +1,70 @@
+"""A patch file's checks, evaluated on the tool as Galaxy finally loads it (macro-expanded, after patching).
+
+Selectors have the ops' semantics (``.`` and '' select the root); a check reads each selected element's own text
+(lxml ``.text``, no text reading as ''), and searches it with the check's pattern, compiled when the file was
+validated.
+"""
+
+from typing import (
+    List,
+    Sequence,
+)
+
+from lxml import etree
+
+from galaxy.util import asbool
+from .model import (
+    AbsentCheck,
+    PatchCheck,
+    PresentCheck,
+)
+from .xmlutil import find
+
+
+def is_negated(element: etree._Element) -> bool:
+    """The negate rule: a ``present`` check doesn't count an element Galaxy reads as negated.
+
+    A negated validator inverts what it accepts, so its text no longer means what the check looks for. The element's
+    ``negate`` attribute is read as Galaxy reads a validator's (``galaxy.util.asbool``); a value it can't read
+    counts as negated, so it never satisfies a check.
+    """
+    value = element.get("negate")
+    if value is None:
+        return False
+    try:
+        return asbool(value)
+    except ValueError:
+        return True
+
+
+def _text(element: etree._Element) -> str:
+    return element.text or ""
+
+
+def _absent_passes(root: etree._Element, check: AbsentCheck) -> bool:
+    return not any(check.compiled.search(_text(element)) for element in find(root, check.path))
+
+
+def _present_under(base: etree._Element, check: PresentCheck) -> bool:
+    pattern = check.compiled
+    for element in find(base, check.path):
+        if is_negated(element):
+            continue
+        if pattern is None or pattern.search(_text(element)):
+            return True
+    return False
+
+
+def check_passes(root: etree._Element, check: PatchCheck) -> bool:
+    """Whether ``check`` passes on the tool whose root element is ``root``."""
+    body = check.body
+    if isinstance(body, AbsentCheck):
+        return _absent_passes(root, body)
+    if body.within is None:
+        return _present_under(root, body)
+    return all(_present_under(site, body) for site in find(root, body.within))
+
+
+def failed_checks(root: etree._Element, checks: Sequence[PatchCheck]) -> List[str]:
+    """The reasons of the checks that fail on ``root``, in file order; empty when every check passes."""
+    return [check.body.reason for check in checks if not check_passes(root, check)]
