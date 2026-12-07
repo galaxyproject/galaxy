@@ -1714,10 +1714,10 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
 
 
 def _check_url_inputs_are_fetched(action_mapper, client_inputs: list[ClientInput]) -> None:
-    """Raise unless each input staged from a URL gets a file action that fetches it from there, as Pulsar stages it.
+    """Raise if an input staged from a URL gets a file action that reads its path, and Galaxy doesn't have it there.
 
-    Galaxy does not pull such an input into its cache, so a ``file_actions`` path rule giving it an action that
-    reads its path there would find nothing.
+    Galaxy does not pull such an input into a caching store's cache, so Pulsar would fail on the missing path. An
+    input Galaxy reads in place, such as one in a disk store, is at its path for any action, as Pulsar checks.
     """
     for client_input in client_inputs:
         if client_input.extra_files:
@@ -1731,11 +1731,11 @@ def _check_url_inputs_are_fetched(action_mapper, client_inputs: list[ClientInput
             continue
         for source in sources:
             action = action_mapper.action(source, path_type.INPUT)
-            if not isinstance(action, BaseRemoteTransferAction):
+            if not isinstance(action, BaseRemoteTransferAction) and not os.path.exists(source["path"]):
                 raise ConfigurationError(
                     f"{MISCONFIGURED_ERROR} object_store_staging stages {source['path']} from a URL, but the "
-                    f"destination's file_actions give it the {action.action_type!r} action, which reads its path. "
-                    f"Stage it with {' or '.join(URL_FILE_ACTIONS)}."
+                    f"destination's file_actions give it the {action.action_type!r} action, which reads its path, "
+                    f"and Galaxy has not pulled it there. Stage it with {' or '.join(URL_FILE_ACTIONS)}."
                 )
 
 
