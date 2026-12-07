@@ -156,7 +156,7 @@ class PatchCollection:
         return codes.codes
 
     def _warn_ignored(self, rel: str, ignored: List[str]) -> None:
-        """One warning per file naming what it holds that this Galaxy doesn't know (and so leaves out)."""
+        """One warning per file naming what it holds that this Galaxy doesn't know or can't read, so leaves out."""
         if ignored:
             log.warning(
                 "tool patches: %s: %s has what this Galaxy doesn't know, ignored: %s",
@@ -357,7 +357,7 @@ class PatchCollection:
         except (yaml.YAMLError, ValidationError, ValueError) as e:
             log.error("tool patches: %s: %s is invalid, skipped: %s", self.name, rel, e)
             return None
-        self._warn_ignored(rel, patch.ignored)
+        self._warn_ignored(rel, patch.ignored + patch.dropped)
         return LoadedPatch(patch=patch, path=rel, sha256=sha256)
 
     def code(self, code: str) -> Optional[CodeEntry]:

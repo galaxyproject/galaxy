@@ -307,9 +307,6 @@ PROVENANCE = {"authored_against": {"repo": "owner1/tools", "commit": "0123456"},
             id="advisory_only_with_explicit_false_flag",
         ),
         pytest.param(
-            security_doc(QUOTE_LABEL, upstream=[{"repo": "o/r", "pr": 1}]), id="upstream_without_merge_commit"
-        ),
-        pytest.param(
             security_doc(
                 ops=None,
                 reproducibility=None,
@@ -367,22 +364,6 @@ PROVENANCE = {"authored_against": {"repo": "owner1/tools", "commit": "0123456"},
             ),
             id="mixed_advisory_without_kind",
         ),
-        *[
-            pytest.param(security_doc(QUOTE_LABEL, upstream=[{**UPSTREAM, "merge_state": v}]), id=f"merge_state_{v!r}")
-            for v in (1, True)
-        ],
-        *[
-            pytest.param(
-                security_doc(QUOTE_LABEL, upstream=[{**UPSTREAM, "subset": True, field: v}]), id=f"{field}_{v!r}"
-            )
-            for field in ("dropped", "variant")
-            for v in ("", 1)
-        ],
-        *[
-            pytest.param(security_doc(QUOTE_LABEL, provenance=v), id=f"provenance_{type(v).__name__}")
-            for v in (["authored_against"], [["authored_against", "x"]], "authored_against", 1)
-        ],
-        pytest.param(security_doc(QUOTE_LABEL, provenance={1: "x"}), id="provenance_non_string_key"),
         pytest.param(
             security_doc({"replace_text": {**QUOTE_LABEL["replace_text"], "note": "x"}}), id="unknown_key_in_op_body"
         ),
@@ -391,7 +372,6 @@ PROVENANCE = {"authored_against": {"repo": "owner1/tools", "commit": "0123456"},
             security_doc(QUOTE_LABEL, script_sha256={"path": "s.py", "sha256": "0" * 64, "note": "x"}),
             id="unknown_key_in_script_sha256",
         ),
-        pytest.param(security_doc(QUOTE_LABEL, upstream=[{**UPSTREAM, "kind": "other"}]), id="upstream_unknown_kind"),
         pytest.param(security_doc(QUOTE_LABEL, advisory={**ADVISORY, "kind": "other"}), id="advisory_unknown_kind"),
         pytest.param(
             security_doc(
@@ -416,6 +396,112 @@ PROVENANCE = {"authored_against": {"repo": "owner1/tools", "commit": "0123456"},
 )
 def test_invalid_patch_files_are_rejected(doc: Dict[str, Any]) -> None:
     with pytest.raises(ValidationError):
+        PatchFile.model_validate(doc)
+
+
+# Metadata Galaxy doesn't act on: a value that fails validation is left out and named, the rest of the file loads.
+@pytest.mark.parametrize(
+    "fields,dropped",
+    [
+        pytest.param(
+            {"upstream": [{"repo": "o/r", "pr": 1}]},
+            ["upstream[0] dropped (merge_commit: Field required)"],
+            id="upstream_without_merge_commit",
+        ),
+        pytest.param(
+            {"upstream": [UPSTREAM, {k: v for k, v in UPSTREAM.items() if k != "pr"}]},
+            ["upstream[1] dropped (pr: Field required)"],
+            id="upstream_without_pr",
+        ),
+        pytest.param(
+            {"upstream": [{**UPSTREAM, "pr": "12"}, UPSTREAM]},
+            ["upstream[0] dropped (pr: Input should be a valid integer)"],
+            id="upstream_pr_string",
+        ),
+        *[
+            pytest.param(
+                {"upstream": [{**UPSTREAM, "merge_state": v}]},
+                ["upstream[0] dropped (merge_state: Input should be 'applied' or 'mismatch')"],
+                id=f"merge_state_{v!r}",
+            )
+            for v in (1, True)
+        ],
+        *[
+            pytest.param(
+                {"upstream": [{**UPSTREAM, "subset": True, field: v}]},
+                [f"upstream[0] dropped ({field}: {why})"],
+                id=f"{field}_{v!r}",
+            )
+            for field in ("dropped", "variant")
+            for v, why in (("", "String should have at least 1 character"), (1, "Input should be a valid string"))
+        ],
+        pytest.param(
+            {"upstream": [{**UPSTREAM, "kind": "other"}]},
+            ["upstream[0] dropped (kind: Input should be 'python2to3', 'security' or 'compat')"],
+            id="upstream_unknown_kind",
+        ),
+        pytest.param(
+            {"upstream": "owner1/tools#1"}, ["upstream dropped (Input should be a valid list)"], id="upstream"
+        ),
+        pytest.param(
+            {"galaxy_change": GALAXY_CHANGE[0]},
+            ["galaxy_change dropped (Input should be a valid list)"],
+            id="galaxy_change",
+        ),
+        pytest.param(
+            {"galaxy_change": [{"repo": "galaxyproject/galaxy", "pr": "x"}, *GALAXY_CHANGE]},
+            ["galaxy_change[0] dropped (pr: Input should be a valid integer)"],
+            id="galaxy_change_entry",
+        ),
+        pytest.param(
+            {"reproducibility_reason": ["x"]},
+            ["reproducibility_reason dropped (Input should be a valid string)"],
+            id="reproducibility_reason",
+        ),
+        *[
+            pytest.param(
+                {"provenance": v}, ["provenance dropped (Input should be a valid dictionary)"], id=f"provenance_{t}"
+            )
+            for t, v in (
+                ("list", ["authored_against"]),
+                ("pairs", [["authored_against", "x"]]),
+                ("str", "authored_against"),
+                ("int", 1),
+            )
+        ],
+        pytest.param(
+            {"provenance": {1: "x"}},
+            ["provenance dropped ([1][key]: Input should be a valid string)"],
+            id="provenance_non_string_key",
+        ),
+    ],
+)
+def test_invalid_metadata_is_dropped_and_named(fields: Dict[str, Any], dropped: List[str]) -> None:
+    doc = security_doc(QUOTE_LABEL, **fields)
+    patch = PatchFile.model_validate(doc)
+    assert patch.dropped == dropped
+    assert patch.ignored == []
+    # the valid upstream and galaxy_change entries stay, in order
+    if isinstance(doc.get("upstream"), list):
+        assert [u.model_dump(exclude_unset=True) for u in patch.upstream] == [
+            u for u in doc["upstream"] if u == UPSTREAM
+        ]
+    if isinstance(doc.get("galaxy_change"), list):
+        assert [g.model_dump(exclude_unset=True) for g in patch.galaxy_change or []] == GALAXY_CHANGE
+    for field in ("reproducibility_reason", "provenance"):
+        if field in fields:
+            assert getattr(patch, field) is None and field not in patch.model_fields_set
+
+
+def test_dropping_every_galaxy_change_entry_drops_the_field() -> None:
+    patch = PatchFile.model_validate(compat_doc(QUOTE_LABEL, galaxy_change=[{"repo": "galaxyproject/galaxy", "pr": 0}]))
+    assert patch.galaxy_change is None
+    assert patch.dropped == ["galaxy_change[0] dropped (pr: Input should be greater than 0)"]
+
+
+def test_invalid_metadata_beside_an_invalid_op_still_rejects_the_file() -> None:
+    doc = security_doc({**QUOTE_LABEL, "note": "x"}, upstream=[{**UPSTREAM, "pr": "12"}])
+    with pytest.raises(ValidationError, match="note"):
         PatchFile.model_validate(doc)
 
 
@@ -1868,6 +1954,87 @@ def test_site_file_with_unknown_metadata_still_supplies_its_patch(
     assert "$clean_identifier" in command_text(patched.parse_command())
     assert ignored_warnings(caplog) == [("WARNING", ignored_line(f"patches/{GUARD_REL}", "reviewed_by", "site"))]
     assert not [r for r in caplog.records if "loads unpatched" in r.getMessage()]
+
+
+@pytest.mark.parametrize(
+    "fields,names",
+    [
+        pytest.param(
+            {"upstream": [{k: v for k, v in UPSTREAM.items() if k != "pr"}]},
+            "upstream[0] dropped (pr: Field required)",
+            id="upstream_without_pr",
+        ),
+        pytest.param(
+            {"upstream": [UPSTREAM, {**UPSTREAM, "pr": "12"}]},
+            "upstream[1] dropped (pr: Input should be a valid integer)",
+            id="upstream_pr_string",
+        ),
+        pytest.param(
+            {"galaxy_change": GALAXY_CHANGE[0]},
+            "galaxy_change dropped (Input should be a valid list)",
+            id="galaxy_change",
+        ),
+        pytest.param(
+            {"galaxy_change": [{"repo": "galaxyproject/galaxy", "commit": "x"}, *GALAXY_CHANGE]},
+            "galaxy_change[0] dropped (commit: String should match pattern '^[0-9a-f]{7,40}$')",
+            id="galaxy_change_entry",
+        ),
+        pytest.param(
+            {"reproducibility_reason": ["x"]},
+            "reproducibility_reason dropped (Input should be a valid string)",
+            id="reproducibility_reason",
+        ),
+        pytest.param(
+            {"provenance": ["authored_against"]},
+            "provenance dropped (Input should be a valid dictionary)",
+            id="provenance",
+        ),
+        pytest.param(
+            {"reviewed_by": "someone", "upstream": [{**UPSTREAM, "pr": "12", "note": "x"}]},
+            "reviewed_by, upstream[0].note, upstream[0] dropped (pr: Input should be a valid integer)",
+            id="with_unknown_keys",
+        ),
+    ],
+)
+def test_site_file_with_invalid_metadata_still_supplies_its_patch(
+    tmp_path: Path, fields: Dict[str, Any], names: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    fixture = (GUARD_FIXTURES / "identifier_single_unsanitized" / "patches" / GUARD_REL).read_text()
+    site_doc = {**yaml.safe_load(fixture), **fields}
+    site = write_collection(tmp_path / "site", {GUARD_REL: site_doc}, name="site")
+    public = write_collection(tmp_path / "public", {GUARD_REL: fixture}, name="public")
+    tool = get_tool_source(functional_test_tool_path("identifier_single_unsanitized.xml"))
+
+    with caplog.at_level(logging.INFO, logger="galaxy.tool_util.patches"):
+        patched = load_db(site, public).apply_patches(tool)
+
+    (state,) = patch_states(patched)
+    assert (state.collection.name, state.state) == ("site", "applied")
+    assert shadowed_of(state) == refs("public")
+    assert "$clean_identifier" in command_text(patched.parse_command())
+    assert ignored_warnings(caplog) == [("WARNING", ignored_line(f"patches/{GUARD_REL}", names, "site"))]
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR or "loads unpatched" in r.getMessage()]
+
+
+def test_site_file_with_an_invalid_advisory_is_rejected_and_shadows(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    fixture = (GUARD_FIXTURES / "identifier_single_unsanitized" / "patches" / GUARD_REL).read_text()
+    advisory = {k: v for k, v in ADVISORY.items() if k != "reason"}
+    site = write_collection(
+        tmp_path / "site", {GUARD_REL: {**yaml.safe_load(fixture), "advisory": advisory}}, name="site"
+    )
+    public = write_collection(tmp_path / "public", {GUARD_REL: fixture}, name="public")
+    tool = get_tool_source(functional_test_tool_path("identifier_single_unsanitized.xml"))
+
+    with caplog.at_level(logging.WARNING, logger="galaxy.tool_util.patches"):
+        patched = load_db(site, public).apply_patches(tool)
+
+    assert patched is tool and states_of(tool) == []
+    (error,) = [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR]
+    assert f"patches/{GUARD_REL} is invalid, skipped" in error and "advisory.reason" in error
+    assert [r for r in caplog.records if "loads unpatched" in r.getMessage()]
+    assert ignored_warnings(caplog) == []
 
 
 def test_unknown_key_in_an_op_still_rejects_the_file_and_shadows(

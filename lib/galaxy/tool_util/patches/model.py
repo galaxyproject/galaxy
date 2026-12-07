@@ -1,10 +1,12 @@
 """Pydantic models for tool patch files and the runtime patch state.
 
 Galaxy reads strictly what it acts on: the ops, the file's kind, the fields that gate the ops (``needed_from``,
-``reproducibility``, ``changes_requirements``, ``script_sha256``) and the rules tying them together. The rest of
-a file, and ``codes.yml``, is metadata: a key this Galaxy doesn't know is ignored, and an unknown value of a
-metadata enum is read as a fallback that tells the admin no less. Both are named in one warning per file, so a
-collection written for a newer Galaxy still loads. Authoring rules live in the collection's own lint.
+``reproducibility``, ``reproducibility_doc``, ``changes_requirements``, ``script_sha256``), the advisory and the
+rules tying them together. The rest of a file, and ``codes.yml``, is metadata: a key this Galaxy doesn't know is
+ignored, an unknown value of a metadata enum is read as a fallback that tells the admin no less, and metadata that
+fails validation (an ``upstream`` or ``galaxy_change`` entry, a ``reproducibility_reason``, ``provenance``, a
+``codes.yml`` entry) is left out. A patch file names all of these in one warning, so a collection written for a
+newer Galaxy still loads. Authoring rules live in the collection's own lint.
 """
 
 import posixpath
@@ -263,7 +265,11 @@ def _dotted(loc: Tuple[Any, ...]) -> str:
     """``loc`` written as in the file: ``upstream[0].pr``, ``codes.partial_fix.level``."""
     out = ""
     for part in loc:
-        out += f"[{part}]" if isinstance(part, int) else (f".{part}" if out else str(part))
+        if isinstance(part, int):
+            out += f"[{part}]"
+        else:
+            # pydantic names a mapping's key "[key]"
+            out += f".{part}" if out and not str(part).startswith("[") else str(part)
     return out
 
 
@@ -473,6 +479,11 @@ class PatchFile(_MetadataFile):
     advisory: Optional[Advisory] = None
     # the collection's own metadata: any mapping with string keys, its contents unvalidated like fixes; not acted on
     provenance: Optional[Dict[str, Any]] = None
+
+    # Metadata Galaxy doesn't act on: a value that fails validation is left out, upstream and galaxy_change entries
+    # one by one. What gates the ops, and the advisory admins are shown, stays strict.
+    droppable = frozenset({"upstream", "galaxy_change", "reproducibility_reason", "provenance"})
+    droppable_entries = frozenset({"upstream", "galaxy_change"})
 
     @classmethod
     def _read_nested_leniently(cls, data: Dict[Any, Any], ignored: List[str]) -> None:
