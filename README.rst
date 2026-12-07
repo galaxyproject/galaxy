@@ -59,3 +59,8 @@ Issues and Galaxy Development
 =============================
 
 Please see `CONTRIBUTING.md <CONTRIBUTING.md>`_ .
+
+Related MCP server
+------------------
+
+* `PubMed Biomedical Literature MCP <https://mcpstamp.com/free-servers/pubmed-biomedical-literature-mcp/>`_ lets AI agents search biomedical abstracts, authors, and citation metadata without an API key.
