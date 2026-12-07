@@ -219,6 +219,7 @@ from galaxy.tools.parameters.dataset_matcher import (
 from galaxy.tools.parameters.grouping import (
     Conditional,
     ConditionalWhen,
+    DroppedCaseValuesT,
     Repeat,
     Section,
     UploadDataset,
@@ -1030,23 +1031,28 @@ class DefaultToolState:
         for input in tool.inputs.values():
             self.inputs[input.name] = input.get_initial_value(trans, context)
 
-    def encode(self, tool, app, nested=False):
+    def encode(self, tool, app, nested=False, dropped_case_values: DroppedCaseValuesT | None = None):
         """
         Convert the data to a string
         """
-        value = cast(dict[str, Any], params_to_strings(tool.inputs, self.inputs, app, nested=nested))
+        value = cast(
+            dict[str, Any],
+            params_to_strings(tool.inputs, self.inputs, app, nested=nested, dropped_case_values=dropped_case_values),
+        )
         value["__page__"] = self.page
         value["__rerun_remap_job_id__"] = self.rerun_remap_job_id
         return value
 
-    def decode(self, values, tool, app):
+    def decode(self, values, tool, app, dropped_case_values: DroppedCaseValuesT | None = None):
         """
         Restore the state from a string
         """
         values = safe_loads(values) or {}
         self.page = values.pop("__page__") if "__page__" in values else 0
         self.rerun_remap_job_id = values.pop("__rerun_remap_job_id__") if "__rerun_remap_job_id__" in values else None
-        self.inputs = params_from_strings(tool.inputs, values, app, ignore_errors=True)
+        self.inputs = params_from_strings(
+            tool.inputs, values, app, ignore_errors=True, dropped_case_values=dropped_case_values
+        )
 
     def copy(self):
         """

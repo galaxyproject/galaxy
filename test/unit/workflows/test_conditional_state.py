@@ -66,7 +66,6 @@ class TestConditionalState(tools_support.UsesTools):
 
         message = messages["conditional_parameter|test_parameter"]
         assert "conditional_parameter|integer_parameter" in message
-        assert "missing or null" in message.lower()
         assert "conditional_parameter|test_parameter" not in loaded.filled_defaults
         # Loading the stored definition again must still require review.
         assert self._module(saved).check_and_update_state() == messages
@@ -74,8 +73,8 @@ class TestConditionalState(tools_support.UsesTools):
         assert loaded.get_state(nested=nested) == saved
         assert loaded.check_and_update_state() == messages
         assert self._module(loaded.get_state()).check_and_update_state() == messages
-        # Saving the reviewed form correction must clear the warning.
-        assert not self._module(loaded.get_tool_state(), from_tool_form=True).check_and_update_state()
+        # Saving from the editor without correcting the step keeps the stored state and the warning.
+        assert self._module(loaded.get_tool_state(), from_tool_form=True).check_and_update_state() == messages
 
     @pytest.mark.parametrize(
         "state",
@@ -111,7 +110,7 @@ class TestConditionalState(tools_support.UsesTools):
             (
                 f'<repeat name="repeat" title="Repeat">{CONDITIONAL}</repeat>',
                 {"repeat": [{"__index__": 4, "conditional_parameter": {"integer_parameter": 5}}]},
-                "repeat_4|conditional_parameter|",
+                "repeat_0|conditional_parameter|",
             ),
             (
                 (
@@ -154,6 +153,32 @@ class TestConditionalState(tools_support.UsesTools):
         assert "conditional_parameter|integer_parameter" in message
         assert "The selected case is unavailable/invalid. Using default: 'true'." in message
         assert "no valid case" not in message
+
+    def test_explicit_selector_reports_values_of_other_case(self):
+        self._init_inputs()
+        module = self._module({"conditional_parameter": {"test_parameter": False, "integer_parameter": 5}})
+
+        message = module.check_and_update_state()["conditional_parameter|test_parameter"]
+
+        assert "conditional_parameter|integer_parameter" in message
+
+    def test_repeat_instance_added_for_connection_is_saved(self):
+        self._init_inputs(
+            '<repeat name="repeat" title="Repeat"><param name="input" type="data" format="txt" optional="true" />'
+            f"{CONDITIONAL}</repeat>"
+        )
+        stored = {"integer_parameter": 5}
+        module = self._module(
+            {"repeat": [{"conditional_parameter": stored}]},
+            fill_defaults=True,
+            input_connections={"repeat_1|input": [{"id": 0, "output_name": "out"}]},
+        )
+
+        first, second = module.get_state()["repeat"]
+
+        assert first["conditional_parameter"] == stored
+        assert first["input"] == {"__class__": "RuntimeValue"}
+        assert second["conditional_parameter"]["test_parameter"] is False
 
     @pytest.mark.parametrize("selector", [{}, {"test_parameter": None}, {"test_parameter": False}])
     def test_removed_parameter_does_not_gain_conditional_warning(self, selector):

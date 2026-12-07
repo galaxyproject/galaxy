@@ -14,6 +14,7 @@ from collections.abc import (
 from math import inf
 from typing import (
     Any,
+    NamedTuple,
     TYPE_CHECKING,
 )
 
@@ -32,6 +33,7 @@ from galaxy.util import (
 from galaxy.util.bunch import Bunch
 from galaxy.util.dictifiable import UsesDictVisibleKeys
 from galaxy.util.expressions import ExpressionContext
+from .workflow_utils import is_runtime_value
 
 if TYPE_CHECKING:
     from galaxy.managers.context import ProvidesHistoryContext
@@ -40,6 +42,18 @@ if TYPE_CHECKING:
     from galaxy.tools.parameters.basic import ToolParameter
 
 log = logging.getLogger(__name__)
+
+
+class DroppedCaseValues(NamedTuple):
+    """Stored conditional values that decoding dropped because their case is not selected."""
+
+    names: list[str]
+    # the conditional's value as stored, which encoding writes back
+    stored: dict[str, Any]
+
+
+# keyed by the prefixed name of the conditional's selector
+DroppedCaseValuesT = dict[str, DroppedCaseValues]
 URI_PREFIXES = [
     f"{x}://"
     for x in [
@@ -128,22 +142,28 @@ class Repeat(Group):
     def label(self):
         return f"Repeat ({self.title})"
 
-    def value_to_basic(self, value, app, use_security=False):
+    def value_to_basic(
+        self, value, app, use_security=False, dropped: DroppedCaseValuesT | None = None, prefix: str = ""
+    ):
         if self.inputs is None:
             raise Exception("Must set 'inputs' attribute to use.")
         rval = []
-        for d in value:
+        for i, d in enumerate(value):
             rval_dict = {}
             # Propogate __index__
             if "__index__" in d:
                 rval_dict["__index__"] = d["__index__"]
             for input in self.inputs.values():
                 if input.name in d:
-                    rval_dict[input.name] = input.value_to_basic(d[input.name], app, use_security)
+                    rval_dict[input.name] = value_to_basic(
+                        input, d[input.name], app, use_security, dropped, f"{prefix}{self.name}_{i}|"
+                    )
             rval.append(rval_dict)
         return rval
 
-    def value_from_basic(self, value, app, ignore_errors=False):
+    def value_from_basic(
+        self, value, app, ignore_errors=False, dropped: DroppedCaseValuesT | None = None, prefix: str = ""
+    ):
         if self.inputs is None:
             raise Exception("Must set 'inputs' attribute to use.")
         rval = []
@@ -161,7 +181,9 @@ class Repeat(Group):
                         # conditional's values dictionary.
                         pass
                     else:
-                        rval_dict[input.name] = input.value_from_basic(d[input.name], app, ignore_errors)
+                        rval_dict[input.name] = value_from_basic(
+                            input, d[input.name], app, ignore_errors, dropped, f"{prefix}{self.name}_{i}|"
+                        )
                 rval.append(rval_dict)
         except Exception:
             if not ignore_errors:
@@ -214,23 +236,31 @@ class Section(Group):
     def label(self):
         return f"Section ({self.title})"
 
-    def value_to_basic(self, value, app, use_security=False):
+    def value_to_basic(
+        self, value, app, use_security=False, dropped: DroppedCaseValuesT | None = None, prefix: str = ""
+    ):
         if self.inputs is None:
             raise Exception("Must set 'inputs' attribute to use.")
         rval = {}
         for input in self.inputs.values():
             if input.name in value:  # parameter might be absent in unverified workflow
-                rval[input.name] = input.value_to_basic(value[input.name], app, use_security)
+                rval[input.name] = value_to_basic(
+                    input, value[input.name], app, use_security, dropped, f"{prefix}{self.name}|"
+                )
         return rval
 
-    def value_from_basic(self, value, app, ignore_errors=False):
+    def value_from_basic(
+        self, value, app, ignore_errors=False, dropped: DroppedCaseValuesT | None = None, prefix: str = ""
+    ):
         if self.inputs is None:
             raise Exception("Must set 'inputs' attribute to use.")
         rval = {}
         try:
             for input in self.inputs.values():
                 if not ignore_errors or input.name in value:
-                    rval[input.name] = input.value_from_basic(value[input.name], app, ignore_errors)
+                    rval[input.name] = value_from_basic(
+                        input, value[input.name], app, ignore_errors, dropped, f"{prefix}{self.name}|"
+                    )
         except Exception:
             if not ignore_errors:
                 raise
@@ -774,36 +804,58 @@ class Conditional(Group):
                 return index
         raise ValueError("No case matched value:", self.name, str_value)
 
-    def value_to_basic(self, value, app, use_security=False):
+    def value_to_basic(
+        self, value, app, use_security=False, dropped: DroppedCaseValuesT | None = None, prefix: str = ""
+    ):
         if self.test_param is None:
             raise Exception("Must set 'test_param' attribute to use.")
+        prefix = f"{prefix}{self.name}|"
+        if dropped and (dropped_values := dropped.get(f"{prefix}{self.test_param.name}")):
+            return dropped_values.stored
         rval: dict[str, Any] = {}
         rval[self.test_param.name] = self.test_param.value_to_basic(value[self.test_param.name], app)
         current_case = rval["__current_case__"] = self.get_current_case(value[self.test_param.name])
         for input in self.cases[current_case].inputs.values():
             if input.name in value:  # parameter might be absent in unverified workflow
-                rval[input.name] = input.value_to_basic(value[input.name], app, use_security=use_security)
+                rval[input.name] = value_to_basic(input, value[input.name], app, use_security, dropped, prefix)
         return rval
 
-    def value_from_basic(self, value, app, ignore_errors=False):
+    def value_from_basic(
+        self, value, app, ignore_errors=False, dropped: DroppedCaseValuesT | None = None, prefix: str = ""
+    ):
         if self.test_param is None:
             raise Exception("Must set 'test_param' attribute to use.")
         rval = {}
+        prefix = f"{prefix}{self.name}|"
+        selected_inputs: Mapping[str, Any] = {}
         try:
             rval[self.test_param.name] = self.test_param.value_from_basic(
                 value.get(self.test_param.name), app, ignore_errors
             )
             current_case = rval["__current_case__"] = self.get_current_case(rval[self.test_param.name])
+            selected_inputs = self.cases[current_case].inputs
             # Inputs associated with current case
             for input in self.cases[current_case].inputs.values():
                 # If we do not have a value, and are ignoring errors, we simply
                 # do nothing. There will be no value for the parameter in the
                 # conditional's values dictionary.
                 if not ignore_errors or input.name in value:
-                    rval[input.name] = input.value_from_basic(value[input.name], app, ignore_errors)
+                    rval[input.name] = value_from_basic(input, value[input.name], app, ignore_errors, dropped, prefix)
         except Exception:
             if not ignore_errors:
                 raise
+        if dropped is not None:
+            # Runtime placeholders hold no value.
+            names = sorted(
+                {
+                    f"{prefix}{name}"
+                    for case in self.cases
+                    for name in case.inputs or {}
+                    if name in value and name not in selected_inputs and not is_runtime_value(value[name])
+                }
+            )
+            if names:
+                dropped[f"{prefix}{self.test_param.name}"] = DroppedCaseValues(names, value)
         return rval
 
     def get_initial_value(self, trans: "ProvidesHistoryContext | None", context):
@@ -855,3 +907,19 @@ class ConditionalWhen(UsesDictVisibleKeys):
 
         when_dict["inputs"] = list(map(input_to_dict, self.inputs.values()))
         return when_dict
+
+
+def value_from_basic(
+    input, value, app, ignore_errors=False, dropped: DroppedCaseValuesT | None = None, prefix: str = ""
+):
+    """Decode ``value`` with ``input``; groups record the case values they drop in ``dropped``."""
+    if isinstance(input, (Conditional, Repeat, Section)):
+        return input.value_from_basic(value, app, ignore_errors, dropped=dropped, prefix=prefix)
+    return input.value_from_basic(value, app, ignore_errors)
+
+
+def value_to_basic(input, value, app, use_security=False, dropped: DroppedCaseValuesT | None = None, prefix: str = ""):
+    """Encode ``value`` with ``input``; conditionals recorded in ``dropped`` are written as they were stored."""
+    if isinstance(input, (Conditional, Repeat, Section)):
+        return input.value_to_basic(value, app, use_security, dropped=dropped, prefix=prefix)
+    return input.value_to_basic(value, app, use_security=use_security)
