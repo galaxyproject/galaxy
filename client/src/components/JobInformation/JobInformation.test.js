@@ -19,7 +19,7 @@ vi.mock("vue-router/composables", () => ({
     useRoute: vi.fn(() => ({})),
 }));
 
-const JOB_ID = "test_id";
+const JOB_ID = jobResponse.id;
 
 const localVue = getLocalVue();
 
