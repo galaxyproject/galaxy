@@ -391,7 +391,7 @@ def get_checking_every_redirect(
     """
     for _ in range(max_redirects + 1):
         check_url(url)
-        response = galaxy_requests.get(
+        response = (get_reusable_http_session() or galaxy_requests).get(
             url,
             params=params,
             headers=headers_for(url),

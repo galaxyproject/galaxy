@@ -35,16 +35,19 @@ READS = b"ACGT\n" * 40000
 NOTES = b"notes\n"
 
 
-def _tar(manifest_md5=None):
+def _tar(manifest_md5=None, extra=None):
     files = {
         "data/readme.txt": b"about\n",
         "data/dataset/reads.fastq": READS,
         "data/dataset/sub/notes.txt": NOTES,
+        **(extra or {}),
     }
     md5s = {name: hashlib.md5(body).hexdigest() for name, body in files.items()}
     if manifest_md5:
         md5s["data/dataset/reads.fastq"] = manifest_md5
-    files["manifest-md5.txt"] = "".join(f"{md5}  {name}\n" for name, md5 in md5s.items()).encode()
+    # BagIt allows a tab between checksum and path too
+    lines = [f"{md5}{chr(9) if name.endswith('notes.txt') else '  '}{name}\n" for name, md5 in md5s.items()]
+    files["manifest-md5.txt"] = "".join(lines).encode()
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w") as tar:
         for name, body in files.items():
@@ -54,8 +57,8 @@ def _tar(manifest_md5=None):
     return buffer.getvalue()
 
 
-def _fake_radar(tar, ranges="exact", total=1, technical=None):
-    archive = {"size": len(tar), "checksum": hashlib.md5(tar).hexdigest()}
+def _fake_radar(tar, ranges="exact", total=1, technical=None, federated=False):
+    archive = None if federated else {"size": len(tar), "checksum": hashlib.md5(tar).hexdigest()}
     record = {
         "id": DATASET,
         "descriptiveMetadata": {"title": "Run 1"},
@@ -127,8 +130,18 @@ def test_lists_a_dataset_from_its_tar_headers_without_reading_the_files():
         re.findall(r"\d+", call.request.headers["Range"]) for call in responses.calls if call.request.url == CONTENT
     ]
     assert sum(int(end) - int(start) + 1 for start, end in ranges) < len(READS) / 2
-    assert "id:AbCdEfGhIjKlMnOp AND state:PUBLISHED" in _queries()[0]["query"]
-    assert [entry.name for entry in file_source.list(f"/{DATASET}/sub")[0]] == ["notes.txt"]
+    assert _queries()[0]["query"] == "id:AbCdEfGhIjKlMnOp AND state:PUBLISHED"
+    notes = file_source.list(f"/{DATASET}/sub")[0]
+    assert [(entry.name, entry.hashes[0].hash_value) for entry in notes] == [
+        ("notes.txt", hashlib.md5(NOTES).hexdigest())
+    ]
+
+
+@responses.activate
+def test_listing_small_files_reads_neighbouring_headers_together():
+    _fake_radar(_tar(extra={f"data/dataset/f{i:02d}.txt": b"x" * 5000 for i in range(50)}))
+    assert _source()[1].list(f"/{DATASET}")[1] == 52
+    assert sum(call.request.url == CONTENT for call in responses.calls) <= 8
 
 
 @responses.activate
@@ -166,13 +179,19 @@ def test_a_server_that_does_not_answer_the_exact_range_is_not_read(ranges):
         _source()[1].list(f"/{DATASET}")
 
 
-@pytest.mark.parametrize("limit, value", [("MAX_MEMBERS", 2), ("MAX_INDEX_BYTES", 1024)])
+@pytest.mark.parametrize("limit, value", [("MAX_MEMBERS", 2), ("MAX_INDEX_BYTES", 1024), ("MAX_INDEX_REQUESTS", 1)])
 @responses.activate
-def test_a_tar_too_large_to_list_is_refused(monkeypatch, limit, value):
+def test_a_tar_too_large_to_list_is_refused_and_not_read_again(monkeypatch, limit, value):
     monkeypatch.setattr(radar, limit, value)
     _fake_radar(_tar())
-    with pytest.raises(MessageException, match="more than 2 files|too many files"):
-        _source()[1].list(f"/{DATASET}")
+    file_source = _source()[1]
+
+    def refused_after():
+        with pytest.raises(MessageException, match="more than 2 files|too many files"):
+            file_source.list(f"/{DATASET}")
+        return sum(call.request.url == CONTENT for call in responses.calls)
+
+    assert refused_after() == refused_after()
 
 
 @pytest.mark.parametrize("path", ["/../etc", "/a b", "/Ab-Cd"])
@@ -194,10 +213,17 @@ def test_only_published_datasets_and_their_data_files_are_found():
         realize_to_temp_file(file_sources, f"gxfiles://radar/{DATASET}/../readme.txt")
 
 
+@pytest.mark.parametrize(
+    "fake, error",
+    [
+        ({"technical": {"blocked": True, "blockMessage": ":New DOI is 10.1/x"}}, "blocks downloads of .*: New DOI is"),
+        ({"federated": True}, "it may be listed from another RADAR instance"),
+    ],
+)
 @responses.activate
-def test_a_blocked_dataset_says_why_without_reading_its_tar():
-    _fake_radar(_tar(), technical={"blocked": True, "blockMessage": ":New DOI is 10.1/x"})
-    with pytest.raises(MessageException, match="RADAR blocks downloads of dataset AbCdEfGhIjKlMnOp: New DOI is 10.1/x"):
+def test_a_dataset_that_cannot_be_downloaded_says_why_without_reading_its_tar(fake, error):
+    _fake_radar(_tar(), **fake)
+    with pytest.raises(MessageException, match=error):
         _source()[1].list(f"/{DATASET}")
     assert not any(call.request.url == CONTENT for call in responses.calls)
 

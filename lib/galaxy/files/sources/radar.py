@@ -40,6 +40,7 @@ from galaxy.files.models import (
 from galaxy.files.uris import (
     open_checking_every_redirect,
     refuse_a_private_address,
+    reuse_http_connections,
 )
 from galaxy.util import requests
 from galaxy.util.config_templates import TemplateExpansion
@@ -49,21 +50,26 @@ EXAMPLE_URL = "https://www.radar-service.eu"
 # RADAR answers at most 100 rows per page
 PAGE_SIZE = 100
 MAX_REDIRECTS = 5
-# a cloud record without archiveCreator is federated: its files live on another RADAR instance
-PUBLISHED = "state:PUBLISHED AND technicalMetadata.archiveCreator:*"
+PUBLISHED = "state:PUBLISHED"
+# a cloud record without archiveCreator is federated: its files live on another RADAR instance. The field is not
+# documented, so it only filters listings; a lookup by id does not depend on it
+HOME_DATASETS = "technicalMetadata.archiveCreator:*"
 DATASET_ID = re.compile(r"[A-Za-z0-9]+")
+MANIFEST_LINE = re.compile(r"([0-9a-fA-F]{32})[ \t]+\*?(.*)")
 LUCENE_SPECIAL = re.compile(r'([+\-!(){}\[\]^"~*?:\\/&|])')
 # the dataset tar is untrusted input, so bound what reading its headers may fetch
 BLOCK_SIZE = 64 * 1024
 JUMP_BLOCK_SIZE = 4 * 1024
 MAX_READ = 4 * 1024 * 1024
 MAX_INDEX_BYTES = 64 * 1024 * 1024
+# listing runs inside a web request and again in each upload job, so a dataset that needs more is refused early
+MAX_INDEX_REQUESTS = 500
 MAX_MEMBERS = 10000
 DATA_DIR = "data/dataset/"
 # a collection import resolves every file in one process, so keep the file lists of a few datasets there;
 # without it a dataset of small files would be downloaded again for each file
 INDEX_CACHE_SIZE = 8
-_index_cache: "OrderedDict[tuple[str, str], dict[str, _TarMember]]" = OrderedDict()
+_index_cache: "OrderedDict[tuple[str, str], dict[str, _TarMember] | str]" = OrderedDict()
 _index_lock = threading.Lock()
 
 
@@ -193,7 +199,7 @@ class RadarFilesSource(BaseFilesSource[RadarFileSourceTemplateConfiguration, Rad
     def _datasets(
         self, config: RadarFileSourceConfiguration, limit: int | None, offset: int | None, query: str | None
     ) -> tuple[list[AnyRemoteEntry], int]:
-        search = PUBLISHED
+        search = f"{PUBLISHED} AND {HOME_DATASETS}"
         if query:
             # escaped and lowercased (Lucene operators are uppercase), so the words stay inside the title clause
             words = [LUCENE_SPECIAL.sub(r"\\\1", word.lower()) + "*" for word in query.split()]
@@ -226,26 +232,39 @@ class RadarFilesSource(BaseFilesSource[RadarFileSourceTemplateConfiguration, Rad
         """The files of a published dataset, by their path below the tar's data/dataset folder."""
         params = {"query": f"id:{dataset_id} AND {PUBLISHED}", "rows": "1"}
         found = self._get_json(config, self._api_url(config, "datasets"), params).get("data") or []
-        archive = (found[0].get("archive") or {}) if found else {}
+        if not found:
+            raise ObjectNotFound(f"There is no published RADAR dataset {dataset_id} at {config.base_url}.")
+        archive = found[0].get("archive") or {}
         size = archive.get("size")
         if not isinstance(size, int):
-            raise ObjectNotFound(f"There is no published RADAR dataset {dataset_id} at {config.base_url}.")
+            raise MessageException(
+                f"The files of RADAR dataset {dataset_id} are not at {config.base_url}; it may be listed from "
+                "another RADAR instance, so add that instance instead."
+            )
         technical = found[0].get("technicalMetadata") or {}
         if technical.get("blocked"):
             # an operator can block a published dataset, e.g. when it was replaced; RADAR then refuses its download
             reason = str(technical.get("blockMessage") or "").lstrip(": ").strip()
             raise MessageException(f"RADAR blocks downloads of dataset {dataset_id}{f': {reason}' if reason else '.'}")
-        # the archive's MD5 changes with its content, so a cached file list is never stale
+        # the index's MD5 of the archive changes with its content; if the index ever lagged behind, the MD5 check of
+        # each download would still catch a stale file list
         key = (self._download_url(config, dataset_id), str(archive.get("checksum") or size))
         with _index_lock:
-            if key in _index_cache:
+            members = _index_cache.get(key)
+            if members is not None:
                 _index_cache.move_to_end(key)
-                return _index_cache[key]
-        members = self._read_members(config, dataset_id, size)
-        with _index_lock:
-            _index_cache[key] = members
-            while len(_index_cache) > INDEX_CACHE_SIZE:
-                _index_cache.popitem(last=False)
+        if members is None:
+            try:
+                members = self._read_members(config, dataset_id, size)
+            except _ArchiveTooLarge as e:
+                # remembered too, so a dataset that is too large fails cheaply on the next click
+                members = str(e)
+            with _index_lock:
+                _index_cache[key] = members
+                while len(_index_cache) > INDEX_CACHE_SIZE:
+                    _index_cache.popitem(last=False)
+        if isinstance(members, str):
+            raise _ArchiveTooLarge(members)
         return members
 
     def _read_members(self, config: RadarFileSourceConfiguration, dataset_id: str, size: int) -> dict[str, _TarMember]:
@@ -253,10 +272,10 @@ class RadarFilesSource(BaseFilesSource[RadarFileSourceTemplateConfiguration, Rad
         files: dict[str, tarfile.TarInfo] = {}
         manifest: tarfile.TarInfo | None = None
         try:
-            with tarfile.open(fileobj=reader, mode="r:") as tar:
+            with reuse_http_connections(), tarfile.open(fileobj=reader, mode="r:") as tar:
                 for count, info in enumerate(tar, 1):
                     if count > MAX_MEMBERS:
-                        raise MessageException(f"RADAR dataset {dataset_id} has more than {MAX_MEMBERS} files.")
+                        raise _ArchiveTooLarge(f"RADAR dataset {dataset_id} has more than {MAX_MEMBERS} files.")
                     _, _, name = info.name.partition("/")
                     if info.isfile() and name.startswith(DATA_DIR):
                         files[name] = info
@@ -276,12 +295,11 @@ class RadarFilesSource(BaseFilesSource[RadarFileSourceTemplateConfiguration, Rad
         content = tar.extractfile(manifest)
         md5s = {}
         for line in content.read().decode("utf-8", "replace").splitlines() if content else []:
-            md5, _, name = line.partition(" ")
-            name = name.lstrip(" *")
-            # BagIt percent-encodes only these in manifest paths
-            name = name.replace("%0A", "\n").replace("%0D", "\r").replace("%25", "%")
-            if re.fullmatch(r"[0-9a-fA-F]{32}", md5):
-                md5s[name] = md5.lower()
+            # RFC 8493 allows any spaces or tabs between checksum and path
+            if match := MANIFEST_LINE.match(line):
+                # BagIt percent-encodes only these in manifest paths
+                name = match[2].replace("%0A", "\n").replace("%0D", "\r").replace("%25", "%")
+                md5s[name] = match[1].lower()
         return md5s
 
     def _get_json(self, config: RadarFileSourceConfiguration, url: str, params: dict[str, str]) -> dict[str, Any]:
@@ -339,6 +357,10 @@ class RadarFilesSource(BaseFilesSource[RadarFileSourceTemplateConfiguration, Rad
         return dataset_id, rest
 
 
+class _ArchiveTooLarge(MessageException):
+    pass
+
+
 class _RangeReader(io.RawIOBase):
     """A seekable view of a remote file for ``tarfile``, fetching blocks with Range requests."""
 
@@ -355,6 +377,7 @@ class _RangeReader(io.RawIOBase):
         self._block = b""
         self._block_start = 0
         self._fetched = 0
+        self._requests = 0
 
     def readable(self) -> bool:
         return True
@@ -377,21 +400,23 @@ class _RangeReader(io.RawIOBase):
         if size <= 0:
             return b""
         if size > MAX_READ:
-            raise MessageException(f"A header in the RADAR archive {self._url} is too large to read.")
+            raise _ArchiveTooLarge(f"A header in the RADAR archive {self._url} is too large to read.")
         end = self._pos + size
         block_end = self._block_start + len(self._block)
         if not (self._block_start <= self._pos and end <= block_end):
-            # a jump over a file's content usually lands on a big file's next header, so fetch little
-            block = BLOCK_SIZE if self._pos == block_end else JUMP_BLOCK_SIZE
+            # tarfile reads the byte before each header, so a header just past the block means small files: read
+            # ahead; a longer jump skipped a big file's content, so fetch little
+            block = BLOCK_SIZE if 0 <= self._pos - block_end < BLOCK_SIZE // 2 else JUMP_BLOCK_SIZE
             length = min(max(size, block), self._size - self._pos)
             self._fetched += length
-            if self._fetched > MAX_INDEX_BYTES:
-                raise MessageException(f"The RADAR archive {self._url} has too many files to list.")
+            self._requests += 1
+            if self._fetched > MAX_INDEX_BYTES or self._requests > MAX_INDEX_REQUESTS:
+                raise _ArchiveTooLarge(f"The RADAR archive {self._url} has too many files to list.")
             with self._open_range(self._url, self._pos, length) as response:
                 self._block = response.raw.read(length)
                 # later blocks go straight to where the download link redirected, a hop already checked
                 self._url = response.url
-                # the archive's own length, since the one in the search index may be out of date
+                # the length the archive states, so a wrong size in the index cannot cut the listing short
                 total = response.headers["Content-Range"].rpartition("/")[2]
                 if total.isdigit():
                     self._size = int(total)
