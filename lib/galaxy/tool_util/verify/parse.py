@@ -86,8 +86,7 @@ def parse_tool_test_descriptions(
             if parameters is None:
                 tool_parameter_bundle = input_models_for_tool_source(tool_source)
                 parameters = tool_parameter_bundle.parameters
-            if test_case_model is None:
-                test_case_model = lazy_test_case_model(parameters)
+            test_case_model = test_case_model or lazy_test_case_model(parameters)
             qualified_test_dict = cast(
                 ToolSourceTest, {**raw_test_dict, "inputs": _qualify_test_inputs(tool_source, raw_test_dict)}
             )
