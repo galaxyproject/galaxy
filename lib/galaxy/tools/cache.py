@@ -152,12 +152,17 @@ def _patch_is_stale(tool: "Tool", config_filename: str, tool_patches: Optional["
 
     Checks the key the tool loaded under, which uses the XML's own version rather than ``tool.version``
     (1.0.0 when the XML has none). A tool without patch info had no file for its key when it loaded,
-    and the patch database only changes on a restart.
+    and the patch database only changes on a restart. A tool whose digest can't be computed counts as
+    stale, so one tool doesn't stop the reload checking the others.
     """
     patch = tool.patch
     if tool_patches is None or patch is None or patch.key is None:
         return False
-    return tool_patches.tool_digest(patch.key, config_filename) != patch.digest
+    try:
+        return tool_patches.tool_digest(patch.key, config_filename) != patch.digest
+    except Exception as e:
+        log.warning("Reloading tool %s from %s: can't check its patch digest: %s", tool.id, config_filename, e)
+        return True
 
 
 class ToolHash:

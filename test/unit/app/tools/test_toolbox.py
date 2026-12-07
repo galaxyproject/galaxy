@@ -1,5 +1,6 @@
 import hashlib
 import logging
+import os
 import string
 import time
 from pathlib import Path
@@ -49,6 +50,11 @@ SHED_TOOL_TEMPLATE = """    <tool file="{path}" guid="{guid}">
 PATCH_DOC = "Jobs whose text started with a dash now pass it as an operand."
 GUARDED_TOOL = """<tool id="guarded_tool" name="guarded_tool" version="1.0">
     <command>python '$__tool_directory__/script.py' $param1 > '$out1'</command>
+    <inputs><param name="param1" type="text" value=""/></inputs>
+    <outputs><data name="out1" format="txt"/></outputs>
+</tool>"""
+PATCHED_TOOL_TEMPLATE = """<tool id="{id}" name="{id}" version="1.0">
+    <command>echo $param1 > '$out1'</command>
     <inputs><param name="param1" type="text" value=""/></inputs>
     <outputs><data name="out1" format="txt"/></outputs>
 </tool>"""
@@ -397,12 +403,61 @@ class TestToolBox(BaseToolBoxTestCase):
         reload_callback(self)
         assert self.toolbox.get_tool("unversioned_tool") is tool
 
-        tool_file.write_text(UNVERSIONED_TOOL.replace("echo", "echo -n"))
+        self._edit_tool_file(tool_file, UNVERSIONED_TOOL.replace("echo", "echo -n"))
         reload_callback(self)
         reloaded = self.toolbox.get_tool("unversioned_tool")
         assert reloaded is not tool
         assert reloaded.patch is None
         assert "echo -n" in reloaded.command
+
+    def test_toolbox_reload_treats_a_failing_patch_digest_as_stale(self, caplog, monkeypatch):
+        tool_dir = Path(self.test_directory)
+        names = ("failing_tool", "edited_tool", "kept_tool")
+        files = {}
+        for name in names:
+            (tool_dir / f"{name}.xml").write_text(PATCHED_TOOL_TEMPLATE.format(id=name))
+            files[f"_local/{name}/1.0.yml"] = security_patch(
+                [replace_text_op("command", "$param1 >", "'$param1' >")], "unusual_inputs", PATCH_DOC
+            )
+        tool_patches = load_tool_patch_database([str(write_collection(tool_dir / "patches", files))])
+        self.app.tool_patches = tool_patches
+        tool_entries = "".join(f'<tool file="{name}.xml" />' for name in names)
+        self._add_config(f'<toolbox tool_path="{tool_dir}">{tool_entries}</toolbox>')
+        loaded = {name: self.toolbox.get_tool(name) for name in names}
+        assert all(tool.patch.states[0].state == "applied" for tool in loaded.values())
+
+        tool_digest = tool_patches.tool_digest
+
+        def failing_digest(key, tool_path=None):
+            if "failing_tool" in key:
+                raise RuntimeError("digest failed")
+            return tool_digest(key, tool_path)
+
+        monkeypatch.setattr(tool_patches, "tool_digest", failing_digest)
+        edited = tool_dir / "edited_tool.xml"
+        self._edit_tool_file(edited, edited.read_text().replace("echo", "echo -n"))
+        with caplog.at_level(logging.WARNING, logger="galaxy.tools.cache"):
+            reload_callback(self)
+
+        assert self.toolbox.get_tool("failing_tool") is not loaded["failing_tool"]
+        assert "echo -n" in self.toolbox.get_tool("edited_tool").command
+        assert self.toolbox.get_tool("kept_tool") is loaded["kept_tool"]
+        (warning,) = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+        failing_path = str(tool_dir / "failing_tool.xml")
+        assert (
+            warning == f"Reloading tool failing_tool from {failing_path}: can't check its patch digest: digest failed"
+        )
+
+    def _edit_tool_file(self, path: Path, text: str) -> None:
+        """Rewrite a cached tool's file so the next cleanup sees the change.
+
+        The cache hashes tool files lazily (the toolbox watcher's thread starts hashing), and only compares hashes
+        when the file's mtime moved, so hash the old content first and give the new one a later mtime.
+        """
+        self.app.tool_cache.assert_hashes_initialized()
+        mtime = path.stat().st_mtime
+        path.write_text(text)
+        os.utime(path, (mtime + 1, mtime + 1))
 
     def test_tool_shed_properties_only_on_installed_tools(self):
         self._init_tool()
