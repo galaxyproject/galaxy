@@ -227,8 +227,9 @@ def test_26_0_unqualified_structured_like():
 
 def test_26_0_unqualified_reference_in_section(tmp_path):
     tool = _write_tool(tmp_path, SECTION_INPUT, 'structured_like="input1"')
-    advice = advise_on_upgrade(tool)
-    assert "'sect|input1'" in _advice_message(advice, UNQUALIFIED_STRUCTURED_LIKE)
+    message = _advice_message(advise_on_upgrade(tool), UNQUALIFIED_STRUCTURED_LIKE)
+    assert "'sect|input1'" in message
+    assert "every profile" not in message
 
 
 def test_26_0_qualified_reference(tmp_path):
@@ -239,8 +240,9 @@ def test_26_0_qualified_reference(tmp_path):
 
 def test_26_0_partially_qualified_reference(tmp_path):
     tool = _write_tool(tmp_path, NESTED_CONDITIONAL_INPUT, 'structured_like="outer|input1"')
-    advice = advise_on_upgrade(tool)
-    assert "'outer|inner|input1'" in _advice_message(advice, UNQUALIFIED_STRUCTURED_LIKE)
+    message = _advice_message(advise_on_upgrade(tool), UNQUALIFIED_STRUCTURED_LIKE)
+    assert "'outer|inner|input1'" in message
+    assert "every profile" in message
 
 
 def test_26_0_reference_in_repeat_not_advised(tmp_path):

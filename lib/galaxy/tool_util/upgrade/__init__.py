@@ -292,11 +292,13 @@ class ProfileMigration26_0(ProfileMigration):
                 }
             )
             if qualified_names:
-                advice_collection.add(
-                    "26_0_fix_unqualified_structured_like",
+                message = (
                     f"Output '{output.attrib.get('name', 'unknown')}' uses structured_like='{structured_like}', "
-                    f"use the qualified name {' or '.join(repr(n) for n in qualified_names)}.",
+                    f"use the qualified name {' or '.join(repr(n) for n in qualified_names)}."
                 )
+                if "|" in structured_like:
+                    message += " A partially qualified name fails on map-over at every profile."
+                advice_collection.add("26_0_fix_unqualified_structured_like", message)
 
 
 class ProfileMigration26_1(ProfileMigration):
