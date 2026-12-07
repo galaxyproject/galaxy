@@ -691,6 +691,9 @@ def raise_error_if_validation_fails(
 ):
     if not isinstance(value, bool):
         raise AssertionError("Validator logic problem - computed validation value must be boolean")
+    negate = validator.negate
+    if (not negate and value) or (negate and not value):
+        return
     if message is None:
         message = validator.message
     if not message:
@@ -698,11 +701,7 @@ def raise_error_if_validation_fails(
     assert message is not None
     if value_to_show is not None and "%s" in message:
         message = message % value_to_show
-    negate = validator.negate
-    if (not negate and value) or (negate and not value):
-        return
-    else:
-        raise ValueError(message)
+    raise ValueError(message)
 
 
 __all__ = (
