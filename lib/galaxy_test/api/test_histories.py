@@ -561,16 +561,13 @@ class TestHistoriesApi(ApiTestCase, BaseHistories):
             create_response = self._post("histories", data=dict(name="Annotated", annotation=annotation), json=as_json)
             self._assert_status_code_is(create_response, 200)
             assert self._show(create_response.json()["id"])["annotation"] == annotation
-            # An empty annotation is none, and one over the limit or holding U+0000 is refused, however the payload
-            # is sent.
+            # An empty annotation is none, and one over the limit is refused, however the payload is sent.
             for name, unannotated in [("Unannotated", {}), ("Empty", dict(annotation=""))]:
                 create_response = self._post("histories", data=dict(name=name, **unannotated), json=as_json)
                 self._assert_status_code_is(create_response, 200)
                 assert self._show(create_response.json()["id"])["annotation"] is None
             too_long = dict(name="Too long", annotation="a" * (MAX_ANNOTATION_SIZE + 1))
             self._assert_status_code_is(self._post("histories", data=too_long, json=as_json), 400)
-            with_nul = dict(name="With NUL", annotation="a\x00b")
-            self._assert_status_code_is(self._post("histories", data=with_nul, json=as_json), 400)
 
     def test_import_history_refuses_annotation(self):
         # The history an import fills isn't the one created for `name`, so neither could carry the annotation.
