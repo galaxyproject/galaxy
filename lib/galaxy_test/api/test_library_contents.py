@@ -167,10 +167,8 @@ class TestLibraryContentsApi(ApiTestCase):
 
     def test_delete_library_item_from_hdca(self):
         library_id = self.library["id"]
-        file_id = self._create_library_content(type="from_hdca")[0]["id"]
-
-        response = self._delete(f"/api/libraries/{library_id}/contents/{file_id}")
-        self._assert_status_code_is(response, 200)
+        file_id = self._create_library_content(type="from_hdca")[0]["library_dataset_id"]
+        self.library_populator.delete_library_item(library_id, file_id)
 
     def test_delete_library_item_from_hda_purged(self):
         library_id = self.library["id"]
@@ -187,7 +185,7 @@ class TestLibraryContentsApi(ApiTestCase):
         assert self.library_populator.show_ldda(ldda_id)["deleted"] is True
 
     def test_undelete_library_item(self):
-        file_id = self._create_library_content(type="from_hda")["id"]
+        file_id = self._create_library_content(type="from_hda")["library_dataset_id"]
 
         # Deleting a library dataset is reversible as long as it has not been purged
         response = self._delete(f"/api/libraries/datasets/{file_id}")
@@ -199,14 +197,11 @@ class TestLibraryContentsApi(ApiTestCase):
 
     def test_undelete_purged_library_item(self):
         library_id = self.library["id"]
-        file_id = self._create_library_content(type="from_hda")["id"]
+        file_id = self._create_library_content(type="from_hda")["library_dataset_id"]
 
         # Purging is not reversible, so an undelete must not bring back a library dataset
         # whose data is gone.
-        purge_response = self._delete(
-            f"/api/libraries/{library_id}/contents/{file_id}", data={"purge": True}, json=True
-        )
-        self._assert_status_code_is(purge_response, 200)
+        self.library_populator.delete_library_item(library_id, file_id, purge=True)
         # Use an admin so the request reaches the purge guard instead of returning 404.
         undelete_response = self._delete(f"/api/libraries/datasets/{file_id}?undelete=true", admin=True)
         self._assert_status_code_is(undelete_response, 400)
