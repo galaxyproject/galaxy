@@ -6,17 +6,21 @@
     <edam_operation>operation_3359</edam_operation>
   </edam_operations>
   <configfiles>
-    <configfile name="out_config"><![CDATA[#if $include_headers and $input.collection.column_definitions
-#set $headers = [col_def['name'] for col_def in $input.collection.column_definitions]
+    <configfile name="out_config"><![CDATA[#import re
+## A tab or line break in a name or value would split its cell or row, so each becomes a space.
+#if $include_headers and $input.collection.column_definitions
+#set $headers = [re.sub('[\t\r\n]', ' ', str(col_def['name'])) for col_def in $input.collection.column_definitions]
 #set $header_string = '\t'.join($headers)
 #set $tab = '\t'
 element_identifier$tab$header_string
 #end if
 #for $key in $input.keys()
 #set $row = $input.sample_sheet_row($key)
-#set $row_as_string = '\t'.join(map(lambda x: str($none_replace) if x is None else (str($empty_replace) if x == "" else (str($bool_true_replace) if x is True else (str($bool_false_replace) if x is False else str(x)))), $row))
+#set $cells = map(lambda x: str($none_replace) if x is None else (str($empty_replace) if x == "" else (str($bool_true_replace) if x is True else (str($bool_false_replace) if x is False else str(x)))), $row)
+#set $row_as_string = '\t'.join([re.sub('[\t\r\n]', ' ', $cell) for $cell in $cells])
+#set $name = re.sub('[\t\r\n]', ' ', str($key))
 #set $tab = '\t'
-$key$tab$row_as_string
+$name$tab$row_as_string
 #end for#]]></configfile>
   </configfiles>
     <command><![CDATA[

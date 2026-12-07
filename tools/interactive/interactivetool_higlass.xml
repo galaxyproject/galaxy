@@ -22,6 +22,7 @@
         </xml>
     </macros>
     <command><![CDATA[
+        #import shlex
 
         cd /home/higlass/projects &&
         mkdir -p data/log/ &&
@@ -41,14 +42,14 @@
         ## Generate coodSystems from uploaded files
         #for $i, $chromsizefile in enumerate($chromfiles):
             #if $chromsizefile.labeled.islabeled == "Yes":
-                python higlass-server/manage.py ingest_tileset --filename $chromsizefile.labeled.files --filetype chromsizes-tsv --datatype chromsizes --coordSystem $chromsizefile.labeled.files.element_identifier &&
+                python higlass-server/manage.py ingest_tileset --filename '$chromsizefile.labeled.files' --filetype chromsizes-tsv --datatype chromsizes --coordSystem ${shlex.quote(str($chromsizefile.labeled.files.element_identifier))} &&
                 #if $chromsizefile.labeled.files.element_identifier in $existing_genomes:
                     #set $label = $chromsizefile.labeled.files.element_identifier
                     #set $uploaded_genomes[str($label)] = str($chromsizefile.labeled.files)
                     #set $_ = $existing_genomes.remove($chromsizefile.labeled.files.element_identifier)
                 #end if
             #else
-                python higlass-server/manage.py ingest_tileset --filename $chromsizefile.labeled.files --filetype chromsizes-tsv --datatype chromsizes --coordSystem $chromsizefile.labeled.speciesname &&
+                python higlass-server/manage.py ingest_tileset --filename '$chromsizefile.labeled.files' --filetype chromsizes-tsv --datatype chromsizes --coordSystem '$chromsizefile.labeled.speciesname' &&
                 #if $chromsizefile.labeled.files.element_identifier in $existing_genomes:
                     #set $label = $chromsizefile.labeled.speciesname
                     #set $uploaded_genomes[str($label)] = str($chromsizefile.labeled.files)
@@ -57,14 +58,14 @@
             #end if
         #end for
         touch uploaded.txt &&
-        echo $uploaded_genomes >> uploaded.txt &&
+        echo ${shlex.quote(str($uploaded_genomes))} >> uploaded.txt &&
 
         ## Lists all genomes being used that haven't been uploaded, checks if they are in the negspy directory, creates chromsize info if so
 
         #for $count, $input in enumerate($inputs):
             #for $file in $input.fileselect.inputfiles:
                 #if $file.metadata.dbkey in $existing_genomes:
-                    echo $file.metadata.dbkey >> datatypes.txt &&
+                    echo '$file.metadata.dbkey' >> datatypes.txt &&
                 #end if
             #end for
         #end for
@@ -74,53 +75,42 @@
         ## Full dataset uploads
 
         #for $count, $input in enumerate($inputs):
-            #if $input.fileselect.typeselect == "bed":
-                #for $file in $input.fileselect.inputfiles:
-                    #set $filename = "data/" + $file.element_identifier + "." + str($file.ext)
-                    cp $file $filename &&
-                    clodius aggregate bedfile --assembly $file.metadata.dbkey $filename &&
-                    mv ${filename}.beddb data/${file.element_identifier} &&
-                    python higlass-server/manage.py ingest_tileset --filename data/${file.element_identifier} --filetype beddb --datatype bedlike --coordSystem $file.metadata.dbkey &&
-                #end for
-            #elif $input.fileselect.typeselect == "bigwig":
-                #for $file in $input.fileselect.inputfiles:
-                    #set $filename = "data/" + $file.element_identifier
-                    cp $file $filename &&
-                    python higlass-server/manage.py ingest_tileset --filename ${filename} --filetype bigwig --datatype vector --coordSystem ${file.metadata.dbkey} &&
-                #end for
-            #elif $input.fileselect.typeselect == "bedgraph":
-                #for $file in $input.fileselect.inputfiles:
-                    #set $filename = "data/" + $file.element_identifier + "." + str($file.ext)
-                    cp $file $filename &&
-                    cat $filename | sort -k1,1 -k2,2n | awk '{ if (NF >= 4) print $${file.metadata.chromCol} "\t" $${file.metadata.startCol} "\t" $${file.metadata.endCol} "\t" $${input.fileselect.valuecol}}' > ${filename}.presort;
+            #for $file in $input.fileselect.inputfiles:
+                ## Element identifiers aren't sanitized, so the two file names made from one are shell-quoted once, here:
+                ## the track's file (slashes made underscores) and the input's copy, which adds the extension.
+                #set $safe_name = str($file.element_identifier).replace('/', '_')
+                #set $track_name = shlex.quote($safe_name)
+                #set $copy_name = shlex.quote($safe_name + "." + str($file.ext))
+                #if $input.fileselect.typeselect == "bed":
+                    cp '$file' data/$copy_name &&
+                    clodius aggregate bedfile --assembly '$file.metadata.dbkey' data/$copy_name &&
+                    mv data/${copy_name}.beddb data/$track_name &&
+                    python higlass-server/manage.py ingest_tileset --filename data/$track_name --filetype beddb --datatype bedlike --coordSystem '$file.metadata.dbkey' &&
+                #elif $input.fileselect.typeselect == "bigwig":
+                    cp '$file' data/$track_name &&
+                    python higlass-server/manage.py ingest_tileset --filename data/$track_name --filetype bigwig --datatype vector --coordSystem '${file.metadata.dbkey}' &&
+                #elif $input.fileselect.typeselect == "bedgraph":
+                    cp '$file' data/$copy_name &&
+                    cat data/$copy_name | sort -k1,1 -k2,2n | awk '{ if (NF >= 4) print $${file.metadata.chromCol} "\t" $${file.metadata.startCol} "\t" $${file.metadata.endCol} "\t" $${input.fileselect.valuecol}}' > data/${copy_name}.presort;
                     #if $file.metadata.dbkey in $existing_genomes:
-                        bedGraphToBigWig ${filename}.presort negspy/negspy/data/${file.metadata.dbkey}/chromInfo.txt ${filename}.bigwig &&
+                        bedGraphToBigWig data/${copy_name}.presort 'negspy/negspy/data/${file.metadata.dbkey}/chromInfo.txt' data/${copy_name}.bigwig &&
                     #else
-                        bedGraphToBigWig ${filename}.presort $uploaded_genomes[str($file.metadata.dbkey)] ${filename}.bigwig &&
+                        bedGraphToBigWig data/${copy_name}.presort ${shlex.quote(str($uploaded_genomes[str($file.metadata.dbkey)]))} data/${copy_name}.bigwig &&
                     #end if
-                    mv ${filename}.bigwig data/${file.element_identifier} &&
-                    python higlass-server/manage.py ingest_tileset --filename data/${file.element_identifier} --filetype bigwig --datatype vector --coordSystem ${file.metadata.dbkey} &&
-                #end for
-            #elif $input.fileselect.typeselect == "bigbed":
-                #for $file in $input.fileselect.inputfiles:
-                    #set $filename = "data/" + $file.element_identifier + "." + str($file.ext)
-                    cp $file $filename &&
-                    bigBedToBed ${filename} ${file.element_identifier} &&
-                    clodius aggregate bedfile --assembly $file.metadata.dbkey ${file.element_identifier} &&
-                    mv ${file.element_identifier}.beddb data/${file.element_identifier} &&
-                    python higlass-server/manage.py ingest_tileset --filename data/${file.element_identifier} --filetype beddb --datatype bedlike --coordSystem $file.metadata.dbkey &&
-                #end for
-            #elif $input.fileselect.typeselect == "mcool":
-                #for $file in $input.fileselect.inputfiles:
-                    #set $filename = "data/" + $file.element_identifier
-                    cp $file $filename &&
-                    python higlass-server/manage.py ingest_tileset --filename $filename --filetype cooler --datatype matrix &&
-                #end for
-            #elif $input.fileselect.typeselect == "cool":
-                #for $file in $input.fileselect.inputfiles:
-                    #set $filename = "data/" + $file.element_identifier + "." + str($file.ext)
-                    cp $file $filename &&
-                    cooler zoomify -r $input.fileselect.zoomval -o data/${file.element_identifier} $filename &&
+                    mv data/${copy_name}.bigwig data/$track_name &&
+                    python higlass-server/manage.py ingest_tileset --filename data/$track_name --filetype bigwig --datatype vector --coordSystem '${file.metadata.dbkey}' &&
+                #elif $input.fileselect.typeselect == "bigbed":
+                    cp '$file' data/$copy_name &&
+                    bigBedToBed data/$copy_name ./$track_name &&
+                    clodius aggregate bedfile --assembly '$file.metadata.dbkey' ./$track_name &&
+                    mv ./${track_name}.beddb data/$track_name &&
+                    python higlass-server/manage.py ingest_tileset --filename data/$track_name --filetype beddb --datatype bedlike --coordSystem '$file.metadata.dbkey' &&
+                #elif $input.fileselect.typeselect == "mcool":
+                    cp '$file' data/$track_name &&
+                    python higlass-server/manage.py ingest_tileset --filename data/$track_name --filetype cooler --datatype matrix &&
+                #elif $input.fileselect.typeselect == "cool":
+                    cp '$file' data/$copy_name &&
+                    cooler zoomify -r '$input.fileselect.zoomval' -o data/$track_name data/$copy_name &&
 
 
                     ###if $input.fileselect.granularity == "Yes":
@@ -130,9 +120,9 @@
                     ###end if
 
 
-                    python higlass-server/manage.py ingest_tileset --filename data/${file.element_identifier} --filetype cooler --datatype matrix &&
-                #end for
-            #end if
+                    python higlass-server/manage.py ingest_tileset --filename data/$track_name --filetype cooler --datatype matrix &&
+                #end if
+            #end for
         #end for
         tail -f /var/log/supervisor/*
     ]]>
