@@ -1480,7 +1480,7 @@ class OutputCollections:
             check_elements(elements)
 
         if self.dataset_collection_elements is not None:
-            dc = app.dataset_collection_manager.create_dataset_collection(
+            dc = collections_manager.create_dataset_collection(
                 self.trans, collection_type=collection_type, **element_kwds
             )
             if name in self.dataset_collection_elements:
