@@ -500,6 +500,57 @@ class TestToolBox(BaseToolBoxTestCase):
             ' patches/_local/exposed_tool/1.0.yml fails "The text has no validator."'
         ]
 
+    def test_toolbox_reload_evaluates_a_tool_again_when_a_check_changes(self):
+        collection = self._exposed_tool([UNQUOTED_CHECK, VALIDATOR_CHECK])
+        shadowed = write_collection(
+            Path(self.test_directory) / "shadowed",
+            {"_local/exposed_tool/1.0.yml": security_patch([QUOTED_PARAM], "unusual_inputs", PATCH_DOC)},
+            name="shadowed",
+        )
+        paths = [str(collection), str(shadowed)]
+        self.app.tool_patches = load_tool_patch_database(paths)
+        tool = self.toolbox.get_tool("exposed_tool")
+        assert [s.state for s in tool.patch.states] == ["applied", "exposed"]
+
+        # the same collections, loaded again: the tool stays cached
+        self.app.tool_patches = load_tool_patch_database(paths)
+        reload_callback(self)
+        assert self.toolbox.get_tool("exposed_tool") is tool
+
+        # the supplier's failing check removed: the tool loads again, no longer exposed
+        write_collection(
+            collection,
+            {
+                "_local/exposed_tool/1.0.yml": security_patch(
+                    [QUOTED_PARAM], "unusual_inputs", PATCH_DOC, checks=[UNQUOTED_CHECK]
+                )
+            },
+        )
+        self.app.tool_patches = load_tool_patch_database(paths)
+        reload_callback(self)
+        reloaded = self.toolbox.get_tool("exposed_tool")
+        assert reloaded is not tool
+        assert [(s.state, s.checks) for s in reloaded.patch.states] == [("applied", "passed")]
+
+        # a failing check added to the shadowed collection: loaded again, exposed by it
+        write_collection(
+            shadowed,
+            {
+                "_local/exposed_tool/1.0.yml": security_patch(
+                    [QUOTED_PARAM], "unusual_inputs", PATCH_DOC, checks=[VALIDATOR_CHECK]
+                )
+            },
+            name="shadowed",
+        )
+        self.app.tool_patches = load_tool_patch_database(paths)
+        reload_callback(self)
+        exposed = self.toolbox.get_tool("exposed_tool")
+        assert exposed is not reloaded
+        assert [(s.state, s.collection.name, s.checks) for s in exposed.patch.states] == [
+            ("applied", "test-patches", "passed"),
+            ("exposed", "shadowed", "failed"),
+        ]
+
     def _edit_tool_file(self, path: Path, text: str) -> None:
         """Rewrite a cached tool's file so the next cleanup sees the change.
 

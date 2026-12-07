@@ -221,7 +221,8 @@ class ToolPatchDatabase:
 
     For each key the first collection with a file for it (a version file or any per-changeset override) supplies
     the patch; later collections with a file for the key are shadowed, their ops ignored for that tool. The checks
-    of every collection with a file for the key run on the tool as finally loaded, shadowed ones included.
+    of every collection with a file for the key run on the tool as finally loaded, shadowed ones included, so a
+    tool's digest covers the files of every such collection.
     """
 
     def __init__(
@@ -287,36 +288,38 @@ class ToolPatchDatabase:
     def digest_for(
         self, key: PatchKey, changeset: Optional[str] = None, *, tool_dir: Optional[str] = None
     ) -> Optional[str]:
-        """sha256 over the supplying collection's files for key, its codes, the policy and series; None on a miss.
+        """sha256 over the files for key and changeset of every collection holding key, the supplying collection's
+        codes, the policy and series; None when no collection has a file for them.
 
-        The names and versions of the supplying and shadowed collections are folded in, in order, so reordering
-        collections that hold the key changes the digest.
+        Each collection's files are its override for the changeset and its version file, folded in by collection,
+        path and content: the supplier's patch comes from one of them, and the checks of any of them may run on the
+        tool. So adding or changing a check in any collection changes the digest, and digest-keyed caches load the
+        tool again. The tool itself isn't parsed, so a shadowed collection's override counts whatever content it is
+        for. The names and versions of the collections holding key are folded in, in order, so reordering them
+        changes the digest.
 
-        A file's script_sha256 guard is folded in as its outcome under ``tool_dir``, so a script that changes on
-        disk under an unchanged tool file changes the digest, and digest-keyed caches check it again.
+        The supplier's script_sha256 guards are folded in as their outcome under ``tool_dir``, so a script that
+        changes on disk under an unchanged tool file changes the digest, and digest-keyed caches check it again.
         """
         return self._digest(key, changeset, _ScriptCheck(tool_dir))
 
     def _digest(self, key: PatchKey, changeset: Optional[str], scripts: _ScriptCheck) -> Optional[str]:
         holders = self._holders(key)
-        if not holders:
+        files = [(i, holder, rel) for i, holder in enumerate(holders) for rel in _files_for(holder, key, changeset)]
+        if not files:
             return None
-        c = holders[0]
-        override = c.override_for(key, changeset)
-        rels = [rel for rel in (override, c.version_file(key)) if rel is not None]
-        if not rels:
-            return None
+        supplier = holders[0]
         h = hashlib.sha256()
         h.update(f"{len(holders)}\0".encode())
         for holder in holders:
             h.update(f"{holder.name}\0{holder.version}\0".encode())
-        for rel in rels:
-            h.update(f"{c.name}\0{rel}\0{c.file_sha256(rel) or ''}\0".encode())
-            if (guard := c.script_guard(rel)) is not None:
+        for i, holder, rel in files:
+            h.update(f"{i}\0{holder.name}\0{rel}\0{holder.file_sha256(rel) or ''}\0".encode())
+            if holder is supplier and (guard := holder.script_guard(rel)) is not None:
                 h.update(f"script_sha256\0{scripts.failure(guard) or 'matches'}\0".encode())
-        h.update(f"{c.codes_sha256}\0".encode())
+        h.update(f"{supplier.codes_sha256}\0".encode())
         h.update(self._policy_bytes())
-        if override is not None and changeset:
+        if changeset and any(holder.override_for(key, changeset) is not None for holder in holders):
             h.update(b"\0" + changeset.encode("ascii"))
         return h.hexdigest()
 
@@ -733,6 +736,11 @@ class ToolPatchDatabase:
 
 def _collection_label(c: Union[PatchCollection, CollectionRef]) -> str:
     return f"{c.name} {c.version}"
+
+
+def _files_for(c: PatchCollection, key: PatchKey, changeset: Optional[str]) -> List[str]:
+    """A collection's files that can serve key at changeset: its override for the changeset, then its version file."""
+    return [rel for rel in (c.override_for(key, changeset), c.version_file(key)) if rel is not None]
 
 
 def _checks_fields(failed: Optional[List[str]]) -> Dict[str, Any]:

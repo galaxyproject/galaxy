@@ -1807,8 +1807,9 @@ def test_unusable_file_in_the_first_collection_still_shadows(
     )
     assert state.detail == "first 2026.11.25 supplies this tool's patches and has no usable file for it"
     assert (state.checks, state.failed_checks) == (None, [])
+    # the shadowed file's checks could run on the tool, so it has a digest
+    assert patched.patch_state.digest is not None
     assert patched.patch_state.digest == db.tool_digest(SHED_KEY, str(tool.source_path))
-    assert (patched.patch_state.digest is None) == (case == "other_changeset")
     unpatched = [r for r in caplog.records if "loads unpatched" in r.getMessage()]
     expected = (
         f"tool patches: {SHED_PROBE} loads unpatched: first 2026.11.25 has no usable file for it"
@@ -1863,16 +1864,19 @@ def test_reordering_collections_that_hold_a_key_changes_its_digest(tmp_path: Pat
     assert forward.token() != backward.token()
 
 
-def test_digest_follows_the_shadowed_collections_but_not_their_files(tmp_path: Path) -> None:
+def test_digest_follows_the_shadowed_collections_and_their_files(tmp_path: Path) -> None:
     first = write_collection(tmp_path / "first", {LOCAL_PROBE: security_doc(QUOTE_LABEL)}, name="first")
     second = write_collection(tmp_path / "second", {LOCAL_PROBE: security_doc(QUOTE_LABEL)}, name="second")
     shadowing = load_db(first, second).digest_for(LOCAL_KEY)
     assert shadowing != load_db(first).digest_for(LOCAL_KEY)
-
-    write_collection(second, {LOCAL_PROBE: security_doc(QUOTE_LABEL, reproducibility_doc="Other doc.")}, name="second")
     assert load_db(first, second).digest_for(LOCAL_KEY) == shadowing
+
+    # a shadowed file's checks run on the tool, so its content counts
+    write_collection(second, {LOCAL_PROBE: security_doc(QUOTE_LABEL, reproducibility_doc="Other doc.")}, name="second")
+    changed = load_db(first, second).digest_for(LOCAL_KEY)
+    assert changed != shadowing
     write_collection(second, {}, name="second", extra={"version": "2026.12.01"})
-    assert load_db(first, second).digest_for(LOCAL_KEY) != shadowing
+    assert load_db(first, second).digest_for(LOCAL_KEY) not in (shadowing, changed)
 
 
 def test_each_shadowed_key_logs_once_at_startup_at_debug(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
@@ -3763,3 +3767,59 @@ def test_holder_files_without_checks_cost_no_evaluation(
     write_collection(second, {LOCAL_PROBE: security_doc(QUOTE_LABEL, checks=CHECKS)}, name="second")
     load_db(first, second).apply_patches(write_tool(tmp_path / "again" / "probe.xml"))
     assert calls == [2]
+
+
+# --- checks: the digest ---
+
+
+def digest_after(root: Path, rel: str, doc: Dict[str, Any], *roots: Path, **kwds: Any) -> Optional[str]:
+    """The key's digest once ``rel`` in ``root`` holds ``doc``, with the collections ``roots`` in order."""
+    (root / "patches" / rel).write_text(yaml.safe_dump(doc))
+    return load_db(*roots).tool_digest(kwds.get("key", LOCAL_KEY), kwds.get("tool_path"))
+
+
+@pytest.mark.parametrize("holder", ["supplier", "shadowed"])
+def test_digest_follows_a_check_in_any_collection(tmp_path: Path, holder: str) -> None:
+    first = write_collection(tmp_path / "first", {LOCAL_PROBE: security_doc(QUOTE_LABEL)}, name="first")
+    second = write_collection(tmp_path / "second", {LOCAL_PROBE: security_doc(QUOTE_LABEL)}, name="second")
+    root = first if holder == "supplier" else second
+    unchanged = load_db(first, second).tool_digest(LOCAL_KEY)
+    assert load_db(first, second).tool_digest(LOCAL_KEY) == unchanged
+
+    added = digest_after(root, LOCAL_PROBE, security_doc(QUOTE_LABEL, checks=[ABSENT_CHECK]), first, second)
+    changed_check = {"absent": {**ABSENT_BODY, "pattern": r"echo \$label"}}
+    changed = digest_after(root, LOCAL_PROBE, security_doc(QUOTE_LABEL, checks=[changed_check]), first, second)
+    assert len({unchanged, added, changed}) == 3
+    assert load_db(first, second).tool_digest(LOCAL_KEY) == changed
+
+
+@pytest.mark.parametrize("holder", ["supplier", "shadowed"])
+def test_digest_matches_the_one_recorded_with_checks(tmp_path: Path, holder: str) -> None:
+    tool = shed_repo_tool(tmp_path)
+    checked = security_doc(OVERRIDE_OP, checks=[PRESENT_CHECK])
+    files = {"supplier": {OVERRIDE_REL: checked}, "shadowed": {f"{SHED_PROBE}.yml": security_doc(QUOTE_LABEL)}}
+    first = write_collection(tmp_path / "first", files[holder], name="first")
+    second = write_collection(
+        tmp_path / "second", {OVERRIDE_REL: checked, f"{SHED_PROBE}.yml": security_doc(QUOTE_LABEL)}, name="second"
+    )
+    db = load_db(first, second)
+
+    patched = db.apply_patches(tool, guid=SHED_GUID)
+
+    assert "exposed" in states_of(patched) and patched.patch_state is not None
+    assert patched.patch_state.digest == db.tool_digest(SHED_KEY, str(tool.source_path))
+    # the changeset counts as soon as one collection has an override for it
+    assert patched.patch_state.digest != db.digest_for(SHED_KEY, None)
+
+
+def test_digest_of_a_shadowed_only_file(tmp_path: Path) -> None:
+    tool = shed_repo_tool(tmp_path)
+    first = write_collection(
+        tmp_path / "first", {f"{SHED_PROBE}/@ffffffffffff.yml": security_doc(OVERRIDE_OP)}, name="first"
+    )
+    second = write_collection(tmp_path / "second", {f"{SHED_PROBE}.yml": security_doc(QUOTE_LABEL)}, name="second")
+    path = str(tool.source_path)
+    before = load_db(first, second).tool_digest(SHED_KEY, path)
+    assert before is not None and load_db(first).tool_digest(SHED_KEY, path) is None
+    doc = security_doc(QUOTE_LABEL, checks=[ABSENT_CHECK])
+    assert digest_after(second, f"{SHED_PROBE}.yml", doc, first, second, key=SHED_KEY, tool_path=path) != before
