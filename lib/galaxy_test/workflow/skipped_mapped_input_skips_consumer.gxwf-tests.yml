@@ -1,0 +1,31 @@
+- doc: |
+    A job mapped over the output of a conditional step is skipped for the elements whose job was skipped.
+  job:
+    boolean_input_files:
+      class: Collection
+      collection_type: list
+      elements:
+        - identifier: runs
+          class: File
+          contents: "true"
+        - identifier: skips
+          class: File
+          contents: "false"
+  outputs:
+    out:
+      class: Collection
+      collection_type: list
+      element_count: 2
+      elements:
+        runs:
+          class: File
+          ftype: txt
+          asserts:
+            - that: has_text
+              text: "consumed: true"
+        skips:
+          class: File
+          ftype: expression.json
+          asserts:
+            - that: has_text
+              text: "null"

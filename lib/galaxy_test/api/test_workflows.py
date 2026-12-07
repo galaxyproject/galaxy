@@ -5661,6 +5661,51 @@ test_data:
                     )
                     assert dataset_details["file_ext"] == "expression.json", dataset_details
 
+    def test_run_workflow_fails_on_collection_input_with_skipped_elements(self):
+        with self.dataset_populator.test_history() as history_id:
+            summary = self._run_workflow(
+                """
+class: GalaxyWorkflow
+inputs:
+  boolean_input_files: collection
+steps:
+- label: param_out
+  tool_id: param_value_from_file
+  in:
+     input1: boolean_input_files
+  state:
+    param_type: boolean
+- label: branch
+  tool_id: cat1
+  in:
+    input1: boolean_input_files
+    should_run: param_out/boolean_param
+  when: $(inputs.should_run)
+- label: consume
+  tool_id: collection_list_or_nested_list_input
+  in:
+    f1: branch/out_file1
+test_data:
+  boolean_input_files:
+    collection_type: list
+    elements:
+      - identifier: runs
+        content: true
+      - identifier: skips
+        content: false
+""",
+                history_id=history_id,
+                wait=True,
+                assert_ok=False,
+            )
+            invocation_details = self.workflow_populator.get_invocation(summary.invocation_id, step_details=True)
+            assert invocation_details["state"] == "failed"
+            message = invocation_details["messages"][0]
+            assert message["reason"] == "unexpected_failure"
+            assert "Input [f1] of tool [collection_list_or_nested_list_input] contains 1 null element(s)" in (
+                message["details"]
+            )
+
     def test_run_workflow_conditional_subworkflow_step_map_over_expression_tool(self):
         with self.dataset_populator.test_history() as history_id:
             summary = self._run_workflow(

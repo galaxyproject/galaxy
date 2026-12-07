@@ -23,6 +23,7 @@ from packaging.version import Version
 
 from galaxy import model
 from galaxy.exceptions import (
+    RequestParameterInvalidException,
     ToolInputsNotOKException,
     ToolInputsNotReadyException,
 )
@@ -398,6 +399,17 @@ def _execute(
             except ToolInputsNotOKException as e:
                 execution_tracker.record_error(e)
 
+    # Jobs that would run on the null placeholders of skipped jobs are skipped in turn.
+    placeholder_counts: dict[int, tuple[int, int]] = {}
+    skipped_by_input = (
+        {
+            job_index
+            for job_index, params in enumerate(execution_tracker.param_combinations)
+            if receives_skipped_value(tool, params, placeholder_counts)
+        }
+        if tool.tool_action.produces_real_jobs
+        else set()
+    )
     execution_tracker.ensure_implicit_collections_populated(history, mapping_params.param_template, tool_request)
     job_count = len(execution_tracker.param_combinations)
 
@@ -415,10 +427,14 @@ def _execute(
             if isinstance(slice_params, JobInternalToolState):
                 slice_params = slice_params.input_state
 
-            skip = slice_params.pop("__when_value__", None) is False
+            skip = slice_params.pop("__when_value__", None) is False or execution_slice.job_index in skipped_by_input
             # Slices skipped by the tracker make the loop position differ from job_index.
+            completed_job = completed_jobs.get(execution_slice.job_index)
+            if skip and completed_job and completed_job.state != model.Job.states.SKIPPED:
+                # A skipped job writes null into its outputs, so it must not share a job's real datasets.
+                completed_job = None
             try:
-                execute_single_job(execution_slice, completed_jobs.get(execution_slice.job_index), skip=skip)
+                execute_single_job(execution_slice, completed_job, skip=skip)
             except ToolInputsNotReadyException:
                 # Earlier slices of a workflow step already built their jobs. Queue them and
                 # schedule the remaining slices in a later iteration, as for a capped iteration.
@@ -500,6 +516,60 @@ def _execute(
 
     log.debug(all_jobs_timer.to_str(job_count=job_count, tool_id=tool.id))
     return execution_tracker
+
+
+def receives_skipped_value(
+    tool: "Tool",
+    params: ToolStateJobInstancePopulatedT,
+    placeholder_counts: dict[int, tuple[int, int]],
+) -> bool:
+    """Whether a required data input of a job receives only null placeholders of skipped jobs.
+
+    A collection input that holds both placeholders and datasets is refused: the tool would read
+    the placeholders as data. ``placeholder_counts`` caches, per collection, its number of
+    placeholders and datasets across the jobs of one execution.
+    """
+    if params.get("__when_value__") is False:
+        return False
+    skipped = False
+
+    def count(value) -> tuple[int, int]:
+        if isinstance(value, model.DatasetCollectionElement):
+            value = value.element_object
+        if isinstance(value, model.HistoryDatasetCollectionAssociation):
+            value = value.collection
+        if isinstance(value, model.DatasetCollection):
+            if value.id not in placeholder_counts:
+                datasets = value.dataset_instances
+                placeholder_counts[value.id] = (sum(1 for d in datasets if d.is_skipped), len(datasets))
+            return placeholder_counts[value.id]
+        if isinstance(value, model.DatasetInstance):
+            return (1 if value.is_skipped else 0, 1)
+        return (0, 0)
+
+    def visitor(input, value, prefixed_name, **kwargs):
+        nonlocal skipped
+        if input.type not in ("data", "data_collection"):
+            return
+        values = value if isinstance(value, list) else [value]
+        counts = [count(item) for item in values]
+        placeholders = sum(c[0] for c in counts)
+        if not placeholders:
+            return
+        if placeholders == sum(c[1] for c in counts):
+            if not input.optional:
+                skipped = True
+        elif input.type == "data_collection" or any(
+            isinstance(item, (model.DatasetCollectionElement, model.HistoryDatasetCollectionAssociation))
+            for item in values
+        ):
+            raise RequestParameterInvalidException(
+                f"Input [{prefixed_name}] of tool [{tool.id}] contains {placeholders} null element(s) from skipped "
+                "steps. Remove them with the Filter null tool before this step."
+            )
+
+    visit_input_values(tool.inputs, params, visitor)
+    return skipped
 
 
 class ExecutionSlice:

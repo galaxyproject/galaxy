@@ -1,0 +1,36 @@
+- doc: |
+    A tool that reads a whole collection runs on the collection a conditional step produced.
+  job:
+    input_collection:
+      class: Collection
+      collection_type: list
+      elements:
+        - identifier: first
+          class: File
+          contents: "abc"
+    when: true
+  outputs:
+    out:
+      class: File
+      ftype: txt
+      asserts:
+        - that: has_text
+          text: "identifier is first"
+- doc: |
+    A tool that reads a whole collection is skipped when every element is a skipped placeholder.
+  job:
+    input_collection:
+      class: Collection
+      collection_type: list
+      elements:
+        - identifier: first
+          class: File
+          contents: "abc"
+    when: false
+  outputs:
+    out:
+      class: File
+      ftype: expression.json
+      asserts:
+        - that: has_text
+          text: "null"
