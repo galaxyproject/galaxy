@@ -15612,7 +15612,7 @@ export interface components {
         HDCACustom: {
             /**
              * Annotation
-             * @description The requesting user's annotation of this collection.
+             * @description An annotation to provide details or to help understand the purpose and usage of this item.
              */
             annotation?: string | null;
             /**
@@ -15789,7 +15789,7 @@ export interface components {
         HDCADetailed: {
             /**
              * Annotation
-             * @description The requesting user's annotation of this collection.
+             * @description An annotation to provide details or to help understand the purpose and usage of this item.
              */
             annotation?: string | null;
             /**

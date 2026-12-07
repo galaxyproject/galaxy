@@ -1453,7 +1453,7 @@ class HDCADetailed(HDCASummary):
     annotation: str | None = Field(
         None,
         title="Annotation",
-        description="The requesting user's annotation of this collection.",
+        description="An annotation to provide details or to help understand the purpose and usage of this item.",
     )
     column_definitions: SampleSheetColumnDefinitions | None = Field(
         None,
