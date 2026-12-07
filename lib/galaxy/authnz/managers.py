@@ -364,7 +364,10 @@ class AuthnzManager:
             return False, msg, (None, None)
         except AuthUserDeleted as e:
             log.warning("Refused login with `%s` for a deleted user", provider)
-            return False, str(e), (None, None)
+            msg = str(e)
+            if not e.purged and self.app.config.error_email_to:
+                msg += f" Contact: {self.app.config.error_email_to}."
+            return False, msg, (None, None)
         except AuthTokenError:
             msg = (
                 f"Authentication session with `{provider}` has expired or is invalid. "
@@ -430,6 +433,9 @@ class AuthnzManager:
             except Exception:
                 log.exception("Could not decode access token")
                 raise exceptions.AuthenticationFailed(err_msg="Invalid access token or an unexpected error occurred.")
+            if user and user.purged:
+                # A purged user's identity signs up as a new user at the next browser login.
+                user = None
             if user and jwt:
                 if user.deleted:
                     raise exceptions.AuthenticationFailed(

@@ -524,19 +524,44 @@ def test_identity_of_active_user_logs_in(db_session):
     reject_deleted_user(backend=backend, user=result["user"])
 
 
-def test_access_token_of_deleted_user_is_rejected(mock_oidc_config_file, mock_oidc_backend_config_file):
+def test_purged_user_matched_by_email_is_told_account_is_gone(db_session):
+    on_the_fly_config(db_session)
+    purged_user = _user_with_identity(db_session, "purged_by_email", "purged-by-email-uid", deleted=True, purged=True)
+
+    with pytest.raises(AuthUserDeleted, match="permanently deleted"):
+        reject_deleted_user(backend=_keycloak_backend(), user=purged_user)
+
+
+def _match_access_token(mock_oidc_config_file, mock_oidc_backend_config_file, user):
     mock_app = MagicMock()
     mock_app.config = SimpleNamespace(
-        oidc_auth_pipeline=None, oidc_auth_pipeline_extra=None, oidc=defaultdict(dict), fixed_delegated_auth=False
+        oidc_auth_pipeline=None,
+        oidc_auth_pipeline_extra=None,
+        oidc=defaultdict(dict),
+        fixed_delegated_auth=False,
+        oidc_scope_prefix="https://galaxyproject.org/api",
     )
     manager = AuthnzManager(
         app=mock_app, oidc_config_file=mock_oidc_config_file, oidc_backends_config_file=mock_oidc_backend_config_file
     )
+    backend = MagicMock()
+    backend.decode_user_access_token.return_value = (user, {"sub": "uid", "scope": "https://galaxyproject.org/api:*"})
+    with patch.object(manager, "_get_authnz_backend", return_value=(True, "", backend)):
+        return manager.match_access_token_to_user(MagicMock(), "access-token")
+
+
+def test_access_token_of_deleted_user_is_rejected(mock_oidc_config_file, mock_oidc_backend_config_file):
     deleted_user = model.User(email="deleted_token_user@example.org", username="deleted_token_user")
     deleted_user.deleted = True
-    backend = MagicMock()
-    backend.decode_user_access_token.return_value = (deleted_user, {"sub": "deleted-uid"})
 
-    with patch.object(manager, "_get_authnz_backend", return_value=(True, "", backend)):
-        with pytest.raises(exceptions.AuthenticationFailed, match="deactivated"):
-            manager.match_access_token_to_user(MagicMock(), "access-token")
+    with pytest.raises(exceptions.AuthenticationFailed, match="deactivated"):
+        _match_access_token(mock_oidc_config_file, mock_oidc_backend_config_file, deleted_user)
+
+
+def test_access_token_of_purged_user_asks_to_log_in(mock_oidc_config_file, mock_oidc_backend_config_file):
+    purged_user = model.User(email="purged_token_user@example.org", username="purged_token_user")
+    purged_user.deleted = True
+    purged_user.purged = True
+
+    with pytest.raises(exceptions.AuthenticationFailed, match="should log into Galaxy at least once"):
+        _match_access_token(mock_oidc_config_file, mock_oidc_backend_config_file, purged_user)

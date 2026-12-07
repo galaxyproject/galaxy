@@ -68,9 +68,15 @@ log = logging.getLogger(__name__)
 
 
 class AuthUserDeleted(AuthException):
-    """The identity belongs to a Galaxy user who is deleted but not purged."""
+    """The identity belongs to a deleted Galaxy user."""
+
+    def __init__(self, backend, purged: bool = False):
+        super().__init__(backend)
+        self.purged = purged
 
     def __str__(self) -> str:
+        if self.purged:
+            return "This account has been permanently deleted."
         return "This account has been marked deleted, contact your local Galaxy administrator to restore the account."
 
 
@@ -899,7 +905,7 @@ def reject_deleted_user(backend=None, user=None, *args, **kwargs):
     request without saying why.
     """
     if user is not None and user.deleted:
-        raise AuthUserDeleted(backend)
+        raise AuthUserDeleted(backend, purged=user.purged)
 
 
 def associate_by_email_if_logged_in(
