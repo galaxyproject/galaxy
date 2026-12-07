@@ -53,6 +53,7 @@ describe.each(["hda", "hdca"])("GenericItem (%s)", (itemSrc) => {
 
     afterEach(() => {
         wrapper?.unmount();
+        vi.restoreAllMocks();
         vi.useRealTimers();
         vi.unstubAllGlobals();
     });
@@ -150,7 +151,6 @@ describe.each(["hda", "hdca"])("GenericItem (%s)", (itemSrc) => {
         await wrapper.setProps({ expanded: true });
         await flushPromises();
         expect(scroll).toHaveBeenCalledOnce();
-        scroll.mockRestore();
     });
 
     it("waits for the output content before scrolling to a URL target", async () => {
@@ -183,7 +183,16 @@ describe.each(["hda", "hdca"])("GenericItem (%s)", (itemSrc) => {
         } else {
             expect(wrapper.findComponent({ name: "GenericElement" }).exists()).toBe(true);
         }
-        scroll.mockRestore();
+    });
+
+    it("scrolls to a URL target that fails to load", async () => {
+        fetchItem.mockRejectedValue(new TypeError("Failed to fetch"));
+        vi.mocked(fetchCollectionDetails).mockRejectedValue(new TypeError("Failed to fetch"));
+        const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
+        mountItem(true, true);
+        await flushPromises();
+        expectFetchError("Failed to fetch");
+        expect(scroll).toHaveBeenCalledOnce();
     });
 
     it("replaces content with the error when an automatic refresh fails", async () => {

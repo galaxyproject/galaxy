@@ -87,7 +87,7 @@ watch(
     { immediate: true },
 );
 
-// Wait for the provider to render content: at mount the empty output list may fit
+// Wait for the provider to render content or its error: at mount the empty output list may fit
 // entirely in the viewport, making an earlier scroll a no-op.
 watch([contentEl, scrollPending], async ([content, pending]) => {
     if (content && pending) {
@@ -160,7 +160,9 @@ function onViewCollection(collection: any) {
             v-slot="{ result: item, loading, error }"
             :view="view"
             auto-refresh>
-            <GAlert v-if="error" variant="danger" show>{{ errorMessageAsString(error) }}</GAlert>
+            <div v-if="error" ref="contentEl">
+                <GAlert variant="danger" show>{{ errorMessageAsString(error) }}</GAlert>
+            </div>
             <LoadingSpan v-else-if="loading" message="Loading dataset" />
             <div v-else ref="contentEl">
                 <ContentItem
