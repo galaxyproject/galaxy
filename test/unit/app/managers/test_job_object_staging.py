@@ -7,7 +7,6 @@ from urllib.parse import (
 )
 
 import pytest
-from botocore.exceptions import ClientError
 from sqlalchemy import event
 
 from galaxy import exceptions
@@ -478,11 +477,15 @@ class _Bucket:
         self.objects: dict[str, bytes] = {}
 
     def head_object(self, Bucket, Key):
+        from botocore.exceptions import ClientError
+
         if Key not in self.objects:
             raise ClientError({"Error": {"Code": "404"}}, "HeadObject")
         return {"ContentLength": len(self.objects[Key])}
 
     def get_object(self, **kwargs):
+        from botocore.exceptions import ClientError
+
         raise ClientError({"Error": {"Code": "503"}}, "GetObject")
 
     def get_paginator(self, name):
@@ -525,6 +528,8 @@ bucket:
 @pytest.fixture
 def unstreamable_store():
     """A caching store whose objects cannot be streamed, with none of them in its cache."""
+    # The app package's tests run without the object store's optional dependencies.
+    pytest.importorskip("boto3")
     with StoreConfig(BOTO3_CONFIG, clazz=_UninitializedBoto3ObjectStore) as (_, store):
         store._ensure_staging_path_writable()
         store._client = _Bucket()
