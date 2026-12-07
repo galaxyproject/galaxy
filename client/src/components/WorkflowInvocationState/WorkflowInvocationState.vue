@@ -88,8 +88,8 @@ let sawRunning = false;
 /** Completion checks left before giving up on the server marking the invocation `completed` */
 let completionChecksLeft = 0;
 const completionWatcher = useResourceWatcher(checkCompleted);
-/** Set on unmount, so a poll whose fetch was in flight doesn't schedule another */
-let unmounted = false;
+/** Bumped when the shown invocation changes or the view unmounts, so polls started before then stop */
+let pollGeneration = 0;
 
 const tabContent = ref<HTMLElement | null>(null);
 const { height: tabContentHeight } = useElementSize(tabContent);
@@ -254,6 +254,7 @@ watch(
     () => props.invocationId,
     async (id) => {
         // Drop the previous invocation's polling, so it isn't run against this one too
+        const generation = ++pollGeneration;
         clearTimeout(stepStatesInterval.value);
         clearTimeout(jobStatesInterval.value);
         completionWatcher.stopWatchingResource();
@@ -271,14 +272,14 @@ watch(
 
         try {
             await invocationStore.fetchInvocationById({ id });
-            if (unmounted) {
+            if (generation !== pollGeneration) {
                 return;
             }
             invocationLoaded.value = true;
             // Only start polling if there is a valid invocation
             if (invocation.value) {
-                await pollStepStatesUntilTerminal();
-                await pollJobStatesUntilTerminal();
+                await pollStepStatesUntilTerminal(generation);
+                await pollJobStatesUntilTerminal(generation);
             }
         } catch (e) {
             errorMessage.value = errorMessageAsString(e);
@@ -297,15 +298,13 @@ watch(
     },
 );
 
-watch(
-    () => invocationSchedulingTerminal.value,
-    async (newVal, oldVal) => {
-        if (oldVal && !newVal) {
-            // If the invocation was terminal and now is not, start polling again
-            await pollStepStatesUntilTerminal();
-        }
-    },
-);
+watch([() => props.invocationId, invocationSchedulingTerminal], async ([id, isTerminal], [oldId, wasTerminal]) => {
+    // If the invocation was terminal and now is not, start polling again; a switch to
+    // another invocation is left to the `invocationId` watcher, which starts its own polling
+    if (id === oldId && wasTerminal && !isTerminal) {
+        await pollStepStatesUntilTerminal();
+    }
+});
 
 // If a workflow is run just now (success prop), we want to have the header expanded
 watch(
@@ -321,38 +320,41 @@ watch(
 );
 
 onUnmounted(() => {
-    unmounted = true;
+    pollGeneration++;
     clearTimeout(stepStatesInterval.value);
     clearTimeout(jobStatesInterval.value);
     completionWatcher.dispose();
 });
 
-async function pollStepStatesUntilTerminal() {
-    if (!invocationSchedulingTerminal.value) {
+async function pollStepStatesUntilTerminal(generation = pollGeneration) {
+    if (generation === pollGeneration && !invocationSchedulingTerminal.value) {
         sawRunning = true;
         await invocationStore.fetchInvocationById({ id: props.invocationId });
-        if (unmounted) {
+        if (generation !== pollGeneration) {
             return;
         }
-        stepStatesInterval.value = setTimeout(pollStepStatesUntilTerminal, 3000);
+        stepStatesInterval.value = setTimeout(() => pollStepStatesUntilTerminal(generation), 3000);
     }
 }
 /** Polls jobs until they and scheduling are done, since scheduling can still add jobs */
-async function pollJobStatesUntilTerminal() {
+async function pollJobStatesUntilTerminal(generation = pollGeneration) {
+    if (generation !== pollGeneration) {
+        return;
+    }
     if (!invocationAndJobTerminal.value && invocation.value) {
         isPolling.value = true;
         await invocationStore.fetchInvocationJobsSummaryForId({ id: props.invocationId });
-        if (unmounted) {
+        if (generation !== pollGeneration) {
             return;
         }
         await invocationStore.fetchInvocationStepJobsSummaryForId({ id: props.invocationId });
-        if (unmounted) {
+        if (generation !== pollGeneration) {
             return;
         }
         if (!jobStatesTerminal.value) {
             sawRunning = true;
         }
-        jobStatesInterval.value = setTimeout(pollJobStatesUntilTerminal, 3000);
+        jobStatesInterval.value = setTimeout(() => pollJobStatesUntilTerminal(generation), 3000);
     } else {
         isPolling.value = false;
     }

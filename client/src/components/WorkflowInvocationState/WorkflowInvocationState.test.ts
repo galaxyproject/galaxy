@@ -292,6 +292,21 @@ describe("WorkflowInvocationState check invocation and job terminal states", () 
         assertJobsSummaryFetched(2);
     });
 
+    it("doesn't keep polling the previous invocation's chain after switching during its fetch", async () => {
+        vi.useFakeTimers();
+        const wrapper = await mountWorkflowInvocationState("non-terminal-id");
+        let finishFetch = () => {};
+        mockFetchInvocationById.mockImplementationOnce(() => new Promise<void>((resolve) => (finishFetch = resolve)));
+        await vi.advanceTimersByTimeAsync(3000);
+        await wrapper.setProps({ invocationId: "scheduling-invocation" });
+        finishFetch();
+        mockFetchInvocationById.mockClear();
+        await vi.advanceTimersByTimeAsync(9000);
+
+        // only the new invocation's step polls at 3s, 6s and 9s
+        assertInvocationFetched(3);
+    });
+
     it("doesn't carry over having seen the previous invocation running when switching to another", async () => {
         vi.useFakeTimers();
         const wrapper = await mountWorkflowInvocationState("finishing-jobs");
