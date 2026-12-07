@@ -623,6 +623,8 @@ def guess_ext_from_file_name(fname, registry, requested_ext="auto"):
 
 
 class FilePrefix:
+    contents_header_bytes: bytes
+
     def __init__(self, filename, auto_decompress=True):
         non_utf8_error = None
         compressed_format = None
@@ -724,7 +726,7 @@ class FilePrefix:
             return None
         return struct.unpack(pattern, header_bytes)[0]
 
-    def startswith_bytes(self, test_bytes):
+    def startswith_bytes(self, test_bytes: bytes | tuple[bytes, ...]) -> bool:
         return self.contents_header_bytes.startswith(test_bytes)
 
 
