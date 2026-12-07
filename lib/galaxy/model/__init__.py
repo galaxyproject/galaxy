@@ -9290,6 +9290,11 @@ class DatasetCollectionElement(Base, Dictifiable, Serializable):
         )
         serialization_options.attach_identifier(id_encoder, self, rval)
         element_obj = self.element_object
+        if element_obj is None:
+            raise galaxy.exceptions.InconsistentDatabase(
+                f"Collection element [{self.element_identifier}] has neither a dataset nor a collection, "
+                "rerun the step that created its collection."
+            )
         if isinstance(element_obj, HistoryDatasetAssociation):
             rval["hda"] = element_obj.serialize(id_encoder, serialization_options, for_link=True)
         else:

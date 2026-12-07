@@ -25,7 +25,10 @@ from rocrate_validator import (
 from sqlalchemy import select
 
 from galaxy import model
-from galaxy.exceptions import MalformedContents
+from galaxy.exceptions import (
+    InconsistentDatabase,
+    MalformedContents,
+)
 from galaxy.model import store
 from galaxy.model.metadata import MetadataTempFile
 from galaxy.model.scoped_session import galaxy_scoped_session as scoped_session
@@ -1339,6 +1342,24 @@ def test_import_export_edit_datasets():
     assert d1.name == "my new name 0", d1.name
     assert d2.name == "my new name 1", d2.name
     assert d1.dataset.object_store_id == "foo1", d1.dataset.object_store_id
+
+
+def test_export_collection_element_without_object(tmp_path):
+    app = _mock_app()
+    history = model.History(name="Mapped outputs", user=model.User(email="holes@example.com", password="password"))
+    collection = model.DatasetCollection(collection_type="list")
+    model.DatasetCollectionElement(
+        collection=collection,
+        element=model.DatasetCollectionElement.UNINITIALIZED_ELEMENT,
+        element_index=0,
+        element_identifier="run_1",
+    )
+    hdca = model.HistoryDatasetCollectionAssociation(history=history, collection=collection, hid=1, name="Filtered")
+    app.add_and_commit(hdca)
+
+    with pytest.raises(InconsistentDatabase, match=r"\[run_1\]"):
+        with store.DirectoryModelExportStore(tmp_path, app=app) as export_store:
+            export_store.export_collection(hdca)
 
 
 def test_import_export_edit_collection(tmp_path):
