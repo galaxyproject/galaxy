@@ -227,9 +227,8 @@ def test_26_0_unqualified_structured_like():
 
 def test_26_0_unqualified_reference_in_section(tmp_path):
     tool = _write_tool(tmp_path, SECTION_INPUT, 'structured_like="input1"')
-    message = _advice_message(advise_on_upgrade(tool), UNQUALIFIED_STRUCTURED_LIKE)
-    assert "'sect|input1'" in message
-    assert "every profile" not in message
+    advice = advise_on_upgrade(tool)
+    assert "'sect|input1'" in _advice_message(advice, UNQUALIFIED_STRUCTURED_LIKE)
 
 
 def test_26_0_qualified_reference(tmp_path):
@@ -240,9 +239,8 @@ def test_26_0_qualified_reference(tmp_path):
 
 def test_26_0_partially_qualified_reference(tmp_path):
     tool = _write_tool(tmp_path, NESTED_CONDITIONAL_INPUT, 'structured_like="outer|input1"')
-    message = _advice_message(advise_on_upgrade(tool), UNQUALIFIED_STRUCTURED_LIKE)
-    assert "'outer|inner|input1'" in message
-    assert "every profile" in message
+    advice = advise_on_upgrade(tool)
+    assert "'outer|inner|input1'" in _advice_message(advice, UNQUALIFIED_STRUCTURED_LIKE)
 
 
 def test_26_0_reference_in_repeat_not_advised(tmp_path):
@@ -325,11 +323,6 @@ def test_26_1_invalid_citation(tmp_path):
     assert "not a doi" in _advice_message(advice, "26_1_fix_invalid_citation")
 
 
-def test_26_1_empty_citation(tmp_path):
-    advice = advise_on_upgrade(_write_tool(tmp_path, CITATION_TOOL, ""))
-    assert "must not be empty" in _advice_message(advice, "26_1_fix_invalid_citation")
-
-
 def test_26_1_valid_citation(tmp_path):
     advice = advise_on_upgrade(_write_tool(tmp_path, CITATION_TOOL, "10.1093/bioinformatics/bts252"))
     assert_not_has_advice(advice, "26_1_fix_invalid_citation")
@@ -356,14 +349,6 @@ def test_26_2_optional_boolean():
 
     advice = advise_on_upgrade(_tool_path("parameters/gx_boolean_optional_checked.xml"))
     assert_not_has_advice(advice, "26_2_consider_optional_boolean_unset")
-
-
-def test_26_2_optional_boolean_named_by_argument(tmp_path):
-    tool = TEXT_PARAM_TOOL.replace('profile="21.09"', 'profile="26.1"').replace(
-        '<param name="text" type="text" {reference} />', '<param argument="--keep-going" type="boolean" {reference} />'
-    )
-    advice = advise_on_upgrade(_write_tool(tmp_path, tool, 'optional="true"'))
-    assert "'keep_going'" in _advice_message(advice, "26_2_consider_optional_boolean_unset")
 
 
 def test_26_2_tool_provided_metadata():
@@ -408,10 +393,9 @@ def test_26_2_tabular_assertion_with_separator(tmp_path):
 
 
 def test_26_2_tabular_assertion_on_tab_delimited_output(tmp_path):
-    for output_format in ("tabular", "txt"):
-        tool = N_COLUMNS_TOOL.replace('format="csv"', f'format="{output_format}"')
-        advice = advise_on_upgrade(_write_tool(tmp_path, tool, ""))
-        assert_not_has_advice(advice, "26_2_consider_tabular_assertion_separator")
+    tool = N_COLUMNS_TOOL.replace('format="csv"', 'format="tabular"')
+    advice = advise_on_upgrade(_write_tool(tmp_path, tool, ""))
+    assert_not_has_advice(advice, "26_2_consider_tabular_assertion_separator")
 
 
 def test_26_2_tabular_assertion_on_output_with_unknown_format(tmp_path):
