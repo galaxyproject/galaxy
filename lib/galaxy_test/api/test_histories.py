@@ -70,6 +70,11 @@ class TestHistoriesApi(ApiTestCase, BaseHistories):
         assert create_response["name"] == name
         return create_response
 
+    def test_create_history_json_invalid_field(self):
+        post_data = dict(name="TestHistoryJsonInvalid", all_datasets="neither")
+        create_response = self._post("histories", data=post_data, json=True)
+        self._assert_status_code_is(create_response, 400)
+
     def test_show_history(self):
         history_id = self._create_history("TestHistoryForShow")["id"]
         show_response = self._show(history_id)
