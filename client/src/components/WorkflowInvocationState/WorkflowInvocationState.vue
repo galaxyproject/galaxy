@@ -260,6 +260,7 @@ watch(
         completionWatcher.stopWatchingResource();
         sawRunning = false;
         completionChecksLeft = 0;
+        errorMessage.value = null;
 
         // Prevent the page from reloading when you switch tabs. We set the boolean as soon as we know that
         // the invocation exists in the store, and with this, when we change tabs there isn't a refresh every time.
@@ -282,7 +283,9 @@ watch(
                 await pollJobStatesUntilTerminal(generation);
             }
         } catch (e) {
-            errorMessage.value = errorMessageAsString(e);
+            if (generation === pollGeneration) {
+                errorMessage.value = errorMessageAsString(e);
+            }
         }
     },
     { immediate: true },
