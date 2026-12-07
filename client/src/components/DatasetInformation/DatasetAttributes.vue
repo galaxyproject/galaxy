@@ -51,6 +51,10 @@ const showDatatypesTab = computed(
         (!datasetAttributes.value["conversion_disable"] || !datasetAttributes.value["datatype_disable"]) &&
         showAutodetect.value,
 );
+// With no datatype change offered, a dataset that is ready can still be converted, so nothing here waits for the job.
+const showDatatypesInUseMessage = computed(
+    () => inUse.value && (metadataDisabled.value || !datasetAttributes.value["datatype_disable"]),
+);
 const datatypesInUseMessage = computed(() =>
     metadataDisabled.value || datasetAttributes.value["conversion_disable"]
         ? localize(IN_USE_MESSAGE)
@@ -172,7 +176,7 @@ onMounted(async () => {
                         {{ localize("Datatypes") }}
                     </template>
 
-                    <GAlert v-if="inUse" class="dataset-attributes-in-use" variant="info" show>
+                    <GAlert v-if="showDatatypesInUseMessage" class="dataset-attributes-in-use" variant="info" show>
                         {{ datatypesInUseMessage }}
                     </GAlert>
 
