@@ -628,6 +628,36 @@ def test_invalid_checks_reject_the_file(checks: Any, match: str) -> None:
         PatchFile.model_validate(security_doc(QUOTE_LABEL, checks=checks))
 
 
+# lxml reads these on an element without children, and refuses them once it compares them with a child.
+SELECTORS_REFUSED_BESIDE_A_CHILD = ["{", "{x", " ", ".//{"]
+
+
+def selector_docs(selector: str) -> Dict[str, Dict[str, Any]]:
+    add = {"parent": "inputs", "new": "<param name='d' type='integer' value='4'/>", "occurrences": 1}
+    return {
+        "op_path": security_doc(text_op("echo $label >>", "echo '$label' >>", path=selector)),
+        "op_parent": security_doc({"add_element": {**add, "parent": selector}}),
+        "op_position": security_doc({"add_element": {**add, "position": f"before:{selector}"}}),
+        "check_path": security_doc(QUOTE_LABEL, checks=[{"absent": {**ABSENT_BODY, "path": selector}}]),
+        "check_within": security_doc(QUOTE_LABEL, checks=[{"present": {**PRESENT_BODY, "within": selector}}]),
+    }
+
+
+@pytest.mark.parametrize("selector", SELECTORS_REFUSED_BESIDE_A_CHILD)
+def test_selectors_lxml_refuses_beside_a_child_reject_the_file(selector: str) -> None:
+    for where, doc in selector_docs(selector).items():
+        expected = "position must be" if where == "op_position" else "invalid selector"
+        with pytest.raises(ValidationError, match=expected):
+            PatchFile.model_validate(doc)
+
+
+def test_a_selector_lxml_refuses_beside_a_child_leaves_the_tool_loading(tmp_path: Path, probe: XmlToolSource) -> None:
+    for where, doc in selector_docs("{").items():
+        root = write_collection(tmp_path / where, {LOCAL_PROBE: doc})
+        patched = load_db(root).apply_patches(probe)
+        assert patched is probe and states_of(patched) == [], where
+
+
 @pytest.mark.parametrize(
     "doc,what",
     [

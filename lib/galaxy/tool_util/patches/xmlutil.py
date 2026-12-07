@@ -74,10 +74,15 @@ def element_children(el: etree._Element) -> List[etree._Element]:
 
 
 def selector_is_valid(path: str) -> bool:
+    """Whether lxml's ElementPath reads ``path``.
+
+    It is tried on a tool with a child, as the collection's lint does: lxml checks some tag names (such as ``{``)
+    only when it compares them with an element.
+    """
     if path in ROOT_PATHS:
         return True
     try:
-        etree.Element("tool").findall(path)
+        etree.fromstring("<tool><x/></tool>").findall(path)
     except (SyntaxError, KeyError, TypeError, ValueError):
         return False
     return True
