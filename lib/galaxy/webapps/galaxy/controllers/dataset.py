@@ -160,13 +160,10 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
             return message
 
         if self._can_access_dataset(trans, data):
-            if data.state == Dataset.states.UPLOAD:
-                raise MessageException(
-                    "Please wait until this dataset finishes uploading before attempting to edit its metadata."
-                )
-            self._ensure_not_being_uploaded(trans, data)
+            # Only permissions can be edited while the dataset is uploaded.
+            uploading = self._is_being_uploaded(trans, data)
             # Name, info and annotation can always be edited; the rest waits for jobs using the dataset to finish.
-            in_use = self._is_in_use(data)
+            in_use = uploading or self._is_in_use(data)
             # let's not overwrite the imported datatypes module with the variable datatypes?
             # the built-in 'id' is overwritten in lots of places as well
             ldatatypes = [
@@ -324,6 +321,7 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
                 "status": status,
                 "dataset_id": dataset_id,
                 "in_use": in_use,
+                "uploading": uploading,
                 "metadata_disable": metadata_disable,
                 "attribute_inputs": attribute_inputs,
                 "conversion_inputs": conversion_inputs,
@@ -350,7 +348,10 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
 
         if operation == "attributes":
             # The user clicked the Save button on the 'Edit Attributes' form
-            self._ensure_not_being_uploaded(trans, data)
+            if self._is_being_uploaded(trans, data):
+                raise MessageException(
+                    "Please wait until this dataset finishes uploading before attempting to edit it."
+                )
             data.name = payload.get("name")
             data.info = payload.get("info")
             # Sanitize annotation before adding it.
@@ -433,19 +434,19 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
             raise MessageException(f"Invalid operation identifier ({operation}).")
         return {"status": status, "message": sanitize_text(message)}
 
-    def _ensure_not_being_uploaded(self, trans: GalaxyWebTransaction, data: HistoryDatasetAssociation) -> None:
+    def _is_being_uploaded(self, trans: GalaxyWebTransaction, data: HistoryDatasetAssociation) -> bool:
         # Upload jobs set the name and info of their outputs when they finish, and data source tools set them
         # when their job starts, overwriting any edit.
+        if data.state == Dataset.states.UPLOAD:
+            return True
         job = data.dataset.job if data.dataset else None
         # A paused upload still runs once resumed; one that failed or was stopped never will.
         if not job or job.state not in UNFINISHED_UPLOAD_JOB_STATES:
-            return
-        is_upload = job.tool_id in ("__DATA_FETCH__", "upload1")
-        if not is_upload:
-            tool = trans.app.toolbox.get_tool(job.tool_id, tool_version=job.tool_version)
-            is_upload = bool(tool) and tool.tool_type in ("data_source", "data_source_async")
-        if is_upload:
-            raise MessageException("Please wait until this dataset finishes uploading before attempting to edit it.")
+            return False
+        if job.tool_id in ("__DATA_FETCH__", "upload1"):
+            return True
+        tool = trans.app.toolbox.get_tool(job.tool_id, tool_version=job.tool_version)
+        return bool(tool) and tool.tool_type in ("data_source", "data_source_async")
 
     @staticmethod
     def _is_in_use(data: HistoryDatasetAssociation) -> bool:

@@ -14,7 +14,12 @@ const DATASET_ID = "dataset_id";
 const localVue = getLocalVue();
 const { server, http } = useServerMock();
 
-async function mountDatasetAttributes({ conversion_disable = false, in_use = false, metadata_disable = false } = {}) {
+async function mountDatasetAttributes({
+    conversion_disable = false,
+    in_use = false,
+    metadata_disable = false,
+    uploading = false,
+} = {}) {
     const pinia = createTestingPinia({ createSpy: vi.fn, stubActions: false });
     setActivePinia(pinia);
 
@@ -31,6 +36,7 @@ async function mountDatasetAttributes({ conversion_disable = false, in_use = fal
                     conversion_disable,
                     in_use,
                     metadata_disable,
+                    uploading,
                     datatype_inputs: [{ name: "datatype_text", type: "text" }],
                     permission_inputs: [{ name: "permission_text", type: "text" }],
                 });
@@ -152,6 +158,24 @@ describe("DatasetAttributes", () => {
         ]);
         expect(wrapper.findAll(".dataset-attributes-in-use").length).toBe(2);
         expect(wrapper.findAll(".tab-pane").length).toBe(3);
+    });
+
+    it("disables saving the attributes while the dataset is uploaded, but keeps the permissions", async () => {
+        const wrapper = await mountDatasetAttributes({ in_use: true, metadata_disable: true, uploading: true });
+
+        const buttons = wrapper.findAll("button").map((button) => [button.text(), button.attributes("aria-disabled")]);
+
+        expect(buttons).toEqual([
+            ["Save", "true"],
+            ["Auto-detect", "true"],
+            ["Save", "true"],
+            ["Auto-detect", "true"],
+            ["Create Dataset", "true"],
+            ["Save", undefined],
+        ]);
+        expect(wrapper.find(".dataset-attributes-in-use").text()).toBe(
+            "This dataset is still being uploaded. Its attributes and datatype can be edited once the upload finishes.",
+        );
     });
 
     it("doesn't render edit controls with error", async () => {
