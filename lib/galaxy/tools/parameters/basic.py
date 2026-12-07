@@ -1611,12 +1611,8 @@ class ColumnListParameter(SelectToolParameter):
         if not datasets:
             return []
         column_list = None
-        for dataset in util.listify(datasets):
-            # Use representative dataset if a dataset collection is parsed
-            if isinstance(dataset, HistoryDatasetCollectionAssociation):
-                dataset = dataset.to_hda_representative()
-            if isinstance(dataset, DatasetCollectionElement):
-                dataset = dataset.first_dataset_instance()
+        for value in util.listify(datasets):
+            dataset = self._representative_dataset(value)
             if isinstance(dataset, HistoryDatasetAssociation) and self.ref_input and self.ref_input.formats:
                 direct_match, target_ext, converted_dataset = dataset.find_conversion_destination(
                     self.ref_input.formats
@@ -1627,7 +1623,7 @@ class ColumnListParameter(SelectToolParameter):
                     else:
                         dataset = converted_dataset
             # Columns can only be identified if the dataset is ready and metadata is available
-            if not hasattr(dataset, "metadata") or not dataset.metadata.get_if_set("columns"):
+            if not isinstance(dataset, DatasetInstance) or not dataset.metadata.get_if_set("columns"):
                 return []
             # Build up possible columns for this dataset
             this_column_list = []
@@ -1645,6 +1641,22 @@ class ColumnListParameter(SelectToolParameter):
                 column_list = [c for c in column_list if c in this_column_list]
         return column_list
 
+    @staticmethod
+    def _representative_dataset(
+        value: Union[
+            DatasetInstance, HistoryDatasetCollectionAssociation, DatasetCollectionElement, RuntimeValue, None
+        ],
+    ) -> Union[DatasetInstance, RuntimeValue, None]:
+        """
+        The dataset that stands for one value of the data reference: a dataset
+        collection or collection element is represented by its first dataset.
+        """
+        if isinstance(value, HistoryDatasetCollectionAssociation):
+            return value.to_hda_representative()
+        if isinstance(value, DatasetCollectionElement):
+            return value.first_dataset_instance()
+        return value
+
     def get_options(self, trans, other_values) -> Sequence[ParameterOption]:
         """
         Show column labels rather than c1..cn if use_header_names=True
@@ -1659,19 +1671,17 @@ class ColumnListParameter(SelectToolParameter):
         # if available use column_names metadata for option names
         # otherwise read first row - assume is a header with tab separated names
         if self.usecolnames:
-            dataset = other_values.get(self.data_ref, None)
-            if isinstance(dataset, HistoryDatasetCollectionAssociation):
-                dataset = dataset.to_hda_representative()
-            if isinstance(dataset, DatasetCollectionElement):
-                dataset = dataset.first_dataset_instance()
-            column_names = getattr(dataset, "metadata", None) and dataset.metadata.get_if_set("column_names")
+            # a data parameter with multiple="true" references a list of datasets,
+            # the first one names the columns
+            dataset = self._representative_dataset(util.listify(other_values[self.data_ref])[0])
+            column_names = isinstance(dataset, DatasetInstance) and dataset.metadata.get_if_set("column_names")
             if column_names:
                 try:
                     options = [ParameterOption(f"c{c}: {column_names[int(c) - 1]}", c, False) for c in column_list]
                 except IndexError:
                     # ignore and rely on fallback
                     pass
-            else:
+            elif isinstance(dataset, DatasetInstance):
                 try:
                     with open(dataset.get_file_name()) as f:
                         head = f.readline()
@@ -1706,16 +1716,11 @@ class ColumnListParameter(SelectToolParameter):
         return set(legal_values)
 
     def is_file_empty(self, trans, other_values):
-        for dataset in util.listify(other_values.get(self.data_ref)):
-            # Use representative dataset if a dataset collection is parsed
-            if isinstance(dataset, HistoryDatasetCollectionAssociation):
-                if dataset.populated:
-                    dataset = dataset.to_hda_representative()
-                else:
-                    # That's fine, we'll check again on execution
-                    return True
-            if isinstance(dataset, DatasetCollectionElement):
-                dataset = dataset.first_dataset_instance()
+        for value in util.listify(other_values.get(self.data_ref)):
+            if isinstance(value, HistoryDatasetCollectionAssociation) and not value.populated:
+                # That's fine, we'll check again on execution
+                return True
+            dataset = self._representative_dataset(value)
             if isinstance(dataset, DatasetInstance):
                 return not dataset.has_data()
             if is_runtime_value(dataset):
