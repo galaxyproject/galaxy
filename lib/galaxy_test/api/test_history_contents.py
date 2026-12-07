@@ -847,7 +847,7 @@ class TestHistoryContentsApi(ApiTestCase):
     def test_update_dataset_collection_annotation(self, history_id):
         hdca = self._create_pair_collection(history_id)
         assert self._collection_annotations(history_id, hdca) == {None}
-        update_response = self._update_collection_annotation(history_id, hdca, "Paired reads for sample A")
+        update_response = self._update_collection_annotation(history_id, hdca, "  Paired reads for sample A\n")
         assert update_response.json()["annotation"] == "Paired reads for sample A"
         assert self._collection_annotations(history_id, hdca) == {"Paired reads for sample A"}
         # An annotation is only shown to the user who wrote it.
@@ -859,8 +859,8 @@ class TestHistoryContentsApi(ApiTestCase):
 
     def test_clear_dataset_collection_annotation(self, history_id):
         hdca = self._create_pair_collection(history_id)
-        # null clears the annotation as it does for a dataset, and so does the empty string the client sends.
-        for cleared in (None, ""):
+        # null clears the annotation as it does for a dataset, and so do the client's empty string and blank text.
+        for cleared in (None, "", "  \n"):
             self._update_collection_annotation(history_id, hdca, "Paired reads for sample A")
             assert self._collection_annotations(history_id, hdca) == {"Paired reads for sample A"}
             update_response = self._update_collection_annotation(history_id, hdca, cleared)

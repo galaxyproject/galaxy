@@ -573,8 +573,8 @@ class DatasetCollectionManager:
 
         # the rest (often involving the trans) - do here
         if "annotation" in new_data.keys() and (user := trans.get_user()):
-            # An empty annotation is no annotation, so no row is kept for it.
-            annotation = new_data["annotation"] or None
+            # Reads return the annotation stripped, so it is stored stripped and a blank one is deleted.
+            annotation = (new_data["annotation"] or "").strip() or None
             if annotation is None:
                 dataset_collection_instance.delete_item_annotation(trans.sa_session, user, dataset_collection_instance)
             else:
