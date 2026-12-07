@@ -9,6 +9,12 @@ from urllib.parse import (
 import pytest
 from sqlalchemy import event
 
+try:
+    from botocore.exceptions import ClientError
+except ImportError:
+    # The app package's tests run without the object store's optional dependencies: tests needing them skip.
+    ClientError = None  # type: ignore[assignment,unused-ignore,misc]
+
 from galaxy import exceptions
 from galaxy.managers.job_object_staging import (
     input_url,
@@ -477,15 +483,11 @@ class _Bucket:
         self.objects: dict[str, bytes] = {}
 
     def head_object(self, Bucket, Key):
-        from botocore.exceptions import ClientError
-
         if Key not in self.objects:
             raise ClientError({"Error": {"Code": "404"}}, "HeadObject")
         return {"ContentLength": len(self.objects[Key])}
 
     def get_object(self, **kwargs):
-        from botocore.exceptions import ClientError
-
         raise ClientError({"Error": {"Code": "503"}}, "GetObject")
 
     def get_paginator(self, name):
