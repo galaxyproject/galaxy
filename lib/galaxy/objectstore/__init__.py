@@ -2076,11 +2076,15 @@ class HierarchicalObjectStore(NestedObjectStore):
         return self.backends[0].construct_path(obj, **kwargs)
 
     def _list_files(self, obj, extra_dir: str, **kwargs) -> list[str]:
-        """List the files of the first backend that has any in this directory of `obj`.
+        """List this directory of `obj` on the backend that holds `obj`.
 
-        Asks every backend rather than the one `exists` finds: some stores can't see a directory they
-        hold. If none lists a file and one couldn't list, raise, as an empty listing would be a guess.
+        Found by `obj` itself, not by the directory: some stores can't see a directory they hold. If no
+        backend holds `obj`, list the files of the first backend that has any here. If none does and one
+        couldn't list, raise, as an empty listing would be a guess.
         """
+        for store in self.backends.values():
+            if store.exists(obj):
+                return store.list_files(obj, extra_dir=extra_dir)
         cannot_list = None
         for store in self.backends.values():
             try:
