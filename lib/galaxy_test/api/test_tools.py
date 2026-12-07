@@ -3191,6 +3191,47 @@ class TestToolsApi(ApiTestCase, TestsTools):
         # Each input is converted once.
         assert len(self.dataset_populator.history_jobs_for_tool(history_id, "CONVERTER_fasta_to_tabular")) == 2
 
+    @skip_without_tool("output_filter_by_element")
+    def test_map_over_with_output_filter_per_element(self, history_id):
+        hdca_id = self.dataset_collection_populator.create_list_in_history(
+            history_id,
+            contents=[
+                {"src": "pasted", "paste_content": "a\n", "ext": "txt", "name": "text"},
+                {"src": "pasted", "paste_content": "a\tb\n", "ext": "tabular", "name": "table"},
+            ],
+            wait=True,
+        ).json()["outputs"][0]["id"]
+        inputs = {"input_1": {"batch": True, "values": [{"src": "hdca", "id": hdca_id}]}}
+        create = self._run("output_filter_by_element", history_id, inputs).json()
+        for job in create["jobs"]:
+            self.dataset_populator.wait_for_job(job["id"], assert_ok=True)
+        self._check_implicit_collection_populated(create)
+        implicit = {c["output_name"]: c["id"] for c in create["implicit_collections"]}
+        assert set(implicit) == {"always", "txt_only", "txt_only_pair", "txt_only_list"}
+
+        txt_only = self.dataset_populator.get_history_collection_details(history_id, content_id=implicit["txt_only"])
+        text, table = txt_only["elements"]
+        assert self.dataset_populator.get_history_dataset_content(history_id, dataset_id=text["object"]["id"]) == "a\n"
+        self._assert_skipped_placeholder(history_id, table["object"]["id"])
+
+        pairs = self.dataset_populator.get_history_collection_details(history_id, content_id=implicit["txt_only_pair"])
+        skipped_pair = pairs["elements"][1]["object"]
+        assert [e["element_identifier"] for e in skipped_pair["elements"]] == ["forward", "reverse"]
+        for element in skipped_pair["elements"]:
+            self._assert_skipped_placeholder(history_id, element["object"]["id"])
+
+        lists = self.dataset_populator.get_history_collection_details(history_id, content_id=implicit["txt_only_list"])
+        kept_list, skipped_list = (e["object"] for e in lists["elements"])
+        assert kept_list["element_count"] == 1
+        assert skipped_list["element_count"] == 0
+
+    def _assert_skipped_placeholder(self, history_id, dataset_id):
+        details = self.dataset_populator.get_history_dataset_details(history_id, dataset_id=dataset_id)
+        assert details["state"] == "ok"
+        assert details["file_ext"] == "expression.json"
+        assert details["misc_blurb"] == "skipped"
+        assert self.dataset_populator.get_history_dataset_content(history_id, dataset_id=dataset_id) == "null"
+
     @skip_without_tool("Cut1")
     def test_map_over_with_complex_output_actions(self, history_id):
         hdca_id = self._bed_list(history_id)

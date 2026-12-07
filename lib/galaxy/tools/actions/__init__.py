@@ -848,6 +848,57 @@ class DefaultToolAction(ToolAction):
                 handle_output(name, output)
                 log.info(f"Handled output named {name} for tool {tool.id} {handle_output_timer}")
 
+        # A mapped-over job fills the implicit collection element of an output that its filters
+        # drop with a skipped placeholder, the null value a skipped job produces. The placeholders
+        # are not outputs of the job, the tool never writes them.
+        placeholders: list[HistoryDatasetAssociation] = []
+        if dataset_collection_elements is not None:
+            placeholder_permissions = (
+                output_permissions if not completed_job else app.security_agent.history_get_default_permissions(history)
+            )
+
+            def skipped_placeholder(name, output) -> HistoryDatasetAssociation:
+                data = HistoryDatasetAssociation(extension="expression.json", create_dataset=True, flush=False)
+                assert data.dataset is not None
+                data.visible = False
+                data.designation = name
+                data.dbkey = str(input_dbkey)
+                data.name = planner.name(output, data)
+                data.info = "Not produced, the output filter excluded this output for this element."
+                trans.sa_session.add(data)
+                app.security_agent.set_all_dataset_permissions(
+                    data.dataset, placeholder_permissions, new=True, flush=False
+                )
+                history.stage_addition(data)
+                placeholders.append(data)
+                return data
+
+            for name, output in planner.excluded_outputs():
+                if name not in dataset_collection_elements:
+                    continue
+                if tool_output_is_collection(output):
+                    collection_type = output_collection_type(
+                        trans, output, input_collections, input_collection_parameters
+                    )
+                    element_identifiers = (
+                        []
+                        if output.dynamic_structure
+                        else known_element_identifiers(
+                            output,
+                            lambda part: skipped_placeholder(part.effective_output_name, part.output_def),
+                        )
+                    )
+                    dc = app.dataset_collection_manager.create_dataset_collection(
+                        trans,
+                        collection_type=collection_type,
+                        element_identifiers=element_identifiers,
+                        fields=output.structure.fields,
+                    )
+                    dc.mark_as_populated()
+                    dataset_collection_elements[name].child_collection = dc
+                else:
+                    dataset_collection_elements[name].hda = skipped_placeholder(name, output)
+
         add_datasets_timer = tool.app.execution_timer_factory.get_timer(
             "internals.galaxy.tools.actions.add_datasets",
             "Added output datasets to history",
@@ -873,6 +924,10 @@ class DefaultToolAction(ToolAction):
             object_store_populator = ObjectStorePopulator(trans.app, trans.user)
             for data in out_data.values():
                 data.set_skipped(object_store_populator, replace_dataset=False)
+        if placeholders:
+            placeholder_populator = ObjectStorePopulator(trans.app, trans.user)
+            for data in placeholders:
+                data.set_skipped(placeholder_populator, replace_dataset=False)
         job.preferred_object_store_id = preferred_object_store_id
         self._handle_credentials_context(trans.sa_session, job, credentials_context)
         self._record_inputs(trans, tool, job, incoming, inp_data, inp_dataset_collections)
