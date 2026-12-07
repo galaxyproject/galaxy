@@ -32,8 +32,13 @@ from jwt import (
     InvalidIssuerError,
     InvalidSignatureError,
 )
+from requests import (
+    HTTPError,
+    Response,
+)
 from social_core.backends.base import BaseAuth
 from social_core.backends.open_id_connect import OpenIdConnectAuth
+from social_core.exceptions import AuthTokenError
 from social_core.utils import (
     module_member,
     setting_name,
@@ -571,6 +576,33 @@ class TestPSAAuthnzRefresh:
             result = psa_authnz.refresh(make_mock_trans(), token)
         assert result is True
         token.refresh_token.assert_called_once()
+
+    def test_refresh_requires_login_when_refresh_token_rejected(self, psa_authnz):
+        with pytest.raises(AuthTokenError):
+            refresh_with_token_endpoint_error(psa_authnz, 400, '{"error": "invalid_grant"}')
+
+    @pytest.mark.parametrize(
+        "status, body",
+        [
+            (503, '{"error": "temporarily_unavailable"}'),
+            (400, '{"error": "invalid_request"}'),
+            (400, "not json"),
+            (400, '["invalid_grant"]'),
+        ],
+    )
+    def test_refresh_reraises_other_token_endpoint_errors(self, psa_authnz, status, body):
+        with pytest.raises(HTTPError):
+            refresh_with_token_endpoint_error(psa_authnz, status, body)
+
+
+def refresh_with_token_endpoint_error(psa_authnz, status: int, body: str):
+    response = Response()
+    response.status_code = status
+    response._content = body.encode()
+    token = make_mock_token(auth_time=0, expires=3600)
+    token.refresh_token.side_effect = HTTPError(response=response)
+    with patch("galaxy.authnz.psa_authnz.on_the_fly_config"):
+        psa_authnz.refresh(make_mock_trans(), token)
 
 
 @pytest.mark.parametrize(
