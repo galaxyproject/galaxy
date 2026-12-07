@@ -53,4 +53,39 @@ describe("JobDetails", () => {
             expect(wrapper.findComponent({ name }).exists()).toBe(false),
         );
     });
+
+    it("keeps the loaded job mounted when a later poll fails", async () => {
+        vi.useFakeTimers();
+        let calls = 0;
+        server.use(
+            http.get("/api/jobs/{job_id}", ({ response }) => {
+                calls++;
+                if (calls === 1) {
+                    return response.untyped(HttpResponse.json({ id: "job1", state: "running" }));
+                }
+                return response.untyped(HttpResponse.json({ err_msg: "Bad gateway" }, { status: 502 }));
+            }),
+        );
+        const wrapper = mount(JobDetails as object, {
+            props: { jobId: "job1" },
+            global: {
+                ...localVue,
+                plugins: [createTestingPinia({ createSpy: vi.fn, stubActions: false })],
+                stubs: { JobInformation: true, JobParameters: true, JobMetrics: true },
+            },
+        });
+        await flushPromises();
+        const parameters = wrapper.findComponent({ name: "JobParameters" });
+        expect(parameters.exists()).toBe(true);
+
+        await vi.advanceTimersByTimeAsync(1000);
+        await flushPromises();
+
+        expect(calls).toBeGreaterThan(1);
+        expect(wrapper.text()).not.toContain("Bad gateway");
+        // Same instance: the failed poll didn't remount the children
+        expect(wrapper.findComponent({ name: "JobParameters" }).vm).toBe(parameters.vm);
+        wrapper.unmount();
+        vi.useRealTimers();
+    });
 });

@@ -36,13 +36,7 @@ const remoteHost = computed(() => (props.job && "remote_host" in props.job ? (pr
 </script>
 
 <template>
-    <GAlert v-if="loadError" variant="danger">
-        {{ errorMessageAsString(loadError, "Failed to load job") }}
-    </GAlert>
-    <GAlert v-else-if="id && !job" variant="info">
-        <LoadingSpan message="Loading job" />
-    </GAlert>
-    <div v-else-if="id">
+    <div v-if="id && job">
         <JobHeader v-if="props.showHeader" :job-id="id" :job="job" />
         <JobInformation :job-id="id" include-times :invocation-id="invocationId">
             <template v-slot:extra-code-rows>
@@ -59,6 +53,12 @@ const remoteHost = computed(() => (props.job && "remote_host" in props.job ? (pr
         <Heading id="job-metrics-heading" h1 separator inline size="md"> Job Metrics </Heading>
         <JobMetrics :job-id="id" :include-title="false" />
     </div>
+    <GAlert v-else-if="loadError" variant="danger">
+        {{ errorMessageAsString(loadError, "Failed to load job") }}
+    </GAlert>
+    <GAlert v-else-if="id" variant="info">
+        <LoadingSpan message="Loading job" />
+    </GAlert>
 </template>
 
 <style scoped>
