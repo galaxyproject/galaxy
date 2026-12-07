@@ -6,8 +6,9 @@ import { setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { reactive } from "vue";
 
-import type { DCESummary, HDASummary, HDCASummary, HistorySummary } from "@/api";
+import type { DCESummary, HDASummary, HDCASummary, HistorySummary, RegisteredUser } from "@/api";
 import { useServerMock } from "@/api/client/__mocks__";
+import { useUserStore } from "@/stores/userStore";
 
 import CollectionPanel from "./CollectionPanel.vue";
 import ListingLayout from "@/components/History/Layout/ListingLayout.vue";
@@ -18,8 +19,11 @@ const { server, http } = useServerMock();
 
 const NUM_ELEMENTS = 3;
 
+let pinia: ReturnType<typeof createTestingPinia>;
 let elementsState = "running";
+let annotation: string | null = null;
 const fetchElementsSpy = vi.fn();
+const updateSpy = vi.fn();
 
 const history: HistorySummary = {
     id: "history-id",
@@ -94,6 +98,23 @@ function mountPanel(collection: HDCASummary) {
     });
 }
 
+// Renders the details editor, for the owner of the history.
+function mountEditablePanel(collection: HDCASummary) {
+    useUserStore().currentUser = { id: "user-id", email: "user@example.org" } as RegisteredUser;
+    return shallowMount(CollectionPanel as object, {
+        localVue,
+        pinia,
+        propsData: { history, selectedCollections: [collection] },
+        stubs: {
+            CollectionDetails: false,
+            DetailsLayout: false,
+            GButton: false,
+            GFormInput: false,
+            BFormTextarea: false,
+        },
+    });
+}
+
 async function waitForFetch() {
     // Element fetches are throttled by the store's queue.
     await vi.advanceTimersByTimeAsync(1500);
@@ -108,10 +129,23 @@ function renderedStates(wrapper: ReturnType<typeof mountPanel>) {
 describe("CollectionPanel", () => {
     beforeEach(() => {
         vi.useFakeTimers();
-        setActivePinia(createTestingPinia({ createSpy: vi.fn, stubActions: false }));
+        pinia = createTestingPinia({ createSpy: vi.fn, stubActions: false });
+        setActivePinia(pinia);
         elementsState = "running";
+        annotation = null;
         fetchElementsSpy.mockClear();
+        updateSpy.mockClear();
         server.use(
+            http.get("/api/dataset_collections/{hdca_id}", ({ response }) =>
+                response(200).json({ ...mockCollection(), elements: [], annotation }),
+            ),
+            http.put("/api/histories/{history_id}/contents/{type}s/{id}", async ({ request, response }) => {
+                const body = await request.json();
+                updateSpy(body);
+                // Like the server, the response holds the annotation only when the request changed it.
+                const changed = "annotation" in body ? { annotation: body.annotation ?? null } : {};
+                return response(200).json({ ...mockCollection(), elements: [], ...changed });
+            }),
             http.get("/api/dataset_collections/{hdca_id}/contents/{parent_id}", ({ response }) => {
                 fetchElementsSpy();
                 return response(200).json(Array.from({ length: NUM_ELEMENTS }, (_, i) => mockElement(i)));
@@ -155,5 +189,66 @@ describe("CollectionPanel", () => {
 
         expect(fetchElementsSpy).toHaveBeenCalledTimes(2);
         expect(renderedStates(wrapper)).toEqual(["ok", "ok", "ok"]);
+    });
+
+    it("shows the annotation of the opened collection", async () => {
+        annotation = "Reads after trimming";
+        const wrapper = mountEditablePanel(mockCollection());
+        await waitForFetch();
+
+        expect(wrapper.get("[data-description='annotation value']").text()).toBe("Reads after trimming");
+    });
+
+    it("offers the annotation for editing only once it has loaded", async () => {
+        annotation = "Reads after trimming";
+        const wrapper = mountEditablePanel(mockCollection());
+        await wrapper.get("[data-description='editor toggle']").trigger("click");
+        // Saving from an editor opened now would replace an annotation the user has not seen.
+        expect(wrapper.find("[data-description='annotation input']").exists()).toBe(false);
+
+        await waitForFetch();
+        const input = wrapper.get("[data-description='annotation input']").element as HTMLTextAreaElement;
+        expect(input.value).toBe("Reads after trimming");
+    });
+
+    it("does not offer the annotation for editing when it could not be loaded", async () => {
+        server.use(
+            http.get("/api/dataset_collections/{hdca_id}", ({ response }) =>
+                response("5XX").json({ err_msg: "unavailable", err_code: 500 }, { status: 500 }),
+            ),
+        );
+        const wrapper = mountEditablePanel(mockCollection());
+        await waitForFetch();
+        await wrapper.get("[data-description='editor toggle']").trigger("click");
+
+        expect(wrapper.find("[data-description='annotation input']").exists()).toBe(false);
+    });
+
+    it("saves an edited annotation and shows it", async () => {
+        const wrapper = mountEditablePanel(mockCollection());
+        await waitForFetch();
+        expect(wrapper.find("[data-description='annotation value']").exists()).toBe(false);
+
+        await wrapper.get("[data-description='editor toggle']").trigger("click");
+        await wrapper.get("[data-description='annotation input']").setValue("Reads after trimming");
+        await wrapper.get("[data-description='editor save button']").trigger("click");
+        await waitForFetch();
+
+        expect(updateSpy).toHaveBeenCalledWith({ annotation: "Reads after trimming" });
+        expect(wrapper.get("[data-description='annotation value']").text()).toBe("Reads after trimming");
+    });
+
+    it("keeps the annotation when only the name is saved", async () => {
+        annotation = "Reads after trimming";
+        const wrapper = mountEditablePanel(mockCollection());
+        await waitForFetch();
+
+        await wrapper.get("[data-description='editor toggle']").trigger("click");
+        await wrapper.get("[data-description='name input']").setValue("trimmed reads");
+        await wrapper.get("[data-description='editor save button']").trigger("click");
+        await waitForFetch();
+
+        expect(updateSpy).toHaveBeenCalledWith({ name: "trimmed reads" });
+        expect(wrapper.get("[data-description='annotation value']").text()).toBe("Reads after trimming");
     });
 });

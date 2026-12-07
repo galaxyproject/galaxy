@@ -1450,6 +1450,11 @@ class HDCADetailed(HDCASummary):
         None,
         description="Encoded ID for the ICJ object describing the collection of jobs corresponding to this collection",
     )
+    annotation: str | None = Field(
+        None,
+        title="Annotation",
+        description="An annotation to provide details or to help understand the purpose and usage of this item.",
+    )
     column_definitions: SampleSheetColumnDefinitions | None = Field(
         None,
         description="Column data associated with each element of this collection.",

@@ -15775,6 +15775,11 @@ export interface components {
          */
         HDCACustom: {
             /**
+             * Annotation
+             * @description An annotation to provide details or to help understand the purpose and usage of this item.
+             */
+            annotation?: string | null;
+            /**
              * Dataset Collection ID
              * @example 0123456789ABCDEF
              */
@@ -15946,6 +15951,11 @@ export interface components {
          * @description History Dataset Collection Association detailed information.
          */
         HDCADetailed: {
+            /**
+             * Annotation
+             * @description An annotation to provide details or to help understand the purpose and usage of this item.
+             */
+            annotation?: string | null;
             /**
              * Dataset Collection ID
              * @example 0123456789ABCDEF
