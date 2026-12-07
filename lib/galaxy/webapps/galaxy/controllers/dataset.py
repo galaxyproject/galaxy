@@ -163,7 +163,7 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
             return message
 
         if self._can_access_dataset(trans, data):
-            # Only permissions can be edited while the dataset is uploaded.
+            # Only permissions can be edited while the dataset is being uploaded.
             uploading = self._is_being_uploaded(trans, data)
             # Name, info and annotation can always be edited; the rest waits for jobs using the dataset to finish.
             in_use = uploading or self._is_in_use(data)
