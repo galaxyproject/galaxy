@@ -6,6 +6,7 @@ from a local file. Nothing here needs a filesystem shared between Galaxy hosts.
 """
 
 import logging
+import os
 from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import (
@@ -155,7 +156,9 @@ class JobObjectStagingManager:
         write_cache = kind != "extra_file"
         if (stream := self._object_store.get_data_stream(obj, write_cache=write_cache, **path_kwargs)) is not None:
             return StagedInput(size=size, stream=stream)
-        if kind == "extra_file":
+        if kind == "extra_file" and not os.path.exists(
+            self._object_store.get_filename(obj, sync_cache=False, **path_kwargs)
+        ):
             # Pulls the whole directory, so the file is not cached alone. A directory already cached in part
             # (single file views do that) is taken as it is, and the file then pulled alone, as those views do.
             self._object_store.get_filename(dataset, dir_only=True, extra_dir=path_kwargs["extra_dir"])

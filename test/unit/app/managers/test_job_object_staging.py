@@ -584,3 +584,21 @@ def test_extra_file_missing_from_a_directory_already_cached_in_part_is_pulled_al
     with open(staged.path, "rb") as f:
         assert f.read() == EXTRA_FILES["Sequences"]
     assert _files_under(cached_directory) == sorted(EXTRA_FILES)
+
+
+def test_cached_extra_file_is_served_without_pulling_its_directory(app, unstreamable_store):
+    # Each extra file is staged with its own request: resolving the whole directory each time adds up.
+    hda = _stored_hda(app)
+    _extra_files_in_the_store(unstreamable_store, hda, EXTRA_FILES)
+    path_kwargs = _dataset(hda).extra_file_object_store_path_kwargs("Sequences")
+    unstreamable_store.get_filename(_dataset(hda), **path_kwargs)
+    job = _running_job(app, hda)
+    manager = JobObjectStagingManager(app.model.session, unstreamable_store, app.security)
+
+    with mock.patch.object(unstreamable_store, "get_filename", wraps=unstreamable_store.get_filename) as get_filename:
+        staged = manager.staged_input(**_signed(app, job, "extra_file", _dataset(hda).id, path="Sequences"))
+
+    assert staged.path is not None
+    with open(staged.path, "rb") as f:
+        assert f.read() == EXTRA_FILES["Sequences"]
+    assert not [call for call in get_filename.call_args_list if call.kwargs.get("dir_only")]
