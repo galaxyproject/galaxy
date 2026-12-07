@@ -554,12 +554,14 @@ class ToolPatchDatabase:
     def _shadowed_source(
         self, c: PatchCollection, key: PatchKey, changeset: Optional[str], current: _Input
     ) -> Optional[_CheckSource]:
-        """A shadowed collection's file for the tool: its override for the changeset when that is for this
-        content, else its version file. Its ops don't run, so whether they would apply doesn't matter."""
+        """A shadowed collection's file for the tool, as the supplier would select it: its override for the
+        changeset when that is for this content and loads or holds checks that validate on their own, else its
+        version file. Its ops don't run, so whether they would apply doesn't matter."""
         override_rel = c.override_for(key, changeset)
         if override_rel is not None:
             source = self._check_source(c, override_rel, True, current)
-            if source is not None:
+            # an override that fails to load gives way to the version file, as for the supplier, unless its checks run
+            if source is not None and (source.patch is not None or source.checks):
                 return source
         version_rel = c.version_file(key)
         return self._check_source(c, version_rel, False, current) if version_rel is not None else None

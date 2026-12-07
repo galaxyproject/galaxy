@@ -3677,15 +3677,21 @@ def test_a_shadowed_state_takes_the_files_security_kind_or_its_first(
     assert [(s.state, s.kind, s.checks) for s in patch_states(patched)] == [("shadowed", kind, None)]
 
 
-@pytest.mark.parametrize("override_for", ["this_content", "other_content", "any_content"])
+@pytest.mark.parametrize(
+    "override_for", ["this_content", "other_content", "any_content", "broken", "broken_with_checks"]
+)
 def test_a_shadowed_collection_runs_the_checks_of_its_file_for_this_changeset(
     tmp_path: Path, override_for: str
 ) -> None:
     tool = shed_repo_tool(tmp_path)
-    sha256 = {"this_content": sha256_text(tool.to_string()), "other_content": "0" * 64, "any_content": None}
-    advisory = {**PARTIAL_FIX_ADVISORY, "expanded_sha256": sha256[override_for]}
+    sha256 = {"this_content": sha256_text(tool.to_string()), "other_content": "0" * 64}
+    advisory = {**PARTIAL_FIX_ADVISORY, "expanded_sha256": sha256.get(override_for)}
     override_check = {"present": {"path": "help", "pattern": "never", "reason": "from the override"}}
     override = security_doc(OVERRIDE_OP, checks=[override_check], advisory={k: v for k, v in advisory.items() if v})
+    if override_for.startswith("broken"):
+        # an override that fails to load (an unknown op key); an invalid check leaves it no checks of its own
+        broken_checks = [override_check] if override_for == "broken_with_checks" else [{"absent": {"path": "help"}}]
+        override = {**override, "ops": [{**OVERRIDE_OP, "note": "x"}], "checks": broken_checks}
     version_check = {"present": {"path": "help", "pattern": "never", "reason": "from the version file"}}
     first = write_collection(tmp_path / "first", {f"{SHED_PROBE}.yml": security_doc(QUOTE_LABEL)}, name="first")
     second = write_collection(
@@ -3701,7 +3707,8 @@ def test_a_shadowed_collection_runs_the_checks_of_its_file_for_this_changeset(
     # only the shadowed collection has overrides, and its override decides which checks run
     assert db.changeset_for(SHED_KEY, str(tool.source_path)) == NODE_HEX
     *_, exposed = patch_states(patched)
-    from_override = override_for != "other_content"
+    # an override that doesn't load and has no checks of its own gives way to the version file, as for the supplier
+    from_override = override_for not in ("other_content", "broken")
     assert exposed.failed_checks == ["from the override" if from_override else "from the version file"]
     assert exposed.path == (f"patches/{OVERRIDE_REL}" if from_override else f"patches/{SHED_PROBE}.yml")
 
