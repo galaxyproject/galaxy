@@ -1302,6 +1302,8 @@ class Tool(AbstractTool, UsesDictVisibleKeys, MaybeToolParameterBundle):
     tool_type = "default"
     requires_setting_metadata = True
     produces_entry_points = False
+    # Collection inputs accept null (skipped) elements, e.g. from conditional mapped-over steps.
+    accepts_null_elements = False
     default_tool_action = DefaultToolAction
     tool_action: ToolAction
     tool_type_local = False
@@ -4686,6 +4688,7 @@ class FilterEmptyDatasetsTool(FilterDatasetsTool):
 class FilterNullTool(FilterDatasetsTool):
     tool_type = "filter_null"
     require_dataset_ok = True
+    accepts_null_elements = True
 
     @staticmethod
     def element_is_valid(element: model.DatasetCollectionElement):

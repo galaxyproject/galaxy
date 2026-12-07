@@ -606,16 +606,19 @@ export class InputParameterTerminal extends BaseInputTerminal {
 
 interface InputCollectionTerminalArgs extends InputTerminalArgs {
     collection_types: string[] | null;
+    accepts_null_elements?: boolean;
 }
 
 export class InputCollectionTerminal extends BaseInputTerminal {
     collection: boolean;
     collectionTypes: CollectionTypeDescriptor[];
+    acceptsNullElements: boolean;
 
     constructor(attr: InputCollectionTerminalArgs) {
         super(attr);
         this.multiple = false;
         this.collection = true;
+        this.acceptsNullElements = Boolean(attr.accepts_null_elements);
         this.collectionTypes = attr.collection_types
             ? attr.collection_types.map((collectionType) => new CollectionTypeDescription(collectionType))
             : [];
@@ -646,13 +649,12 @@ export class InputCollectionTerminal extends BaseInputTerminal {
         return this.collectionTypes.map((t) => this.localMapOver.append(t));
     }
     _producesAcceptableDatatypeAndOptionalness(other: BaseOutputTerminal) {
-        // Mapping creates a collection even if individual jobs are skipped or
-        // omit an optional output. A collection input can consume those null
-        // elements (for example, Filter null elements). If this input maps over
-        // every dimension created by the producer, however, it receives an
-        // optional element rather than the enclosing collection.
+        // A mapped-over optional output is a collection that exists but may hold
+        // null elements from skipped jobs. Inputs that accept null elements (Filter
+        // null elements) can take that enclosing collection, but not the individual
+        // elements, which they receive when they map over every producer dimension.
         const inputMapOver = this._effectiveMapOver(this._otherCollectionType(other));
-        if (other.mapOver.rank > inputMapOver.rank) {
+        if (this.acceptsNullElements && other.mapOver.rank > inputMapOver.rank) {
             return this._producesAcceptableDatatype(other);
         }
         return super._producesAcceptableDatatypeAndOptionalness(other);
@@ -1052,6 +1054,7 @@ export function terminalFactory<T extends TerminalSourceAndInvalid>(
                 return new InputCollectionTerminal({
                     ...terminalArgs,
                     collection_types: terminalSource.collection_types,
+                    accepts_null_elements: terminalSource.accepts_null_elements,
                     input: {
                         ...inputArgs,
                     },

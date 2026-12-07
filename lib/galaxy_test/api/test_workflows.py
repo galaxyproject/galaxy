@@ -13635,6 +13635,12 @@ outer_input:
             self._assert_status_code_is(response, 400)
             assert "omit tool_id or pass 'basecommand'" in response.json()["err_msg"]
 
+    def test_build_module_collection_inputs_accepting_null_elements(self):
+        filter_null = self.workflow_populator.build_module("tool", content_id="__FILTER_NULL__")
+        assert filter_null["inputs"][0]["accepts_null_elements"] is True
+        sort_list = self.workflow_populator.build_module("tool", content_id="__SORTLIST__")
+        assert sort_list["inputs"][0]["accepts_null_elements"] is False
+
     def _build_user_defined_workflow_dict(self, **tool_reference) -> dict[str, Any]:
         return {
             "a_galaxy_workflow": "true",

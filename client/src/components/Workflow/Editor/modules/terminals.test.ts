@@ -52,6 +52,7 @@ describe("optional elements in mapped collections", () => {
         optional = false,
         connected = true,
         extension = "txt",
+        acceptsNullElements = true,
     } = {}) {
         const stores = useStores();
         const input = {
@@ -103,6 +104,7 @@ describe("optional elements in mapped collections", () => {
                         ...input,
                         input_type: "dataset_collection",
                         collection_types: [inputCollection],
+                        accepts_null_elements: acceptsNullElements,
                         fields: [],
                         column_definitions: [],
                     },
@@ -135,6 +137,11 @@ describe("optional elements in mapped collections", () => {
         expect(rebuilt.canAccept(out).canAccept).toBe(true);
         rebuilt.connect(out);
         expect(rebuildTerminal(rebuilt).getInvalidConnectedTerminals()).toEqual([]);
+    });
+
+    it("rejects conditional mapped datasets at collection inputs that do not accept null elements", () => {
+        const { into, out } = setup({ acceptsNullElements: false });
+        expect(into.attachable(out).reason).toBe("Cannot connect an optional output to a non-optional input");
     });
 
     it("allows null elements when only the outer nested list is mapped over", () => {

@@ -236,6 +236,7 @@ class InputDescription(TypedDict):
     # dataset_collection inputs
     collection_type: NotRequired[str | None]
     collection_types: NotRequired[list[str] | None]
+    accepts_null_elements: NotRequired[bool]
     # parameter inputs
     type: NotRequired[str]
     # subworkflow inputs
@@ -3025,6 +3026,7 @@ class ToolModule(WorkflowModule):
 
         inputs: list[InputDescription] = []
         if self.tool:
+            accepts_null_elements = self.tool.accepts_null_elements
 
             def callback(input, prefixed_name, prefixed_label, value=None, **kwargs):
                 visible = not hasattr(input, "hidden") or not input.hidden
@@ -3066,6 +3068,7 @@ class ToolModule(WorkflowModule):
                                 collection_types=raw_collection_types,
                                 optional=input.optional,
                                 extensions=input.extensions,
+                                accepts_null_elements=accepts_null_elements,
                             )
                         )
                     else:
