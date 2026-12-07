@@ -12947,7 +12947,7 @@ class ToolTagAssociation(Base, ItemTagAssociation, RepresentById):
 
 # Item annotation classes.
 class ItemAnnotationAssociation:
-    """Enforce the annotation limit for legacy API and internal writes that bypass input schemas."""
+    """Enforce the annotation limits for legacy API and internal writes that bypass input schemas."""
 
     @validates("annotation")
     def validates_annotation(self, key, annotation):
@@ -12955,6 +12955,9 @@ class ItemAnnotationAssociation:
             raise galaxy.exceptions.RequestParameterInvalidException(
                 f"Annotation too large ({size}), maximum allowed length ({MAX_ANNOTATION_SIZE})."
             )
+        if annotation is not None and "\x00" in annotation:
+            # PostgreSQL text can't hold U+0000.
+            raise galaxy.exceptions.RequestParameterInvalidException("Annotation can't contain U+0000.")
         return annotation
 
 
