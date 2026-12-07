@@ -15,12 +15,14 @@ from urllib.parse import (
 import jwt
 from jwt import InvalidTokenError
 from msal import ConfidentialClientApplication
+from requests import HTTPError
 from social_core.actions import (
     do_auth,
     do_complete,
     do_disconnect,
 )
 from social_core.backends.utils import get_backend
+from social_core.exceptions import AuthTokenError
 from social_core.pipeline.user import (
     create_user as social_create_user,
     get_username as social_core_get_username,
@@ -89,6 +91,17 @@ if TYPE_CHECKING:
     from galaxy.webapps.base.webapp import GalaxyWebTransaction
 
 log = logging.getLogger(__name__)
+
+
+def is_rejected_grant(response) -> bool:
+    """Whether the token endpoint definitively rejected the refresh token."""
+    if response is None or response.status_code != 400:
+        return False
+    try:
+        body = response.json()
+    except ValueError:
+        return False
+    return isinstance(body, dict) and body.get("error") == "invalid_grant"
 
 
 def locate_token_expiration(extra_data):
@@ -361,7 +374,15 @@ class PSAAuthnz(IdentityProvider):
                 self.refresh_azure(user_authnz_token)
             else:
                 strategy = Strategy(trans.request, trans.session, Storage, self.config)
-                user_authnz_token.refresh_token(strategy)
+                try:
+                    user_authnz_token.refresh_token(strategy)
+                except HTTPError as error:
+                    if is_rejected_grant(error.response):
+                        raise AuthTokenError(
+                            user_authnz_token.get_backend_instance(strategy),
+                            "The identity provider rejected the refresh token",
+                        ) from error
+                    raise
             return True
         return False
 
