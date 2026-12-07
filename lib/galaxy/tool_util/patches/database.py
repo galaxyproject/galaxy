@@ -20,6 +20,7 @@ from typing import (
     Final,
     get_args,
     List,
+    NamedTuple,
     Optional,
     Sequence,
     Set,
@@ -196,12 +197,19 @@ class _Input:
         return self._sha256
 
 
+class _FileRef(NamedTuple):
+    """A collection's file for a key: its path in the collection, and whether it is a per-changeset override."""
+
+    rel: str
+    override: bool
+
+
 @dataclass
 class _FileResult:
     states: List[PatchState]
     tree: Optional[ElementTree]
-    # the file these states come from or, without states, the last file tried: (its path, whether an override)
-    source: Optional[Tuple[str, bool]] = None
+    # the file these states come from or, without states, the last file tried
+    source: Optional[_FileRef] = None
 
 
 @dataclass(frozen=True)
@@ -379,7 +387,9 @@ class ToolPatchDatabase:
             )
         loaded_root = (result.tree if result.tree is not None else current.tree).getroot()
         states = self._supplier_states(supplier, key, result, current, loaded_root, others)
-        states += self._shadowed_states(others, supplier, key, changeset, current, loaded_root, bool(result.states))
+        states += self._shadowed_states(
+            others, supplier, key, changeset, current, loaded_root, supplier_reported=bool(result.states)
+        )
         exposed = [state for state in states if state.state == EXPOSED]
         if exposed:
             self._warn_exposed(key, exposed)
@@ -439,13 +449,14 @@ class ToolPatchDatabase:
             if result is not None and _override_usable(result.states):
                 return result
             if version_rel is None:
-                return result or _FileResult([], None, (override_rel, True))
+                return result or _FileResult([], None, _FileRef(override_rel, override=True))
             log.info(
                 "tool patches: %s override %s not used, falling back to %s", key_string(key), override_rel, version_rel
             )
         if version_rel is None:
             return _FileResult([], None)
-        return self._apply_file(c, key, version_rel, current, scripts) or _FileResult([], None, (version_rel, False))
+        tried = _FileRef(version_rel, override=False)
+        return self._apply_file(c, key, version_rel, current, scripts) or _FileResult([], None, tried)
 
     def _apply_file(
         self,
@@ -505,7 +516,7 @@ class ToolPatchDatabase:
         advisory_kind = patch.advisory_kind
         if file_advisory is not None and advisory_kind is not None and advisory_kind not in {u.kind for u in units}:
             states.append(state(advisory_kind, ADVISORY, advisory=file_advisory))
-        return _FileResult(states, tree if tree is not current.tree else None, (rel, override))
+        return _FileResult(states, tree if tree is not current.tree else None, _FileRef(rel, override))
 
     def _state(
         self,
@@ -531,11 +542,13 @@ class ToolPatchDatabase:
 
     # --- checks ---
 
-    def _check_source(self, c: PatchCollection, rel: str, override: bool, current: _Input) -> Optional[_CheckSource]:
-        """The file at rel as a source of checks: None when it can't be read, or is an override for other content.
+    def _check_source(self, c: PatchCollection, ref: _FileRef, current: _Input) -> Optional[_CheckSource]:
+        """The file ``ref`` names as a source of checks: None when it can't be read, or is an override for other
+        content.
 
         A file that fails to load still gives the checks it holds when they validate on their own.
         """
+        rel = ref.rel
         loaded = c.load(rel)
         if loaded is not None:
             patch = loaded.patch
@@ -547,7 +560,7 @@ class ToolPatchDatabase:
                 return None
             expected_sha256 = unloaded.expanded_sha256
             source = _CheckSource(c, rel, unloaded.sha256, None, unloaded.checks or [])
-        if override and expected_sha256 and expected_sha256 != current.sha256():
+        if ref.override and expected_sha256 and expected_sha256 != current.sha256():
             return None
         return source
 
@@ -559,12 +572,14 @@ class ToolPatchDatabase:
         version file. Its ops don't run, so whether they would apply doesn't matter."""
         override_rel = c.override_for(key, changeset)
         if override_rel is not None:
-            source = self._check_source(c, override_rel, True, current)
+            source = self._check_source(c, _FileRef(override_rel, override=True), current)
             # an override that fails to load gives way to the version file, as for the supplier, unless its checks run
             if source is not None and (source.patch is not None or source.checks):
                 return source
         version_rel = c.version_file(key)
-        return self._check_source(c, version_rel, False, current) if version_rel is not None else None
+        if version_rel is None:
+            return None
+        return self._check_source(c, _FileRef(version_rel, override=False), current)
 
     def _supplier_states(
         self,
@@ -578,7 +593,7 @@ class ToolPatchDatabase:
         """The supplier's states, its security unit's with the outcome of its file's checks, then ``exposed`` when
         they fail. Each names the shadowed collections."""
         states = result.states
-        source = self._check_source(c, *result.source, current) if result.source else None
+        source = self._check_source(c, result.source, current) if result.source else None
         if source is not None and source.checks:
             failed = failed_checks(loaded_root, source.checks)
             states = [s.model_copy(update=_checks_fields(failed)) if s.kind == SECURITY else s for s in states]
@@ -597,6 +612,7 @@ class ToolPatchDatabase:
         changeset: Optional[str],
         current: _Input,
         loaded_root: etree._Element,
+        *,
         supplier_reported: bool,
     ) -> List[PatchState]:
         """``exposed`` for each shadowed file whose checks fail; when the supplier reported nothing, also a
