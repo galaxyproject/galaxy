@@ -88,7 +88,9 @@ onMounted(async () => {
     await nextTick();
 
     // @ts-ignore: TS2339 component method not exposed in template ref type
-    workflowGraph.value?.fitWorkflow(0.25, 1.0, 20.0);
+    if (activeNodeId.value === null) {
+        workflowGraph.value?.fitWorkflow(0.25, 1.0, 20.0);
+    }
 });
 
 // Equivalent to onMounted; this is where the graph is initialized. The graph then follows the
@@ -136,6 +138,9 @@ const initialPosition = computed(() => ({
 }));
 
 const activeStep = computed(() => (activeNodeId.value !== null ? props.workflow.steps[activeNodeId.value] : undefined));
+const activeInvocationStep = computed(() =>
+    props.invocation.steps.find((step) => step.order_index === activeNodeId.value),
+);
 
 /** Updates and loads the invocation graph */
 async function loadGraph() {
@@ -260,7 +265,7 @@ function toggleDetailedView() {
                         class="mr-2"
                         :workflow-step="activeStep"
                         :graph-step="steps[activeNodeId]"
-                        :invocation-step="props.invocation.steps[activeNodeId]" />
+                        :invocation-step="activeInvocationStep" />
                     <div class="d-flex flex-gapx-1">
                         <GButton
                             v-if="!props.fitToPage"
@@ -334,7 +339,7 @@ function toggleDetailedView() {
                             class="mr-2"
                             :workflow-step="activeStep"
                             :graph-step="steps[activeNodeId]"
-                            :invocation-step="props.invocation.steps[activeNodeId]" />
+                            :invocation-step="activeInvocationStep" />
                     </template>
                     <div :id="stepModalTargetId" />
                 </GModal>
