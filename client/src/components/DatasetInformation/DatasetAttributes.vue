@@ -52,22 +52,23 @@ const showAutodetect = computed(() => !metadataDisabled.value || inUse.value);
 const attributesInUseMessage = computed(() =>
     uploading.value ? localize(UPLOADING_MESSAGE) : localize(IN_USE_METADATA_MESSAGE),
 );
-const uploadingTitle = computed(() => (uploading.value ? localize(UPLOADING_MESSAGE) : undefined));
-const inUseTitle = computed(() => (inUse.value ? localize(IN_USE_MESSAGE) : undefined));
+// Buttons only show these titles while they are disabled.
+const uploadingTitle = localize(UPLOADING_MESSAGE);
+const inUseTitle = localize(IN_USE_MESSAGE);
 const showDatatypesTab = computed(
     () =>
         (!datasetAttributes.value["conversion_disable"] || !datasetAttributes.value["datatype_disable"]) &&
         showAutodetect.value,
 );
-// With no datatype change offered, a dataset that is ready can still be converted, so nothing here waits for the job.
-const showDatatypesInUseMessage = computed(
-    () => inUse.value && (metadataDisabled.value || !datasetAttributes.value["datatype_disable"]),
-);
-const datatypesInUseMessage = computed(() =>
-    metadataDisabled.value || datasetAttributes.value["conversion_disable"]
+const datatypesInUseMessage = computed(() => {
+    // With no datatype change offered, a dataset that is ready can still be converted, so nothing here waits for the job.
+    if (!inUse.value || (!metadataDisabled.value && datasetAttributes.value["datatype_disable"])) {
+        return undefined;
+    }
+    return metadataDisabled.value || datasetAttributes.value["conversion_disable"]
         ? localize(IN_USE_MESSAGE)
-        : localize(IN_USE_DATATYPE_MESSAGE),
-);
+        : localize(IN_USE_DATATYPE_MESSAGE);
+});
 
 function onAttribute(data: object) {
     formData.value["attribute"] = data;
@@ -186,7 +187,7 @@ onMounted(async () => {
                         {{ localize("Datatypes") }}
                     </template>
 
-                    <GAlert v-if="showDatatypesInUseMessage" class="dataset-attributes-in-use" variant="info" show>
+                    <GAlert v-if="datatypesInUseMessage" class="dataset-attributes-in-use" variant="info" show>
                         {{ datatypesInUseMessage }}
                     </GAlert>
 

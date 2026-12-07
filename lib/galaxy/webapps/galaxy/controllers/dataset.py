@@ -39,6 +39,7 @@ from galaxy.model.item_attrs import (
     UsesItemRatings,
 )
 from galaxy.structured_app import StructuredApp
+from galaxy.tools import DataSourceTool
 from galaxy.util import sanitize_text
 from galaxy.util.sanitize_html import sanitize_html
 from galaxy.util.zipstream import ZipstreamWrapper
@@ -53,7 +54,9 @@ from ..api import depends
 
 log = logging.getLogger(__name__)
 
-UNFINISHED_UPLOAD_JOB_STATES = (*Job.non_ready_states, Job.states.PAUSED)
+# A paused job still runs once resumed.
+UNFINISHED_JOB_STATES = (*Job.non_ready_states, Job.states.PAUSED)
+UNFINISHED_DATASET_STATES = (*Dataset.non_ready_states, Dataset.states.PAUSED)
 
 comptypes = []
 
@@ -346,6 +349,11 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
         if message:
             return message
 
+        if operation in ("datatype", "datatype_detect", "autodetect") and self._is_in_use(data):
+            # Checked here because copies of a running job's outputs pass the managers' in-use checks.
+            raise MessageException(
+                "This dataset is currently being used as input or output. You cannot change its datatype or metadata until the jobs have completed or you have canceled them."
+            )
         if operation == "attributes":
             # The user clicked the Save button on the 'Edit Attributes' form
             if self._is_being_uploaded(trans, data):
@@ -376,11 +384,6 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
                 message = "Attributes updated, but metadata could not be changed because this dataset is currently being used as input or output. You must cancel or wait for these jobs to complete before changing metadata."
                 status = "warning"
             trans.sa_session.commit()
-        elif operation in ("datatype", "datatype_detect", "autodetect") and self._is_in_use(data):
-            # Checked here because copies of a running job's outputs pass the managers' in-use checks.
-            raise MessageException(
-                "This dataset is currently being used as input or output. You cannot change its datatype or metadata until the jobs have completed or you have canceled them."
-            )
         elif operation == "datatype":
             # The user clicked the Save button on the 'Change data type' form
             datatype = payload.get("datatype")
@@ -440,18 +443,18 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
         if data.state == Dataset.states.UPLOAD:
             return True
         job = data.dataset.job if data.dataset else None
-        # A paused upload still runs once resumed; one that failed or was stopped never will.
-        if not job or job.state not in UNFINISHED_UPLOAD_JOB_STATES:
+        # An upload that failed or was stopped never finishes.
+        if not job or job.state not in UNFINISHED_JOB_STATES:
             return False
         if job.tool_id in ("__DATA_FETCH__", "upload1"):
             return True
         tool = trans.app.toolbox.get_tool(job.tool_id, tool_version=job.tool_version)
-        return bool(tool) and tool.tool_type in ("data_source", "data_source_async")
+        return isinstance(tool, DataSourceTool)
 
     @staticmethod
     def _is_in_use(data: HistoryDatasetAssociation) -> bool:
         # Copies of a job's outputs have no job association of their own, so their state is checked too.
-        return data.state in (*Dataset.non_ready_states, Dataset.states.PAUSED) or not data.ok_to_edit_metadata()
+        return data.state in UNFINISHED_DATASET_STATES or not data.ok_to_edit_metadata()
 
     def _get_dataset_for_edit(self, trans: GalaxyWebTransaction, dataset_id):
         if dataset_id is not None:

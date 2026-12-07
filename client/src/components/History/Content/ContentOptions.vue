@@ -52,10 +52,11 @@ const editButtonTitle = computed(() =>
     editDisabled.value ? `This ${props.isDataset ? "dataset" : "collection"} is not yet editable.` : "Edit attributes",
 );
 // A dataset's name and info can be edited while its job runs; a collection's edits change its datasets' metadata.
-const editDisabledStates = computed(() =>
-    props.isDataset ? ["discarded", "upload"] : ["discarded", "new", "upload", "queued", "running", "waiting"],
+const DATASET_EDIT_DISABLED_STATES = ["discarded", "upload"];
+const COLLECTION_EDIT_DISABLED_STATES = [...DATASET_EDIT_DISABLED_STATES, "new", "queued", "running", "waiting"];
+const editDisabled = computed(() =>
+    (props.isDataset ? DATASET_EDIT_DISABLED_STATES : COLLECTION_EDIT_DISABLED_STATES).includes(props.state),
 );
-const editDisabled = computed(() => editDisabledStates.value.includes(props.state));
 const editUrl = computed(() => prependPath(props.itemUrls.edit));
 const displayUrl = computed(() => (props.itemUrls.display ? prependPath(props.itemUrls.display) : undefined));
 
