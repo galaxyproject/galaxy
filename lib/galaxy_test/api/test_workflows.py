@@ -5826,6 +5826,38 @@ steps:
             content = self.dataset_populator.get_history_dataset_content(history_id, hid=2)
             assert content.split() == ["a"], content
 
+    @skip_without_tool("repeat_in_repeat")
+    @pytest.mark.parametrize("fill_defaults", [False, True])
+    def test_repeat_in_repeat_connections(self, fill_defaults):
+        workflow_id = self.workflow_populator.upload_yaml_workflow(
+            """
+class: GalaxyWorkflow
+inputs:
+  first: data
+  second: data
+  third: data
+steps:
+  nested:
+    tool_id: repeat_in_repeat
+    in:
+      outer_0|inner_0|input1: first
+      outer_0|inner_1|input1: second
+      outer_1|inner_0|input1: third
+""",
+            fill_defaults=fill_defaults,
+        )
+        with self.dataset_populator.test_history() as history_id:
+            datasets = [
+                self.dataset_populator.new_dataset(history_id, content=f"{c}\n", wait=True) for c in ("a", "b", "c")
+            ]
+            self.workflow_populator.invoke_workflow_and_wait(
+                workflow_id,
+                history_id=history_id,
+                inputs={str(i): self._ds_entry(d) for i, d in enumerate(datasets)},
+            )
+            content = self.dataset_populator.get_history_dataset_content(history_id, hid=4)
+            assert content.split() == ["a", "b", "c"], content
+
     def test_run_subworkflow_with_required_input_with_default_unconnected(self):
         """Test subworkflow with required parameter input that has default value but is unconnected.
 
