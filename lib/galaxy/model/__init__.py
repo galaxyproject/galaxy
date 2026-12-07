@@ -13677,15 +13677,21 @@ class CeleryUserRateLimit(Base):
 
 
 class InferenceUsage(Base):
-    """Inference requests and tokens per user, UTC day and plugin or agent."""
+    """Inference requests and tokens per user, UTC day, plugin or agent, model and inference source."""
 
     __tablename__ = "inference_usage"
-    __table_args__ = (UniqueConstraint("user_id", "day", "scope", name="inference_usage_user_id_day_scope_key"),)
+    __table_args__ = (
+        UniqueConstraint(
+            "user_id", "day", "scope", "model", "source", name="inference_usage_user_id_day_scope_model_source_key"
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("galaxy_user.id", ondelete="CASCADE"))
     day: Mapped[date] = mapped_column(index=True)
     scope: Mapped[str] = mapped_column(String(255))
+    model: Mapped[str] = mapped_column(String(255), default="")
+    source: Mapped[str] = mapped_column(String(255), default="")
     requests: Mapped[int] = mapped_column(default=0)
     input_tokens: Mapped[int] = mapped_column(BigInteger, default=0)
     output_tokens: Mapped[int] = mapped_column(BigInteger, default=0)

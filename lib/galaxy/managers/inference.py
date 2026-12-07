@@ -6,6 +6,7 @@ import time
 from datetime import timedelta
 from functools import partial
 from typing import Any
+from urllib.parse import urlparse
 
 import anyio
 from limits import parse_many
@@ -61,6 +62,16 @@ class InferenceGovernance:
                     return block[key]
         return default
 
+    def source(self, service: str) -> str:
+        """Names the backend a service sends to: its ``source`` setting, else the host of its base URL."""
+        if label := self.service_config(service, "source"):
+            return str(label)
+        provider = str(self.service_config(service, "model", self.config.ai_model) or "").split(":", 1)[0]
+        if provider in ("anthropic", "google"):
+            return provider
+        base_url = self.service_config(service, "api_base_url", self.config.ai_api_base_url)
+        return urlparse(base_url or "https://api.openai.com/v1").hostname or ""
+
     async def admit(self, user: User, kind: str, service: str) -> None:
         """Runs ``check`` off the event loop."""
         await anyio.to_thread.run_sync(partial(self.check, user, kind, service))
@@ -107,12 +118,14 @@ class InferenceGovernance:
         estimated: bool = False,
     ) -> None:
         """Adds a model call to the user's usage of the day and logs it."""
+        source = self.source(service)
         log.info(
-            "Inference usage: user=%s scope=%s:%s model=%s via=%s input_tokens=%s output_tokens=%s estimated=%s",
+            "Inference usage: user=%s scope=%s:%s model=%s source=%s via=%s input_tokens=%s output_tokens=%s estimated=%s",
             user_id,
             kind,
             service,
             model,
+            source,
             via,
             input_tokens,
             output_tokens,
@@ -120,12 +133,30 @@ class InferenceGovernance:
         )
         try:
             await anyio.to_thread.run_sync(
-                partial(self._add_usage, user_id, f"{kind}:{service}", input_tokens, output_tokens, estimated)
+                partial(
+                    self._add_usage,
+                    user_id,
+                    f"{kind}:{service}",
+                    model or "",
+                    source,
+                    input_tokens,
+                    output_tokens,
+                    estimated,
+                )
             )
         except Exception:
             log.exception("Failed to record inference usage.")
 
-    def _add_usage(self, user_id: int, scope: str, input_tokens: int, output_tokens: int, estimated: bool) -> None:
+    def _add_usage(
+        self,
+        user_id: int,
+        scope: str,
+        model: str,
+        source: str,
+        input_tokens: int,
+        output_tokens: int,
+        estimated: bool,
+    ) -> None:
         with self.model.new_session() as session:
             insert = postgresql_insert if session.get_bind().dialect.name == "postgresql" else sqlite_insert
             timestamp = now()
@@ -133,6 +164,8 @@ class InferenceGovernance:
                 user_id=user_id,
                 day=timestamp.date(),
                 scope=scope,
+                model=model,
+                source=source,
                 requests=1,
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,
@@ -141,7 +174,7 @@ class InferenceGovernance:
             )
             session.execute(
                 statement.on_conflict_do_update(
-                    index_elements=["user_id", "day", "scope"],
+                    index_elements=["user_id", "day", "scope", "model", "source"],
                     set_={
                         "requests": InferenceUsage.requests + statement.excluded.requests,
                         "input_tokens": InferenceUsage.input_tokens + statement.excluded.input_tokens,

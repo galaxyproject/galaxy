@@ -35,7 +35,12 @@ def _user(user_id=1):
 
 
 def _governance(inference_services=None, model=None, budget=0):
-    config = Bunch(inference_services=inference_services, ai_user_daily_token_budget=budget)
+    config = Bunch(
+        inference_services=inference_services,
+        ai_user_daily_token_budget=budget,
+        ai_model="model",
+        ai_api_base_url="https://llm.example.org/v1",
+    )
     return InferenceGovernance(cast("GalaxyAppConfiguration", config), model)
 
 
@@ -99,26 +104,46 @@ def test_valid_configuration_with_other_keys():
     _governance({"static_responses": "static.yml", "default": {"rate_limit": "10/second;100/hour"}})
 
 
-def test_record_adds_usage_per_user_day_and_scope(tmp_path):
+def test_source():
+    governance = _governance(
+        {
+            "olit": {"source": "e-infra"},
+            "jupyterlite": {"api_base_url": "http://127.0.0.1:4000/v1"},
+            "custom_tool": {"model": "anthropic:claude"},
+        }
+    )
+    assert governance.source("olit") == "e-infra"
+    assert governance.source("jupyterlite") == "127.0.0.1"
+    assert governance.source("custom_tool") == "anthropic"
+    assert governance.source("router") == "llm.example.org"
+
+
+def test_record_adds_usage_per_user_day_scope_model_and_source(tmp_path):
     model, users = _model_with_users(tmp_path, 2)
-    governance = _governance(model=model)
+    governance = _governance({"olit": {"source": "e-infra"}}, model=model)
 
     async def record():
-        await governance.record(users[0].id, PLUGIN, "session", "olit", "model", 100, 10)
-        await governance.record(users[0].id, PLUGIN, "api_key", "olit", "model", 50, 5, estimated=True)
-        await governance.record(users[0].id, AGENT, "session", "router", "model", 7, 3)
-        await governance.record(users[1].id, PLUGIN, "session", "olit", "model", 0, 0)
+        await governance.record(users[0].id, PLUGIN, "session", "olit", "big", 100, 10)
+        await governance.record(users[0].id, PLUGIN, "api_key", "olit", "big", 50, 5, estimated=True)
+        await governance.record(users[0].id, PLUGIN, "session", "olit", "small", 1, 1)
+        await governance.record(users[0].id, AGENT, "session", "router", "big", 7, 3)
+        await governance.record(users[1].id, PLUGIN, "session", "olit", None, 0, 0)
 
     asyncio.run(record())
     with model.new_session() as session:
-        rows = session.scalars(select(InferenceUsage).order_by(InferenceUsage.user_id, InferenceUsage.scope)).all()
+        rows = session.scalars(
+            select(InferenceUsage).order_by(InferenceUsage.user_id, InferenceUsage.scope, InferenceUsage.model)
+        ).all()
         assert [
-            (row.user_id, row.scope, row.requests, row.input_tokens, row.output_tokens, row.estimated) for row in rows
+            (row.user_id, row.scope, row.model, row.source, row.requests, row.input_tokens, row.output_tokens)
+            for row in rows
         ] == [
-            (users[0].id, "agent:router", 1, 7, 3, 0),
-            (users[0].id, "plugin:olit", 2, 150, 15, 1),
-            (users[1].id, "plugin:olit", 1, 0, 0, 0),
+            (users[0].id, "agent:router", "big", "llm.example.org", 1, 7, 3),
+            (users[0].id, "plugin:olit", "big", "e-infra", 2, 150, 15),
+            (users[0].id, "plugin:olit", "small", "e-infra", 1, 1, 1),
+            (users[1].id, "plugin:olit", "", "e-infra", 1, 0, 0),
         ]
+        assert [row.estimated for row in rows] == [0, 1, 0, 0]
 
 
 def test_prune_keeps_recent_days(tmp_path):
