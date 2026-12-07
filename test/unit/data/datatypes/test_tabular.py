@@ -15,6 +15,7 @@ from galaxy.datatypes.interval import (
 from galaxy.datatypes.tabular import (
     column_index_header_cell,
     CSV,
+    GeoCSV,
     MAX_DATA_LINES,
     Pileup,
     Tabular,
@@ -386,3 +387,10 @@ def test_tabular_comment_lines_unwrap_rejects_non_integer(value):
 @pytest.mark.parametrize("stored, expected", [("3", 3), (3, 3), (["7"], 7), (None, None), ("abc", "abc")])
 def test_tabular_comment_lines_wrap_converts_stored_strings(stored, expected):
     assert Tabular.metadata_spec["comment_lines"].wrap(stored, None) == expected
+
+
+def test_geocsv_sniff_quoted_header(tmp_path):
+    path = tmp_path / "test.csv"
+    with path.open("w", encoding="utf-8", newline="") as handle:
+        csv.writer(handle, quoting=csv.QUOTE_ALL).writerows([["latitude", "longitude"], ["37.7", "-122.4"]])
+    assert GeoCSV().sniff(str(path)) is True

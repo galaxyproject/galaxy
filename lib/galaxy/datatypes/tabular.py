@@ -1529,18 +1529,16 @@ class GeoCSV(CSV):
         >>> GeoCSV().sniff(fname)
         True
         """
+        is_geocsv = False
         try:
-            with open(file_prefix.filename) as f:
-                # Read first line as header
-                header = f.readline().strip()
-                if not header or "," not in header:
-                    return False
-                fields = [col.strip().lower() for col in header.split(",")]
-                has_lat = any(col in fields for col in ["lat", "latitude"])
-                has_lon = any(col in fields for col in ["lon", "lng", "longitude"])
-                return has_lat and has_lon
+            header_row = next(csv.reader(file_prefix.line_iterator(), self.dialect), [])
+            fields = [col.strip().lower() for col in header_row]
+            has_lat = any(col in fields for col in ["lat", "latitude"])
+            has_lon = any(col in fields for col in ["lon", "lng", "longitude"])
+            is_geocsv = has_lat and has_lon
         except Exception:
-            return False
+            pass
+        return is_geocsv
 
 
 @dataproviders.decorators.has_dataproviders
