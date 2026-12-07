@@ -178,7 +178,7 @@ watch(
         <div class="px-1 pt-1 pb-2">
             <DelayedInput
                 placeholder="search steps"
-                :value="currentQuery"
+                :model-value="currentQuery"
                 :delay="200"
                 @change="(v: string) => (currentQuery = v)" />
         </div>

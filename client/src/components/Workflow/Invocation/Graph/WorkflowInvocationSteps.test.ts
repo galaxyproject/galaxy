@@ -2,7 +2,7 @@ import { createTestingPinia } from "@pinia/testing";
 import { getLocalVue } from "@tests/vitest/helpers";
 import { mount, shallowMount, type VueWrapper } from "@vue/test-utils";
 import flushPromises from "flush-promises";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ref } from "vue";
 
 import WorkflowInvocationSteps from "./WorkflowInvocationSteps.vue";
@@ -69,6 +69,10 @@ beforeEach(() => {
     mocks.selection = undefined;
     getFullWorkflowCached.mockReset();
     getFullWorkflowCached.mockImplementation(async () => ({ steps: mocks.steps }));
+});
+
+afterEach(() => {
+    vi.restoreAllMocks();
 });
 
 it("shows an error when the invocation graph fails to load", async () => {
@@ -147,7 +151,7 @@ it("keeps the search and scroll position when selecting inside the filtered list
     await flushPromises();
     expect(mocks.selection.stepIndex.value).toBe(2);
     expect(wrapper.findAllComponents(WorkflowInvocationStep)).toHaveLength(1);
-    expect(search.props("value")).toBe("Step 3");
+    expect(search.props("modelValue")).toBe("Step 3");
     expect(scroll).not.toHaveBeenCalled();
     // Job and output selection from a different, already expanded card uses the same guard.
     mocks.selection.stepIndex.value = null;
@@ -156,14 +160,13 @@ it("keeps the search and scroll position when selecting inside the filtered list
     mocks.selection.stepIndex.value = 2;
     await flushPromises();
     expect(wrapper.findAllComponents(WorkflowInvocationStep)).toHaveLength(1);
-    expect(search.props("value")).toBe("Step 3");
+    expect(search.props("modelValue")).toBe("Step 3");
     expect(scroll).not.toHaveBeenCalled();
     // External navigation still reveals its target and synchronizes the input.
     mocks.selection.stepIndex.value = 0;
     await flushPromises();
     expect(wrapper.findAllComponents(WorkflowInvocationStep)).toHaveLength(3);
-    expect(search.props("value")).toBe("");
+    expect(search.props("modelValue")).toBe("");
     expect(scroll).toHaveBeenCalledOnce();
-    scroll.mockRestore();
     wrapper.unmount();
 });
