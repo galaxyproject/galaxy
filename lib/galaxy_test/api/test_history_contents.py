@@ -625,6 +625,8 @@ class TestHistoryContentsApi(ApiTestCase):
         hda1 = self._wait_for_new_hda(history_id)
         update_response = self._update(history_id, hda1["id"], dict(deleted="not valid"))
         self._assert_status_code_is(update_response, 400)
+        update_response = self._update(history_id, hda1["id"], dict(annotation="a\x00b"))
+        self._assert_status_code_is(update_response, 400)
 
     def _wait_for_new_hda(self, history_id: str):
         hda1 = self.dataset_populator.new_dataset(history_id)
