@@ -499,6 +499,32 @@ def test_unquoted_needed_from_in_yaml_is_rejected() -> None:
 
 
 @pytest.mark.parametrize(
+    "advisory",
+    [
+        pytest.param({**ADVISORY, "action": ["info"]}, id="action_list"),
+        pytest.param({**ADVISORY, "action": True}, id="action_bool"),
+        pytest.param({**ADVISORY, "vulnerable": ["unknown"]}, id="vulnerable_list"),
+        pytest.param({**ADVISORY, "code": 1}, id="code_int"),
+    ],
+)
+def test_wrongly_typed_advisory_values_still_reject_the_file(advisory: Dict[str, Any]) -> None:
+    with pytest.raises(ValidationError):
+        PatchFile.model_validate(security_doc(**ADVISORY_ONLY_NO_UPSTREAM, advisory=advisory))
+
+
+@pytest.mark.parametrize(
+    "doc",
+    [
+        pytest.param({"replace_text": {**QUOTE_LABEL["replace_text"], "note": "x"}}, id="op_body"),
+        pytest.param({**QUOTE_LABEL, "note": "x"}, id="beside_op_type"),
+    ],
+)
+def test_unknown_key_in_an_op_rejects_a_file_that_also_has_unknown_metadata(doc: Dict[str, Any]) -> None:
+    with pytest.raises(ValidationError, match="note"):
+        PatchFile.model_validate(security_doc(doc, surprise=1))
+
+
+@pytest.mark.parametrize(
     "doc",
     [
         pytest.param(
