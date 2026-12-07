@@ -573,7 +573,8 @@ def test_extra_file_missing_from_a_directory_already_cached_in_part_is_pulled_al
     # Galaxy's views of single extra files cache them one at a time, and a cached directory with any file in it is
     # taken as complete.
     hda = _stored_hda(app)
-    cached_directory = _extra_files_in_the_store(unstreamable_store, hda, EXTRA_FILES)
+    files = {**EXTRA_FILES, "not_requested.txt": b"left in the store"}
+    cached_directory = _extra_files_in_the_store(unstreamable_store, hda, files)
     unstreamable_store.get_filename(_dataset(hda), **_dataset(hda).extra_file_object_store_path_kwargs("sub/deep.txt"))
     job = _running_job(app, hda)
     manager = JobObjectStagingManager(app.model.session, unstreamable_store, app.security)
