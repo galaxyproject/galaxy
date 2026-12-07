@@ -108,6 +108,33 @@ class TestDataToolParameter(BaseParameterTestCase):
         # Off-page batch values that need an implicit conversion are matched
         # against their existing converted datasets; that must not cost a
         # query per value.
+        field, small_count, large_count, converted_ids = self._batch_query_counts(
+            '<param name="data2" type="data" format="fasta"></param>'
+        )
+        self._assert_offered_as_converted(field, converted_ids)
+        assert large_count == small_count
+
+    def test_field_display_batch_query_count_independent_of_batch_size_with_dbkey_filter(self):
+        options = '<options><filter type="add_value" value="?"/></options>'
+        field, small_count, large_count, converted_ids = self._batch_query_counts(
+            f'<param name="data2" type="data" format="fasta">{options}</param>'
+        )
+        self._assert_offered_as_converted(field, converted_ids)
+        assert large_count == small_count
+        field, small_count, large_count, _ = self._batch_query_counts(
+            f'<param name="data2" type="data" format="fastqsanger">{options}</param>'
+        )
+        assert sorted(entry["name"] for entry in field["pinned"]["hda"]) == sorted(f"hda{i}" for i in range(12))
+        assert large_count == small_count
+
+    def _assert_offered_as_converted(self, field, converted_ids):
+        pinned = field["pinned"]["hda"]
+        assert sorted(entry["name"] for entry in pinned) == sorted(f"hda{i} (as fasta)" for i in range(12))
+        assert sorted(entry["id"] for entry in pinned) == sorted(
+            self.trans.security.encode_id(converted_id) for converted_id in converted_ids
+        )
+
+    def _batch_query_counts(self, param_xml):
         session = self.app.model.context
         hdas = []
         converted_ids = []
@@ -126,9 +153,7 @@ class TestDataToolParameter(BaseParameterTestCase):
         hda_ids = [hda.id for hda in hdas]
         self.stub_active_datasets()
         self.trans = galaxy_mock.MockTrans(app=self.app, history=self.test_history)
-        self._param = self._parameter_for(
-            tool=self.mock_tool, xml='<param name="data2" type="data" format="fasta"></param>'
-        )
+        self._param = self._parameter_for(tool=self.mock_tool, xml=param_xml)
         registry = model._get_datatypes_registry()
         get_converters = registry.get_converters_by_datatype
         engine = self.app.model.engine
@@ -161,13 +186,7 @@ class TestDataToolParameter(BaseParameterTestCase):
             counted_to_dict(hda_ids[:1])  # warm up one-off loads
             _, small_count = counted_to_dict(hda_ids[:3])
             field, large_count = counted_to_dict(hda_ids)
-        pinned = field["pinned"]["hda"]
-        assert sorted(entry["name"] for entry in pinned) == sorted(f"hda{i} (as fasta)" for i in range(12))
-        # Each value is offered as its existing converted dataset.
-        assert sorted(entry["id"] for entry in pinned) == sorted(
-            self.trans.security.encode_id(converted_id) for converted_id in converted_ids
-        )
-        assert large_count == small_count
+        return field, small_count, large_count, converted_ids
 
     def test_field_display_deleted_hdas_only_if_selected(self):
         hda1 = self._new_hda(name="hda1")

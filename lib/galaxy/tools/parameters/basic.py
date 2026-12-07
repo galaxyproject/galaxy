@@ -31,6 +31,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import (
     contains_eager,
     selectinload,
+    undefer,
 )
 from webob.compat import cgi_FieldStorage
 
@@ -2000,14 +2001,21 @@ def _src_of(item) -> Optional[str]:
     return None
 
 
-def _load_owned_items(trans, history, keys: list[tuple[str, int]]) -> dict[tuple[str, int], Any]:
+def _load_owned_items(
+    trans, history, keys: list[tuple[str, int]], load_metadata: bool = False
+) -> dict[tuple[str, int], Any]:
     """Load usable HDAs/HDCAs by id in one query each, limited to the
-    current history and the user's own histories."""
+    current history and the user's own histories.
+
+    ``load_metadata`` loads the HDAs' metadata with them, for parameters
+    whose options filter reads each dataset's dbkey.
+    """
     owned = History.id == history.id
     if trans.user is not None:
         owned = or_(owned, History.user_id == trans.user.id)
     loaded: dict[tuple[str, int], Any] = {}
     if hda_ids := [item_id for src, item_id in keys if src == "hda"]:
+        metadata_options = [undefer(HistoryDatasetAssociation._metadata)] if load_metadata else []
         hda_stmt = (
             select(HistoryDatasetAssociation)
             .join(History, HistoryDatasetAssociation.history_id == History.id)
@@ -2021,11 +2029,12 @@ def _load_owned_items(trans, history, keys: list[tuple[str, int]]) -> dict[tuple
             .options(
                 contains_eager(HistoryDatasetAssociation.dataset),
                 selectinload(HistoryDatasetAssociation.tags),
+                *metadata_options,
                 # An off-page value that needs an implicit conversion is
                 # offered as its existing converted dataset, tags included.
                 selectinload(HistoryDatasetAssociation.implicitly_converted_datasets)  # type: ignore[arg-type]
                 .selectinload(ImplicitlyConvertedDatasetAssociation.dataset)
-                .selectinload(HistoryDatasetAssociation.tags),
+                .options(selectinload(HistoryDatasetAssociation.tags), *metadata_options),
             )
         )
         for hda in trans.sa_session.scalars(hda_stmt):
@@ -2833,7 +2842,9 @@ class DataToolParameter(BaseDataToolParameter):
             if key not in selected_keys:
                 selected_keys.add(key)
                 batch_keys.append(key)
-        loaded = _load_owned_items(trans, history, batch_keys)
+        # An options filter without options_filter_attribute compares dbkeys.
+        filters_on_dbkey = self.options is not None and self.options_filter_attribute is None
+        loaded = _load_owned_items(trans, history, batch_keys, load_metadata=filters_on_dbkey)
         return selected + [loaded[key] for key in batch_keys if key in loaded]
 
     def _fill_to_dict_static(self, d: dict) -> None:
