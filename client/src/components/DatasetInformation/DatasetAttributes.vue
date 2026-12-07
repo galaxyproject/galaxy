@@ -33,6 +33,9 @@ const messageVariant = ref("danger");
 const formData = ref<Record<string, any>>({});
 const datasetAttributes = ref<Record<string, any>>({});
 
+const UPLOADING_MESSAGE =
+    "This dataset is still being uploaded. Its attributes and datatype can be edited once the upload finishes.";
+
 const IN_USE_MESSAGE =
     "This dataset is used by a job that has not finished yet. These options will be available once the job finishes.";
 
@@ -42,9 +45,14 @@ const IN_USE_DATATYPE_MESSAGE =
 const IN_USE_METADATA_MESSAGE =
     "This dataset is used by a job that has not finished yet. You can change its name, info and annotation now; its metadata can be edited once the job finishes.";
 
+const uploading = computed(() => Boolean(datasetAttributes.value["uploading"]));
 const inUse = computed(() => Boolean(datasetAttributes.value["in_use"]));
 const metadataDisabled = computed(() => Boolean(datasetAttributes.value["metadata_disable"]));
 const showAutodetect = computed(() => !metadataDisabled.value || inUse.value);
+const attributesInUseMessage = computed(() =>
+    uploading.value ? localize(UPLOADING_MESSAGE) : localize(IN_USE_METADATA_MESSAGE),
+);
+const uploadingTitle = computed(() => (uploading.value ? localize(UPLOADING_MESSAGE) : undefined));
 const inUseTitle = computed(() => (inUse.value ? localize(IN_USE_MESSAGE) : undefined));
 const showDatatypesTab = computed(
     () =>
@@ -140,7 +148,7 @@ onMounted(async () => {
                     </template>
 
                     <GAlert v-if="inUse" class="dataset-attributes-in-use" variant="info" show>
-                        {{ localize(IN_USE_METADATA_MESSAGE) }}
+                        {{ attributesInUseMessage }}
                     </GAlert>
 
                     <FormDisplay
@@ -153,6 +161,8 @@ onMounted(async () => {
                             id="dataset-attributes-default-save"
                             color="blue"
                             class="mr-1"
+                            :disabled="uploading"
+                            :disabled-title="uploadingTitle"
                             @click="submit('attribute', 'attributes')">
                             <FontAwesomeIcon :icon="faSave" class="mr-1" />
                             {{ localize("Save") }}
