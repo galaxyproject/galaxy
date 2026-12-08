@@ -148,12 +148,30 @@ async function reloadKeepingAttributeEdits() {
     }
 }
 
-// The history keeps the dataset's state up to date; once its job finishes, the options waiting for it are offered.
-const datasetState = computed(() => datasetStore.storedDatasets[props.datasetId]?.state);
 const JOB_UNFINISHED_STATES = [...NON_TERMINAL_DATASET_STATES, "paused"];
 
+function isJobFinished(datasetState?: string) {
+    return datasetState !== undefined && !JOB_UNFINISHED_STATES.includes(datasetState);
+}
+
+// The history keeps the dataset's state up to date; once its job finishes, the options waiting for it are offered.
+const datasetState = computed(() => datasetStore.storedDatasets[props.datasetId]?.state);
+
 watch(datasetState, (state, previousState) => {
-    if (inUse.value && previousState && state && !JOB_UNFINISHED_STATES.includes(state)) {
+    if (inUse.value && previousState && isJobFinished(state)) {
+        reloadKeepingAttributeEdits();
+    }
+});
+
+// Jobs reading the dataset are followed through one of their outputs, as the history only updates datasets.
+// Outputs in another history aren't updated, so the form then waits for a page reload.
+const jobsReadingDatasetFinished = computed(() => {
+    const outputIds: string[] = datasetAttributes.value["job_output_ids"] ?? [];
+    return outputIds.length > 0 && outputIds.every((id) => isJobFinished(datasetStore.storedDatasets[id]?.state));
+});
+
+watch(jobsReadingDatasetFinished, (finished) => {
+    if (finished) {
         reloadKeepingAttributeEdits();
     }
 });

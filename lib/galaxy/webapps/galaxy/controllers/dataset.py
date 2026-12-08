@@ -7,6 +7,10 @@ from urllib.parse import (
 )
 
 import paste.httpexceptions
+from sqlalchemy import (
+    func,
+    select,
+)
 
 from galaxy import (
     util,
@@ -32,6 +36,8 @@ from galaxy.model import (
     Dataset,
     HistoryDatasetAssociation,
     Job,
+    JobToInputDatasetAssociation,
+    JobToOutputDatasetAssociation,
 )
 from galaxy.model.db.role import get_private_role_user_emails_dict
 from galaxy.model.item_attrs import (
@@ -324,6 +330,7 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
                 "status": status,
                 "dataset_id": dataset_id,
                 "in_use": in_use,
+                "job_output_ids": self._outputs_of_jobs_reading(trans, data) if in_use else [],
                 "uploading": uploading,
                 "metadata_disable": metadata_disable,
                 "attribute_inputs": attribute_inputs,
@@ -455,6 +462,22 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
     def _is_in_use(data: HistoryDatasetAssociation) -> bool:
         # Copies of a job's outputs have no job association of their own, so their state is checked too.
         return data.state in UNFINISHED_DATASET_STATES or not data.ok_to_edit_metadata()
+
+    @staticmethod
+    def _outputs_of_jobs_reading(trans: GalaxyWebTransaction, data: HistoryDatasetAssociation) -> list[str]:
+        """Return one output of each unfinished job that reads the dataset, so the form can tell when they finish."""
+        stmt = (
+            select(func.min(JobToOutputDatasetAssociation.dataset_id))
+            .join(
+                JobToInputDatasetAssociation,
+                JobToInputDatasetAssociation.job_id == JobToOutputDatasetAssociation.job_id,
+            )
+            .join(Job, Job.id == JobToOutputDatasetAssociation.job_id)
+            .where(JobToInputDatasetAssociation.dataset_id == data.id)
+            .where(Job.state.not_in(Job.terminal_states))
+            .group_by(JobToOutputDatasetAssociation.job_id)
+        )
+        return [trans.security.encode_id(output_id) for output_id in trans.sa_session.scalars(stmt)]
 
     def _get_dataset_for_edit(self, trans: GalaxyWebTransaction, dataset_id):
         if dataset_id is not None:

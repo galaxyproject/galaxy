@@ -640,6 +640,28 @@ class TestHistoryContentsApi(ApiTestCase):
 
     @requires_new_user
     @skip_without_tool("cat_data_and_sleep")
+    def test_input_of_running_job_names_the_job_output_to_wait_for(self):
+        email = "running-job-input-edit@test.galaxyproject.org"
+        with self._different_user(email):
+            history_id = self.dataset_populator.new_history()
+            hda = self.dataset_populator.new_dataset(history_id, content="1\t2\n", wait=True)
+            run = self.dataset_populator.run_tool(
+                "cat_data_and_sleep", {"sleep_time": 10, "input1": {"src": "hda", "id": hda["id"]}}, history_id
+            )
+        get_edit_url = urllib.parse.urljoin(self.url, f"dataset/get_edit?dataset_id={hda['id']}")
+        with self._browser_session(email) as session:
+            form_while_running = session.get(get_edit_url).json()
+        with self._different_user(email):
+            self.dataset_populator.wait_for_history(history_id, assert_ok=True)
+        with self._browser_session(email) as session:
+            form_when_finished = session.get(get_edit_url).json()
+
+        # The client reloads the form once the output it waits for is finished in the history.
+        assert (form_while_running["in_use"], form_while_running["job_output_ids"]) == (True, [run["outputs"][0]["id"]])
+        assert (form_when_finished["in_use"], form_when_finished["job_output_ids"]) == (False, [])
+
+    @requires_new_user
+    @skip_without_tool("cat_data_and_sleep")
     def test_copy_of_running_output_is_in_use(self):
         email = "running-output-copy-edit@test.galaxyproject.org"
         with self._different_user(email):
