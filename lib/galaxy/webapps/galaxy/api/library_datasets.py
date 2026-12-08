@@ -346,7 +346,9 @@ class LibraryDatasetsController(BaseGalaxyAPIController, UsesVisualizationMixin,
         :rtype:     dictionary
         """
         undelete = util.string_as_bool(kwd.get("undelete", False))
-        library_dataset = self.ld_manager.get(trans, managers_base.decode_id(self.app, encoded_dataset_id))
+        library_dataset = self.ld_manager.get(
+            trans, managers_base.decode_id(self.app, encoded_dataset_id), check_accessible=False
+        )
         self.ld_manager.check_deletable(trans, library_dataset)
 
         if undelete:

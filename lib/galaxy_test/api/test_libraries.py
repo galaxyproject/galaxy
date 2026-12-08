@@ -361,6 +361,22 @@ class TestLibrariesApi(ApiTestCase):
         assert delete_response.json()["deleted"] is True
 
     @requires_new_library
+    def test_undelete_dataset_non_admin_with_library_permissions(self):
+        library, folder_id = self._new_folder_as_non_admin("UndeleteDatasetNonAdmin")
+        self._fetch_to_folder(folder_id, [{"src": "pasted", "paste_content": "1 2 3", "ext": "txt", "name": "a.txt"}])
+        library_dataset = self.library_populator.get_library_contents_with_path(library["id"], "/New Folder/a.txt")
+        delete_response = self._delete(f"libraries/datasets/{library_dataset['id']}")
+        self._assert_status_code_is(delete_response, 200)
+
+        with self._different_user():
+            undelete_response = self._delete(f"libraries/datasets/{library_dataset['id']}?undelete=true")
+            self._assert_status_code_is(undelete_response, 403)
+
+        undelete_response = self._delete(f"libraries/datasets/{library_dataset['id']}?undelete=true")
+        self._assert_status_code_is(undelete_response, 200)
+        assert undelete_response.json()["deleted"] is False
+
+    @requires_new_library
     def test_fetch_nested_folder_non_admin_with_library_permissions(self):
         library, folder_id = self._new_folder_as_non_admin("FetchNestedFolderNonAdmin")
         nested_item = {"src": "pasted", "paste_content": "1 2 3", "ext": "txt", "name": "a.txt"}
