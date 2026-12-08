@@ -128,6 +128,9 @@ export function useGenericMonitor(options: {
      */
     defaultPollDelay?: number;
 
+    /** Double the polling delay after each check, up to this limit in milliseconds. */
+    maxPollDelay?: number;
+
     /** Optional expiration time for the task in milliseconds.
      * After this time, the task should be considered expired.
      * Requests to check the task status after this time should be avoided.
@@ -143,6 +146,7 @@ export function useGenericMonitor(options: {
     let pollGeneration = 0;
     let disposed = false;
     let pollDelay = options.defaultPollDelay ?? DEFAULT_POLL_DELAY;
+    let nextPollDelay = pollDelay;
     let requestFailuresInARow = 0;
 
     const isRunning = ref(false);
@@ -165,6 +169,7 @@ export function useGenericMonitor(options: {
 
     async function waitForTask(taskId: string, pollDelayInMs?: number) {
         pollDelay = pollDelayInMs ?? pollDelay;
+        nextPollDelay = pollDelay;
         resetState();
         requestId.value = taskId;
         return fetchTaskStatus(taskId);
@@ -209,7 +214,10 @@ export function useGenericMonitor(options: {
         resetTimeout();
         timeout = setTimeout(() => {
             fetchTaskStatus(id);
-        }, pollDelay);
+        }, nextPollDelay);
+        if (options.maxPollDelay !== undefined) {
+            nextPollDelay = Math.min(nextPollDelay * 2, Math.max(pollDelay, options.maxPollDelay));
+        }
     }
 
     function handleError(err: string) {

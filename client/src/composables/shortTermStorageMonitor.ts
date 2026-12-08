@@ -13,7 +13,7 @@ const VALID_STATES = [READY_STATE, PENDING_STATE];
 /**
  * Composable for waiting on Galaxy Short Term Storage requests.
  */
-export function useShortTermStorageMonitor() {
+export function useShortTermStorageMonitor(maxPollDelay?: number) {
     const fetchStatus = async (taskId: string) => {
         const { data, error } = await GalaxyApi().GET("/api/short_term_storage/{storage_request_id}/ready", {
             params: { path: { storage_request_id: taskId } },
@@ -32,6 +32,7 @@ export function useShortTermStorageMonitor() {
         failedCondition: (status?: string) => typeof status === "string" && !VALID_STATES.includes(status),
         fetchFailureReason: fetchStatus, // The error message is the status itself for short-term storage requests
         defaultPollDelay: DEFAULT_POLL_DELAY,
+        maxPollDelay,
         expirationTime: DEFAULT_EXPIRATION_TIME,
     });
 }

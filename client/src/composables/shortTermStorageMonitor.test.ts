@@ -85,6 +85,38 @@ describe("useShortTermStorageMonitor", () => {
         expect(hasFailed.value).toBe(false);
     });
 
+    it("backs off to the configured maximum and resets for the next download", async () => {
+        let requests = 0;
+        server.use(
+            http.get("/api/short_term_storage/{storage_request_id}/ready", ({ response }) => {
+                requests++;
+                return response(200).json(false);
+            }),
+        );
+        const monitor = useShortTermStorageMonitor(800);
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        try {
+            await monitor.waitForTask(PENDING_TASK_ID, 200);
+            expect(requests).toBe(1);
+            for (const delay of [200, 400, 800, 800]) {
+                const previous = requests;
+                await vi.advanceTimersByTimeAsync(delay - 1);
+                expect(requests).toBe(previous);
+                await vi.advanceTimersByTimeAsync(1);
+                await flushPromises();
+                expect(requests).toBe(previous + 1);
+            }
+            await monitor.waitForTask(PENDING_TASK_ID, 200);
+            const previous = requests;
+            await vi.advanceTimersByTimeAsync(200);
+            await flushPromises();
+            expect(requests).toBe(previous + 1);
+        } finally {
+            monitor.stopWaitingForTask();
+            vi.useRealTimers();
+        }
+    });
+
     describe("stopping while a status request is in flight", () => {
         let statusRequests: number;
         let releasePendingRequest: () => void;
