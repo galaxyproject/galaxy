@@ -337,6 +337,11 @@ class TestGalaxyOIDCLoginIntegration(AbstractTestCases.BaseKeycloakIntegrationTe
         super().handle_galaxy_oidc_config_kwds(config)
         config["allowed_login_redirect_hosts"] = "tools.example.org"
 
+    @classmethod
+    def handle_galaxy_config_kwds(cls, config):
+        super().handle_galaxy_config_kwds(config)
+        config["allow_user_deletion"] = True
+
     def _get_keycloak_access_token(
         self, client_id="gxyclient", username=KEYCLOAK_TEST_USERNAME, password=KEYCLOAK_TEST_PASSWORD, scopes=None
     ):
@@ -455,6 +460,43 @@ class TestGalaxyOIDCLoginIntegration(AbstractTestCases.BaseKeycloakIntegrationTe
         # user should not have been logged in
         response = self._get("users/current")
         assert "id" not in response.json()
+
+    def _logged_in_user(self, session) -> dict:
+        response = session.get(self._api_url("users/current"))
+        self._assert_status_code_is(response, 200)
+        return response.json()
+
+    def _delete_user(self, email, purge=False):
+        sa_session = self._app.model.session
+        user = sa_session.query(model.User).filter_by(email=email).one()
+        user_manager = self._app.user_manager
+        user_manager.delete(user)
+        if purge:
+            user_manager.purge(user)
+
+    def test_oidc_purged_user_can_sign_up_again(self):
+        session, _ = self._login_via_keycloak("gxyuser_brand_new", KEYCLOAK_TEST_PASSWORD)
+        purged_user_id = self._logged_in_user(session)["id"]
+        self._delete_user("gxyuser_brand_new@galaxy.org", purge=True)
+
+        session, _ = self._login_via_keycloak("gxyuser_brand_new", KEYCLOAK_TEST_PASSWORD)
+        user = self._logged_in_user(session)
+        assert user["email"] == "gxyuser_brand_new@galaxy.org"
+        assert user["id"] != purged_user_id
+
+    def test_oidc_deleted_user_cannot_log_in(self):
+        session, _ = self._login_via_keycloak("gxyuser_new_no_fixed", KEYCLOAK_TEST_PASSWORD)
+        assert self._logged_in_user(session)["email"] == "gxyuser_new_no_fixed@galaxy.org"
+        self._delete_user("gxyuser_new_no_fixed@galaxy.org")
+
+        session, response = self._login_via_keycloak("gxyuser_new_no_fixed", KEYCLOAK_TEST_PASSWORD)
+        assert "This account has been marked deleted" in response.text
+        assert "id" not in self._logged_in_user(session)
+
+        access_token = self._get_keycloak_access_token(username="gxyuser_new_no_fixed")
+        response = self._get("users/current", headers={"Authorization": f"Bearer {access_token}"})
+        self._assert_status_code_is(response, 401)
+        assert "User account is deactivated" in response.json()["err_msg"]
 
     def test_oidc_login_decode_access_token(self):
         _, response = self._login_via_keycloak(KEYCLOAK_TEST_USERNAME, KEYCLOAK_TEST_PASSWORD, save_cookies=True)

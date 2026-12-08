@@ -36,6 +36,7 @@ from galaxy.util.resources import (
 )
 from .oidc_utils import PKCECodeVerifierMissing
 from .psa_authnz import (
+    AuthUserDeleted,
     BACKENDS,
     BACKENDS_NAME,
     PSAAuthnz,
@@ -435,6 +436,12 @@ class AuthnzManager:
             )
             log.warning(msg)
             return False, msg, (None, None)
+        except AuthUserDeleted as e:
+            log.warning("Refused login with `%s` for a deleted user", provider)
+            msg = str(e)
+            if not e.purged and self.app.config.error_email_to:
+                msg += f" Contact: {self.app.config.error_email_to}."
+            return False, msg, (None, None)
         except AuthTokenError:
             msg = (
                 f"Authentication session with `{provider}` has expired or is invalid. "
@@ -502,7 +509,14 @@ class AuthnzManager:
             except Exception:
                 log.exception("Could not decode access token")
                 raise exceptions.AuthenticationFailed(err_msg="Invalid access token or an unexpected error occurred.")
+            if user and user.purged:
+                # A purged user's identity signs up as a new user at the next browser login.
+                user = None
             if user and jwt:
+                if user.deleted:
+                    raise exceptions.AuthenticationFailed(
+                        err_msg="User account is deactivated, please contact an administrator."
+                    )
                 self._validate_permissions(user, jwt)
                 return user
             elif not user and jwt:
