@@ -163,6 +163,8 @@ class CsvDialectInferenceMessage(BaseModel):
 
 
 SNIFF_SAMPLE_SIZE = 1024
+# Spaces and quotes inside cells must not be taken for a delimiter.
+SNIFF_DELIMITERS = "\t,;"
 
 
 def _sniff_sample(file_like: StringIO) -> str:
@@ -190,7 +192,7 @@ class CsvReaderReadOnlyWorkbook(ReadOnlyWorkbook):
         """Initialize the read-only workbook."""
         self._file_like = file_like
 
-        dialect = Sniffer().sniff(_sniff_sample(self._file_like))
+        dialect = Sniffer().sniff(_sniff_sample(self._file_like), delimiters=SNIFF_DELIMITERS)
         self._file_like.seek(0)
         self._dialect = dialect
         if self._dialect.delimiter == "\t":

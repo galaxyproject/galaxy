@@ -374,6 +374,31 @@ class TestWorkbookParsing:
         rows = result.rows
         assert rows
 
+    def test_parse_tsv_with_quoted_text_in_last_column(self):
+        column_definitions = [{"name": "notes", "type": "string", "optional": True}]
+        tsv = 'URI\tElement identifier\tnotes\nhttps://example.org/a.fq\ta\tsay "hi"\nhttps://example.org/b.fq\tb\tok\n'
+        parse_payload = ParseWorkbook(
+            collection_type="sample_sheet",
+            column_definitions=column_definitions,
+            content=base64.b64encode(tsv.encode("utf-8")).decode("utf-8"),
+        )
+        result = parse_workbook(parse_payload)
+        assert result.rows == [
+            {"url": "https://example.org/a.fq", "list_identifiers": "a", "notes": 'say "hi"'},
+            {"url": "https://example.org/b.fq", "list_identifiers": "b", "notes": "ok"},
+        ]
+
+    def test_parse_semicolon_csv(self):
+        column_definitions = [{"name": "notes", "type": "string", "optional": True}]
+        csv = "URI;Element identifier;notes\nhttps://example.org/a.fq;a;first\nhttps://example.org/b.fq;b;second\n"
+        parse_payload = ParseWorkbook(
+            collection_type="sample_sheet",
+            column_definitions=column_definitions,
+            content=base64.b64encode(csv.encode("utf-8")).decode("utf-8"),
+        )
+        result = parse_workbook(parse_payload)
+        assert [row["notes"] for row in result.rows] == ["first", "second"]
+
 
 class TestListToSampleSheetCollectionType:
     """Tests for _list_to_sample_sheet_collection_type() function."""
