@@ -603,7 +603,6 @@ def without(body: Dict[str, Any], *keys: str) -> Dict[str, Any]:
         pytest.param([{**ABSENT_CHECK, **PRESENT_CHECK}], "exactly one of absent, present", id="two_check_types"),
         pytest.param([{}], "exactly one of absent, present", id="no_check_type"),
         pytest.param([{"absent": without(ABSENT_BODY, "path")}], "path", id="absent_without_path"),
-        pytest.param([{"absent": without(ABSENT_BODY, "pattern")}], "pattern", id="absent_without_pattern"),
         pytest.param([{"absent": without(ABSENT_BODY, "reason")}], "reason", id="absent_without_reason"),
         pytest.param([{"present": without(PRESENT_BODY, "path")}], "path", id="present_without_path"),
         pytest.param([{"present": without(PRESENT_BODY, "reason")}], "reason", id="present_without_reason"),
@@ -709,6 +708,11 @@ def test_an_invalid_check_rejects_the_file_beside_droppable_metadata() -> None:
         pytest.param(security_doc(QUOTE_LABEL), None, id="no_checks"),
         pytest.param(security_doc(QUOTE_LABEL, checks=[ABSENT_CHECK]), [ABSENT_CHECK], id="absent"),
         pytest.param(security_doc(QUOTE_LABEL, checks=[PRESENT_CHECK]), [PRESENT_CHECK], id="present"),
+        pytest.param(
+            security_doc(QUOTE_LABEL, checks=[{"absent": without(ABSENT_BODY, "pattern")}]),
+            [{"absent": without(ABSENT_BODY, "pattern")}],
+            id="absent_without_pattern",
+        ),
         *[
             pytest.param(
                 security_doc(QUOTE_LABEL, checks=[{"present": without(PRESENT_BODY, *keys)}]),
@@ -748,15 +752,23 @@ def test_valid_checks_load_silently(doc: Dict[str, Any], checks: Optional[List[D
 
 def test_check_patterns_are_compiled_once_when_the_file_is_validated() -> None:
     patch = PatchFile.model_validate(
-        security_doc(QUOTE_LABEL, checks=[*CHECKS, {"present": without(PRESENT_BODY, "pattern")}])
+        security_doc(
+            QUOTE_LABEL,
+            checks=[
+                *CHECKS,
+                {"present": without(PRESENT_BODY, "pattern")},
+                {"absent": without(ABSENT_BODY, "pattern")},
+            ],
+        )
     )
     assert patch.checks is not None
-    absent, present, no_pattern = (c.body for c in patch.checks)
-    assert isinstance(absent, AbsentCheck)
+    absent, present, no_pattern, absent_no_pattern = (c.body for c in patch.checks)
+    assert isinstance(absent, AbsentCheck) and isinstance(absent_no_pattern, AbsentCheck)
     assert isinstance(present, PresentCheck) and isinstance(no_pattern, PresentCheck)
-    assert absent.compiled.pattern == ABSENT_BODY["pattern"] and absent.compiled is absent.compiled
+    assert absent.compiled is not None and absent.compiled.pattern == ABSENT_BODY["pattern"]
+    assert absent.compiled is absent.compiled
     assert present.compiled is not None and present.compiled.pattern == PRESENT_BODY["pattern"]
-    assert no_pattern.compiled is None
+    assert no_pattern.compiled is None and absent_no_pattern.compiled is None
 
 
 # Authoring rules the collection's own lint checks; Galaxy doesn't act on what they cover.
@@ -1242,10 +1254,43 @@ def passes(kind: str, tool: str = CHECK_TOOL, **body: Optional[str]) -> bool:
         pytest.param(".//param/validator", r"\[a-z \]", False, id="hit_in_one_of_several"),
         pytest.param("command", r"rm ", True, id="miss"),
         pytest.param(".//param[@name='missing']", r".", True, id="no_element"),
+        # without a pattern, any element the path selects fails it
+        pytest.param(LABEL_VALIDATOR, None, False, id="no_pattern_element"),
+        pytest.param(".//param[@name='bare']/validator", None, True, id="no_pattern_no_element"),
     ],
 )
-def test_absent_check(path: str, pattern: str, expected: bool) -> None:
+def test_absent_check(path: str, pattern: Optional[str], expected: bool) -> None:
     assert passes("absent", path=path, pattern=pattern) is expected
+
+
+SANITIZER_TOOL = """<tool id="sanitizer_probe" name="Sanitizer Probe" version="1.0">
+    <command>cat '$input1' > '$output1'</command>
+    <inputs>
+        <param name="query" type="text" value="x">
+            <sanitizer%s/>
+        </param>
+        <param name="column" type="select">
+            <options%s from_file="columns.loc"/>
+        </param>
+    </inputs>
+</tool>
+"""
+
+
+@pytest.mark.parametrize(
+    "sanitizer,options,query_passes,options_pass",
+    [
+        pytest.param("", "", True, True, id="defaults"),
+        pytest.param(' sanitize="false"', "", False, True, id="sanitizer_switched_off"),
+        pytest.param("", ' sanitize="False"', True, False, id="options_switched_off"),
+    ],
+)
+def test_absent_check_without_a_pattern_selects_by_attribute(
+    sanitizer: str, options: str, query_passes: bool, options_pass: bool
+) -> None:
+    tool = SANITIZER_TOOL % (sanitizer, options)
+    assert passes("absent", tool, path="inputs//param[@name='query']/sanitizer[@sanitize]") is query_passes
+    assert passes("absent", tool, path=".//options[@sanitize]") is options_pass
 
 
 @pytest.mark.parametrize(
@@ -1343,6 +1388,7 @@ def test_present_checks_dont_count_negated_elements(negate: Optional[str], count
 
 def test_absent_checks_and_within_elements_ignore_negate() -> None:
     assert not passes("absent", path=".//param[@name='flipped']/validator", pattern=r"\[a-z\]")
+    assert not passes("absent", path=".//param[@name='flipped']/validator")
     negated_param = CHECK_TOOL.replace('<param name="label" type="text" value="x">', '<param name="label" negate="1">')
     assert passes("present", negated_param, within=".//param[@name='label']", path="validator", pattern=LABEL_PATTERN)
 

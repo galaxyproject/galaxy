@@ -2,7 +2,8 @@
 
 Selectors have the ops' semantics (``.`` and '' select the root); a check reads each selected element's own text
 (lxml ``.text``, no text reading as ''), and searches it with the check's pattern, compiled when the file was
-validated.
+validated. A check without a pattern only asks whether its path selects an element: an ``absent`` one fails when it
+selects any, a ``present`` one passes when it selects one that isn't negated.
 """
 
 import logging
@@ -33,7 +34,8 @@ _unevaluable_lock = threading.Lock()
 
 
 def is_negated(element: etree._Element) -> bool:
-    """The negate rule: a ``present`` check doesn't count an element Galaxy reads as negated.
+    """The negate rule: a ``present`` check doesn't count an element Galaxy reads as negated (an ``absent`` check
+    counts every element it selects).
 
     A negated validator inverts what it accepts, so its text no longer means what the check looks for. The element's
     ``negate`` attribute is read as Galaxy reads a validator's (``galaxy.util.asbool``: trimmed, any case, one of
@@ -53,7 +55,8 @@ def _text(element: etree._Element) -> str:
 
 
 def _absent_passes(root: etree._Element, check: AbsentCheck) -> bool:
-    return not any(check.compiled.search(_text(element)) for element in find(root, check.path))
+    pattern = check.compiled
+    return not any(pattern is None or pattern.search(_text(element)) for element in find(root, check.path))
 
 
 def _present_under(base: etree._Element, check: PresentCheck) -> bool:
