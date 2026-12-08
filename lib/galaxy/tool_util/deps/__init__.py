@@ -31,6 +31,7 @@ from .resolvers import (
     ContainerDependency,
     NullDependency,
 )
+from .resolvers.conda import CondaDependencyResolver
 from .resolvers.tool_shed_packages import ToolShedPackageDependencyResolver
 
 if TYPE_CHECKING:
@@ -307,6 +308,15 @@ class DependencyManager:
 
                     # Shortcut - resolution complete.
                     break
+
+            if (
+                isinstance(resolver, CondaDependencyResolver)
+                and len(resolvable_requirements) > 1
+                and kwds.get("job_directory")
+            ):
+                # Individual Conda dependencies would build a new per-job environment.
+                # Continue to the next resolver if no merged environment was resolved.
+                continue
 
             if not isinstance(resolver, ContainerResolver):
                 # Check individual requirements
