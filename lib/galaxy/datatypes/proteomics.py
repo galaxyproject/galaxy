@@ -175,9 +175,6 @@ class MzTab(Text):
         has_version = False
         found_man_mtd = set()
         contents = file_prefix.string_io()
-        # a UTF-8 BOM would hide the first MTD line
-        if contents.read(1) != "\ufeff":
-            contents.seek(0)
         for line in contents:
             if re.match(r"^\s*$", line):
                 continue
