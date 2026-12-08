@@ -2,10 +2,11 @@
 import { faBars, faCog, faDatabase, faExchangeAlt, faRedo, faSave, faUser } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
 import type { AxiosError } from "axios";
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 
-import { fetchDatasetAttributes } from "@/api/datasets";
+import { fetchDatasetAttributes, NON_TERMINAL_DATASET_STATES } from "@/api/datasets";
 import { setAttributes } from "@/components/DatasetInformation/services";
+import { useDatasetStore } from "@/stores/datasetStore";
 import { useHistoryStore } from "@/stores/historyStore";
 import localize from "@/utils/localization";
 import { errorMessageAsString } from "@/utils/simple-error";
@@ -24,6 +25,7 @@ interface Props {
 
 const props = defineProps<Props>();
 
+const datasetStore = useDatasetStore();
 const historyStore = useHistoryStore();
 
 const loading = ref(false);
@@ -123,6 +125,39 @@ async function loadDatasetAttributes() {
     loading.value = false;
 }
 
+// Forms keep their own copy of the inputs, so they are rebuilt to show inputs added by a reload.
+const formsKey = ref(0);
+
+/** Fetch the forms again, keeping the attributes the user changed but hasn't saved. */
+async function reloadKeepingAttributeEdits() {
+    // The form reports all its values; the ones still as loaded take the new values, e.g. info with the job's output.
+    const values: Record<string, unknown> = { ...formData.value["attribute"] };
+    const loadedInputs: { name: string; value?: unknown }[] = datasetAttributes.value["attribute_inputs"] ?? [];
+    const edits = new Map(
+        loadedInputs
+            .filter((input) => input.name in values && (values[input.name] ?? "") !== (input.value ?? ""))
+            .map((input) => [input.name, values[input.name]]),
+    );
+    if (await fetchForms()) {
+        for (const input of datasetAttributes.value["attribute_inputs"] ?? []) {
+            if (edits.has(input.name)) {
+                input.value = edits.get(input.name);
+            }
+        }
+        formsKey.value++;
+    }
+}
+
+// The history keeps the dataset's state up to date; once its job finishes, the options waiting for it are offered.
+const datasetState = computed(() => datasetStore.storedDatasets[props.datasetId]?.state);
+const JOB_UNFINISHED_STATES = [...NON_TERMINAL_DATASET_STATES, "paused"];
+
+watch(datasetState, (state, previousState) => {
+    if (inUse.value && previousState && state && !JOB_UNFINISHED_STATES.includes(state)) {
+        reloadKeepingAttributeEdits();
+    }
+});
+
 onMounted(async () => {
     await loadDatasetAttributes();
 });
@@ -155,6 +190,7 @@ onMounted(async () => {
 
                     <FormDisplay
                         v-if="datasetAttributes['attribute_inputs']"
+                        :key="formsKey"
                         :inputs="datasetAttributes['attribute_inputs']"
                         @onChange="onAttribute" />
 
@@ -207,6 +243,7 @@ onMounted(async () => {
                         <div class="portlet-content">
                             <FormDisplay
                                 v-if="datasetAttributes['datatype_inputs']"
+                                :key="formsKey"
                                 :inputs="datasetAttributes['datatype_inputs']"
                                 @onChange="onDatatype" />
 
@@ -248,6 +285,7 @@ onMounted(async () => {
                         <div class="portlet-content">
                             <FormDisplay
                                 v-if="datasetAttributes['conversion_inputs']"
+                                :key="formsKey"
                                 :inputs="datasetAttributes['conversion_inputs']"
                                 @onChange="onConversion" />
 
