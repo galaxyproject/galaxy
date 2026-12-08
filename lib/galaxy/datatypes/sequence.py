@@ -40,6 +40,7 @@ from galaxy.datatypes.sniff import (
     get_headers,
     iter_headers,
 )
+from galaxy.datatypes.util.maf_utilities import build_maf_index_species_chromosomes
 from galaxy.exceptions import InvalidFileFormatError
 from galaxy.util import (
     compression_utils,
@@ -1127,9 +1128,6 @@ class Maf(Alignment):
         Parses and sets species, chromosomes, index from MAF file.
         """
         # these metadata values are not accessable by users, always overwrite
-        # Imported here to avoid circular dependency
-        from galaxy.tools.util.maf_utilities import build_maf_index_species_chromosomes
-
         indexes, species, species_chromosomes, blocks = build_maf_index_species_chromosomes(dataset.get_file_name())
         if indexes is None:
             return  # this is not a MAF file
