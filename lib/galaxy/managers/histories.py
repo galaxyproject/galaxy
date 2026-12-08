@@ -317,9 +317,13 @@ class HistoryManager(sharable.SharableModelManager[model.History], deletable.Pur
     def purge(self, item, flush=True, **kwargs):
         """
         Purge this history and all HDAs, Collections, and Datasets inside this history.
+
+        ``allow_purge_by_system=True`` skips the ``allow_user_dataset_purge`` check, for
+        purges Galaxy makes on its own behalf (History Janitor), not on a user's request.
         """
         self.error_unless_mutable(item)
-        self.hda_manager.dataset_manager.error_unless_dataset_purge_allowed()
+        if not kwargs.get("allow_purge_by_system", False):
+            self.hda_manager.dataset_manager.error_unless_dataset_purge_allowed()
         # First purge all the datasets
         if self.app.config.enable_celery_tasks:
             from galaxy.celery.tasks import purge_history_datasets
