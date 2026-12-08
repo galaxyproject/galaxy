@@ -499,6 +499,31 @@ describe("DatasetView", () => {
             expect(wrapper.find(".dataset-view").text()).toContain("Other Dataset");
         });
 
+        it("keeps showing the dataset while it is fetched again", async () => {
+            const wrapper = await mountDatasetView("edit", { dataset: runningDataset });
+            server.use(http.get("/api/datasets/:dataset_id", () => new Promise(() => {})));
+
+            // The history stores a summary when the dataset's state changes, which is then fetched in full.
+            const { peek: _peek, ...summary } = mockDataset;
+            useDatasetStore().saveDatasets([{ ...summary, history_content_type: "dataset" }]);
+            await flushPromises();
+
+            expect(wrapper.find(".loading-message").exists()).toBe(false);
+            expect(wrapper.findComponent({ name: "DatasetAttributes" }).exists()).toBe(true);
+        });
+
+        it("rebuilds the details when the dataset's state changes", async () => {
+            const wrapper = await mountDatasetView("details", { dataset: runningDataset });
+            const detailsBefore = wrapper.find("dataset-details-stub").element;
+
+            useDatasetStore().saveDatasets([{ ...mockDataset, history_content_type: "dataset" }]);
+            await flushPromises();
+
+            const detailsAfter = wrapper.find("dataset-details-stub");
+            expect(detailsAfter.exists()).toBe(true);
+            expect(detailsAfter.element).not.toBe(detailsBefore);
+        });
+
         it("waits for datatype details on the first load", async () => {
             let releaseDatatype;
             const datatypeReleased = new Promise((resolve) => {
