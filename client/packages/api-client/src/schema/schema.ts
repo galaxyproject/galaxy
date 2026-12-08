@@ -19151,8 +19151,8 @@ export interface components {
              */
             value?:
                 | (components["schemas"]["EncodedJobParameterHistoryItem"] | null)[]
-                | number
                 | boolean
+                | number
                 | string
                 | null;
         };
