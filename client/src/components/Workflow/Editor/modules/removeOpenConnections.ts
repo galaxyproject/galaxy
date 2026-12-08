@@ -1,3 +1,4 @@
+import { onAllInputs } from "@/components/Workflow/Editor/modules/onAllInputs";
 import type { ConnectionOutputLink, Step } from "@/stores/workflowStepStore";
 
 /** Remove dangling connections from an array of Steps */
@@ -5,26 +6,13 @@ export function removeOpenConnections(steps: Step[]) {
     const stepIdSet = new Set(steps.map((step) => step.id));
 
     const stepEntriesWithFilteredInputs: Step[] = steps.map((step) => {
-        const connectionEntries = Object.entries(step.input_connections);
+        const input_connections: Record<string, ConnectionOutputLink[]> = {};
 
-        const filteredConnectionEntries: [string, ConnectionOutputLink[]][] = connectionEntries.flatMap(
-            ([id, connection]) => {
-                if (!connection) {
-                    return [];
-                }
-
-                const connectionArray = Array.isArray(connection) ? connection : [connection];
-                const filteredConnectionArray = connectionArray.filter((connection) => stepIdSet.has(connection.id));
-
-                if (filteredConnectionArray.length === 0) {
-                    return [];
-                } else {
-                    return [[id, filteredConnectionArray]];
-                }
-            },
-        );
-
-        const input_connections = Object.fromEntries(filteredConnectionEntries);
+        onAllInputs(step, (connection, name) => {
+            if (stepIdSet.has(connection.id)) {
+                (input_connections[name] ??= []).push(connection);
+            }
+        });
 
         return { ...step, input_connections };
     });

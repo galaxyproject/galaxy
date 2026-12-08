@@ -1,6 +1,7 @@
 import { nextTick, reactive } from "vue";
 
 import { InsertStepAction } from "@/components/Workflow/Editor/Actions/stepActions";
+import { boundingBoxOf } from "@/components/Workflow/Editor/composables/workflowBoundingBox";
 import {
     type InputReconnectionMap,
     type OutputReconnectionMap,
@@ -20,7 +21,6 @@ import { useWorkflowStateStore, type WorkflowStateStore } from "@/stores/workflo
 import { type Step, useWorkflowStepStore, type WorkflowStepStore } from "@/stores/workflowStepStore";
 import type { Connection, InputTerminal, OutputTerminal } from "@/stores/workflowStoreTypes";
 import { assertDefined, ensureDefined } from "@/utils/assertions";
-import { AxisAlignedBoundingBox, type Rectangle } from "@/utils/geometry";
 import { cloneRaw } from "@/utils/toRawDeep";
 
 import type { defaultPosition } from "../composables/useDefaultStepPosition";
@@ -619,38 +619,6 @@ export class ExtractSubworkflowAction extends UndoRedoAction {
         });
     }
 
-    getSelectionAABB(steps: Step[], comments: WorkflowComment[]) {
-        const aabb = new AxisAlignedBoundingBox();
-
-        steps.forEach((step) => {
-            const rect = this.stateStore.stepPosition[step.id];
-
-            if (rect && step.position) {
-                const stepRect: Rectangle = {
-                    x: step.position.left,
-                    y: step.position.top,
-                    width: rect.width,
-                    height: rect.height,
-                };
-
-                aabb.fitRectangle(stepRect);
-            }
-        });
-
-        comments.forEach((comment) => {
-            const commentRect: Rectangle = {
-                x: comment.position[0],
-                y: comment.position[1],
-                width: comment.size[0],
-                height: comment.size[1],
-            };
-
-            aabb.fitRectangle(commentRect);
-        });
-
-        return aabb;
-    }
-
     async run() {
         try {
             await this.extract();
@@ -681,9 +649,10 @@ export class ExtractSubworkflowAction extends UndoRedoAction {
     async extract() {
         const { steps: stepIds, comments: commentIds } = this.movedIds;
 
-        const aabb = this.getSelectionAABB(
+        const aabb = boundingBoxOf(
             stepIds.map((id) => ensureDefined(this.stepStore.getStep(id))),
             commentIds.map((id) => ensureDefined(this.commentStore.commentsRecord[id])),
+            this.stateStore.stepPosition,
         );
 
         // subworkflow outputs are named by label, so the parent keeps these outputs under the same names

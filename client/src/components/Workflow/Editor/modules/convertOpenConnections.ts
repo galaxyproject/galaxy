@@ -1,3 +1,5 @@
+import type { WorkflowInputStepType } from "@/api/workflows";
+import type { WorkflowInput } from "@/components/Workflow/Editor/modules/inputs";
 import { onAllInputs } from "@/components/Workflow/Editor/modules/onAllInputs";
 import { getModule } from "@/components/Workflow/Editor/modules/services";
 import type { WorkflowSearchStore } from "@/stores/workflowSearchStore";
@@ -46,9 +48,23 @@ function getOpenOutputConnections(selectedKeys: number[], allSteps: Record<numbe
     return openOutputConnections;
 }
 
+// the parameter types a workflow parameter input can have, as the editor's input menu defines them
+type ParameterSubType = NonNullable<NonNullable<WorkflowInput["stateOverwrites"]>["parameter_type"]>;
+
+/** The first `getName(count)`, counting up from `start`, that is not already used */
+function uniqueLabel(getName: (count: number) => string, usedLabels: Set<string>, start = 1) {
+    let count = start;
+
+    while (usedLabels.has(getName(count))) {
+        count += 1;
+    }
+
+    return getName(count);
+}
+
 function prettifyInputName(
-    type: "data_input" | "data_collection_input" | "parameter_input",
-    subType: undefined | "text" | "integer" | "float" | "boolean" | "color" | "directory_uri",
+    type: WorkflowInputStepType,
+    subType: ParameterSubType | undefined,
     allStepLabels: Set<string>,
 ) {
     const getName = (count: number) => {
@@ -72,16 +88,7 @@ function prettifyInputName(
         }
     };
 
-    let currentCount = 1;
-    let currentName = getName(currentCount);
-
-    // increment count to avoid duplicate labels
-    while (allStepLabels.has(currentName)) {
-        currentCount += 1;
-        currentName = getName(currentCount);
-    }
-
-    return currentName;
+    return uniqueLabel(getName, allStepLabels);
 }
 
 // small hardcoded position correction estimate to improve look of input nodes
@@ -98,8 +105,8 @@ async function inputConnectionToStep(
     const outputStep = ensureDefined(allSteps[link.id]);
     const outputConnection = ensureDefined(outputStep.outputs.find((o) => o.name === link.output_name));
 
-    let type: "data_input" | "data_collection_input" | "parameter_input" = "data_input";
-    let subType: undefined | "text" | "integer" | "float" | "boolean" | "color" | "directory_uri" = undefined;
+    let type: WorkflowInputStepType = "data_input";
+    let subType: ParameterSubType | undefined = undefined;
 
     const parameterType = (outputConnection as ParameterOutput).type;
 
@@ -157,25 +164,13 @@ async function inputConnectionToStep(
 }
 
 function prettifyOutputName(index: number, allOutputLabels: Set<string>) {
-    const getName = (count: number) => `Subworkflow output ${count}`;
-
-    let currentCount = index + 1;
-    let currentName = getName(currentCount);
-
-    // increment count to avoid duplicate labels
-    while (allOutputLabels.has(currentName)) {
-        currentCount += 1;
-        currentName = getName(currentCount);
-    }
-
-    return currentName;
+    return uniqueLabel((count) => `Subworkflow output ${count}`, allOutputLabels, index + 1);
 }
 
 /** converts a set of open ended connections at the end of a workflow subset to workflow outputs */
 function outputConnectionsToWorkflowOutputs(
     steps: Step[],
     openConnections: { connection: ConnectionOutputLink; name: string; nodeId: number }[],
-    indexOffset = 0,
 ) {
     const newSteps = structuredClone(steps);
     const newConnections: OutputReconnectionMap = [];
@@ -202,7 +197,7 @@ function outputConnectionsToWorkflowOutputs(
         let newOutputName = existingOutput?.label;
 
         if (!newOutputName) {
-            newOutputName = prettifyOutputName(index + indexOffset, allOutputLabels);
+            newOutputName = prettifyOutputName(index, allOutputLabels);
             allOutputLabels.add(newOutputName);
             generatedOutputs.add(outputKey(step.id, connection.output_name));
 
