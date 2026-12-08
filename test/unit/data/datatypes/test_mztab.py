@@ -1,5 +1,6 @@
 import pytest
 
+from galaxy import util
 from galaxy.datatypes import sniff
 from galaxy.datatypes.proteomics import (
     MzTab,
@@ -159,9 +160,19 @@ def test_set_meta_with_bom_and_crlf(tmp_path):
     assert dataset.metadata.mztab2_profile == "M"
 
 
-def test_set_meta_long_line_before_tables(tmp_path):
+def test_set_meta_long_line_before_tables(tmp_path, monkeypatch):
+    widths = []
+    iter_start_of_line = util.iter_start_of_line
+
+    def spy(fh, chunk_size=None):
+        widths.append(chunk_size)
+        return iter_start_of_line(fh, chunk_size)
+
+    monkeypatch.setattr(util, "iter_start_of_line", spy)
     path = _write(tmp_path, MZTAB2_0 + "COM\t" + "x" * 3_000_000 + "\n" + _tables("SMH", "SFH"), name="x.mztab2")
     assert _set_meta(path).metadata.mztab2_profile == "M+S+F"
+    # header and profile scans both bound the line length they read
+    assert widths == [1024, 1024]
 
 
 @pytest.mark.parametrize("version", ["1.0.0", "2.0.0", "2.0.0-P", "x" * 1000, ""])
