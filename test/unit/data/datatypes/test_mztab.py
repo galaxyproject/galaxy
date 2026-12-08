@@ -125,6 +125,20 @@ def test_set_meta_infers_profile_from_tables(tmp_path, headers, expected, rows):
     assert _set_meta(path).metadata.mztab2_profile == expected
 
 
+def test_infer_profile_repeated_headers_do_not_grow_profile():
+    lines = ["SMH\tSML_ID\n"] * 10_000 + ["SFH\tSMF_ID\n"] * 10_000
+    assert MzTab2._infer_profile(lines) == "M+S+F"
+
+
+def test_infer_profile_uses_canonical_order():
+    assert MzTab2._infer_profile(["SFH\tSMF_ID", "SMH\tSML_ID", "SEH\tSME_ID"]) == "M+S+F+E"
+
+
+def test_set_meta_repeated_table_headers(tmp_path):
+    path = _write(tmp_path, MZTAB2_0 + "SMH\tID\n" * 5_000, name="x.mztab2")
+    assert _set_meta(path).metadata.mztab2_profile == "M+S"
+
+
 def test_set_meta_unknown_combination_has_no_profile(tmp_path):
     # SME without SMF is not an mzTab-M profile
     path = _write(tmp_path, MZTAB2_0 + _tables("SEH"), name="x.mztab2")

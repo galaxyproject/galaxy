@@ -267,16 +267,18 @@ class MzTab2(MzTab):
     @staticmethod
     def _infer_profile(lines: Iterable[str]) -> str:
         """Infer the profile from the table headers, as mzTab-M 2.1 asks for files without mzTab-profile."""
-        profile = "M"
+        has_summary = has_features = has_evidence = False
         for line in lines:
             if line.startswith("SMH\t"):
-                profile += "+S"
+                has_summary = True
             elif line.startswith("SFH\t"):
-                profile += "+F"
+                has_features = True
             elif line.startswith("SEH\t"):
                 # last table header, the rest of the file is evidence rows
-                return profile + "+E"
-        return profile
+                has_evidence = True
+                break
+        # flags, not string appends: repeated header lines must not grow the profile
+        return "M" + "+S" * has_summary + "+F" * has_features + "+E" * has_evidence
 
     def validate(self, dataset: DatasetProtocol, **kwd) -> DatatypeValidation:
         """Check the rules mzTab-M 2.0 and 2.1 share: the first two MTD fields are mzTab-version and mzTab-ID."""
