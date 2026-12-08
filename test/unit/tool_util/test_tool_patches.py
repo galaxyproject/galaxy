@@ -3731,6 +3731,44 @@ def test_a_shadowed_collection_runs_the_checks_of_its_file_for_this_changeset(
     assert exposed.path == (f"patches/{OVERRIDE_REL}" if from_override else f"patches/{SHED_PROBE}.yml")
 
 
+@pytest.mark.parametrize("version_file", ["broken", "invalid_yaml", "unreadable", "broken_with_checks"])
+def test_a_mismatching_override_stands_when_the_version_file_gives_nothing(tmp_path: Path, version_file: str) -> None:
+    tool = shed_repo_tool(tmp_path)
+    advisory = {**PARTIAL_FIX_ADVISORY, "expanded_sha256": sha256_text(tool.to_string())}
+    override_check = {"present": {"path": "help", "pattern": "never", "reason": "from the override"}}
+    override = security_doc(text_op("absent anchor", "x"), checks=[override_check], advisory=advisory)
+    version_check = {"present": {"path": "help", "pattern": "never", "reason": "from the version file"}}
+    # fails to load (an unknown op key); an invalid check leaves it no checks of its own
+    broken = {
+        **security_doc(QUOTE_LABEL),
+        "ops": [{**QUOTE_LABEL, "note": "x"}],
+        "checks": [version_check] if version_file == "broken_with_checks" else [{"absent": {"path": "help"}}],
+    }
+    version = "kind: [" if version_file == "invalid_yaml" else broken
+    root = write_collection(
+        tmp_path / "c", {OVERRIDE_REL: override, f"{SHED_PROBE}.yml": version}, name="c", codes=CODES
+    )
+    db = load_db(root)
+    if version_file == "unreadable":
+        (root / "patches" / f"{SHED_PROBE}.yml").unlink()
+
+    patched = db.apply_patches(tool, guid=SHED_GUID)
+
+    states = patch_states(patched)
+    if version_file == "broken_with_checks":
+        # the version file's own checks still run, and it stays the collection's one file for checks
+        assert [(s.state, s.path, s.failed_checks) for s in states] == [
+            ("exposed", f"patches/{SHED_PROBE}.yml", ["from the version file"])
+        ]
+        return
+    # the override's mismatch stays reported, and its checks run
+    assert [(s.state, s.path, s.checks, s.failed_checks) for s in states] == [
+        ("mismatch", f"patches/{OVERRIDE_REL}", "failed", ["from the override"]),
+        ("advisory", f"patches/{OVERRIDE_REL}", "failed", ["from the override"]),
+        ("exposed", f"patches/{OVERRIDE_REL}", "failed", ["from the override"]),
+    ]
+
+
 def test_an_exposed_tool_warns_once_per_exposure(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     db = load_db(write_collection(tmp_path / "c", {LOCAL_PROBE: security_doc(QUOTE_LABEL, checks=CHECKS)}))
     where = f"test-patches 2026.11.25 patches/{LOCAL_PROBE}"

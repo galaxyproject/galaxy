@@ -444,19 +444,27 @@ class ToolPatchDatabase:
     ) -> _FileResult:
         version_rel = c.version_file(key)
         override_rel = c.override_for(key, changeset)
+        override = None
         if override_rel is not None:
-            result = self._apply_file(c, key, override_rel, current, scripts, override=True)
-            if result is not None and _override_usable(result.states):
-                return result
+            override = self._apply_file(c, key, override_rel, current, scripts, override=True)
+            if override is not None and _override_usable(override.states):
+                return override
             if version_rel is None:
-                return result or _FileResult([], None, _FileRef(override_rel, override=True))
+                return override or _FileResult([], None, _FileRef(override_rel, override=True))
             log.info(
                 "tool patches: %s override %s not used, falling back to %s", key_string(key), override_rel, version_rel
             )
         if version_rel is None:
             return _FileResult([], None)
-        tried = _FileRef(version_rel, override=False)
-        return self._apply_file(c, key, version_rel, current, scripts) or _FileResult([], None, tried)
+        fallback = self._apply_file(c, key, version_rel, current, scripts)
+        if fallback is not None:
+            return fallback
+        unloaded = c.unloaded(version_rel)
+        if override is not None and not (unloaded is not None and unloaded.checks):
+            # A version file that gives nothing leaves the override's states and checks. One that fails to load but
+            # holds checks of its own stays the collection's one file for checks, so they still run.
+            return override
+        return _FileResult([], None, _FileRef(version_rel, override=False))
 
     def _apply_file(
         self,
