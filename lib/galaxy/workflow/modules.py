@@ -862,6 +862,25 @@ def disconnected_subworkflow_inputs_message(input_steps: list[WorkflowStep]) -> 
     return f"Subworkflow has disconnected required input {input_names}"
 
 
+def _missing_element_failure(
+    step: WorkflowStep, input_name: str, element_identifier: str | None
+) -> InvocationFailureOutputNotFound | InvocationUnexpectedFailure:
+    """Build the failure for a map-over element of ``input_name`` that holds no dataset or collection."""
+    if connections := step.input_connections_by_name.get(input_name):
+        connection = connections[0]
+        return InvocationFailureOutputNotFound(
+            reason=FailureReason.output_not_found,
+            workflow_step_id=step.id,
+            output_name=connection.output_name,
+            dependent_workflow_step_id=connection.output_step_id,
+        )
+    return InvocationUnexpectedFailure(
+        reason=FailureReason.unexpected_failure,
+        workflow_step_id=step.id,
+        details=f"Collection element '{element_identifier}' provided for input '{input_name}' is empty.",
+    )
+
+
 class SubWorkflowModule(WorkflowModule):
     # Two step improvements to build runtime inputs for subworkflow modules
     # - First pass verify nested workflow doesn't have an RuntimeInputs
@@ -3449,6 +3468,12 @@ class ToolModule(WorkflowModule):
                 replacement: StepInputReplacement = NO_REPLACEMENT
                 if iteration_elements and prefixed_name in iteration_elements:
                     replacement = iteration_elements[prefixed_name]
+                    if isinstance(replacement, model.DatasetCollectionElement) and replacement.element_object is None:
+                        # The job that should have created this element filtered the output out.
+                        # Fail before any job of this step is created.
+                        raise FailWorkflowEvaluation(
+                            why=_missing_element_failure(step, prefixed_name, replacement.element_identifier)
+                        )
                     # When mapping flat collections over paired_or_unpaired via
                     # single_datasets, wrap each element in an adapter so the
                     # tool sees a paired_or_unpaired collection.
