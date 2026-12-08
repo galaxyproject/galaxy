@@ -157,7 +157,10 @@ describe("WorkflowInvocationFeedback", () => {
         setMockConfig({ enable_user_invocation_error_reports: true });
         server.use(
             http.post("/api/invocations/{invocation_id}/error", ({ response }) => {
-                return response("5XX").json({ err_code: 500, err_msg: "Mail is not configured for this Galaxy instance" }, { status: 500 });
+                return response("5XX").json(
+                    { err_code: 500, err_msg: "Mail is not configured for this Galaxy instance" },
+                    { status: 500 },
+                );
             }),
         );
 
