@@ -177,4 +177,29 @@ describe("convertOpenConnections", () => {
             expect.anything(),
         );
     });
+
+    it("copies a workflow input feeding the selection, keeping its label and settings", async () => {
+        const toolState = { optional: "true", format: ["fastqsanger"], tag: null };
+        const allSteps: Record<number, Step> = {
+            0: {
+                ...mockToolStep(0),
+                type: "data_input",
+                label: "reads",
+                uuid: "source-uuid",
+                tool_state: toolState,
+                input_connections: {},
+                outputs: [{ name: "output", extensions: ["fastqsanger"], optional: true }],
+            },
+            1: { ...mockToolStep(1), input_connections: { input1: [{ id: 0, output_name: "output" }] } },
+        };
+        vi.mocked(getModule).mockClear();
+
+        const { stepArray, inputReconnectionMap } = await convertOpenConnections([1], allSteps, searchStore);
+
+        const copied = stepArray.find((step) => step.id === inputReconnectionMap[0]?.stepId);
+        expect(copied).toMatchObject({ type: "data_input", label: "reads", tool_state: toolState });
+        expect(copied?.id).not.toBe(0);
+        expect(copied?.uuid).toBeUndefined();
+        expect(getModule).not.toHaveBeenCalled();
+    });
 });

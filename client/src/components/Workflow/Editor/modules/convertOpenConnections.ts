@@ -1,4 +1,5 @@
 import type { WorkflowInputStepType } from "@/api/workflows";
+import { isWorkflowInput } from "@/components/Workflow/constants";
 import type { WorkflowInput } from "@/components/Workflow/Editor/modules/inputs";
 import { onAllInputs } from "@/components/Workflow/Editor/modules/onAllInputs";
 import { getModule } from "@/components/Workflow/Editor/modules/services";
@@ -105,6 +106,36 @@ async function inputConnectionToStep(
     const outputStep = ensureDefined(allSteps[link.id]);
     const outputConnection = ensureDefined(outputStep.outputs.find((o) => o.name === link.output_name));
 
+    // only places the new step, so an output that is not rendered falls back to its step's position
+    const outputBounds = searchStore.getBoundsForItemCached(link.id, "output", link.output_name);
+    const position = outputBounds
+        ? {
+              left: outputBounds.x + OUTPUT_TO_NODE_POSITION_CORRECTION.left,
+              top: outputBounds.y + OUTPUT_TO_NODE_POSITION_CORRECTION.top,
+          }
+        : (outputStep.position ?? { left: 0, top: 0 });
+
+    // a workflow input feeding the selection is copied, keeping its label, formats, restrictions and defaults
+    if (isWorkflowInput(outputStep.type)) {
+        const sourceLabel = outputStep.label;
+        const label = sourceLabel
+            ? uniqueLabel((count) => (count === 1 ? sourceLabel : `${sourceLabel} ${count}`), allStepLabels)
+            : prettifyInputName(outputStep.type as WorkflowInputStepType, undefined, allStepLabels);
+        allStepLabels.add(label);
+
+        const copiedInput: Step = {
+            ...cloneRaw(outputStep),
+            id: stepId,
+            label,
+            position,
+            input_connections: {},
+            workflow_outputs: [],
+        };
+        delete copiedInput.uuid;
+
+        return copiedInput;
+    }
+
     let type: WorkflowInputStepType = "data_input";
     let subType: ParameterSubType | undefined = undefined;
 
@@ -119,15 +150,6 @@ async function inputConnectionToStep(
 
     const label = prettifyInputName(type, subType, allStepLabels);
     allStepLabels.add(label);
-
-    // only places the new step, so an output that is not rendered falls back to its step's position
-    const outputBounds = searchStore.getBoundsForItemCached(link.id, "output", link.output_name);
-    const position = outputBounds
-        ? {
-              left: outputBounds.x + OUTPUT_TO_NODE_POSITION_CORRECTION.left,
-              top: outputBounds.y + OUTPUT_TO_NODE_POSITION_CORRECTION.top,
-          }
-        : (outputStep.position ?? { left: 0, top: 0 });
 
     const baseStep = createNewStep(type, type, type, position);
     // carry over what the source output produces, so the generated input accepts the same thing

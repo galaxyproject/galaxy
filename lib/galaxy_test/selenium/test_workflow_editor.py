@@ -2625,8 +2625,8 @@ steps:
         # the copy opens in a new tab
         with self.visit_new_window():
             self.workflow_editor_assert_connected("first_cat#out_file1", "second_cat#input1")
-            # the connection from outside the selection becomes a generated input
-            self.workflow_editor_assert_connected("Input Dataset 1#output", "first_cat#input1")
+            # the workflow input feeding the selection is copied in, label included
+            self.workflow_editor_assert_connected("the_input#output", "first_cat#input1")
             # checked once the workflow has loaded, so an empty canvas can't pass it
             editor.node._(label="random_line_label").assert_absent()
 
