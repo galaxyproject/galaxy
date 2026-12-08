@@ -30,6 +30,7 @@ from galaxy.model import (
     User,
 )
 from galaxy.model.base import SharedModelMapping
+from galaxy.model.db.user import get_user_groups
 from galaxy.util import now
 
 log = logging.getLogger(__name__)
@@ -113,11 +114,11 @@ class InferenceGovernance:
         await anyio.to_thread.run_sync(partial(self.check_budget, user_id, service))
 
     def check_budget(self, user_id: int, service: str) -> None:
-        """Raises a 429 when the user's tokens today reach the global budget or the budget of the service's source.
+        """Raises a 429 when the user's tokens today reach their own budget or the budget of the service's source.
 
         A source's budget is the lowest ``daily_token_budget`` any service sending to it sets, so it caps them all.
         """
-        budget = self.config.ai_user_daily_token_budget
+        budget = self._user_budget(user_id)
         if budget and self._tokens_today(user_id) >= budget:
             raise self._budget_exhausted("Daily inference token budget exhausted.")
         source = self.source(service)
@@ -125,6 +126,21 @@ class InferenceGovernance:
         if source_budget:
             if self._tokens_today(user_id, source) >= source_budget:
                 raise self._budget_exhausted(f"Daily inference token budget for {source} exhausted.")
+
+    def _user_budget(self, user_id: int) -> int:
+        """The user's daily budget across all sources: the highest of their listed groups, else the global one.
+
+        0 means no limit and beats any other group value, as an unlimited storage quota does.
+        """
+        group_budgets = getattr(self.config, "ai_group_daily_token_budgets", None)
+        if group_budgets:
+            with self.model.new_session() as session:
+                matches = [
+                    group_budgets[name] for _, name in get_user_groups(session, user_id) if name in group_budgets
+                ]
+            if matches:
+                return 0 if 0 in matches else max(matches)
+        return int(self.config.ai_user_daily_token_budget or 0)
 
     @staticmethod
     def _budget_exhausted(message: str) -> TooManyRequestsException:
@@ -250,8 +266,28 @@ class InferenceGovernance:
                                 f"Invalid value for inference_services.{name}.rate_limit ({rate_limit!r}): {e}"
                             ) from e
                     budget = block.get("daily_token_budget")
-                    if budget is not None and (not isinstance(budget, int) or isinstance(budget, bool) or budget < 0):
+                    if budget is not None and not _is_budget(budget):
                         raise ConfigurationError(
                             f"Invalid value for inference_services.{name}.daily_token_budget ({budget!r}): "
                             "expected a non-negative integer"
                         )
+        group_budgets = getattr(self.config, "ai_group_daily_token_budgets", None)
+        if group_budgets is not None:
+            if not isinstance(group_budgets, dict):
+                raise ConfigurationError(
+                    f"Invalid value for ai_group_daily_token_budgets ({group_budgets!r}): expected group names and budgets"
+                )
+            for group, budget in group_budgets.items():
+                if not isinstance(group, str):
+                    raise ConfigurationError(
+                        f"Invalid group name in ai_group_daily_token_budgets ({group!r}): quote it so it is read as text"
+                    )
+                if not _is_budget(budget):
+                    raise ConfigurationError(
+                        f"Invalid value for ai_group_daily_token_budgets.{group} ({budget!r}): "
+                        "expected a non-negative integer"
+                    )
+
+
+def _is_budget(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0

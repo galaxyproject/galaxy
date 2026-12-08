@@ -6058,6 +6058,24 @@
 :Type: int
 
 
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+``ai_group_daily_token_budgets``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+:Description:
+    Daily token budgets for members of Galaxy groups, by group name,
+    e.g. ai_group_daily_token_budgets: { trainers: 500000, students:
+    20000 }. For a member of a listed group this replaces
+    ai_user_daily_token_budget. A user in several listed groups gets
+    the highest of their budgets, and 0 there means no limit. Users in
+    no listed group keep ai_user_daily_token_budget. Listing a group
+    with less than that lowers its members' budget. The
+    daily_token_budget of each source in inference_services still
+    applies.
+:Default: ``None``
+:Type: map
+
+
 ~~~~~~~~~~~~~~~~~~~~~~
 ``inference_services``
 ~~~~~~~~~~~~~~~~~~~~~~

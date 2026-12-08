@@ -4,6 +4,7 @@ from typing import (
     cast,
     TYPE_CHECKING,
 )
+from unittest.mock import patch
 
 import pytest
 from sqlalchemy import select
@@ -19,9 +20,11 @@ from galaxy.managers.inference import (
     PLUGIN,
 )
 from galaxy.model import (
+    Group,
     InferenceUsage,
     mapping,
     User,
+    UserGroupAssociation,
 )
 from galaxy.util import now
 from galaxy.util.bunch import Bunch
@@ -34,10 +37,11 @@ def _user(user_id=1):
     return Bunch(id=user_id)
 
 
-def _governance(inference_services=None, model=None, budget=0):
+def _governance(inference_services=None, model=None, budget=0, group_budgets=None):
     config = Bunch(
         inference_services=inference_services,
         ai_user_daily_token_budget=budget,
+        ai_group_daily_token_budgets=group_budgets,
         ai_model="model",
         ai_api_base_url="https://llm.example.org/v1",
     )
@@ -235,3 +239,92 @@ def test_invalid_daily_token_budget():
     for budget in (-1, "1000", 1.5, True):
         with pytest.raises(ConfigurationError, match="daily_token_budget"):
             _governance({"olit": {"daily_token_budget": budget}})
+
+
+def _join(model, user, name, deleted=False):
+    group = model.session.scalars(select(Group).where(Group.name == name)).first() or Group(name=name)
+    group.deleted = deleted
+    model.session.add(UserGroupAssociation(user, group))
+    model.session.commit()
+
+
+def test_group_budget_replaces_the_global_one(tmp_path):
+    model, users = _model_with_users(tmp_path, count=3)
+    governance = _governance(model=model, budget=100, group_budgets={"students": 50, "trainers": 200, "staff": 0})
+    student, trainer, other = users
+    _join(model, student, "students")
+    _join(model, trainer, "students")
+    _join(model, trainer, "trainers")
+    _join(model, other, "unlisted")
+
+    async def run():
+        for user, tokens in ((student, 75), (trainer, 150), (other, 150)):
+            await governance.record(user.id, AGENT, "session", "router", "model", tokens, 0)
+        # 75 is under the global 100 but over the students' 50
+        with pytest.raises(TooManyRequestsException):
+            await governance.admit_model_call(student.id, "router")
+        # the highest of the user's groups wins
+        await governance.admit_model_call(trainer.id, "router")
+        await governance.record(trainer.id, AGENT, "session", "router", "model", 50, 0)
+        with pytest.raises(TooManyRequestsException):
+            await governance.admit_model_call(trainer.id, "router")
+        # users in no listed group keep the global budget
+        with pytest.raises(TooManyRequestsException):
+            await governance.admit_model_call(other.id, "router")
+        # 0 beats any other group value
+        _join(model, student, "staff")
+        await governance.admit_model_call(student.id, "router")
+
+    asyncio.run(run())
+
+
+def test_group_budget_when_global_unlimited_and_deleted_groups(tmp_path):
+    model, users = _model_with_users(tmp_path, count=2)
+    governance = _governance(model=model, group_budgets={"students": 50, "old": 1000})
+    _join(model, users[0], "students")
+    _join(model, users[0], "old", deleted=True)
+
+    async def run():
+        for user in users:
+            await governance.record(user.id, AGENT, "session", "router", "model", 50, 0)
+        with pytest.raises(TooManyRequestsException):
+            await governance.admit_model_call(users[0].id, "router")
+        await governance.admit_model_call(users[1].id, "router")
+
+    asyncio.run(run())
+
+
+def test_group_budget_zero_keeps_source_budgets(tmp_path):
+    model, users = _model_with_users(tmp_path)
+    governance = _governance(
+        {"olit": {"source": "e-infra", "daily_token_budget": 100}, "router": {"source": "freiburg"}},
+        model=model,
+        budget=100,
+        group_budgets={"staff": 0},
+    )
+    _join(model, users[0], "staff")
+
+    async def run():
+        await governance.record(users[0].id, AGENT, "session", "router", "model", 150, 0)
+        await governance.admit_model_call(users[0].id, "router")
+        await governance.record(users[0].id, PLUGIN, "session", "olit", "model", 100, 0)
+        with pytest.raises(TooManyRequestsException, match="e-infra"):
+            await governance.admit_model_call(users[0].id, "olit")
+
+    asyncio.run(run())
+
+
+def test_groups_not_read_without_group_budgets():
+    for group_budgets in (None, {}):
+        governance = _governance(budget=100, group_budgets=group_budgets)
+        with patch("galaxy.managers.inference.get_user_groups") as get_user_groups:
+            assert governance._user_budget(1) == 100
+        get_user_groups.assert_not_called()
+
+
+def test_invalid_group_daily_token_budgets():
+    for group_budgets in ({"students": -1}, {"students": "1000"}, {"students": 1.5}, {"students": True}, ["students"]):
+        with pytest.raises(ConfigurationError, match="ai_group_daily_token_budgets"):
+            _governance(group_budgets=group_budgets)
+    with pytest.raises(ConfigurationError, match="quote it"):
+        _governance(group_budgets={2024: 10})
