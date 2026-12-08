@@ -1,7 +1,14 @@
+import os
 import random
+from unittest import SkipTest
+from urllib.parse import (
+    parse_qs,
+    urlparse,
+)
 
 from galaxy.util import UNKNOWN
 from galaxy_test.base.decorators import requires_admin
+from galaxy_test.base.populators import DatasetPopulator
 from ._framework import ApiTestCase
 
 
@@ -54,3 +61,54 @@ class TestDisplayApplicationsApi(ApiTestCase):
         half_num_items = int(len(collection) / 2)
         rval = random.sample(collection, half_num_items)
         return rval
+
+
+class TestDisplayApplicationDatasetAccess(ApiTestCase):
+    dataset_populator: DatasetPopulator
+
+    def setUp(self):
+        super().setUp()
+        self.dataset_populator = DatasetPopulator(self.galaxy_interactor)
+
+    def _display_application_url(self, dataset_id: str, app_link: str) -> str:
+        instance_url = self.galaxy_interactor.api_url.split("/api")[0]
+        return f"{instance_url}/display_application/{dataset_id}/{app_link}"
+
+    def test_app_not_attached_to_datatype_is_not_found(self, history_id):
+        dataset = self.dataset_populator.new_dataset(history_id, content="abc", file_type="txt", wait=True)
+        url = self._display_application_url(dataset["id"], "ucsc_trackhub/main")
+        response = self._get(url, allow_redirects=False)
+        self._assert_status_code_is(response, 404)
+
+    @requires_admin
+    def test_files_outside_extra_files_directory_are_not_served(self, history_id):
+        if os.environ.get("GALAXY_TEST_EXTERNAL"):
+            raise SkipTest("Needs to write the dataset's extra files on the server's filesystem")
+        trackhub = {"src": "composite", "ext": "trackhub", "composite": {"items": []}}
+        hub = self.dataset_populator.fetch_hda(history_id, trackhub, wait=True)
+        hub_file = self._get(f"datasets/{hub['id']}", admin=True).json()["file_name"]
+        hub_dir = os.path.join(f"{os.path.splitext(hub_file)[0]}_files", "myHub")
+        os.makedirs(hub_dir)
+        with open(os.path.join(hub_dir, "hub.txt"), "w") as f:
+            f.write("hub inside extra files")
+        with open(hub_file) as f:
+            primary_content = f.read()
+        hub_param_url = self._hub_param_url(hub["id"])
+
+        response = self._get(f"{hub_param_url}/myHub/hub.txt", allow_redirects=False)
+        self._assert_status_code_is(response, 200)
+        assert response.text == "hub inside extra files"
+
+        # Encoded so the client doesn't collapse the segment before it reaches Galaxy.
+        outside = f"{hub_param_url}/%2E%2E/{os.path.basename(hub_file)}"
+        response = self._get(outside, allow_redirects=False)
+        self._assert_status_code_is(response, 404)
+        assert primary_content not in response.text
+
+    def _hub_param_url(self, dataset_id: str) -> str:
+        # The app's main link redirects to UCSC with the URL Galaxy serves the hub from.
+        response = self._get(self._display_application_url(dataset_id, "ucsc_trackhub/main"), allow_redirects=False)
+        self._assert_status_code_is(response, 302)
+        hub_url = parse_qs(urlparse(response.headers["location"]).query)["hubUrl"][0]
+        assert hub_url.endswith("/myHub/hub.txt")
+        return hub_url[: -len("/myHub/hub.txt")]
