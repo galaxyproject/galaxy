@@ -45,17 +45,26 @@ class FakeAIProvider:
         self._respond_json(prefix, {**completion, **response})
 
     def respond_message(
-        self, content: str | None = None, tool_calls: list[dict[str, Any]] | None = None, prefix: str = "/v1"
+        self,
+        content: str | None = None,
+        tool_calls: list[dict[str, Any]] | None = None,
+        prefix: str = "/v1",
+        usage: dict[str, int] | None = None,
     ) -> None:
         message: dict[str, Any] = {"role": "assistant", "content": content}
         if tool_calls:
             message["tool_calls"] = tool_calls
         finish_reason = "tool_calls" if tool_calls else "stop"
-        self.respond_completion(prefix, choices=[{"index": 0, "message": message, "finish_reason": finish_reason}])
+        extra = {"usage": usage} if usage else {}
+        self.respond_completion(
+            prefix, choices=[{"index": 0, "message": message, "finish_reason": finish_reason}], **extra
+        )
 
-    def respond_tool_call(self, name: str, arguments: dict[str, Any], prefix: str = "/v1") -> None:
+    def respond_tool_call(
+        self, name: str, arguments: dict[str, Any], prefix: str = "/v1", usage: dict[str, int] | None = None
+    ) -> None:
         tool_call = {"id": "call_1", "type": "function", "function": {"name": name, "arguments": json.dumps(arguments)}}
-        self.respond_message(tool_calls=[tool_call], prefix=prefix)
+        self.respond_message(tool_calls=[tool_call], prefix=prefix, usage=usage)
 
     def respond_stream(self, *chunks: dict[str, Any], prefix: str = "/v1") -> None:
         data = "".join(f"data: {json.dumps(chunk)}\n\n" for chunk in chunks) + "data: [DONE]\n\n"

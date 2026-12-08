@@ -4,10 +4,6 @@ from typing import (
     cast,
     TYPE_CHECKING,
 )
-from unittest.mock import (
-    MagicMock,
-    patch,
-)
 
 import pytest
 from sqlalchemy import select
@@ -22,6 +18,7 @@ from galaxy.managers.inference import (
     AGENT,
     InferenceGovernance,
     PLUGIN,
+    UNLIMITED,
 )
 from galaxy.model import (
     Group,
@@ -31,6 +28,7 @@ from galaxy.model import (
     UserGroupAssociation,
 )
 from galaxy.schema.fields import Security
+from galaxy.security.idencoding import IdEncodingHelper
 from galaxy.util import now
 from galaxy.util.bunch import Bunch
 
@@ -147,13 +145,25 @@ def test_default_source_and_budget_only_for_the_default_server(tmp_path):
 
     async def run():
         await governance.record(users[0].id, PLUGIN, "session", "jupyterlite", "model", 500, 0)
-        await governance.admit_model_call(users[0].id, "router")
-        await governance.admit_model_call(users[0].id, "jupyterlite")
+        governance.check_budget(users[0].id, "router")
+        governance.check_budget(users[0].id, "jupyterlite")
         await governance.record(users[0].id, AGENT, "session", "router", "model", 100, 0)
         with pytest.raises(TooManyRequestsException, match="uni-freiburg"):
-            await governance.admit_model_call(users[0].id, "custom_tool")
+            governance.check_budget(users[0].id, "custom_tool")
 
     asyncio.run(run())
+
+
+def test_another_port_is_another_server():
+    governance = _governance(
+        {
+            "default": {"api_base_url": "http://gpu1:8000/v1", "source": "vllm-a", "daily_token_budget": 100},
+            "jupyterlite": {"api_base_url": "http://gpu1:8001/v1"},
+        }
+    )
+    assert governance.source("router") == "vllm-a"
+    assert governance.source("jupyterlite") == "gpu1"
+    assert governance._source_budgets() == {"vllm-a": 100}
 
 
 def test_record_adds_usage_per_user_day_scope_model_and_source(tmp_path):
@@ -231,11 +241,37 @@ def test_daily_budget_per_source(tmp_path):
         await governance.record(users[0].id, PLUGIN, "session", "jupyterlite", "model", 90, 10)
         await governance.record(users[0].id, AGENT, "session", "router", "model", 50, 0)
         with pytest.raises(TooManyRequestsException, match="e-infra"):
-            await governance.admit_model_call(users[0].id, "olit")
-        await governance.admit_model_call(users[0].id, "router")
+            governance.check_budget(users[0].id, "olit")
+        governance.check_budget(users[0].id, "router")
         # olit's budget caps the whole e-infra source, so jupyterlite is refused too
         with pytest.raises(TooManyRequestsException, match="e-infra"):
-            await governance.admit_model_call(users[0].id, "jupyterlite")
+            governance.check_budget(users[0].id, "jupyterlite")
+
+    asyncio.run(run())
+
+
+def test_job_checks_each_source_once(tmp_path):
+    model, users = _model_with_users(tmp_path)
+    governance = _governance(
+        {
+            "router": {"source": "freiburg", "daily_token_budget": 100},
+            "error_analysis": {"source": "e-infra", "daily_token_budget": 100},
+        },
+        model=model,
+    )
+
+    async def run():
+        job_check = governance.job_budget_check(users[0].id)
+        await job_check("router")
+        await governance.record(users[0].id, AGENT, "session", "router", "model", 150, 0)
+        # The started job goes on past freiburg's budget, a new one is refused.
+        await job_check("router")
+        with pytest.raises(TooManyRequestsException, match="freiburg"):
+            await governance.job_budget_check(users[0].id)("router")
+        # A handoff to a used up source is refused, also inside a started job.
+        await governance.record(users[0].id, AGENT, "session", "error_analysis", "model", 100, 0)
+        with pytest.raises(TooManyRequestsException, match="e-infra"):
+            await job_check("error_analysis")
 
     asyncio.run(run())
 
@@ -255,7 +291,9 @@ def _join(model, user, name, deleted=False):
 
 def test_group_budget_replaces_the_global_one(tmp_path):
     model, users = _model_with_users(tmp_path, count=3)
-    governance = _governance(model=model, budget=100, group_budgets={"students": 50, "trainers": 200, "staff": 0})
+    governance = _governance(
+        model=model, budget=100, group_budgets={"students": 50, "trainers": 200, "staff": UNLIMITED}
+    )
     student, trainer, other = users
     _join(model, student, "students")
     _join(model, trainer, "students")
@@ -267,20 +305,41 @@ def test_group_budget_replaces_the_global_one(tmp_path):
             await governance.record(user.id, AGENT, "session", "router", "model", tokens, 0)
         # 75 is under the global 100 but over the students' 50
         with pytest.raises(TooManyRequestsException):
-            await governance.admit_model_call(student.id, "router")
+            governance.check_budget(student.id, "router")
         # the highest of the user's groups wins
-        await governance.admit_model_call(trainer.id, "router")
+        governance.check_budget(trainer.id, "router")
         await governance.record(trainer.id, AGENT, "session", "router", "model", 50, 0)
         with pytest.raises(TooManyRequestsException):
-            await governance.admit_model_call(trainer.id, "router")
+            governance.check_budget(trainer.id, "router")
         # users in no listed group keep the global budget
         with pytest.raises(TooManyRequestsException):
-            await governance.admit_model_call(other.id, "router")
-        # 0 beats any other group value
+            governance.check_budget(other.id, "router")
+        # unlimited beats any other group value
         _join(model, student, "staff")
-        await governance.admit_model_call(student.id, "router")
+        governance.check_budget(student.id, "router")
 
     asyncio.run(run())
+
+
+def test_group_budget_zero_blocks_ai(tmp_path):
+    model, users = _model_with_users(tmp_path, count=2)
+    governance = _governance(model=model, budget=100, group_budgets={"guests": 0, "students": 50})
+    guest, student = users
+    _join(model, guest, "guests")
+    _join(model, student, "guests")
+    _join(model, student, "students")
+
+    async def run():
+        with pytest.raises(InsufficientPermissionsException, match="not available"):
+            governance.check_budget(guest.id, "router")
+        # a more generous group wins over the blocking one
+        governance.check_budget(student.id, "router")
+
+    asyncio.run(run())
+    with pytest.raises(InsufficientPermissionsException):
+        governance.check(_user(guest.id), PLUGIN, "jupyterlite")
+    blocked = governance.usage_today(guest.id)[0]
+    assert (blocked.daily_token_budget, blocked.remaining_tokens, blocked.budget_percent) == (0, 0, 100)
 
 
 def test_group_budget_when_global_unlimited_and_deleted_groups(tmp_path):
@@ -293,38 +352,30 @@ def test_group_budget_when_global_unlimited_and_deleted_groups(tmp_path):
         for user in users:
             await governance.record(user.id, AGENT, "session", "router", "model", 50, 0)
         with pytest.raises(TooManyRequestsException):
-            await governance.admit_model_call(users[0].id, "router")
-        await governance.admit_model_call(users[1].id, "router")
+            governance.check_budget(users[0].id, "router")
+        governance.check_budget(users[1].id, "router")
 
     asyncio.run(run())
 
 
-def test_group_budget_zero_keeps_source_budgets(tmp_path):
+def test_unlimited_group_budget_keeps_source_budgets(tmp_path):
     model, users = _model_with_users(tmp_path)
     governance = _governance(
         {"olit": {"source": "e-infra", "daily_token_budget": 100}, "router": {"source": "freiburg"}},
         model=model,
         budget=100,
-        group_budgets={"staff": 0},
+        group_budgets={"staff": UNLIMITED},
     )
     _join(model, users[0], "staff")
 
     async def run():
         await governance.record(users[0].id, AGENT, "session", "router", "model", 150, 0)
-        await governance.admit_model_call(users[0].id, "router")
+        governance.check_budget(users[0].id, "router")
         await governance.record(users[0].id, PLUGIN, "session", "olit", "model", 100, 0)
         with pytest.raises(TooManyRequestsException, match="e-infra"):
-            await governance.admit_model_call(users[0].id, "olit")
+            governance.check_budget(users[0].id, "olit")
 
     asyncio.run(run())
-
-
-def test_groups_not_read_without_group_budgets():
-    for group_budgets in (None, {}):
-        governance = _governance(budget=100, group_budgets=group_budgets)
-        with patch("galaxy.managers.inference.get_user_groups") as get_user_groups:
-            assert governance._user_budget(1) == 100
-        get_user_groups.assert_not_called()
 
 
 def test_usage_today_shows_the_group_budget(tmp_path):
@@ -338,13 +389,22 @@ def test_usage_today_shows_the_group_budget(tmp_path):
     asyncio.run(record())
     everything = governance.usage_today(users[0].id)[0]
     assert (everything.daily_token_budget, everything.remaining_tokens, everything.budget_percent) == (200, 90, 55)
-    governance = _governance(model=model, budget=1000, group_budgets={"students": 0})
+    governance = _governance(model=model, budget=1000, group_budgets={"students": UNLIMITED})
     everything = governance.usage_today(users[0].id)[0]
-    assert (everything.daily_token_budget, everything.remaining_tokens) == (None, None)
+    assert (everything.daily_token_budget, everything.remaining_tokens, everything.budget_percent) == (None, None, None)
 
 
 def test_invalid_group_daily_token_budgets():
-    for group_budgets in ({"students": -1}, {"students": "1000"}, {"students": 1.5}, {"students": True}, ["students"]):
+    _governance(group_budgets={"students": UNLIMITED, "guests": 0})
+    for group_budgets in (
+        {"students": -1},
+        {"students": "1000"},
+        {"students": "Unlimited"},
+        {"students": None},
+        {"students": 1.5},
+        {"students": True},
+        ["students"],
+    ):
         with pytest.raises(ConfigurationError, match="ai_group_daily_token_budgets"):
             _governance(group_budgets=group_budgets)
     with pytest.raises(ConfigurationError, match="quote it"):
@@ -368,7 +428,7 @@ def test_usage_today_matches_the_budget_check(tmp_path):
         await governance.record(users[0].id, PLUGIN, "session", "jupyterlite", "big", 90, 10)
         await governance.record(users[0].id, AGENT, "session", "router", "big", 5, 5, estimated=True)
         with pytest.raises(TooManyRequestsException):
-            await governance.admit_model_call(users[0].id, "olit")
+            governance.check_budget(users[0].id, "olit")
 
     asyncio.run(run())
     usage = {entry.source: entry for entry in governance.usage_today(users[0].id)}
@@ -386,7 +446,7 @@ def test_usage_today_matches_the_budget_check(tmp_path):
     assert usage["freiburg"].daily_token_budget is None and usage["freiburg"].remaining_tokens is None
 
 
-def test_daily_usage_and_usage_by_user(tmp_path):
+def test_daily_usage_and_usage_by_user(tmp_path, monkeypatch):
     model, users = _model_with_users(tmp_path, 2)
     governance = _governance(model=model)
     today = now().date()
@@ -426,13 +486,15 @@ def test_daily_usage_and_usage_by_user(tmp_path):
     assert [(row.day, row.input_tokens) for row in daily] == [(today, 10), (today - timedelta(days=1), 20)]
     assert len(governance.daily_usage(users[0].id, today - timedelta(days=45), today)) == 3
 
-    with patch.object(Security, "security", MagicMock(encode_id=lambda value: f"encoded-{value}"), create=True):
-        overview = governance.usage_by_user(None, None)
+    monkeypatch.setattr(Security, "security", IdEncodingHelper(id_secret="testing"), raising=False)
+    overview = governance.usage_by_user(None, None)
     assert [(row.user_email, row.source, row.input_tokens, row.requests) for row in overview] == [
         ("user1@galaxy.test", "freiburg", 500, 3),
         ("user0@galaxy.test", "e-infra", 30, 2),
     ]
-    assert overview[0].user_id == f"encoded-{users[1].id}"
+    assert overview[0].user_id == Security.security.encode_id(users[1].id)
+    second_page = governance.usage_by_user(None, None, limit=1, offset=1)
+    assert [row.user_email for row in second_page] == ["user0@galaxy.test"]
 
     with pytest.raises(RequestParameterInvalidException):
         governance.daily_usage(users[0].id, today, today - timedelta(days=1))

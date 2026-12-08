@@ -325,44 +325,97 @@ class TestAgentsApiGovernance(UsesFakeAIProvider, AgentIntegrationTestCase):
     def test_usage_api(self):
         self.fake_ai_provider.respond_tool_call(
             "final_result",
-            {
-                "error_category": "resource_limits",
-                "error_severity": "high",
-                "likely_cause": "Out of memory.",
-                "solution_steps": ["Rerun with more memory"],
-                "confidence": "high",
-            },
+            ERROR_ANALYSIS_RESULT,
+            usage={"prompt_tokens": 120, "completion_tokens": 30, "total_tokens": 150},
         )
         default_user_id = self._get("users/current").json()["id"]
         with self._different_user("inference-usage@galaxy.test"):
             payload = {"query": "Killed, exit code 137"}
             self._assert_status_code_is_ok(self._post("ai/agents/error-analysis", data=payload, json=True))
             user_id = self._get("users/current").json()["id"]
-            usage = self._get("users/current/inference_usage").json()
+            usage = self._inference_usage().json()
             assert [entry["source"] for entry in usage] == [None, "fake"]
             fake = usage[1]
-            assert fake["requests"] == 1
-            assert fake["total_tokens"] == fake["input_tokens"] + fake["output_tokens"]
-            assert fake["daily_token_budget"] == 1000000
-            assert fake["remaining_tokens"] == 1000000 - fake["total_tokens"]
-            daily = self._get("users/current/inference_usage/daily").json()
-            assert [(row["scope"], row["source"], row["requests"]) for row in daily] == [
-                ("agent:error_analysis", "fake", 1)
+            assert (fake["requests"], fake["input_tokens"], fake["output_tokens"], fake["total_tokens"]) == (
+                1,
+                120,
+                30,
+                150,
+            )
+            assert (fake["daily_token_budget"], fake["remaining_tokens"]) == (1000000, 999850)
+            daily = self._inference_usage(daily=True).json()
+            assert [(row["scope"], row["source"], row["requests"], row["input_tokens"]) for row in daily] == [
+                ("agent:error_analysis", "fake", 1, 120)
             ]
             # a user cannot read someone else's usage or the overview
-            self._assert_status_code_is(self._get(f"users/{default_user_id}/inference_usage"), 400)
+            self._assert_status_code_is(self._inference_usage(default_user_id), 400)
+            self._assert_status_code_is(self._inference_usage(default_user_id, daily=True), 400)
             self._assert_status_code_is(self._get("inference_usage"), 403)
-        self._assert_status_code_is(self._get(f"users/{user_id}/inference_usage"), 400)
-        assert self._get(f"users/{user_id}/inference_usage", admin=True).json()[1]["requests"] == 1
+        self._assert_status_code_is(self._inference_usage(user_id), 400)
+        assert self._inference_usage(user_id, admin=True).json()[1]["total_tokens"] == 150
         overview = self._get("inference_usage", admin=True).json()
-        assert [(row["user_id"], row["source"], row["requests"]) for row in overview if row["user_id"] == user_id] == [
-            (user_id, "fake", 1)
+        assert [(row["source"], row["input_tokens"]) for row in overview if row["user_id"] == user_id] == [
+            ("fake", 120)
         ]
         self._assert_status_code_is(
             self._get("inference_usage?start_date=2026-01-02&end_date=2026-01-01", admin=True), 400
         )
         with self._different_user(anon=True):
-            assert self._get("users/current/inference_usage").json() == []
+            assert self._inference_usage().json() == []
+
+    def _inference_usage(self, user_id="current", daily=False, admin=False):
+        return self._get(f"users/{user_id}/inference_usage{'/daily' if daily else ''}", admin=admin)
+
+
+class TestAgentsApiBudgets(UsesFakeAIProvider, AgentIntegrationTestCase):
+    @classmethod
+    def handle_galaxy_config_kwds(cls, config):
+        cls._configure_fake_ai_provider(config)
+        config["inference_services"] = {"error_analysis": {"source": "fake", "daily_token_budget": 100}}
+        config["ai_user_daily_token_budget"] = 1000
+        config["ai_group_daily_token_budgets"] = {"ai-guests": 0, "ai-trainers": "unlimited"}
+
+    def test_source_budget_refused_over_http(self):
+        self.fake_ai_provider.respond_tool_call(
+            "final_result",
+            ERROR_ANALYSIS_RESULT,
+            usage={"prompt_tokens": 120, "completion_tokens": 30, "total_tokens": 150},
+        )
+        with self._different_user("budget-source@galaxy.test"):
+            self._assert_status_code_is_ok(self._error_analysis())
+            sent = len(self.fake_ai_provider.requests)
+            response = self._error_analysis()
+            self._assert_status_code_is(response, 429)
+            assert "budget for fake" in response.json()["err_msg"]
+            assert len(self.fake_ai_provider.requests) == sent
+
+    def test_group_budgets(self):
+        guest = self._setup_user("budget-guest@galaxy.test")
+        trainer = self._setup_user("budget-trainer@galaxy.test")
+        self.dataset_populator.create_group("ai-guests", user_ids=[guest["id"], trainer["id"]])
+        self.dataset_populator.create_group("ai-trainers", user_ids=[trainer["id"]])
+        sent = len(self.fake_ai_provider.requests)
+        with self._different_user("budget-guest@galaxy.test"):
+            response = self._error_analysis()
+            self._assert_status_code_is(response, 403)
+            assert "not available" in response.json()["err_msg"]
+            usage = self._get("users/current/inference_usage").json()
+            assert (usage[0]["daily_token_budget"], usage[0]["budget_percent"]) == (0, 100)
+        assert len(self.fake_ai_provider.requests) == sent
+        with self._different_user("budget-trainer@galaxy.test"):
+            assert self._get("users/current/inference_usage").json()[0]["daily_token_budget"] is None
+
+    def _error_analysis(self):
+        return self._post("ai/agents/error-analysis", data={"query": "Killed, exit code 137"}, json=True)
+
+
+ERROR_ANALYSIS_RESULT = {
+    "error_category": "resource_limits",
+    "error_severity": "high",
+    "likely_cause": "Out of memory.",
+    "solution_steps": ["Rerun with more memory"],
+    "confidence": "high",
+}
 
 
 # ============================================================================
