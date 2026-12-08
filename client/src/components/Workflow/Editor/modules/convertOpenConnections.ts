@@ -105,6 +105,8 @@ async function inputConnectionToStep(
 ): Promise<Step> {
     const outputStep = ensureDefined(allSteps[link.id]);
     const outputConnection = ensureDefined(outputStep.outputs.find((o) => o.name === link.output_name));
+    const parameterType = (outputConnection as ParameterOutput).type;
+    const parameterSubType = parameterType && parameterType !== "data" ? parameterType : undefined;
 
     // only places the new step, so an output that is not rendered falls back to its step's position
     const outputBounds = searchStore.getBoundsForItemCached(link.id, "output", link.output_name);
@@ -120,7 +122,7 @@ async function inputConnectionToStep(
         const sourceLabel = outputStep.label;
         const label = sourceLabel
             ? uniqueLabel((count) => (count === 1 ? sourceLabel : `${sourceLabel} ${count}`), allStepLabels)
-            : prettifyInputName(outputStep.type as WorkflowInputStepType, undefined, allStepLabels);
+            : prettifyInputName(outputStep.type as WorkflowInputStepType, parameterSubType, allStepLabels);
         allStepLabels.add(label);
 
         const copiedInput: Step = {
@@ -139,13 +141,11 @@ async function inputConnectionToStep(
     let type: WorkflowInputStepType = "data_input";
     let subType: ParameterSubType | undefined = undefined;
 
-    const parameterType = (outputConnection as ParameterOutput).type;
-
     if ((outputConnection as CollectionOutput).collection) {
         type = "data_collection_input";
-    } else if (parameterType && parameterType !== "data") {
+    } else if (parameterSubType) {
         type = "parameter_input";
-        subType = parameterType;
+        subType = parameterSubType;
     }
 
     const label = prettifyInputName(type, subType, allStepLabels);

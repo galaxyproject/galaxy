@@ -202,4 +202,22 @@ describe("convertOpenConnections", () => {
         expect(copied?.uuid).toBeUndefined();
         expect(getModule).not.toHaveBeenCalled();
     });
+
+    it("names a copied unlabelled parameter input after its parameter type", async () => {
+        const allSteps: Record<number, Step> = {
+            0: {
+                ...mockToolStep(0),
+                type: "parameter_input",
+                label: null,
+                input_connections: {},
+                outputs: [{ name: "output", type: "integer", parameter: true, multiple: false, optional: false }],
+            },
+            1: { ...mockToolStep(1), input_connections: { input1: [{ id: 0, output_name: "output" }] } },
+        };
+
+        const { stepArray, inputReconnectionMap } = await convertOpenConnections([1], allSteps, searchStore);
+
+        const copied = stepArray.find((step) => step.id === inputReconnectionMap[0]?.stepId);
+        expect(copied).toMatchObject({ type: "parameter_input", label: "Integer Input 1" });
+    });
 });
