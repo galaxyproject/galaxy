@@ -54,6 +54,7 @@ from .xmlutil import (
     invalid_selector_attributes,
     invalid_selector_tags,
     parse_fragment,
+    selector_has_whitespace_outside_quotes,
     selector_is_valid,
     selector_mentions_requirements,
     selector_uses_not_equal,
@@ -86,6 +87,8 @@ PYTHON2TO3: ChangeKind = "python2to3"
 # python2to3 ops rewrite template text only: the command or one named template configfile.
 PYTHON2TO3_PATH = r"command|configfiles/configfile\[@name='[^'\[\]]+'\]"
 NEEDED_FROM_PATTERN = r"^\d{2}\.\d+$"
+# an add_element position other than first or last: a side and a child selector that starts with no white space
+_POSITION_CHILD = re.compile(r"(before|after):\S.*")
 
 Occurrences = Annotated[int, Field(strict=True, gt=0)]
 NeededFrom = Annotated[str, Field(strict=True, pattern=NEEDED_FROM_PATTERN)]
@@ -112,6 +115,8 @@ def level_index(level: ReproducibilityLevel) -> int:
 
 
 def _check_selector(path: str, *, element_op: bool) -> None:
+    if selector_has_whitespace_outside_quotes(path):
+        raise ValueError(f"whitespace outside a quoted value in selector {path!r}")
     if targets_root_identity(path):
         raise ValueError(f"selector {path!r} targets a root identity attribute")
     if not selector_is_valid(path):
@@ -355,10 +360,10 @@ class AddElement(_FileModel):
         _check_selector(self.parent, element_op=False)
         _check_fragment(self.new, "new")
         if self.position not in ("first", "last"):
-            side, _, child = self.position.partition(":")
             not_a_position = f"position must be first, last, before:<path> or after:<path>, not {self.position!r}"
-            if side not in ("before", "after") or not child:
+            if not _POSITION_CHILD.fullmatch(self.position):
                 raise ValueError(not_a_position)
+            child = self.position.partition(":")[2]
             # the child is a selector like any other (with its messages), and the tool root has no siblings
             _check_selector(child, element_op=False)
             if selects_root(child):

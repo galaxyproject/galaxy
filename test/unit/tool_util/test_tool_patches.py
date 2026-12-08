@@ -69,6 +69,7 @@ from galaxy.tool_util.patches.xmlutil import (
     invalid_selector_attributes,
     invalid_selector_tags,
     selector_attributes,
+    selector_has_whitespace_outside_quotes,
     selector_is_valid,
     selector_tags,
     selector_uses_not_equal,
@@ -640,7 +641,7 @@ def test_invalid_checks_reject_the_file(checks: Any, match: str) -> None:
 
 
 # lxml reads these on an element without children, and refuses them once it compares them with a child.
-SELECTORS_REFUSED_BESIDE_A_CHILD = ["{", "{x", " ", ".//{"]
+SELECTORS_REFUSED_BESIDE_A_CHILD = ["{", "{x", ".//{"]
 
 
 def selector_docs(selector: str) -> Dict[str, Dict[str, Any]]:
@@ -694,6 +695,9 @@ VALID_SELECTORS = [
     "inputs//param[@type='text']/sanitizer[@sanitize='False']",
     "inputs/param[@name='a!=b']",
     "inputs/param[@{urn:x}name]",
+    "inputs/param[@name='a b']",
+    'inputs/param[@name="a b"]',
+    'inputs/param[@name="it\'s x"]',
     "inputs/*/param[.='x']",
     "{urn:x}inputs/{urn:x}param",
     ".",
@@ -736,14 +740,66 @@ SPACED_NOT_EQUAL_SELECTOR = "inputs//param[@type != 'data']/sanitizer[1]"
     [
         pytest.param(NOT_EQUAL_SELECTOR, NOT_EQUAL + NOT_EQUAL_SELECTOR, id="attribute"),
         pytest.param("inputs/param[tag!='x']", NOT_EQUAL + "inputs/param[tag!='x']", id="tag"),
-        # lxml reads the "!" between spaces as a name of its own and refuses the predicate, before the "!=" rule
-        pytest.param(SPACED_NOT_EQUAL_SELECTOR, f"invalid selector {SPACED_NOT_EQUAL_SELECTOR!r}", id="spaced"),
+        # white space outside a quoted value is refused before the "!=" rule
+        pytest.param(
+            SPACED_NOT_EQUAL_SELECTOR,
+            f"whitespace outside a quoted value in selector {SPACED_NOT_EQUAL_SELECTOR!r}",
+            id="spaced",
+        ),
     ],
 )
 def test_selectors_with_not_equal_reject_the_file(selector: str, expected: str) -> None:
     for doc in selector_docs(selector).values():
         with pytest.raises(ValidationError, match=re.escape(expected)):
             PatchFile.model_validate(doc)
+
+
+# lxml reads white space between steps as a step with an empty tag name, and raises only when it evaluates it; it
+# accepts a spaced predicate, which selectors don't write, so that they keep one form.
+SELECTORS_WITH_WHITESPACE_OUTSIDE_QUOTES = [
+    "inputs/param x",
+    "inputs ",
+    " inputs",
+    "inputs/param[@name = 'x']",
+    "inputs/\tparam",
+    "a\nb",
+    " ",
+]
+
+
+@pytest.mark.parametrize("selector", SELECTORS_WITH_WHITESPACE_OUTSIDE_QUOTES)
+def test_selectors_with_whitespace_outside_quotes_reject_the_file(selector: str) -> None:
+    for where, doc in selector_docs(selector).items():
+        expected = f"whitespace outside a quoted value in selector {selector!r}"
+        # a position's child starts with no white space and has no line break, or the position has the wrong shape
+        if where == "op_position" and (selector[0].isspace() or "\n" in selector):
+            position = f"before:{selector}"
+            expected = f"position must be first, last, before:<path> or after:<path>, not {position!r}"
+        with pytest.raises(ValidationError, match=re.escape(expected)):
+            PatchFile.model_validate(doc)
+
+
+@pytest.mark.parametrize(
+    "selector,expected",
+    [
+        pytest.param("inputs/param", False, id="none"),
+        pytest.param("inputs/param x", True, id="between_steps"),
+        pytest.param("inputs/param ", True, id="trailing"),
+        pytest.param("\tinputs", True, id="leading_tab"),
+        pytest.param("a\nb", True, id="line_break"),
+        pytest.param("inputs/ param", True, id="unicode"),
+        pytest.param("inputs/param[@name='a b']", False, id="single_quoted"),
+        pytest.param('inputs/param[@name="a b"]', False, id="double_quoted"),
+        pytest.param('inputs/param[@name="it\'s x"]', False, id="single_quote_in_double_quotes"),
+        pytest.param("inputs/param[@name='say \"a b\"']", False, id="double_quotes_in_single_quotes"),
+        pytest.param("inputs/param[@name='a'] ", True, id="after_a_quoted_value"),
+        pytest.param("inputs/param[@name='a b", False, id="unterminated_quote"),
+        pytest.param("inputs/param[@name = 'a b", True, id="before_an_unterminated_quote"),
+        pytest.param("", False, id="root_empty"),
+    ],
+)
+def test_selector_has_whitespace_outside_quotes(selector: str, expected: bool) -> None:
+    assert selector_has_whitespace_outside_quotes(selector) is expected
 
 
 def test_lxml_matches_nothing_with_not_equal() -> None:
@@ -782,6 +838,9 @@ def add_element_at(position: str) -> Dict[str, Any]:
         pytest.param("after:param[@type!='data']", f"{NOT_EQUAL}param[@type!='data']", id="not_equal"),
         pytest.param("before:param[@1x]", "invalid attribute name '1x' in selector 'param[@1x]'", id="attribute"),
         pytest.param("before:@id", "selector '@id' targets a root identity attribute", id="root_identity"),
+        pytest.param("before:param x", "whitespace outside a quoted value in selector 'param x'", id="whitespace"),
+        # the child starts with no white space
+        pytest.param("before: param", "position must be", id="leading_whitespace"),
         pytest.param("middle", "position must be first, last, before:<path> or after:<path>, not 'middle'", id="shape"),
         pytest.param("beside:param", "position must be", id="side"),
         pytest.param("after:", "position must be", id="no_child"),
@@ -794,7 +853,9 @@ def test_add_element_position_child_is_validated_as_a_selector(position: str, ex
         PatchFile.model_validate(add_element_at(position))
 
 
-@pytest.mark.parametrize("position", ["first", "last", "before:param[@name='x']", "after:param[1]"])
+@pytest.mark.parametrize(
+    "position", ["first", "last", "before:param[@name='x']", "after:param[1]", "after:param[@name='a b']"]
+)
 def test_add_element_positions_are_read(position: str) -> None:
     PatchFile.model_validate(add_element_at(position))
 
@@ -880,6 +941,13 @@ def test_selector_uses_not_equal(selector: str, expected: bool) -> None:
         # before attribute names were checked, the op raised while the tool loaded and the check counted as failing
         pytest.param(
             "inputs/param[@{]", re.escape("invalid attribute name '{' in selector 'inputs/param[@{]'"), id="attribute"
+        ),
+        # before white space outside a quoted value was refused, the op raised while the tool loaded and the check
+        # counted as failing
+        pytest.param(
+            "inputs/param x",
+            re.escape("whitespace outside a quoted value in selector 'inputs/param x'"),
+            id="whitespace",
         ),
     ],
 )
@@ -1642,12 +1710,23 @@ def test_failed_checks_lists_the_failing_reasons_in_file_order() -> None:
     assert failed_checks(root, [checks[1], checks[3]]) == []
 
 
+def unvalidated_check(kind: str, **body: str) -> PatchCheck:
+    """A check with selectors the model refuses, built without validation (``model_copy`` doesn't validate) from a
+    valid one, so its pattern is compiled as validation compiles it.
+
+    The model refuses every selector known to make lxml raise when it evaluates it, so the handling of one that still
+    does is tried on such a check: white space between steps, which lxml reads as a step with an empty tag name and
+    refuses once it compares it with an element.
+    """
+    valid = make_check(kind, **{k: "inputs" if k in ("path", "within") else v for k, v in body.items()})
+    return valid.model_copy(update={kind: valid.body.model_copy(update=body)})
+
+
 @pytest.mark.parametrize("kind,body", [("absent", {"pattern": "x"}), ("present", {})], ids=["absent", "present"])
 def test_a_check_lxml_refuses_on_the_tool_fails_without_stopping_it(kind: str, body: Dict[str, str]) -> None:
-    # The model doesn't refuse white space between steps, which lxml reads as a step with an empty tag name: lxml
-    # refuses that name once it compares it with a child of a param of inputs. (Tag and attribute names it rejects are
-    # refused by the model.)
-    check = make_check(kind, path="inputs/param x", **body)
+    with pytest.raises(ValidationError, match="whitespace outside a quoted value"):
+        make_check(kind, path="inputs/param x", **body)
+    check = unvalidated_check(kind, path="inputs/param x", **body)
     root = etree.fromstring(CHECK_TOOL)
     with pytest.raises(ValueError):
         check_passes(root, check)
@@ -1660,8 +1739,8 @@ def test_a_check_lxml_refuses_on_a_tool_warns_once_per_selector(
     # the warning is once per selector and error in the process: start from none warned
     monkeypatch.setattr(patch_checks, "_unevaluable", set())
     checks = [
-        make_check("absent", path="inputs/param x", pattern="x"),
-        make_check("present", path="param x", within="inputs"),
+        unvalidated_check("absent", path="inputs/param x", pattern="x"),
+        unvalidated_check("present", path="param x", within="inputs"),
     ]
     with caplog.at_level(logging.WARNING, logger="galaxy.tool_util.patches"):
         for _ in range(2):  # another tool, or the same one reloaded

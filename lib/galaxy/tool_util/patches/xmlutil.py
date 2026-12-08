@@ -5,6 +5,7 @@ import re
 from functools import lru_cache
 from typing import (
     List,
+    Optional,
     Tuple,
 )
 from xml.etree.ElementPath import xpath_tokenizer
@@ -93,6 +94,23 @@ def selector_is_valid(path: str) -> bool:
     except (SyntaxError, KeyError, TypeError, ValueError):
         return False
     return True
+
+
+def selector_has_whitespace_outside_quotes(path: str) -> bool:
+    """Whether ``path`` has white space outside a quoted predicate value (``'...'`` or ``"..."``).
+
+    lxml reads ``inputs/param x`` as a step with an empty tag name and raises only when it evaluates it; it accepts
+    ``[@name = 'x']``, which selectors don't write, so that they keep one form.
+    """
+    quote: Optional[str] = None
+    for c in path:
+        if quote:
+            quote = None if c == quote else quote
+        elif c in "'\"":
+            quote = c
+        elif c.isspace():
+            return True
+    return False
 
 
 def _tokens(path: str) -> List[Tuple[str, str]]:
