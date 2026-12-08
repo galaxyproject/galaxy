@@ -1046,19 +1046,33 @@ def to_plain_text(basic_markdown: str) -> str:
     return parser.get_text()
 
 
-def _data_url_only_fetcher(url, *args, **kwargs):
-    """WeasyPrint url_fetcher that only resolves data: URLs."""
+def _require_data_url(url: str) -> None:
     if not url.startswith("data:"):
         raise ValueError(f"Refusing to fetch non-data URL during PDF export: {url[:100]}")
+
+
+def _data_url_only_fetcher(url, *args, **kwargs):
+    """WeasyPrint url_fetcher that only resolves data: URLs."""
+    _require_data_url(url)
     return weasyprint.default_url_fetcher(url, *args, **kwargs)
+
+
+if weasyprint is not None and hasattr(weasyprint, "URLFetcher"):
+
+    class _DataUrlOnlyURLFetcher(weasyprint.URLFetcher):
+        """WeasyPrint URLFetcher that only resolves data: URLs."""
+
+        # Check the scheme ourselves: allowed_protocols=["data"] rejects data: URLs on WeasyPrint 68.0.
+        def fetch(self, url, headers=None):
+            _require_data_url(url)
+            return super().fetch(url, headers)
 
 
 def _pdf_url_fetcher():
     """Return a WeasyPrint url_fetcher that only resolves data: URLs."""
     # Newer WeasyPrint replaced default_url_fetcher with the URLFetcher class.
-    url_fetcher_class = getattr(weasyprint, "URLFetcher", None)
-    if url_fetcher_class is not None:
-        return url_fetcher_class(allowed_protocols=["data"])
+    if hasattr(weasyprint, "URLFetcher"):
+        return _DataUrlOnlyURLFetcher()
     return _data_url_only_fetcher
 
 
