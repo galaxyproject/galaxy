@@ -281,3 +281,12 @@ class TestToolPatchChecksPass(BaseToolPatchesIntegrationTestCase):
         assert (state["state"], state["collection"], state["path"]) == ("applied", CHECKS_COLLECTION, PATCH_PATH)
         assert (state["checks"], state["failed_checks"], state["shadowed"]) == ("passed", [], [SITE_COLLECTION])
         assert "#set $clean_identifier" in self._raw_tool_source()
+
+
+class TestToolPatchExposedCachedToolbox(TestToolPatchExposed):
+    """The populator records the exposed state and the cached toolbox serves the stored, unpatched tool."""
+
+    @classmethod
+    def handle_galaxy_config_kwds(cls, config) -> None:
+        super().handle_galaxy_config_kwds(config)
+        config["use_cached_toolbox"] = True

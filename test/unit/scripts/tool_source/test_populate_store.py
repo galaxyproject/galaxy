@@ -917,6 +917,44 @@ class TestToolPatches:
         assert [c.name for c in index.tool_patch_collections.collections] == ["test-patches"]
         assert build_manifest(DEFAULT_STORE_NAME, index).tool_patches == index.tool_patch_collections
 
+    def test_stores_the_checks_outcome_and_exposed_states(self, tmp_path):
+        cfg, collection = self._setup(tmp_path)
+        present = "The command has no -- before the tool id."
+        absent = "The command ends with a dot."
+        # the first collection's patch applies but its check fails, and so does the shadowed collection's check
+        write_collection(
+            collection,
+            {
+                "_local/ptest_1/1.0.yml": {
+                    **_command_patch("echo ptest_1 ."),
+                    "checks": [{"present": {"path": "command", "pattern": "echo -- ptest_1", "reason": present}}],
+                }
+            },
+        )
+        other = write_collection(
+            tmp_path / "other_patches",
+            {
+                "_local/ptest_1/1.0.yml": {
+                    **_command_patch("echo -- ptest_1"),
+                    "checks": [{"absent": {"path": "command", "pattern": r"\.$", "reason": absent}}],
+                }
+            },
+            name="other-patches",
+        )
+        cfg = self._config(tmp_path)
+        cfg.tool_patch_paths = [str(collection), str(other)]
+
+        _populate_default(cfg, pattern="ptest_")
+
+        _, index = _load_default_index(cfg)
+        entry = index.entries["ptest_1"]
+        assert entry.patch is not None
+        assert [(s.state, s.collection.name, s.checks, s.failed_checks) for s in entry.patch.states] == [
+            ("applied", "test-patches", "failed", [present]),
+            ("exposed", "test-patches", "failed", [present]),
+            ("exposed", "other-patches", "failed", [absent]),
+        ]
+
     def test_changed_patch_file_repatches_unchanged_tool(self, tmp_path):
         cfg, collection = self._setup(tmp_path)
         _populate_default(cfg, pattern="ptest_", incremental=True)
@@ -970,6 +1008,40 @@ class TestToolPatches:
         assert state.state == "mismatch" and "differs from the one in script_sha256" in state.detail
         stored = store.get(after.entries["ptest_1"].source_hash)
         assert stored is not None and "echo ptest_1" in stored.raw_source and "echo --" not in stored.raw_source
+        assert after.entries["ptest_2"] == before.entries["ptest_2"]
+
+    def test_a_check_added_to_a_shadowed_collection_repatches_the_tool(self, tmp_path):
+        cfg, collection = self._setup(tmp_path)
+        other_file = {"_local/ptest_1/1.0.yml": _command_patch("echo -- 'ptest_1'")}
+        other = write_collection(tmp_path / "other_patches", other_file, name="other-patches")
+        cfg.tool_patch_paths = [str(collection), str(other)]
+        _populate_default(cfg, pattern="ptest_", incremental=True)
+        _, before = _load_default_index(cfg)
+        assert [s.state for s in before.entries["ptest_1"].patch.states] == ["applied"]
+
+        # the shadowed collection's file gains a check the loaded tool fails; its ops still don't run
+        reason = "The tool id isn't quoted."
+        check = {"present": {"path": "command", "pattern": "'ptest_1'", "reason": reason}}
+        write_collection(
+            other,
+            {"_local/ptest_1/1.0.yml": {**other_file["_local/ptest_1/1.0.yml"], "checks": [check]}},
+            name="other-patches",
+        )
+        cfg = self._config(tmp_path)
+        cfg.tool_patch_paths = [str(collection), str(other)]
+        result = _populate_default(cfg, pattern="ptest_", incremental=True)
+
+        # parsed and patched again; the patched source is the one already stored, the index entry is new
+        assert (result["skipped"], result["unchanged"]) == (1, 2)
+        store, after = _load_default_index(cfg)
+        entry = after.entries["ptest_1"]
+        assert [(s.state, s.collection.name, s.failed_checks) for s in entry.patch.states] == [
+            ("applied", "test-patches", []),
+            ("exposed", "other-patches", [reason]),
+        ]
+        assert entry.patch.digest != before.entries["ptest_1"].patch.digest
+        stored = store.get(entry.source_hash)
+        assert stored is not None and "echo -- ptest_1" in stored.raw_source
         assert after.entries["ptest_2"] == before.entries["ptest_2"]
 
     def test_reordered_collections_repatch_only_the_tools_both_hold(self, tmp_path):

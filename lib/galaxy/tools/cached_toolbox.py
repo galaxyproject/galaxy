@@ -630,6 +630,7 @@ class CachedToolBox(ToolBox):
                 self._populate_once(self._index_needs_population)
             elif self._reindex_edited_sources:
                 self._reindex_edited_tool_files()
+            self._warn_exposed_tools()
         else:
             self._tool_index = ToolIndex()
         if self._init_tools_from_index(config_filenames):
@@ -676,6 +677,18 @@ class CachedToolBox(ToolBox):
             log.info("Read-only tool source store %s was built with tool patches: %s", name, published)
             if published != local:
                 log.info("Read-only tool source store %s keeps its own tool patches, not the local configuration", name)
+
+    def _warn_exposed_tools(self) -> None:
+        """Warn about each stored tool whose recorded patch states are ``exposed``.
+
+        Stored tools aren't patched again in this process, so the tool patch database's warning, once per tool
+        and exposure in the process, is logged from their index entries.
+        """
+        if self.app.tool_patches is None or self._tool_index is None:
+            return
+        for entry in self._tool_index.entries.values():
+            if entry.patch is not None:
+                self.app.tool_patches.warn_exposed(entry.patch)
 
     def _member_stores(self) -> list[tuple[str, ToolSourceStore]]:
         if self._store is None:
