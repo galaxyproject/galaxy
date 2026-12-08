@@ -29,6 +29,7 @@ from galaxy.celery import (
     galaxy_task,
 )
 from galaxy.config import GalaxyAppConfiguration
+from galaxy.config.janitor import JanitorMode
 from galaxy.datatypes import sniff
 from galaxy.datatypes.registry import Registry as DatatypesRegistry
 from galaxy.exceptions import ObjectNotFound
@@ -42,6 +43,7 @@ from galaxy.managers.datasets import (
     DatasetManager,
 )
 from galaxy.managers.hdas import HDAManager
+from galaxy.managers.janitor import HistoryJanitorManager
 from galaxy.managers.jobs import JobSubmitter
 from galaxy.managers.lddas import LDDAManager
 from galaxy.managers.markdown_util import generate_branded_pdf
@@ -840,6 +842,26 @@ def send_notification_to_recipients_async(
 def dispatch_notification(notification_id: int, notification_manager: NotificationManager):
     """Deliver one notification through the other channels, e.g. email."""
     notification_manager.dispatch_notification_via_channels(notification_id)
+
+
+@galaxy_task(action="History Janitor sweep")
+def janitor_sweep(
+    janitor_manager: HistoryJanitorManager,
+    mode: str | None = None,
+    triggered_by: int | None = None,
+):
+    """Find stale histories, send notices or warnings, prune old records and email the admin report."""
+    janitor_manager.run_sweep(mode=JanitorMode(mode) if mode else None, triggered_by=triggered_by)
+
+
+@galaxy_task(action="History Janitor process")
+def janitor_process(
+    janitor_manager: HistoryJanitorManager,
+    mode: str | None = None,
+    triggered_by: int | None = None,
+):
+    """Record notification dispatch times, then send reminders and delete and purge histories that are due."""
+    janitor_manager.run_process(mode=JanitorMode(mode) if mode else None, triggered_by=triggered_by)
 
 
 @galaxy_task(action="dispatch pending notifications")

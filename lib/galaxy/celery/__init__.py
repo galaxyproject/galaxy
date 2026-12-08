@@ -50,6 +50,8 @@ MAIN_TASK_MODULE = "galaxy.celery.tasks"
 DEFAULT_TASK_QUEUE = "galaxy.internal"
 TASKS_MODULES = [MAIN_TASK_MODULE]
 PYDANTIC_AWARE_SERIALIZER_NAME = "pydantic-aware-json"
+# History Janitor's process task runs hourly; its sweep runs on janitor.schedule.
+JANITOR_PROCESS_INTERVAL = 3600
 # task_serializer also serializes control (pidbox) replies, which echo task arguments.
 CELERY_APP_DEFAULTS: dict[str, Any] = {
     "task_default_queue": DEFAULT_TASK_QUEUE,
@@ -337,6 +339,10 @@ def setup_periodic_tasks(config, celery_app):
     if config.enable_notification_system:
         schedule_task("cleanup_expired_notifications", config.expired_notifications_cleanup_interval)
         schedule_task("dispatch_pending_notifications", config.dispatch_notifications_interval)
+
+    if getattr(config, "janitor_enabled", False):
+        schedule_task("janitor_sweep", config.janitor_config.crontab())
+        schedule_task("janitor_process", JANITOR_PROCESS_INTERVAL)
 
     if config.object_store_cache_monitor_driver in ["auto", "celery"]:
         schedule_task("clean_object_store_caches", config.object_store_cache_monitor_interval)
