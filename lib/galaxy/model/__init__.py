@@ -13728,6 +13728,83 @@ class DatasetStorageOperationRun(Base):
     update_time: Mapped[datetime] = mapped_column(default=now, onupdate=now, nullable=True)
 
 
+class HistoryJanitorState(StrEnum):
+    """States of a History Janitor record. See ``HistoryJanitor``."""
+
+    notified = "notified"
+    warned = "warned"
+    awaiting_rewarn = "awaiting_rewarn"
+    deleted = "deleted"
+    purged = "purged"
+    touched = "touched"
+    restored = "restored"
+    lapsed = "lapsed"
+    closed_external = "closed_external"
+    error = "error"
+
+
+HISTORY_JANITOR_OPEN_STATES = (
+    HistoryJanitorState.notified,
+    HistoryJanitorState.warned,
+    HistoryJanitorState.awaiting_rewarn,
+    HistoryJanitorState.deleted,
+)
+
+
+class HistoryJanitor(Base):
+    """One History Janitor cycle for one history: notice or warning, reminder, deletion, purge.
+
+    The cycle is keyed on ``history_update_time``: if the history's live update time
+    moves past the snapshot, the cycle is void and the record is closed as ``touched``.
+    """
+
+    __tablename__ = "history_janitor"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    history_id: Mapped[int] = mapped_column(ForeignKey("history.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("galaxy_user.id"), index=True)
+    history_update_time: Mapped[datetime] = mapped_column()
+    state: Mapped[str] = mapped_column(String(32), index=True)
+    warned_at: Mapped[datetime] = mapped_column()
+    warning_dispatched_at: Mapped[datetime | None] = mapped_column(default=None)
+    reminded_at: Mapped[datetime | None] = mapped_column(default=None)
+    reminder_dispatched_at: Mapped[datetime | None] = mapped_column(default=None)
+    scheduled_deletion_at: Mapped[datetime | None] = mapped_column(index=True, default=None)
+    email_failures: Mapped[int] = mapped_column(default=0, server_default="0")
+    deleted_at: Mapped[datetime | None] = mapped_column(default=None)
+    purged_at: Mapped[datetime | None] = mapped_column(default=None)
+    closed_at: Mapped[datetime | None] = mapped_column(index=True, default=None)
+    warning_notification_id: Mapped[int | None] = mapped_column(
+        ForeignKey("notification.id", ondelete="SET NULL"), index=True, default=None
+    )
+    reminder_notification_id: Mapped[int | None] = mapped_column(
+        ForeignKey("notification.id", ondelete="SET NULL"), index=True, default=None
+    )
+    size_at_deletion: Mapped[int | None] = mapped_column(BigInteger, default=None)
+    source: Mapped[str] = mapped_column(String(32), default="janitor", server_default="janitor")
+    create_time: Mapped[datetime] = mapped_column(default=now, nullable=True)
+    update_time: Mapped[datetime] = mapped_column(default=now, onupdate=now, nullable=True)
+
+    history: Mapped["History"] = relationship()
+    user: Mapped["User"] = relationship()
+
+
+class HistoryJanitorRun(Base):
+    """One run of a History Janitor task (``sweep`` or ``process``)."""
+
+    __tablename__ = "history_janitor_run"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(16), index=True)
+    started_at: Mapped[datetime] = mapped_column(index=True)
+    finished_at: Mapped[datetime | None] = mapped_column(index=True, default=None)
+    mode: Mapped[str] = mapped_column(String(16))
+    # Null for scheduled runs, otherwise the id of the admin who triggered the run.
+    triggered_by: Mapped[int | None] = mapped_column(ForeignKey("galaxy_user.id"), default=None)
+    stats: Mapped[dict[str, Any] | None] = mapped_column(JSONType, default=None)
+    error: Mapped[str | None] = mapped_column(Text, default=None)
+
+
 class DatasetStorageOperationRunItem(Base):
     """Per-dataset status for a storage operation run."""
 
