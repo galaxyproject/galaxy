@@ -43,6 +43,8 @@ export interface HistoryContentsStats {
 export interface HistorySummaryExtended extends HistorySummary, HistoryContentsStats {
     /** The ID of the user that owns the history. Null if the history is owned by an anonymous user. */
     user_id: string | null;
+    /** When the history janitor is going to delete the history, if a deletion warning is pending. */
+    scheduled_deletion_time?: string | null;
 }
 
 type HistoryDetailedModel = components["schemas"]["HistoryDetailed"];

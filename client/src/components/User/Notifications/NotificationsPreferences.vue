@@ -31,6 +31,13 @@ const props = withDefaults(defineProps<NotificationsPreferencesProps>(), {
     headerSize: "h-lg",
 });
 
+/**
+ * Categories not shown in the preferences page:
+ * - tool_installation_request: admin-targeted; users should not be able to opt out.
+ * - history_janitor: sent as urgent notices about stale histories; users cannot opt out.
+ */
+const HIDDEN_CATEGORIES: NotificationCategory[] = ["tool_installation_request", "history_janitor"];
+
 const breadcrumbItems = [{ title: "User Preferences", to: "/user" }, { title: "Notifications Preferences" }];
 
 const { config } = useConfig();
@@ -41,10 +48,9 @@ const pushNotificationsGranted = ref(pushNotificationsEnabled());
 const notificationsPreferences = ref<UserNotificationPreferences>({});
 const supportedChannels = ref<NotificationChannel[]>([]);
 
-// tool_installation_request notifications are admin-targeted; users should not be able to opt out.
 const categories = computed<NotificationCategory[]>(() =>
     (Object.keys(notificationsPreferences.value) as NotificationCategory[]).filter(
-        (c) => c !== "tool_installation_request",
+        (c) => !HIDDEN_CATEGORIES.includes(c),
     ),
 );
 const showPreferences = computed(() => {

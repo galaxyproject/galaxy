@@ -18,6 +18,7 @@ import { refreshHistoryFromPush } from "@/watch/watchHistory";
 import { useHistoryDragDrop } from "../../../composables/historyDragDrop";
 
 import HistoryCounter from "./HistoryCounter.vue";
+import HistoryDeletionBanner from "./HistoryDeletionBanner.vue";
 import HistoryDetails from "./HistoryDetails.vue";
 import HistoryDropZone from "./HistoryDropZone.vue";
 import HistoryEmpty from "./HistoryEmpty.vue";
@@ -455,6 +456,8 @@ const {
 
             <section v-if="!showAdvanced">
                 <HistoryDetails :history="history" :writeable="canEditHistory" :summarized="detailsSummarized" />
+
+                <HistoryDeletionBanner :history="history" :current-user="currentUser" />
 
                 <HistoryMessages v-if="!isMultiViewItem" :history="history" :current-user="currentUser" />
 

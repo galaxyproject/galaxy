@@ -3154,6 +3154,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/histories/{history_id}/keep": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Keep this history: record an update so that History Janitor does not delete it.
+         * @description Counts as an update to the history, so any pending deletion warning is cancelled.
+         */
+        put: operations["keep_api_histories__history_id__keep_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/histories/{history_id}/materialize": {
         parameters: {
             query?: never;
@@ -3684,6 +3704,77 @@ export interface paths {
         put?: never;
         /** Prepare a workflow invocation export-style download and write to supplied URI. */
         post: operations["write_store_api_invocations__invocation_id__write_store_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/janitor/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Queue a History Janitor task to run now.
+         * @description Runs take the same lock as scheduled runs. Manual runs never start or break an enforce period.
+         */
+        post: operations["run_task_api_janitor_run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/janitor/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** History Janitor run history, newest first. */
+        get: operations["list_runs_api_janitor_runs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/janitor/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** History Janitor's effective config, or why it is off, and its latest runs. */
+        get: operations["get_status_api_janitor_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/janitor/test_notification": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send yourself a sample History Janitor message. */
+        post: operations["test_notification_api_janitor_test_notification_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8414,6 +8505,11 @@ export interface components {
              */
             purged: boolean;
             /**
+             * Scheduled deletion time
+             * @description When History Janitor will delete this history unless it is updated first. Set only while a deletion warning is pending in enforce mode.
+             */
+            scheduled_deletion_time?: string | null;
+            /**
              * Size
              * @description The total size of the contents of this history in bytes.
              */
@@ -11206,6 +11302,11 @@ export interface components {
              */
             purged?: boolean | null;
             /**
+             * Scheduled deletion time
+             * @description When History Janitor will delete this history unless it is updated first. Set only while a deletion warning is pending in enforce mode.
+             */
+            scheduled_deletion_time?: string | null;
+            /**
              * Size
              * @description The total size of the contents of this history in bytes.
              */
@@ -11449,6 +11550,11 @@ export interface components {
              * @description Whether this item has been permanently removed.
              */
             purged?: boolean | null;
+            /**
+             * Scheduled deletion time
+             * @description When History Janitor will delete this history unless it is updated first. Set only while a deletion warning is pending in enforce mode.
+             */
+            scheduled_deletion_time?: string | null;
             /**
              * Size
              * @description The total size of the contents of this history in bytes.
@@ -16960,6 +17066,11 @@ export interface components {
              */
             purged: boolean;
             /**
+             * Scheduled deletion time
+             * @description When History Janitor will delete this history unless it is updated first. Set only while a deletion warning is pending in enforce mode.
+             */
+            scheduled_deletion_time?: string | null;
+            /**
              * Size
              * @description The total size of the contents of this history in bytes.
              */
@@ -17031,6 +17142,145 @@ export interface components {
             /** Nodes */
             nodes: components["schemas"]["GraphNode"][];
             truncated: components["schemas"]["TruncationInfo"];
+        };
+        /**
+         * HistoryJanitorHistoryItem
+         * @description A history listed in a History Janitor message.
+         */
+        "HistoryJanitorHistoryItem-Input": {
+            /**
+             * History ID
+             * @description The encoded history ID.
+             */
+            id: string;
+            /**
+             * Name
+             * @description The name of the history.
+             */
+            name: string;
+            /**
+             * Scheduled date
+             * @description For warnings and reminders, the history is deleted on or after this date. For deleted histories, it is purged on or after this date.
+             */
+            scheduled_date?: string | null;
+            /**
+             * Size
+             * @description The size of the history in bytes.
+             * @default 0
+             */
+            size: number;
+            /**
+             * Last updated
+             * Format: date-time
+             * @description When the history was last updated.
+             */
+            update_time: string;
+        };
+        /**
+         * HistoryJanitorHistoryItem
+         * @description A history listed in a History Janitor message.
+         */
+        "HistoryJanitorHistoryItem-Output": {
+            /**
+             * History ID
+             * @description The encoded history ID.
+             */
+            id: string;
+            /**
+             * Name
+             * @description The name of the history.
+             */
+            name: string;
+            /**
+             * Scheduled date
+             * @description For warnings and reminders, the history is deleted on or after this date. For deleted histories, it is purged on or after this date.
+             */
+            scheduled_date?: string | null;
+            /**
+             * Size
+             * @description The size of the history in bytes.
+             * @default 0
+             */
+            size: number;
+            /**
+             * Last updated
+             * @description When the history was last updated.
+             */
+            update_time: string;
+        };
+        /**
+         * HistoryJanitorNotificationContent
+         * @description A History Janitor message: a stale-history notice, a deletion warning or reminder, or a deletion notice.
+         */
+        "HistoryJanitorNotificationContent-Input": {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            category: "history_janitor";
+            /**
+             * Help URL
+             * @description Optional link to more information.
+             */
+            help_url?: string | null;
+            /**
+             * Histories
+             * @description The histories this message is about.
+             */
+            histories: components["schemas"]["HistoryJanitorHistoryItem-Input"][];
+            /**
+             * Kind
+             * @description Which janitor message this is.
+             * @enum {string}
+             */
+            kind: "notice" | "warning" | "reminder" | "deleted";
+            /**
+             * Notice message
+             * @description Optional text from the administrators (Markdown).
+             */
+            notice_message?: string | null;
+            /**
+             * Stale days
+             * @description Days without updates after which a history is stale.
+             */
+            stale_days: number;
+        };
+        /**
+         * HistoryJanitorNotificationContent
+         * @description A History Janitor message: a stale-history notice, a deletion warning or reminder, or a deletion notice.
+         */
+        "HistoryJanitorNotificationContent-Output": {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            category: "history_janitor";
+            /**
+             * Help URL
+             * @description Optional link to more information.
+             */
+            help_url?: string | null;
+            /**
+             * Histories
+             * @description The histories this message is about.
+             */
+            histories: components["schemas"]["HistoryJanitorHistoryItem-Output"][];
+            /**
+             * Kind
+             * @description Which janitor message this is.
+             * @enum {string}
+             */
+            kind: "notice" | "warning" | "reminder" | "deleted";
+            /**
+             * Notice message
+             * @description Optional text from the administrators (Markdown).
+             */
+            notice_message?: string | null;
+            /**
+             * Stale days
+             * @description Days without updates after which a history is stale.
+             */
+            stale_days: number;
         };
         /**
          * HistorySummary
@@ -18946,6 +19196,105 @@ export interface components {
          * @enum {string}
          */
         ItemsFromSrc: "url" | "files" | "path" | "ftp_import" | "server_dir";
+        /** JanitorRunListResponse */
+        JanitorRunListResponse: {
+            /** Runs */
+            runs: components["schemas"]["JanitorRunResponse"][];
+            /**
+             * Total
+             * @description Total runs matching the filter.
+             */
+            total: number;
+        };
+        /** JanitorRunResponse */
+        JanitorRunResponse: {
+            /** Error */
+            error?: string | null;
+            /** Finished at */
+            finished_at?: string | null;
+            /**
+             * ID
+             * @description The encoded run ID.
+             * @example 0123456789ABCDEF
+             */
+            id: string;
+            /**
+             * Kind
+             * @description Which task ran.
+             * @enum {string}
+             */
+            kind: "sweep" | "process";
+            /**
+             * Manual
+             * @description Whether an admin triggered this run.
+             */
+            manual: boolean;
+            /**
+             * Mode
+             * @description The mode the task ran in.
+             * @enum {string}
+             */
+            mode: "dry_run" | "warn_only" | "enforce";
+            /**
+             * Started at
+             * Format: date-time
+             */
+            started_at: string;
+            /**
+             * Stats
+             * @description What the run did.
+             */
+            stats?: {
+                [key: string]: unknown;
+            } | null;
+        };
+        /** JanitorStatusResponse */
+        JanitorStatusResponse: {
+            /**
+             * Config
+             * @description The effective janitor settings.
+             */
+            config: {
+                [key: string]: unknown;
+            };
+            /**
+             * Disabled reason
+             * @description Why the janitor was switched off at startup, if it was.
+             */
+            disabled_reason?: string | null;
+            /**
+             * Enabled
+             * @description Whether History Janitor is running.
+             */
+            enabled: boolean;
+            /**
+             * Enforce since
+             * @description Start of the current unbroken run of scheduled enforce sweeps, if any.
+             */
+            enforce_since?: string | null;
+            last_process?: components["schemas"]["JanitorRunResponse"] | null;
+            last_sweep?: components["schemas"]["JanitorRunResponse"] | null;
+            /**
+             * Next sweep
+             * @description When the next scheduled sweep is due.
+             */
+            next_sweep?: string | null;
+            /**
+             * Open records
+             * @description Open janitor records by state.
+             */
+            open_records?: {
+                [key: string]: number;
+            };
+        };
+        /** JanitorTestNotificationResponse */
+        JanitorTestNotificationResponse: {
+            /**
+             * Notification ID
+             * @example 0123456789ABCDEF
+             */
+            notification_id: string;
+        };
         /** JavascriptRequirement */
         JavascriptRequirement: {
             /** Expression Lib */
@@ -21062,6 +21411,7 @@ export interface components {
                 | components["schemas"]["StorageOperationNotificationContent"]
                 | components["schemas"]["WorkflowCompletionNotificationContent"]
                 | components["schemas"]["ToolCompletionNotificationContent"]
+                | components["schemas"]["HistoryJanitorNotificationContent-Input"]
                 | components["schemas"]["ToolInstallationRequestCreateContent"]
                 | components["schemas"]["BroadcastNotificationContent"];
             /**
@@ -21154,6 +21504,7 @@ export interface components {
                 | components["schemas"]["StorageOperationNotificationContent"]
                 | components["schemas"]["WorkflowCompletionNotificationContent"]
                 | components["schemas"]["ToolCompletionNotificationContent"]
+                | components["schemas"]["HistoryJanitorNotificationContent-Output"]
                 | components["schemas"]["ToolInstallationRequestNotificationContent"]
                 | components["schemas"]["BroadcastNotificationContent"];
             /**
@@ -22394,7 +22745,8 @@ export interface components {
             | "storage_operation"
             | "tool_installation_request"
             | "workflow_execution_completed"
-            | "tool_execution_completed";
+            | "tool_execution_completed"
+            | "history_janitor";
         /** PluginAspectStatus */
         PluginAspectStatus: {
             /** Message */
@@ -27741,6 +28093,13 @@ export interface components {
          * @description Contains the new notification preferences of a user.
          * @example {
          *       "preferences": {
+         *         "history_janitor": {
+         *           "channels": {
+         *             "email": true,
+         *             "push": true
+         *           },
+         *           "enabled": true
+         *         },
          *         "message": {
          *           "channels": {
          *             "email": true,
@@ -28277,6 +28636,13 @@ export interface components {
          * @description Contains the full notification preferences of a user.
          * @example {
          *       "preferences": {
+         *         "history_janitor": {
+         *           "channels": {
+         *             "email": true,
+         *             "push": true
+         *           },
+         *           "enabled": true
+         *         },
          *         "message": {
          *           "channels": {
          *             "email": true,
@@ -28351,6 +28717,7 @@ export interface components {
                 | components["schemas"]["StorageOperationNotificationContent"]
                 | components["schemas"]["WorkflowCompletionNotificationContent"]
                 | components["schemas"]["ToolCompletionNotificationContent"]
+                | components["schemas"]["HistoryJanitorNotificationContent-Output"]
                 | components["schemas"]["ToolInstallationRequestNotificationContent"];
             /**
              * Create time
@@ -44634,6 +45001,48 @@ export interface operations {
             };
         };
     };
+    keep_api_histories__history_id__keep_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The user ID that will be used to effectively make this API call. Only admins and designated users can make API calls on behalf of other users. */
+                "run-as"?: string | null;
+            };
+            path: {
+                /** @description The encoded database identifier of the History. */
+                history_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request Error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExceptionModel"];
+                };
+            };
+            /** @description Server Error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExceptionModel"];
+                };
+            };
+        };
+    };
     materialize_to_history_api_histories__history_id__materialize_post: {
         parameters: {
             query?: never;
@@ -46160,6 +46569,183 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AsyncTaskResultSummary"];
+                };
+            };
+            /** @description Request Error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExceptionModel"];
+                };
+            };
+            /** @description Server Error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExceptionModel"];
+                };
+            };
+        };
+    };
+    run_task_api_janitor_run_post: {
+        parameters: {
+            query: {
+                /** @description Which task to run. */
+                task: "sweep" | "process";
+                /** @description Mode to run in: the configured mode or a weaker one. Defaults to the configured mode. */
+                mode?: ("dry_run" | "warn_only" | "enforce") | null;
+            };
+            header?: {
+                /** @description The user ID that will be used to effectively make this API call. Only admins and designated users can make API calls on behalf of other users. */
+                "run-as"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AsyncTaskResultSummary"];
+                };
+            };
+            /** @description Request Error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExceptionModel"];
+                };
+            };
+            /** @description Server Error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExceptionModel"];
+                };
+            };
+        };
+    };
+    list_runs_api_janitor_runs_get: {
+        parameters: {
+            query?: {
+                /** @description Only runs of this task. */
+                kind?: ("sweep" | "process") | null;
+                offset?: number;
+                limit?: number;
+            };
+            header?: {
+                /** @description The user ID that will be used to effectively make this API call. Only admins and designated users can make API calls on behalf of other users. */
+                "run-as"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JanitorRunListResponse"];
+                };
+            };
+            /** @description Request Error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExceptionModel"];
+                };
+            };
+            /** @description Server Error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExceptionModel"];
+                };
+            };
+        };
+    };
+    get_status_api_janitor_status_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The user ID that will be used to effectively make this API call. Only admins and designated users can make API calls on behalf of other users. */
+                "run-as"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JanitorStatusResponse"];
+                };
+            };
+            /** @description Request Error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExceptionModel"];
+                };
+            };
+            /** @description Server Error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExceptionModel"];
+                };
+            };
+        };
+    };
+    test_notification_api_janitor_test_notification_post: {
+        parameters: {
+            query: {
+                /** @description Which message to send. */
+                kind: "notice" | "warning" | "reminder" | "deleted";
+            };
+            header?: {
+                /** @description The user ID that will be used to effectively make this API call. Only admins and designated users can make API calls on behalf of other users. */
+                "run-as"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JanitorTestNotificationResponse"];
                 };
             };
             /** @description Request Error */

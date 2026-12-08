@@ -8,6 +8,7 @@ import {
     faInbox,
     faRetweet,
     faTrash,
+    faTrashAlt,
     faWrench,
 } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
@@ -17,6 +18,7 @@ import { useRouter } from "vue-router";
 
 import type { RequestedTool, UserNotification } from "@/api/notifications";
 import type { CardAction, TitleIcon } from "@/components/Common/GCard.types";
+import { historyJanitorTitle } from "@/components/Notifications/historyJanitor";
 import { useMarkdown } from "@/composables/markdown";
 import { useNotificationsStore } from "@/stores/notificationsStore";
 import { absPath } from "@/utils/redirect";
@@ -24,6 +26,7 @@ import { capitalizeFirstLetter } from "@/utils/strings";
 
 import GLink from "@/components/BaseComponents/GLink.vue";
 import GCard from "@/components/Common/GCard.vue";
+import HistoryJanitorNotification from "@/components/Notifications/HistoryJanitorNotification.vue";
 
 const props = defineProps<{
     selected?: boolean;
@@ -103,6 +106,8 @@ const title = computed(() => {
         return `${sharedItemType.value} shared with you by ${props.notification.content.owner_name}`;
     } else if (props.notification.category === "storage_operation") {
         return props.notification.content.subject;
+    } else if (props.notification.category === "history_janitor") {
+        return historyJanitorTitle(props.notification.content);
     } else if (props.notification.category === "tool_installation_request") {
         const tools = props.notification.content.tools;
         return tools.length === 1 && tools[0]
@@ -117,6 +122,7 @@ const titleIcon = computed<TitleIcon>(() => {
     const iconMap: Record<string, IconDefinition> = {
         new_shared_item: faRetweet,
         storage_operation: faHourglassHalf,
+        history_janitor: faTrashAlt,
         tool_installation_request: faWrench,
     };
     return {
@@ -324,6 +330,11 @@ function markNotificationAsSeen() {
                     <GLink :href="props.notification.content.run_url" @click="markNotificationAsSeen()">
                         Open storage operation run status
                     </GLink>
+                </template>
+                <template v-else-if="props.notification.category === 'history_janitor'">
+                    <HistoryJanitorNotification
+                        :content="props.notification.content"
+                        @navigate="markNotificationAsSeen()" />
                 </template>
                 <template v-else>
                     <span

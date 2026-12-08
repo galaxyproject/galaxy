@@ -34,7 +34,7 @@ function formData(fields = {} as Record<string, any>) {
  */
 const extendedHistoryParams = {
     view: "summary",
-    keys: "size,contents_active,user_id",
+    keys: "size,contents_active,user_id,scheduled_deletion_time",
 };
 
 /**

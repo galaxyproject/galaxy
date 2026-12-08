@@ -32,6 +32,13 @@ export interface StorageOperationNotification extends BaseUserNotification {
     content: components["schemas"]["StorageOperationNotificationContent"];
 }
 
+export interface HistoryJanitorNotification extends BaseUserNotification {
+    category: "history_janitor";
+    content: components["schemas"]["HistoryJanitorNotificationContent"];
+}
+
+export type HistoryJanitorHistoryItem = components["schemas"]["HistoryJanitorHistoryItem"];
+
 type NotificationCreateData = components["schemas"]["NotificationCreateData"];
 
 export interface MessageNotificationCreateData extends NotificationCreateData {
@@ -73,6 +80,7 @@ export type UserNotification =
     | ToolCompletionNotification
     | SharedItemNotification
     | StorageOperationNotification
+    | HistoryJanitorNotification
     | ToolInstallationRequestNotification;
 
 export type NotificationChanges = components["schemas"]["UserNotificationUpdateRequest"];
