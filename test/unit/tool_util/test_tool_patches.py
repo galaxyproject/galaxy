@@ -65,6 +65,10 @@ from galaxy.tool_util.patches.model import (
     ScriptGuard,
     standalone_checks,
 )
+from galaxy.tool_util.patches.xmlutil import (
+    invalid_selector_tags,
+    selector_tags,
+)
 from galaxy.tool_util.unittest_utils import functional_test_tool_path
 from galaxy.tool_util.unittest_utils.tool_patches import (
     UPSTREAM,
@@ -659,6 +663,90 @@ def test_a_selector_lxml_refuses_beside_a_child_leaves_the_tool_loading(tmp_path
         root = write_collection(tmp_path / where, {LOCAL_PROBE: doc})
         patched = load_db(root).apply_patches(probe)
         assert patched is probe and states_of(patched) == [], where
+
+
+# A step after one that selects nothing is never compared, so lxml reads these on <tool><x/></tool>.
+SELECTORS_WITH_A_TAG_LXML_REJECTS = [
+    ("inputs/{", "{"),
+    ("inputs/param[@name='a']/{", "{"),
+    ("inputs/1a", "1a"),
+    ("inputs/param/1a", "1a"),
+    ("inputs/param[1a]", "1a"),
+    ("inputs/{a}", "{a}"),
+]
+SELECTORS_WITH_VALID_TAGS = [
+    "sanitizer[1]/valid",
+    ".//sanitizer[valid][@sanitize]",
+    "inputs//param[@name='x']",
+    "inputs/param[1]",
+    "inputs/param[last()-1]",
+    "inputs/param[@name='1a']",
+    "inputs/*/param[.='x']",
+    "{urn:x}inputs/{urn:x}param",
+    ".",
+    "",
+]
+# the selector_docs places that don't take the tool root
+ROOT_REFUSED_AT = {".": {"op_position"}, "": {"op_position", "check_within"}}
+
+
+@pytest.mark.parametrize("selector,name", SELECTORS_WITH_A_TAG_LXML_REJECTS)
+def test_selectors_with_a_tag_lxml_rejects_reject_the_file(selector: str, name: str) -> None:
+    for where, doc in selector_docs(selector).items():
+        expected = (
+            "position must be" if where == "op_position" else f"invalid tag name {name!r} in selector {selector!r}"
+        )
+        with pytest.raises(ValidationError, match=re.escape(expected)):
+            PatchFile.model_validate(doc)
+
+
+@pytest.mark.parametrize("selector", SELECTORS_WITH_VALID_TAGS)
+def test_selectors_with_valid_tags_are_read(selector: str) -> None:
+    for where, doc in selector_docs(selector).items():
+        if where not in ROOT_REFUSED_AT.get(selector, set()):
+            PatchFile.model_validate(doc)
+
+
+@pytest.mark.parametrize(
+    "selector,tags",
+    [
+        pytest.param("inputs/param", ["inputs", "param"], id="steps"),
+        pytest.param(".//sanitizer[valid][@sanitize]", ["sanitizer", "valid"], id="predicate_tag"),
+        pytest.param("inputs/param[validator='v']/x", ["inputs", "param", "validator", "x"], id="compared_tag"),
+        pytest.param("inputs/param[@name='a']/validator", ["inputs", "param", "validator"], id="attribute"),
+        pytest.param("inputs/param[@name='1a']", ["inputs", "param"], id="compared_value"),
+        pytest.param("inputs/*/param[.='x']", ["inputs", "param"], id="wildcard_and_self"),
+        pytest.param("inputs/param[1]/validator", ["inputs", "param", "validator"], id="position"),
+        pytest.param("inputs/param[last()-1]", ["inputs", "param"], id="function_and_negative_offset"),
+        pytest.param("inputs/param[1a]", ["inputs", "param", "1a"], id="not_a_position"),
+        pytest.param("inputs/1/param", ["inputs", "1", "param"], id="number_outside_a_predicate"),
+        pytest.param("{urn:x}inputs//{urn:x}param", ["{urn:x}inputs", "{urn:x}param"], id="namespaced"),
+        pytest.param("inputs/param/..", ["inputs", "param"], id="parent"),
+        pytest.param(".", [], id="root_dot"),
+        pytest.param("", [], id="root_empty"),
+    ],
+)
+def test_selector_tags(selector: str, tags: List[str]) -> None:
+    assert selector_tags(selector) == tags
+
+
+def test_invalid_selector_tags_lists_the_names_lxml_rejects_in_order() -> None:
+    assert invalid_selector_tags("inputs/{a}/param[1a]/1/{") == ["{a}", "1a", "1", "{"]
+    assert invalid_selector_tags(".//sanitizer[valid][@sanitize='1a']") == []
+
+
+def test_a_selector_with_a_tag_lxml_rejects_leaves_the_tool_loading(
+    tmp_path: Path, probe: XmlToolSource, caplog: pytest.LogCaptureFixture
+) -> None:
+    # before tag names were checked, the op raised while the tool loaded and the check counted as failing
+    for where, doc in selector_docs("inputs/{").items():
+        root = write_collection(tmp_path / where, {LOCAL_PROBE: doc})
+        caplog.clear()
+        with caplog.at_level(logging.ERROR, logger="galaxy.tool_util.patches"):
+            patched = load_db(root).apply_patches(probe)
+        assert patched is probe and states_of(patched) == [], where
+        expected = "position must be" if where == "op_position" else "invalid tag name '{' in selector 'inputs/{'"
+        assert any("is invalid, skipped" in r.getMessage() and expected in r.getMessage() for r in caplog.records)
 
 
 @pytest.mark.parametrize(
@@ -1408,8 +1496,8 @@ def test_failed_checks_lists_the_failing_reasons_in_file_order() -> None:
 
 @pytest.mark.parametrize("kind,body", [("absent", {"pattern": "x"}), ("present", {})], ids=["absent", "present"])
 def test_a_check_lxml_refuses_on_the_tool_fails_without_stopping_it(kind: str, body: Dict[str, str]) -> None:
-    # valid on the probe <tool><x/></tool>; lxml refuses "{" once it compares it with the children of inputs
-    check = make_check(kind, path="inputs/{", **body)
+    # the model doesn't check attribute names; lxml refuses "{" once it reads that attribute of a param of inputs
+    check = make_check(kind, path="inputs/param[@{]", **body)
     root = etree.fromstring(CHECK_TOOL)
     with pytest.raises(ValueError):
         check_passes(root, check)
@@ -1422,8 +1510,8 @@ def test_a_check_lxml_refuses_on_a_tool_warns_once_per_selector(
     # the warning is once per selector and error in the process: start from none warned
     monkeypatch.setattr(patch_checks, "_unevaluable", set())
     checks = [
-        make_check("absent", path="inputs/param/{", pattern="x"),
-        make_check("present", path="param/{", within="inputs"),
+        make_check("absent", path="inputs/param[@{]", pattern="x"),
+        make_check("present", path="param[@{]", within="inputs"),
     ]
     with caplog.at_level(logging.WARNING, logger="galaxy.tool_util.patches"):
         for _ in range(2):  # another tool, or the same one reloaded
@@ -1431,8 +1519,8 @@ def test_a_check_lxml_refuses_on_a_tool_warns_once_per_selector(
     warnings = [r.getMessage() for r in caplog.records if "can't be evaluated" in r.getMessage()]
     prefix = "tool patches: a check with path"
     assert [message.rsplit(": ", 1)[0] for message in warnings] == [
-        f"{prefix} 'inputs/param/{{' can't be evaluated on a tool, counted as failing: ValueError",
-        f"{prefix} 'param/{{' within 'inputs' can't be evaluated on a tool, counted as failing: ValueError",
+        f"{prefix} 'inputs/param[@{{]' can't be evaluated on a tool, counted as failing: ValueError",
+        f"{prefix} 'param[@{{]' within 'inputs' can't be evaluated on a tool, counted as failing: ValueError",
     ]
 
 

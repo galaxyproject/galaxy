@@ -4,6 +4,7 @@ import copy
 import re
 from functools import lru_cache
 from typing import List
+from xml.etree.ElementPath import xpath_tokenizer
 
 from lxml import etree
 
@@ -17,6 +18,7 @@ _FRAGMENT_PARSER = etree.XMLParser(resolve_entities=False, no_network=True, huge
 _REQUIREMENT_SELECTOR = re.compile(r"requirement|container")
 _ROOT_IDENTITY_ATTR = re.compile(r"(^|/)\.?/?@(id|version|profile|tool_type)\b")
 _ROOT_SELF = re.compile(r"^\.?(\[[^\]]*\])*$")
+_POSITION = re.compile(r"-?\d+")
 
 
 def parse_fragment(text: str) -> etree._Element:
@@ -86,6 +88,45 @@ def selector_is_valid(path: str) -> bool:
     except (SyntaxError, KeyError, TypeError, ValueError):
         return False
     return True
+
+
+def selector_tags(path: str) -> List[str]:
+    """The tag names ``path``'s steps name, in order, predicates included (``[valid]``).
+
+    Read from ElementPath's tokens, leaving out attribute names (after ``@``), compared values (after ``=`` or
+    ``!=``), function names (before ``()``) and positions inside predicates (``[1]``, ``last()-1``). For a selector
+    ``selector_is_valid`` accepts.
+    """
+    tokens = [t for t in xpath_tokenizer(path) if t != ("", "")]
+    names: List[str] = []
+    depth = 0
+    for i, (op, tag) in enumerate(tokens):
+        depth += {"[": 1, "]": -1}.get(op, 0)
+        if not tag:
+            continue
+        before = tokens[i - 1][0] if i else ""
+        after = tokens[i + 1][0] if i + 1 < len(tokens) else ""
+        if before in ("@", "=", "!=") or after == "()" or (depth and _POSITION.fullmatch(tag)):
+            continue
+        names.append(tag)
+    return names
+
+
+def _tag_is_valid(name: str) -> bool:
+    try:
+        etree.Element(name)
+    except ValueError:
+        return False
+    return True
+
+
+def invalid_selector_tags(path: str) -> List[str]:
+    """The tag names in ``path`` lxml refuses as element names, in order (the rule of the collection's lint).
+
+    ``selector_is_valid`` doesn't see them all: lxml checks a step's tag name only when it compares it with an
+    element, so it never checks a step after one that selects nothing.
+    """
+    return [name for name in selector_tags(path) if not _tag_is_valid(name)]
 
 
 def selects_root(path: str) -> bool:
