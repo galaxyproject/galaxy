@@ -1,6 +1,7 @@
 import pytest
 
 from galaxy.managers.markdown_util import (
+    _data_url_only_fetcher,
     _pdf_url_fetcher,
     weasyprint_available,
 )
@@ -21,3 +22,14 @@ def _fetch(url_fetcher, url) -> bytes:
 
 def test_pdf_url_fetcher_loads_data_urls():
     assert _fetch(_pdf_url_fetcher(), "data:text/plain;base64,aGVsbG8=") == b"hello"
+
+
+@pytest.mark.parametrize("url", ["https://galaxy.example.org/logo.png", "file:///tmp/logo.png"])
+def test_pdf_url_fetcher_refuses_other_urls(url):
+    with pytest.raises(ValueError):
+        _fetch(_pdf_url_fetcher(), url)
+
+
+def test_legacy_pdf_url_fetcher_refuses_other_urls():
+    with pytest.raises(ValueError):
+        _data_url_only_fetcher("https://galaxy.example.org/logo.png")
