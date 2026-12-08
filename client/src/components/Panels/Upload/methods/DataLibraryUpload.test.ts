@@ -95,6 +95,6 @@ describe("DataLibraryUpload", () => {
         const prepared = (wrapper.vm as unknown as UploadMethodComponent).prepareUpload();
 
         // useUploadSubmission copies each item by this id with `source: "library"`
-        expect(prepared?.uploadItems).toEqual([expect.objectContaining({ lddaId: DATASET.id })]);
+        expect(prepared?.uploadItems).toEqual([expect.objectContaining({ libraryDatasetId: DATASET.id })]);
     });
 });
