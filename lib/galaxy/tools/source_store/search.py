@@ -119,8 +119,14 @@ class ToolSearchTuning:
         )
 
 
-def build_search_schema(tuning: ToolSearchTuning, *, help_boost: float | None = None) -> Schema:
-    """Build the shared eager/store schema, optionally including help."""
+def build_search_schema(
+    tuning: ToolSearchTuning, *, help_boost: float | None = None, store_tool_tags: bool = False
+) -> Schema:
+    """Build the shared eager/store schema, optionally including help.
+
+    ``store_tool_tags`` stores the ``tool_tags`` field, so the eager index can
+    tell when a tool's curated tags changed since it was indexed.
+    """
     schema_conf: dict = {
         "id": ID(stored=True, unique=True),
         "id_exact": NGRAMWORDS(
@@ -144,6 +150,7 @@ def build_search_schema(tuning: ToolSearchTuning, *, help_boost: float | None = 
         ),
         "labels": KEYWORD(field_boost=tuning.label_boost),
         "tool_tags": TEXT(
+            stored=store_tool_tags,
             field_boost=tuning.label_boost,
             analyzer=analysis.KeywordAnalyzer(lowercase=True, commas=True),
         ),
@@ -230,11 +237,16 @@ def build_search_document(
             ]
         tool_tags = curated_tool_tags(all_ids)
     if tool_tags:
-        doc["tool_tags"] = unicodify(",".join(tool_tags))
+        doc["tool_tags"] = tool_tags_field(tool_tags)
     if help_text is not None:
         help_content = help_text.content if isinstance(help_text, HelpContent) else help_text
         doc["help"] = unicodify(help_content or "")[:MAX_TOOL_SEARCH_HELP_CHARS]
     return doc
+
+
+def tool_tags_field(tool_tags: Collection[str]) -> str:
+    """Value of the ``tool_tags`` search field for a tool's curated tags."""
+    return unicodify(",".join(tool_tags))
 
 
 def entry_to_search_document(entry: ToolIndexEntry, *, include_help: bool = False) -> SearchDocument | None:

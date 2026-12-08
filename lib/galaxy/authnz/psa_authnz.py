@@ -21,6 +21,7 @@ from social_core.actions import (
     do_disconnect,
 )
 from social_core.backends.utils import get_backend
+from social_core.exceptions import AuthException
 from social_core.pipeline.user import (
     create_user as social_create_user,
     get_username as social_core_get_username,
@@ -103,6 +104,19 @@ def locate_token_expiration(extra_data):
     return None
 
 
+class AuthUserDeleted(AuthException):
+    """The identity belongs to a deleted Galaxy user."""
+
+    def __init__(self, backend, purged: bool = False):
+        super().__init__(backend)
+        self.purged = purged
+
+    def __str__(self) -> str:
+        if self.purged:
+            return "This account has been permanently deleted."
+        return "This account has been marked deleted, contact your local Galaxy administrator to restore the account."
+
+
 # key: a component name which PSA requests.
 # value: is the name of a class associated with that key.
 DEFAULTS = {"STRATEGY": "Strategy", "STORAGE": "Storage"}
@@ -160,6 +174,9 @@ AUTH_PIPELINE = (
     # as an ID token or a refresh token.
     "galaxy.authnz.psa_authnz.contains_required_data",
     "galaxy.authnz.psa_authnz.verify",
+    # Custom Galaxy step: Drop the association of this identity with a purged
+    # user, so the identity can sign up again instead of resolving to that user.
+    "galaxy.authnz.psa_authnz.remove_purged_user_association",
     # Checks if the current social-account is already associated in the site.
     "social_core.pipeline.social_auth.social_user",
     # Custom Galaxy step: Make up a username for this person, appends a random
@@ -172,6 +189,8 @@ AUTH_PIPELINE = (
     # Custom Galaxy step: Associates by email only if user is logged in,
     # otherwise prompts for confirmation. Replaces social_core's associate_by_email.
     "galaxy.authnz.psa_authnz.associate_by_email_if_logged_in",
+    # Custom Galaxy step: Stop the login if the user found so far is deleted.
+    "galaxy.authnz.psa_authnz.reject_deleted_user",
     # Custom Galaxy step: Check if user creation requires confirmation.
     # If require_create_confirmation is enabled and this is a new user,
     # redirect to confirmation page instead of creating user immediately.
@@ -1070,6 +1089,36 @@ def decode_access_token(social: UserAuthnzToken, backend, **kwargs):
         log.warning(f"Access token couldn't be decoded: {e}")
         return {"access_token": None}
     return {"access_token": access_token_data}
+
+
+def remove_purged_user_association(backend=None, uid=None, *args, **kwargs):
+    """
+    Pipeline step: delete this identity's association with a purged user.
+
+    A purged user can never log in again, so without this the identity would
+    keep resolving to that user and the person behind it could not sign up
+    again. Purging a user did not delete these associations before 26.2, so
+    databases keep them for users purged until then.
+    """
+    social = UserAuthnzToken.get_social_auth(backend.name, uid)
+    if social is not None and social.user is not None and social.user.purged:
+        log.info("Removing the association of identity provider `%s` with purged user %s", backend.name, social.user.id)
+        sa_session = UserAuthnzToken.sa_session
+        assert sa_session is not None, "on_the_fly_config sets the session before the pipeline runs"
+        sa_session.delete(social)
+        sa_session.commit()
+
+
+def reject_deleted_user(backend=None, user=None, *args, **kwargs):
+    """
+    Pipeline step: stop the login of a deleted user.
+
+    The user comes from an existing association or from an account matched by
+    email. Galaxy would otherwise log them in, then drop the session on their next
+    request without saying why.
+    """
+    if user is not None and user.deleted:
+        raise AuthUserDeleted(backend, purged=user.purged)
 
 
 def associate_by_email_if_logged_in(

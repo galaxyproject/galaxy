@@ -8,6 +8,9 @@ from pydantic import (
     ConfigDict,
     Field,
     field_validator,
+    StrictBool,
+    StrictFloat,
+    StrictInt,
     UUID4,
 )
 
@@ -251,7 +254,9 @@ class JobParameter(Model):
         title="Depth",
         description="The depth of the job parameter.",
     )
-    value: list[EncodedJobParameterHistoryItem | None] | float | int | bool | str | None = Field(
+    # left_to_right so a list of history items is tried first. The scalar types are strict so that each value
+    # keeps its own type. Lax float would turn 1, "1", "007" and True into 1.0, 1.0, 7.0 and 1.0.
+    value: list[EncodedJobParameterHistoryItem | None] | StrictBool | StrictInt | StrictFloat | str | None = Field(
         default=None, title="Value", description="The values of the job parameter", union_mode="left_to_right"
     )
     notes: str | None = Field(default=None, title="Notes", description="Notes associated with the job parameter.")

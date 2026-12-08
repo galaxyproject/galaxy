@@ -12193,6 +12193,28 @@ steps:
         option_values = {opt[1] for opt in options}
         assert option_values == {"--ex1", "ex2", "--ex3", "--ex4", "ex5"}
 
+    def test_run_form_input_steps_list_items_of_requested_history(self):
+        workflow_id = self.workflow_populator.upload_yaml_workflow("""
+class: GalaxyWorkflow
+inputs:
+  data_input:
+    type: data
+    format: txt
+  collection_input:
+    type: collection
+    collection_type: list
+""")
+        with self.dataset_populator.test_history() as history_id:
+            hda = self.dataset_populator.new_dataset(history_id, wait=True)
+            hdca = self.dataset_collection_populator.create_list_in_history(history_id, wait=True).json()[
+                "output_collections"
+            ][0]
+            run_workflow = self._download_workflow(workflow_id, style="run", history_id=history_id)
+        data_options = run_workflow["steps"][0]["inputs"][0]["options"]
+        collection_options = run_workflow["steps"][1]["inputs"][0]["options"]
+        assert hda["id"] in {option["id"] for option in data_options["hda"]}
+        assert hdca["id"] in {option["id"] for option in collection_options["hdca"]}
+
     def test_numeric_input_bounds_reach_run_form(self):
         workflow_id = self._upload_bounded_integer_workflow(1, 5)
         with self.dataset_populator.test_history() as history_id:
