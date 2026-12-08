@@ -32,6 +32,7 @@ from urllib.parse import urlparse
 import yaml
 
 from galaxy.config._galaxy_config_schema_attributes import GalaxyAppConfigurationAttributes
+from galaxy.config.janitor import load_janitor_config
 from galaxy.config.schema import AppSchema
 from galaxy.exceptions import ConfigurationError
 from galaxy.util import (
@@ -1410,6 +1411,11 @@ class GalaxyAppConfiguration(GalaxyAppConfigurationAttributes, BaseAppConfigurat
 
         if self.file_source_temp_dir:
             self.file_source_temp_dir = os.path.abspath(self.file_source_temp_dir)
+
+        loaded_janitor = load_janitor_config(getattr(self, "janitor", None), self)
+        self.janitor_config = loaded_janitor.config
+        self.janitor_disabled_reason = loaded_janitor.disabled_reason
+        self.janitor_enabled = loaded_janitor.enabled
 
     def _load_chat_prompts(self):
         current_dir = os.path.dirname(os.path.abspath(__file__))

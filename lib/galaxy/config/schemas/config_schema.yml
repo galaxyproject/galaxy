@@ -4911,6 +4911,153 @@ mapping:
         desc: |
           The interval in seconds between attempts to dispatch notifications to users (every 10 minutes by default). Runs in a Celery task.
 
+      janitor:
+        type: map
+        required: false
+        default: {}
+        desc: |
+          History Janitor: warn the owners of histories that have not been updated for a
+          while, then delete and later purge those histories if they stay untouched.
+          Off by default. See doc/source/admin/janitor.md for a recommended rollout
+          (dry_run, then warn_only, then enforce).
+
+          Requires enable_celery_tasks, enable_notification_system, smtp_server and a
+          running Celery beat. If the janitor is enabled but a prerequisite or a value is
+          missing or invalid, Galaxy logs an error naming it, switches the janitor off and
+          starts normally. Keys left out take the defaults below.
+
+          To set this through the environment, supply the whole map as YAML or JSON, e.g.
+          GALAXY_CONFIG_OVERRIDE_JANITOR='{"enable": true, "mode": "dry_run"}'.
+        mapping:
+          enable:
+            type: bool
+            default: false
+            desc: |
+              Master switch.
+          mode:
+            type: str
+            default: dry_run
+            enum: ['dry_run', 'warn_only', 'enforce']
+            desc: |
+              dry_run logs and reports only. warn_only sends stale-history notices that
+              ask users to tidy up, with no deletion dates, and never deletes. enforce
+              warns, reminds, deletes and purges. Deletion only follows a warning issued
+              during the current, unbroken run of scheduled enforce sweeps.
+          schedule:
+            type: str
+            default: "0 2 * * 1"
+            desc: |
+              When the sweep runs, as a 5-field cron expression in UTC (default: Mondays at
+              02:00). The sweep finds newly stale histories, sends notices or warnings and
+              emails the admin report. Reminders, deletions and purges happen within about
+              two hours after the sweep's time of day, so pick an off-peak time.
+          stale_days:
+            type: int
+            default: 365
+            desc: |
+              Days since a history was last updated after which it is stale and its owner
+              is notified. Any change counts (a job, an upload, a rename, a tag). Minimum 1.
+          grace_days:
+            type: int
+            default: 14
+            desc: |
+              Minimum days between the warning being dispatched and deletion. Minimum 1.
+          reminder_days:
+            type: int
+            default: 7
+            desc: |
+              Send one reminder this many days before deletion. 0 disables reminders. Must
+              be less than grace_days.
+          purge_days:
+            type: int
+            default: 7
+            desc: |
+              Days after deletion before purging. 0 means never purge, leaving it to
+              existing cleanup scripts.
+          exempt_group:
+            type: str
+            required: false
+            desc: |
+              Name of a group whose members are exempt (for example "Immortal Histories").
+          exempt_published:
+            type: bool
+            default: true
+            desc: |
+              Skip published histories.
+          exempt_shared:
+            type: bool
+            default: true
+            desc: |
+              Skip histories shared with other users or made importable by link.
+          exempt_admins:
+            type: bool
+            default: false
+            desc: |
+              Skip histories owned by admins (admin_users).
+          min_size:
+            type: int
+            default: 0
+            desc: |
+              Ignore histories smaller than this many bytes.
+          max_warnings_per_run:
+            type: int
+            default: 0
+            desc: |
+              Most histories notified or warned per sweep, oldest first; 0 means
+              unlimited. Spreads the first-enablement backlog over several sweeps.
+          max_deletions_per_day:
+            type: int
+            default: 0
+            desc: |
+              Most histories deleted in any 24 hours; 0 means unlimited. The rest wait for
+              later hourly runs, and the report says when the cap is reached.
+          skip_on_bounced_email:
+            type: bool
+            default: false
+            desc: |
+              Do not delete a history whose warning or reminder email could not be sent;
+              re-send the warning at the next sweep instead, up to bounced_email_retries
+              times. Galaxy can only see failures reported by its own SMTP server: a
+              message that did not bounce was not necessarily delivered.
+          bounced_email_retries:
+            type: int
+            default: 3
+            desc: |
+              With skip_on_bounced_email, how many times a warning is re-sent after its
+              email fails. After that, the in-app notification stands as the warning.
+              Minimum 1.
+          closed_records_keep_days:
+            type: int
+            default: 365
+            required: false
+            desc: |
+              Days to keep closed janitor records and run records, for support questions
+              and audit. Set to null to keep them forever. Open records are never pruned.
+          notice_message:
+            type: str
+            required: false
+            desc: |
+              Optional text (Markdown) appended to every janitor message, for example to
+              announce a retention policy before switching to enforce.
+          send_reports:
+            type: bool
+            default: true
+            desc: |
+              Email a summary to admins after each sweep. When false, the summary is still
+              logged and available from GET /api/janitor/runs.
+          report_emails:
+            type: seq
+            required: false
+            sequence:
+              - type: str
+            desc: |
+              Admin addresses that receive the report. Falls back to error_email_to.
+          help_url:
+            type: str
+            required: false
+            desc: |
+              Help link included in messages, for example a data retention policy page.
+
       send_notification_rate_limit:
         type: str
         required: false

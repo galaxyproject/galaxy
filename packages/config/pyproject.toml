@@ -19,6 +19,7 @@ dependencies = [
     "galaxy-util",
     "boltons",
     "jinja2",
+    "pydantic>=2",
     "pykwalify",
     "PyYAML",
 ]

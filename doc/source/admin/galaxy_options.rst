@@ -6550,6 +6550,28 @@
 :Type: int
 
 
+~~~~~~~~~~~
+``janitor``
+~~~~~~~~~~~
+
+:Description:
+    History Janitor: warn the owners of histories that have not been
+    updated for a while, then delete and later purge those histories
+    if they stay untouched. Off by default. See
+    doc/source/admin/janitor.md for a recommended rollout (dry_run,
+    then warn_only, then enforce).
+    Requires enable_celery_tasks, enable_notification_system,
+    smtp_server and a running Celery beat. If the janitor is enabled
+    but a prerequisite or a value is missing or invalid, Galaxy logs
+    an error naming it, switches the janitor off and starts normally.
+    Keys left out take the defaults below.
+    To set this through the environment, supply the whole map as YAML
+    or JSON, e.g. GALAXY_CONFIG_OVERRIDE_JANITOR='{"enable": true,
+    "mode": "dry_run"}'.
+:Default: ``{}``
+:Type: map
+
+
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 ``send_notification_rate_limit``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
