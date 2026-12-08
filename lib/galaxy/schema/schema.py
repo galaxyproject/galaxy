@@ -1738,6 +1738,14 @@ class HistoryDetailed(HistorySummary):  # Equivalent to 'dev-detailed' view, whi
             "of datasets in this history that have those states."
         ),
     )
+    scheduled_deletion_time: datetime | None = Field(
+        None,
+        title="Scheduled deletion time",
+        description=(
+            "When History Janitor will delete this history unless it is updated first. "
+            "Set only while a deletion warning is pending in enforce mode."
+        ),
+    )
 
 
 @partial_model()

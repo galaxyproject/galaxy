@@ -95,6 +95,7 @@ api_tags_metadata = [
     {"name": "libraries"},
     {"name": "data libraries folders"},
     {"name": "job_lock"},
+    {"name": "janitor", "description": "History Janitor: stale history warnings, deletion and purging."},
     {"name": "admin_extensions", "description": "Operations with Admin panel extensions."},
     {"name": "default"},
     {"name": "users"},

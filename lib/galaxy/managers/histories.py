@@ -975,6 +975,7 @@ class HistorySerializer(sharable.SharableModelSerializer, deletable.PurgableSeri
                 "state_details",
                 "state_ids",
                 "hid_counter",
+                "scheduled_deletion_time",
                 # 'community_rating',
                 # 'user_rating',
             ],
@@ -997,6 +998,7 @@ class HistorySerializer(sharable.SharableModelSerializer, deletable.PurgableSeri
                 # 'contents_states',
                 "contents_active",
                 "hid_counter",
+                "scheduled_deletion_time",
             ],
             include_keys_from="summary",
         )
@@ -1021,6 +1023,7 @@ class HistorySerializer(sharable.SharableModelSerializer, deletable.PurgableSeri
                 self.app.security.encode_id(hda.id) if encode_id else hda.id for hda in item.datasets
             ],
             "state_details": self.serialize_state_counts,
+            "scheduled_deletion_time": self.serialize_scheduled_deletion_time,
             "state_ids": self.serialize_state_ids,
             "contents": self.serialize_contents,
             "non_ready_jobs": lambda item, key, encode_id=True, **context: [
@@ -1035,6 +1038,17 @@ class HistorySerializer(sharable.SharableModelSerializer, deletable.PurgableSeri
             ),
         }
         self.serializers.update(serializers)
+
+    def serialize_scheduled_deletion_time(self, item, key, **context):
+        """When History Janitor will delete this history, or ``None``. Only set in enforce mode."""
+        config = self.app.config
+        if not getattr(config, "janitor_enabled", False) or config.janitor_config.mode != "enforce":
+            return None
+        # Imported here: the janitor manager imports this module.
+        from galaxy.managers.janitor import HistoryJanitorManager
+
+        scheduled = self.app[HistoryJanitorManager].scheduled_deletion_time(item)
+        return scheduled.isoformat() if scheduled else None
 
     # remove this
     def serialize_state_ids(self, item, key, **context):
