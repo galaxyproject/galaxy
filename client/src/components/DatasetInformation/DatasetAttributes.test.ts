@@ -20,6 +20,7 @@ async function mountDatasetAttributes({
     attribute_inputs = [{ name: "attribute_text", type: "text" }] as object[],
     conversion_disable = false,
     in_use = false,
+    job_output_ids = [] as string[],
     metadata_disable = false,
     uploading = false,
 } = {}) {
@@ -38,6 +39,7 @@ async function mountDatasetAttributes({
                     conversion_inputs: [{ name: "conversion_text", type: "text" }],
                     conversion_disable,
                     in_use,
+                    job_output_ids,
                     metadata_disable,
                     uploading,
                     datatype_inputs: [{ name: "datatype_text", type: "text" }],
@@ -181,47 +183,58 @@ describe("DatasetAttributes", () => {
         );
     });
 
-    it("offers the options that waited once the job finishes, keeping unsaved attribute changes", async () => {
-        const wrapper = await mountDatasetAttributes({
-            attribute_inputs: [
-                { name: "attribute_text", type: "text", value: "name at load" },
-                { name: "info_text", type: "text", value: "info at load" },
-            ],
-            in_use: true,
-            metadata_disable: true,
-        });
-        const datasetStore = useDatasetStore();
-        const setDatasetState = (state: string) =>
-            datasetStore.saveDatasets([
-                { id: DATASET_ID, history_content_type: "dataset", state } as unknown as HistoryContentItemBase,
-            ]);
-        setDatasetState("running");
-        await wrapper.find("#attribute_text").setValue("renamed while running");
-        server.use(
-            http.untyped.get("/dataset/get_edit", () =>
-                HttpResponse.json({
-                    attribute_inputs: [
-                        { name: "attribute_text", type: "text", value: "name from the server" },
-                        { name: "info_text", type: "text", value: "info at load with job output" },
-                        { name: "metadata_text", type: "text" },
-                    ],
-                    datatype_inputs: [{ name: "datatype_text", type: "text" }],
-                    permission_inputs: [{ name: "permission_text", type: "text" }],
-                    in_use: false,
-                }),
-            ),
-        );
+    it.each([
+        { job: "the job creating the dataset", job_output_ids: [], watchedDatasetId: DATASET_ID },
+        { job: "a job reading the dataset", job_output_ids: ["job_output_id"], watchedDatasetId: "job_output_id" },
+    ])(
+        "offers the options that waited once $job finishes, keeping unsaved attribute changes",
+        async ({ job_output_ids, watchedDatasetId }) => {
+            const wrapper = await mountDatasetAttributes({
+                attribute_inputs: [
+                    { name: "attribute_text", type: "text", value: "name at load" },
+                    { name: "info_text", type: "text", value: "info at load" },
+                ],
+                in_use: true,
+                job_output_ids,
+                metadata_disable: true,
+            });
+            const datasetStore = useDatasetStore();
+            const setDatasetState = (state: string) =>
+                datasetStore.saveDatasets([
+                    {
+                        id: watchedDatasetId,
+                        history_content_type: "dataset",
+                        state,
+                    } as unknown as HistoryContentItemBase,
+                ]);
+            setDatasetState("running");
+            await wrapper.find("#attribute_text").setValue("renamed while running");
+            server.use(
+                http.untyped.get("/dataset/get_edit", () =>
+                    HttpResponse.json({
+                        attribute_inputs: [
+                            { name: "attribute_text", type: "text", value: "name from the server" },
+                            { name: "info_text", type: "text", value: "info at load with job output" },
+                            { name: "metadata_text", type: "text" },
+                        ],
+                        datatype_inputs: [{ name: "datatype_text", type: "text" }],
+                        permission_inputs: [{ name: "permission_text", type: "text" }],
+                        in_use: false,
+                    }),
+                ),
+            );
 
-        setDatasetState("ok");
-        await flushPromises();
+            setDatasetState("ok");
+            await flushPromises();
 
-        expect(wrapper.find(".dataset-attributes-in-use").exists()).toBe(false);
-        expect(wrapper.find("#metadata_text").exists()).toBe(true);
-        expect((wrapper.find("#attribute_text").element as HTMLInputElement).value).toBe("renamed while running");
-        // Values the user didn't change show what the job finished with.
-        expect((wrapper.find("#info_text").element as HTMLInputElement).value).toBe("info at load with job output");
-        expect(wrapper.find("#dataset-attributes-default-save").attributes("aria-disabled")).toBeUndefined();
-    });
+            expect(wrapper.find(".dataset-attributes-in-use").exists()).toBe(false);
+            expect(wrapper.find("#metadata_text").exists()).toBe(true);
+            expect((wrapper.find("#attribute_text").element as HTMLInputElement).value).toBe("renamed while running");
+            // Values the user didn't change show what the job finished with.
+            expect((wrapper.find("#info_text").element as HTMLInputElement).value).toBe("info at load with job output");
+            expect(wrapper.find("#dataset-attributes-default-save").attributes("aria-disabled")).toBeUndefined();
+        },
+    );
 
     it("doesn't render edit controls with error", async () => {
         const wrapper = await buildWrapperWithError("error");
