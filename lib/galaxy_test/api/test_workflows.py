@@ -9631,11 +9631,13 @@ test_data:
             self._assert_single_output_collection(contents, tool_step)
             assert [job["state"] for job in tool_step["jobs"]] == ["ok", "ok"], tool_step
 
-    def _fetch_slow_auto_hdas(self, history_id: str, test_http_server) -> list[dict[str, Any]]:
+    def _fetch_slow_auto_hdas(
+        self, history_id: str, test_http_server, body: str = "chr1\t147962192\t147962580\n"
+    ) -> list[dict[str, Any]]:
         urls = [
             test_http_server.get_url(
                 remote_url="https://raw.githubusercontent.com/galaxyproject/galaxy/release_26.0/test-data/1.bed",
-                body="chr1\t147962192\t147962580\n",
+                body=body,
                 sleep_ms=3000,
             )
             for _ in range(2)
@@ -10604,6 +10606,146 @@ steps:
                 else:
                     print(content)
                     assert content["populated_state"] == "ok"
+
+    def _run_output_filter_on_input_ext(
+        self,
+        history_id: str,
+        second_ext: str,
+        consumed_output: str,
+        first_ext: str = "txt",
+        tool_id: str = "output_filter_on_input_ext",
+    ):
+        """Map ``tool_id`` over a list and feed ``consumed_output`` into a mapped-over cat."""
+        summary = self._run_workflow(
+            f"""
+class: GalaxyWorkflow
+inputs:
+  input1:
+    type: collection
+    collection_type: list
+steps:
+  output_filter:
+    tool_id: {tool_id}
+    in:
+      input_1: input1
+  consumer:
+    tool_id: cat
+    in:
+      input1: output_filter/{consumed_output}
+test_data:
+  input1:
+    collection_type: list
+    elements:
+      - identifier: A
+        content: ">A\\nACGT"
+        ext: {first_ext}
+      - identifier: B
+        content: ">B\\nACGT"
+        ext: {second_ext}
+""",
+            history_id=history_id,
+            assert_ok=False,
+            wait=True,
+        )
+        return self.workflow_populator.get_invocation(summary.invocation_id, step_details=True)
+
+    def _assert_failed_on_output_not_found(self, invocation: dict, output_name: str):
+        assert invocation["state"] == "failed"
+        assert len(invocation["messages"]) == 1
+        message = invocation["messages"][0]
+        assert message["reason"] == "output_not_found"
+        assert message["output_name"] == output_name
+        assert message["workflow_step_id"] == 2
+        assert message["dependent_workflow_step_id"] == 1
+
+    @skip_without_tool("output_filter_on_input_ext")
+    def test_map_over_output_filtered_on_input_ext(self, history_id):
+        # Every job filters out_tabular out, so the step must not create a collection for it.
+        invocation = self._run_output_filter_on_input_ext(history_id, second_ext="txt", consumed_output="out_tabular")
+        assert set(invocation["steps"][1]["output_collections"]) == {"out_txt"}
+        self._assert_failed_on_output_not_found(invocation, "out_tabular")
+
+    @skip_without_tool("output_filter_on_input_ext")
+    def test_map_over_output_filtered_for_some_elements(self, history_id):
+        # The job of element B filters out_txt out, which leaves that element of the collection empty.
+        invocation = self._run_output_filter_on_input_ext(history_id, second_ext="tabular", consumed_output="out_txt")
+        self._assert_failed_on_output_not_found(invocation, "out_txt")
+        assert not invocation["steps"][2]["jobs"]
+
+    @skip_without_tool("output_filter_on_converted_input_ext")
+    def test_map_over_output_filtered_on_converted_input_ext(self, history_id):
+        # The jobs get the tabular conversion of the fasta inputs, so they create out_tabular and not out_txt.
+        invocation = self._run_output_filter_on_input_ext(
+            history_id,
+            first_ext="fasta",
+            second_ext="fasta",
+            consumed_output="out_tabular",
+            tool_id="output_filter_on_converted_input_ext",
+        )
+        assert set(invocation["steps"][1]["output_collections"]) == {"out_tabular"}
+        # The invocation completes once its jobs are done, which can be before it is read here.
+        assert invocation["state"] in ("scheduled", "completed")
+        assert not invocation["messages"]
+        assert len(invocation["steps"][2]["jobs"]) == 2
+        self.dataset_populator.wait_for_history(history_id, assert_ok=True)
+        # Each input is converted once, by a job that belongs to the invocation like the jobs of the step.
+        converter_jobs = self.dataset_populator.history_jobs_for_tool(history_id, "CONVERTER_fasta_to_tabular")
+        assert len(converter_jobs) == 2
+        for converter_job in converter_jobs:
+            job_details = self.dataset_populator.get_job_details(converter_job["id"], full=True).json()
+            assert "__workflow_invocation_uuid__" in job_details["params"]
+
+    @skip_without_tool("output_filter_on_input_ext")
+    def test_delayed_map_over_keeps_output_filtered_on_unresolved_input_ext(self, test_http_server):
+        # The step creates its output collections and is then delayed, because the datatypes of
+        # the collection input are not resolved yet. Its jobs are created once they are, and get
+        # tabular inputs. The collection of out_tabular must not be filtered out on 'auto'.
+        with self.dataset_populator.test_history() as history_id:
+            slow_hdas = self._fetch_slow_auto_hdas(history_id, test_http_server, body="a\tb\nc\td\n")
+            create_response = self._post(
+                "dataset_collections",
+                {
+                    "history_id": history_id,
+                    "instance_type": "history",
+                    "collection_type": "list",
+                    "copy_elements": True,
+                    "element_identifiers": [
+                        {"name": f"element{i}", "src": "hda", "id": hda["id"]} for i, hda in enumerate(slow_hdas)
+                    ],
+                },
+                json=True,
+            )
+            self._assert_status_code_is(create_response, 200)
+            workflow_id = self.workflow_populator.upload_yaml_workflow("""
+class: GalaxyWorkflow
+inputs:
+  input_list:
+    type: collection
+    collection_type: list
+steps:
+  output_filter:
+    tool_id: output_filter_on_input_ext
+    in:
+      input_1: input_list
+      input_2: input_list
+""")
+            invocation_response = self.workflow_populator.invoke_workflow(
+                workflow_id, history_id=history_id, inputs={"0": {"src": "hdca", "id": create_response.json()["id"]}}
+            )
+            self._assert_status_code_is(invocation_response, 200)
+            invocation_id = invocation_response.json()["id"]
+            self.workflow_populator.wait_for_invocation(workflow_id, invocation_id)
+            invocation = self.workflow_populator.get_invocation(invocation_id, step_details=True)
+            tool_step = next(step for step in invocation["steps"] if step["order_index"] == 1)
+            assert len(tool_step["jobs"]) == 2, tool_step
+            assert "out_tabular" in tool_step["output_collections"], tool_step
+            out_tabular_id = tool_step["output_collections"]["out_tabular"]["id"]
+            # Both jobs end in error: the step also keeps the collection of out_txt, which the jobs
+            # filter out, and metadata setup fails on its empty elements. So the history is not ok.
+            out_tabular = self.dataset_populator.get_history_collection_details(
+                history_id, content_id=out_tabular_id, assert_ok=False
+            )
+            assert all(element["object"] for element in out_tabular["elements"]), out_tabular
 
     @skip_without_tool("cat")
     def test_run_rename_on_mapped_over_collection(self):
@@ -12050,6 +12192,28 @@ steps:
         # Options are sorted by label when there are multiple connections
         option_values = {opt[1] for opt in options}
         assert option_values == {"--ex1", "ex2", "--ex3", "--ex4", "ex5"}
+
+    def test_run_form_input_steps_list_items_of_requested_history(self):
+        workflow_id = self.workflow_populator.upload_yaml_workflow("""
+class: GalaxyWorkflow
+inputs:
+  data_input:
+    type: data
+    format: txt
+  collection_input:
+    type: collection
+    collection_type: list
+""")
+        with self.dataset_populator.test_history() as history_id:
+            hda = self.dataset_populator.new_dataset(history_id, wait=True)
+            hdca = self.dataset_collection_populator.create_list_in_history(history_id, wait=True).json()[
+                "output_collections"
+            ][0]
+            run_workflow = self._download_workflow(workflow_id, style="run", history_id=history_id)
+        data_options = run_workflow["steps"][0]["inputs"][0]["options"]
+        collection_options = run_workflow["steps"][1]["inputs"][0]["options"]
+        assert hda["id"] in {option["id"] for option in data_options["hda"]}
+        assert hdca["id"] in {option["id"] for option in collection_options["hdca"]}
 
     def test_numeric_input_bounds_reach_run_form(self):
         workflow_id = self._upload_bounded_integer_workflow(1, 5)

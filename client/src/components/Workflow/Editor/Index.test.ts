@@ -715,6 +715,22 @@ describe("Index", () => {
             await flushPromises();
             expect(stateStore.hasChanges).toBe(true);
         });
+
+        it("passes issues and filled defaults to the modal together, so it opens once", async () => {
+            const issues = [{ stepIndex: "0", name: "cat1", details: ["upgraded"], iconType: "tool", label: "" }];
+            const filled = [{ stepIndex: "0", name: "cat1", details: ["filled"], iconType: "tool", label: "" }];
+            mockGetStateUpgradeMessages.mockImplementation(() => issues);
+            mockGetFilledDefaults.mockImplementation(() => filled);
+            const wrapper = await mountWithPendingVersions();
+            const modal = wrapper.findComponent(StateUpgradeModal);
+            expect(modal.props("stateMessages")).toEqual([]);
+            expect(modal.props("filledDefaults")).toEqual([]);
+
+            resolveVersions([]);
+            await flushPromises();
+            expect(modal.props("stateMessages")).toEqual(issues);
+            expect(modal.props("filledDefaults")).toEqual(filled);
+        });
     });
 
     describe("onNavigate", () => {

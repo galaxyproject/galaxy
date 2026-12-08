@@ -240,7 +240,7 @@ class GoogleCloudBatchJobRunner(AsynchronousJobRunner):
 
         # Submit the job
         request = batch_v1.CreateJobRequest()
-        request.parent = f"projects/{params['project_id']}/locations/{params['region']}"
+        request.parent = self._batch_location(job_destination.params)
         request.job_id = job_name
         request.job = batch_job
 
@@ -297,6 +297,16 @@ class GoogleCloudBatchJobRunner(AsynchronousJobRunner):
 
         log.debug("Finished _get_job_params")
         return params
+
+    def _batch_location(self, destination_params: dict[str, Any]) -> str:
+        """``projects/{project_id}/locations/{region}``, from the destination's values
+        with the runner's as fallback. Used both to submit a job and to find it again."""
+        project_id = destination_params.get("project_id", self.runner_params["project_id"])
+        region = destination_params.get("region", self.runner_params["region"])
+        return f"projects/{project_id}/locations/{region}"
+
+    def _batch_job_path(self, destination_params: dict[str, Any], batch_job_name: str) -> str:
+        return f"{self._batch_location(destination_params)}/jobs/{batch_job_name}"
 
     def _create_batch_job_spec(self, job_wrapper, ajs, params):
         """Create a Google Cloud Batch job specification."""
@@ -838,7 +848,7 @@ class GoogleCloudBatchJobRunner(AsynchronousJobRunner):
         batch_job_name = job_state.job_id
         try:
             # Get job status from Google Cloud Batch
-            job_path = f"projects/{self.runner_params['project_id']}/locations/{self.runner_params['region']}/jobs/{batch_job_name}"
+            job_path = self._batch_job_path(job_state.job_destination.params, batch_job_name)
             batch_job = self.batch_client.get_job(name=job_path)
 
             # Process job status
@@ -896,9 +906,9 @@ class GoogleCloudBatchJobRunner(AsynchronousJobRunner):
         log.debug("Starting stop_job for job %s", job.id)
 
         if batch_job_name := job.get_job_runner_external_id():
+            job_path = self._batch_job_path(job.destination_params or {}, batch_job_name)
             if not self.runner_params.get("delete_completed_jobs", True):
                 try:
-                    job_path = f"projects/{self.runner_params['project_id']}/locations/{self.runner_params['region']}/jobs/{batch_job_name}"
                     batch_job = self.batch_client.get_job(name=job_path)
                     if batch_job.status.state in (
                         batch_v1.JobStatus.State.SUCCEEDED,
@@ -913,7 +923,6 @@ class GoogleCloudBatchJobRunner(AsynchronousJobRunner):
                     log.warning("Failed to check Batch job %s status, proceeding with delete: %s", batch_job_name, e)
 
             try:
-                job_path = f"projects/{self.runner_params['project_id']}/locations/{self.runner_params['region']}/jobs/{batch_job_name}"
                 self.batch_client.delete_job(name=job_path)
                 log.info("Deleted Batch job %s", batch_job_name)
             except gcp_exceptions.NotFound:

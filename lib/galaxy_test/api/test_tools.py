@@ -1226,6 +1226,48 @@ class TestToolsApi(ApiTestCase, TestsTools):
             )
             assert unzipped_hdca["elements"][0]["element_type"] == "hda", unzipped_hdca
 
+    @skip_without_tool("__SAMPLE_SHEET_TO_TABULAR__")
+    def test_sample_sheet_to_tabular(self, history_id):
+        hdca_id = self._build_sample_sheet(
+            history_id,
+            column_definitions=[
+                {"type": "int", "name": "replicate", "optional": False},
+                {"type": "string", "name": "treatment", "optional": False},
+                {"type": "boolean", "name": "control", "optional": False},
+            ],
+            rows={"sample1": [1, "treatment1", True], "sample2": [2, "none", False]},
+        )
+        assert (
+            self._sample_sheet_to_tabular(history_id, hdca_id)
+            == "sample1\t1\ttreatment1\tTRUE\nsample2\t2\tnone\tFALSE\n"
+        )
+        assert self._sample_sheet_to_tabular(history_id, hdca_id, include_headers=True, bool_true_replace="yes") == (
+            "element_identifier\treplicate\ttreatment\tcontrol\nsample1\t1\ttreatment1\tyes\nsample2\t2\tnone\tFALSE\n"
+        )
+
+    @skip_without_tool("__SAMPLE_SHEET_TO_TABULAR__")
+    def test_sample_sheet_to_tabular_keeps_one_row_per_element(self, history_id):
+        hdca_id = self._build_sample_sheet(
+            history_id,
+            column_definitions=[{"type": "string", "name": "treatment", "optional": False}],
+            rows={"sample\none": ["a"], "sample\ttwo": ["b"]},
+        )
+        assert self._sample_sheet_to_tabular(history_id, hdca_id) == "sample one\ta\nsample two\tb\n"
+
+    def _build_sample_sheet(self, history_id, column_definitions, rows):
+        contents = [(identifier, "1\t2\t3") for identifier in rows]
+        create_response = self.dataset_collection_populator.create_sample_sheet(
+            history_id, contents=contents, column_definitions=column_definitions, rows=rows
+        )
+        assert_status_code_is(create_response, 200)
+        return create_response.json()["id"]
+
+    def _sample_sheet_to_tabular(self, history_id, hdca_id, **params):
+        inputs = {"input": {"src": "hdca", "id": hdca_id}, **params}
+        response = self._run("__SAMPLE_SHEET_TO_TABULAR__", history_id, inputs, assert_ok=True)
+        self.dataset_populator.wait_for_job(response["jobs"][0]["id"], assert_ok=True)
+        return self.dataset_populator.get_history_dataset_content(history_id, dataset=response["outputs"][0])
+
     def test_zip_inputs(self):
         with self.dataset_populator.test_history(require_new=False) as history_id:
             hda1 = dataset_to_param(self.dataset_populator.new_dataset(history_id, content="1\t2\t3"))
@@ -3129,6 +3171,23 @@ class TestToolsApi(ApiTestCase, TestsTools):
         assert len(jobs) == 3
         assert len(implicit_collections) == 2
         self._check_implicit_collection_populated(create)
+
+    @skip_without_tool("output_filter_on_converted_input_ext")
+    def test_map_over_with_output_filter_on_converted_input(self, history_id):
+        # The jobs get the tabular conversion of the fasta inputs, so they create out_tabular and not out_txt.
+        hdca = self.dataset_collection_populator.create_list_of_named_datasets(
+            history_id, [("A", ">A\nACGT\n"), ("B", ">B\nACGT\n")], ext="fasta"
+        )
+        inputs = {
+            "input_1": {"batch": True, "values": [{"src": "hdca", "id": hdca["id"]}]},
+        }
+        create = self._run("output_filter_on_converted_input_ext", history_id, inputs, assert_ok=True)
+        assert len(create["jobs"]) == 2
+        assert [c["output_name"] for c in create["implicit_collections"]] == ["out_tabular"]
+        self._check_implicit_collection_populated(create)
+        self.dataset_populator.wait_for_history(history_id, assert_ok=True)
+        # Each input is converted once.
+        assert len(self.dataset_populator.history_jobs_for_tool(history_id, "CONVERTER_fasta_to_tabular")) == 2
 
     @skip_without_tool("Cut1")
     def test_map_over_with_complex_output_actions(self, history_id):
