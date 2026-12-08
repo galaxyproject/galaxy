@@ -4,6 +4,7 @@ import copy
 import re
 from functools import lru_cache
 from typing import (
+    Iterator,
     List,
     Optional,
     Tuple,
@@ -96,21 +97,34 @@ def selector_is_valid(path: str) -> bool:
     return True
 
 
-def selector_has_whitespace_outside_quotes(path: str) -> bool:
-    """Whether ``path`` has white space outside a quoted predicate value (``'...'`` or ``"..."``).
-
-    lxml reads ``inputs/param x`` as a step with an empty tag name and raises only when it evaluates it; it accepts
-    ``[@name = 'x']``, which selectors don't write, so that they keep one form.
-    """
+def selector_outside_quotes(path: str) -> Iterator[str]:
+    """The characters of ``path`` outside its quoted predicate values (``'...'`` or ``"..."``)."""
     quote: Optional[str] = None
     for c in path:
         if quote:
             quote = None if c == quote else quote
         elif c in "'\"":
             quote = c
-        elif c.isspace():
-            return True
-    return False
+        else:
+            yield c
+
+
+def selector_has_brace_outside_quotes(path: str) -> bool:
+    """Whether ``path`` has a ``{`` outside a quoted predicate value: a namespaced name (``{urn:x}param``).
+
+    Tool XML has no namespaced elements or attributes, and a quote inside the braces (``{urn:'x}param x``) would hide
+    what follows from the white space scan.
+    """
+    return "{" in selector_outside_quotes(path)
+
+
+def selector_has_whitespace_outside_quotes(path: str) -> bool:
+    """Whether ``path`` has white space outside a quoted predicate value (``'...'`` or ``"..."``).
+
+    lxml reads ``inputs/param x`` as a step with an empty tag name and raises only when it evaluates it; it accepts
+    ``[@name = 'x']``, which selectors don't write, so that they keep one form.
+    """
+    return any(c.isspace() for c in selector_outside_quotes(path))
 
 
 def _tokens(path: str) -> List[Tuple[str, str]]:

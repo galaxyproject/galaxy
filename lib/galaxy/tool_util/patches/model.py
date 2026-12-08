@@ -54,6 +54,7 @@ from .xmlutil import (
     invalid_selector_attributes,
     invalid_selector_tags,
     parse_fragment,
+    selector_has_brace_outside_quotes,
     selector_has_whitespace_outside_quotes,
     selector_is_valid,
     selector_mentions_requirements,
@@ -117,6 +118,8 @@ def level_index(level: ReproducibilityLevel) -> int:
 def _check_selector(path: str, *, element_op: bool) -> None:
     if selector_has_whitespace_outside_quotes(path):
         raise ValueError(f"whitespace outside a quoted value in selector {path!r}")
+    if selector_has_brace_outside_quotes(path):
+        raise ValueError(f"namespaced name outside a quoted value in selector {path!r}")
     if targets_root_identity(path):
         raise ValueError(f"selector {path!r} targets a root identity attribute")
     if not selector_is_valid(path):
