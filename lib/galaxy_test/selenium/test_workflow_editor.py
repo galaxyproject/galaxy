@@ -2632,7 +2632,10 @@ steps:
 
     @selenium_test
     def test_selection_to_subworkflow(self):
-        self.open_in_workflow_editor(WORKFLOW_SIMPLE_CAT_AND_RANDOM_LINES)
+        # second_cat's output is also a labelled workflow output, which the parent must keep after the move
+        self.open_in_workflow_editor(
+            WORKFLOW_SIMPLE_CAT_AND_RANDOM_LINES + "outputs:\n  cat_result:\n    outputSource: second_cat/out_file1\n"
+        )
         self.assert_workflow_has_changes_and_save()
 
         # select the middle step, which has an input and an output connection outside the selection
@@ -2654,7 +2657,30 @@ steps:
         editor.node._(label=subworkflow_name).wait_for_present()
         editor.node._(label="second_cat").wait_for_absent()
         self.workflow_editor_assert_connected("first_cat#out_file1", f"{subworkflow_name}#Input Dataset 1")
-        self.workflow_editor_assert_connected(f"{subworkflow_name}#Subworkflow output 1", "random_line_label#input")
+        # a labelled output keeps its label as the sub-workflow output name
+        self.workflow_editor_assert_connected(f"{subworkflow_name}#cat_result", "random_line_label#input")
+
+        # the saved parent holds one sub-workflow step, wired the same way
+        self.workflow_editor_click_save()
+        saved_steps = self._download_current_workflow()["steps"].values()
+
+        def connections_of(step):
+            return {
+                name: [(link["id"], link["output_name"]) for link in (links if isinstance(links, list) else [links])]
+                for name, links in step["input_connections"].items()
+            }
+
+        subworkflow_steps = [step for step in saved_steps if step["type"] == "subworkflow"]
+        assert len(subworkflow_steps) == 1
+        subworkflow_step = subworkflow_steps[0]
+        first_cat = next(step for step in saved_steps if step["label"] == "first_cat")
+        random_lines = next(step for step in saved_steps if step["label"] == "random_line_label")
+        assert not [step for step in saved_steps if step["label"] == "second_cat"]
+
+        assert connections_of(subworkflow_step)["Input Dataset 1"] == [(first_cat["id"], "out_file1")]
+        assert connections_of(random_lines)["input"] == [(subworkflow_step["id"], "cat_result")]
+        workflow_outputs = [(output["output_name"], output["label"]) for output in subworkflow_step["workflow_outputs"]]
+        assert workflow_outputs == [("cat_result", "cat_result")]
 
     def create_and_wait_for_new_workflow_in_editor(self, annotation: str | None = None) -> str:
         editor = self.components.workflow_editor
