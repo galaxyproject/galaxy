@@ -105,7 +105,7 @@ Galaxy has no passkey or second-factor login of its own. To offer either, delega
 Any standards-compliant OIDC provider with passkey or multi-factor support works:
 
 - [Keycloak](https://www.keycloak.org/) has its own `keycloak` backend. It supports [passkeys](https://www.keycloak.org/2025/09/passkeys-support-26-4) as well as TOTP, WebAuthn and recovery-code second factors, and can map `acr_values` to authentication levels for step-up login (see the [Server Administration Guide](https://www.keycloak.org/docs/latest/server_admin/index.html)).
-- Other providers, for example [ZITADEL](https://zitadel.com/docs/guides/manage/console/default-settings) (passkeys and a "Force MFA" login policy) or [authentik](https://docs.goauthentik.io/docs/add-secure-apps/flows-stages/stages/authenticator_webauthn/) (WebAuthn stage), connect through the generic `oidc` backend, with `well_known_oidc_config_uri` pointing at the provider's `.well-known/openid-configuration`. These two have not been tested with Galaxy.
+- Other providers, for example [ZITADEL](https://zitadel.com/docs/guides/manage/console/default-settings) (passkeys and a "Force MFA" login policy) or [authentik](https://docs.goauthentik.io/docs/add-secure-apps/flows-stages/stages/authenticator_webauthn/) (WebAuthn stage), connect through the generic `oidc` backend, with `<oidc_endpoint>` set to the provider's issuer URL (the discovery URL without `/.well-known/openid-configuration`). These two have not been tested with Galaxy.
 
 To set this up:
 
