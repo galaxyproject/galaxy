@@ -19,6 +19,7 @@ from galaxy.managers.context import (
     ProvidesUserContext,
 )
 from galaxy.managers.hdas import HDAManager
+from galaxy.managers.library_datasets import LibraryDatasetsManager
 from galaxy.model import (
     ImplicitlyConvertedDatasetAssociation,
     Library,
@@ -74,10 +75,12 @@ class LibraryContentsService(ServiceBase, LibraryActions, UsesLibraryMixinItems,
         security: IdEncodingHelper,
         hda_manager: HDAManager,
         collection_manager: DatasetCollectionManager,
+        library_datasets_manager: LibraryDatasetsManager,
     ):
         super().__init__(security)
         self.hda_manager = hda_manager
         self.collection_manager = collection_manager
+        self.library_datasets_manager = library_datasets_manager
 
     def index(
         self,
@@ -207,10 +210,13 @@ class LibraryContentsService(ServiceBase, LibraryActions, UsesLibraryMixinItems,
         """Delete the LibraryDataset with the given ``id``."""
         rval = {"id": id}
         ld = self.get_library_dataset(trans, id, check_ownership=False, check_accessible=True)
-        user_is_admin = trans.user_is_admin
-        can_modify = trans.app.security_agent.can_modify_library_item(trans.user.all_roles(), ld)
-        if not (user_is_admin or can_modify):
-            raise exceptions.InsufficientPermissionsException("Unauthorized to delete or purge this library dataset")
+        if payload.purge:
+            # Purging removes the file, so it is not covered by the right to delete the folder.
+            can_modify = trans.app.security_agent.can_modify_library_item(trans.get_current_user_roles(), ld)
+            if not (trans.user_is_admin or can_modify):
+                raise exceptions.InsufficientPermissionsException("Unauthorized to purge this library dataset")
+        else:
+            self.library_datasets_manager.check_deletable(trans, ld)
 
         ld.deleted = True
         if payload.purge:

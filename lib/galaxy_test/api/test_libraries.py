@@ -351,6 +351,19 @@ class TestLibrariesApi(ApiTestCase):
         assert delete_response.json()["deleted"] is True
 
     @requires_new_library
+    def test_delete_library_contents_folder_manager_without_dataset_modify_permission(self):
+        library, library_dataset = self._fetch_to_new_folder_as_non_admin("DeleteContentsFolderManager")
+        self._remove_modify_roles(library_dataset["id"])
+        contents_url = f"libraries/{library['id']}/contents/{library_dataset['id']}"
+
+        purge_response = self._delete(contents_url, data={"purge": True}, json=True)
+        self._assert_status_code_is(purge_response, 403)
+
+        delete_response = self._delete(contents_url)
+        self._assert_status_code_is(delete_response, 200)
+        assert delete_response.json()["deleted"] is True
+
+    @requires_new_library
     def test_undelete_dataset_non_admin_with_library_permissions(self):
         library, library_dataset = self._fetch_to_new_folder_as_non_admin("UndeleteDatasetNonAdmin")
         delete_response = self._delete(f"libraries/datasets/{library_dataset['id']}")
