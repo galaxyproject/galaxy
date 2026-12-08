@@ -93,7 +93,7 @@ class UserToolTableAccess:
     # Names of closed tables, or "*" to close every table.
     denied: Collection[str] = ()
 
-    def opens(self, table_name: str) -> bool:
+    def can_open(self, table_name: str) -> bool:
         return "*" not in self.denied and table_name not in self.denied
 
 
@@ -293,7 +293,7 @@ class ToolDataTable(Dictifiable):
         self.empty_field_values: dict[str, str] = {}
         self.allow_duplicate_entries = util.asbool(config_element.get("allow_duplicate_entries", True))
         self.user_accessible = util.asbool(config_element.get("user_accessible", False))
-        self.opened_by_configuration = (user_tool_access or UserToolTableAccess()).opens(name)
+        self.opened_by_configuration = (user_tool_access or UserToolTableAccess()).can_open(name)
         self.here = os.path.dirname(filename) if filename else None
         self.filenames: dict[str, FileNameInfoT] = {}
         self.tool_data_path = tool_data_path
