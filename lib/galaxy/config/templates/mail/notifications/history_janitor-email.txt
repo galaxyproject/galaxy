@@ -1,0 +1,68 @@
+Use this template to customize the text email your users will receive
+from History Janitor (notification category "history_janitor").
+Copy the file to {{ templates_dir }}/mail/notifications/history_janitor-email.txt and modify as required.
+
+If you are adding URLs, remember that only absolute URLs (with
+a domain name) make sense in email! They can be served from any stable
+location, including your Galaxy server or GitHub.
+
+The following variables are available for inserting into the text like
+{{ variable_name }}. They will be rendered into the text before the email is
+sent:
+
+- name                      The user's name
+- user_email                The user's email
+- date                      Date and time of the notification
+- hostname                  Your galaxy's hostname (i.e. usegalaxy.* or the value in `server_name` from the galaxy config file)
+- contact_email             Your galaxy's contact email
+- variant                   The notification variant (always "urgent" for janitor messages)
+- content                   The janitor message
+  - kind                    notice, warning, reminder or deleted
+  - stale_days              Days without updates after which a history is stale
+  - histories               List of histories, each with id, name, update_time, size and scheduled_date
+                            (deletion date for warnings and reminders, purge date for deleted histories)
+  - notice_message          Optional text from the administrators (Markdown)
+  - help_url                Optional link to more information
+- galaxy_url                The URL to the Galaxy instance (i.e. https://usegalaxy.*)
+
+Template begins here>>>>>>
+Hello {{ name }},
+{% set kind = content['kind'] %}{% set histories = content['histories'] %}
+{% if kind == 'notice' %}
+The following histories on {{ hostname }} have not been updated in over {{ content['stale_days'] }} days and are using {{ histories | sum(attribute='size') | filesizeformat }} of storage. If you no longer need them, please download anything you want to keep and delete them to free up space for everyone.
+{% elif kind == 'warning' or kind == 'reminder' %}
+{% if kind == 'reminder' %}This is a reminder: the{% else %}The{% endif %} following histories on {{ hostname }} have not been updated in over {{ content['stale_days'] }} days and will be deleted on or after the date shown, unless they are updated before then.
+
+To keep a history, open it and click "Keep this history", or run a job in it. If you no longer need a history, please download anything you want to keep.
+{% elif kind == 'deleted' %}
+The following histories on {{ hostname }} had not been updated in over {{ content['stale_days'] }} days and have been deleted.
+
+You can restore a deleted history from your list of deleted histories until the date shown. After that it will be removed permanently.
+{% endif %}
+{% for history in histories %}
+- {{ history['name'] }}
+  Last updated: {{ history['update_time'][:10] }}, size: {{ history['size'] | filesizeformat }}
+{%- if history['scheduled_date'] %}
+  {% if kind == 'deleted' %}Removed permanently on or after{% else %}Deleted on or after{% endif %}: {{ history['scheduled_date'][:10] }}
+{%- endif %}
+{%- if galaxy_url %}
+  {% if kind == 'deleted' %}{{ galaxy_url }}/histories/list{% else %}{{ galaxy_url }}/histories/view?id={{ history['id'] }}{% endif %}
+{%- endif %}
+{% endfor %}
+{% if content['notice_message'] %}
+{{ content['notice_message'] }}
+{% endif %}
+{% if content['help_url'] %}
+More information: {{ content['help_url'] }}
+{% endif %}
+Thank you for using Galaxy!
+
+Regards,
+Your Galaxy Team at {{ hostname }}
+
+---
+
+You received this email because you own histories on {{ hostname }}. Messages about history retention are always sent and cannot be switched off.
+{% if contact_email %}
+This is an automated email. If you have any questions or concerns, please do not reply to this email, instead, contact us at {{ contact_email }}.
+{% endif %}

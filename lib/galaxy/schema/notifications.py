@@ -15,6 +15,7 @@ from pydantic import (
     Field,
     field_validator,
     model_validator,
+    PlainSerializer,
     RootModel,
 )
 
@@ -69,6 +70,7 @@ class PersonalNotificationCategory(StrEnum):
     tool_installation_request = "tool_installation_request"
     workflow_execution_completed = "workflow_execution_completed"
     tool_execution_completed = "tool_execution_completed"
+    history_janitor = "history_janitor"
 
 
 NotificationCategory = MandatoryNotificationCategory | PersonalNotificationCategory
@@ -166,6 +168,44 @@ class StorageOperationNotificationContent(MessageNotificationContentBase):
     succeeded_count: int = Field(default=0, title="Succeeded Count", description="Succeeded datasets count.")
     failed_count: int = Field(default=0, title="Failed Count", description="Failed datasets count.")
     skipped_count: int = Field(default=0, title="Skipped Count", description="Skipped datasets count.")
+
+
+HistoryJanitorMessageKind = Literal["notice", "warning", "reminder", "deleted"]
+# Notification content is stored with a python-mode dump, so dates must serialize to
+# ISO strings in every mode, not only in JSON mode.
+IsoDatetime = Annotated[datetime, PlainSerializer(lambda value: value.isoformat(), return_type=str)]
+
+
+class HistoryJanitorHistoryItem(Model):
+    """A history listed in a History Janitor message."""
+
+    id: str = Field(..., title="History ID", description="The encoded history ID.")
+    name: str = Field(..., title="Name", description="The name of the history.")
+    update_time: IsoDatetime = Field(..., title="Last updated", description="When the history was last updated.")
+    size: int = Field(0, title="Size", description="The size of the history in bytes.")
+    scheduled_date: IsoDatetime | None = Field(
+        None,
+        title="Scheduled date",
+        description=(
+            "For warnings and reminders, the history is deleted on or after this date. "
+            "For deleted histories, it is purged on or after this date."
+        ),
+    )
+
+
+class HistoryJanitorNotificationContent(Model):
+    """A History Janitor message: a stale-history notice, a deletion warning or reminder, or a deletion notice."""
+
+    category: Literal[PersonalNotificationCategory.history_janitor] = PersonalNotificationCategory.history_janitor
+    kind: HistoryJanitorMessageKind = Field(..., title="Kind", description="Which janitor message this is.")
+    stale_days: int = Field(..., title="Stale days", description="Days without updates after which a history is stale.")
+    histories: list[HistoryJanitorHistoryItem] = Field(
+        ..., title="Histories", description="The histories this message is about."
+    )
+    notice_message: str | None = Field(
+        None, title="Notice message", description="Optional text from the administrators (Markdown)."
+    )
+    help_url: str | None = Field(None, title="Help URL", description="Optional link to more information.")
 
 
 # Tool-request fields are raw user input that ends up in emails (including the
@@ -372,6 +412,7 @@ _CommonUserNotificationContent = (
     | StorageOperationNotificationContent
     | WorkflowCompletionNotificationContent
     | ToolCompletionNotificationContent
+    | HistoryJanitorNotificationContent
 )
 
 AnyUserNotificationContent = Annotated[

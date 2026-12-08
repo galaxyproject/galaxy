@@ -1,0 +1,170 @@
+Use this template to customize the HTML email your users will receive from History Janitor (notification category
+"history_janitor"). Copy the file to {{ templates_dir }}/mail/notifications/history_janitor-email.html and modify as
+required. If you are adding URLs, remember that only absolute URLs (with a domain name) make sense in email! The
+following variables are available for inserting into the HTML with Jinja2 syntax, like {{ variable_name }}: - name The
+user's name - user_email The user's email - date Date and time of the notification - hostname Your galaxy's hostname -
+contact_email Your galaxy's contact email - variant The notification variant (always "urgent" for janitor messages) -
+content The janitor message: kind (notice, warning, reminder or deleted), stale_days, histories (each with id, name,
+update_time, size and scheduled_date), notice_message (pre-rendered HTML) and help_url - galaxy_url The URL to the
+Galaxy instance Template begins here >>>>>>
+<!doctype html>
+<html lang="en" dir="ltr">
+    {% set kind = content['kind'] %}{% set histories = content['histories'] %}
+    <head>
+        <meta charset="utf-8" />
+        <title>[Galaxy] History retention</title>
+    </head>
+    <body
+        style="
+            margin: 0;
+            padding: 0;
+            background-color: #f6f8fb;
+            font-family: &quot;Roboto&quot;, sans-serif;
+            color: #24344d;
+        ">
+        <table
+            role="presentation"
+            cellpadding="0"
+            cellspacing="0"
+            width="100%"
+            style="background-color: #f6f8fb; padding: 24px 12px">
+            <tr>
+                <td align="center">
+                    <table
+                        role="presentation"
+                        cellpadding="0"
+                        cellspacing="0"
+                        width="100%"
+                        style="
+                            max-width: 680px;
+                            background-color: #ffffff;
+                            border: 1px solid #dbe3f0;
+                            border-radius: 8px;
+                            overflow: hidden;
+                        ">
+                        <tr>
+                            <td style="background-color: #2c5aa0; padding: 16px 24px; color: #ffffff">
+                                <p style="margin: 0; font-size: 18px; font-weight: 700">
+                                    {% if kind == 'notice' %}Histories you haven't used in a while{% elif kind ==
+                                    'warning' %}Histories scheduled for deletion{% elif kind == 'reminder' %}Reminder:
+                                    histories scheduled for deletion{% else %}Histories deleted{% endif %}
+                                </p>
+                            </td>
+                        </tr>
+                        <tr>
+                            <td style="padding: 24px; font-size: 12pt; line-height: 1.5">
+                                <p style="margin: 0 0 16px 0">Hello {{ name }},</p>
+                                {% if kind == 'notice' %}
+                                <p style="margin: 0 0 16px 0">
+                                    The following histories on {{ hostname }} have not been updated in over {{
+                                    content['stale_days'] }} days and are using
+                                    <strong>{{ histories | sum(attribute='size') | filesizeformat }}</strong> of storage.
+                                    If you no longer need them, please download anything you want to keep and delete
+                                    them to free up space for everyone.
+                                </p>
+                                {% elif kind == 'warning' or kind == 'reminder' %}
+                                <p style="margin: 0 0 16px 0">
+                                    {% if kind == 'reminder' %}This is a reminder: the{% else %}The{% endif %} following
+                                    histories on {{ hostname }} have not been updated in over {{ content['stale_days'] }}
+                                    days and <strong>will be deleted on or after the date shown</strong>, unless they are
+                                    updated before then.
+                                </p>
+                                <p style="margin: 0 0 16px 0">
+                                    To keep a history, open it and click <strong>Keep this history</strong>, or run a job
+                                    in it. If you no longer need a history, please download anything you want to keep.
+                                </p>
+                                {% else %}
+                                <p style="margin: 0 0 16px 0">
+                                    The following histories on {{ hostname }} had not been updated in over {{
+                                    content['stale_days'] }} days and have been deleted. You can restore a deleted
+                                    history from your list of deleted histories until the date shown. After that it
+                                    will be removed permanently.
+                                </p>
+                                {% endif %}
+                                <table
+                                    role="presentation"
+                                    cellpadding="6"
+                                    cellspacing="0"
+                                    width="100%"
+                                    style="border: 1px solid #dbe3f0; border-collapse: collapse; font-size: 11pt">
+                                    <tr style="background-color: #fbfcfe; text-align: left">
+                                        <th style="border-bottom: 1px solid #e5ebf5">History</th>
+                                        <th style="border-bottom: 1px solid #e5ebf5">Last updated</th>
+                                        <th style="border-bottom: 1px solid #e5ebf5">Size</th>
+                                        {% if kind != 'notice' %}
+                                        <th style="border-bottom: 1px solid #e5ebf5">
+                                            {% if kind == 'deleted' %}Removed permanently on or after{% else %}Deleted
+                                            on or after{% endif %}
+                                        </th>
+                                        {% endif %}
+                                    </tr>
+                                    {% for history in histories %}
+                                    <tr>
+                                        <td style="border-bottom: 1px solid #e5ebf5">
+                                            {% if galaxy_url and kind != 'deleted' %}
+                                            <a
+                                                href="{{ galaxy_url }}/histories/view?id={{ history['id'] }}"
+                                                style="color: #2c5aa0"
+                                                >{{ history['name'] }}</a
+                                            >
+                                            {% else %}{{ history['name'] }}{% endif %}
+                                        </td>
+                                        <td style="border-bottom: 1px solid #e5ebf5">
+                                            {{ history['update_time'][:10] }}
+                                        </td>
+                                        <td style="border-bottom: 1px solid #e5ebf5">
+                                            {{ history['size'] | filesizeformat }}
+                                        </td>
+                                        {% if kind != 'notice' %}
+                                        <td style="border-bottom: 1px solid #e5ebf5">
+                                            {% if history['scheduled_date'] %}{{
+                                            history['scheduled_date'][:10] }}{% endif %}
+                                        </td>
+                                        {% endif %}
+                                    </tr>
+                                    {% endfor %}
+                                </table>
+                                {% if kind == 'deleted' and galaxy_url %}
+                                <p style="margin: 16px 0 0 0">
+                                    <a href="{{ galaxy_url }}/histories/list" style="color: #2c5aa0"
+                                        >Open your histories list</a
+                                    >
+                                </p>
+                                {% endif %} {% if content['notice_message'] %}
+                                <div style="margin: 20px 0 0 0">{{ content['notice_message'] | safe }}</div>
+                                {% endif %} {% if content['help_url'] %}
+                                <p style="margin: 16px 0 0 0">
+                                    <a href="{{ content['help_url'] }}" style="color: #2c5aa0">More information</a>
+                                </p>
+                                {% endif %}
+                                <p style="margin: 20px 0 0 0">
+                                    Regards,<br />
+                                    Your Galaxy Team at
+                                    <a href="{{ galaxy_url }}" style="color: #2c5aa0">{{ hostname }}</a>
+                                </p>
+                            </td>
+                        </tr>
+                        <tr>
+                            <td
+                                style="
+                                    padding: 16px 24px;
+                                    border-top: 1px solid #e5ebf5;
+                                    background-color: #f8faff;
+                                    font-size: 10pt;
+                                    line-height: 1.45;
+                                    color: #4f5f79;
+                                ">
+                                You received this email because you own histories on {{ hostname }}. Messages about
+                                history retention are always sent and cannot be switched off.
+                                {% if contact_email %}<br />This is an automated email. Please do not reply directly;
+                                contact us at
+                                <a href="mailto:{{ contact_email }}" style="color: #2c5aa0">{{ contact_email }}</a>.{%
+                                endif %}
+                            </td>
+                        </tr>
+                    </table>
+                </td>
+            </tr>
+        </table>
+    </body>
+</html>

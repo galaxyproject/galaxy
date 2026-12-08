@@ -57,6 +57,7 @@ from galaxy.schema.notifications import (
     AnyNotificationContent,
     BroadcastNotificationCreateRequest,
     BroadcastNotificationResponse,
+    HistoryJanitorNotificationContent,
     InternalNotificationCreateData,
     MandatoryNotificationCategory,
     MessageNotificationContent,
@@ -1165,6 +1166,27 @@ class ToolInstallationRequestEmailNotificationTemplateBuilder(EmailNotificationT
         return f"[Galaxy] Tool installation request ({len(tools)} tools)"
 
 
+class HistoryJanitorEmailNotificationTemplateBuilder(EmailNotificationTemplateBuilder):
+    # notice_message is admin-written Markdown pre-rendered to HTML with to_html() and
+    # marked | safe in the template; history names are user input, so keep autoescape on.
+    autoescape_html = True
+    _subjects = {
+        "notice": "[Galaxy] You have histories that haven't been used in a while",
+        "warning": "[Galaxy] Some of your histories are scheduled for deletion",
+        "reminder": "[Galaxy] Reminder: some of your histories will soon be deleted",
+        "deleted": "[Galaxy] Some of your histories have been deleted",
+    }
+
+    def get_content(self, template_format: TemplateFormats) -> HistoryJanitorNotificationContent:
+        content = HistoryJanitorNotificationContent.model_validate(self.notification.content)
+        if content.notice_message and template_format == TemplateFormats.HTML:
+            content.notice_message = to_html(content.notice_message)
+        return content
+
+    def get_subject(self) -> str:
+        return self._subjects[self.get_content(TemplateFormats.TXT).kind]
+
+
 class EmailNotificationChannelPlugin(NotificationChannelPlugin):
     # Register the supported email templates here
     email_templates_by_category: dict[PersonalNotificationCategory, type[EmailNotificationTemplateBuilder]] = {
@@ -1174,6 +1196,7 @@ class EmailNotificationChannelPlugin(NotificationChannelPlugin):
         PersonalNotificationCategory.new_shared_item: NewSharedItemEmailNotificationTemplateBuilder,
         PersonalNotificationCategory.storage_operation: StorageOperationEmailNotificationTemplateBuilder,
         PersonalNotificationCategory.tool_installation_request: ToolInstallationRequestEmailNotificationTemplateBuilder,
+        PersonalNotificationCategory.history_janitor: HistoryJanitorEmailNotificationTemplateBuilder,
     }
 
     def send(self, notification: Notification, user: User, timeout: float | None = None) -> bool:
