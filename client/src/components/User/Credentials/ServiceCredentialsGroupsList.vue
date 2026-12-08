@@ -21,7 +21,7 @@
 import { faExclamationTriangle, faKey, faPencilAlt, faTrash, faWrench } from "@fortawesome/free-solid-svg-icons";
 import { faCheck } from "font-awesome-6";
 import { storeToRefs } from "pinia";
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 
 import type { ServiceCredentialGroupPayload, ServiceCredentialsDefinition } from "@/api/userCredentials";
 import type { CardAction, CardBadge, TitleIcon } from "@/components/Common/GCard.types";
@@ -71,7 +71,16 @@ const props = defineProps<Props>();
 
 const { confirm } = useConfirmDialog();
 
-const { getToolForId, getToolNameById } = useToolStore();
+const toolStore = useToolStore();
+const { getToolForId, getToolNameById } = toolStore;
+
+// The bulk tool list holds only the newest version of most tools; load the
+// versions these credentials belong to before calling any of them missing.
+watch(
+    () => [props.serviceGroups.map((group) => group.sourceId), toolStore.allToolsLoaded] as const,
+    ([sourceIds]) => toolStore.fetchMissingTools(sourceIds),
+    { immediate: true },
+);
 
 const userToolsServiceCredentialsStore = useUserToolsServiceCredentialsStore();
 const { userToolsServicesCurrentGroupIds } = storeToRefs(userToolsServiceCredentialsStore);

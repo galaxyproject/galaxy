@@ -143,6 +143,48 @@ class TestToolsApi(ApiTestCase, TestsTools):
         tool_ids = [_["id"] for _ in tools_index]
         assert "upload1" in tool_ids
 
+    def test_no_panel_index_revalidates_with_etag(self):
+        index = self._get("tools", data=dict(in_panel=False))
+        self._assert_status_code_is_ok(index)
+        assert index.headers["Cache-Control"] == "private, no-cache"
+        etag = index.headers["ETag"]
+
+        unchanged = self._get("tools", data=dict(in_panel=False), headers={"If-None-Match": etag})
+        self._assert_status_code_is(unchanged, 304)
+        assert unchanged.content == b""
+
+        stale = self._get("tools", data=dict(in_panel=False), headers={"If-None-Match": '"stale"'})
+        self._assert_status_code_is_ok(stale)
+        assert stale.json() == index.json()
+
+        # An admin sees config_file, so must not be told an anonymous listing is current.
+        admin_index = self._get("tools", data=dict(in_panel=False), headers={"If-None-Match": etag}, admin=True)
+        self._assert_status_code_is_ok(admin_index)
+        assert admin_index.headers["ETag"] != etag
+
+    def test_no_panel_index_latest_only(self):
+        all_tools = self._get("tools", data=dict(in_panel=False)).json()
+        latest = self._get("tools", data=dict(in_panel=False, latest_only=True))
+        self._assert_status_code_is_ok(latest)
+        latest_ids = [tool["id"] for tool in latest.json()]
+        all_ids = [tool["id"] for tool in all_tools]
+        assert "upload1" in latest_ids
+        assert set(latest_ids) <= set(all_ids)
+        # Every tool a panel view places stays resolvable.
+        assert set(self.__tool_ids()) <= set(latest_ids)
+        assert latest.headers["ETag"]
+
+    def test_latest_only_requires_flat_listing(self):
+        response = self._get("tools", data=dict(latest_only=True))
+        self._assert_status_code_is(response, 400)
+
+    def test_tool_panel_view_revalidates_with_etag(self):
+        panel = self._get("tool_panels/default")
+        self._assert_status_code_is_ok(panel)
+        etag = panel.headers["ETag"]
+        unchanged = self._get("tool_panels/default", headers={"If-None-Match": etag})
+        self._assert_status_code_is(unchanged, 304)
+
     @skip_without_tool("bibtex")
     def test_no_panel_index_returns_raw_tool_help(self):
         index = self._get("tools", data=dict(in_panel=False, tool_help=True))

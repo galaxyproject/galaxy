@@ -1,3 +1,4 @@
+import json
 import logging
 import time
 from pathlib import Path
@@ -21,7 +22,11 @@ from galaxy import (
 )
 from galaxy.app import UniverseApplication
 from galaxy.app_unittest_utils.galaxy_mock import MockTrans
-from galaxy.app_unittest_utils.toolbox_support import BaseToolBoxTestCase
+from galaxy.app_unittest_utils.toolbox_support import (
+    BaseToolBoxTestCase,
+    CONFIG_TEST_TOOL_VERSION_1,
+    CONFIG_TEST_TOOL_VERSION_2,
+)
 from galaxy.app_unittest_utils.tools_support import SIMPLE_CAT_TOOL_CONTENTS
 from galaxy.managers.context import ProvidesHistoryContext
 from galaxy.managers.tools import DynamicToolManager
@@ -288,6 +293,58 @@ class TestToolBox(BaseToolBoxTestCase):
         self.toolbox.remove_tool_by_id("test_tool")
         after = self.toolbox.to_dict(mock_trans(), in_panel=False)
         assert not any(entry["id"] == "test_tool" for entry in after)
+
+    def test_to_dict_latest_only(self):
+        self._init_tool()
+        self._setup_two_versions_in_config(section=False)
+        self._setup_two_versions()
+        guid = "github.com/galaxyproject/example/test_tool"
+
+        all_versions = [entry["id"] for entry in self.toolbox.to_dict(mock_trans(), in_panel=False)]
+        assert all_versions == [f"{guid}/0.1", f"{guid}/0.2"]
+        latest = [entry["id"] for entry in self.toolbox.to_dict(mock_trans(), in_panel=False, latest_only=True)]
+        assert latest == [f"{guid}/0.2"]
+
+    def test_to_dict_latest_only_keeps_versions_a_panel_places(self):
+        # A section holding an older version must still resolve: the client
+        # looks up the ids a panel view lists in the flat listing.
+        self._init_tool()
+        self._add_config(f"""<toolbox tool_path="{self.test_directory}">
+    <section id="old" name="Old" version="">
+        {CONFIG_TEST_TOOL_VERSION_1}
+    </section>
+    <section id="new" name="New" version="">
+        {CONFIG_TEST_TOOL_VERSION_2}
+    </section>
+</toolbox>""")
+        self._setup_two_versions()
+        guid = "github.com/galaxyproject/example/test_tool"
+        assert self.toolbox.panel_view_tool_ids("default") == {f"{guid}/0.1", f"{guid}/0.2"}
+
+        latest = [entry["id"] for entry in self.toolbox.to_dict(mock_trans(), in_panel=False, latest_only=True)]
+        assert latest == [f"{guid}/0.1", f"{guid}/0.2"]
+
+    def test_tool_list_response(self):
+        self._init_tool()
+        self._setup_two_versions_in_config(section=False)
+        self._setup_two_versions()
+        guid = "github.com/galaxyproject/example/test_tool"
+        trans = mock_trans()
+
+        response = self.toolbox.tool_list_response(trans)
+        assert json.loads(response.body()) == self.toolbox.to_dict(trans, in_panel=False)
+        assert self.toolbox.tool_list_response(trans).etag == response.etag
+
+        latest = self.toolbox.tool_list_response(trans, latest_only=True)
+        assert json.loads(latest.body()) == self.toolbox.to_dict(trans, in_panel=False, latest_only=True)
+        assert latest.etag != response.etag
+
+        self.toolbox.remove_tool_by_id(f"{guid}/0.1")
+        after_removal = self.toolbox.tool_list_response(trans)
+        assert [entry["id"] for entry in json.loads(after_removal.body())] == [f"{guid}/0.2"]
+        assert after_removal.etag != response.etag
+        # The ETag is derived from content only: the same listing gets the same tag.
+        assert after_removal.etag == latest.etag
 
     def test_my_tools_panel_view_is_registered(self):
         self._init_tool_in_section()

@@ -1,14 +1,18 @@
 import abc
 import errno
+import hashlib
 import logging
 import os
 import string
 import time
 from collections import namedtuple
 from collections.abc import (
+    Iterable,
     Iterator,
     Mapping,
+    Sequence,
 )
+from dataclasses import dataclass
 from errno import ENOENT
 from typing import (
     Any,
@@ -42,6 +46,7 @@ from galaxy.util import (
     unicodify,
 )
 from galaxy.util.bunch import Bunch
+from galaxy.util.json import safe_dumps
 from galaxy.util.path import StrPath
 from galaxy.util.tool_version import (
     is_shed_guid,
@@ -305,6 +310,36 @@ def _collect_panel_tool_ids(panel_items: "ToolPanelElements", ids: set[str]) -> 
             _collect_panel_tool_ids(item.panel_items(), ids)
 
 
+@dataclass(frozen=True)
+class ToolListResponse:
+    """The flat tool listing as pre-serialized JSON, with an ETag for it.
+
+    ``fragments`` are the JSON encodings of the listed tools, in order. The
+    ETag is derived from their content, so every web worker computes the same
+    one for the same listing and a client can revalidate against any of them.
+    """
+
+    etag: str
+    fragments: Sequence[bytes]
+
+    def body(self) -> bytes:
+        return b"[" + b",".join(self.fragments) + b"]"
+
+
+def _versionless_tool_id(tool: ToolLike) -> str:
+    """Key all versions of a tool shed tool under one id.
+
+    Tool shed guids end in ``/<version>``; other tool ids carry no version and
+    the toolbox holds a single tool for each of them.
+    """
+    tool_id = tool.id
+    assert tool_id
+    version = tool.version
+    if version and tool_id.endswith(f"/{version}"):
+        return tool_id[: -len(version) - 1]
+    return tool_id
+
+
 class AbstractToolBox(ManagesIntegratedToolPanelMixin):
     """
     Abstract container for managing a ToolPanel - containing tools and
@@ -345,6 +380,12 @@ class AbstractToolBox(ManagesIntegratedToolPanelMixin):
         # and whenever a single tool is reloaded/removed (see _invalidate_tool_caches).
         self._tool_to_dict_cache: dict[str, dict[str, Any]] = {}
         self._tool_to_dict_cache_admin: dict[str, dict[str, Any]] = {}
+        # The same payloads serialized to JSON, with a digest of each, keyed by
+        # (tool id, is admin). The flat ``GET /api/tools`` listing is assembled
+        # from these without serializing the whole list on every request.
+        self._tool_list_fragment_cache: dict[tuple[str, bool], tuple[bytes, bytes]] = {}
+        # Ids of the tools placed in any rendered panel view (lazy, cached).
+        self._panel_view_referenced_tool_ids: frozenset[str] | None = None
         # Lazily-built sets of curated/edam ids drawn from the loaded tools, used to
         # validate favorite-tag / favorite-EDAM additions in O(1) rather than walking
         # the full tool list per request.
@@ -819,6 +860,7 @@ class AbstractToolBox(ManagesIntegratedToolPanelMixin):
         registry = ToolBoxRegistryImpl(self)
         for key, view in self._tool_panel_views.items():
             self._tool_panel_view_rendered[key] = view.apply_view(self._integrated_tool_panel, registry)
+        self._panel_view_referenced_tool_ids = None
 
     def _load_tool_panel(self):
         execution_timer = ExecutionTimer()
@@ -1538,9 +1580,14 @@ class AbstractToolBox(ManagesIntegratedToolPanelMixin):
         if tool_id is None:
             self._tool_to_dict_cache.clear()
             self._tool_to_dict_cache_admin.clear()
+            self._tool_list_fragment_cache.clear()
         else:
             self._tool_to_dict_cache.pop(tool_id, None)
             self._tool_to_dict_cache_admin.pop(tool_id, None)
+            self._tool_list_fragment_cache.pop((tool_id, False), None)
+            self._tool_list_fragment_cache.pop((tool_id, True), None)
+        # Adding, reloading or removing a tool can change which tools the panel holds.
+        self._panel_view_referenced_tool_ids = None
         self._curated_tool_tags = None
         self._tool_edam_operations = None
         self._tool_edam_topics = None
@@ -1746,11 +1793,14 @@ class AbstractToolBox(ManagesIntegratedToolPanelMixin):
         in_panel: bool = True,
         tool_help: bool = False,
         view: str | None = None,
+        latest_only: bool = False,
         **kwds,
     ) -> list[dict[str, Any]]:
         """
         Create a dictionary representation of the toolbox.
         Uses primitive cache for toolbox-specific tool 'to_dict's.
+
+        ``latest_only`` applies to the flat listing only, see :meth:`_listed_tools`.
         """
         rval = []
         if in_panel:
@@ -1763,13 +1813,65 @@ class AbstractToolBox(ManagesIntegratedToolPanelMixin):
                     kwargs = dict(trans=trans, tool_help=tool_help, toolbox=self)
                     rval.append(elt.to_dict(**kwargs))
         else:
-            filter_method = self._build_filter_method(trans)
-            for tool in self._tools_by_id.values():
-                tool = filter_method(tool, panel_item_types.TOOL)
-                if not tool:
-                    continue
+            for tool in self._listed_tools(trans, latest_only=latest_only):
                 rval.append(self.get_tool_to_dict(trans, tool, tool_help=tool_help))
         return rval
+
+    def tool_list_response(self, trans: "PanelViewTrans", latest_only: bool = False) -> ToolListResponse:
+        """The flat tool listing (``to_dict(in_panel=False)``) as JSON bytes and an ETag.
+
+        The filters run on every request, since admin and user filters may
+        depend on who is asking, but each tool is serialized only once and
+        then reused until it is reloaded or removed.
+        """
+        is_admin = trans.user_is_admin
+        fragments = []
+        etag_hash = hashlib.blake2b(digest_size=16)
+        for tool in self._listed_tools(trans, latest_only=latest_only):
+            assert tool.id
+            key = (tool.id, is_admin)
+            cached = self._tool_list_fragment_cache.get(key)
+            if cached is None:
+                fragment = safe_dumps(self.get_tool_to_dict(trans, tool)).encode()
+                cached = (fragment, hashlib.blake2b(fragment, digest_size=16).digest())
+                self._tool_list_fragment_cache[key] = cached
+            fragments.append(cached[0])
+            etag_hash.update(cached[1])
+        return ToolListResponse(etag=f'"{etag_hash.hexdigest()}"', fragments=fragments)
+
+    def _listed_tools(self, trans: "PanelViewTrans", latest_only: bool = False) -> list["Tool"]:
+        """The tools the flat listing shows ``trans``'s user, in toolbox order.
+
+        With ``latest_only``, each tool is listed only in its newest version
+        that the user can see, plus every version a panel view places, so a
+        client can resolve every tool id the panel views hand it.
+        """
+        filter_method = self._build_filter_method(trans)
+        tools = [tool for _, tool in self.tools() if filter_method(tool, panel_item_types.TOOL)]
+        if latest_only:
+            tools = self._latest_versions(tools)
+        return tools
+
+    def _latest_versions(self, tools: Iterable["Tool"]) -> list["Tool"]:
+        tools = list(tools)
+        newest: dict[str, Tool] = {}
+        for tool in tools:
+            key = _versionless_tool_id(tool)
+            current = newest.get(key)
+            if current is None or self._newer_tool(tool, current):
+                newest[key] = tool
+        newest_ids = {tool.id for tool in newest.values()}
+        in_panel_views = self._panel_view_tool_ids()
+        return [tool for tool in tools if tool.id in newest_ids or tool.id in in_panel_views]
+
+    def _panel_view_tool_ids(self) -> frozenset[str]:
+        """Ids of the tools placed in any rendered panel view."""
+        if self._panel_view_referenced_tool_ids is None:
+            ids: set[str] = set()
+            for rendered in getattr(self, "_tool_panel_view_rendered", {}).values():
+                _collect_panel_tool_ids(rendered, ids)
+            self._panel_view_referenced_tool_ids = frozenset(ids)
+        return self._panel_view_referenced_tool_ids
 
     def materialize_tool(self, tool: ToolLike, *, reason: MaterializationReasonName) -> "Tool":
         """Return a fully parsed tool; eager toolboxes already hold one."""

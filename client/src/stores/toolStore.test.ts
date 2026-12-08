@@ -125,10 +125,34 @@ describe("toolStore", () => {
 
         expect(axios.get).toHaveBeenCalledTimes(2);
         expect(axios.get).toHaveBeenLastCalledWith(expect.stringContaining("api/tools"), {
-            params: { in_panel: false },
+            params: { in_panel: false, latest_only: true },
         });
         expect(Object.keys(store.toolsById)).toEqual(["fastqc", "igv"]);
         expect(store.getInteractiveTools()).toEqual([igv]);
+    });
+
+    it("loads tool versions the bulk list leaves out, once each", async () => {
+        const latest = { id: "toolshed/repos/owner/fastqc/fastqc/0.2", name: "FastQC" } as Tool;
+        const older = { id: "toolshed/repos/owner/fastqc/fastqc/0.1", name: "FastQC" } as Tool;
+        const store = useToolStore();
+
+        // Before the bulk list arrives every id would look missing.
+        await store.fetchMissingTools([older.id]);
+        expect(axios.get).not.toHaveBeenCalled();
+
+        vi.mocked(axios.get)
+            .mockResolvedValueOnce({ data: [latest] })
+            .mockResolvedValueOnce({ data: older })
+            .mockRejectedValueOnce(new Error("Not found"));
+        await store.fetchTools();
+        await store.fetchMissingTools([latest.id, older.id, "uninstalled"]);
+        await store.fetchMissingTools([older.id, "uninstalled"]);
+
+        expect(axios.get).toHaveBeenCalledTimes(3);
+        expect(axios.get).toHaveBeenCalledWith(expect.stringContaining(`api/tools/${older.id}`));
+        expect(axios.get).toHaveBeenCalledWith(expect.stringContaining("api/tools/uninstalled"));
+        expect(store.getToolForId(older.id)).toEqual(older);
+        expect(store.getToolForId(latest.id)).toEqual(latest);
     });
 
     it("shares one bulk tool request between concurrent callers", async () => {

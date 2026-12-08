@@ -1,5 +1,7 @@
+import hashlib
 import logging
 import os
+from collections.abc import Callable
 from datetime import (
     datetime,
     UTC,
@@ -91,12 +93,14 @@ from galaxy.util.hash_util import (
     HashFunctionNameEnum,
     memory_bound_hexdigest,
 )
+from galaxy.util.json import safe_dumps
 from galaxy.util.zipstream import ZipstreamWrapper
 from galaxy.web import (
     expose_api,
     expose_api_anonymous,
     expose_api_anonymous_and_sessionless,
     expose_api_raw_anonymous_and_sessionless,
+    format_return_as_json,
 )
 from galaxy.webapps.base.controller import UsesVisualizationMixin
 from galaxy.webapps.base.webapp import GalaxyWebTransaction
@@ -129,6 +133,10 @@ SEARCH_RESERVED_TERMS_FAVORITES = ["#favs", "#favorites", "#favourites"]
 
 ICON_CACHE_MAX_AGE = 86400  # 1 day
 
+# Tool listings depend on who is asking, so shared caches must not keep them,
+# but browsers may, provided they revalidate with the ETag on every use.
+TOOL_LISTING_CACHE_CONTROL = "private, no-cache"
+
 
 class FormDataApiRoute(APIContentTypeRoute):
     match_content_type = "multipart/form-data"
@@ -153,6 +161,17 @@ def _etag_matches(if_none_match: str, file_hash: str) -> bool:
         if candidate.strip('"') == file_hash:
             return True
     return False
+
+
+def _conditional_json_response(trans: GalaxyWebTransaction, etag: str, body: Callable[[], bytes]) -> bytes:
+    """Answer with ``body()`` or, if the client holds this version already, a bodiless 304."""
+    trans.response.headers["Cache-Control"] = TOOL_LISTING_CACHE_CONTROL
+    trans.response.headers["ETag"] = etag
+    if_none_match = trans.request.headers.get("If-None-Match")
+    if if_none_match is not None and _etag_matches(if_none_match, etag.strip('"')):
+        trans.response.status = 304
+        return b""
+    return body()
 
 
 FetchWorkbookTypeQueryParam: FetchWorkbookType = Query(
@@ -593,7 +612,7 @@ class ToolsController(BaseGalaxyAPIController, UsesVisualizationMixin):
     hdca_manager: DatasetCollectionManager = depends(DatasetCollectionManager)
     service: ToolsService = depends(ToolsService)
 
-    @expose_api_anonymous_and_sessionless
+    @expose_api_raw_anonymous_and_sessionless
     def index(self, trans: GalaxyWebTransaction, **kwds):
         """
         GET /api/tools
@@ -608,9 +627,15 @@ class ToolsController(BaseGalaxyAPIController, UsesVisualizationMixin):
                         all installed versions
         :param tool_help: if true, include each tool's help as written (``help``)
                           and its format (``help_format``)
+        :param latest_only: only with ``in_panel=false``: list each tool in its
+                            newest version only, plus any other version that a
+                            panel view places
 
         Note: When cached toolbox is enabled, search and flat listing use a
         pre-computed index for O(1) access instead of iterating over all tools.
+
+        The flat listing (``in_panel=false`` without ``tool_help``) carries an
+        ETag, and a request whose ``If-None-Match`` matches it gets a 304.
         """
 
         # Read params.
@@ -618,6 +643,7 @@ class ToolsController(BaseGalaxyAPIController, UsesVisualizationMixin):
         q = kwds.get("q", "")
         tool_id = kwds.get("tool_id", "")
         tool_help = util.string_as_bool(kwds.get("tool_help", "False"))
+        latest_only = util.string_as_bool(kwds.get("latest_only", "False"))
         view = kwds.get("view", None)
 
         # Find whether to search.
@@ -639,23 +665,32 @@ class ToolsController(BaseGalaxyAPIController, UsesVisualizationMixin):
                             pass
                         except exceptions.ObjectNotFound:
                             pass
-                return results
-            return self.service.search_tools(trans, q, view=view)
+                return format_return_as_json(results, pretty=trans.debug)
+            return format_return_as_json(self.service.search_tools(trans, q, view=view), pretty=trans.debug)
 
         # Find whether to detect.
         if tool_id:
             detected_versions = self.service._detect(trans, tool_id)
-            return detected_versions
+            return format_return_as_json(detected_versions, pretty=trans.debug)
+
+        if latest_only and in_panel:
+            raise exceptions.RequestParameterInvalidException("latest_only requires in_panel=false")
 
         # Return everything.
         try:
-            return self.service.list_tools(trans, in_panel=in_panel, tool_help=tool_help, view=view)
+            if in_panel or tool_help:
+                tools = self.service.list_tools(
+                    trans, in_panel=in_panel, tool_help=tool_help, view=view, latest_only=latest_only
+                )
+                return format_return_as_json(tools, pretty=trans.debug)
+            listing = self.service.tool_list_response(trans, latest_only=latest_only)
         except exceptions.MessageException:
             raise
         except Exception:
             msg = "Error: Could not convert toolbox to dictionary"
             log.exception(msg)
             raise exceptions.InternalServerError(msg)
+        return _conditional_json_response(trans, listing.etag, listing.body)
 
     @expose_api_anonymous_and_sessionless
     def panel_views(self, trans: GalaxyWebTransaction, **kwds):
@@ -668,22 +703,27 @@ class ToolsController(BaseGalaxyAPIController, UsesVisualizationMixin):
         """
         return self.service.get_panel_views(trans)
 
-    @expose_api_anonymous_and_sessionless
+    @expose_api_raw_anonymous_and_sessionless
     def panel_view(self, trans: GalaxyWebTransaction, view, **kwds):
         """
         GET /api/tool_panels/{view}
 
         returns a dictionary of tools and tool sections for the given view
 
+        The response carries an ETag, and a request whose ``If-None-Match``
+        matches it gets a 304.
         """
 
         # Return panel view.
         try:
-            return self.app.toolbox.to_panel_view(trans, view=view)
+            panel = self.app.toolbox.to_panel_view(trans, view=view)
         except exceptions.MessageException:
             raise
         except Exception:
             raise exceptions.InternalServerError("Error: Could not convert toolbox to dictionary")
+        body = safe_dumps(panel).encode()
+        etag = f'"{hashlib.blake2b(body, digest_size=16).hexdigest()}"'
+        return _conditional_json_response(trans, etag, lambda: body)
 
     @expose_api_anonymous_and_sessionless
     def show(self, trans: GalaxyWebTransaction, id, **kwd):

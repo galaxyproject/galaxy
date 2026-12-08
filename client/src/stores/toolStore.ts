@@ -123,6 +123,8 @@ export const useToolStore = defineStore("toolStore", () => {
     const allToolsLoaded = ref(false);
     // Shared by concurrent callers so the bulk list is downloaded once.
     let allToolsRequest: Promise<void> | null = null;
+    // Ids `fetchMissingTools` has requested already, so one that doesn't resolve isn't requested again.
+    const requestedMissingToolIds = new Set<string>();
     const currentPanelView: Ref<string> = useUserLocalStorage("tool-store-view", "");
     const defaultPanelView: Ref<string> = ref("");
     const loading = ref(false);
@@ -326,7 +328,11 @@ export const useToolStore = defineStore("toolStore", () => {
         if (!allToolsRequest) {
             allToolsRequest = (async () => {
                 try {
-                    const { data } = await axios.get(`${getAppRoot()}api/tools`, { params: { in_panel: false } });
+                    // The newest version of each tool, plus any version a panel view places;
+                    // `fetchMissingTools` loads other versions when something refers to them.
+                    const { data } = await axios.get(`${getAppRoot()}api/tools`, {
+                        params: { in_panel: false, latest_only: true },
+                    });
                     saveAllTools(data as Tool[]);
                 } finally {
                     allToolsRequest = null;
@@ -334,6 +340,37 @@ export const useToolStore = defineStore("toolStore", () => {
             })();
         }
         return allToolsRequest;
+    }
+
+    /**
+     * Load tools the bulk list leaves out, such as an older version of a tool that
+     * a user favorited or ran recently. Does nothing until the bulk list is loaded,
+     * since every id would look missing before that.
+     */
+    async function fetchMissingTools(toolIds: string[]) {
+        if (!allToolsLoaded.value) {
+            return;
+        }
+        const missing = [...new Set(toolIds)].filter(
+            (toolId) => !rawToolsById.value[toolId] && !requestedMissingToolIds.has(toolId),
+        );
+        if (missing.length === 0) {
+            return;
+        }
+        missing.forEach((toolId) => requestedMissingToolIds.add(toolId));
+        const responses = await Promise.allSettled(
+            missing.map((toolId) => axios.get<Tool>(`${getAppRoot()}api/tools/${toolId}`)),
+        );
+        const loaded: Record<string, Tool> = {};
+        responses.forEach((response, index) => {
+            const toolId = missing[index];
+            if (response.status === "fulfilled" && toolId) {
+                loaded[toolId] = response.value.data;
+            }
+        });
+        if (Object.keys(loaded).length > 0) {
+            rawToolsById.value = { ...rawToolsById.value, ...loaded };
+        }
     }
 
     /**
@@ -461,6 +498,7 @@ export const useToolStore = defineStore("toolStore", () => {
         fetchedHelpIds,
         fetchToolSections,
         fetchPanels,
+        fetchMissingTools,
         fetchToolForId,
         fetchTools,
         fetchToolTagsMapping,
