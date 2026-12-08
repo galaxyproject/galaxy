@@ -9,7 +9,6 @@ import {
     faMousePointer,
     faObjectGroup,
     faPen,
-    faPlus,
     faSitemap,
     faTimes,
     faTrash,
@@ -18,23 +17,13 @@ import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
 import { SquareDashed, Workflow } from "@lucide/vue";
 import { useMagicKeys, whenever } from "@vueuse/core";
 import { storeToRefs } from "pinia";
-import { computed, nextTick, ref, toRefs, watch } from "vue";
+import { computed, ref, toRefs, watch } from "vue";
 
 import { RemoveAllFreehandCommentsAction } from "@/components/Workflow/Editor/Actions/commentActions";
-import type { SelectionIds } from "@/components/Workflow/Editor/Actions/workflowActions";
-import type {
-    InputReconnectionMap,
-    OutputReconnectionMap,
-} from "@/components/Workflow/Editor/modules/convertOpenConnections";
-import { extractSubworkflow, type PartialWorkflow } from "@/components/Workflow/Editor/modules/extractSubworkflow";
-import { Toast } from "@/composables/toast";
 import { useUid } from "@/composables/utils/uid";
 import { useWorkflowStores } from "@/composables/workflowStores";
 import type { WorkflowCommentColor } from "@/stores/workflowEditorCommentStore";
 import type { CommentTool } from "@/stores/workflowEditorToolbarStore";
-import { assertDefined, ensureDefined } from "@/utils/assertions";
-import { withPrefix } from "@/utils/redirect";
-import { errorMessageAsString } from "@/utils/simple-error";
 import { match } from "@/utils/utils";
 
 import { AutoLayoutAction } from "../Actions/stepActions";
@@ -42,17 +31,12 @@ import { useSelectionOperations } from "./useSelectionOperations";
 import { useToolLogic } from "./useToolLogic";
 
 import GFormInput from "@/components/BaseComponents/Form/GFormInput.vue";
-import GFormLabel from "@/components/BaseComponents/Form/GFormLabel.vue";
 import GButton from "@/components/BaseComponents/GButton.vue";
 import GButtonGroup from "@/components/BaseComponents/GButtonGroup.vue";
-import GLink from "@/components/BaseComponents/GLink.vue";
-import GModal from "@/components/BaseComponents/GModal.vue";
-import GRadio from "@/components/BaseComponents/GRadio.vue";
-import GRadioGroup from "@/components/BaseComponents/GRadioGroup.vue";
 import ColorSelector from "@/components/Workflow/Editor/Comments/ColorSelector.vue";
-import SelectionToWorkflowReviewModal from "@/components/Workflow/Editor/Tools/SelectionToWorkflowReviewModal.vue";
+import SelectionToWorkflow from "@/components/Workflow/Editor/Tools/SelectionToWorkflow.vue";
 
-const { toolbarStore, undoRedoStore, commentStore, workflowId, stateStore } = useWorkflowStores();
+const { toolbarStore, undoRedoStore, commentStore, workflowId } = useWorkflowStores();
 const { snapActive, currentTool } = toRefs(toolbarStore);
 
 const { commentOptions } = toolbarStore;
@@ -173,153 +157,9 @@ const toggleVisibilityButtonTitle = computed(() => {
     }
 });
 
-const {
-    anySelected,
-    selectedCountText,
-    deleteSelection,
-    deselectAll,
-    duplicateSelection,
-    copySelectionToNewWorkflow,
-    moveSelectionToSubworkflow,
-} = useSelectionOperations();
+const { anySelected, selectedCountText, deleteSelection, deselectAll, duplicateSelection } = useSelectionOperations();
 
-const toWorkflowModal = ref<InstanceType<typeof GModal>>();
-const workflowCreatedModal = ref<InstanceType<typeof GModal>>();
-
-const newWorkflowURL = ref("about:blank");
-
-async function onClickCopy() {
-    const newTab = window.open("about:blank", "_blank");
-
-    let newWF;
-    try {
-        newWF = await copySelectionToNewWorkflow(newWorkflowName.value);
-    } catch (error) {
-        newTab?.close();
-        console.error(error);
-        Toast.error(errorMessageAsString(error), "Failed to copy selection into a new workflow");
-        return;
-    }
-
-    toWorkflowModal.value?.hideModal();
-
-    newWorkflowURL.value = withPrefix(`/workflows/edit?id=${newWF.id}`);
-
-    if (newTab && !newTab.closed) {
-        newTab.location = newWorkflowURL.value;
-        newTab.focus();
-    } else {
-        await nextTick();
-        workflowCreatedModal.value?.showModal();
-    }
-}
-
-const newWorkflowName = ref("");
-
-function openToWorkflowModal() {
-    const workflowName = stateStore.name;
-    newWorkflowName.value = `Extracted from ${workflowName}`;
-
-    toWorkflowModal.value?.showModal();
-}
-
-const reviewModal = ref<InstanceType<typeof SelectionToWorkflowReviewModal>>();
-
-const workflowExtractionData = ref<{
-    partialWorkflow: PartialWorkflow;
-    inputReconnectionMap: InputReconnectionMap;
-    outputReconnectionMap: OutputReconnectionMap;
-    expandedSteps: Set<number>;
-    movedIds: SelectionIds;
-} | null>(null);
-
-async function onClickExtract() {
-    try {
-        workflowExtractionData.value = await extractSubworkflow(workflowId, newWorkflowName.value);
-    } catch (error) {
-        console.error(error);
-        Toast.error(errorMessageAsString(error), "Failed to prepare sub-workflow");
-        return;
-    }
-
-    await nextTick();
-
-    toWorkflowModal.value?.hideModal();
-    workflowCreatedModal.value?.hideModal();
-
-    reviewModal.value?.showModal();
-}
-
-function onRenameExtract(name: string) {
-    assertDefined(workflowExtractionData.value);
-    workflowExtractionData.value.partialWorkflow.name = name;
-    newWorkflowName.value = name;
-}
-
-function onCancelExtract() {
-    workflowExtractionData.value = null;
-}
-
-function onRenameInputExtract(id: number, to: string) {
-    assertDefined(workflowExtractionData.value);
-
-    const step = workflowExtractionData.value.partialWorkflow.steps[id];
-    assertDefined(step);
-
-    step.label = to;
-
-    const mappedInput = workflowExtractionData.value.inputReconnectionMap.find(({ stepId }) => stepId === id);
-
-    if (mappedInput) {
-        mappedInput.label = to;
-    }
-}
-
-function onRenameOutputExtract(id: number, name: string, to: string) {
-    assertDefined(workflowExtractionData.value);
-
-    const step = workflowExtractionData.value.partialWorkflow.steps[id];
-    assertDefined(step);
-
-    const output = step.workflow_outputs?.find((o) => o.output_name === name);
-    assertDefined(output);
-
-    output.label = to;
-
-    // one output can feed several outside steps
-    workflowExtractionData.value.outputReconnectionMap
-        .filter(({ connection, internalOutputName }) => connection.id === id && internalOutputName === name)
-        .forEach((mappedConnection) => {
-            mappedConnection.connection.output_name = to;
-        });
-}
-
-async function onOkExtract() {
-    const { partialWorkflow, inputReconnectionMap, outputReconnectionMap, movedIds } = ensureDefined(
-        workflowExtractionData.value,
-    );
-
-    try {
-        await moveSelectionToSubworkflow(partialWorkflow, inputReconnectionMap, outputReconnectionMap, movedIds);
-    } catch (error) {
-        console.error(error);
-        Toast.error(errorMessageAsString(error), "Failed to create sub-workflow");
-    } finally {
-        workflowExtractionData.value = null;
-    }
-}
-
-const workflowNameValid = computed(() => newWorkflowName.value.trim() !== "");
-
-const toWorkflowMode = ref<"copy" | "move">("copy");
-
-function onConfirmToWorkflow() {
-    if (toWorkflowMode.value === "copy") {
-        onClickCopy();
-    } else {
-        onClickExtract();
-    }
-}
+const showSelectionToWorkflow = ref(false);
 
 function autoLayout() {
     undoRedoStore.applyAction(new AutoLayoutAction(workflowId));
@@ -479,80 +319,13 @@ function autoLayout() {
                         </GButton>
                     </GButtonGroup>
 
-                    <GButton class="button" title="move or copy selected to workflow" @click="openToWorkflowModal">
+                    <GButton
+                        class="button"
+                        title="move or copy selected to workflow"
+                        @click="showSelectionToWorkflow = true">
                         To Workflow... <FontAwesomeIcon :icon="faSitemap" />
                     </GButton>
                 </span>
-
-                <GModal
-                    id="selection-to-workflow-modal"
-                    ref="toWorkflowModal"
-                    title="Selection To Workflow"
-                    size="small"
-                    footer>
-                    <GFormLabel
-                        class="mb-2"
-                        title="New Workflow Name"
-                        :state="workflowNameValid ? null : false"
-                        invalid-feedback="please provide a name">
-                        <GFormInput v-model="newWorkflowName" />
-                    </GFormLabel>
-
-                    <GRadioGroup
-                        v-model="toWorkflowMode"
-                        stacked
-                        name="selection-to-workflow-mode"
-                        label="What to do with the selection">
-                        <GRadio value="copy" data-description="selection to workflow copy">
-                            <span>
-                                Copy into a new workflow <FontAwesomeIcon :icon="faPlus" />
-                                <small class="d-block text-muted"
-                                    >Creates a new workflow from the selection. Opens separately; this workflow stays
-                                    unchanged</small
-                                >
-                            </span>
-                        </GRadio>
-                        <GRadio value="move" data-description="selection to workflow move">
-                            <span>
-                                Move into a sub-workflow <FontAwesomeIcon :icon="faSitemap" />
-                                <small class="d-block text-muted">
-                                    Replaces the selection here with a sub-workflow step, after a review
-                                </small>
-                            </span>
-                        </GRadio>
-                    </GRadioGroup>
-
-                    <template v-slot:footer>
-                        <GButton
-                            color="blue"
-                            class="float-right"
-                            :disabled="!workflowNameValid"
-                            data-description="selection to workflow confirm"
-                            @click="onConfirmToWorkflow">
-                            <FontAwesomeIcon :icon="toWorkflowMode === 'copy' ? faPlus : faSitemap" />
-                            {{ toWorkflowMode === "copy" ? "Copy" : "Review Sub-Workflow..." }}
-                        </GButton>
-                    </template>
-                </GModal>
-
-                <GModal ref="workflowCreatedModal" title="New Workflow Created">
-                    <span> Open the new workflow <GLink :href="newWorkflowURL">here</GLink>. </span>
-                </GModal>
-
-                <SelectionToWorkflowReviewModal
-                    v-if="workflowExtractionData"
-                    ref="reviewModal"
-                    :workflow="workflowExtractionData.partialWorkflow"
-                    :workflow-name="newWorkflowName"
-                    :workflow-name-valid="workflowNameValid"
-                    :input-map="workflowExtractionData.inputReconnectionMap"
-                    :output-map="workflowExtractionData.outputReconnectionMap"
-                    :expanded-steps="workflowExtractionData.expandedSteps"
-                    @ok="onOkExtract"
-                    @rename="onRenameExtract"
-                    @cancel="onCancelExtract"
-                    @rename-input="onRenameInputExtract"
-                    @rename-output="onRenameOutputExtract" />
             </div>
 
             <div
@@ -685,6 +458,8 @@ function autoLayout() {
                 </GButtonGroup>
             </div>
         </div>
+
+        <SelectionToWorkflow v-model:show="showSelectionToWorkflow" class="selection-to-workflow" />
     </div>
 </template>
 
@@ -724,6 +499,11 @@ function autoLayout() {
                 }
             }
         }
+    }
+
+    // the toolbar lets clicks through to the canvas; its modals must take them
+    .selection-to-workflow {
+        pointer-events: auto;
     }
 
     .toggle-visibility-button {
