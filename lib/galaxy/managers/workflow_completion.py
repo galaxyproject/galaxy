@@ -156,18 +156,24 @@ class WorkflowCompletionManager:
             False if the completion record doesn't exist.
         """
         session = self.sa_session
-        stmt = select(WorkflowInvocationCompletion).where(
-            WorkflowInvocationCompletion.workflow_invocation_id == invocation_id
+        # Hooks of one invocation run in parallel tasks; the lock keeps one from overwriting another's mark.
+        stmt = (
+            select(WorkflowInvocationCompletion)
+            .where(WorkflowInvocationCompletion.workflow_invocation_id == invocation_id)
+            .with_for_update()
         )
         completion = session.execute(stmt).scalar_one_or_none()
         if not completion:
             return False
 
         hooks_executed = completion.hooks_executed or []
-        if hook_name not in hooks_executed:
-            hooks_executed.append(hook_name)
-            completion.hooks_executed = hooks_executed
-            session.commit()
+        if hook_name in hooks_executed:
+            # Nothing to write; end the transaction to release the row lock.
+            session.rollback()
+            return True
+        # A new list: the JSON column does not track changes made to the stored list in place.
+        completion.hooks_executed = [*hooks_executed, hook_name]
+        session.commit()
 
         return True
 
