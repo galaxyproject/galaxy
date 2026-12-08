@@ -153,13 +153,11 @@ describe("WorkflowInvocationFeedback", () => {
         expect(link.attributes("href")).toBe("https://support.example.org");
     });
 
-    it("displays danger message returned from invocation error endpoint and keeps form visible", async () => {
+    it("displays a danger message after an invocation error endpoint failure and keeps form visible", async () => {
         setMockConfig({ enable_user_invocation_error_reports: true });
         server.use(
             http.post("/api/invocations/{invocation_id}/error", ({ response }) => {
-                return response(200).json({
-                    messages: [["Mail is not configured for this Galaxy instance", "danger"]],
-                });
+                return response("5XX").json({ err_code: 500, err_msg: "Mail is not configured for this Galaxy instance" }, { status: 500 });
             }),
         );
 
@@ -173,13 +171,11 @@ describe("WorkflowInvocationFeedback", () => {
         expect(wrapper.find("#email-report-form").exists()).toBe(true);
     });
 
-    it("displays success message returned from invocation error endpoint and hides form", async () => {
+    it("displays the fixed success message after an invocation error report and hides form", async () => {
         setMockConfig({ enable_user_invocation_error_reports: true });
         server.use(
             http.post("/api/invocations/{invocation_id}/error", ({ response }) => {
-                return response(200).json({
-                    messages: [["Your workflow error report has been sent", "success"]],
-                });
+                return response(204).empty();
             }),
         );
 
@@ -189,29 +185,7 @@ describe("WorkflowInvocationFeedback", () => {
         await wrapper.find("#email-report-submit").trigger("click");
         await flushPromises();
 
-        expect(wrapper.text()).toContain("Your workflow error report has been sent");
-        expect(wrapper.find("#email-report-form").exists()).toBe(false);
-    });
-
-    it("displays fallback success message and hides form when invocation error endpoint returns no messages", async () => {
-        setMockConfig({ enable_user_invocation_error_reports: true });
-        server.use(
-            http.post("/api/invocations/{invocation_id}/error", ({ response }) => {
-                return response(200).json({
-                    messages: [],
-                });
-            }),
-        );
-
-        const wrapper = mountFeedback();
-        await flushPromises();
-
-        await wrapper.find("#email-report-submit").trigger("click");
-        await flushPromises();
-
-        const successAlert = wrapper.findAllComponents(GAlert).find((alert) => alert.props("variant") === "success");
-        expect(successAlert).toBeDefined();
-        expect(successAlert?.text()).toContain("Your email has been sent successfully. Thank you for your report.");
+        expect(wrapper.text()).toContain("Your email has been sent successfully. Thank you for your report.");
         expect(wrapper.find("#email-report-form").exists()).toBe(false);
     });
 });

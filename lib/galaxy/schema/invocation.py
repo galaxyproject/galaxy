@@ -502,14 +502,6 @@ class ReportInvocationErrorPayload(Model):
     )
 
 
-class InvocationErrorSummary(Model):
-    messages: list[list[str]] = Field(
-        default=...,
-        title="Error messages",
-        description="The messages returned from error reporting plugins for the specified workflow invocation.",
-    )
-
-
 class InvocationUpdatePayload(Model):
     action: bool = InvocationStepActionField
 

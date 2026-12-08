@@ -60,7 +60,7 @@ class TestUnconfiguredErrorReportIntegration(integration_util.IntegrationTestCas
             assert job_report["messages"][0][1] == "danger"
             assert "Mail is not configured" in job_report["messages"][0][0]
 
-    def test_unconfigured_invocation_error_report_returns_danger_message(self):
+    def test_unconfigured_invocation_error_report_returns_no_content(self):
         with self.dataset_populator.test_history() as history_id:
             summary = self.workflow_populator.run_workflow(
                 SIMPLE_WORKFLOW,
@@ -72,11 +72,7 @@ class TestUnconfiguredErrorReportIntegration(integration_util.IntegrationTestCas
                 data={"invocation_id": summary.invocation_id, "message": "invocation failed"},
                 json=True,
             )
-            self._assert_status_code_is(inv_response, 200)
-            inv_report = inv_response.json()
-            assert len(inv_report["messages"]) == 1
-            assert inv_report["messages"][0][1] == "danger"
-            assert "Mail is not configured" in inv_report["messages"][0][0]
+            self._assert_status_code_is(inv_response, 204)
 
 
 class TestErrorReportIntegration(integration_util.IntegrationTestCase):
@@ -188,7 +184,7 @@ class TestErrorEmailReportIntegration(integration_util.IntegrationTestCase, inte
             assert error_dict["subject"] == "Galaxy tool error report from notreal@galaxyproject.org (detect_errors)"
             assert "<h1>Galaxy Tool Error Report</h1>" in error_dict["html"]
 
-    def test_invocation_error_report_returns_success_message(self):
+    def test_invocation_error_report_returns_no_content(self):
         with self.dataset_populator.test_history() as history_id:
             summary = self.workflow_populator.run_workflow(
                 SIMPLE_WORKFLOW,
@@ -204,8 +200,7 @@ class TestErrorEmailReportIntegration(integration_util.IntegrationTestCase, inte
                 },
                 json=True,
             )
-            self._assert_status_code_is(inv_response, 200)
-            assert inv_response.json() == {"messages": [["Your workflow error report has been sent", "success"]]}
+            self._assert_status_code_is(inv_response, 204)
             error_dict = self._read_mock_email()
             assert error_dict["to"] == "jsonfiles@thefilesystem.org, notreal@galaxyproject.org"
             assert "<h1>Galaxy Workflow Run Error Report</h1>" in error_dict["html"]

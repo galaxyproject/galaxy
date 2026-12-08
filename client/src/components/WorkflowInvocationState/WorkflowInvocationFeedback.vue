@@ -74,7 +74,7 @@ const stepsWithErrors = computed(() => {
 });
 
 async function submit(message: string): Promise<string[][] | undefined> {
-    const { data, error } = await GalaxyApi().POST("/api/invocations/{invocation_id}/error", {
+    const { error } = await GalaxyApi().POST("/api/invocations/{invocation_id}/error", {
         params: {
             path: { invocation_id: props.invocation.id },
         },
@@ -88,10 +88,6 @@ async function submit(message: string): Promise<string[][] | undefined> {
     if (error) {
         // just pass the error message to the child component which already handles that
         return [[errorMessageAsString(error), "danger"]];
-    }
-
-    if (data?.messages?.length) {
-        return data.messages;
     }
 
     return [["Your email has been sent successfully. Thank you for your report.", "success"]];
