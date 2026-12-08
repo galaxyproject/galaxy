@@ -28,17 +28,17 @@ sent:
 Template begins here>>>>>>
 Hello {{ name }},
 {% set kind = content['kind'] %}{% set histories = content['histories'] %}
-{% if kind == 'notice' %}
+{%- if kind == 'notice' %}
 The following histories on {{ hostname }} have not been updated in over {{ content['stale_days'] }} days and are using {{ histories | sum(attribute='size') | filesizeformat }} of storage. If you no longer need them, please download anything you want to keep and delete them to free up space for everyone.
-{% elif kind == 'warning' or kind == 'reminder' %}
+{%- elif kind == 'warning' or kind == 'reminder' %}
 {% if kind == 'reminder' %}This is a reminder: the{% else %}The{% endif %} following histories on {{ hostname }} have not been updated in over {{ content['stale_days'] }} days and will be deleted on or after the date shown, unless they are updated before then.
 
 To keep a history, open it and click "Keep this history", or run a job in it. If you no longer need a history, please download anything you want to keep.
-{% elif kind == 'deleted' %}
+{%- elif kind == 'deleted' %}
 The following histories on {{ hostname }} had not been updated in over {{ content['stale_days'] }} days and have been deleted.
 
 You can restore a deleted history from your list of deleted histories until the date shown. After that it will be removed permanently.
-{% endif %}
+{%- endif %}
 {% for history in histories %}
 - {{ history['name'] }}
   Last updated: {{ history['update_time'][:10] }}, size: {{ history['size'] | filesizeformat }}
@@ -49,10 +49,10 @@ You can restore a deleted history from your list of deleted histories until the 
   {% if kind == 'deleted' %}{{ galaxy_url }}/histories/list{% else %}{{ galaxy_url }}/histories/view?id={{ history['id'] }}{% endif %}
 {%- endif %}
 {% endfor %}
-{% if content['notice_message'] %}
+{%- if content['notice_message'] %}
 {{ content['notice_message'] }}
 {% endif %}
-{% if content['help_url'] %}
+{%- if content['help_url'] %}
 More information: {{ content['help_url'] }}
 {% endif %}
 Thank you for using Galaxy!
