@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 
 import { isWorkflowInput } from "@/components/Workflow/constants";
 import type {
@@ -8,13 +8,15 @@ import type {
 } from "@/components/Workflow/Editor/modules/convertOpenConnections";
 import type { PartialWorkflow } from "@/components/Workflow/Editor/modules/extractSubworkflow";
 import { onAllInputs } from "@/components/Workflow/Editor/modules/onAllInputs";
+import { useUid } from "@/composables/utils/uid";
 import type { Step } from "@/stores/workflowStepStore";
 import { assertDefined } from "@/utils/assertions";
 
 import GFormInput from "@/components/BaseComponents/Form/GFormInput.vue";
 import GFormLabel from "@/components/BaseComponents/Form/GFormLabel.vue";
-import GLink from "@/components/BaseComponents/GLink.vue";
+import GBadge from "@/components/BaseComponents/GBadge.vue";
 import GModal from "@/components/BaseComponents/GModal.vue";
+import GTooltip from "@/components/BaseComponents/GTooltip.vue";
 import Heading from "@/components/Common/Heading.vue";
 
 const props = defineProps<{
@@ -170,6 +172,19 @@ function isStepExpanded(step: Step) {
 // mounted on demand, so open via `show`; GModal's initial `show=false` would close a dialog opened directly
 const visible = ref(false);
 
+// the badges' tooltips render inline, inside the dialog, and find their badge by id once it is rendered
+const badgeUid = useUid("selection-review-badge-");
+const rendered = ref(false);
+onMounted(() => (rendered.value = true));
+
+function badgeId(key: string) {
+    return `${badgeUid.value}-${key}`;
+}
+
+function badgeElement(key: string) {
+    return rendered.value ? document.getElementById(badgeId(key)) : null;
+}
+
 const canCreate = computed(
     () =>
         props.workflowNameValid &&
@@ -221,13 +236,16 @@ defineExpose({
                 <div v-for="(input, index) in inputs" :key="index" class="box">
                     <div class="box-heading">
                         <span> {{ getInputTypePretty(input.step) }} input with label: </span>
-                        <GLink
+                        <GBadge
                             v-if="input.generated"
-                            class="generated-notice"
-                            tooltip
-                            title="converted from input connections to selection">
+                            :id="badgeId(`input-${index}`)"
+                            variant="success"
+                            class="generated-notice">
                             generated
-                        </GLink>
+                            <GTooltip
+                                :reference="badgeElement(`input-${index}`)"
+                                text="converted from input connections to selection" />
+                        </GBadge>
                     </div>
 
                     <GFormLabel
@@ -263,13 +281,16 @@ defineExpose({
                 <div v-for="(output, index) in outputs" :key="index" class="box">
                     <div class="box-heading">
                         <span> {{ getOutputTypePretty(output.step, output.name) }} output with label: </span>
-                        <GLink
+                        <GBadge
                             v-if="output.generated"
-                            class="generated-notice"
-                            tooltip
-                            title="converted from output connections from selection">
+                            :id="badgeId(`output-${index}`)"
+                            variant="success"
+                            class="generated-notice">
                             generated
-                        </GLink>
+                            <GTooltip
+                                :reference="badgeElement(`output-${index}`)"
+                                text="converted from output connections from selection" />
+                        </GBadge>
                     </div>
 
                     <GFormLabel
@@ -291,21 +312,27 @@ defineExpose({
                     <div v-for="(step, key) in props.workflow.steps" :key="key" class="box step">
                         {{ step.id + 1 }}: {{ step.label ?? step.name }}
 
-                        <GLink
+                        <GBadge
                             v-if="isStepGenerated(step)"
-                            class="generated-notice"
-                            tooltip
-                            title="converted from input connections from selection">
+                            :id="badgeId(`step-generated-${key}`)"
+                            variant="success"
+                            class="generated-notice">
                             generated
-                        </GLink>
+                            <GTooltip
+                                :reference="badgeElement(`step-generated-${key}`)"
+                                text="converted from input connections from selection" />
+                        </GBadge>
 
-                        <GLink
+                        <GBadge
                             v-if="isStepExpanded(step)"
-                            class="expanded-notice"
-                            tooltip
-                            title="needs top be included for sub-workflow to function, despite not being part of the initial selection">
+                            :id="badgeId(`step-expanded-${key}`)"
+                            variant="warning"
+                            class="expanded-notice">
                             automatically included
-                        </GLink>
+                            <GTooltip
+                                :reference="badgeElement(`step-expanded-${key}`)"
+                                text="needs to be included for sub-workflow to function, despite not being part of the initial selection" />
+                        </GBadge>
                     </div>
                 </div>
             </div>
@@ -358,6 +385,8 @@ defineExpose({
     &.step {
         flex-direction: row;
         justify-content: space-between;
+        align-items: flex-start;
+        gap: var(--spacing-2);
     }
 
     &:has(.generated-notice) {
@@ -371,6 +400,8 @@ defineExpose({
     .box-heading {
         display: flex;
         justify-content: space-between;
+        align-items: flex-start;
+        gap: var(--spacing-2);
     }
 
     .connection-list {
