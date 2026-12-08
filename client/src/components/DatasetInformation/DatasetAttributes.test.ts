@@ -5,7 +5,9 @@ import flushPromises from "flush-promises";
 import { setActivePinia } from "pinia";
 import { describe, expect, it, vi } from "vitest";
 
+import type { HistoryContentItemBase } from "@/api";
 import { HttpResponse, useServerMock } from "@/api/client/__mocks__";
+import { useDatasetStore } from "@/stores/datasetStore";
 
 import DatasetAttributes from "./DatasetAttributes.vue";
 
@@ -15,6 +17,7 @@ const localVue = getLocalVue();
 const { server, http } = useServerMock();
 
 async function mountDatasetAttributes({
+    attribute_inputs = [{ name: "attribute_text", type: "text" }] as object[],
     conversion_disable = false,
     in_use = false,
     metadata_disable = false,
@@ -31,7 +34,7 @@ async function mountDatasetAttributes({
             const url = new URL(request.url);
             if (url.searchParams.get("dataset_id") === DATASET_ID) {
                 return HttpResponse.json({
-                    attribute_inputs: [{ name: "attribute_text", type: "text" }],
+                    attribute_inputs,
                     conversion_inputs: [{ name: "conversion_text", type: "text" }],
                     conversion_disable,
                     in_use,
@@ -176,6 +179,48 @@ describe("DatasetAttributes", () => {
         expect(wrapper.find(".dataset-attributes-in-use").text()).toBe(
             "This dataset is still being uploaded. Its attributes and datatype can be edited once the upload finishes.",
         );
+    });
+
+    it("offers the options that waited once the job finishes, keeping unsaved attribute changes", async () => {
+        const wrapper = await mountDatasetAttributes({
+            attribute_inputs: [
+                { name: "attribute_text", type: "text", value: "name at load" },
+                { name: "info_text", type: "text", value: "info at load" },
+            ],
+            in_use: true,
+            metadata_disable: true,
+        });
+        const datasetStore = useDatasetStore();
+        const setDatasetState = (state: string) =>
+            datasetStore.saveDatasets([
+                { id: DATASET_ID, history_content_type: "dataset", state } as unknown as HistoryContentItemBase,
+            ]);
+        setDatasetState("running");
+        await wrapper.find("#attribute_text").setValue("renamed while running");
+        server.use(
+            http.untyped.get("/dataset/get_edit", () =>
+                HttpResponse.json({
+                    attribute_inputs: [
+                        { name: "attribute_text", type: "text", value: "name from the server" },
+                        { name: "info_text", type: "text", value: "info at load with job output" },
+                        { name: "metadata_text", type: "text" },
+                    ],
+                    datatype_inputs: [{ name: "datatype_text", type: "text" }],
+                    permission_inputs: [{ name: "permission_text", type: "text" }],
+                    in_use: false,
+                }),
+            ),
+        );
+
+        setDatasetState("ok");
+        await flushPromises();
+
+        expect(wrapper.find(".dataset-attributes-in-use").exists()).toBe(false);
+        expect(wrapper.find("#metadata_text").exists()).toBe(true);
+        expect((wrapper.find("#attribute_text").element as HTMLInputElement).value).toBe("renamed while running");
+        // Values the user didn't change show what the job finished with.
+        expect((wrapper.find("#info_text").element as HTMLInputElement).value).toBe("info at load with job output");
+        expect(wrapper.find("#dataset-attributes-default-save").attributes("aria-disabled")).toBeUndefined();
     });
 
     it("doesn't render edit controls with error", async () => {
