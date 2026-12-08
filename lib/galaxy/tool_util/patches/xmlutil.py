@@ -76,15 +76,17 @@ def element_children(el: etree._Element) -> List[etree._Element]:
 
 
 def selector_is_valid(path: str) -> bool:
-    """Whether lxml's ElementPath reads ``path``.
+    """Whether lxml's ElementPath reads ``path``, and so does the Python tokenizer ``selector_tags`` uses.
 
     It is tried on a tool with a child, as the collection's lint does: lxml checks some tag names (such as ``{``)
-    only when it compares them with an element.
+    only when it compares them with an element. Python 3.10+'s tokenizer splits a tag at ``!`` where lxml's
+    doesn't, so it can refuse a selector lxml reads (``{urn:x}a!b:c``).
     """
     if path in ROOT_PATHS:
         return True
     try:
         etree.fromstring("<tool><x/></tool>").findall(path)
+        list(xpath_tokenizer(path))
     except (SyntaxError, KeyError, TypeError, ValueError):
         return False
     return True

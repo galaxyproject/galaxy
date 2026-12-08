@@ -67,6 +67,7 @@ from galaxy.tool_util.patches.model import (
 )
 from galaxy.tool_util.patches.xmlutil import (
     invalid_selector_tags,
+    selector_is_valid,
     selector_tags,
 )
 from galaxy.tool_util.unittest_utils import functional_test_tool_path
@@ -688,6 +689,9 @@ SELECTORS_WITH_VALID_TAGS = [
 ]
 # the selector_docs places that don't take the tool root
 ROOT_REFUSED_AT = {".": {"op_position"}, "": {"op_position", "check_within"}}
+# lxml and Python 3.8's ElementPath read "{urn:x}a!b:c" as one tag. Python 3.10+'s splits it at "!" and can't read the
+# "b:c" left over, so the file is refused for an invalid selector there and for the tag name on 3.8.
+SELECTORS_PYTHON_MAY_NOT_TOKENIZE = ["inputs/{urn:x}a!b:c", "inputs/param[{urn:x}a!b:c]", "inputs/{urn:x}!a:b"]
 
 
 @pytest.mark.parametrize("selector,name", SELECTORS_WITH_A_TAG_LXML_REJECTS)
@@ -697,6 +701,15 @@ def test_selectors_with_a_tag_lxml_rejects_reject_the_file(selector: str, name: 
             "position must be" if where == "op_position" else f"invalid tag name {name!r} in selector {selector!r}"
         )
         with pytest.raises(ValidationError, match=re.escape(expected)):
+            PatchFile.model_validate(doc)
+
+
+@pytest.mark.parametrize("selector", SELECTORS_PYTHON_MAY_NOT_TOKENIZE)
+def test_selectors_python_may_not_tokenize_reject_the_file(selector: str) -> None:
+    if selector_is_valid(selector):
+        assert invalid_selector_tags(selector)
+    for doc in selector_docs(selector).values():
+        with pytest.raises(ValidationError, match="invalid (selector|tag name)|position must be"):
             PatchFile.model_validate(doc)
 
 
@@ -735,18 +748,28 @@ def test_invalid_selector_tags_lists_the_names_lxml_rejects_in_order() -> None:
     assert invalid_selector_tags(".//sanitizer[valid][@sanitize='1a']") == []
 
 
+@pytest.mark.parametrize(
+    "selector,expected",
+    [
+        # before tag names were checked, the op raised while the tool loaded and the check counted as failing
+        pytest.param("inputs/{", re.escape("invalid tag name '{' in selector 'inputs/{'"), id="tag_lxml_rejects"),
+        # before Python's tokenizer was tried, it raised SyntaxError on 3.10+ while the file was read
+        pytest.param(SELECTORS_PYTHON_MAY_NOT_TOKENIZE[0], "invalid (selector|tag name)", id="python_may_not_tokenize"),
+    ],
+)
 def test_a_selector_with_a_tag_lxml_rejects_leaves_the_tool_loading(
-    tmp_path: Path, probe: XmlToolSource, caplog: pytest.LogCaptureFixture
+    tmp_path: Path, probe: XmlToolSource, caplog: pytest.LogCaptureFixture, selector: str, expected: str
 ) -> None:
-    # before tag names were checked, the op raised while the tool loaded and the check counted as failing
-    for where, doc in selector_docs("inputs/{").items():
+    for where, doc in selector_docs(selector).items():
         root = write_collection(tmp_path / where, {LOCAL_PROBE: doc})
         caplog.clear()
         with caplog.at_level(logging.ERROR, logger="galaxy.tool_util.patches"):
             patched = load_db(root).apply_patches(probe)
         assert patched is probe and states_of(patched) == [], where
-        expected = "position must be" if where == "op_position" else "invalid tag name '{' in selector 'inputs/{'"
-        assert any("is invalid, skipped" in r.getMessage() and expected in r.getMessage() for r in caplog.records)
+        message = "position must be" if where == "op_position" else expected
+        assert any(
+            "is invalid, skipped" in r.getMessage() and re.search(message, r.getMessage()) for r in caplog.records
+        ), where
 
 
 @pytest.mark.parametrize(
