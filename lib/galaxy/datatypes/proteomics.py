@@ -288,7 +288,9 @@ class MzTab2(MzTab):
         if not fields or fields[0][0] != "mzTab-version":
             errors.append("The first MTD field must be mzTab-version.")
         elif self._supported_version_re.fullmatch(fields[0][1]) is None:
-            errors.append(f"Unsupported mzTab-version '{fields[0][1]}', expected 2.0.x-M or 2.1.x-M.")
+            # the value is file content: cap what the message echoes
+            shown = fields[0][1][:64] + ("..." if len(fields[0][1]) > 64 else "")
+            errors.append(f"Unsupported mzTab-version '{shown}', expected 2.0.x-M or 2.1.x-M.")
         if len(fields) < 2 or fields[1][0] != "mzTab-ID":
             errors.append("The second MTD field must be mzTab-ID.")
         if errors:
@@ -304,6 +306,9 @@ class MzTab2(MzTab):
         with open(dataset.get_file_name(), encoding="utf-8-sig", errors="replace") as f:
             header = dict(islice(self._mtd_fields(util.iter_start_of_line(f, 1024)), 3))
         version = header.get("mzTab-version")
+        # the value is file content: keep it only when it looks like a version
+        if version is not None and re.fullmatch(self._version_re, version) is None:
+            version = None
         dataset.metadata.mztab2_version = version
         profile = header.get("mzTab-profile")
         if profile is None and version is not None:

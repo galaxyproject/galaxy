@@ -164,6 +164,12 @@ def test_set_meta_long_line_before_tables(tmp_path):
     assert _set_meta(path).metadata.mztab2_profile == "M+S+F"
 
 
+@pytest.mark.parametrize("version", ["1.0.0", "2.0.0", "2.0.0-P", "x" * 1000, ""])
+def test_set_meta_ignores_malformed_version(tmp_path, version):
+    dataset = _set_meta(_write(tmp_path, MZTAB2_0.replace("2.0.0-M", version), name="x.mztab2"))
+    assert dataset.metadata.mztab2_version is None
+
+
 def test_set_meta_non_utf8_bytes(tmp_path):
     path = tmp_path / "x.mztab2"
     path.write_bytes(MZTAB2_0.encode() + b"MTD\ttitle\tcaf\xe9\n")
@@ -210,6 +216,14 @@ def test_validate_unsupported_version(tmp_path, version):
     result = _validate(path)
     assert result.state == "invalid"
     assert "mzTab-version" in result.message
+
+
+def test_validate_message_caps_echoed_version(tmp_path):
+    path = _write(tmp_path, MZTAB2_0.replace("2.0.0-M", "x" * 1000), name="x.mztab2")
+    result = _validate(path)
+    assert result.state == "invalid"
+    assert "x" * 64 in result.message
+    assert "x" * 65 not in result.message
 
 
 @pytest.mark.parametrize(
