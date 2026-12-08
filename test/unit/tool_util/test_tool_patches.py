@@ -28,6 +28,7 @@ from galaxy.tool_util.parser import get_tool_source
 from galaxy.tool_util.parser.interface import ToolSource
 from galaxy.tool_util.parser.xml import XmlToolSource
 from galaxy.tool_util.patches import (
+    checks as patch_checks,
     collection as patch_collection,
     database as patch_database,
     engine as patch_engine,
@@ -1369,8 +1370,11 @@ def test_a_check_lxml_refuses_on_the_tool_fails_without_stopping_it(kind: str, b
     assert failed_checks(root, [check, make_check("absent", path="command", pattern="rm")]) == ["r"]
 
 
-def test_a_check_lxml_refuses_on_a_tool_warns_once_per_selector(caplog: pytest.LogCaptureFixture) -> None:
-    # selectors no other test evaluates: the warning is once per selector and error in the process
+def test_a_check_lxml_refuses_on_a_tool_warns_once_per_selector(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the warning is once per selector and error in the process: start from none warned
+    monkeypatch.setattr(patch_checks, "_unevaluable", set())
     checks = [
         make_check("absent", path="inputs/param/{", pattern="x"),
         make_check("present", path="param/{", within="inputs"),
