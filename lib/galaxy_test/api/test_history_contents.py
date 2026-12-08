@@ -561,6 +561,24 @@ class TestHistoryContentsApi(ApiTestCase):
             assert owner.get(dataset_url).json()["name"] == "renamed"
 
     @requires_new_user
+    def test_set_edit_clears_annotation(self):
+        email = "annotation-clear-edit@test.galaxyproject.org"
+        with self._different_user(email):
+            history_id = self.dataset_populator.new_history()
+            hda = self.dataset_populator.new_dataset(history_id, wait=True)
+        edit = {"dataset_id": hda["id"], "operation": "attributes", "name": "annotated", "info": ""}
+        with self._browser_session(email) as session:
+            set_edit_url = urllib.parse.urljoin(self.url, "dataset/set_edit")
+            annotate_response = session.put(set_edit_url, json={**edit, "annotation": "my annotation"})
+            clear_response = session.put(set_edit_url, json={**edit, "annotation": ""})
+        with self._different_user(email):
+            details = self.dataset_populator.get_history_dataset_details(history_id, content_id=hda["id"])
+
+        self._assert_status_code_is(annotate_response, 200)
+        self._assert_status_code_is(clear_response, 200)
+        assert details["annotation"] is None
+
+    @requires_new_user
     def test_set_edit_keeps_metadata_not_in_the_form(self):
         email = "metadata-not-in-form-edit@test.galaxyproject.org"
         with self._different_user(email):
