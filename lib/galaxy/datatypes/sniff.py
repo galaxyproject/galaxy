@@ -622,7 +622,26 @@ class FilePrefix:
             try:
                 contents_header_bytes = f.read(SNIFF_PREFIX_BYTES)
                 truncated = len(contents_header_bytes) == SNIFF_PREFIX_BYTES
-                contents_header = contents_header_bytes.decode("utf-8")
+                try:
+                    contents_header = contents_header_bytes.decode("utf-8")
+                except UnicodeDecodeError as e:
+                    if not truncated or e.reason != "unexpected end of data":
+                        raise
+                    # The cut may split a multibyte character: read up to 3 more bytes to finish it.
+                    extra = b""
+                    for _ in range(3):
+                        try:
+                            extra += f.read(1)
+                        except Exception:
+                            # e.g. a corrupt compressed stream: keep the original decode error
+                            raise e from None
+                        try:
+                            contents_header = (contents_header_bytes + extra).decode("utf-8")
+                            break
+                        except UnicodeDecodeError:
+                            continue
+                    else:
+                        raise e
             finally:
                 f.close()
         except UnicodeDecodeError as e:
