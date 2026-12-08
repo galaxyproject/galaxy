@@ -81,7 +81,8 @@ address on your Galaxy server, which will expire %s.
 
 %s
 
-Add it to the end of the address you use to open Galaxy in your browser.
+Put your Galaxy server's scheme and host name, such as https://galaxy.example.org,
+in front of it.
 
 If you did not make this request, no action is necessary on your part, though
 you may want to notify an administrator.

@@ -26,7 +26,7 @@ Thanks for signing up to use Galaxy!
 
 Hello {{ name }},
 
-In order to complete the activation process for {{ user_email }} (begun on {{ date }} at {{ hostname }}), {% if activation_url and activation_url.startswith("/") %}please open the following address on your Galaxy server to verify your account (add it to the end of the address you use to open Galaxy in your browser):{% else %}please click the following link to verify your account:{% endif %}
+In order to complete the activation process for {{ user_email }} (begun on {{ date }} at {{ hostname }}), {% if activation_url and activation_url.startswith("/") %}please open the following address on your Galaxy server to verify your account (put your Galaxy server's scheme and host name, such as https://galaxy.example.org, in front of it):{% else %}please click the following link to verify your account:{% endif %}
 {{ activation_url }}
 
 By clicking on the above link and opening a Galaxy account you are also confirming that you have read and agreed to Galaxy's Terms and Conditions for use of this service{% if terms_url %}: {{ terms_url }}{% endif%}.

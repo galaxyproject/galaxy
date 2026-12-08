@@ -40,7 +40,7 @@ Template begins here >>>>>>
       {{ date }} at {{ hostname }}), please
       {% if activation_url and activation_url.startswith("/") %}
       open the following address on your Galaxy server to verify your account
-      (add it to the end of the address you use to open Galaxy in your browser):
+      (put your Galaxy server's scheme and host name, such as https://galaxy.example.org, in front of it):
       <br><code>{{ activation_url }}</code>
       {% else %}
       <a href="{{ activation_url }}">click here</a>
