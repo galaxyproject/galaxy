@@ -268,7 +268,7 @@ describe("Workflow Undo Redo Actions", () => {
             });
 
             async function applyExtract() {
-                const action = new ExtractSubworkflowAction(partialWorkflow(), [], []);
+                const action = new ExtractSubworkflowAction(partialWorkflow(), [], [], { steps: [2], comments: [] });
                 undoRedoStore.applyAction(action);
                 await until(() => action.asyncOperationDone.value).toBe(true);
                 return action;
@@ -320,7 +320,7 @@ describe("Workflow Undo Redo Actions", () => {
                 vi.mocked(getModule).mockReturnValue(new Promise((resolve) => (finishModule = resolve)) as never);
                 const before = getWorkflowSnapshot(workflow);
 
-                const action = new ExtractSubworkflowAction(partialWorkflow(), [], []);
+                const action = new ExtractSubworkflowAction(partialWorkflow(), [], [], { steps: [2], comments: [] });
                 undoRedoStore.applyAction(action);
                 await until(() => stepStore.steps[2]?.type === "subworkflow").toBe(true);
                 const duringMove = getWorkflowSnapshot(workflow);
@@ -343,7 +343,9 @@ describe("Workflow Undo Redo Actions", () => {
                 expect(earlierAction).toBeDefined();
 
                 vi.mocked(getModule).mockReturnValue(new Promise(() => {}) as never);
-                undoRedoStore.applyAction(new ExtractSubworkflowAction(partialWorkflow(), [], []));
+                undoRedoStore.applyAction(
+                    new ExtractSubworkflowAction(partialWorkflow(), [], [], { steps: [2], comments: [] }),
+                );
                 await until(() => stepStore.steps[2]?.type === "subworkflow").toBe(true);
                 const duringMove = getWorkflowSnapshot(workflow);
 

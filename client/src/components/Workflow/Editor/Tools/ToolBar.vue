@@ -21,6 +21,7 @@ import { storeToRefs } from "pinia";
 import { computed, nextTick, ref, toRefs, watch } from "vue";
 
 import { RemoveAllFreehandCommentsAction } from "@/components/Workflow/Editor/Actions/commentActions";
+import type { SelectionIds } from "@/components/Workflow/Editor/Actions/workflowActions";
 import type {
     InputReconnectionMap,
     OutputReconnectionMap,
@@ -229,7 +230,7 @@ const workflowExtractionData = ref<{
     inputReconnectionMap: InputReconnectionMap;
     outputReconnectionMap: OutputReconnectionMap;
     expandedSteps: Set<number>;
-    keptInputSteps: Set<number>;
+    movedIds: SelectionIds;
 } | null>(null);
 
 async function onClickExtract() {
@@ -255,14 +256,7 @@ function onRenameExtract(name: string) {
     newWorkflowName.value = name;
 }
 
-/** Undo the selection changes `extractSubworkflow` made, restoring the user's own selection */
-function restoreSelection() {
-    workflowExtractionData.value?.expandedSteps.forEach((stepId) => stateStore.setStepMultiSelected(stepId, false));
-    workflowExtractionData.value?.keptInputSteps.forEach((stepId) => stateStore.setStepMultiSelected(stepId, true));
-}
-
 function onCancelExtract() {
-    restoreSelection();
     workflowExtractionData.value = null;
 }
 
@@ -301,14 +295,13 @@ function onRenameOutputExtract(id: number, name: string, to: string) {
 }
 
 async function onOkExtract() {
-    const { partialWorkflow, inputReconnectionMap, outputReconnectionMap } = ensureDefined(
+    const { partialWorkflow, inputReconnectionMap, outputReconnectionMap, movedIds } = ensureDefined(
         workflowExtractionData.value,
     );
 
     try {
-        await moveSelectionToSubworkflow(partialWorkflow, inputReconnectionMap, outputReconnectionMap);
+        await moveSelectionToSubworkflow(partialWorkflow, inputReconnectionMap, outputReconnectionMap, movedIds);
     } catch (error) {
-        restoreSelection();
         console.error(error);
         Toast.error(errorMessageAsString(error), "Failed to create sub-workflow");
     } finally {

@@ -395,15 +395,24 @@ export class RemoveFromSelectionAction extends ModifySelectionAction {
     }
 }
 
+/** Steps and comments an action works on, when not the current selection */
+export interface SelectionIds {
+    steps: number[];
+    comments: number[];
+}
+
 export class DuplicateSelectionAction extends CopyIntoWorkflowAction {
     /** `uniqueLabels: false` keeps the original labels, for restoring the same steps rather than copying them */
-    constructor(workflowId: string, { uniqueLabels = true }: { uniqueLabels?: boolean } = {}) {
+    constructor(
+        workflowId: string,
+        { uniqueLabels = true, selection }: { uniqueLabels?: boolean; selection?: SelectionIds } = {},
+    ) {
         const stateStore = useWorkflowStateStore(workflowId);
         const commentStore = useWorkflowCommentStore(workflowId);
         const stepStore = useWorkflowStepStore(workflowId);
 
-        const commentIds = [...commentStore.multiSelectedCommentIds];
-        const stepIds = [...stateStore.multiSelectedStepIds];
+        const commentIds = selection?.comments ?? [...commentStore.multiSelectedCommentIds];
+        const stepIds = selection?.steps ?? [...stateStore.multiSelectedStepIds];
 
         const comments = commentIds.map((id) =>
             cloneRaw(ensureDefined(commentStore.commentsRecord[id])),
@@ -429,14 +438,14 @@ export class DeleteSelectionAction extends UndoRedoAction {
     connectionStore;
     storedConnections;
 
-    constructor(workflowId: string) {
+    constructor(workflowId: string, selection?: SelectionIds) {
         super();
 
         this.stateStore = useWorkflowStateStore(workflowId);
         this.connectionStore = useConnectionStore(workflowId);
 
         // undo restores these exact steps, so they keep their labels
-        this.storedSelectionAction = new DuplicateSelectionAction(workflowId, { uniqueLabels: false });
+        this.storedSelectionAction = new DuplicateSelectionAction(workflowId, { uniqueLabels: false, selection });
         this.storedSelectionAction.position = { top: 0, left: 0 };
         this.storedSelectionAction.loadWorkflowOptions = {
             appendData: true,
@@ -522,15 +531,19 @@ export class ExtractSubworkflowAction extends UndoRedoAction {
     inputReconnectionMap: InputReconnectionMap;
     outputReconnectionMap: OutputReconnectionMap;
     partialWorkflow: PartialWorkflow;
+    /** the steps and comments replaced by the sub-workflow step */
+    movedIds: SelectionIds;
 
     constructor(
         partialWorkflow: PartialWorkflow,
         inputReconnectionMap: InputReconnectionMap,
         outputReconnectionMap: OutputReconnectionMap,
+        movedIds: SelectionIds,
     ) {
         super();
 
         this.partialWorkflow = partialWorkflow;
+        this.movedIds = movedIds;
         this.services = new Services();
 
         this.inputReconnectionMap = inputReconnectionMap;
@@ -662,8 +675,7 @@ export class ExtractSubworkflowAction extends UndoRedoAction {
     }
 
     async extract() {
-        const stepIds = [...this.stateStore.multiSelectedStepIds];
-        const commentIds = [...this.commentStore.multiSelectedCommentIds];
+        const { steps: stepIds, comments: commentIds } = this.movedIds;
 
         const aabb = this.getSelectionAABB(
             stepIds.map((id) => ensureDefined(this.stepStore.getStep(id))),
@@ -677,7 +689,7 @@ export class ExtractSubworkflowAction extends UndoRedoAction {
             ),
         );
 
-        const deleteSelectionSubAction = new DeleteSelectionAction(this.partialWorkflow.id);
+        const deleteSelectionSubAction = new DeleteSelectionAction(this.partialWorkflow.id, this.movedIds);
 
         const newWf = await this.services.createWorkflow(this.partialWorkflow);
         this.createdWorkflowId = newWf.id;

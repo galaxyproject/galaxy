@@ -45,12 +45,13 @@ describe("extractSubworkflow", () => {
         stores.stateStore.setStepMultiSelected(0, true);
         stores.stateStore.setStepMultiSelected(1, true);
 
-        const { partialWorkflow, inputReconnectionMap, keptInputSteps } = await extractSubworkflow(workflowId, "Sub");
+        const { partialWorkflow, inputReconnectionMap, movedIds } = await extractSubworkflow(workflowId, "Sub");
 
-        expect([...keptInputSteps]).toEqual([0]);
+        expect(movedIds.steps).toEqual([1]);
         expect(Object.values(partialWorkflow.steps).map((step) => step.id)).not.toContain(0);
         expect(inputReconnectionMap.map(({ connection }) => connection)).toEqual([{ id: 0, output_name: "output" }]);
-        expect(stores.stateStore.multiSelectedStepIds).toEqual([1]);
+        // the editor's selection is left alone; the ids to move are returned instead
+        expect(stores.stateStore.multiSelectedStepIds).toEqual([0, 1]);
     });
 
     it("copies a selected comment into the partial workflow", async () => {

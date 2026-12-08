@@ -1,4 +1,5 @@
 import { isWorkflowInput } from "@/components/Workflow/constants";
+import type { SelectionIds } from "@/components/Workflow/Editor/Actions/workflowActions";
 import { convertOpenConnections } from "@/components/Workflow/Editor/modules/convertOpenConnections";
 import { removeOpenConnections } from "@/components/Workflow/Editor/modules/removeOpenConnections";
 import { getTraversedSelection } from "@/components/Workflow/Editor/modules/traversedSelection";
@@ -18,6 +19,7 @@ export interface PartialWorkflow {
     annotation: string;
 }
 
+/** Builds the sub-workflow for the current selection without changing the editor */
 export async function extractSubworkflow(workflowId: string, name: string) {
     const { stateStore, commentStore, stepStore, searchStore } = useWorkflowStores(workflowId);
 
@@ -47,10 +49,6 @@ export async function extractSubworkflow(workflowId: string, name: string) {
         searchStore,
     );
 
-    // change the selection only once conversion succeeded, so a failure leaves it untouched
-    keptInputSteps.forEach((stepId) => stateStore.setStepMultiSelected(stepId, false));
-    expandedSelection.forEach((stepId) => stateStore.setStepMultiSelected(stepId, true));
-
     const stepEntriesWithFilteredInputs = removeOpenConnections(stepArray);
 
     const steps = Object.fromEntries(stepEntriesWithFilteredInputs.map((step) => [step.id, step]));
@@ -63,11 +61,14 @@ export async function extractSubworkflow(workflowId: string, name: string) {
         annotation: "",
     };
 
+    // what the move replaces: kept input steps stay in the parent, in-between steps go too
+    const movedIds: SelectionIds = { steps: expandedSelection, comments: commentIds };
+
     return {
         partialWorkflow,
         inputReconnectionMap,
         outputReconnectionMap,
         expandedSteps,
-        keptInputSteps,
+        movedIds,
     };
 }

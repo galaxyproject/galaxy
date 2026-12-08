@@ -14,7 +14,12 @@ import type { WorkflowComment } from "@/stores/workflowEditorCommentStore";
 import { ensureDefined } from "@/utils/assertions";
 import { cloneRaw } from "@/utils/toRawDeep";
 
-import { DeleteSelectionAction, DuplicateSelectionAction, ExtractSubworkflowAction } from "../Actions/workflowActions";
+import {
+    DeleteSelectionAction,
+    DuplicateSelectionAction,
+    ExtractSubworkflowAction,
+    type SelectionIds,
+} from "../Actions/workflowActions";
 import { useMultiSelect } from "../composables/multiSelect";
 
 export function useSelectionOperations() {
@@ -80,8 +85,14 @@ export function useSelectionOperations() {
         partialWorkflow: PartialWorkflow,
         inputReconnectionMap: InputReconnectionMap,
         outputReconnectionMap: OutputReconnectionMap,
+        movedIds: SelectionIds,
     ) {
-        const action = new ExtractSubworkflowAction(partialWorkflow, inputReconnectionMap, outputReconnectionMap);
+        const action = new ExtractSubworkflowAction(
+            partialWorkflow,
+            inputReconnectionMap,
+            outputReconnectionMap,
+            movedIds,
+        );
         undoRedoStore.applyAction(action);
 
         await until(() => action.asyncOperationDone.value).toBe(true);
