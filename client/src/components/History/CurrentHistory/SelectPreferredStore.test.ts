@@ -129,4 +129,20 @@ describe("SelectPreferredStore.vue", () => {
         const emitted = wrapper.emitted();
         expect(emitted["updated"]?.[0]?.[0]).toEqual("object_store_2");
     });
+
+    it("shows the new preferred object store when the history changes", async () => {
+        const wrapper = await mountComponent("object_store_1");
+        const selectButton = (id: string) =>
+            wrapper.find(PREFERENCES.object_store_selection.option_card_select({ object_store_id: id }).selector);
+
+        // the selected card has no select action
+        expect(selectButton("object_store_1").exists()).toBeFalsy();
+        expect(selectButton("object_store_2").exists()).toBeTruthy();
+
+        await wrapper.setProps({ preferredObjectStoreId: "object_store_2" });
+        await flushPromises();
+
+        expect(selectButton("object_store_1").exists()).toBeTruthy();
+        expect(selectButton("object_store_2").exists()).toBeFalsy();
+    });
 });
