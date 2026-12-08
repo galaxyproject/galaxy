@@ -3,7 +3,10 @@
 import copy
 import re
 from functools import lru_cache
-from typing import List
+from typing import (
+    List,
+    Tuple,
+)
 from xml.etree.ElementPath import xpath_tokenizer
 
 from lxml import etree
@@ -92,6 +95,12 @@ def selector_is_valid(path: str) -> bool:
     return True
 
 
+def _tokens(path: str) -> List[Tuple[str, str]]:
+    """ElementPath's tokens of ``path``, without white space; raises SyntaxError (or KeyError, ValueError) on one it
+    can't tokenize, such as a prefix without a namespace map."""
+    return [t for t in xpath_tokenizer(path) if t != ("", "")]
+
+
 def selector_tags(path: str) -> List[str]:
     """The tag names ``path``'s steps name, in order, predicates included (``[valid]``).
 
@@ -99,7 +108,7 @@ def selector_tags(path: str) -> List[str]:
     ``!=``), function names (before ``()``) and positions inside predicates (``[1]``, ``last()-1``). For a selector
     ``selector_is_valid`` accepts.
     """
-    tokens = [t for t in xpath_tokenizer(path) if t != ("", "")]
+    tokens = _tokens(path)
     names: List[str] = []
     depth = 0
     for i, (op, tag) in enumerate(tokens):
@@ -129,6 +138,42 @@ def invalid_selector_tags(path: str) -> List[str]:
     element, so it never checks a step after one that selects nothing.
     """
     return [name for name in selector_tags(path) if not _tag_is_valid(name)]
+
+
+def selector_attributes(path: str) -> List[str]:
+    """The attribute names ``path``'s predicates test (``[@name]``, ``[@name='v']``), in order. For a selector
+    ``selector_is_valid`` accepts."""
+    tokens = _tokens(path)
+    return [tag for i, (_, tag) in enumerate(tokens) if tag and i and tokens[i - 1][0] == "@"]
+
+
+def _attribute_is_valid(name: str) -> bool:
+    try:
+        etree.Element("x").set(name, "")
+    except ValueError:
+        return False
+    return True
+
+
+def invalid_selector_attributes(path: str) -> List[str]:
+    """The attribute names in ``path``'s predicates lxml refuses to set, in order (the collection's lint's rule).
+
+    lxml checks one only when it reads that attribute of an element, so ``selector_is_valid`` doesn't see them.
+    """
+    return [name for name in selector_attributes(path) if not _attribute_is_valid(name)]
+
+
+def selector_uses_not_equal(path: str) -> bool:
+    """Whether ``path`` compares with ``!=`` outside a quoted value. lxml's ElementPath doesn't support it: such a
+    selector matches nothing. For a selector ``selector_is_valid`` accepts."""
+    # Python 3.10+'s tokenizer reads "!=" as one op. 3.8's and 3.9's (and lxml's) read "[@type!='x']" as the name
+    # "type!" and "[.!='x']" as the name "!", each directly followed by "=": count that as "!=" too (white space
+    # tokens kept, since "! =" isn't "!=" on 3.10 either), so every Python gives 3.10's answer.
+    tokens = list(xpath_tokenizer(path))
+    return any(
+        op == "!=" or (tag.endswith("!") and i + 1 < len(tokens) and tokens[i + 1][0] == "=")
+        for i, (op, tag) in enumerate(tokens)
+    )
 
 
 def selects_root(path: str) -> bool:

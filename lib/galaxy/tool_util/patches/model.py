@@ -51,10 +51,12 @@ from typing_extensions import (
 from .xmlutil import (
     canon_fragment,
     fragment_touches_requirements,
+    invalid_selector_attributes,
     invalid_selector_tags,
     parse_fragment,
     selector_is_valid,
     selector_mentions_requirements,
+    selector_uses_not_equal,
     selects_root,
     targets_root_identity,
 )
@@ -114,9 +116,14 @@ def _check_selector(path: str, *, element_op: bool) -> None:
         raise ValueError(f"selector {path!r} targets a root identity attribute")
     if not selector_is_valid(path):
         raise ValueError(f"invalid selector {path!r}")
+    if selector_uses_not_equal(path):
+        raise ValueError(f"'!=' is not supported by lxml's ElementPath (it matches nothing): {path}")
     invalid_tags = invalid_selector_tags(path)
     if invalid_tags:
         raise ValueError(f"invalid tag name {invalid_tags[0]!r} in selector {path!r}")
+    invalid_attributes = invalid_selector_attributes(path)
+    if invalid_attributes:
+        raise ValueError(f"invalid attribute name {invalid_attributes[0]!r} in selector {path!r}")
     if element_op and selects_root(path):
         raise ValueError(f"selector {path!r} targets the tool root")
 
@@ -349,14 +356,13 @@ class AddElement(_FileModel):
         _check_fragment(self.new, "new")
         if self.position not in ("first", "last"):
             side, _, child = self.position.partition(":")
-            if (
-                side not in ("before", "after")
-                or not child
-                or not selector_is_valid(child)
-                or invalid_selector_tags(child)
-                or selects_root(child)
-            ):
-                raise ValueError(f"position must be first, last, before:<path> or after:<path>, not {self.position!r}")
+            not_a_position = f"position must be first, last, before:<path> or after:<path>, not {self.position!r}"
+            if side not in ("before", "after") or not child:
+                raise ValueError(not_a_position)
+            # the child is a selector like any other (with its messages), and the tool root has no siblings
+            _check_selector(child, element_op=False)
+            if selects_root(child):
+                raise ValueError(not_a_position)
         return self
 
 
