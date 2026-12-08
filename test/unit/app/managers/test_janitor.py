@@ -107,7 +107,12 @@ class JanitorTestCase(BaseTestCase):
         self.session.expire_all()
 
     def sweep(self, when: datetime, mode: str | None = None, triggered_by: int | None = None):
-        run = self.janitor.run_sweep(now=when, mode=JanitorMode(mode) if mode else None, triggered_by=triggered_by)
+        run = self.janitor.run_sweep(
+            now=when,
+            mode=JanitorMode(mode) if mode else None,
+            manual=triggered_by is not None,
+            triggered_by=triggered_by,
+        )
         self.session.expire_all()
         return run
 
@@ -521,6 +526,16 @@ class TestModes(JanitorTestCase):
         assert self.janitor.enforce_since() == since
         self.sweep(self.t0 + 7 * DAY)
         assert self.record(history).state == HistoryJanitorState.warned
+
+    def test_manual_run_without_user_is_still_manual(self):
+        # The bootstrap admin key has no user row, so its runs have no triggered_by.
+        self.stale_history()
+        run = self.janitor.run_sweep(now=self.t0, mode=JanitorMode.enforce, manual=True)
+        assert run is not None
+        assert run.manual and run.triggered_by is None
+        assert self.janitor.enforce_since() is None
+        assert self.messages() == []
+        assert "(manual run)" in self.janitor.build_report(run)
 
     def test_manual_enforce_sweep_before_period_sends_nothing(self):
         self.stale_history()

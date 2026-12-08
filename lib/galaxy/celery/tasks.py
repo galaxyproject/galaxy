@@ -848,20 +848,22 @@ def dispatch_notification(notification_id: int, notification_manager: Notificati
 def janitor_sweep(
     janitor_manager: HistoryJanitorManager,
     mode: str | None = None,
+    manual: bool = False,
     triggered_by: int | None = None,
 ):
     """Find stale histories, send notices or warnings, prune old records and email the admin report."""
-    janitor_manager.run_sweep(mode=JanitorMode(mode) if mode else None, triggered_by=triggered_by)
+    janitor_manager.run_sweep(mode=JanitorMode(mode) if mode else None, manual=manual, triggered_by=triggered_by)
 
 
 @galaxy_task(action="History Janitor process")
 def janitor_process(
     janitor_manager: HistoryJanitorManager,
     mode: str | None = None,
+    manual: bool = False,
     triggered_by: int | None = None,
 ):
     """Record notification dispatch times, then send reminders and delete and purge histories that are due."""
-    janitor_manager.run_process(mode=JanitorMode(mode) if mode else None, triggered_by=triggered_by)
+    janitor_manager.run_process(mode=JanitorMode(mode) if mode else None, manual=manual, triggered_by=triggered_by)
 
 
 @galaxy_task(action="dispatch pending notifications")

@@ -209,17 +209,25 @@ class HistoryJanitorManager:
     # ---- runs ----------------------------------------------------------------------
 
     def run_sweep(
-        self, now: datetime | None = None, mode: JanitorMode | None = None, triggered_by: int | None = None
+        self,
+        now: datetime | None = None,
+        mode: JanitorMode | None = None,
+        manual: bool = False,
+        triggered_by: int | None = None,
     ) -> HistoryJanitorRun | None:
-        return self._run(SWEEP, now, mode, triggered_by)
+        return self._run(SWEEP, now, mode, manual, triggered_by)
 
     def run_process(
-        self, now: datetime | None = None, mode: JanitorMode | None = None, triggered_by: int | None = None
+        self,
+        now: datetime | None = None,
+        mode: JanitorMode | None = None,
+        manual: bool = False,
+        triggered_by: int | None = None,
     ) -> HistoryJanitorRun | None:
-        return self._run(PROCESS, now, mode, triggered_by)
+        return self._run(PROCESS, now, mode, manual, triggered_by)
 
     def _run(
-        self, kind: str, now: datetime | None, mode: JanitorMode | None, triggered_by: int | None
+        self, kind: str, now: datetime | None, mode: JanitorMode | None, manual: bool, triggered_by: int | None
     ) -> HistoryJanitorRun | None:
         if not self.enabled:
             log.debug("History Janitor is not enabled, skipping %s", kind)
@@ -228,16 +236,18 @@ class HistoryJanitorManager:
         effective_mode = self.effective_mode(mode)
         try:
             with self.lock():
-                return self._run_locked(kind, now, effective_mode, triggered_by)
+                return self._run_locked(kind, now, effective_mode, manual, triggered_by)
         except JanitorLockedError:
             log.info("History Janitor %s skipped: another janitor task holds the lock", kind)
             return None
 
     def _run_locked(
-        self, kind: str, now: datetime, mode: JanitorMode, triggered_by: int | None
+        self, kind: str, now: datetime, mode: JanitorMode, manual: bool, triggered_by: int | None
     ) -> HistoryJanitorRun | None:
         session = self.sa_session
-        run = HistoryJanitorRun(kind=kind, started_at=now, mode=mode.value, triggered_by=triggered_by)
+        run = HistoryJanitorRun(
+            kind=kind, started_at=now, mode=mode.value, manual=manual, triggered_by=triggered_by
+        )
         session.add(run)
         session.commit()
         stats = RunStats()
@@ -255,7 +265,7 @@ class HistoryJanitorManager:
         run.stats = stats.to_dict()
         run.error = error
         run.finished_at = util_now()
-        if kind == PROCESS and triggered_by is None and not error and not stats.did_something():
+        if kind == PROCESS and not manual and not error and not stats.did_something():
             # Keep the table free of empty hourly rows.
             session.delete(run)
             session.commit()
@@ -276,7 +286,7 @@ class HistoryJanitorManager:
         Manual runs are ignored, so a manual dry run neither starts nor breaks a period.
         """
         R = HistoryJanitorRun
-        scheduled_sweep = and_(R.kind == SWEEP, R.triggered_by.is_(None))
+        scheduled_sweep = and_(R.kind == SWEEP, R.manual.is_(False))
         last_other = select(func.max(R.started_at)).where(scheduled_sweep, R.mode != JanitorMode.enforce.value)
         last_other_time = self.sa_session.scalar(last_other)
         stmt = select(func.min(R.started_at)).where(scheduled_sweep, R.mode == JanitorMode.enforce.value)
@@ -984,7 +994,7 @@ class HistoryJanitorManager:
         lines = [
             f"History Janitor report for {self.app_config.server_name or 'Galaxy'}",
             f"Sweep {run.id} in {run.mode} mode, started {run.started_at:%Y-%m-%d %H:%M} UTC"
-            + (" (manual run)" if run.triggered_by else ""),
+            + (" (manual run)" if run.manual else ""),
             f"Covers {len(process_runs)} recorded hourly process run(s) since "
             + (f"{previous_sweep_start:%Y-%m-%d %H:%M} UTC" if previous_sweep_start else "the first run"),
             "",

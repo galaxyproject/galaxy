@@ -15,6 +15,7 @@ from fastapi import (
 
 from galaxy.celery.helpers import async_task_summary
 from galaxy.config.janitor import JanitorMode
+from galaxy.exceptions import RequestParameterInvalidException
 from galaxy.managers.context import ProvidesUserContext
 from galaxy.managers.histories import HistoryManager
 from galaxy.managers.janitor import (
@@ -54,10 +55,19 @@ def _run_response(run: HistoryJanitorRun | None) -> JanitorRunResponse | None:
         mode=run.mode,
         started_at=run.started_at,
         finished_at=run.finished_at,
-        manual=run.triggered_by is not None,
+        manual=run.manual,
         stats=run.stats,
         error=run.error,
     )
+
+
+def _real_user_id(trans: ProvidesUserContext) -> int | None:
+    """The calling admin's user id, or ``None`` for the bootstrap admin key, which has no user row."""
+    user = trans.user
+    if user is None or getattr(user, "bootstrap_admin_user", False):
+        return None
+    user_id: int = user.id
+    return user_id
 
 
 def _next_sweep(manager: HistoryJanitorManager) -> datetime | None:
@@ -138,8 +148,7 @@ class FastAPIJanitor:
         )
 
         celery_task = janitor_sweep if task == SWEEP else janitor_process
-        assert trans.user is not None
-        result = celery_task.delay(mode=effective.value, triggered_by=trans.user.id)
+        result = celery_task.delay(mode=effective.value, manual=True, triggered_by=_real_user_id(trans))
         return async_task_summary(result)
 
     @router.post(
@@ -153,6 +162,10 @@ class FastAPIJanitor:
         kind: JanitorMessageKindLiteral = Query(..., description="Which message to send."),
     ) -> JanitorTestNotificationResponse:
         self.manager.ensure_enabled()
+        if _real_user_id(trans) is None:
+            raise RequestParameterInvalidException(
+                "Sample messages are sent to the calling admin; use a real admin account, not the bootstrap admin key."
+            )
         assert trans.user is not None
         notification = self.manager.send_test_notification(trans.user, kind)
         return JanitorTestNotificationResponse(notification_id=notification.id)

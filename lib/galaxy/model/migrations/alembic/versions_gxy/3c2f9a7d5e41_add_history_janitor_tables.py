@@ -8,12 +8,14 @@ Create Date: 2026-12-08 10:00:00.000000
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     Column,
     DateTime,
     ForeignKey,
     Integer,
     String,
     Text,
+    false,
 )
 
 from galaxy.model.custom_types import JSONType
@@ -75,6 +77,7 @@ def upgrade():
             Column("started_at", DateTime, index=True, nullable=False),
             Column("finished_at", DateTime, index=True),
             Column("mode", String(16), nullable=False),
+            Column("manual", Boolean, nullable=False, server_default=false()),
             Column("triggered_by", Integer, ForeignKey("galaxy_user.id")),
             Column("stats", JSONType),
             Column("error", Text),

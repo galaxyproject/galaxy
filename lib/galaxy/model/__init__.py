@@ -13799,7 +13799,9 @@ class HistoryJanitorRun(Base):
     started_at: Mapped[datetime] = mapped_column(index=True)
     finished_at: Mapped[datetime | None] = mapped_column(index=True, default=None)
     mode: Mapped[str] = mapped_column(String(16))
-    # Null for scheduled runs, otherwise the id of the admin who triggered the run.
+    # True for runs an admin triggered through the API; they never start or break an enforce period.
+    manual: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # The admin who triggered a manual run; null for scheduled runs and for the bootstrap admin key.
     triggered_by: Mapped[int | None] = mapped_column(ForeignKey("galaxy_user.id"), default=None)
     stats: Mapped[dict[str, Any] | None] = mapped_column(JSONType, default=None)
     error: Mapped[str | None] = mapped_column(Text, default=None)
