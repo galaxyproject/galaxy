@@ -378,6 +378,19 @@ class TestLibrariesApi(ApiTestCase):
         assert undelete_response.json()["deleted"] is False
 
     @requires_new_library
+    def test_undelete_purged_dataset(self):
+        library, library_dataset = self._fetch_to_new_folder_as_non_admin("UndeletePurgedDataset")
+        purge_response = self._delete(
+            f"libraries/{library['id']}/contents/{library_dataset['id']}", data={"purge": True}, json=True
+        )
+        self._assert_status_code_is(purge_response, 200)
+
+        undelete_response = self._delete(f"libraries/datasets/{library_dataset['id']}?undelete=true")
+        self._assert_status_code_is(undelete_response, 400)
+        undelete_response = self._delete(f"libraries/datasets/{library_dataset['id']}?undelete=true", admin=True)
+        self._assert_status_code_is(undelete_response, 400)
+
+    @requires_new_library
     def test_fetch_nested_folder_non_admin_with_library_permissions(self):
         library, folder_id = self.library_populator.new_folder_with_item_permissions("FetchNestedFolderNonAdmin")
         nested_item = {"src": "pasted", "paste_content": "1 2 3", "ext": "txt", "name": "a.txt"}

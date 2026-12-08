@@ -352,6 +352,8 @@ class LibraryDatasetsController(BaseGalaxyAPIController, UsesVisualizationMixin,
         self.ld_manager.check_deletable(trans, library_dataset)
 
         if undelete:
+            if library_dataset.purged:
+                raise exceptions.ItemDeletionException("A purged library dataset cannot be undeleted.")
             library_dataset.deleted = False
         else:
             library_dataset.deleted = True
