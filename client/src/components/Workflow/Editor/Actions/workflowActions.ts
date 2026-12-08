@@ -1,5 +1,3 @@
-import { nextTick, reactive } from "vue";
-
 import { InsertStepAction } from "@/components/Workflow/Editor/Actions/stepActions";
 import { boundingBoxOf } from "@/components/Workflow/Editor/composables/workflowBoundingBox";
 import {
@@ -8,9 +6,7 @@ import {
     subworkflowOutputLabel,
 } from "@/components/Workflow/Editor/modules/convertOpenConnections";
 import type { PartialWorkflow } from "@/components/Workflow/Editor/modules/extractSubworkflow";
-import { getModule } from "@/components/Workflow/Editor/modules/services";
-import { Services } from "@/components/Workflow/services";
-import { LazyUndoRedoAction, UndoRedoAction, type UndoRedoStore, useUndoRedoStore } from "@/stores/undoRedoStore";
+import { LazyUndoRedoAction, UndoRedoAction, type UndoRedoStore } from "@/stores/undoRedoStore";
 import { useConnectionStore } from "@/stores/workflowConnectionStore";
 import {
     useWorkflowCommentStore,
@@ -498,6 +494,12 @@ export class DeleteSelectionAction extends UndoRedoAction {
     }
 }
 
+/** A sub-workflow already stored on the server, and the module data for its step in the parent */
+export interface CreatedSubworkflow {
+    workflow: { name: string; latest_workflow_id: string };
+    module: Pick<Step, "tool_state" | "inputs" | "outputs" | "config_form">;
+}
+
 export class ExtractSubworkflowAction extends UndoRedoAction {
     // hardcoded offset to improve look of final position
     subworkflowPositionOffset = {
@@ -507,22 +509,10 @@ export class ExtractSubworkflowAction extends UndoRedoAction {
 
     deleteSelectionSubAction?: DeleteSelectionAction;
     insertSubworkflowSubAction?: InsertStepAction;
-    /** id of the stored workflow `run` created, deleted again if the move fails */
-    createdWorkflowId?: string;
-
-    asyncOperationDone: { value: boolean };
-    /** Set when `run` fails; the action is then rolled back and undo/redo are no-ops */
-    asyncOperationError: Error | null = null;
-
-    get isPending() {
-        return !this.asyncOperationDone.value;
-    }
 
     get name() {
         return `move selection into sub-workflow "${this.partialWorkflow.name}"`;
     }
-
-    services;
 
     stateStore;
     stepStore;
@@ -534,18 +524,21 @@ export class ExtractSubworkflowAction extends UndoRedoAction {
     partialWorkflow: PartialWorkflow;
     /** the steps and comments replaced by the sub-workflow step */
     movedIds: SelectionIds;
+    /** the stored sub-workflow and its module, fetched before the move so it applies all at once */
+    subworkflow: CreatedSubworkflow;
 
     constructor(
         partialWorkflow: PartialWorkflow,
         inputReconnectionMap: InputReconnectionMap,
         outputReconnectionMap: OutputReconnectionMap,
         movedIds: SelectionIds,
+        subworkflow: CreatedSubworkflow,
     ) {
         super();
 
         this.partialWorkflow = partialWorkflow;
         this.movedIds = movedIds;
-        this.services = new Services();
+        this.subworkflow = subworkflow;
 
         this.inputReconnectionMap = inputReconnectionMap;
         this.outputReconnectionMap = outputReconnectionMap;
@@ -554,8 +547,6 @@ export class ExtractSubworkflowAction extends UndoRedoAction {
         this.stepStore = useWorkflowStepStore(partialWorkflow.id);
         this.commentStore = useWorkflowCommentStore(partialWorkflow.id);
         this.connectionStore = useConnectionStore(partialWorkflow.id);
-
-        this.asyncOperationDone = reactive({ value: false });
     }
 
     reconnect() {
@@ -619,35 +610,9 @@ export class ExtractSubworkflowAction extends UndoRedoAction {
         });
     }
 
-    async run() {
-        try {
-            await this.extract();
-        } catch (error) {
-            this.asyncOperationError = error instanceof Error ? error : new Error(String(error));
-            this.rollBack();
-            // nothing happened, so the move must not show up in the history
-            useUndoRedoStore(this.partialWorkflow.id).removeAction(this);
-        } finally {
-            this.asyncOperationDone.value = true;
-        }
-    }
-
-    /** Undo whichever sub-actions already ran */
-    rollBack() {
-        this.insertSubworkflowSubAction?.undo();
-        this.deleteSelectionSubAction?.undo();
-        this.insertSubworkflowSubAction = undefined;
-        this.deleteSelectionSubAction = undefined;
-
-        if (this.createdWorkflowId) {
-            // best effort; the move already failed and the editor is restored
-            this.services.deleteWorkflow(this.createdWorkflowId).catch(() => {});
-            this.createdWorkflowId = undefined;
-        }
-    }
-
-    async extract() {
+    run() {
         const { steps: stepIds, comments: commentIds } = this.movedIds;
+        const { workflow, module } = this.subworkflow;
 
         const aabb = boundingBoxOf(
             stepIds.map((id) => ensureDefined(this.stepStore.getStep(id))),
@@ -668,14 +633,10 @@ export class ExtractSubworkflowAction extends UndoRedoAction {
             }),
         );
 
-        const deleteSelectionSubAction = new DeleteSelectionAction(this.partialWorkflow.id, this.movedIds);
-
-        const newWf = await this.services.createWorkflow(this.partialWorkflow);
-        this.createdWorkflowId = newWf.id;
-
-        const insertSubworkflowSubAction = new InsertStepAction(this.stepStore, this.stateStore, {
-            contentId: newWf.latest_workflow_id,
-            name: newWf.name,
+        this.deleteSelectionSubAction = new DeleteSelectionAction(this.partialWorkflow.id, this.movedIds);
+        this.insertSubworkflowSubAction = new InsertStepAction(this.stepStore, this.stateStore, {
+            contentId: workflow.latest_workflow_id,
+            name: workflow.name,
             type: "subworkflow",
             position: {
                 top: aabb.y + aabb.height / 2.0 - this.subworkflowPositionOffset.top,
@@ -683,41 +644,27 @@ export class ExtractSubworkflowAction extends UndoRedoAction {
             },
         });
 
-        // assign only once run, so `rollBack` undoes just what was applied
-        deleteSelectionSubAction.run();
-        this.deleteSelectionSubAction = deleteSelectionSubAction;
-        insertSubworkflowSubAction.run();
-        this.insertSubworkflowSubAction = insertSubworkflowSubAction;
-        const stepData = insertSubworkflowSubAction.getNewStepData();
-
-        const response = await getModule(
-            { name: newWf.name, type: "subworkflow", content_id: newWf.latest_workflow_id },
-            stepData.id,
-            this.stateStore.setLoadingState,
-        );
+        this.deleteSelectionSubAction.run();
+        this.insertSubworkflowSubAction.run();
+        const stepData = this.insertSubworkflowSubAction.getNewStepData();
 
         const updatedStep = {
             ...stepData,
-            tool_state: response.tool_state,
-            inputs: response.inputs,
-            outputs: response.outputs,
-            config_form: response.config_form,
+            tool_state: module.tool_state,
+            inputs: module.inputs,
+            outputs: module.outputs,
+            config_form: module.config_form,
             workflow_outputs: parentWorkflowOutputs,
         };
 
         this.stepStore.updateStep(updatedStep);
-        insertSubworkflowSubAction.updateStepData = updatedStep;
+        this.insertSubworkflowSubAction.updateStepData = updatedStep;
         this.stateStore.activeNodeId = stepData.id;
 
-        await nextTick();
         this.reconnect();
     }
 
     undo() {
-        if (this.asyncOperationError) {
-            return;
-        }
-
         assertDefined(this.insertSubworkflowSubAction);
         assertDefined(this.deleteSelectionSubAction);
 
@@ -726,14 +673,10 @@ export class ExtractSubworkflowAction extends UndoRedoAction {
     }
 
     redo() {
-        if (this.asyncOperationError) {
-            return;
-        }
-
         assertDefined(this.insertSubworkflowSubAction);
         assertDefined(this.deleteSelectionSubAction);
 
-        // same order as `extract`: the subworkflow step may reuse the id of a deleted selected step
+        // same order as `run`: the subworkflow step may reuse the id of a deleted selected step
         this.deleteSelectionSubAction.redo();
         this.insertSubworkflowSubAction.redo();
 

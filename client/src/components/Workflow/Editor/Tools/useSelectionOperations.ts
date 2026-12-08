@@ -1,4 +1,3 @@
-import { until } from "@vueuse/core";
 import { computed, inject, type Ref, unref } from "vue";
 
 import type {
@@ -6,6 +5,7 @@ import type {
     OutputReconnectionMap,
 } from "@/components/Workflow/Editor/modules/convertOpenConnections";
 import { buildPartialWorkflow, type PartialWorkflow } from "@/components/Workflow/Editor/modules/extractSubworkflow";
+import { getModule } from "@/components/Workflow/Editor/modules/services";
 import { Services } from "@/components/Workflow/services";
 import { useWorkflowStores } from "@/composables/workflowStores";
 
@@ -73,19 +73,28 @@ export function useSelectionOperations() {
         outputReconnectionMap: OutputReconnectionMap,
         movedIds: SelectionIds,
     ) {
-        const action = new ExtractSubworkflowAction(
-            partialWorkflow,
-            inputReconnectionMap,
-            outputReconnectionMap,
-            movedIds,
-        );
-        undoRedoStore.applyAction(action);
+        // the server work comes first, so a failure leaves the editor untouched
+        const workflow = await services.createWorkflow(partialWorkflow);
 
-        await until(() => action.asyncOperationDone.value).toBe(true);
-
-        if (action.asyncOperationError) {
-            throw action.asyncOperationError;
+        let module;
+        try {
+            module = await getModule(
+                { name: workflow.name, type: "subworkflow", content_id: workflow.latest_workflow_id },
+                undefined,
+                () => {},
+            );
+        } catch (error) {
+            // best effort; the workflow is useless without its step in the parent
+            services.deleteWorkflow(workflow.id).catch(() => {});
+            throw error;
         }
+
+        undoRedoStore.applyAction(
+            new ExtractSubworkflowAction(partialWorkflow, inputReconnectionMap, outputReconnectionMap, movedIds, {
+                workflow,
+                module,
+            }),
+        );
     }
 
     return {

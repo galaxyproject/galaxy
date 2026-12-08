@@ -31,6 +31,8 @@ const props = defineProps<{
     inputMap: InputReconnectionMap;
     outputMap: OutputReconnectionMap;
     expandedSteps: Set<number>;
+    /** The sub-workflow is being created; the modal stays open and locked, which keeps the canvas uneditable */
+    busy?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -208,8 +210,12 @@ defineExpose({
     <GModal
         id="selection-to-workflow-review-modal"
         v-model:show="visible"
-        :ok-disabled="!canCreate"
-        ok-disabled-title="Fix the workflow name and input/output labels first"
+        :ok-disabled="!canCreate || props.busy"
+        :ok-disabled-title="
+            props.busy ? 'Creating the sub-workflow…' : 'Fix the workflow name and input/output labels first'
+        "
+        :cancel-disabled="props.busy"
+        :close-on-ok="false"
         title="Review extracted Sub-Workflow"
         confirm
         ok-text="Create Subworkflow"

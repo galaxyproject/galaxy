@@ -1,9 +1,7 @@
-import { until } from "@vueuse/core";
 import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { toRaw } from "vue";
 
-import { getModule } from "@/components/Workflow/Editor/modules/services";
 import { LazyUndoRedoAction, type UndoRedoAction, useUndoRedoStore } from "@/stores/undoRedoStore";
 import { useConnectionStore } from "@/stores/workflowConnectionStore";
 import { useWorkflowCommentStore } from "@/stores/workflowEditorCommentStore";
@@ -38,6 +36,7 @@ import {
     AddToSelectionAction,
     ClearSelectionAction,
     CopyIntoWorkflowAction,
+    type CreatedSubworkflow,
     DeleteSelectionAction,
     DuplicateSelectionAction,
     ExtractSubworkflowAction,
@@ -45,14 +44,6 @@ import {
     LazySetValueAction,
     RemoveFromSelectionAction,
 } from "./workflowActions";
-
-vi.mock("@/components/Workflow/services", () => ({
-    Services: class {
-        createWorkflow = vi.fn(async () => ({ id: "stored-sub-id", name: "Sub", latest_workflow_id: "sub-id" }));
-        deleteWorkflow = vi.fn(async () => ({}));
-    },
-}));
-vi.mock("@/components/Workflow/Editor/modules/services", () => ({ getModule: vi.fn() }));
 
 const workflowId = "mock-workflow";
 
@@ -267,10 +258,13 @@ describe("Workflow Undo Redo Actions", () => {
                 annotation: "",
             });
 
-            async function applyExtract(moved = partialWorkflow()) {
-                const action = new ExtractSubworkflowAction(moved, [], [], { steps: [2], comments: [] });
+            type SubworkflowModule = CreatedSubworkflow["module"];
+            const emptyModule: SubworkflowModule = { tool_state: {}, inputs: [], outputs: [], config_form: {} };
+
+            function applyExtract(moved = partialWorkflow(), module = emptyModule) {
+                const subworkflow = { workflow: { name: "Sub", latest_workflow_id: "sub-id" }, module };
+                const action = new ExtractSubworkflowAction(moved, [], [], { steps: [2], comments: [] }, subworkflow);
                 undoRedoStore.applyAction(action);
-                await until(() => action.asyncOperationDone.value).toBe(true);
                 return action;
             }
 
@@ -281,11 +275,10 @@ describe("Workflow Undo Redo Actions", () => {
                 stateStore.setStepMultiSelected(2, true);
             });
 
-            it("undoes and redoes when the subworkflow reuses a deleted step's id", async () => {
-                vi.mocked(getModule).mockResolvedValue({ tool_state: {}, inputs: [], outputs: [], config_form: {} });
+            it("undoes and redoes when the subworkflow reuses a deleted step's id", () => {
                 const before = getWorkflowSnapshot(workflow);
 
-                await applyExtract();
+                applyExtract();
                 expect(stepStore.steps[2]?.type).toBe("subworkflow");
                 const after = getWorkflowSnapshot(workflow);
 
@@ -295,19 +288,14 @@ describe("Workflow Undo Redo Actions", () => {
                 expect(getWorkflowSnapshot(workflow)).toEqual(after);
             });
 
-            it("keeps the parent's workflow outputs of moved steps on the subworkflow step", async () => {
+            it("keeps the parent's workflow outputs of moved steps on the subworkflow step", () => {
                 stepStore.updateStep({
                     ...stepStore.steps[2]!,
                     workflow_outputs: [{ output_name: "out_file1", label: "final" }],
                 });
-                vi.mocked(getModule).mockResolvedValue({
-                    tool_state: {},
-                    inputs: [],
-                    outputs: [{ name: "final", extensions: ["input"], optional: false }],
-                    config_form: {},
-                });
+                const module = { ...emptyModule, outputs: [{ name: "final", extensions: ["input"], optional: false }] };
 
-                await applyExtract();
+                applyExtract(partialWorkflow(), module);
                 expect(stepStore.steps[2]?.workflow_outputs).toEqual([{ output_name: "final", label: "final" }]);
 
                 undoRedoStore.undo();
@@ -315,81 +303,24 @@ describe("Workflow Undo Redo Actions", () => {
                 expect(stepStore.steps[2]?.workflow_outputs).toEqual([{ output_name: "final", label: "final" }]);
             });
 
-            it("keeps the parent's label for an output renamed in the review", async () => {
+            it("keeps the parent's label for an output renamed in the review", () => {
                 const parentStep = {
                     ...stepStore.steps[2]!,
                     workflow_outputs: [{ output_name: "out_file1", label: "final" }],
                 };
                 stepStore.updateStep(parentStep);
-                vi.mocked(getModule).mockResolvedValue({
-                    tool_state: {},
-                    inputs: [],
+                const module = {
+                    ...emptyModule,
                     outputs: [{ name: "renamed", extensions: ["input"], optional: false }],
-                    config_form: {},
-                });
+                };
                 const renamedInReview = {
                     ...partialWorkflow(),
                     steps: { 2: { ...parentStep, workflow_outputs: [{ output_name: "out_file1", label: "renamed" }] } },
                 };
 
-                await applyExtract(renamedInReview);
+                applyExtract(renamedInReview, module);
 
                 expect(stepStore.steps[2]?.workflow_outputs).toEqual([{ output_name: "renamed", label: "final" }]);
-            });
-
-            it("ignores undo while the move is still running", async () => {
-                let finishModule: (value: unknown) => void = () => {};
-                vi.mocked(getModule).mockReturnValue(new Promise((resolve) => (finishModule = resolve)) as never);
-                const before = getWorkflowSnapshot(workflow);
-
-                const action = new ExtractSubworkflowAction(partialWorkflow(), [], [], { steps: [2], comments: [] });
-                undoRedoStore.applyAction(action);
-                await until(() => stepStore.steps[2]?.type === "subworkflow").toBe(true);
-                const duringMove = getWorkflowSnapshot(workflow);
-
-                undoRedoStore.undo();
-                expect(getWorkflowSnapshot(workflow)).toEqual(duringMove);
-
-                finishModule({ tool_state: {}, inputs: [], outputs: [], config_form: {} });
-                await until(() => action.asyncOperationDone.value).toBe(true);
-                undoRedoStore.undo();
-                expect(getWorkflowSnapshot(workflow)).toEqual(before);
-            });
-
-            it("stops rolling back at a move that is still running", async () => {
-                undoRedoStore.applyAction(
-                    new AddToSelectionAction(commentStore, stateStore, { comments: [], steps: [2] }),
-                );
-                // the store keeps actions as reactive proxies, so take the entry the history panel would pass
-                const earlierAction = undoRedoStore.undoActionStack.at(-1);
-                expect(earlierAction).toBeDefined();
-
-                vi.mocked(getModule).mockReturnValue(new Promise(() => {}) as never);
-                undoRedoStore.applyAction(
-                    new ExtractSubworkflowAction(partialWorkflow(), [], [], { steps: [2], comments: [] }),
-                );
-                await until(() => stepStore.steps[2]?.type === "subworkflow").toBe(true);
-                const duringMove = getWorkflowSnapshot(workflow);
-
-                undoRedoStore.rollBackTo(earlierAction as UndoRedoAction);
-
-                expect(getWorkflowSnapshot(workflow)).toEqual(duringMove);
-            });
-
-            it("rolls back, records the error and leaves the undo history when it fails", async () => {
-                vi.mocked(getModule).mockRejectedValue(new Error("module failed"));
-                const before = getWorkflowSnapshot(workflow);
-                const undoStackLength = undoRedoStore.undoStackLength;
-
-                const action = await applyExtract();
-
-                expect(action.asyncOperationError?.message).toBe("module failed");
-                expect(action.services.deleteWorkflow).toHaveBeenCalledWith("stored-sub-id");
-                expect(undoRedoStore.undoStackLength).toBe(undoStackLength);
-                expect(getWorkflowSnapshot(workflow)).toEqual(before);
-                undoRedoStore.undo();
-                undoRedoStore.redo();
-                expect(getWorkflowSnapshot(workflow)).toEqual(before);
             });
         });
     });

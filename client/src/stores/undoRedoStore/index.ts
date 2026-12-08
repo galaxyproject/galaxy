@@ -1,4 +1,4 @@
-import { computed, ref, toRaw, watch } from "vue";
+import { computed, ref, watch } from "vue";
 
 import { useClamp, useStep } from "@/composables/math";
 import { useUserLocalStorage } from "@/composables/userLocalStorage";
@@ -52,11 +52,6 @@ export const useUndoRedoStore = defineScopedStore("undoRedoStore", () => {
 
     function undo() {
         flushLazyAction();
-
-        if (undoActionStack.value.at(-1)?.isPending) {
-            return;
-        }
-
         const action = undoActionStack.value.pop();
 
         if (action !== undefined) {
@@ -66,10 +61,6 @@ export const useUndoRedoStore = defineScopedStore("undoRedoStore", () => {
     }
 
     function redo() {
-        if (redoActionStack.value.at(-1)?.isPending) {
-            return;
-        }
-
         const action = redoActionStack.value.pop();
 
         if (action !== undefined) {
@@ -89,13 +80,6 @@ export const useUndoRedoStore = defineScopedStore("undoRedoStore", () => {
             deletedActions.value.push(action?.name ?? "unnamed action");
             action?.destroy();
         }
-    }
-
-    /** drops an action from the history without undoing it, for an action that rolled itself back */
-    function removeAction(action: UndoRedoAction) {
-        const raw = toRaw(action);
-        undoActionStack.value = undoActionStack.value.filter((stacked) => toRaw(stacked) !== raw);
-        redoActionStack.value = redoActionStack.value.filter((stacked) => toRaw(stacked) !== raw);
     }
 
     function clearRedoStack() {
@@ -197,8 +181,7 @@ export const useUndoRedoStore = defineScopedStore("undoRedoStore", () => {
             throw new ActionOutOfBoundsError(action, "undo");
         }
 
-        // stop at a pending action, which undo leaves in place
-        while (nextRedoAction.value !== action && !undoActionStack.value.at(-1)?.isPending) {
+        while (nextRedoAction.value !== action) {
             undo();
         }
     }
@@ -211,8 +194,7 @@ export const useUndoRedoStore = defineScopedStore("undoRedoStore", () => {
             throw new ActionOutOfBoundsError(action, "redo");
         }
 
-        // stop at a pending action, which redo leaves in place
-        while (nextUndoAction.value !== action && !redoActionStack.value.at(-1)?.isPending) {
+        while (nextUndoAction.value !== action) {
             redo();
         }
     }
@@ -228,7 +210,6 @@ export const useUndoRedoStore = defineScopedStore("undoRedoStore", () => {
         undo,
         redo,
         applyAction,
-        removeAction,
         action,
         applyLazyAction,
         clearLazyAction,

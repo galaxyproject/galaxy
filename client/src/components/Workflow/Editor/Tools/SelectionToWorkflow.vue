@@ -142,18 +142,23 @@ function onRenameOutputExtract(id: number, name: string, to: string) {
     output.label = to;
 }
 
+const creatingSubworkflow = ref(false);
+
 async function onOkExtract() {
     const { partialWorkflow, inputReconnectionMap, outputReconnectionMap, movedIds } = ensureDefined(
         workflowExtractionData.value,
     );
 
+    creatingSubworkflow.value = true;
     try {
         await moveSelectionToSubworkflow(partialWorkflow, inputReconnectionMap, outputReconnectionMap, movedIds);
+        workflowExtractionData.value = null;
     } catch (error) {
+        // the review stays open, so it can be retried or cancelled
         console.error(error);
         Toast.error(errorMessageAsString(error), "Failed to create sub-workflow");
     } finally {
-        workflowExtractionData.value = null;
+        creatingSubworkflow.value = false;
     }
 }
 
@@ -237,6 +242,7 @@ function onConfirmToWorkflow() {
             :input-map="workflowExtractionData.inputReconnectionMap"
             :output-map="workflowExtractionData.outputReconnectionMap"
             :expanded-steps="workflowExtractionData.expandedSteps"
+            :busy="creatingSubworkflow"
             @ok="onOkExtract"
             @rename="onRenameExtract"
             @cancel="onCancelExtract"
