@@ -44,6 +44,7 @@ import FormSelection from "../FormSelection.vue";
 import FormSelectionPreference from "../FormSelectionPreference.vue";
 import FormDataContextButtons from "./FormDataContextButtons.vue";
 import FormDataExtensions from "./FormDataExtensions.vue";
+import FormDataSampleSheetSummary from "./FormDataSampleSheetSummary.vue";
 import FormDataWorkflowRunTabs from "./FormDataWorkflowRunTabs.vue";
 import GAlert from "@/components/BaseComponents/GAlert.vue";
 import FormSelect from "@/components/Form/Elements/FormSelect.vue";
@@ -976,6 +977,19 @@ function canAcceptSrc(
     }
 }
 
+/** The selected collection, when this input takes a sample sheet and one is used directly */
+const selectedSampleSheetId = computed(() => {
+    if (props.type !== "data_collection" || !props.collectionTypes?.some((t) => t.startsWith("sample_sheet"))) {
+        return null;
+    }
+    const values = currentValue.value ?? [];
+    const [single] = values;
+    if (values.length !== 1 || !single || single.src !== SOURCE.COLLECTION || single.map_over_type) {
+        return null;
+    }
+    return single.id;
+});
+
 const collectionTypesWithBuilders: CollectionBuilderType[] = [
     "list",
     "list:paired",
@@ -1290,6 +1304,8 @@ const noOptionsWarningMessage = computed(() => {
                 :show-multi-button="formSelectionPreference.showMultiButton"
                 @use-many="setFormSelectionUseMany" />
         </div>
+
+        <FormDataSampleSheetSummary v-if="selectedSampleSheetId" :collection-id="selectedSampleSheetId" />
 
         <div :class="{ 'd-flex justify-content-between': props.workflowRun }">
             <div v-if="showBatchInfo">
