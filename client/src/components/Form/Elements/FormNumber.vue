@@ -10,9 +10,14 @@
             @dismissed="resetAlert"
             @dismiss-count-down="($event) => (dismissCountDown = $event)">
             {{ errorMessage }}
-            <BProgress :max="dismissSecs" :value="dismissCountDown" height="4px" class="mt-1">
-                <BProgressBar :value="dismissCountDown" variant="info" />
-            </BProgress>
+            <GProgress
+                aria-label="Time until this message closes"
+                class="mt-1"
+                height="4px"
+                variant="info"
+                :max="dismissSecs"
+                :show-progress="false"
+                :value="dismissCountDown" />
         </GAlert>
         <GAlert
             v-else-if="outOfRangeWarning"
@@ -46,20 +51,20 @@
 </template>
 
 <script>
-import { BCol, BFormInput, BProgress, BProgressBar, BRow } from "bootstrap-vue";
+import { BCol, BFormInput, BRow } from "bootstrap-vue";
 
 import { isDefined } from "@/utils/validation";
 
 import GAlert from "@/components/BaseComponents/GAlert.vue";
+import GProgress from "@/components/BaseComponents/GProgress.vue";
 
 export default {
     components: {
         BCol,
         BFormInput,
-        BProgress,
-        BProgressBar,
         BRow,
         GAlert,
+        GProgress,
     },
     props: {
         modelValue: {
