@@ -1,8 +1,1 @@
-export {
-    formatBytes,
-    formatTokens,
-    type QuotaFormatter,
-    type QuotaUsage,
-    toQuotaUsage,
-    toTokenUsage,
-} from "./QuotaUsage";
+export { formatTokens, type QuotaUsage, toQuotaUsage, toTokenUsage } from "./QuotaUsage";

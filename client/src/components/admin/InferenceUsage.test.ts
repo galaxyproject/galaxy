@@ -165,7 +165,56 @@ describe("admin/InferenceUsage.vue", () => {
         expect(wrapper.find('[data-test-id="paging-range"]').exists()).toBe(false);
     });
 
-    it("shows an error alert when the API returns an error", async () => {
+    it("keeps paging within the applied date range until Apply is submitted", async () => {
+        vi.useFakeTimers();
+        vi.setSystemTime(new Date("2026-12-07T12:00:00Z"));
+
+        const requests: Array<Record<string, string | null>> = [];
+        server.use(
+            http.get("/api/inference_usage", ({ request, response }) => {
+                const url = new URL(request.url);
+                const offset = Number(url.searchParams.get("offset") ?? "0");
+                requests.push({
+                    start_date: url.searchParams.get("start_date"),
+                    end_date: url.searchParams.get("end_date"),
+                    offset: String(offset),
+                });
+                if (offset === 0) {
+                    return response(200).json([makeRow(0), makeRow(1), makeRow(2)]);
+                }
+                return response(200).json([makeRow(2)]);
+            }),
+        );
+
+        const wrapper = mount(InferenceUsage as object, {
+            props: { pageSize: 2 },
+            global: localVue,
+        });
+        await flushPromises();
+
+        await wrapper.get("#inference-start-date").setValue("2026-12-01");
+        await wrapper.get("#inference-end-date").setValue("2026-12-05");
+
+        await wrapper.get('[data-test-id="next-page"]').trigger("click");
+        await flushPromises();
+
+        expect(requests[1]).toEqual({
+            start_date: "2026-11-08",
+            end_date: "2026-12-07",
+            offset: "2",
+        });
+
+        await wrapper.get('[data-test-id="previous-page"]').trigger("click");
+        await flushPromises();
+
+        expect(requests[2]).toEqual({
+            start_date: "2026-11-08",
+            end_date: "2026-12-07",
+            offset: "0",
+        });
+    });
+
+    it("shows an error alert without empty state text when the API returns an error", async () => {
         server.use(
             http.get("/api/inference_usage", ({ response }) =>
                 response.untyped(
@@ -178,5 +227,6 @@ describe("admin/InferenceUsage.vue", () => {
         await flushPromises();
 
         expect(wrapper.text()).toContain("Usage is kept for 90 days; ask for fewer days.");
+        expect(wrapper.text()).not.toContain("No AI usage recorded for this date range.");
     });
 });

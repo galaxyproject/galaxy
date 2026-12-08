@@ -70,25 +70,55 @@ describe("QuotaUsage", () => {
         expect(formatTokens(12500)).toBe(`${(12500).toLocaleString()} tokens`);
     });
 
-    test("toTokenUsage formats quota and usage in tokens", () => {
+    test("toTokenUsage maps InferenceSourceUsage and treats a 0 budget as blocked rather than unlimited", () => {
         const limited = toTokenUsage({
-            quota_source_label: "openai",
-            quota_bytes: 50000,
-            total_disk_usage: 12500,
-            quota_percent: 25,
+            source: "openai",
+            requests: 4,
+            input_tokens: 10000,
+            output_tokens: 2500,
+            estimated: 0,
+            total_tokens: 12500,
+            daily_token_budget: 50000,
+            remaining_tokens: 37500,
+            budget_percent: 25,
         });
+        expect(limited.rawSourceLabel).toBe("openai");
         expect(limited.niceTotalDiskUsage).toBe(`${(12500).toLocaleString()} tokens`);
         expect(limited.niceQuota).toBe(`${(50000).toLocaleString()} tokens`);
+        expect(limited.quotaPercent).toBe(25);
         expect(limited.isUnlimited).toBe(false);
 
         const unlimited = toTokenUsage({
-            quota_source_label: "openai",
-            quota_bytes: null,
-            total_disk_usage: 1,
-            quota_percent: null,
+            source: "openai",
+            requests: 1,
+            input_tokens: 1,
+            output_tokens: 0,
+            estimated: 0,
+            total_tokens: 1,
+            daily_token_budget: null,
+            remaining_tokens: null,
+            budget_percent: null,
         });
         expect(unlimited.niceTotalDiskUsage).toBe("1 token");
         expect(unlimited.niceQuota).toBe("unlimited");
         expect(unlimited.isUnlimited).toBe(true);
+
+        const blocked = toTokenUsage({
+            source: null,
+            requests: 0,
+            input_tokens: 0,
+            output_tokens: 0,
+            estimated: 0,
+            total_tokens: 0,
+            daily_token_budget: 0,
+            remaining_tokens: 0,
+            budget_percent: 100,
+        });
+        expect(blocked.rawSourceLabel).toBeNull();
+        expect(blocked.niceTotalDiskUsage).toBe("0 tokens");
+        expect(blocked.niceQuota).toBe("0 tokens");
+        expect(blocked.quotaPercent).toBe(100);
+        expect(blocked.isUnlimited).toBe(false);
+        expect(blocked.isOverQuota).toBe(false);
     });
 });

@@ -46,6 +46,8 @@ function formatCount(value: number): string {
 const defaults = defaultDateRange();
 const startDate = ref(defaults.startDate);
 const endDate = ref(defaults.endDate);
+const appliedStartDate = ref(defaults.startDate);
+const appliedEndDate = ref(defaults.endDate);
 const offset = ref(0);
 const hasNextPage = ref(false);
 const rows = ref<InferenceUserUsageRow[]>([]);
@@ -79,8 +81,8 @@ async function loadUsage(): Promise<void> {
 
     try {
         const data = await fetchAdminInferenceUsage({
-            start_date: startDate.value || undefined,
-            end_date: endDate.value || undefined,
+            start_date: appliedStartDate.value || undefined,
+            end_date: appliedEndDate.value || undefined,
             limit: props.pageSize + 1,
             offset: offset.value,
         });
@@ -107,6 +109,8 @@ async function loadUsage(): Promise<void> {
 }
 
 function applyDateRange(): void {
+    appliedStartDate.value = startDate.value;
+    appliedEndDate.value = endDate.value;
     offset.value = 0;
     void loadUsage();
 }
@@ -161,7 +165,7 @@ onMounted(() => {
             compact
             striped
             hover
-            show-empty
+            :show-empty="!errorMessage"
             sort-by=""
             :local-sorting="false"
             :loading="loading"
@@ -171,7 +175,7 @@ onMounted(() => {
             data-test-id="admin-inference-usage-table">
             <template v-slot:empty>
                 <LoadingSpan v-if="loading" message="Loading AI usage" />
-                <GAlert v-else variant="info" show class="w-100 m-0">
+                <GAlert v-else-if="!errorMessage" variant="info" show class="w-100 m-0">
                     No AI usage recorded for this date range.
                 </GAlert>
             </template>

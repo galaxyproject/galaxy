@@ -13,7 +13,14 @@ const localVue = getLocalVue(true);
 
 vi.mock("@/composables/config", () => ({
     useConfig: vi.fn(() => ({
-        config: { value: { enable_quotas: true, tool_shed_urls: ["tool_shed_url"], version_major: "1.0.1" } },
+        config: {
+            value: {
+                enable_quotas: true,
+                tool_shed_urls: ["tool_shed_url"],
+                llm_api_configured: true,
+                version_major: "1.0.1",
+            },
+        },
         isConfigLoaded: true,
     })),
 }));
@@ -60,6 +67,11 @@ describe("AdminPanel", () => {
             {
                 name: "enable_quotas",
                 elementId: "#admin-link-quotas",
+                value: true,
+            },
+            {
+                name: "llm_api_configured",
+                elementId: "#admin-link-inference-usage",
                 value: true,
             },
         ];
@@ -110,7 +122,11 @@ describe("AdminPanel", () => {
         expect(local.attributes("href")).toBe("/galaxy/static/welcome.html");
     });
 
-    it("includes a link to AI Usage", () => {
+    it("includes a link to AI Usage when llm_api_configured is enabled", () => {
+        useConfig.mockImplementation(() => ({
+            config: { value: { llm_api_configured: true, version_major: "1.0.1" } },
+            isConfigLoaded: true,
+        }));
         const wrapper = createTarget();
         const link = wrapper.find("#admin-link-inference-usage");
         expect(link.exists()).toBe(true);
