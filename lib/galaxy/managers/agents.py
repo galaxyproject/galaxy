@@ -53,7 +53,7 @@ class AgentService:
             record_usage=partial(
                 self.inference_governance.record, user.id, AGENT, "session" if trans.galaxy_session else "api_key"
             ),
-            check_budget=partial(self.inference_governance.admit_model_call, user.id),
+            check_budget=self.inference_governance.job_budget_check(user.id),
         )
 
     async def execute_agent(

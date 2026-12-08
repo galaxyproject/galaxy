@@ -6051,9 +6051,10 @@
 
 :Description:
     Maximum number of input and output tokens per user and UTC day
-    across all AI agents and browser plugins. Checked before each
-    request, so concurrent requests can exceed it. Set to 0 for no
-    limit.
+    across all AI agents and browser plugins. Checked when a request
+    or agent job starts, and a started one finishes, so the one that
+    crosses the budget and concurrent ones can exceed it. Set to 0 for
+    no limit.
 :Default: ``0``
 :Type: int
 
@@ -6064,14 +6065,16 @@
 
 :Description:
     Daily token budgets for members of Galaxy groups, by group name,
-    e.g. ai_group_daily_token_budgets: { trainers: 500000, students:
-    20000 }. For a member of a listed group this replaces
-    ai_user_daily_token_budget. A user in several listed groups gets
-    the highest of their budgets, and 0 there means no limit. Users in
-    no listed group keep ai_user_daily_token_budget. Listing a group
-    with less than that lowers its members' budget. The
-    daily_token_budget of each source in inference_services still
-    applies.
+    e.g. ai_group_daily_token_budgets: { trainers: unlimited,
+    students: 20000, guests: 0 }. For a member of a listed group this
+    replaces ai_user_daily_token_budget. A user in several listed
+    groups gets the highest of their budgets: unlimited means no
+    limit, and 0 means no AI, unlike ai_user_daily_token_budget, where
+    0 means no limit. Users in no listed group keep
+    ai_user_daily_token_budget. Listing a group with less than that
+    lowers its members' budget. Groups are matched by name, and a
+    deleted group stops counting. The daily_token_budget of each
+    source in inference_services still applies.
 :Default: ``None``
 :Type: map
 

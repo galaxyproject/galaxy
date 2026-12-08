@@ -21,7 +21,8 @@ class InferenceSourceUsage(InferenceTokens):
     source: str | None = Field(..., description="The backend the tokens were spent on; null for all sources together.")
     total_tokens: int = Field(..., description="Input and output tokens, as the budgets count them.")
     daily_token_budget: int | None = Field(
-        None, description="Tokens allowed per UTC day; the lowest budget a service on this source sets. Null: none."
+        None,
+        description="Tokens allowed per UTC day: for all sources the user's own budget (0 when AI is blocked for them), for a source the lowest budget a service on it sets. Null: none.",
     )
     remaining_tokens: int | None = Field(None, description="Tokens left today under the budget. Null: no budget.")
     budget_percent: float | None = Field(None, description="Percent of the budget used today. Null: no budget.")

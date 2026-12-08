@@ -17777,7 +17777,7 @@ export interface components {
             budget_percent?: number | null;
             /**
              * Daily Token Budget
-             * @description Tokens allowed per UTC day; the lowest budget a service on this source sets. Null: none.
+             * @description Tokens allowed per UTC day: for all sources the user's own budget (0 when AI is blocked for them), for a source the lowest budget a service on it sets. Null: none.
              */
             daily_token_budget?: number | null;
             /**

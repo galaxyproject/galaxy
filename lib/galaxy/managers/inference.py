@@ -3,12 +3,19 @@
 import logging
 import math
 import time
+from collections.abc import (
+    Awaitable,
+    Callable,
+)
 from datetime import (
     date,
     timedelta,
 )
 from functools import partial
-from typing import Any
+from typing import (
+    Any,
+    NamedTuple,
+)
 from urllib.parse import urlparse
 
 import anyio
@@ -48,6 +55,18 @@ PLUGIN = "plugin"
 AGENT = "agent"
 DEFAULT_RATE_LIMITS = {PLUGIN: "30/minute"}
 RETENTION_DAYS = 90
+UNLIMITED = "unlimited"
+
+
+class _Usage(NamedTuple):
+    requests: int = 0
+    input_tokens: int = 0
+    output_tokens: int = 0
+    estimated: int = 0
+
+    @property
+    def total_tokens(self) -> int:
+        return self.input_tokens + self.output_tokens
 
 
 class InferenceGovernance:
@@ -75,7 +94,7 @@ class InferenceGovernance:
 
     def source(self, service: str) -> str:
         """Names the backend a service sends to: its ``source`` setting, else the host of its server."""
-        return str(self._backend_config(service, "source") or self._server(service))
+        return str(self._backend_config(service, "source") or self._server(service)[0])
 
     def _backend_config(self, service: str, key: str) -> Any:
         """Returns a setting that describes a server, such as ``source`` or ``daily_token_budget``.
@@ -93,12 +112,15 @@ class InferenceGovernance:
             return default.get(key)
         return None
 
-    def _server(self, service: str) -> str:
+    def _server(self, service: str) -> tuple[str, int | None]:
+        """The provider of ``anthropic:`` and ``google:`` models, else the host and port of the service's server."""
         provider = str(self.service_config(service, "model", self.config.ai_model) or "").split(":", 1)[0]
         if provider in ("anthropic", "google"):
-            return provider
-        base_url = self.service_config(service, "api_base_url", self.config.ai_api_base_url)
-        return urlparse(base_url or "https://api.openai.com/v1").hostname or ""
+            return provider, None
+        url = urlparse(
+            self.service_config(service, "api_base_url", self.config.ai_api_base_url) or "https://api.openai.com/v1"
+        )
+        return url.hostname or "", url.port
 
     async def admit(self, user: User, kind: str, service: str) -> None:
         """Runs ``check`` off the event loop."""
@@ -119,28 +141,54 @@ class InferenceGovernance:
                     raise error
         self.check_budget(user.id, service)
 
-    async def admit_model_call(self, user_id: int, service: str) -> None:
-        """Runs ``check_budget`` off the event loop."""
-        await anyio.to_thread.run_sync(partial(self.check_budget, user_id, service))
+    def job_budget_check(self, user_id: int) -> Callable[[str], Awaitable[None]]:
+        """Returns the check to run before each model call of one job: a source's budget, once per source.
+
+        ``check`` tests the user's own budget when the job starts. A started job is not cut off by its own tokens,
+        so it can end past a budget, and the next job is refused. A handoff to another source is still checked.
+        """
+        checked: set[str] = set()
+
+        async def check(service: str) -> None:
+            source = self.source(service)
+            if source not in checked:
+                await anyio.to_thread.run_sync(partial(self.check_source_budget, user_id, source))
+                checked.add(source)
+
+        return check
 
     def check_budget(self, user_id: int, service: str) -> None:
-        """Raises a 429 when the user's tokens today reach their own budget or the budget of the service's source.
+        """Raises a 403 when the user's groups block AI, and a 429 when the user's tokens today reach their own
+        budget or the budget of the service's source.
+        """
+        budget = self._user_budget(user_id)
+        if budget == 0:
+            raise InsufficientPermissionsException("AI is not available for your account.")
+        used = None
+        if budget is not None:
+            used = self._usage_today(user_id)
+            if sum(usage.total_tokens for usage in used.values()) >= budget:
+                raise self._budget_exhausted("Daily inference token budget exhausted.")
+        self.check_source_budget(user_id, self.source(service), used)
+
+    def check_source_budget(self, user_id: int, source: str, used: dict[str, _Usage] | None = None) -> None:
+        """Raises a 429 when the user's tokens today on the source reach its budget.
 
         A source's budget is the lowest ``daily_token_budget`` any service sending to it sets, so it caps them all.
         """
-        budget = self._user_budget(user_id)
-        if budget and self._tokens_today(user_id) >= budget:
-            raise self._budget_exhausted("Daily inference token budget exhausted.")
-        source = self.source(service)
         source_budget = self._source_budgets().get(source)
-        if source_budget:
-            if self._tokens_today(user_id, source) >= source_budget:
-                raise self._budget_exhausted(f"Daily inference token budget for {source} exhausted.")
+        if not source_budget:
+            return
+        if used is None:
+            used = self._usage_today(user_id)
+        if used.get(source, _Usage()).total_tokens >= source_budget:
+            raise self._budget_exhausted(f"Daily inference token budget for {source} exhausted.")
 
-    def _user_budget(self, user_id: int) -> int:
-        """The user's daily budget across all sources: the highest of their listed groups, else the global one.
+    def _user_budget(self, user_id: int) -> int | None:
+        """The user's daily budget across all sources, None for no limit.
 
-        0 means no limit and beats any other group value, as an unlimited storage quota does.
+        The highest budget among the user's groups in ``ai_group_daily_token_budgets`` replaces the global one;
+        there ``unlimited`` beats any number, and 0 means no AI.
         """
         group_budgets = getattr(self.config, "ai_group_daily_token_budgets", None)
         if group_budgets:
@@ -149,8 +197,8 @@ class InferenceGovernance:
                     group_budgets[name] for _, name in get_user_groups(session, user_id) if name in group_budgets
                 ]
             if matches:
-                return 0 if 0 in matches else max(matches)
-        return int(self.config.ai_user_daily_token_budget or 0)
+                return None if UNLIMITED in matches else max(matches)
+        return int(self.config.ai_user_daily_token_budget or 0) or None
 
     @staticmethod
     def _budget_exhausted(message: str) -> TooManyRequestsException:
@@ -160,15 +208,21 @@ class InferenceGovernance:
         error.retry_after = max(1, math.ceil((midnight - timestamp).total_seconds()))
         return error
 
-    def _tokens_today(self, user_id: int, source: str | None = None) -> int:
-        query = select(func.coalesce(func.sum(InferenceUsage.input_tokens + InferenceUsage.output_tokens), 0)).where(
-            InferenceUsage.user_id == user_id, InferenceUsage.day == now().date()
-        )
-        if source is not None:
-            query = query.where(InferenceUsage.source == source)
+    def _usage_today(self, user_id: int) -> dict[str, _Usage]:
+        """The user's usage today per source."""
         with self.model.new_session() as session:
-            total = session.scalar(query)
-        return int(total or 0)
+            rows = session.execute(
+                select(
+                    InferenceUsage.source,
+                    func.sum(InferenceUsage.requests),
+                    func.sum(InferenceUsage.input_tokens),
+                    func.sum(InferenceUsage.output_tokens),
+                    func.sum(InferenceUsage.estimated),
+                )
+                .where(InferenceUsage.user_id == user_id, InferenceUsage.day == now().date())
+                .group_by(InferenceUsage.source)
+            ).all()
+        return {source: _Usage(*(int(value or 0) for value in values)) for source, *values in rows}
 
     async def record(
         self,
@@ -252,24 +306,12 @@ class InferenceGovernance:
 
     def usage_today(self, user_id: int) -> list[InferenceSourceUsage]:
         """Returns the user's usage today on all sources together, then per source, with the budgets."""
-        with self.model.new_session() as session:
-            rows = session.execute(
-                select(
-                    InferenceUsage.source,
-                    func.sum(InferenceUsage.requests),
-                    func.sum(InferenceUsage.input_tokens),
-                    func.sum(InferenceUsage.output_tokens),
-                    func.sum(InferenceUsage.estimated),
-                )
-                .where(InferenceUsage.user_id == user_id, InferenceUsage.day == now().date())
-                .group_by(InferenceUsage.source)
-            ).all()
-        used = {row[0]: tuple(int(value or 0) for value in row[1:]) for row in rows}
+        used = self._usage_today(user_id)
         budgets = self._source_budgets()
-        everything = tuple(sum(values) for values in zip((0, 0, 0, 0), *used.values()))
-        result = [self._source_usage(None, everything, self._user_budget(user_id) or None)]
+        everything = _Usage(*(sum(column) for column in zip(_Usage(), *used.values())))
+        result = [self._source_usage(None, everything, self._user_budget(user_id))]
         for source in sorted(set(used) | set(budgets)):
-            result.append(self._source_usage(source, used.get(source, (0, 0, 0, 0)), budgets.get(source)))
+            result.append(self._source_usage(source, used.get(source, _Usage()), budgets.get(source)))
         return result
 
     def daily_usage(self, user_id: int, start: date | None, end: date | None) -> list[InferenceUsageRecord]:
@@ -348,19 +390,18 @@ class InferenceGovernance:
         return budgets
 
     @staticmethod
-    def _source_usage(source: str | None, used: tuple[int, ...], budget: int | None) -> InferenceSourceUsage:
-        requests, input_tokens, output_tokens, estimated = used
-        total = input_tokens + output_tokens
+    def _source_usage(source: str | None, used: _Usage, budget: int | None) -> InferenceSourceUsage:
+        total = used.total_tokens
         return InferenceSourceUsage(
             source=source,
-            requests=requests,
-            input_tokens=input_tokens,
-            output_tokens=output_tokens,
-            estimated=estimated,
+            requests=used.requests,
+            input_tokens=used.input_tokens,
+            output_tokens=used.output_tokens,
+            estimated=used.estimated,
             total_tokens=total,
             daily_token_budget=budget,
-            remaining_tokens=max(0, budget - total) if budget else None,
-            budget_percent=round(100 * total / budget, 1) if budget else None,
+            remaining_tokens=None if budget is None else max(0, budget - total),
+            budget_percent=None if budget is None else round(100 * total / budget, 1) if budget else 100.0,
         )
 
     @staticmethod
@@ -402,10 +443,10 @@ class InferenceGovernance:
                     raise ConfigurationError(
                         f"Invalid group name in ai_group_daily_token_budgets ({group!r}): quote it so it is read as text"
                     )
-                if not _is_budget(budget):
+                if budget != UNLIMITED and not _is_budget(budget):
                     raise ConfigurationError(
                         f"Invalid value for ai_group_daily_token_budgets.{group} ({budget!r}): "
-                        "expected a non-negative integer"
+                        f"expected a non-negative integer or {UNLIMITED}"
                     )
 
 
