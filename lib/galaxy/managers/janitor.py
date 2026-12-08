@@ -101,6 +101,11 @@ NOTICE_EXPIRES_AFTER = timedelta(days=30)
 WARNING_EXPIRY_MARGIN = timedelta(days=30)
 # How many users and histories a report lists by name.
 REPORT_LIST_LIMIT = 50
+# Made-up histories listed in sample messages: (id, name, days past stale, size in bytes).
+SAMPLE_HISTORIES = (
+    (0, "Example: RNA-seq analysis", 120, 2_400_000_000),
+    (0, "Example: variant calling", 45, 350_000_000),
+)
 WARNING_STATES = (HistoryJanitorState.warned, HistoryJanitorState.awaiting_rewarn)
 FAILED_EMAIL_STATUSES = (EmailStatus.failed.value, EmailStatus.skipped.value)
 
@@ -909,16 +914,12 @@ class HistoryJanitorManager:
         return notification
 
     def send_test_notification(self, user: User, kind: HistoryJanitorMessageKind) -> Notification:
-        """Send the calling admin a sample message of ``kind``, listing up to three of their own histories."""
+        """Send the calling admin a sample message of ``kind``, listing made-up example histories.
+
+        The examples are stale, with realistic sizes, so the sample reads like a real message.
+        Their links lead nowhere.
+        """
         now = util_now()
-        histories = list(
-            self.sa_session.scalars(
-                select(History)
-                .where(History.user_id == user.id, History.deleted.is_not(true()))
-                .order_by(History.id.desc())
-                .limit(3)
-            )
-        )
         scheduled = {
             "notice": None,
             "warning": now + timedelta(days=self.config.grace_days),
@@ -927,21 +928,13 @@ class HistoryJanitorManager:
         }[kind]
         items = [
             HistoryJanitorHistoryItem(
-                id=self.security.encode_id(history.id),
-                name=history.name or "Unnamed history",
-                update_time=history.update_time or now,
-                size=int(history.disk_size or 0),
+                id=self.security.encode_id(example_id),
+                name=name,
+                update_time=now - timedelta(days=self.config.stale_days + days_past_stale),
+                size=size,
                 scheduled_date=scheduled,
             )
-            for history in histories
-        ] or [
-            HistoryJanitorHistoryItem(
-                id=self.security.encode_id(0),
-                name="Example history",
-                update_time=now - timedelta(days=self.config.stale_days + 1),
-                size=1024**3,
-                scheduled_date=scheduled,
-            )
+            for example_id, name, days_past_stale, size in SAMPLE_HISTORIES
         ]
         content = HistoryJanitorNotificationContent(
             kind=kind,

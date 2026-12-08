@@ -652,6 +652,21 @@ class TestPruningAndReports(JanitorTestCase):
         assert report.startswith("History Janitor report for galaxy.test\n")
 
 
+class TestSampleMessages(JanitorTestCase):
+    def test_samples_list_stale_example_histories(self):
+        # The admin's own, freshly updated history must not appear in the sample.
+        self.stale_history(user=self.admin_user, age=timedelta(days=1), name="admin's real history")
+        for kind in ("notice", "warning", "reminder", "deleted"):
+            notification = self.janitor.send_test_notification(self.admin_user, kind)
+            histories = content(notification)["histories"]
+            assert [h["name"] for h in histories] == ["Example: RNA-seq analysis", "Example: variant calling"]
+            for history in histories:
+                assert datetime.fromisoformat(history["update_time"]) < util_now() - timedelta(days=STALE_DAYS)
+                assert history["size"] > 0
+                assert (history["scheduled_date"] is None) == (kind == "notice")
+        assert self.records() == []
+
+
 class TestLockAndDisabled(JanitorTestCase):
     def test_disabled_janitor_does_nothing(self):
         self.app.config.janitor_enabled = False
