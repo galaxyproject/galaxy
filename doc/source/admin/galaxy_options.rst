@@ -6079,24 +6079,6 @@
 :Type: map
 
 
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-``ai_model_daily_token_budgets``
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-:Description:
-    Daily token budgets per user for single models, by source and
-    model name, e.g. ai_model_daily_token_budgets: { freiburg: {
-    mistral-small-4-llmlb: 20000 } }. The source is the name usage
-    records and the storage dashboard show (the source setting of
-    inference_services, else the host of api_base_url). The model is
-    the name sent to the server, without an openai:, anthropic: or
-    google: prefix; an alias and the model behind it count separately.
-    0 means no limit. These apply together with the user's own and the
-    source's budgets.
-:Default: ``None``
-:Type: map
-
-
 ~~~~~~~~~~~~~~~~~~~~~~
 ``inference_services``
 ~~~~~~~~~~~~~~~~~~~~~~
@@ -6121,21 +6103,25 @@
     (default: the host of api_base_url). Plugins and agents accept
     daily_token_budget, tokens per user and UTC day on their source;
     the lowest budget on a source caps every service sending to it.
-    Set static_responses to a YAML file path to replace all LLM calls
-    with deterministic responses for testing: inference_services: {
-    static_responses: test/integration/static_agents.yml } Per-agent
-    or default-block ``structured_output_override: true|false`` beats
-    the model capability table -- see
-    ``agent_model_capabilities_file`` for the table's location and
-    contents. Per-agent or default-block ``retries`` sets the
-    pydantic-ai retry budget (tool calls and output validation); it
-    defaults to 3. Raise it if a model intermittently fails to produce
-    conforming output ("Exceeded maximum output retries").
-    custom_tool's producer keeps a budget of 0 because it runs its own
-    reflection loop; a shared ``default`` block does not change that
-    -- set ``custom_tool.retries`` explicitly to override it.
-    custom_tool also accepts ``quality_critic_enabled`` (default
-    false) to turn on the LLM clarity/idiomaticity critic, and
+    Plugins and agents accept model_daily_token_budget, tokens per
+    user and UTC day on their own model on their source; it caps that
+    model there for every service using it, and the lowest such budget
+    applies. Set static_responses to a YAML file path to replace all
+    LLM calls with deterministic responses for testing:
+    inference_services: { static_responses:
+    test/integration/static_agents.yml } Per-agent or default-block
+    ``structured_output_override: true|false`` beats the model
+    capability table -- see ``agent_model_capabilities_file`` for the
+    table's location and contents. Per-agent or default-block
+    ``retries`` sets the pydantic-ai retry budget (tool calls and
+    output validation); it defaults to 3. Raise it if a model
+    intermittently fails to produce conforming output ("Exceeded
+    maximum output retries"). custom_tool's producer keeps a budget of
+    0 because it runs its own reflection loop; a shared ``default``
+    block does not change that -- set ``custom_tool.retries``
+    explicitly to override it. custom_tool also accepts
+    ``quality_critic_enabled`` (default false) to turn on the LLM
+    clarity/idiomaticity critic, and
     ``container_recommendation_enabled`` (default false) to resolve
     the produced tool's container to a verified quay.io biocontainer.
     Container recommendation runs a dedicated container critic that

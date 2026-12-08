@@ -373,11 +373,10 @@ class TestAgentsApiBudgets(UsesFakeAIProvider, AgentIntegrationTestCase):
         cls._configure_fake_ai_provider(config)
         config["inference_services"] = {
             "error_analysis": {"source": "fake", "daily_token_budget": 100},
-            "router": {"source": "fake-router"},
+            "router": {"source": "fake-router", "model_daily_token_budget": 100},
         }
         config["ai_user_daily_token_budget"] = 1000
         config["ai_group_daily_token_budgets"] = {"ai-guests": 0, "ai-trainers": "unlimited"}
-        config["ai_model_daily_token_budgets"] = {"fake-router": {"fake_model": 100}}
 
     def test_source_budget_refused_over_http(self):
         self.fake_ai_provider.respond_tool_call(

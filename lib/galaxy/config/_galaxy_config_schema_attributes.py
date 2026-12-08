@@ -451,7 +451,6 @@ class GalaxyAppConfigurationAttributes:
     ai_model: str
     ai_user_daily_token_budget: int
     ai_group_daily_token_budgets: Any
-    ai_model_daily_token_budgets: Any
     inference_services: Any
     agent_model_capabilities_file: str
     gtn_database_path: str

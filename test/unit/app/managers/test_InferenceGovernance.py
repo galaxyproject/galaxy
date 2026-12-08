@@ -40,12 +40,11 @@ def _user(user_id=1):
     return Bunch(id=user_id)
 
 
-def _governance(inference_services=None, model=None, budget=0, group_budgets=None, model_budgets=None):
+def _governance(inference_services=None, model=None, budget=0, group_budgets=None):
     config = Bunch(
         inference_services=inference_services,
         ai_user_daily_token_budget=budget,
         ai_group_daily_token_budgets=group_budgets,
-        ai_model_daily_token_budgets=model_budgets,
         ai_model="model",
         ai_api_base_url="https://llm.example.org/v1",
     )
@@ -280,9 +279,15 @@ def test_job_checks_each_source_once(tmp_path):
 def test_model_budget(tmp_path):
     model, users = _model_with_users(tmp_path)
     governance = _governance(
-        {"router": {"source": "freiburg"}, "jupyterlite": {"source": "e-infra"}},
+        {
+            "router": {"source": "freiburg", "model": "qwen", "model_daily_token_budget": 100},
+            # The lowest budget on a model applies.
+            "history_agent": {"source": "freiburg", "model": "qwen", "model_daily_token_budget": 200},
+            "custom_tool": {"source": "freiburg", "model": "openai:big", "model_daily_token_budget": 50},
+            "olit": {"source": "freiburg", "model": "free", "model_daily_token_budget": 0},
+            "jupyterlite": {"source": "e-infra", "model": "qwen"},
+        },
         model=model,
-        model_budgets={"freiburg": {"qwen": 100, "free": 0}},
     )
 
     async def run():
@@ -293,15 +298,20 @@ def test_model_budget(tmp_path):
         with pytest.raises(TooManyRequestsException, match="qwen on freiburg"):
             governance.check_budget(users[0].id, "router", "qwen")
         with pytest.raises(TooManyRequestsException, match="qwen on freiburg"):
-            await governance.admit(_user(users[0].id), AGENT, "router", "qwen")
+            await governance.admit(_user(users[0].id), AGENT, "history_agent", "qwen")
         # Other models on the source, and 0, are not limited.
         governance.check_budget(users[0].id, "router", "mistral")
-        governance.check_budget(users[0].id, "router", "free")
+        governance.check_budget(users[0].id, "olit", "free")
+        # Agents record a model without its provider prefix.
+        await governance.record(users[0].id, AGENT, "session", "custom_tool", "big", 50, 0)
+        with pytest.raises(TooManyRequestsException, match="big on freiburg"):
+            governance.check_budget(users[0].id, "custom_tool", "big")
         usage = governance.usage_today(users[0].id)
         assert [(row.source, row.model, row.total_tokens, row.daily_token_budget) for row in usage] == [
-            (None, None, 600, None),
+            (None, None, 650, None),
             ("e-infra", None, 500, None),
-            ("freiburg", None, 100, None),
+            ("freiburg", None, 150, None),
+            ("freiburg", "big", 50, 50),
             ("freiburg", "qwen", 100, 100),
         ]
 
@@ -311,9 +321,11 @@ def test_model_budget(tmp_path):
 def test_job_checks_each_source_and_model_once(tmp_path):
     model, users = _model_with_users(tmp_path)
     governance = _governance(
-        {"router": {"source": "freiburg", "daily_token_budget": 5000}, "history_agent": {"source": "freiburg"}},
+        {
+            "router": {"source": "freiburg", "model": "small", "daily_token_budget": 5000},
+            "history_agent": {"source": "freiburg", "model": "big", "model_daily_token_budget": 100},
+        },
         model=model,
-        model_budgets={"freiburg": {"big": 100}},
     )
 
     async def run():
@@ -332,26 +344,11 @@ def test_job_checks_each_source_and_model_once(tmp_path):
     asyncio.run(run())
 
 
-def test_invalid_model_daily_token_budgets():
-    for budgets in (
-        {"freiburg": 100},
-        ["freiburg"],
-        {"freiburg": {"openai:gpt-4o": 100}},
-        {"freiburg": {"qwen": -1}},
-        {"freiburg": {"qwen": True}},
-        {"freiburg": {"qwen": "100"}},
-        {"freiburg": {2024: 100}},
-        {2024: {"qwen": 100}},
-    ):
-        with pytest.raises(ConfigurationError, match="ai_model_daily_token_budgets"):
-            _governance(model_budgets=budgets)
-    _governance(model_budgets={"freiburg": {"qwen": 0, "mistral/large": 5000}})
-
-
 def test_invalid_daily_token_budget():
-    for budget in (-1, "1000", 1.5, True):
-        with pytest.raises(ConfigurationError, match="daily_token_budget"):
-            _governance({"olit": {"daily_token_budget": budget}})
+    for key in ("daily_token_budget", "model_daily_token_budget"):
+        for budget in (-1, "1000", 1.5, True):
+            with pytest.raises(ConfigurationError, match=f"olit.{key}"):
+                _governance({"olit": {key: budget}})
 
 
 def _join(model, user, name, deleted=False):

@@ -57,7 +57,7 @@ AGENT = "agent"
 DEFAULT_RATE_LIMITS = {PLUGIN: "30/minute"}
 RETENTION_DAYS = 90
 UNLIMITED = "unlimited"
-# Agents record a model without these prefixes, so a budget for a prefixed name would never match.
+# Agents record a model without these prefixes.
 MODEL_PREFIXES = ("openai:", "anthropic:", "google:")
 _Key = tuple[str, str]
 
@@ -409,25 +409,40 @@ class InferenceGovernance:
             for user_id, email, model, source, requests, input_tokens, output_tokens, estimated in rows
         ]
 
-    def _source_budgets(self) -> dict[str, int]:
-        """The lowest daily_token_budget a configured service sets on each source."""
+    def _services(self) -> set[str]:
         inference_services = getattr(self.config, "inference_services", None)
         services = {"default"}
         if isinstance(inference_services, dict):
             services.update(name for name, block in inference_services.items() if isinstance(block, dict))
+        return services
+
+    def _source_budgets(self) -> dict[str, int]:
+        """The lowest daily_token_budget a configured service sets on each source."""
         budgets: dict[str, int] = {}
-        for service in services:
+        for service in self._services():
             if budget := self._backend_config(service, "daily_token_budget"):
                 source = self.source(service)
                 budgets[source] = min(budget, budgets.get(source, budget))
         return budgets
 
+    def model_name(self, service: str) -> str:
+        """The model a service sends to, as usage records name it: without a provider prefix."""
+        model = str(self.service_config(service, "model", self.config.ai_model) or "")
+        prefix = next((prefix for prefix in MODEL_PREFIXES if model.startswith(prefix)), "")
+        return model[len(prefix) :]
+
     def _model_budgets(self) -> dict[_Key, int]:
-        """The budgets of ``ai_model_daily_token_budgets``, per source and model; 0 means none."""
-        budgets = getattr(self.config, "ai_model_daily_token_budgets", None) or {}
-        return {
-            (source, model): budget for source, models in budgets.items() for model, budget in models.items() if budget
-        }
+        """The lowest model_daily_token_budget a service's own block sets on its model and source."""
+        inference_services = getattr(self.config, "inference_services", None)
+        if not isinstance(inference_services, dict):
+            return {}
+        budgets: dict[_Key, int] = {}
+        for service in self._services():
+            block = inference_services.get(service)
+            if isinstance(block, dict) and (budget := block.get("model_daily_token_budget")):
+                key = (self.source(service), self.model_name(service))
+                budgets[key] = min(budget, budgets.get(key, budget))
+        return budgets
 
     @staticmethod
     def _source_usage(
@@ -469,12 +484,13 @@ class InferenceGovernance:
                             raise ConfigurationError(
                                 f"Invalid value for inference_services.{name}.rate_limit ({rate_limit!r}): {e}"
                             ) from e
-                    budget = block.get("daily_token_budget")
-                    if budget is not None and not _is_budget(budget):
-                        raise ConfigurationError(
-                            f"Invalid value for inference_services.{name}.daily_token_budget ({budget!r}): "
-                            "expected a non-negative integer"
-                        )
+                    for key in ("daily_token_budget", "model_daily_token_budget"):
+                        budget = block.get(key)
+                        if budget is not None and not _is_budget(budget):
+                            raise ConfigurationError(
+                                f"Invalid value for inference_services.{name}.{key} ({budget!r}): "
+                                "expected a non-negative integer"
+                            )
         group_budgets = getattr(self.config, "ai_group_daily_token_budgets", None)
         if group_budgets is not None:
             if not isinstance(group_budgets, dict):
@@ -491,28 +507,6 @@ class InferenceGovernance:
                         f"Invalid value for ai_group_daily_token_budgets.{group} ({budget!r}): "
                         f"expected a non-negative integer or {UNLIMITED}"
                     )
-        model_budgets = getattr(self.config, "ai_model_daily_token_budgets", None)
-        if model_budgets is not None:
-            if not isinstance(model_budgets, dict) or not all(
-                isinstance(models, dict) for models in model_budgets.values()
-            ):
-                raise ConfigurationError(
-                    f"Invalid value for ai_model_daily_token_budgets ({model_budgets!r}): "
-                    "expected source names, each with model names and budgets"
-                )
-            for source, models in model_budgets.items():
-                for model, budget in models.items():
-                    name = f"ai_model_daily_token_budgets.{source}.{model}"
-                    if not isinstance(source, str) or not isinstance(model, str):
-                        raise ConfigurationError(f"Invalid name in {name}: quote it so it is read as text")
-                    if model.startswith(MODEL_PREFIXES):
-                        raise ConfigurationError(
-                            f"Invalid model name in {name}: usage is recorded without the provider prefix"
-                        )
-                    if not _is_budget(budget):
-                        raise ConfigurationError(
-                            f"Invalid value for {name} ({budget!r}): expected a non-negative integer"
-                        )
 
 
 def _sum(usages: Iterable[_Usage]) -> _Usage:

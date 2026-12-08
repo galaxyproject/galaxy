@@ -213,7 +213,6 @@ class TestAgentUnitMocked:
         self.mock_config.ai_api_base_url = "http://localhost:4000/v1/"
         self.mock_config.ai_user_daily_token_budget = 0
         self.mock_config.ai_group_daily_token_budgets = None
-        self.mock_config.ai_model_daily_token_budgets = None
         # Point at the shipped capability sample so _supports_structured_output
         # exercises the real table rather than the built-in fallback.
         self.mock_config.agent_model_capabilities_file = os.path.join(

@@ -485,10 +485,15 @@ class TestPluginsGovernance(FakeAIProviderTestCase):
         config["ai_model"] = "ai_model"
         config["visualization_plugins_directory"] = TEST_VISUALIZATION_PLUGINS_DIR
         config["inference_services"] = {
-            "jupyterlite": {"rate_limit": "3/minute", "user_attribution_enabled": True, "source": "fake-plugins"}
+            "jupyterlite": {
+                "rate_limit": "3/minute",
+                "user_attribution_enabled": True,
+                "source": "fake-plugins",
+                # Caps the global ai_model, which jupyterlite inherits.
+                "model_daily_token_budget": 4000,
+            }
         }
         config["ai_user_daily_token_budget"] = 5000
-        config["ai_model_daily_token_budgets"] = {"fake-plugins": {"ai_model": 4000}}
 
     def test_rate_limit_per_user_and_attribution(self):
         self.fake_ai_provider.respond_completion()

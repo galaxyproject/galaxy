@@ -4559,24 +4559,6 @@ mapping:
           regex;(.+):
             type: any
 
-      ai_model_daily_token_budgets:
-        type: map
-        required: false
-        desc: |
-          Daily token budgets per user for single models, by source and model name, e.g.
-          ai_model_daily_token_budgets: { freiburg: { mistral-small-4-llmlb: 20000 } }.
-          The source is the name usage records and the storage dashboard show (the source setting of
-          inference_services, else the host of api_base_url). The model is the name sent to the
-          server, without an openai:, anthropic: or google: prefix; an alias and the model behind it
-          count separately. 0 means no limit. These apply together with the user's own and the source's
-          budgets.
-        mapping:
-          regex;(.+):
-            type: map
-            mapping:
-              regex;(.+):
-                type: int
-
       inference_services:
         type: any
         required: false
@@ -4592,6 +4574,7 @@ mapping:
           Plugins and agents accept user_attribution_enabled, which sends the encoded user id as the OpenAI user field.
           Plugins and agents accept source, the name of their backend in usage records (default: the host of api_base_url).
           Plugins and agents accept daily_token_budget, tokens per user and UTC day on their source; the lowest budget on a source caps every service sending to it.
+          Plugins and agents accept model_daily_token_budget, tokens per user and UTC day on their own model on their source; it caps that model there for every service using it, and the lowest such budget applies.
           Set static_responses to a YAML file path to replace all LLM calls with
           deterministic responses for testing:
           inference_services: { static_responses: test/integration/static_agents.yml }
