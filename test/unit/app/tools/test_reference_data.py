@@ -17,7 +17,10 @@ from galaxy.model import (
     User,
 )
 from galaxy.model.unittest_utils import GalaxyDataTestApp
-from galaxy.tool_util.data import UserToolTableAccess
+from galaxy.tool_util.data import (
+    ToolDataTableConfigSource,
+    UserToolTableAccess,
+)
 from galaxy.tool_util.parameters import input_models_for_tool_source
 from galaxy.tool_util.parameters.factory import ParameterDefinitionError
 from galaxy.tool_util.parser import get_tool_source
@@ -52,6 +55,10 @@ TABLES = """<tables>
   <table name="no_paths" user_accessible="true">
     <columns>value, name</columns>
     <file path="{names_loc}" />
+  </table>
+  <table name="other_refs">
+    <columns>value, dbkey, name, path</columns>
+    <file path="{loc}" />
   </table>
 </tables>
 """
@@ -93,7 +100,7 @@ def app(tmp_path):
     return _app(tmp_path, ATTRIBUTE_ONLY)
 
 
-def _app(tmp_path, user_tool_access=None):
+def _app(tmp_path, user_tool_access=None, from_config_sources=False):
     loc = tmp_path / "refs.loc"
     loc.write_text("hg38\thg38\tHuman\t/refs/hg38/hg38.fa\nmm10\tmm10\tMouse\t/refs/mm10/mm10.fa\n")
     names_loc = tmp_path / "names.loc"
@@ -101,7 +108,15 @@ def _app(tmp_path, user_tool_access=None):
     config = tmp_path / "tables.xml"
     config.write_text(TABLES.format(loc=loc, names_loc=names_loc))
     app = ToolApp()
-    app.tool_data_tables = ToolDataTableManager(tmp_path, str(config), user_tool_access=user_tool_access)
+    if from_config_sources:
+        # The app loads its tables from config sources, so their reloads go through a staging manager.
+        app.tool_data_tables = ToolDataTableManager(
+            str(tmp_path),
+            config_sources=[ToolDataTableConfigSource(str(config))],
+            user_tool_access=user_tool_access,
+        )
+    else:
+        app.tool_data_tables = ToolDataTableManager(str(tmp_path), str(config), user_tool_access=user_tool_access)
     return app
 
 
@@ -186,8 +201,16 @@ def test_galaxy_config_denied_table_is_closed_to_user_tools(tmp_path, denied):
 
 
 def test_galaxy_config_denying_a_table_keeps_the_others_open(tmp_path):
-    app = _app(tmp_path, UserToolTableAccess(denied=["no_paths"]))
+    app = _app(tmp_path, UserToolTableAccess(denied=["other_refs"]))
+    assert _values(app, _tool(app, table="other_refs")) == []
     assert _values(app, _tool(app, table="closed_refs")) == ["hg38", "mm10"]
+
+
+def test_reloaded_table_stays_closed_when_denied(tmp_path):
+    app = _app(tmp_path, UserToolTableAccess(denied=["closed_refs"]), from_config_sources=True)
+    app.tool_data_tables.reload_tables(["closed_refs"])
+    assert _values(app, _tool(app, table="closed_refs")) == []
+    assert _values(app, _tool(app, table="other_refs")) == ["hg38", "mm10"]
 
 
 @pytest.mark.parametrize("denied", [["open_refs"], ["*"]], ids=["named", "star"])
