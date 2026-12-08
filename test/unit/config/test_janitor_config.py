@@ -211,3 +211,10 @@ def test_disabled_by_default_ignores_missing_prerequisites():
 
 def test_crontab_is_built_from_schedule():
     assert JanitorConfig(schedule="30 3 * * 2").crontab() is not None
+
+
+def test_text_settings_are_stripped_and_blank_means_unset():
+    config = JanitorConfig(notice_message="From **1 March**, histories go.\n", help_url="  ", exempt_group=" Keep ")
+    assert config.notice_message == "From **1 March**, histories go."
+    assert config.help_url is None
+    assert config.exempt_group == "Keep"

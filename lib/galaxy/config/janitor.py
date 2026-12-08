@@ -73,6 +73,14 @@ class JanitorConfig(BaseModel):
     report_emails: list[str] = Field(default_factory=list)
     help_url: str | None = None
 
+    @field_validator("notice_message", "help_url", "exempt_group")
+    @classmethod
+    def _strip_text(cls, value: str | None) -> str | None:
+        # YAML block scalars (notice_message: |) end with a newline; blank means unset.
+        if value is None:
+            return None
+        return value.strip() or None
+
     @field_validator("schedule")
     @classmethod
     def _schedule_is_cron(cls, value: str) -> str:
