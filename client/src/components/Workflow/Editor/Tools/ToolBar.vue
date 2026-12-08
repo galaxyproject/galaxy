@@ -139,15 +139,18 @@ useToolLogic();
 
 const { ctrl_1, ctrl_2, ctrl_3, ctrl_4, ctrl_5, ctrl_6, ctrl_7, ctrl_8, ctrl_9 } = useMagicKeys();
 
-whenever(ctrl_1!, () => (toolbarStore.currentTool = "pointer"));
-whenever(ctrl_2!, () => (toolbarStore.snapActive = !toolbarStore.snapActive));
-whenever(ctrl_3!, () => (toolbarStore.currentTool = "textComment"));
-whenever(ctrl_4!, () => (toolbarStore.currentTool = "markdownComment"));
-whenever(ctrl_5!, () => (toolbarStore.currentTool = "frameComment"));
-whenever(ctrl_6!, () => (toolbarStore.currentTool = "freehandComment"));
-whenever(ctrl_7!, () => (toolbarStore.currentTool = "freehandEraser"));
-whenever(ctrl_8!, () => (toolbarStore.currentTool = "boxSelect"));
-whenever(ctrl_9!, () => autoLayout());
+// an open modal dialog covers the canvas, so the canvas shortcuts wait until it closes
+const canUseCanvasKeys = () => !document.querySelector("dialog[open]");
+
+whenever(ctrl_1!, () => canUseCanvasKeys() && (toolbarStore.currentTool = "pointer"));
+whenever(ctrl_2!, () => canUseCanvasKeys() && (toolbarStore.snapActive = !toolbarStore.snapActive));
+whenever(ctrl_3!, () => canUseCanvasKeys() && (toolbarStore.currentTool = "textComment"));
+whenever(ctrl_4!, () => canUseCanvasKeys() && (toolbarStore.currentTool = "markdownComment"));
+whenever(ctrl_5!, () => canUseCanvasKeys() && (toolbarStore.currentTool = "frameComment"));
+whenever(ctrl_6!, () => canUseCanvasKeys() && (toolbarStore.currentTool = "freehandComment"));
+whenever(ctrl_7!, () => canUseCanvasKeys() && (toolbarStore.currentTool = "freehandEraser"));
+whenever(ctrl_8!, () => canUseCanvasKeys() && (toolbarStore.currentTool = "boxSelect"));
+whenever(ctrl_9!, () => canUseCanvasKeys() && autoLayout());
 
 const toggleVisibilityButtonTitle = computed(() => {
     if (toolbarVisible.value) {
