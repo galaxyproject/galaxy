@@ -166,8 +166,8 @@ def _tag_is_valid(name: str) -> bool:
 def invalid_selector_tags(path: str) -> List[str]:
     """The tag names in ``path`` lxml refuses as element names, in order (the rule of the collection's lint).
 
-    ``selector_is_valid`` doesn't see them all: lxml checks a step's tag name only when it compares it with an
-    element, so it never checks a step after one that selects nothing.
+    ``selector_is_valid`` doesn't see them: once ``{`` is refused, lxml's ElementPath checks no tag name, and one it
+    refuses (``inputs/9x``) just matches nothing.
     """
     return [name for name in selector_tags(path) if not _tag_is_valid(name)]
 
@@ -190,7 +190,8 @@ def _attribute_is_valid(name: str) -> bool:
 def invalid_selector_attributes(path: str) -> List[str]:
     """The attribute names in ``path``'s predicates lxml refuses to set, in order (the collection's lint's rule).
 
-    lxml checks one only when it reads that attribute of an element, so ``selector_is_valid`` doesn't see them.
+    ``selector_is_valid`` doesn't see them: once ``{`` is refused, lxml's ElementPath checks no attribute name, and one
+    it refuses (``[@9x]``) just matches nothing.
     """
     return [name for name in selector_attributes(path) if not _attribute_is_valid(name)]
 
