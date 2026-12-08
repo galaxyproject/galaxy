@@ -347,12 +347,7 @@ class LibraryDatasetsController(BaseGalaxyAPIController, UsesVisualizationMixin,
         """
         undelete = util.string_as_bool(kwd.get("undelete", False))
         library_dataset = self.ld_manager.get(trans, managers_base.decode_id(self.app, encoded_dataset_id))
-        current_user_roles = trans.get_current_user_roles()
-        allowed = trans.app.security_agent.can_modify_library_item(current_user_roles, library_dataset)
-        if (not allowed) and (not trans.user_is_admin):
-            raise exceptions.InsufficientPermissionsException(
-                "You do not have proper permissions to delete this dataset."
-            )
+        self.ld_manager.check_deletable(trans, library_dataset)
 
         if undelete:
             library_dataset.deleted = False

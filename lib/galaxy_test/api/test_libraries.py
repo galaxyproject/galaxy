@@ -338,6 +338,29 @@ class TestLibrariesApi(ApiTestCase):
         assert delete_response.json()["deleted"] is True
 
     @requires_new_library
+    def test_delete_dataset_folder_manager_without_dataset_modify_permission(self):
+        library, folder_id = self._new_folder_as_non_admin("DeleteDatasetFolderManager")
+        self._fetch_to_folder(folder_id, [{"src": "pasted", "paste_content": "1 2 3", "ext": "txt", "name": "a.txt"}])
+        library_dataset = self.library_populator.get_library_contents_with_path(library["id"], "/New Folder/a.txt")
+        role_id = self.library_populator.user_private_role_id()
+        permissions_response = self._post(
+            f"libraries/datasets/{library_dataset['id']}/permissions",
+            data={"action": "set_permissions", "manage_ids[]": role_id},
+            admin=True,
+            json=True,
+        )
+        self._assert_status_code_is(permissions_response, 200)
+        assert permissions_response.json()["modify_item_roles"] == []
+
+        with self._different_user():
+            delete_response = self._delete(f"libraries/datasets/{library_dataset['id']}")
+            self._assert_status_code_is(delete_response, 403)
+
+        delete_response = self._delete(f"libraries/datasets/{library_dataset['id']}")
+        self._assert_status_code_is(delete_response, 200)
+        assert delete_response.json()["deleted"] is True
+
+    @requires_new_library
     def test_fetch_nested_folder_non_admin_with_library_permissions(self):
         library, folder_id = self._new_folder_as_non_admin("FetchNestedFolderNonAdmin")
         nested_item = {"src": "pasted", "paste_content": "1 2 3", "ext": "txt", "name": "a.txt"}
