@@ -830,6 +830,8 @@ class ModelImportStore(metaclass=abc.ABCMeta):
             for sub_folder_attrs in folder_attrs.get("folders", []):
                 sub_folder = import_folder(sub_folder_attrs)
                 library_folder.add_folder(sub_folder)
+                if root_folder:
+                    object_import_tracker.library_items_added_to_existing_folders.append((library_folder, sub_folder))
 
             for ld_attrs in folder_attrs.get("datasets", []):
                 ld = model.LibraryDataset(
@@ -839,6 +841,8 @@ class ModelImportStore(metaclass=abc.ABCMeta):
                     ldda = object_import_tracker.lddas_by_key[ld_attrs["ldda"][object_key]]
                     ld.library_dataset_dataset_association = ldda
                 self._session_add(ld)
+                if root_folder:
+                    object_import_tracker.library_items_added_to_existing_folders.append((library_folder, ld))
 
             self.sa_session.commit()
             return library_folder
@@ -1479,6 +1483,10 @@ class ObjectImportTracker:
     dces_by_key: dict[ObjectKeyType, model.DatasetCollectionElement]
     dces_by_id: dict[int, model.DatasetCollectionElement]
     lddas_by_key: dict[ObjectKeyType, model.LibraryDatasetDatasetAssociation]
+    # Folders and datasets the import created directly in library folders that existed before, with those folders.
+    library_items_added_to_existing_folders: list[
+        tuple[model.LibraryFolder, Union[model.LibraryFolder, model.LibraryDataset]]
+    ]
     hda_copied_from_sinks: dict[ObjectKeyType, ObjectKeyType]
     hdca_copied_from_sinks: dict[ObjectKeyType, ObjectKeyType]
     jobs_by_key: dict[ObjectKeyType, model.Job]
@@ -1495,6 +1503,7 @@ class ObjectImportTracker:
         self.dces_by_key = {}
         self.dces_by_id = {}
         self.lddas_by_key = {}
+        self.library_items_added_to_existing_folders = []
         self.hda_copied_from_sinks = {}
         self.hdca_copied_from_sinks = {}
         self.jobs_by_key = {}

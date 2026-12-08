@@ -323,6 +323,63 @@ class TestLibrariesApi(ApiTestCase):
             assert hdas_target["elements"][0]["object_id"] == hda_id
 
     @requires_new_library
+    def test_delete_fetched_dataset_non_admin_with_library_permissions(self):
+        library, folder_id = self._new_folder_as_non_admin("DeleteFetchedDatasetNonAdmin")
+        self._fetch_to_folder(folder_id, [{"src": "pasted", "paste_content": "1 2 3", "ext": "txt", "name": "a.txt"}])
+        library_dataset = self.library_populator.get_library_contents_with_path(library["id"], "/New Folder/a.txt")
+        self._assert_user_can_modify_and_manage(library_dataset["id"])
+
+        with self._different_user():
+            delete_response = self._delete(f"libraries/datasets/{library_dataset['id']}")
+            self._assert_status_code_is(delete_response, 403)
+
+        delete_response = self._delete(f"libraries/datasets/{library_dataset['id']}")
+        self._assert_status_code_is(delete_response, 200)
+        assert delete_response.json()["deleted"] is True
+
+    @requires_new_library
+    def test_fetch_nested_folder_non_admin_with_library_permissions(self):
+        library, folder_id = self._new_folder_as_non_admin("FetchNestedFolderNonAdmin")
+        nested_item = {"src": "pasted", "paste_content": "1 2 3", "ext": "txt", "name": "a.txt"}
+        self._fetch_to_folder(
+            folder_id, [{"name": "Nested", "description": "Nested folder", "elements": [nested_item]}]
+        )
+        nested_folder = self.library_populator.get_library_contents_with_path(library["id"], "/New Folder/Nested")
+        role_id = self.library_populator.user_private_role_id()
+        permissions_response = self._get(f"folders/{nested_folder['id']}/permissions?scope=current", admin=True)
+        self._assert_status_code_is(permissions_response, 200)
+        permissions = permissions_response.json()
+        for role_list in ("add_library_item_role_list", "manage_folder_role_list", "modify_folder_role_list"):
+            assert [role[1] for role in permissions[role_list]] == [role_id]
+        library_dataset = self.library_populator.get_library_contents_with_path(
+            library["id"], "/New Folder/Nested/a.txt"
+        )
+        self._assert_user_can_modify_and_manage(library_dataset["id"])
+
+    def _new_folder_as_non_admin(self, library_name):
+        library = self.library_populator.new_library(library_name)
+        role_id = self.library_populator.user_private_role_id()
+        self.library_populator.set_item_permissions(library["id"], role_id)
+        folder_response = self._create_folder(library)
+        self._assert_status_code_is(folder_response, 200)
+        return library, folder_response.json()[0]["id"]
+
+    def _fetch_to_folder(self, folder_id, items):
+        history_id = self.dataset_populator.new_history()
+        destination = {"type": "library_folder", "library_folder_id": folder_id[1:]}
+        self.dataset_populator.fetch(
+            {"history_id": history_id, "targets": [{"destination": destination, "items": items}]}
+        )
+
+    def _assert_user_can_modify_and_manage(self, library_dataset_id):
+        role_id = self.library_populator.user_private_role_id()
+        response = self._get(f"libraries/datasets/{library_dataset_id}/permissions?scope=current", admin=True)
+        self._assert_status_code_is(response, 200)
+        permissions = response.json()
+        assert [role[1] for role in permissions["modify_item_roles"]] == [role_id]
+        assert [role[1] for role in permissions["manage_dataset_roles"]] == [role_id]
+
+    @requires_new_library
     def test_fetch_single_url_with_invalid_datatype(self):
         _, response = self.library_populator.fetch_single_url_to_folder("xxx", assert_ok=False)
         self._assert_status_code_is(response, 400)

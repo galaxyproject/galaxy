@@ -3292,6 +3292,16 @@ class LibraryPopulator:
         }
         self._set_permissions(library_id, permissions)
 
+    def set_item_permissions(self, library_id, role_id):
+        """Grant add, manage and modify permissions and leave the library accessible to everyone."""
+        permissions = {
+            "action": "set_permissions",
+            "add_ids[]": role_id,
+            "manage_ids[]": role_id,
+            "modify_ids[]": role_id,
+        }
+        self._set_permissions(library_id, permissions)
+
     def set_access_permission(self, library_id, role_id, action=None):
         self._set_single_permission(library_id, role_id, permission="access_ids[]", action=action)
 
