@@ -649,6 +649,7 @@ class TestPruningAndReports(JanitorTestCase):
         run = self.sweep(self.t0)
         report = self.janitor.build_report(run)
         assert "owner@example.org: 1 histories" in report
+        assert report.startswith("History Janitor report for galaxy.test\n")
 
 
 class TestLockAndDisabled(JanitorTestCase):

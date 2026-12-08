@@ -29,6 +29,7 @@ from typing import (
     Any,
     cast,
 )
+from urllib.parse import urlparse
 
 from sqlalchemy import (
     and_,
@@ -992,7 +993,7 @@ class HistoryJanitorManager:
                 errors.append(f"{r.kind} run {r.id} at {r.started_at:%Y-%m-%d %H:%M} UTC: {r.error}")
 
         lines = [
-            f"History Janitor report for {self.app_config.server_name or 'Galaxy'}",
+            f"History Janitor report for {self._site_name()}",
             f"Sweep {run.id} in {run.mode} mode, started {run.started_at:%Y-%m-%d %H:%M} UTC"
             + (" (manual run)" if run.manual else ""),
             f"Covers {len(process_runs)} recorded hourly process run(s) since "
@@ -1060,6 +1061,11 @@ class HistoryJanitorManager:
         if len(lines) <= 4:
             lines.append("Nothing to report.")
         return "\n".join(lines) + "\n"
+
+    def _site_name(self) -> str:
+        """The site's host name from galaxy_infrastructure_url, for the report."""
+        url = self.app_config.galaxy_infrastructure_url
+        return (urlparse(url).hostname if url else None) or "Galaxy"
 
     def _user_emails(self, user_ids: list[int]) -> list[str]:
         rows = self.sa_session.execute(select(User.id, User.email).where(User.id.in_(user_ids)))
