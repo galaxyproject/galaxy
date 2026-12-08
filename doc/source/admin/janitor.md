@@ -155,7 +155,7 @@ After each sweep (never after the hourly process task), the janitor emails a rep
 - histories warned, noticed, deleted and purged, and space reclaimed
 - email failures, users whose emails are failing, and histories that went ahead without email after their retries ran out
 - notifications left undispatched for more than 24 hours
-- any cap reached (`max_warnings_per_run`, `max_deletions_per_day`)
+- any cap reached (`max_warnings_per_run`, `max_deletions_per_day`), and how many histories due for deletion the cap is still holding back
 - records pruned
 
 Reports go to `report_emails`, falling back to `error_email_to`. If neither is set, the report is not sent and a warning is logged. Set `send_reports: false` to silence it. Either way, every run's summary is available from `GET /api/janitor/runs`.

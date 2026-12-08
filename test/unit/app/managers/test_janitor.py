@@ -386,6 +386,10 @@ class TestEnforceTimeline(JanitorTestCase):
         assert sum(bool(self.refreshed(h).deleted) for h in histories) == 2
         self.process(self.t0 + 15 * DAY + 2 * HOUR)
         assert sum(bool(self.refreshed(h).deleted) for h in histories) == 4
+        # Deferred 3, 3 and 1 times: the report gives the backlog left, not the sum.
+        report = self.janitor.build_report(self.sweep(self.t0 + 15 * DAY + 3 * HOUR))
+        assert "held back by max_deletions_per_day: 1\n" in report
+        assert "Histories deleted: 4\n" in report
         self.process(self.t0 + 16 * DAY + 3 * HOUR)
         assert sum(bool(self.refreshed(h).deleted) for h in histories) == 5
 

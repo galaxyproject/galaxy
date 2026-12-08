@@ -101,6 +101,7 @@ NOTICE_EXPIRES_AFTER = timedelta(days=30)
 WARNING_EXPIRY_MARGIN = timedelta(days=30)
 # How many users and histories a report lists by name.
 REPORT_LIST_LIMIT = 50
+DEFERRED_BY_CAP = "deletions_deferred_by_cap"
 # Made-up histories listed in sample messages: (id, name, days past stale, size in bytes).
 SAMPLE_HISTORIES = (
     (0, "Example: RNA-seq analysis", 120, 2_400_000_000),
@@ -758,7 +759,7 @@ class HistoryJanitorManager:
         due = self._recheck(due, stats, now, dry_run)
         if allowed is not None and len(due) > allowed:
             stats.deletion_cap_reached = True
-            stats.counts["deletions_deferred_by_cap"] += len(due) - allowed
+            stats.counts[DEFERRED_BY_CAP] += len(due) - allowed
             due = due[:allowed]
         if dry_run:
             stats.counts["would_delete"] += len(due)
@@ -976,6 +977,10 @@ class HistoryJanitorManager:
             stats = r.stats or {}
             for key, value in (stats.get("counts") or {}).items():
                 totals[key] += value
+            if r.kind == PROCESS:
+                # Deferred histories are deferred again at every run until the cap allows them, so
+                # summing would count them repeatedly: report the backlog left by the latest run.
+                totals[DEFERRED_BY_CAP] = (stats.get("counts") or {}).get(DEFERRED_BY_CAP, 0)
             for key, value in (stats.get("reconciled") or {}).items():
                 reconciled[key] += value
             failing.update(stats.get("failing_user_ids") or [])
@@ -1010,7 +1015,7 @@ class HistoryJanitorManager:
             ("email_failures", "Emails that failed or were skipped"),
             ("rewarn_queued", "Histories queued for a fresh warning after a bounced email"),
             ("undispatched_notifications", "Notifications undispatched after 24 hours"),
-            ("deletions_deferred_by_cap", "Deletions deferred by max_deletions_per_day"),
+            (DEFERRED_BY_CAP, "History deletions held back by max_deletions_per_day"),
             ("pruned_records", "Closed records pruned"),
             ("pruned_runs", "Run records pruned"),
             ("errors", "Errors"),
