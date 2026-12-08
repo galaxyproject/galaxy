@@ -19,9 +19,47 @@ export interface PartialWorkflow {
     annotation: string;
 }
 
+/**
+ * Builds a partial workflow from the given steps and comments. Open incoming connections become
+ * input steps, and with `convertOutputs` open outgoing ones become workflow outputs.
+ */
+export async function buildPartialWorkflow(
+    workflowId: string,
+    { steps: stepIds, comments: commentIds }: SelectionIds,
+    name: string,
+    { convertOutputs = true }: { convertOutputs?: boolean } = {},
+) {
+    const { commentStore, stepStore, searchStore } = useWorkflowStores(workflowId);
+
+    const comments = commentIds.map((id) =>
+        cloneRaw(ensureDefined(commentStore.commentsRecord[id])),
+    ) as WorkflowComment[];
+
+    const { stepArray, inputReconnectionMap, outputReconnectionMap } = await convertOpenConnections(
+        stepIds,
+        stepStore.steps,
+        searchStore,
+        { convertOutputs },
+    );
+
+    const stepEntriesWithFilteredInputs = removeOpenConnections(stepArray);
+
+    const steps = Object.fromEntries(stepEntriesWithFilteredInputs.map((step) => [step.id, step]));
+
+    const partialWorkflow: PartialWorkflow = {
+        comments,
+        steps,
+        name,
+        id: workflowId,
+        annotation: "",
+    };
+
+    return { partialWorkflow, inputReconnectionMap, outputReconnectionMap };
+}
+
 /** Builds the sub-workflow for the current selection without changing the editor */
 export async function extractSubworkflow(workflowId: string, name: string) {
-    const { stateStore, commentStore, stepStore, searchStore } = useWorkflowStores(workflowId);
+    const { stateStore, commentStore, stepStore } = useWorkflowStores(workflowId);
 
     // input steps stay in the parent workflow, keeping their connections, and feed the subworkflow instead
     const selectedStepIds = [...stateStore.multiSelectedStepIds];
@@ -39,30 +77,14 @@ export async function extractSubworkflow(workflowId: string, name: string) {
     const expandedSelection = getTraversedSelection(stepIds, stepStore.steps);
     const expandedSteps = new Set(expandedSelection.filter((id) => !stepIds.includes(id)));
 
-    const comments = commentIds.map((id) =>
-        cloneRaw(ensureDefined(commentStore.commentsRecord[id])),
-    ) as WorkflowComment[];
-
-    const { stepArray, inputReconnectionMap, outputReconnectionMap } = await convertOpenConnections(
-        expandedSelection,
-        stepStore.steps,
-        searchStore,
-    );
-
-    const stepEntriesWithFilteredInputs = removeOpenConnections(stepArray);
-
-    const steps = Object.fromEntries(stepEntriesWithFilteredInputs.map((step) => [step.id, step]));
-
-    const partialWorkflow: PartialWorkflow = {
-        comments,
-        steps,
-        name,
-        id: workflowId,
-        annotation: "",
-    };
-
     // what the move replaces: kept input steps stay in the parent, in-between steps go too
     const movedIds: SelectionIds = { steps: expandedSelection, comments: commentIds };
+
+    const { partialWorkflow, inputReconnectionMap, outputReconnectionMap } = await buildPartialWorkflow(
+        workflowId,
+        movedIds,
+        name,
+    );
 
     return {
         partialWorkflow,
