@@ -2622,14 +2622,13 @@ steps:
         editor.tool_bar.selection_to_workflow_copy.wait_for_and_click()
         editor.tool_bar.selection_to_workflow_confirm.wait_for_and_click()
 
-        self.sleep_for(self.wait_types.DATABASE_OPERATION)
-
-        # check new workflow
-        self.workflow_index_open()
-        self.workflow_index_search_for(new_workflow_name)
-        self.components.workflows.edit_button.wait_for_and_click()
-
-        self.workflow_editor_assert_connected("first_cat#out_file1", "second_cat#input1")
+        # the copy opens in a new tab
+        with self.visit_new_window():
+            self.workflow_editor_assert_connected("first_cat#out_file1", "second_cat#input1")
+            # the connection from outside the selection becomes a generated input
+            self.workflow_editor_assert_connected("Input Dataset 1#output", "first_cat#input1")
+            # checked once the workflow has loaded, so an empty canvas can't pass it
+            editor.node._(label="random_line_label").assert_absent()
 
     @selenium_test
     def test_selection_to_subworkflow(self):
