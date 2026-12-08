@@ -1,5 +1,5 @@
 import { createTestingPinia } from "@pinia/testing";
-import { getLocalVue } from "@tests/vitest/helpers";
+import { getLocalVue, withPlugins } from "@tests/vitest/helpers";
 import { mount, type VueWrapper } from "@vue/test-utils";
 import axios from "axios";
 import flushPromises from "flush-promises";
@@ -51,19 +51,25 @@ describe.each(["hda", "hdca"])("GenericItem (%s)", (itemSrc) => {
         fetchItem.mockReset();
     });
 
+    let scroller: HTMLElement | undefined;
+
     afterEach(() => {
         wrapper?.unmount();
+        scroller?.remove();
+        scroller = undefined;
         vi.restoreAllMocks();
         vi.useRealTimers();
         vi.unstubAllGlobals();
     });
 
-    function mountItem(expanded?: boolean, scrollOnExpand = false) {
-        wrapper = mount(GenericItem as object, {
-            localVue,
-            pinia: createTestingPinia({ createSpy: vi.fn }),
-            propsData: { itemId: item.id, itemSrc, expanded, scrollOnExpand },
-            stubs: { ContentOptions: true, DatasetDetails: true, StatelessTags: true, GenericElement: true },
+    function mountItem(expanded?: boolean, scrollOnExpand = false, attachTo?: HTMLElement) {
+        wrapper = mount(GenericItem, {
+            props: { itemId: item.id, itemSrc, expanded, scrollOnExpand },
+            global: {
+                ...withPlugins(localVue, createTestingPinia({ createSpy: vi.fn })),
+                stubs: { ContentOptions: true, DatasetDetails: true, StatelessTags: true, GenericElement: true },
+            },
+            attachTo,
         });
     }
 
@@ -193,6 +199,95 @@ describe.each(["hda", "hdca"])("GenericItem (%s)", (itemSrc) => {
         await flushPromises();
         expectFetchError("Failed to fetch");
         expect(scroll).toHaveBeenCalledOnce();
+    });
+
+    function stubResizeObserver() {
+        const observed: Element[] = [];
+        const disconnect = vi.fn();
+        let resize!: () => void;
+        vi.stubGlobal(
+            "ResizeObserver",
+            class {
+                constructor(callback: () => void) {
+                    resize = callback;
+                }
+                observe(target: Element) {
+                    observed.push(target);
+                }
+                disconnect = disconnect;
+            },
+        );
+        return { observed, disconnect, resize: () => resize() };
+    }
+
+    function attachScroller() {
+        scroller = document.createElement("div");
+        scroller.style.overflowY = "auto";
+        scroller.appendChild(document.createElement("div"));
+        const host = scroller.appendChild(document.createElement("div"));
+        document.body.appendChild(scroller);
+        return host;
+    }
+
+    describe("keeping a URL target aligned", () => {
+        beforeEach(() => {
+            fetchItem.mockResolvedValue(item as never);
+            vi.mocked(fetchCollectionDetails).mockResolvedValue({ data: item } as never);
+        });
+
+        it("re-aligns on list resizes until the user scrolls", async () => {
+            const { observed, disconnect, resize } = stubResizeObserver();
+            const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
+            mountItem(true, true, attachScroller());
+            await flushPromises();
+            expect(scroll).toHaveBeenCalledOnce();
+            expect(observed).toEqual(Array.from(scroller!.children));
+
+            resize();
+            expect(scroll).toHaveBeenCalledTimes(2);
+
+            scroller!.dispatchEvent(new Event("wheel"));
+            expect(disconnect).toHaveBeenCalledOnce();
+            scroller!.dispatchEvent(new Event("wheel"));
+            expect(disconnect).toHaveBeenCalledOnce();
+        });
+
+        it("stops after three seconds", async () => {
+            vi.useFakeTimers();
+            const { disconnect } = stubResizeObserver();
+            mountItem(true, true, attachScroller());
+            await flushPromises();
+
+            await vi.advanceTimersByTimeAsync(2999);
+            expect(disconnect).not.toHaveBeenCalled();
+            await vi.advanceTimersByTimeAsync(1);
+            expect(disconnect).toHaveBeenCalledOnce();
+        });
+
+        it("stops when the item unmounts", async () => {
+            const { disconnect } = stubResizeObserver();
+            mountItem(true, true, attachScroller());
+            await flushPromises();
+            expect(disconnect).not.toHaveBeenCalled();
+
+            wrapper.unmount();
+            expect(disconnect).toHaveBeenCalledOnce();
+            scroller!.dispatchEvent(new Event("wheel"));
+            expect(disconnect).toHaveBeenCalledOnce();
+        });
+
+        it("stops the previous alignment when the target is expanded again", async () => {
+            const { disconnect } = stubResizeObserver();
+            mountItem(true, true, attachScroller());
+            await flushPromises();
+            await wrapper.setProps({ expanded: false });
+            await wrapper.setProps({ expanded: true });
+            await flushPromises();
+            expect(disconnect).toHaveBeenCalledOnce();
+
+            scroller!.dispatchEvent(new Event("wheel"));
+            expect(disconnect).toHaveBeenCalledTimes(2);
+        });
     });
 
     it("replaces content with the error when an automatic refresh fails", async () => {

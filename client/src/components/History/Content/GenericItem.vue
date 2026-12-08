@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useIntersectionObserver } from "@vueuse/core";
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 
 import type { HistoryItemSummary } from "@/api";
 import { deleteContent, updateContentFields } from "@/components/History/model/queries";
@@ -87,13 +87,43 @@ watch(
     { immediate: true },
 );
 
+// Siblings above the target load after it and push it down; keep it aligned until the user scrolls.
+let stopAligning: (() => void) | undefined;
+
+function keepAligned(el: HTMLElement) {
+    stopAligning?.();
+    let scroller = el.parentElement;
+    while (scroller && !/(auto|scroll)/.test(getComputedStyle(scroller).overflowY)) {
+        scroller = scroller.parentElement;
+    }
+    if (!scroller || typeof ResizeObserver === "undefined") {
+        return;
+    }
+    const target = scroller;
+    const userEvents = ["wheel", "touchstart", "keydown", "mousedown"];
+    const observer = new ResizeObserver(() => el.scrollIntoView({ block: "start" }));
+    Array.from(target.children).forEach((child) => observer.observe(child));
+    const timer = setTimeout(stop, 3000);
+    function stop() {
+        clearTimeout(timer);
+        observer.disconnect();
+        userEvents.forEach((name) => target.removeEventListener(name, stop));
+        stopAligning = undefined;
+    }
+    userEvents.forEach((name) => target.addEventListener(name, stop, { passive: true }));
+    stopAligning = stop;
+}
+
+onBeforeUnmount(() => stopAligning?.());
+
 // Wait for the provider to render content or its error: at mount the empty output list may fit
 // entirely in the viewport, making an earlier scroll a no-op.
 watch([contentEl, scrollPending], async ([content, pending]) => {
     if (content && pending) {
         await nextTick();
-        if (scrollPending.value) {
-            containerEl.value?.scrollIntoView({ block: "start" });
+        if (scrollPending.value && containerEl.value) {
+            containerEl.value.scrollIntoView({ block: "start" });
+            keepAligned(containerEl.value);
             scrollPending.value = false;
         }
     }
