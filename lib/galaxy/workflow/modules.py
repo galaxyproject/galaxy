@@ -1913,6 +1913,8 @@ class InputParameterModule(WorkflowModule):
         )
         input_source = get_input_source(input_source_dict, trusted=False)
         input = parameter_class(None, input_source)
+        if isinstance(input, SelectToolParameter):
+            input.default_to_first_option = False
         return dict(input=input)
 
     def get_runtime_state(self):

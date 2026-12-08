@@ -6,6 +6,7 @@
                     v-if="hasInputs"
                     :inputs="inputs"
                     :validation-scroll-to="formValidationScrollTo"
+                    validate-on-load
                     @onChange="onChange"
                     @onValidation="onValidation"
                     @load-more="onLoadMore"

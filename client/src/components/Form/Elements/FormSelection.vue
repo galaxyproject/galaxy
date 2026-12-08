@@ -48,6 +48,11 @@ const props = defineProps({
         type: Boolean,
         default: false,
     },
+    /** Forwarded to ``FormSelect``: whether a required select without a value starts on its first option. */
+    defaultToFirstOption: {
+        type: Boolean,
+        default: true,
+    },
     /**
      * Forwarded to ``FormSelectMany`` when the parent paginates options
      * server-side, so the column-select header reflects the backend's full
@@ -175,6 +180,7 @@ defineExpose({
             v-model="currentValue"
             :multiple="multiple"
             :optional="optional"
+            :default-to-first-option="defaultToFirstOption"
             :options="currentOptions"
             @search-change="(q: string) => $emit('search-change', q)">
             <template v-slot:no-options>
