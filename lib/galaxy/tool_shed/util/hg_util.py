@@ -12,13 +12,22 @@ log = logging.getLogger(__name__)
 
 INITIAL_CHANGELOG_HASH = "000000000000"
 
+# Tool shed repositories never use subrepositories. Disabling them is Mercurial's mitigation for
+# configuration injection through a malicious .hgsub (HG-SA-2026-004).
+HG_SAFE_CONFIG = ["--config", "subrepos.allowed=false"]
+
+
+def hg_command(*args: str) -> list[str]:
+    """Return the command line that runs hg with args and subrepositories disabled."""
+    return ["hg", *HG_SAFE_CONFIG, *args]
+
 
 def clone_repository(repository_clone_url: str, repository_file_dir: str, ctx_rev=None) -> tuple[bool, Optional[str]]:
     """
     Clone the repository up to the specified changeset_revision.  No subsequent revisions will be
     present in the cloned repository.
     """
-    cmd = ["hg", "clone", "--stream"]
+    cmd = hg_command("clone", "--stream")
     if ctx_rev:
         cmd.extend(["-r", str(ctx_rev)])
     cmd.extend([repository_clone_url, repository_file_dir])
@@ -114,7 +123,7 @@ def pull_repository(repo_path, repository_clone_url, ctx_rev):
     """Pull changes from a remote repository to a local one."""
     try:
         subprocess.check_output(
-            ["hg", "pull", "-r", ctx_rev, repository_clone_url], stderr=subprocess.STDOUT, cwd=repo_path
+            hg_command("pull", "-r", ctx_rev, repository_clone_url), stderr=subprocess.STDOUT, cwd=repo_path
         )
     except Exception as e:
         error_message = f"Error pulling revision '{ctx_rev}': {unicodify(e)}"
@@ -177,7 +186,7 @@ def update_repository(repo_path, ctx_rev=None):
     # I = ignored
     # It would be nice if we could use mercurial's purge extension to remove untracked files.  The problem is that
     # purging is not supported by the mercurial API.
-    cmd = ["hg", "update"]
+    cmd = hg_command("update")
     if ctx_rev:
         cmd.extend(["-r", ctx_rev])
     try:
@@ -196,6 +205,7 @@ __all__ = (
     "get_config_from_disk",
     "get_ctx_file_path_from_manifest",
     "get_file_context_from_ctx",
+    "hg_command",
     "pull_repository",
     "reversed_lower_upper_bounded_changelog",
     "reversed_upper_bounded_changelog",
