@@ -259,7 +259,7 @@ class MzTab2(MzTab):
                 return
             _, key, *value = line.split("\t", 2)
             # some writers pad MTD lines with trailing tabs
-            yield key, value[0].strip() if value else ""
+            yield key, (value[0].strip() if value else "")
 
     @staticmethod
     def _infer_profile(lines: Iterable[str]) -> str:
