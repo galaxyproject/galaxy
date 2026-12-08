@@ -18,6 +18,7 @@ from galaxy.managers.inference import (
     AGENT,
     InferenceGovernance,
     PLUGIN,
+    split_model_spec,
     UNLIMITED,
 )
 from galaxy.model import (
@@ -316,6 +317,13 @@ def test_model_budget(tmp_path):
         ]
 
     asyncio.run(run())
+
+
+def test_split_model_spec():
+    assert split_model_spec("anthropic:claude-x") == ("anthropic", "claude-x")
+    assert split_model_spec("openai:gpt-4o") == ("openai", "gpt-4o")
+    assert split_model_spec("mxbai-embed-large:latest") == (None, "mxbai-embed-large:latest")
+    assert split_model_spec("mistral/large") == (None, "mistral/large")
 
 
 def test_job_checks_each_source_and_model_once(tmp_path):

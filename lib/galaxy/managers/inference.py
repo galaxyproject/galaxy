@@ -57,8 +57,7 @@ AGENT = "agent"
 DEFAULT_RATE_LIMITS = {PLUGIN: "30/minute"}
 RETENTION_DAYS = 90
 UNLIMITED = "unlimited"
-# Agents record a model without these prefixes.
-MODEL_PREFIXES = ("openai:", "anthropic:", "google:")
+MODEL_PROVIDERS = ("openai", "anthropic", "google")
 _Key = tuple[str, str]
 
 
@@ -118,7 +117,7 @@ class InferenceGovernance:
 
     def _server(self, service: str) -> tuple[str, int | None]:
         """The provider of ``anthropic:`` and ``google:`` models, else the host and port of the service's server."""
-        provider = str(self.service_config(service, "model", self.config.ai_model) or "").split(":", 1)[0]
+        provider, _ = split_model_spec(str(self.service_config(service, "model", self.config.ai_model) or ""))
         if provider in ("anthropic", "google"):
             return provider, None
         url = urlparse(
@@ -427,9 +426,7 @@ class InferenceGovernance:
 
     def model_name(self, service: str) -> str:
         """The model a service sends to, as usage records name it: without a provider prefix."""
-        model = str(self.service_config(service, "model", self.config.ai_model) or "")
-        prefix = next((prefix for prefix in MODEL_PREFIXES if model.startswith(prefix)), "")
-        return model[len(prefix) :]
+        return split_model_spec(str(self.service_config(service, "model", self.config.ai_model) or ""))[1]
 
     def _model_budgets(self) -> dict[_Key, int]:
         """The lowest model_daily_token_budget a service's own block sets on its model and source."""
@@ -507,6 +504,17 @@ class InferenceGovernance:
                         f"Invalid value for ai_group_daily_token_budgets.{group} ({budget!r}): "
                         f"expected a non-negative integer or {UNLIMITED}"
                     )
+
+
+def split_model_spec(spec: str) -> tuple[str | None, str]:
+    """Splits a configured model such as ``anthropic:claude-x`` into its provider and the name the provider knows.
+
+    Without a known provider prefix the provider is None and the name is the whole spec.
+    """
+    provider, _, name = spec.partition(":")
+    if name and provider in MODEL_PROVIDERS:
+        return provider, name
+    return None, spec
 
 
 def _sum(usages: Iterable[_Usage]) -> _Usage:

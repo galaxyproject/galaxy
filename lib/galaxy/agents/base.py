@@ -37,6 +37,7 @@ from galaxy.exceptions import (
     ConfigurationError,
     TooManyRequestsException,
 )
+from galaxy.managers.inference import split_model_spec
 from galaxy.model import User
 from galaxy.schema.agents import (
     ActionSuggestion,
@@ -1035,24 +1036,18 @@ class BaseGalaxyAgent(ABC):
         api_key = self._get_agent_config("api_key")
         base_url = self._get_agent_config("api_base_url")
 
-        if model_spec.startswith("anthropic:"):
+        provider, model_name = split_model_spec(model_spec)
+        if provider == "anthropic":
             if not HAS_ANTHROPIC:
                 raise ImportError("Anthropic support requires pydantic-ai[anthropic] to be installed")
-            model_name = model_spec[10:]
             anthropic_provider = AnthropicProvider(api_key=api_key)
             return AnthropicModel(model_name, provider=anthropic_provider)
 
-        if model_spec.startswith("google:"):
+        if provider == "google":
             if not HAS_GOOGLE:
                 raise ImportError("Google support requires pydantic-ai[google] to be installed")
-            model_name = model_spec[7:]
             google_provider = GoogleProvider(api_key=api_key)
             return GoogleModel(model_name, provider=google_provider)
-
-        if model_spec.startswith("openai:"):
-            model_name = model_spec[7:]
-        else:
-            model_name = model_spec
 
         openai_provider = OpenAIProvider(api_key=api_key, base_url=base_url)
         settings: OpenAIChatModelSettings | None = None
