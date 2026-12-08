@@ -3871,6 +3871,10 @@ class UserNotificationAssociation(Base, RepresentById):
     seen_time: Mapped[datetime | None]
     deleted: Mapped[bool | None] = mapped_column(index=True, default=False)
     update_time: Mapped[datetime | None] = mapped_column(default=now, onupdate=now)
+    # Outcome of the email channel for this recipient: "sent", "failed" (SMTP refused or
+    # raised an error) or "skipped" (no email address). Null if email was not attempted.
+    # "sent" only means the SMTP server accepted the message, not that it was delivered.
+    email_status: Mapped[str | None] = mapped_column(String(16), default=None)
 
     user: Mapped["User"] = relationship(back_populates="all_notifications")
     notification: Mapped["Notification"] = relationship(back_populates="user_notification_associations")

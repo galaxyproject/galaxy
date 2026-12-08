@@ -92,6 +92,14 @@ log = logging.getLogger(__name__)
 NOTIFICATION_PREFERENCES_SECTION_NAME = "notifications"
 
 
+class EmailStatus(StrEnum):
+    """Outcome of the email channel for one recipient, stored in ``UserNotificationAssociation.email_status``."""
+
+    sent = "sent"
+    failed = "failed"
+    skipped = "skipped"
+
+
 class CleanupResultSummary(NamedTuple):
     deleted_notifications_count: int
     deleted_associations_count: int
@@ -476,6 +484,8 @@ class NotificationManager:
             except Exception as e:
                 log.error(f"Error sending notification to user {user.id}. Reason: {util.unicodify(e)}")
                 continue
+        # Persist the email outcomes recorded by _send_via_channels.
+        self.sa_session.commit()
 
     def _get_associated_users(self, notification: Notification):
         stmt = (
@@ -503,12 +513,37 @@ class NotificationManager:
             user_opted_out = getattr(channel_settings, channel, False) is False
             if user_opted_out and not self._is_urgent(notification):
                 continue  # Skip sending to opted-out users unless it's an urgent notification
+            if channel == "email" and not user.email:
+                self._record_email_status(notification, user, EmailStatus.skipped)
+                continue
             try:
-                plugin.send(notification, user)
+                attempted = plugin.send(notification, user)
             except Exception as e:
                 log.error(
                     f"Error sending notification to user {user.id} via channel '{channel}'. Reason: {util.unicodify(e)}"
                 )
+                if channel == "email":
+                    self._record_email_status(notification, user, EmailStatus.failed)
+            else:
+                if channel == "email" and attempted is not False:
+                    self._record_email_status(notification, user, EmailStatus.sent)
+
+    def _record_email_status(self, notification: Notification, user: User, status: "EmailStatus") -> None:
+        """Record the email outcome on the recipient's association; the caller commits.
+
+        ``sent`` only means the SMTP server accepted the message, not that it was delivered.
+        """
+        try:
+            self.sa_session.execute(
+                update(UserNotificationAssociation)
+                .where(
+                    UserNotificationAssociation.notification_id == notification.id,
+                    UserNotificationAssociation.user_id == user.id,
+                )
+                .values(email_status=status.value)
+            )
+        except Exception:
+            log.exception("Could not record the email status of notification %s for user %s", notification.id, user.id)
 
     def _is_subscribed_to_category(self, category_settings: NotificationCategorySettings) -> bool:
         return category_settings.enabled
@@ -1141,12 +1176,13 @@ class EmailNotificationChannelPlugin(NotificationChannelPlugin):
         PersonalNotificationCategory.tool_installation_request: ToolInstallationRequestEmailNotificationTemplateBuilder,
     }
 
-    def send(self, notification: Notification, user: User, timeout: float | None = None):
+    def send(self, notification: Notification, user: User, timeout: float | None = None) -> bool:
+        """Send the email. Returns ``False`` if the category has no email template."""
         category = cast(PersonalNotificationCategory, notification.category)
         email_template_builder = self.email_templates_by_category.get(category)
         if email_template_builder is None:
             log.warning(f"No email template found for notification category '{notification.category}'.")
-            return
+            return False
         template_builder = email_template_builder(self.config, notification, user)
         subject = template_builder.get_subject()
         text_body = template_builder.get_body(TemplateFormats.TXT)
@@ -1160,3 +1196,4 @@ class EmailNotificationChannelPlugin(NotificationChannelPlugin):
             html=html_body,
             **({"timeout": timeout} if timeout is not None else {}),
         )
+        return True
