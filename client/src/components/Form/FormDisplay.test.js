@@ -230,7 +230,7 @@ describe("FormDisplay", () => {
 });
 
 describe("FormDisplay workflow run select", () => {
-    function mountRunForm(input) {
+    function mountRunForm(input, props = {}) {
         return mount(FormDisplay, {
             propsData: {
                 inputs: [
@@ -249,7 +249,9 @@ describe("FormDisplay workflow run select", () => {
                     },
                 ],
                 workflowRun: true,
+                validateOnLoad: true,
                 rejectEmptyRequiredInputs: true,
+                ...props,
             },
             global: { ...localVue, plugins: [...localVue.plugins, createTestingPinia({ createSpy: vi.fn })] },
         });
@@ -268,6 +270,12 @@ describe("FormDisplay workflow run select", () => {
         await wrapper.find("[data-option-value='unstranded']").trigger("click");
         expect(wrapper.emitted("onChange").at(-1)[0]).toEqual({ 0: "unstranded" });
         expect(wrapper.emitted("onValidation").at(-1)[0]).toBeNull();
+    });
+
+    it("reports an input that starts invalid only when asked to validate on load", async () => {
+        const wrapper = mountRunForm({ default_to_first_option: false }, { validateOnLoad: false });
+        await flushPromises();
+        expect(wrapper.emitted("onValidation")).toBeUndefined();
     });
 
     it("starts a required tool select on its first option", async () => {

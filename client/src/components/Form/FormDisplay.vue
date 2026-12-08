@@ -50,6 +50,8 @@ interface Props {
     warnings?: FormMessages | null;
     workflowBuildingMode?: boolean;
     workflowRun?: boolean;
+    /** Report a validation error the inputs start with, before any edit. */
+    validateOnLoad?: boolean;
     rejectEmptyRequiredInputs?: boolean;
     activeNodeId?: number;
     syncWithGraph?: boolean;
@@ -71,6 +73,7 @@ const props = withDefaults(defineProps<Props>(), {
     warnings: null,
     workflowBuildingMode: false,
     workflowRun: false,
+    validateOnLoad: false,
     rejectEmptyRequiredInputs: false,
     syncWithGraph: false,
 });
@@ -153,8 +156,8 @@ function updateActiveNode(activeNodeId: number): void {
 cloneInputs(props.inputs);
 formData.value = buildFormData();
 emit("onChange", formData.value);
-// The workflow run form blocks Run on a required input that starts empty, before any edit.
-if (props.workflowRun && validation.value) {
+// The workflow run forms block Run on a required input that starts empty, before any edit.
+if (props.validateOnLoad && validation.value) {
     emit("onValidation", validation.value);
 }
 applyWarnings(props.warnings);
