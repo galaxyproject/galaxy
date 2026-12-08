@@ -420,7 +420,7 @@ const collectionCreateError = ref<string | undefined>(undefined);
 const collectionCreated = ref<boolean>(false);
 const importingCollection = ref<HDCASummary | undefined>(undefined);
 
-const { fetchAndWatch, fetchComplete, fetchError, fetchResponse, waitingOnFetch } = useFetchJobMonitor();
+const { fetchAndWatch, fetchComplete, fetchError, fetchFailed, fetchResponse, waitingOnFetch } = useFetchJobMonitor();
 
 async function onFetchTarget(fetchTarget: HdcaUploadTarget) {
     const fetchPayload: FetchDataPayload = {
@@ -450,10 +450,15 @@ watch(fetchResponse, (response) => {
 watch(fetchError, (newValue) => {
     if (newValue) {
         collectionCreateError.value = newValue;
-        if (importingCollection.value) {
-            emit("failed-collection", importingCollection.value.id);
-            importingCollection.value = undefined;
-        }
+    }
+});
+
+// Only drop the selected collection once its import has failed for good, not when one
+// status poll of a still running job fails.
+watch(fetchFailed, (newValue) => {
+    if (newValue && importingCollection.value) {
+        emit("failed-collection", importingCollection.value.id);
+        importingCollection.value = undefined;
     }
 });
 

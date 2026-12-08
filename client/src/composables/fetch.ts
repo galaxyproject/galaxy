@@ -98,11 +98,18 @@ export function useFetchJobMonitor() {
         return fetchRequestError.value || jobRequestError.value || jobFailedError.value;
     });
 
+    // The import has failed for good: the request itself or the job. A failed status poll
+    // (`jobRequestError`) is left out, since the watcher keeps polling and the job may still finish.
+    const fetchFailed = computed(() => {
+        return fetchRequestError.value || jobFailedError.value;
+    });
+
     return {
         fetchJobId,
         fetchAndWatch,
         fetchComplete,
         fetchError,
+        fetchFailed,
         fetchResponse,
         job,
         waitingOnFetch,

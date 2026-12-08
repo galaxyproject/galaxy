@@ -166,6 +166,39 @@ describe("SampleSheetWizard", () => {
         expect(wrapper.text()).toContain("Failed to create sample sheet collection");
     });
 
+    it("keeps the importing collection when one status poll of its job fails", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        try {
+            serveFetchJobs("error");
+            let jobPolls = 0;
+            server.use(
+                http.get("/api/jobs/{job_id}", ({ params, response }) =>
+                    ++jobPolls === 1
+                        ? response.untyped(Response.json({ err_msg: "Bad Gateway", err_code: 0 }, { status: 502 }))
+                        : response.untyped(Response.json({ id: params.job_id, state: "error", stderr: "" })),
+                ),
+            );
+            const wrapper = await mountAtFillGrid();
+
+            await wrapper.find(".grid-import").trigger("click");
+            await flushPromises();
+
+            expect(jobPolls).toBe(1);
+            expect(wrapper.find('[data-description="collection importing"]').exists()).toBe(true);
+            expect(wrapper.emitted("failed-collection")).toBeUndefined();
+
+            // The watcher polls again and the job has now failed for good.
+            await vi.advanceTimersByTimeAsync(3000);
+            await flushPromises();
+
+            expect(jobPolls).toBe(2);
+            expect(wrapper.emitted("failed-collection")).toEqual([["hdca-1"]]);
+            expect(wrapper.find('[data-description="collection importing"]').exists()).toBe(false);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it("reports each failed import when the import is retried with the same error", async () => {
         serveFetchJobs("error", "error");
         const wrapper = await mountAtFillGrid();
