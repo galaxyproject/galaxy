@@ -60,7 +60,6 @@ from galaxy.managers.notification import (
     NotificationManager,
 )
 from galaxy.model import (
-    GalaxySession,
     Group,
     History,
     HistoryJanitor,
@@ -309,24 +308,19 @@ class HistoryJanitorManager:
         return func.coalesce(History.update_time, History.__table__.c.update_time)
 
     def _eligibility_filters(self) -> list[Any]:
-        """Conditions a history must meet to be handled at all: not exempt, not anyone's current history.
+        """Conditions a history must meet to be handled at all: owned, and not exempt.
+
+        A user's current history is not exempt: switching to a history doesn't update it, so a user
+        can look at a warned history without keeping it.
 
         Requires ``User`` joined on ``History.user_id``.
         """
         config = self.config
-        current_history = (
-            select(GalaxySession.current_history_id)
-            .where(GalaxySession.user_id == History.user_id)
-            .order_by(GalaxySession.update_time.desc(), GalaxySession.id.desc())
-            .limit(1)
-            .scalar_subquery()
-        )
         filters: list[Any] = [
             History.user_id.is_not(None),
             User.deleted.is_not(true()),
             User.purged.is_not(true()),
             History.archived.is_not(true()),
-            func.coalesce(current_history, -1) != History.id,
         ]
         if config.exempt_published:
             filters.append(History.published.is_not(true()))

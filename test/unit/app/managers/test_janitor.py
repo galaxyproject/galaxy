@@ -208,8 +208,6 @@ class TestSelection(JanitorTestCase):
         archived.archived = True
         deleted = self.stale_history(name="deleted")
         deleted.deleted = True
-        current = self.stale_history(name="current")
-        self.session.add(GalaxySession(user=self.user, current_history=current, is_valid=True))
         anonymous = History(name="anonymous")
         self.session.add(anonymous)
         self.session.commit()
@@ -408,6 +406,17 @@ class TestReconcile(JanitorTestCase):
         assert not self.refreshed(history).deleted
         self.sweep(self.t0 + 7 * DAY)
         assert self.record(history).state == HistoryJanitorState.touched
+
+    def test_current_history_is_not_exempt(self):
+        """Switching to a warned history to look at it doesn't keep it."""
+        self.configure(reminder_days=0)
+        history = self.stale_history()
+        self.session.add(GalaxySession(user=self.user, current_history=history, is_valid=True))
+        self.session.commit()
+        self.warn_and_dispatch(history)
+        assert self.record(history).state == HistoryJanitorState.warned
+        self.process(self.t0 + 14 * DAY + HOUR)
+        assert self.refreshed(history).deleted
 
     def test_keep_closes_record_immediately(self):
         history = self.stale_history()

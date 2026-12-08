@@ -98,7 +98,7 @@ The sweep sends each affected user a one-off "please tidy up" notice listing the
 
 ### `enforce`
 
-Users get a deletion warning with a date, then a reminder, then the history is deleted and later purged unless they touch it first. Running a job, editing the history or clicking **Keep this history** cancels its deletion. Each user's current history is never deleted.
+Users get a deletion warning with a date, then a reminder, then the history is deleted and later purged unless they touch it first. Running a job, editing the history or clicking **Keep this history** cancels its deletion. Switching to a history to look at it does not.
 
 - **Deletion needs working notifications.** A history is never deleted until its warning (and, with reminders on, its reminder) has been dispatched. If the dispatcher stops, deletions stop too.
 - **Load.** `max_deletions_per_day` caps deletions in any 24 hours. Purging only queues dataset purges, so the disk work runs on the Celery workers.
@@ -138,7 +138,6 @@ For each history in `enforce` mode, counted from when each message was actually 
 The janitor never touches:
 
 - anonymous histories, archived histories, histories of deleted or purged users
-- any user's current history
 - published histories (`exempt_published`) and shared histories (`exempt_shared`)
 - histories owned by members of `exempt_group`
 - histories owned by admins, if `exempt_admins` is set
