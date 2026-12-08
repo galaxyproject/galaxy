@@ -39,7 +39,7 @@ def test_guess_ext_with_char_split_by_cut(tmp_path, monkeypatch, char):
     for split_at in range(1, len(char.encode("utf-8"))):
         path = tmp_path / f"split_{split_at}.dat"
         monkeypatch.setattr(sniff, "SNIFF_PREFIX_BYTES", _write_split_char_file(path, char, split_at))
-        assert sniff.guess_ext(str(path), datatypes_registry.sniff_order) in ("txt", "tabular")
+        assert sniff.guess_ext(str(path), datatypes_registry.sniff_order) == "tabular"
 
 
 def test_file_prefix_invalid_byte_inside_prefix_still_errors(tmp_path, monkeypatch):
