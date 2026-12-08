@@ -664,7 +664,8 @@ def test_selector_is_valid_tries_a_selector_beside_a_child(selector: str) -> Non
     assert not selector_is_valid(selector)
 
 
-# A step after one that selects nothing is never compared, so lxml reads these on <tool><x/></tool>.
+# Names lxml can't create as an element; lxml doesn't check them when it evaluates a selector, which then matches
+# nothing.
 SELECTORS_WITH_A_TAG_LXML_REJECTS = [
     ("inputs/9x", "9x"),
     ("inputs/param[@name='a']/9x", "9x"),
@@ -672,7 +673,8 @@ SELECTORS_WITH_A_TAG_LXML_REJECTS = [
     ("inputs/param/1a", "1a"),
     ("inputs/param[1a]", "1a"),
 ]
-# lxml checks an attribute name only when it reads that attribute of an element.
+# Names lxml can't set as an attribute; lxml doesn't check them when it evaluates a selector, which then matches
+# nothing.
 SELECTORS_WITH_AN_ATTRIBUTE_LXML_REJECTS = [
     ("inputs/param[@1x]", "1x"),
     ("inputs/param[@1x='v']/validator", "1x"),
