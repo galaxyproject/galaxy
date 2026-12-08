@@ -53,14 +53,14 @@ const inputs = computed(() => {
     const steps = Object.values(props.workflow.steps);
     const inputSteps = steps.filter((step) => isWorkflowInput(step.type));
 
-    const inputLabels = new Set(props.inputMap.map((input) => input.label));
+    const generatedInputs = new Set(props.inputMap.map((input) => input.stepId));
 
     const inputStepSummaries = inputSteps.map((step) => {
         return {
             step,
             label: step.label ?? step.name,
             connectedTo: connections.value.filter((connection) => connection.from === step.id),
-            generated: step.label && inputLabels.has(step.label),
+            generated: generatedInputs.has(step.id),
         };
     });
 
@@ -90,7 +90,12 @@ function inputLabelValid(label: string) {
 const outputs = computed(() => {
     const steps = Object.values(props.workflow.steps);
 
-    const outputLabels = new Set(props.outputMap.map((output) => output.connection.output_name));
+    // Only outputs this conversion labelled; an output the user labelled keeps no badge
+    const generatedOutputs = new Set(
+        props.outputMap
+            .filter((output) => output.generated)
+            .map((output) => `${output.stepId}:${output.internalOutputName}`),
+    );
 
     const outputSummaries = steps.flatMap((step) => {
         if (!step.workflow_outputs || step.workflow_outputs.length === 0) {
@@ -102,7 +107,7 @@ const outputs = computed(() => {
                 step,
                 label: output.label ?? output.output_name,
                 name: output.output_name,
-                generated: output.label && outputLabels.has(output.label),
+                generated: generatedOutputs.has(`${step.id}:${output.output_name}`),
             };
         });
 

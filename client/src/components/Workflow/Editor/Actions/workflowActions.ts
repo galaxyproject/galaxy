@@ -1,9 +1,10 @@
 import { nextTick, reactive } from "vue";
 
 import { InsertStepAction } from "@/components/Workflow/Editor/Actions/stepActions";
-import type {
-    InputReconnectionMap,
-    OutputReconnectionMap,
+import {
+    type InputReconnectionMap,
+    type OutputReconnectionMap,
+    subworkflowOutputLabel,
 } from "@/components/Workflow/Editor/modules/convertOpenConnections";
 import type { PartialWorkflow } from "@/components/Workflow/Editor/modules/extractSubworkflow";
 import { getModule } from "@/components/Workflow/Editor/modules/services";
@@ -566,10 +567,11 @@ export class ExtractSubworkflowAction extends UndoRedoAction {
 
         // reconnect inputs
 
-        const inputConnections = inputReconnectionMap.map(({ label, connection }) => {
+        // Labels are read now, so renames made in the review are picked up
+        const inputConnections = inputReconnectionMap.map(({ stepId: inputStepId, connection }) => {
             const input: InputTerminal = {
                 connectorType: "input",
-                name: label,
+                name: ensureDefined(this.partialWorkflow.steps[inputStepId]?.label),
                 stepId,
             };
 
@@ -591,24 +593,26 @@ export class ExtractSubworkflowAction extends UndoRedoAction {
 
         // reconnect outputs
 
-        const outputConnections = outputReconnectionMap.map(({ connection, name, nodeId }) => {
-            const input: InputTerminal = {
-                connectorType: "input",
-                name,
-                stepId: nodeId,
-            };
+        const outputConnections = outputReconnectionMap.map(
+            ({ stepId: movedStepId, internalOutputName, name, nodeId }) => {
+                const input: InputTerminal = {
+                    connectorType: "input",
+                    name,
+                    stepId: nodeId,
+                };
 
-            const output: OutputTerminal = {
-                connectorType: "output",
-                name: connection.output_name,
-                stepId,
-            };
+                const output: OutputTerminal = {
+                    connectorType: "output",
+                    name: subworkflowOutputLabel(this.partialWorkflow.steps, movedStepId, internalOutputName),
+                    stepId,
+                };
 
-            return {
-                input,
-                output,
-            } as Connection;
-        });
+                return {
+                    input,
+                    output,
+                } as Connection;
+            },
+        );
 
         outputConnections.forEach((connection) => {
             this.connectionStore.addConnection(connection);

@@ -128,12 +128,6 @@ function onRenameInputExtract(id: number, to: string) {
     assertDefined(step);
 
     step.label = to;
-
-    const mappedInput = workflowExtractionData.value.inputReconnectionMap.find(({ stepId }) => stepId === id);
-
-    if (mappedInput) {
-        mappedInput.label = to;
-    }
 }
 
 function onRenameOutputExtract(id: number, name: string, to: string) {
@@ -146,13 +140,6 @@ function onRenameOutputExtract(id: number, name: string, to: string) {
     assertDefined(output);
 
     output.label = to;
-
-    // one output can feed several outside steps
-    workflowExtractionData.value.outputReconnectionMap
-        .filter(({ connection, internalOutputName }) => connection.id === id && internalOutputName === name)
-        .forEach((mappedConnection) => {
-            mappedConnection.connection.output_name = to;
-        });
 }
 
 async function onOkExtract() {

@@ -180,6 +180,10 @@ function outputConnectionsToWorkflowOutputs(
     const newSteps = structuredClone(steps);
     const newConnections: OutputReconnectionMap = [];
 
+    // outputs whose label this conversion created, as opposed to labels the user already gave them
+    const generatedOutputs = new Set<string>();
+    const outputKey = (stepId: number, outputName: string) => `${stepId}:${outputName}`;
+
     const allOutputLabels = new Set(
         steps.flatMap((step) => {
             if (step.workflow_outputs) {
@@ -200,6 +204,7 @@ function outputConnectionsToWorkflowOutputs(
         if (!newOutputName) {
             newOutputName = prettifyOutputName(index + indexOffset, allOutputLabels);
             allOutputLabels.add(newOutputName);
+            generatedOutputs.add(outputKey(step.id, connection.output_name));
 
             if (existingOutput) {
                 existingOutput.label = newOutputName;
@@ -213,13 +218,11 @@ function outputConnectionsToWorkflowOutputs(
         }
 
         const newConnection = {
-            connection: {
-                ...connection,
-                output_name: newOutputName,
-            },
+            stepId: step.id,
+            internalOutputName: connection.output_name,
             name,
             nodeId,
-            internalOutputName: connection.output_name,
+            generated: generatedOutputs.has(outputKey(step.id, connection.output_name)),
         };
 
         newConnections.push(newConnection);
@@ -228,20 +231,30 @@ function outputConnectionsToWorkflowOutputs(
     return { steps: newSteps, connections: newConnections };
 }
 
+/** Labels are not stored here: they are read from the partial workflow, so renames only touch its steps */
 export type InputReconnectionMap = {
-    label: string;
-    /** the outside output this input replaces */
+    /** The outside output this input replaces */
     connection: ConnectionOutputLink;
-    /** id of the generated input step */
+    /** ID of the generated input step */
     stepId: number;
 }[];
 
 export type OutputReconnectionMap = {
-    connection: ConnectionOutputLink;
-    name: string;
-    nodeId: number;
+    /** The moved step and its output, which the sub-workflow exposes under the output's label */
+    stepId: number;
     internalOutputName: string;
+    /** The outside step and its input that read the output */
+    nodeId: number;
+    name: string;
+    /** Whether this conversion created the output's label */
+    generated: boolean;
 }[];
+
+/** The label of a moved step's workflow output, which is the name of the sub-workflow output */
+export function subworkflowOutputLabel(steps: Record<string, Step>, stepId: number, outputName: string) {
+    const output = steps[stepId]?.workflow_outputs?.find((workflowOutput) => workflowOutput.output_name === outputName);
+    return ensureDefined(output?.label);
+}
 
 export async function convertOpenConnections(
     selectedKeys: number[],
@@ -296,11 +309,10 @@ export async function convertOpenConnections(
         connection.output_name = ensureDefined(inputStep.outputs[0]?.name);
     });
 
-    const inputReconnectionMap: InputReconnectionMap = uniqueOpenConnections.map((connection, index) => {
-        const inputStep = ensureDefined(inputBaseSteps[index]);
-        assertDefined(inputStep.label);
-        return { label: inputStep.label, connection, stepId: inputStep.id };
-    });
+    const inputReconnectionMap: InputReconnectionMap = uniqueOpenConnections.map((connection, index) => ({
+        connection,
+        stepId: ensureDefined(inputBaseSteps[index]).id,
+    }));
 
     // convert output connections to outputs
 

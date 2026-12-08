@@ -4,7 +4,7 @@ import { mockToolStep } from "@/components/Workflow/Editor/Actions/mockData";
 import type { WorkflowSearchStore } from "@/stores/workflowSearchStore";
 import type { Step } from "@/stores/workflowStepStore";
 
-import { convertOpenConnections } from "./convertOpenConnections";
+import { convertOpenConnections, subworkflowOutputLabel } from "./convertOpenConnections";
 import { getModule } from "./services";
 
 vi.mock("@/components/Workflow/Editor/modules/services", () => ({
@@ -70,9 +70,10 @@ describe("convertOpenConnections", () => {
             },
         };
 
-        const { inputReconnectionMap } = await convertOpenConnections([1], allSteps, searchStore);
+        const { stepArray, inputReconnectionMap } = await convertOpenConnections([1], allSteps, searchStore);
 
-        expect(inputReconnectionMap.map(({ label }) => label)).toEqual(["Text Input 1", "Input Dataset 1"]);
+        const labels = inputReconnectionMap.map(({ stepId }) => stepArray.find((step) => step.id === stepId)?.label);
+        expect(labels).toEqual(["Text Input 1", "Input Dataset 1"]);
     });
 
     it("creates one input per distinct outside output and reconnects each to its own source", async () => {
@@ -96,7 +97,6 @@ describe("convertOpenConnections", () => {
 
         const [inputA, inputB] = inputReconnectionMap;
         expect(inputSteps.map((step) => step.id)).toEqual([inputA?.stepId, inputB?.stepId]);
-        expect(inputSteps.map((step) => step.label)).toEqual([inputA?.label, inputB?.label]);
 
         const step1 = stepArray.find((step) => step.id === 1);
         const step2 = stepArray.find((step) => step.id === 2);
@@ -105,7 +105,7 @@ describe("convertOpenConnections", () => {
         expect(step2?.input_connections.input1).toEqual([{ id: inputA?.stepId, output_name: "output" }]);
     });
 
-    it("reconnects outputs by workflow output label, labeling unlabeled ones", async () => {
+    it("labels unlabeled reconnected outputs and marks only those as generated", async () => {
         const allSteps: Record<number, Step> = {
             0: {
                 ...toolStepWithOutputs(0, ["labeled", "unlabeled"]),
@@ -121,17 +121,21 @@ describe("convertOpenConnections", () => {
                     in_unlabeled: [{ id: 0, output_name: "unlabeled" }],
                 },
             },
+            // a second outside step reading the same unlabeled output
+            2: { ...mockToolStep(2), input_connections: { input1: [{ id: 0, output_name: "unlabeled" }] } },
         };
 
         const { stepArray, outputReconnectionMap } = await convertOpenConnections([0], allSteps, searchStore);
+        const copiedSteps = Object.fromEntries(stepArray.map((step) => [step.id, step]));
 
-        const [labeled, unlabeled] = outputReconnectionMap;
-        expect(labeled?.connection.output_name).toBe("my_label");
+        const labeled = outputReconnectionMap.filter((output) => output.internalOutputName === "labeled");
+        const unlabeled = outputReconnectionMap.filter((output) => output.internalOutputName === "unlabeled");
 
-        const generatedLabel = unlabeled?.connection.output_name;
-        const copiedOutputs = stepArray.find((step) => step.id === 0)?.workflow_outputs;
-        expect(copiedOutputs?.find((output) => output.output_name === "unlabeled")?.label).toBe(generatedLabel);
-        expect(generatedLabel).not.toBe("unlabeled");
+        expect(subworkflowOutputLabel(copiedSteps, 0, "labeled")).toBe("my_label");
+        expect(labeled.map((output) => output.generated)).toEqual([false]);
+
+        expect(subworkflowOutputLabel(copiedSteps, 0, "unlabeled")).not.toBe("unlabeled");
+        expect(unlabeled.map((output) => output.generated)).toEqual([true, true]);
     });
 
     it("leaves outgoing connections alone when convertOutputs is false", async () => {
