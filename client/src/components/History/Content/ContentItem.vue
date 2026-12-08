@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { faCheckSquare, faSquare } from "@fortawesome/free-regular-svg-icons";
+import { faCheckSquare, faFolder, faSquare } from "@fortawesome/free-regular-svg-icons";
 import {
     faArrowCircleDown,
     faArrowCircleUp,
@@ -393,6 +393,7 @@ function unexpandedClick(event: Event) {
                             :title="item.populated_state_message || contentState.text" />
                     </span>
                     <span class="id hid">{{ id }}: </span>
+                    <FontAwesomeIcon v-if="!isDataset" :icon="faFolder" :title="localize('Collection')" />
                     <span class="content-title name font-weight-bold">{{ name }}</span>
                 </span>
                 <span v-if="isPurged" class="content-purged ml-auto align-self-start btn-group p-1">
