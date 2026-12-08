@@ -787,7 +787,7 @@ def test_selectors_with_whitespace_outside_quotes_reject_the_file(selector: str)
         pytest.param("inputs/param ", True, id="trailing"),
         pytest.param("\tinputs", True, id="leading_tab"),
         pytest.param("a\nb", True, id="line_break"),
-        pytest.param("inputs/ param", True, id="unicode"),
+        pytest.param("inputs/\u00a0param", True, id="no_break_space"),
         pytest.param("inputs/param[@name='a b']", False, id="single_quoted"),
         pytest.param('inputs/param[@name="a b"]', False, id="double_quoted"),
         pytest.param('inputs/param[@name="it\'s x"]', False, id="single_quote_in_double_quotes"),
@@ -1714,9 +1714,9 @@ def unvalidated_check(kind: str, **body: str) -> PatchCheck:
     """A check with selectors the model refuses, built without validation (``model_copy`` doesn't validate) from a
     valid one, so its pattern is compiled as validation compiles it.
 
-    The model refuses every selector known to make lxml raise when it evaluates it, so the handling of one that still
-    does is tried on such a check: white space between steps, which lxml reads as a step with an empty tag name and
-    refuses once it compares it with an element.
+    The model refuses the selectors known to make lxml raise when it evaluates them, so the handling of one that
+    still does is tried on such a check: white space between steps, which lxml reads as a step with an empty tag name
+    and refuses once it compares it with an element.
     """
     valid = make_check(kind, **{k: "inputs" if k in ("path", "within") else v for k, v in body.items()})
     return valid.model_copy(update={kind: valid.body.model_copy(update=body)})
