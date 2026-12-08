@@ -121,4 +121,21 @@ describe("QuotaUsage", () => {
         expect(blocked.isUnlimited).toBe(false);
         expect(blocked.isOverQuota).toBe(false);
     });
+
+    test("toTokenUsage names a model row by its model and source", () => {
+        const modelUsage = toTokenUsage({
+            source: "freiburg",
+            model: "mistral/large",
+            requests: 1,
+            input_tokens: 90,
+            output_tokens: 10,
+            estimated: 0,
+            total_tokens: 100,
+            daily_token_budget: 1000,
+            remaining_tokens: 900,
+            budget_percent: 10,
+        });
+        expect(modelUsage.rawSourceLabel).toBe("mistral/large on freiburg");
+        expect(modelUsage.niceQuota).toBe(`${(1000).toLocaleString()} tokens`);
+    });
 });

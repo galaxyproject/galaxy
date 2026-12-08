@@ -6,6 +6,7 @@ import time
 from collections.abc import (
     Awaitable,
     Callable,
+    Iterable,
 )
 from datetime import (
     date,
@@ -56,6 +57,9 @@ AGENT = "agent"
 DEFAULT_RATE_LIMITS = {PLUGIN: "30/minute"}
 RETENTION_DAYS = 90
 UNLIMITED = "unlimited"
+# Agents record a model without these prefixes, so a budget for a prefixed name would never match.
+MODEL_PREFIXES = ("openai:", "anthropic:", "google:")
+_Key = tuple[str, str]
 
 
 class _Usage(NamedTuple):
@@ -122,12 +126,12 @@ class InferenceGovernance:
         )
         return url.hostname or "", url.port
 
-    async def admit(self, user: User, kind: str, service: str) -> None:
+    async def admit(self, user: User, kind: str, service: str, model: str | None = None) -> None:
         """Runs ``check`` off the event loop."""
-        await anyio.to_thread.run_sync(partial(self.check, user, kind, service))
+        await anyio.to_thread.run_sync(partial(self.check, user, kind, service, model))
 
-    def check(self, user: User, kind: str, service: str) -> None:
-        """Raises a 403 or 429 when the user may not send an inference request to the service now."""
+    def check(self, user: User, kind: str, service: str, model: str | None = None) -> None:
+        """Raises a 403 or 429 when the user may not send an inference request to the service (and model) now."""
         if kind == PLUGIN and not self.service_config(service, "enabled", True):
             raise InsufficientPermissionsException(f"Inference is disabled for {service}.")
         rate_limit = self.service_config(service, "rate_limit", DEFAULT_RATE_LIMITS.get(kind))
@@ -139,27 +143,32 @@ class InferenceGovernance:
                     error = TooManyRequestsException(f"Rate limit exceeded for {service}: {rate_limit}")
                     error.retry_after = max(1, math.ceil(reset_time - time.time()))
                     raise error
-        self.check_budget(user.id, service)
+        self.check_budget(user.id, service, model)
 
-    def job_budget_check(self, user_id: int) -> Callable[[str], Awaitable[None]]:
-        """Returns the check to run before each model call of one job: a source's budget, once per source.
+    def job_budget_check(self, user_id: int) -> Callable[[str, str], Awaitable[None]]:
+        """Returns the check to run before each model call of one job, given the service and model.
 
-        ``check`` tests the user's own budget when the job starts. A started job is not cut off by its own tokens,
-        so it can end past a budget, and the next job is refused. A handoff to another source is still checked.
+        It checks a source's budget once per source, and a model's budget once per model. ``check`` tests the
+        user's own budget when the job starts. A started job is not cut off by its own tokens, so it can end past
+        a budget, and the next job is refused. A handoff to another source or model is still checked.
         """
-        checked: set[str] = set()
+        sources: set[str] = set()
+        models: set[tuple[str, str]] = set()
 
-        async def check(service: str) -> None:
+        async def check(service: str, model: str) -> None:
             source = self.source(service)
-            if source not in checked:
+            if source not in sources:
                 await anyio.to_thread.run_sync(partial(self.check_source_budget, user_id, source))
-                checked.add(source)
+                sources.add(source)
+            if (source, model) not in models:
+                await anyio.to_thread.run_sync(partial(self.check_model_budget, user_id, source, model))
+                models.add((source, model))
 
         return check
 
-    def check_budget(self, user_id: int, service: str) -> None:
+    def check_budget(self, user_id: int, service: str, model: str | None = None) -> None:
         """Raises a 403 when the user's groups block AI, and a 429 when the user's tokens today reach their own
-        budget or the budget of the service's source.
+        budget, the budget of the service's source, or the budget of the model on that source.
         """
         budget = self._user_budget(user_id)
         if budget == 0:
@@ -169,9 +178,12 @@ class InferenceGovernance:
             used = self._usage_today(user_id)
             if sum(usage.total_tokens for usage in used.values()) >= budget:
                 raise self._budget_exhausted("Daily inference token budget exhausted.")
-        self.check_source_budget(user_id, self.source(service), used)
+        source = self.source(service)
+        self.check_source_budget(user_id, source, used)
+        if model is not None:
+            self.check_model_budget(user_id, source, model, used)
 
-    def check_source_budget(self, user_id: int, source: str, used: dict[str, _Usage] | None = None) -> None:
+    def check_source_budget(self, user_id: int, source: str, used: dict[_Key, _Usage] | None = None) -> None:
         """Raises a 429 when the user's tokens today on the source reach its budget.
 
         A source's budget is the lowest ``daily_token_budget`` any service sending to it sets, so it caps them all.
@@ -181,8 +193,18 @@ class InferenceGovernance:
             return
         if used is None:
             used = self._usage_today(user_id)
-        if used.get(source, _Usage()).total_tokens >= source_budget:
+        if sum(usage.total_tokens for key, usage in used.items() if key[0] == source) >= source_budget:
             raise self._budget_exhausted(f"Daily inference token budget for {source} exhausted.")
+
+    def check_model_budget(self, user_id: int, source: str, model: str, used: dict[_Key, _Usage] | None = None) -> None:
+        """Raises a 429 when the user's tokens today on the model on the source reach its budget."""
+        model_budget = self._model_budgets().get((source, model))
+        if not model_budget:
+            return
+        if used is None:
+            used = self._usage_today(user_id)
+        if used.get((source, model), _Usage()).total_tokens >= model_budget:
+            raise self._budget_exhausted(f"Daily inference token budget for {model} on {source} exhausted.")
 
     def _user_budget(self, user_id: int) -> int | None:
         """The user's daily budget across all sources, None for no limit.
@@ -208,21 +230,22 @@ class InferenceGovernance:
         error.retry_after = max(1, math.ceil((midnight - timestamp).total_seconds()))
         return error
 
-    def _usage_today(self, user_id: int) -> dict[str, _Usage]:
-        """The user's usage today per source."""
+    def _usage_today(self, user_id: int) -> dict[_Key, _Usage]:
+        """The user's usage today per source and model."""
         with self.model.new_session() as session:
             rows = session.execute(
                 select(
                     InferenceUsage.source,
+                    InferenceUsage.model,
                     func.sum(InferenceUsage.requests),
                     func.sum(InferenceUsage.input_tokens),
                     func.sum(InferenceUsage.output_tokens),
                     func.sum(InferenceUsage.estimated),
                 )
                 .where(InferenceUsage.user_id == user_id, InferenceUsage.day == now().date())
-                .group_by(InferenceUsage.source)
+                .group_by(InferenceUsage.source, InferenceUsage.model)
             ).all()
-        return {source: _Usage(*(int(value or 0) for value in values)) for source, *values in rows}
+        return {(source, model): _Usage(*(int(value or 0) for value in values)) for source, model, *values in rows}
 
     async def record(
         self,
@@ -305,13 +328,23 @@ class InferenceGovernance:
             session.commit()
 
     def usage_today(self, user_id: int) -> list[InferenceSourceUsage]:
-        """Returns the user's usage today on all sources together, then per source, with the budgets."""
+        """Returns the user's usage today on all sources together, then per source, each followed by its models
+        that have a budget.
+        """
         used = self._usage_today(user_id)
         budgets = self._source_budgets()
-        everything = _Usage(*(sum(column) for column in zip(_Usage(), *used.values())))
-        result = [self._source_usage(None, everything, self._user_budget(user_id))]
-        for source in sorted(set(used) | set(budgets)):
-            result.append(self._source_usage(source, used.get(source, _Usage()), budgets.get(source)))
+        model_budgets = self._model_budgets()
+        result = [self._source_usage(None, _sum(used.values()), self._user_budget(user_id))]
+        sources = {source for source, _ in used} | set(budgets) | {source for source, _ in model_budgets}
+        for source in sorted(sources):
+            source_used = _sum(usage for key, usage in used.items() if key[0] == source)
+            result.append(self._source_usage(source, source_used, budgets.get(source)))
+            for model in sorted(model for budget_source, model in model_budgets if budget_source == source):
+                result.append(
+                    self._source_usage(
+                        source, used.get((source, model), _Usage()), model_budgets[(source, model)], model
+                    )
+                )
         return result
 
     def daily_usage(self, user_id: int, start: date | None, end: date | None) -> list[InferenceUsageRecord]:
@@ -389,11 +422,21 @@ class InferenceGovernance:
                 budgets[source] = min(budget, budgets.get(source, budget))
         return budgets
 
+    def _model_budgets(self) -> dict[_Key, int]:
+        """The budgets of ``ai_model_daily_token_budgets``, per source and model; 0 means none."""
+        budgets = getattr(self.config, "ai_model_daily_token_budgets", None) or {}
+        return {
+            (source, model): budget for source, models in budgets.items() for model, budget in models.items() if budget
+        }
+
     @staticmethod
-    def _source_usage(source: str | None, used: _Usage, budget: int | None) -> InferenceSourceUsage:
+    def _source_usage(
+        source: str | None, used: _Usage, budget: int | None, model: str | None = None
+    ) -> InferenceSourceUsage:
         total = used.total_tokens
         return InferenceSourceUsage(
             source=source,
+            model=model,
             requests=used.requests,
             input_tokens=used.input_tokens,
             output_tokens=used.output_tokens,
@@ -448,6 +491,32 @@ class InferenceGovernance:
                         f"Invalid value for ai_group_daily_token_budgets.{group} ({budget!r}): "
                         f"expected a non-negative integer or {UNLIMITED}"
                     )
+        model_budgets = getattr(self.config, "ai_model_daily_token_budgets", None)
+        if model_budgets is not None:
+            if not isinstance(model_budgets, dict) or not all(
+                isinstance(models, dict) for models in model_budgets.values()
+            ):
+                raise ConfigurationError(
+                    f"Invalid value for ai_model_daily_token_budgets ({model_budgets!r}): "
+                    "expected source names, each with model names and budgets"
+                )
+            for source, models in model_budgets.items():
+                for model, budget in models.items():
+                    name = f"ai_model_daily_token_budgets.{source}.{model}"
+                    if not isinstance(source, str) or not isinstance(model, str):
+                        raise ConfigurationError(f"Invalid name in {name}: quote it so it is read as text")
+                    if model.startswith(MODEL_PREFIXES):
+                        raise ConfigurationError(
+                            f"Invalid model name in {name}: usage is recorded without the provider prefix"
+                        )
+                    if not _is_budget(budget):
+                        raise ConfigurationError(
+                            f"Invalid value for {name} ({budget!r}): expected a non-negative integer"
+                        )
+
+
+def _sum(usages: Iterable[_Usage]) -> _Usage:
+    return _Usage(*(sum(column) for column in zip(_Usage(), *usages)))
 
 
 def _is_budget(value: Any) -> bool:

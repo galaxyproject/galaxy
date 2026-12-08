@@ -40,11 +40,12 @@ def _user(user_id=1):
     return Bunch(id=user_id)
 
 
-def _governance(inference_services=None, model=None, budget=0, group_budgets=None):
+def _governance(inference_services=None, model=None, budget=0, group_budgets=None, model_budgets=None):
     config = Bunch(
         inference_services=inference_services,
         ai_user_daily_token_budget=budget,
         ai_group_daily_token_budgets=group_budgets,
+        ai_model_daily_token_budgets=model_budgets,
         ai_model="model",
         ai_api_base_url="https://llm.example.org/v1",
     )
@@ -262,18 +263,89 @@ def test_job_checks_each_source_once(tmp_path):
 
     async def run():
         job_check = governance.job_budget_check(users[0].id)
-        await job_check("router")
+        await job_check("router", "model")
         await governance.record(users[0].id, AGENT, "session", "router", "model", 150, 0)
         # The started job goes on past freiburg's budget, a new one is refused.
-        await job_check("router")
+        await job_check("router", "model")
         with pytest.raises(TooManyRequestsException, match="freiburg"):
-            await governance.job_budget_check(users[0].id)("router")
+            await governance.job_budget_check(users[0].id)("router", "model")
         # A handoff to a used up source is refused, also inside a started job.
         await governance.record(users[0].id, AGENT, "session", "error_analysis", "model", 100, 0)
         with pytest.raises(TooManyRequestsException, match="e-infra"):
-            await job_check("error_analysis")
+            await job_check("error_analysis", "model")
 
     asyncio.run(run())
+
+
+def test_model_budget(tmp_path):
+    model, users = _model_with_users(tmp_path)
+    governance = _governance(
+        {"router": {"source": "freiburg"}, "jupyterlite": {"source": "e-infra"}},
+        model=model,
+        model_budgets={"freiburg": {"qwen": 100, "free": 0}},
+    )
+
+    async def run():
+        # The same model name on another source has its own count.
+        await governance.record(users[0].id, PLUGIN, "session", "jupyterlite", "qwen", 500, 0)
+        governance.check_budget(users[0].id, "router", "qwen")
+        await governance.record(users[0].id, AGENT, "session", "router", "qwen", 90, 10)
+        with pytest.raises(TooManyRequestsException, match="qwen on freiburg"):
+            governance.check_budget(users[0].id, "router", "qwen")
+        with pytest.raises(TooManyRequestsException, match="qwen on freiburg"):
+            await governance.admit(_user(users[0].id), AGENT, "router", "qwen")
+        # Other models on the source, and 0, are not limited.
+        governance.check_budget(users[0].id, "router", "mistral")
+        governance.check_budget(users[0].id, "router", "free")
+        usage = governance.usage_today(users[0].id)
+        assert [(row.source, row.model, row.total_tokens, row.daily_token_budget) for row in usage] == [
+            (None, None, 600, None),
+            ("e-infra", None, 500, None),
+            ("freiburg", None, 100, None),
+            ("freiburg", "qwen", 100, 100),
+        ]
+
+    asyncio.run(run())
+
+
+def test_job_checks_each_source_and_model_once(tmp_path):
+    model, users = _model_with_users(tmp_path)
+    governance = _governance(
+        {"router": {"source": "freiburg", "daily_token_budget": 5000}, "history_agent": {"source": "freiburg"}},
+        model=model,
+        model_budgets={"freiburg": {"big": 100}},
+    )
+
+    async def run():
+        job_check = governance.job_budget_check(users[0].id)
+        await job_check("router", "small")
+        await governance.record(users[0].id, AGENT, "session", "router", "small", 6300, 0)
+        # A handoff to another model on the same source is not refused by the job's own tokens.
+        await job_check("history_agent", "medium")
+        await job_check("history_agent", "big")
+        await governance.record(users[0].id, AGENT, "session", "history_agent", "big", 100, 0)
+        await job_check("history_agent", "big")
+        # A new job is refused by the source budget.
+        with pytest.raises(TooManyRequestsException, match="freiburg exhausted"):
+            await governance.job_budget_check(users[0].id)("history_agent", "big")
+
+    asyncio.run(run())
+
+
+def test_invalid_model_daily_token_budgets():
+    for budgets in (
+        {"freiburg": 100},
+        ["freiburg"],
+        {"freiburg": {"openai:gpt-4o": 100}},
+        {"freiburg": {"qwen": -1}},
+        {"freiburg": {"qwen": True}},
+        {"freiburg": {"qwen": "100"}},
+        {"freiburg": {2024: 100}},
+        {2024: {"qwen": 100}},
+    ):
+        with pytest.raises(ConfigurationError, match="ai_model_daily_token_budgets"):
+            _governance(model_budgets=budgets)
+    _governance(model_budgets={"freiburg": {"qwen": 0, "mistral/large": 5000}})
 
 
 def test_invalid_daily_token_budget():

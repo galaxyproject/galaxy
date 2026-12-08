@@ -70,7 +70,7 @@ export function toQuotaUsage(data: UserQuotaUsageData): QuotaUsage {
 export function toTokenUsage(entry: InferenceSourceUsage): QuotaUsage {
     return new QuotaUsageModel(
         {
-            quota_source_label: entry.source,
+            quota_source_label: entry.model ? `${entry.model} on ${entry.source}` : entry.source,
             quota_bytes: entry.daily_token_budget,
             total_disk_usage: entry.total_tokens,
             quota_percent: entry.budget_percent,

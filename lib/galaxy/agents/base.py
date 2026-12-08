@@ -451,8 +451,8 @@ class GalaxyAgentDependencies:
     model_factory: Callable[[], Any] | None = None
     # Records a model call's usage: agent type, model name, input tokens, output tokens.
     record_usage: Callable[[str, str, int, int], Awaitable[None]] | None = None
-    # Raises a 429 when the user's token budget for an agent type's source is used up.
-    check_budget: Callable[[str], Awaitable[None]] | None = None
+    # Raises a 429 when the user's token budget for an agent type's source, or for the model, is used up.
+    check_budget: Callable[[str, str], Awaitable[None]] | None = None
 
 
 class UsageRecordingModel(WrapperModel):
@@ -465,7 +465,7 @@ class UsageRecordingModel(WrapperModel):
         self,
         wrapped: Model,
         record_usage: Callable[[str, int, int], Awaitable[None]],
-        check_budget: Callable[[], Awaitable[None]] | None = None,
+        check_budget: Callable[[str], Awaitable[None]] | None = None,
     ):
         super().__init__(wrapped)
         self._record_usage = record_usage
@@ -478,7 +478,7 @@ class UsageRecordingModel(WrapperModel):
         model_request_parameters: ModelRequestParameters,
     ) -> ModelResponse:
         if self._check_budget:
-            await self._check_budget()
+            await self._check_budget(self.model_name)
         try:
             response = await super().request(messages, model_settings, model_request_parameters)
         except Exception:
@@ -496,7 +496,7 @@ class UsageRecordingModel(WrapperModel):
         run_context: RunContext[Any] | None = None,
     ) -> AsyncGenerator[StreamedResponse]:
         if self._check_budget:
-            await self._check_budget()
+            await self._check_budget(self.model_name)
         async with super().request_stream(messages, model_settings, model_request_parameters, run_context) as stream:
             try:
                 yield stream

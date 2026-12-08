@@ -213,6 +213,7 @@ class TestAgentUnitMocked:
         self.mock_config.ai_api_base_url = "http://localhost:4000/v1/"
         self.mock_config.ai_user_daily_token_budget = 0
         self.mock_config.ai_group_daily_token_budgets = None
+        self.mock_config.ai_model_daily_token_budgets = None
         # Point at the shipped capability sample so _supports_structured_output
         # exercises the real table rather than the built-in fallback.
         self.mock_config.agent_model_capabilities_file = os.path.join(
@@ -310,11 +311,13 @@ class TestAgentUnitMocked:
     def test_usage_recording_model_checks_budget_first(self):
         recorded = []
         calls = []
+        checked = []
 
         async def record_usage(*args):
             recorded.append(args)
 
-        async def over_budget():
+        async def over_budget(model_name):
+            checked.append(model_name)
             raise TooManyRequestsException("Daily inference token budget for e-infra exhausted.")
 
         def answer(messages, info):
@@ -324,7 +327,7 @@ class TestAgentUnitMocked:
         model = UsageRecordingModel(FunctionModel(answer), partial(record_usage, "router"), over_budget)
         with pytest.raises(TooManyRequestsException):
             asyncio.run(Agent(model).run("hello"))
-        assert calls == [] and recorded == []
+        assert calls == [] and recorded == [] and checked == [model.model_name]
 
     @pytest.mark.asyncio
     async def test_router_handoff_refused_over_budget(self):

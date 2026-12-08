@@ -182,7 +182,9 @@ class FastAPIPlugins:
             plugin_specs = plugin and plugin.config.get("specs")
             plugin_ai_prompt = plugin_specs and plugin_specs.get("ai_prompt")
             if plugin_ai_prompt:
-                await self.inference_governance.admit(user, PLUGIN, plugin_name)
+                await self.inference_governance.admit(
+                    user, PLUGIN, plugin_name, self._get_plugin_config(plugin_name, "model")
+                )
                 return await self._open_ai_adapter(trans, payload, plugin_ai_prompt, plugin_name)
             else:
                 return self._create_error("Selected plugin has no AI prompt.")

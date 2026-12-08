@@ -371,9 +371,13 @@ class TestAgentsApiBudgets(UsesFakeAIProvider, AgentIntegrationTestCase):
     @classmethod
     def handle_galaxy_config_kwds(cls, config):
         cls._configure_fake_ai_provider(config)
-        config["inference_services"] = {"error_analysis": {"source": "fake", "daily_token_budget": 100}}
+        config["inference_services"] = {
+            "error_analysis": {"source": "fake", "daily_token_budget": 100},
+            "router": {"source": "fake-router"},
+        }
         config["ai_user_daily_token_budget"] = 1000
         config["ai_group_daily_token_budgets"] = {"ai-guests": 0, "ai-trainers": "unlimited"}
+        config["ai_model_daily_token_budgets"] = {"fake-router": {"fake_model": 100}}
 
     def test_source_budget_refused_over_http(self):
         self.fake_ai_provider.respond_tool_call(
@@ -388,6 +392,26 @@ class TestAgentsApiBudgets(UsesFakeAIProvider, AgentIntegrationTestCase):
             self._assert_status_code_is(response, 429)
             assert "budget for fake" in response.json()["err_msg"]
             assert len(self.fake_ai_provider.requests) == sent
+
+    def test_model_budget_refused_over_http(self):
+        self.fake_ai_provider.respond_message(
+            "Galaxy is a data analysis platform.",
+            usage={"prompt_tokens": 90, "completion_tokens": 20, "total_tokens": 110},
+        )
+        with self._different_user("budget-model@galaxy.test"):
+            self._assert_status_code_is_ok(self._query())
+            sent = len(self.fake_ai_provider.requests)
+            response = self._query()
+            self._assert_status_code_is(response, 429)
+            assert "fake_model on fake-router" in response.json()["err_msg"]
+            assert len(self.fake_ai_provider.requests) == sent
+            rows = self._get("users/current/inference_usage").json()
+            model_row = next(row for row in rows if row["model"] == "fake_model")
+            assert (model_row["source"], model_row["total_tokens"], model_row["daily_token_budget"]) == (
+                "fake-router",
+                110,
+                100,
+            )
 
     def test_group_budgets(self):
         guest = self._setup_user("budget-guest@galaxy.test")
@@ -404,6 +428,9 @@ class TestAgentsApiBudgets(UsesFakeAIProvider, AgentIntegrationTestCase):
         assert len(self.fake_ai_provider.requests) == sent
         with self._different_user("budget-trainer@galaxy.test"):
             assert self._get("users/current/inference_usage").json()[0]["daily_token_budget"] is None
+
+    def _query(self):
+        return self._post("ai/agents/query", data={"query": "What is Galaxy?", "agent_type": "auto"}, json=True)
 
     def _error_analysis(self):
         return self._post("ai/agents/error-analysis", data={"query": "Killed, exit code 137"}, json=True)

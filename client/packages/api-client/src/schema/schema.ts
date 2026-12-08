@@ -17767,7 +17767,7 @@ export interface components {
         };
         /**
          * InferenceSourceUsage
-         * @description A user's inference usage today on one source, or on all sources together.
+         * @description A user's inference usage today on all sources together, on one source, or on one model of a source.
          */
         InferenceSourceUsage: {
             /**
@@ -17777,7 +17777,7 @@ export interface components {
             budget_percent?: number | null;
             /**
              * Daily Token Budget
-             * @description Tokens allowed per UTC day: for all sources the user's own budget (0 when AI is blocked for them), for a source the lowest budget a service on it sets. Null: none.
+             * @description Tokens allowed per UTC day: for all sources the user's own budget (0 when AI is blocked for them), for a source the lowest budget a service on it sets, for a model its budget on the source. Null: none.
              */
             daily_token_budget?: number | null;
             /**
@@ -17791,6 +17791,11 @@ export interface components {
              * @description Input (prompt) tokens.
              */
             input_tokens: number;
+            /**
+             * Model
+             * @description The model on the source, for a model with its own budget; null for the whole source.
+             */
+            model?: string | null;
             /**
              * Output Tokens
              * @description Output (completion) tokens, reasoning tokens included.

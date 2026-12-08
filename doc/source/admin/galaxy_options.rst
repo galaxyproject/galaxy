@@ -6079,6 +6079,24 @@
 :Type: map
 
 
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+``ai_model_daily_token_budgets``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+:Description:
+    Daily token budgets per user for single models, by source and
+    model name, e.g. ai_model_daily_token_budgets: { freiburg: {
+    mistral-small-4-llmlb: 20000 } }. The source is the name usage
+    records and the storage dashboard show (the source setting of
+    inference_services, else the host of api_base_url). The model is
+    the name sent to the server, without an openai:, anthropic: or
+    google: prefix; an alias and the model behind it count separately.
+    0 means no limit. These apply together with the user's own and the
+    source's budgets.
+:Default: ``None``
+:Type: map
+
+
 ~~~~~~~~~~~~~~~~~~~~~~
 ``inference_services``
 ~~~~~~~~~~~~~~~~~~~~~~

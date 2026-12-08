@@ -484,8 +484,11 @@ class TestPluginsGovernance(FakeAIProviderTestCase):
         config["ai_api_base_url"] = cls.fake_ai_provider.base_url()
         config["ai_model"] = "ai_model"
         config["visualization_plugins_directory"] = TEST_VISUALIZATION_PLUGINS_DIR
-        config["inference_services"] = {"jupyterlite": {"rate_limit": "3/minute", "user_attribution_enabled": True}}
+        config["inference_services"] = {
+            "jupyterlite": {"rate_limit": "3/minute", "user_attribution_enabled": True, "source": "fake-plugins"}
+        }
         config["ai_user_daily_token_budget"] = 5000
+        config["ai_model_daily_token_budgets"] = {"fake-plugins": {"ai_model": 4000}}
 
     def test_rate_limit_per_user_and_attribution(self):
         self.fake_ai_provider.respond_completion()
@@ -534,3 +537,15 @@ class TestPluginsGovernance(FakeAIProviderTestCase):
             assert "budget" in response.json()["err_msg"]
         with self._different_user("plugin-budget-other@galaxy.test"):
             self._assert_status_code_is(self._post_payload(_create_chat_payload()), 200)
+
+    def test_model_budget(self):
+        with self._different_user("plugin-model-budget@galaxy.test"):
+            self.fake_ai_provider.respond_completion(
+                usage={"prompt_tokens": 4000, "completion_tokens": 1, "total_tokens": 4001}
+            )
+            self._assert_status_code_is(self._post_payload(_create_chat_payload()), 200)
+            sent = len(self.fake_ai_provider.requests)
+            response = self._post_payload(_create_chat_payload())
+            self._assert_status_code_is(response, 429)
+            assert "ai_model on fake-plugins" in response.json()["err_msg"]
+            assert len(self.fake_ai_provider.requests) == sent
