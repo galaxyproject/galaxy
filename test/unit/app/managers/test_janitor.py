@@ -589,6 +589,8 @@ class TestBouncedEmail(JanitorTestCase):
         assert record.state == HistoryJanitorState.warned
         assert record.scheduled_deletion_at == when + HOUR + 14 * DAY
         assert history.id in run.stats["proceeded_without_email"]
+        report = self.janitor.build_report(self.sweep(when + 2 * HOUR))
+        assert f"- {history.name} (id {history.id}), owner {history.user.email}" in report
         self.process(when + 14 * DAY + 2 * HOUR)
         assert self.refreshed(history).deleted
 

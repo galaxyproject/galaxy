@@ -1041,6 +1041,14 @@ class HistoryJanitorManager:
                 "",
                 f"Histories that went ahead without email after their retries ran out: {len(proceeded)}",
             ]
+            listed = sorted(proceeded)[:REPORT_LIST_LIMIT]
+            owners = self._owners(listed)
+            details = self._history_details(listed)
+            owner_ids = sorted(set(owners.values()))
+            emails = dict(zip(owner_ids, self._user_emails(owner_ids)))
+            for history_id in listed:
+                name = details[history_id][0] if history_id in details else "Unknown history"
+                lines.append(f"- {name} (id {history_id}), owner {emails.get(owners.get(history_id), 'unknown')}")
         would_warn = (run.stats or {}).get("would_warn_users") or {}
         if would_warn:
             lines += ["", "Dry run: users who would be messaged (first entries):"]
