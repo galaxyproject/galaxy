@@ -62,7 +62,8 @@ export function useSelectionOperations() {
 
         // incoming connections become input steps; the copy is standalone, so outgoing ones are just dropped
         const { partialWorkflow } = await buildPartialWorkflow(id, selection, name, { convertOutputs: false });
-        const newWf = await services.createWorkflow(partialWorkflow);
+        // the partial workflow shares the editor's id, so frames are not resolved against its comment store
+        const newWf = await services.createWorkflow(partialWorkflow, { resolveFrames: false });
 
         return newWf;
     }
@@ -74,7 +75,7 @@ export function useSelectionOperations() {
         movedIds: SelectionIds,
     ) {
         // the server work comes first, so a failure leaves the editor untouched
-        const workflow = await services.createWorkflow(partialWorkflow);
+        const workflow = await services.createWorkflow(partialWorkflow, { resolveFrames: false });
 
         let module;
         try {
