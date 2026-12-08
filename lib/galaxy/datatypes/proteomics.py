@@ -159,8 +159,7 @@ class MzTab(Text):
         """Determines whether the file is the correct type."""
         has_version = False
         found_man_mtd = set()
-        contents = file_prefix.string_io()
-        for line in contents:
+        for line in file_prefix.line_iterator():
             if re.match(r"^\s*$", line):
                 continue
             columns = line.strip("\r\n").split("\t")
