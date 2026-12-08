@@ -34,6 +34,7 @@ const datasetLoading = ref(false);
 const jobDetails = ref<JobDetails>();
 const jobProblems = ref<JobInputSummary>();
 const dataset = ref<HDADetailed>();
+const historyName = ref<string>();
 
 const showWizard = computed(() => isConfigLoaded.value && config.value?.llm_api_configured && !isAnonymous.value);
 
@@ -47,6 +48,13 @@ async function getDatasetDetails() {
     } finally {
         datasetLoading.value = false;
     }
+}
+
+async function getHistoryName(historyId: string) {
+    const { data } = await GalaxyApi().GET("/api/histories/{history_id}", {
+        params: { path: { history_id: historyId } },
+    });
+    historyName.value = data?.name;
 }
 
 async function getJobDetails(jobId: string) {
@@ -120,6 +128,12 @@ onMounted(async () => {
         onMissingJobId();
         return;
     }
+    if (dataset.value?.history_id) {
+        getHistoryName(dataset.value.history_id).catch(() => {
+            // The history may be inaccessible even when its dataset is accessible.
+        });
+    }
+
     await getJobDetails(creatingJobId);
     await getJobProblems(creatingJobId);
 });
@@ -146,6 +160,12 @@ onMounted(async () => {
             <p>
                 An error occurred while running the tool
                 <b id="dataset-error-tool-id" class="text-break">{{ jobDetails.tool_id }}</b
+                >.
+            </p>
+            <p id="dataset-error-context">
+                Output dataset <b class="text-break">{{ dataset.name || dataset.id }}</b
+                ><template v-if="dataset.history_id">
+                    in history <b class="text-break">{{ historyName || dataset.history_id }}</b></template
                 >.
             </p>
             <template v-if="showWizard">
