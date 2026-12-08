@@ -267,8 +267,8 @@ describe("Workflow Undo Redo Actions", () => {
                 annotation: "",
             });
 
-            async function applyExtract() {
-                const action = new ExtractSubworkflowAction(partialWorkflow(), [], [], { steps: [2], comments: [] });
+            async function applyExtract(moved = partialWorkflow()) {
+                const action = new ExtractSubworkflowAction(moved, [], [], { steps: [2], comments: [] });
                 undoRedoStore.applyAction(action);
                 await until(() => action.asyncOperationDone.value).toBe(true);
                 return action;
@@ -313,6 +313,28 @@ describe("Workflow Undo Redo Actions", () => {
                 undoRedoStore.undo();
                 undoRedoStore.redo();
                 expect(stepStore.steps[2]?.workflow_outputs).toEqual([{ output_name: "final", label: "final" }]);
+            });
+
+            it("keeps the parent's label for an output renamed in the review", async () => {
+                const parentStep = {
+                    ...stepStore.steps[2]!,
+                    workflow_outputs: [{ output_name: "out_file1", label: "final" }],
+                };
+                stepStore.updateStep(parentStep);
+                vi.mocked(getModule).mockResolvedValue({
+                    tool_state: {},
+                    inputs: [],
+                    outputs: [{ name: "renamed", extensions: ["input"], optional: false }],
+                    config_form: {},
+                });
+                const renamedInReview = {
+                    ...partialWorkflow(),
+                    steps: { 2: { ...parentStep, workflow_outputs: [{ output_name: "out_file1", label: "renamed" }] } },
+                };
+
+                await applyExtract(renamedInReview);
+
+                expect(stepStore.steps[2]?.workflow_outputs).toEqual([{ output_name: "renamed", label: "final" }]);
             });
 
             it("ignores undo while the move is still running", async () => {

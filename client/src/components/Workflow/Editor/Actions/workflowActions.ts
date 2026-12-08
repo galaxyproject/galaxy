@@ -655,11 +655,17 @@ export class ExtractSubworkflowAction extends UndoRedoAction {
             this.stateStore.stepPosition,
         );
 
-        // subworkflow outputs are named by label, so the parent keeps these outputs under the same names
+        // subworkflow outputs are named by their label in the partial workflow, which a rename in the review may
+        // have changed; the parent keeps its own label, so whatever refers to it keeps working
         const parentWorkflowOutputs = stepIds.flatMap((id) =>
-            (this.stepStore.getStep(id)?.workflow_outputs ?? []).flatMap(({ label }) =>
-                label ? [{ output_name: label, label }] : [],
-            ),
+            (this.stepStore.getStep(id)?.workflow_outputs ?? []).flatMap(({ label, output_name }) => {
+                if (!label) {
+                    return [];
+                }
+                const subworkflowOutputs = this.partialWorkflow.steps[id]?.workflow_outputs;
+                const subworkflowOutput = subworkflowOutputs?.find((output) => output.output_name === output_name);
+                return [{ output_name: subworkflowOutput?.label ?? label, label }];
+            }),
         );
 
         const deleteSelectionSubAction = new DeleteSelectionAction(this.partialWorkflow.id, this.movedIds);
