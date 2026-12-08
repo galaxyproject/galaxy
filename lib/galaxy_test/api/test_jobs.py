@@ -1561,6 +1561,30 @@ steps:
         self._assert_status_code_is(response, 200)
         return _output_values(response.json())
 
+    @requires_new_history
+    def test_parameters_display_keeps_value_types(self, history_id):
+        dataset_id = self.dataset_populator.new_dataset(history_id, wait=True)["id"]
+        inputs = {
+            "p1|p1use": True,
+            "p1|p1val": "007",
+            "booltest": True,
+            "inttest": 1,
+            "floattest": 1.5,
+            "files_0|file": {"src": "hda", "id": dataset_id},
+        }
+        run_response = self.dataset_populator.run_tool("simple_constructs", inputs, history_id)
+        job_id = run_response["jobs"][0]["id"]
+        self.dataset_populator.wait_for_job(job_id, assert_ok=True)
+        response = self._get(f"/api/jobs/{job_id}/parameters_display")
+        self._assert_status_code_is(response, 200)
+        values = {parameter["text"]: parameter["value"] for parameter in response.json()["parameters"]}
+        assert values["p1use"] == "true"
+        assert values["p1val"] == "007"
+        assert values["booltest"] == "True"
+        assert values["inttest"] == "1"
+        assert values["floattest"] == "1.5"
+        assert [item["id"] for item in values["file"]] == [dataset_id]
+
     def _create_and_search_job(self, history_id, inputs, tool_id):
         # create a job
         search_payload = self._search_payload(history_id=history_id, tool_id=tool_id, inputs=inputs)

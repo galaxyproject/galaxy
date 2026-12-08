@@ -97,7 +97,7 @@ export interface LibraryDatasetUploadItem extends UploadItemCommon {
     libraryId: string;
     /** ID of the folder containing this dataset */
     folderId: string;
-    /** LibraryDatasetDatasetAssociation ID */
+    /** Library dataset ID (not the LDDA ID): what `source: "library"` copies expect */
     lddaId: string;
     /** API URL for dataset retrieval */
     url: string;
