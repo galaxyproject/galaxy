@@ -145,6 +145,9 @@ function onRenameOutputExtract(id: number, name: string, to: string) {
 const creatingSubworkflow = ref(false);
 
 async function onOkExtract() {
+    if (creatingSubworkflow.value) {
+        return;
+    }
     const { partialWorkflow, inputReconnectionMap, outputReconnectionMap, movedIds } = ensureDefined(
         workflowExtractionData.value,
     );
@@ -166,11 +169,22 @@ const workflowNameValid = computed(() => newWorkflowName.value.trim() !== "");
 
 const toWorkflowMode = ref<"copy" | "move">("copy");
 
-function onConfirmToWorkflow() {
-    if (toWorkflowMode.value === "copy") {
-        onClickCopy();
-    } else {
-        onClickExtract();
+// guards the confirm button against double clicks while Copy or the sub-workflow preparation runs
+const confirming = ref(false);
+
+async function onConfirmToWorkflow() {
+    if (confirming.value) {
+        return;
+    }
+    confirming.value = true;
+    try {
+        if (toWorkflowMode.value === "copy") {
+            await onClickCopy();
+        } else {
+            await onClickExtract();
+        }
+    } finally {
+        confirming.value = false;
     }
 }
 </script>
@@ -220,7 +234,7 @@ function onConfirmToWorkflow() {
                 <GButton
                     color="blue"
                     class="float-right"
-                    :disabled="!workflowNameValid"
+                    :disabled="!workflowNameValid || confirming"
                     data-description="selection to workflow confirm"
                     @click="onConfirmToWorkflow">
                     <FontAwesomeIcon :icon="toWorkflowMode === 'copy' ? faPlus : faSitemap" />
