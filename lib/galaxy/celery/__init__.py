@@ -23,6 +23,7 @@ from celery import (
     shared_task,
     Task,
 )
+from celery.schedules import crontab
 from celery.signals import (
     worker_init,
     worker_shutting_down,
@@ -310,8 +311,9 @@ def config_celery_app(config, celery_app):
 
 
 def setup_periodic_tasks(config, celery_app):
-    def schedule_task(task, interval):
-        if interval > 0:
+    def schedule_task(task, interval: "int | float | crontab"):
+        """Schedule ``task`` every ``interval`` seconds, or on a ``crontab`` schedule (UTC)."""
+        if isinstance(interval, crontab) or interval > 0:
             task_key = task.replace("_", "-")
             module_name = celery_app.trim_module_name(MAIN_TASK_MODULE)
             task_name = f"{module_name}.{task}"
