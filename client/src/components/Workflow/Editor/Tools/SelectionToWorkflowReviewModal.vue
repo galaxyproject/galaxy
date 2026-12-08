@@ -1,4 +1,7 @@
 <script setup lang="ts">
+import { faFile, faFolder } from "@fortawesome/free-regular-svg-icons";
+import { faPencilAlt } from "@fortawesome/free-solid-svg-icons";
+import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
 import { computed, onMounted, ref } from "vue";
 
 import { isWorkflowInput } from "@/components/Workflow/constants";
@@ -7,7 +10,9 @@ import type {
     OutputReconnectionMap,
 } from "@/components/Workflow/Editor/modules/convertOpenConnections";
 import type { PartialWorkflow } from "@/components/Workflow/Editor/modules/extractSubworkflow";
+import { getWorkflowInputs } from "@/components/Workflow/Editor/modules/inputs";
 import { onAllInputs } from "@/components/Workflow/Editor/modules/onAllInputs";
+import WorkflowIcons from "@/components/Workflow/icons";
 import { useUid } from "@/composables/utils/uid";
 import type { Step } from "@/stores/workflowStepStore";
 import { assertDefined } from "@/utils/assertions";
@@ -61,6 +66,7 @@ const inputs = computed(() => {
         return {
             step,
             label: step.label ?? step.name,
+            kind: getInputTypePretty(step),
             connectedTo: connections.value.filter((connection) => connection.from === step.id),
             generated: generatedInputs.has(step.id),
         };
@@ -109,6 +115,7 @@ const outputs = computed(() => {
                 step,
                 label: output.label ?? output.output_name,
                 name: output.output_name,
+                kind: getOutputTypePretty(step, output.output_name),
                 generated: generatedOutputs.has(`${step.id}:${output.output_name}`),
             };
         });
@@ -125,36 +132,32 @@ function outputLabelValid(label: string) {
     return label.trim() !== "" && allOutputLabels.value.indexOf(label) === allOutputLabels.value.lastIndexOf(label);
 }
 
+/** The output's name and icon, worded like the Inputs panel's entries */
 function getOutputTypePretty(step: Step, name: string) {
     const output = step.outputs.find((output) => output.name === name);
 
     assertDefined(output);
 
     if ("collection" in output && output.collection) {
-        return "collection";
+        return { title: "Output Dataset Collection", icon: faFolder };
     }
 
-    if ("type" in output) {
-        return output.type;
+    if ("type" in output && output.type && output.type !== "data") {
+        const typeName = output.type.charAt(0).toUpperCase() + output.type.slice(1);
+        return { title: `${typeName} Output`, icon: faPencilAlt };
     }
 
-    return "unknown";
+    return { title: "Output Dataset", icon: faFile };
 }
 
+const workflowInputTypes = getWorkflowInputs();
+
+/** The input's name and icon as the editor's Inputs panel shows them; parameter inputs are told apart by type */
 function getInputTypePretty(step: Step) {
-    if (step.type === "data_input") {
-        return "data";
-    }
-
-    if (step.type === "data_collection_input") {
-        return "collection";
-    }
-
-    if (step.type === "parameter_input") {
-        return "parameter";
-    }
-
-    return "unknown";
+    const outputType = step.outputs[0] && "type" in step.outputs[0] ? step.outputs[0].type : undefined;
+    const matches = workflowInputTypes.filter((input) => input.moduleId === step.type);
+    const match = matches.find((input) => input.stateOverwrites?.parameter_type === outputType) ?? matches[0];
+    return { title: match?.title ?? step.name, icon: match?.icon ?? faFile };
 }
 
 function isStepGenerated(step: Step) {
@@ -235,7 +238,10 @@ defineExpose({
 
                 <div v-for="(input, index) in inputs" :key="index" class="box">
                     <div class="box-heading">
-                        <span> {{ getInputTypePretty(input.step) }} input with label: </span>
+                        <span class="box-title">
+                            <FontAwesomeIcon :icon="input.kind.icon" fixed-width />
+                            {{ input.kind.title }}
+                        </span>
                         <GBadge
                             v-if="input.generated"
                             :id="badgeId(`input-${index}`)"
@@ -249,6 +255,7 @@ defineExpose({
                     </div>
 
                     <GFormLabel
+                        title="Label"
                         :state="inputLabelValid(input.label) ? null : false"
                         invalid-feedback="provide a label no other step uses">
                         <GFormInput
@@ -280,7 +287,10 @@ defineExpose({
 
                 <div v-for="(output, index) in outputs" :key="index" class="box">
                     <div class="box-heading">
-                        <span> {{ getOutputTypePretty(output.step, output.name) }} output with label: </span>
+                        <span class="box-title">
+                            <FontAwesomeIcon :icon="output.kind.icon" fixed-width />
+                            {{ output.kind.title }}
+                        </span>
                         <GBadge
                             v-if="output.generated"
                             :id="badgeId(`output-${index}`)"
@@ -294,6 +304,7 @@ defineExpose({
                     </div>
 
                     <GFormLabel
+                        title="Label"
                         :state="outputLabelValid(output.label) ? null : false"
                         invalid-feedback="provide a unique output label">
                         <GFormInput
@@ -310,7 +321,11 @@ defineExpose({
 
                 <div class="step-grid">
                     <div v-for="(step, key) in props.workflow.steps" :key="key" class="box step">
-                        {{ step.id + 1 }}: {{ step.label ?? step.name }}
+                        <span>
+                            <i :class="`fa fa-fw ${WorkflowIcons[step.type]}`" />
+                            <template v-if="!isStepGenerated(step)">{{ step.id + 1 }}: </template>
+                            {{ step.label ?? step.name }}
+                        </span>
 
                         <GBadge
                             v-if="isStepGenerated(step)"
@@ -395,6 +410,10 @@ defineExpose({
 
     &:has(.expanded-notice) {
         border: 1px solid var(--color-orange-500);
+    }
+
+    .box-title {
+        font-weight: bold;
     }
 
     .box-heading {
