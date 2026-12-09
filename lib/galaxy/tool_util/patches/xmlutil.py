@@ -22,7 +22,6 @@ ROOT_PATHS = (".", "")
 _FRAGMENT_PARSER = etree.XMLParser(resolve_entities=False, no_network=True, huge_tree=False)
 _REQUIREMENT_SELECTOR = re.compile(r"requirement|container")
 _ROOT_IDENTITY_ATTR = re.compile(r"(^|/)\.?/?@(id|version|profile|tool_type)\b")
-_ROOT_SELF = re.compile(r"^\.?(\[[^\]]*\])*$")
 _POSITION = re.compile(r"-?\d+")
 
 
@@ -227,8 +226,63 @@ def selector_uses_not_equal(path: str) -> bool:
     )
 
 
-def selects_root(path: str) -> bool:
-    return bool(_ROOT_SELF.match(path.strip()))
+# The depths below the tool root that the elements a selector reaches may be at: (the lowest, whether every depth
+# below it is possible too), or None when it reaches no element.
+_Depths = Optional[Tuple[int, bool]]
+
+
+def _step_depths(path: str, depths: _Depths) -> _Depths:
+    """The depths ``path``'s steps reach from elements at ``depths``, read as lxml's ElementPath reads the steps."""
+    if path in ROOT_PATHS:
+        return depths
+    if path.endswith("/"):
+        # lxml reads a trailing "/" as "/*"
+        path += "*"
+    in_predicate = False
+    for op, tag in _tokens(path):
+        if depths is None:
+            break
+        low, open_ = depths
+        if in_predicate:
+            in_predicate = op != "]"
+        elif op == "[":
+            # a predicate only filters the step before it: count it as true
+            in_predicate = True
+        elif op == "//":
+            # the step after it (a tag or "*") selects descendants: one level down or more
+            depths = (low, True)
+        elif op == "..":
+            # the root has no parent: lxml selects nothing above it
+            if open_:
+                depths = (max(low - 1, 0), True)
+            elif low:
+                depths = (low - 1, False)
+            else:
+                depths = None
+        elif op == "*" or (not op and tag):
+            depths = (low + 1, open_)
+    return depths
+
+
+def selects_root(path: str, within: Optional[str] = None) -> bool:
+    """Whether ``path`` (from each element ``within`` selects, when given) can select the tool root.
+
+    The rule follows each step's depth below the tool root: ``.`` keeps it, a tag or ``*`` goes one level down, ``..``
+    one level up (lxml selects nothing above the root) and a step after ``//`` one level down or more. The selector
+    can select the root when its last step can be at depth 0: ``''``, ``.``, ``./.``, ``inputs/..``,
+    ``inputs/param/../..`` and ``.//command/..`` (when the root has a ``command`` child) can; ``inputs/param/..``
+    and ``..`` can't. A predicate counts as true, so ``.[1]`` reads as the root, though lxml's position predicates
+    never select it. For a selector ``selector_is_valid`` accepts; one that doesn't tokenize reads as not selecting
+    the root.
+    """
+    depths: _Depths = (0, False)
+    try:
+        if within is not None:
+            depths = _step_depths(within, depths)
+        depths = _step_depths(path, depths)
+    except (SyntaxError, KeyError, ValueError):
+        return False
+    return depths is not None and depths[0] == 0
 
 
 def targets_root_identity(path: str) -> bool:

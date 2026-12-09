@@ -504,8 +504,9 @@ def _check_check_path(path: str) -> None:
 
 def _check_pattern_path(path: str, within: Optional[str] = None) -> None:
     """A check searches each selected element's own text, and the tool root's is only the white space before its
-    first child: a pattern needs an element below it. Under ``within``, ``.`` reads each within element's text."""
-    if selects_root(path) and (within is None or selects_root(within)):
+    first child: a pattern needs an element below it. Under ``within``, ``path`` starts from each within element:
+    ``.`` reads that element's text, and ``..`` under ``inputs`` the root's."""
+    if selects_root(path, within):
         on = repr(path) if within is None else f"{path!r} within {within!r}"
         raise ValueError(f"a pattern needs a path below the tool root, not {on}")
 

@@ -66,6 +66,7 @@ from galaxy.tool_util.patches.model import (
     standalone_checks,
 )
 from galaxy.tool_util.patches.xmlutil import (
+    find,
     fragment_has_doctype,
     fragment_has_entity_reference,
     invalid_selector_attributes,
@@ -78,6 +79,7 @@ from galaxy.tool_util.patches.xmlutil import (
     selector_outside_quotes,
     selector_tags,
     selector_uses_not_equal,
+    selects_root,
 )
 from galaxy.tool_util.unittest_utils import functional_test_tool_path
 from galaxy.tool_util.unittest_utils.tool_patches import (
@@ -1042,6 +1044,147 @@ def test_add_element_positions_are_read(position: str) -> None:
     PatchFile.model_validate(add_element_at(position))
 
 
+# Selectors other than "." that select the tool root in lxml, or read as selecting it ("././.[1]": lxml's position
+# predicates never select the root, and the rule counts a predicate as true)
+SELECTORS_OF_THE_ROOT = [
+    "./.",
+    "././.[1]",
+    "inputs/..",
+    "./inputs/..",
+    "inputs/param/../..",
+    ".//command/..",
+]
+# Selectors that stay below the root, ".." steps and ".." in a quoted value included
+SELECTORS_BELOW_THE_ROOT = [
+    "inputs",
+    "inputs/param/..",
+    "./inputs",
+    "inputs/./param",
+    ".//param",
+    "inputs/param[@name='..']",
+]
+SELECTS_ROOT_TOOL = "<tool><inputs><param name='a'/></inputs><command/></tool>"
+
+
+def root_selector_docs(selector: str) -> Dict[str, Tuple[Dict[str, Any], str]]:
+    """Each place the tool root is refused at, with ``selector`` there and the message refusing the root."""
+    pattern_check = {"pattern": "x", "reason": "r"}
+    position = f"before:{selector}"
+    return {
+        "replace_element": (
+            security_doc({"replace_element": {"path": selector, "old": "<x/>", "new": "<y/>", "occurrences": 1}}),
+            f"selector {selector!r} targets the tool root",
+        ),
+        "remove_element": (
+            security_doc({"remove_element": {"path": selector, "old": "<x/>", "occurrences": 1}}),
+            f"selector {selector!r} targets the tool root",
+        ),
+        "add_element_position": (
+            add_element_at(position),
+            f"position must be first, last, before:<path> or after:<path>, not {position!r}",
+        ),
+        "absent_pattern": (
+            security_doc(QUOTE_LABEL, checks=[{"absent": {"path": selector, **pattern_check}}]),
+            f"{ROOT_PATTERN}{selector!r}",
+        ),
+        "present_pattern": (
+            security_doc(QUOTE_LABEL, checks=[{"present": {"path": selector, **pattern_check}}]),
+            f"{ROOT_PATTERN}{selector!r}",
+        ),
+        "within_pattern_on_dot": (
+            security_doc(QUOTE_LABEL, checks=[{"present": {"within": selector, "path": ".", **pattern_check}}]),
+            f"{ROOT_PATTERN}'.' within {selector!r}",
+        ),
+    }
+
+
+@pytest.mark.parametrize("where", list(root_selector_docs(".")))
+@pytest.mark.parametrize("selector", SELECTORS_OF_THE_ROOT)
+def test_selectors_of_the_root_are_refused_where_the_root_is(selector: str, where: str) -> None:
+    doc, expected = root_selector_docs(selector)[where]
+    with pytest.raises(ValidationError, match=re.escape(expected)):
+        PatchFile.model_validate(doc)
+
+
+@pytest.mark.parametrize("selector", SELECTORS_BELOW_THE_ROOT)
+def test_selectors_below_the_root_are_read_where_the_root_is_refused(selector: str) -> None:
+    for doc, _ in root_selector_docs(selector).values():
+        PatchFile.model_validate(doc)
+
+
+@pytest.mark.parametrize("selector", SELECTORS_OF_THE_ROOT)
+def test_checks_without_a_pattern_may_select_the_root(selector: str) -> None:
+    checks = [
+        {"absent": {"path": selector, "reason": "r"}},
+        {"present": {"path": selector, "reason": "r"}},
+        {"present": {"within": "inputs", "path": selector, "reason": "r"}},
+        {"present": {"within": selector, "path": ".", "reason": "r"}},
+    ]
+    PatchFile.model_validate(security_doc(QUOTE_LABEL, checks=checks))
+
+
+@pytest.mark.parametrize(
+    "within,path,refused",
+    [
+        pytest.param("inputs", ".", False, id="the_within_element"),
+        pytest.param("inputs", "..", True, id="parent_of_a_root_child"),
+        pytest.param("inputs/param", "..", False, id="parent_below_the_root"),
+        pytest.param("inputs/param", "../..", True, id="grandparent"),
+        pytest.param("./.", ".", True, id="root_within"),
+    ],
+)
+def test_a_pattern_under_within_needs_a_path_below_the_root(within: str, path: str, refused: bool) -> None:
+    doc = security_doc(
+        QUOTE_LABEL, checks=[{"present": {"within": within, "path": path, "pattern": "x", "reason": "r"}}]
+    )
+    if refused:
+        with pytest.raises(ValidationError, match=re.escape(f"{ROOT_PATTERN}{path!r} within {within!r}")):
+            PatchFile.model_validate(doc)
+    else:
+        PatchFile.model_validate(doc)
+
+
+@pytest.mark.parametrize(
+    "selector,expected",
+    [
+        *[pytest.param(s, True, id=f"root_{s}") for s in ["", ".", ".[1]", "[@name]", "*/..", *SELECTORS_OF_THE_ROOT]],
+        *[pytest.param(s, False, id=f"below_{s}") for s in ["..", "inputs/../..", "inputs/", "./", ".inputs"]],
+        *[pytest.param(s, False, id=f"below_{s}") for s in SELECTORS_BELOW_THE_ROOT],
+        # with "//", the root is selected when some element below it has the tag
+        pytest.param(".//*/../..", True, id="descendant_grandparent"),
+        pytest.param("inputs//param/../..", True, id="descendant_under_a_child"),
+        pytest.param("inputs//param/..", False, id="descendant_parent_under_a_child"),
+    ],
+)
+def test_selects_root(selector: str, expected: bool) -> None:
+    assert selects_root(selector) is expected
+
+
+@pytest.mark.parametrize(
+    "within,path,expected",
+    [
+        pytest.param("inputs", ".", False, id="the_within_element"),
+        pytest.param("inputs", "..", True, id="parent"),
+        pytest.param("inputs/", "..", False, id="trailing_slash_reads_as_star"),
+        pytest.param("./.", ".", True, id="root_within"),
+        pytest.param(".", "inputs", False, id="child_of_a_root_within"),
+        pytest.param(".//param", "../..", True, id="descendant"),
+    ],
+)
+def test_selects_root_within(within: str, path: str, expected: bool) -> None:
+    assert selects_root(path, within) is expected
+
+
+@pytest.mark.parametrize(
+    "selector", ["", ".", "..", "inputs/", "*/..", *SELECTORS_OF_THE_ROOT, *SELECTORS_BELOW_THE_ROOT]
+)
+def test_selects_root_agrees_with_lxml(selector: str) -> None:
+    tool = etree.fromstring(SELECTS_ROOT_TOOL)
+    selected = any(element is tool for element in find(tool, selector))
+    # lxml's position predicates never select the root; the rule reads ".[1]" as the root
+    assert selects_root(selector) is (selected or selector.endswith(".[1]"))
+
+
 @pytest.mark.parametrize(
     "selector,tags",
     [
@@ -1169,6 +1312,11 @@ def test_a_selector_the_model_refuses_leaves_the_tool_loading(
             {"present": {**without(PRESENT_BODY, "within"), "path": "."}},
             f"{ROOT_PATTERN}'.'",
             id="present_pattern_on_the_root",
+        ),
+        pytest.param(
+            {"absent": {**ABSENT_BODY, "path": "inputs/.."}},
+            f"{ROOT_PATTERN}'inputs/..'",
+            id="absent_pattern_on_a_parent_of_the_root",
         ),
     ],
 )
