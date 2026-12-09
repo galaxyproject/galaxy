@@ -205,14 +205,17 @@ sync_workspace_packages() {
         else
             : "${GALAXY_SYNC_PACKAGE:=galaxy-web-apps}"
         fi
-        echo "Syncing Galaxy workspace (server closure: $GALAXY_SYNC_PACKAGE) with 'uv sync --locked --inexact'..."
+        # The root workspace project carries the historical runtime dependency
+        # set (bioblend, gravity, s3fs, ...) that the server closure does not.
+        : "${GALAXY_WORKSPACE_PACKAGE:=galaxy-workspace}"
+        echo "Syncing Galaxy workspace (server closure: $GALAXY_SYNC_PACKAGE, root: $GALAXY_WORKSPACE_PACKAGE) with 'uv sync --locked --inexact'..."
         # --inexact is deliberate: an exact root sync would strip packages that
         # later steps install (conditional provider SDKs, dev tools), and would
         # remove member editables installed by earlier --package syncs.
         if [ -n "$VIRTUAL_ENV" ] || [ -n "$CONDA_PREFIX" ]; then
-            uv sync --locked --inexact --package "$GALAXY_SYNC_PACKAGE" --active || return 1
+            uv sync --locked --inexact --package "$GALAXY_SYNC_PACKAGE" --package "$GALAXY_WORKSPACE_PACKAGE" --active || return 1
         else
-            uv sync --locked --inexact --package "$GALAXY_SYNC_PACKAGE" || return 1
+            uv sync --locked --inexact --package "$GALAXY_SYNC_PACKAGE" --package "$GALAXY_WORKSPACE_PACKAGE" || return 1
         fi
         GALAXY_WORKSPACE_READY=1
         return 0
