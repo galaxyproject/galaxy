@@ -438,6 +438,7 @@ include src/galaxy/datatypes/test/mothur_datatypetest_true.mothur.freq
 include src/galaxy/datatypes/test/github88.v3k.sdf
 include src/galaxy/datatypes/test/1.excel.xls
 include src/galaxy/datatypes/test/test.mztab2
+include src/galaxy/datatypes/test/test_2_1.mztab2
 include src/galaxy/datatypes/test/test.pod5
 include src/galaxy/datatypes/test/test.mztab
 include src/galaxy/datatypes/test/test.vtkascii
