@@ -35,9 +35,9 @@ def fragment_has_doctype(el: etree._Element) -> bool:
     """Whether the text ``el`` was parsed from has a DOCTYPE, bare or with a DTD (entity declarations included).
 
     Read from the parsed document, not the text: a ``<!DOCTYPE`` inside CDATA or a comment is text, not a DOCTYPE.
+    libxml2 keeps an internal subset for every DOCTYPE, also a bare one or one naming only an external DTD.
     """
-    docinfo = el.getroottree().docinfo
-    return bool(docinfo.doctype) or docinfo.internalDTD is not None or docinfo.externalDTD is not None
+    return el.getroottree().docinfo.internalDTD is not None
 
 
 def fragment_has_entity_reference(el: etree._Element) -> bool:

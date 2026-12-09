@@ -576,20 +576,20 @@ FRAGMENTS_WITH_PREDEFINED_ENTITIES = [
 
 @pytest.mark.parametrize("fragment", FRAGMENTS_WITH_A_DOCTYPE)
 def test_fragments_with_a_doctype_reject_the_file(fragment: str) -> None:
-    for where, (field, doc) in fragment_docs(fragment).items():
+    for field, doc in fragment_docs(fragment).values():
         with pytest.raises(ValidationError, match=f"{field} may not hold a DOCTYPE or entity declarations"):
             PatchFile.model_validate(doc)
 
 
 def test_an_undeclared_entity_is_not_an_xml_fragment() -> None:
-    for where, (field, doc) in fragment_docs("<help>&e;</help>").items():
+    for field, doc in fragment_docs("<help>&e;</help>").values():
         with pytest.raises(ValidationError, match=f"{field} is not an XML fragment: Entity 'e' not defined"):
             PatchFile.model_validate(doc)
 
 
 @pytest.mark.parametrize("fragment", FRAGMENTS_WITH_PREDEFINED_ENTITIES)
 def test_fragments_with_predefined_entities_and_character_references_load(fragment: str) -> None:
-    for where, (_, doc) in fragment_docs(fragment).items():
+    for _, doc in fragment_docs(fragment).values():
         PatchFile.model_validate(doc)
 
 
