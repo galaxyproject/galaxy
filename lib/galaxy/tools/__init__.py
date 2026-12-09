@@ -536,10 +536,12 @@ IMPLICITLY_REQUIRED_TOOL_FILES: dict[str, dict] = {
 }
 
 
-def _describe_default(value: Any) -> str:
-    """How a parameter's default reads in an upgrade message; runtime markers have no useful repr."""
+def _describe_default(input: ToolParameter, value: Any) -> str:
+    """How a parameter's default reads in an upgrade message; runtime markers and datasets have no useful repr."""
     if isinstance(value, RuntimeValue):
         return "a value set at runtime"
+    if isinstance(input, (DataToolParameter, DataCollectionToolParameter)):
+        return f"'{input.to_text(value)}'"
     return f"'{value}'"
 
 
@@ -2915,12 +2917,12 @@ class Tool(AbstractTool, UsesDictVisibleKeys, MaybeToolParameterBundle):
                             message = (
                                 error
                                 if previous_value == value
-                                else f"{error} Using default: {_describe_default(value)}."
+                                else f"{error} Using default: {_describe_default(input, value)}."
                             )
                             # a required parameter whose default lookup gave None was not filled; it stays a problem
                             missing = input.name not in parent
                             if missing and filled_defaults is not None and (value is not None or input.optional):
-                                default = "no value" if value is None else _describe_default(value)
+                                default = "no value" if value is None else _describe_default(input, value)
                                 filled_defaults[prefixed_name] = f"Default for '{prefixed_label}': {default}."
                             else:
                                 messages[prefixed_name] = message
@@ -4189,7 +4191,10 @@ class UnzipCollectionTool(DatabaseOperationTool):
             # It is an HDCA
             collection = has_collection.collection
 
-        assert collection.collection_type == "paired"
+        if collection.collection_type != "paired":
+            raise exceptions.RequestParameterInvalidException(
+                f"Unzip collection takes a collection of type 'paired', got '{collection.collection_type}'."
+            )
         forward_o, reverse_o = collection.dataset_instances
         forward, reverse = (
             forward_o.copy(copy_tags=forward_o.tags, flush=False),

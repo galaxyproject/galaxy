@@ -34,6 +34,7 @@ from jwt import (
 )
 from social_core.backends.base import BaseAuth
 from social_core.backends.open_id_connect import OpenIdConnectAuth
+from social_core.pipeline.social_auth import social_user
 from social_core.utils import (
     module_member,
     setting_name,
@@ -41,18 +42,26 @@ from social_core.utils import (
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
-from galaxy import model
+from galaxy import (
+    exceptions,
+    model,
+)
 from galaxy.app_unittest_utils.galaxy_mock import MockTrans
 from galaxy.authnz.managers import AuthnzManager
 from galaxy.authnz.oidc_utils import decode_access_token as decode_access_token_oidc
 from galaxy.authnz.psa_authnz import (
     apply_user_activation_policy,
     AUTH_PIPELINE,
+    AuthUserDeleted,
     BACKENDS,
     create_and_activate_oidc_user,
     create_user_and_activate,
     decode_access_token,
+    on_the_fly_config,
     PSAAuthnz,
+    reject_deleted_user,
+    remove_purged_user_association,
+    Storage,
     Strategy,
     sync_user_profile,
 )
@@ -857,3 +866,99 @@ def test_authenticate_with_real_backend_does_not_accumulate_extra_scopes(psa_aut
         assert list(backend_class.DEFAULT_SCOPE or []) == expected_default_scope
     finally:
         backend_class.DEFAULT_SCOPE = original_default_scope
+
+
+def _user_with_identity(db_session, name, uid, deleted=False, purged=False):
+    user = model.User(email=f"{name}@example.org", username=name, password="secret")
+    user.deleted = deleted
+    user.purged = purged
+    db_session.add(user)
+    db_session.flush()
+    db_session.add(model.UserAuthnzToken(provider="keycloak", uid=uid, user=user))
+    db_session.commit()
+    return user
+
+
+def _keycloak_backend():
+    return SimpleNamespace(name="keycloak", strategy=SimpleNamespace(storage=Storage))
+
+
+def test_identity_of_purged_user_signs_up_as_new_user(db_session):
+    on_the_fly_config(db_session)
+    _user_with_identity(db_session, "purged_user", "purged-uid", deleted=True, purged=True)
+    backend = _keycloak_backend()
+
+    remove_purged_user_association(backend=backend, uid="purged-uid")
+
+    assert model.UserAuthnzToken.get_social_auth("keycloak", "purged-uid") is None
+    result = social_user(backend, "purged-uid", user=None)
+    assert result["user"] is None
+    assert result["is_new"]
+
+
+def test_identity_of_deleted_user_is_kept_but_cannot_log_in(db_session):
+    on_the_fly_config(db_session)
+    deleted_user = _user_with_identity(db_session, "deleted_user", "deleted-uid", deleted=True)
+    backend = _keycloak_backend()
+
+    remove_purged_user_association(backend=backend, uid="deleted-uid")
+
+    result = social_user(backend, "deleted-uid", user=None)
+    assert result["user"] is deleted_user
+    with pytest.raises(AuthUserDeleted, match="marked deleted"):
+        reject_deleted_user(backend=backend, user=result["user"])
+
+
+def test_identity_of_active_user_logs_in(db_session):
+    on_the_fly_config(db_session)
+    active_user = _user_with_identity(db_session, "active_user", "active-uid")
+    backend = _keycloak_backend()
+
+    remove_purged_user_association(backend=backend, uid="active-uid")
+
+    result = social_user(backend, "active-uid", user=None)
+    assert result["user"] is active_user
+    reject_deleted_user(backend=backend, user=result["user"])
+
+
+def test_purged_user_matched_by_email_is_told_account_is_gone(db_session):
+    on_the_fly_config(db_session)
+    purged_user = _user_with_identity(db_session, "purged_by_email", "purged-by-email-uid", deleted=True, purged=True)
+
+    with pytest.raises(AuthUserDeleted, match="permanently deleted"):
+        reject_deleted_user(backend=_keycloak_backend(), user=purged_user)
+
+
+def _match_access_token(mock_oidc_config_file, mock_oidc_backend_config_file, user):
+    mock_app = MagicMock()
+    mock_app.config = SimpleNamespace(
+        oidc_auth_pipeline=None,
+        oidc_auth_pipeline_extra=None,
+        oidc=defaultdict(dict),
+        fixed_delegated_auth=False,
+        oidc_scope_prefix="https://galaxyproject.org/api",
+    )
+    manager = AuthnzManager(
+        app=mock_app, oidc_config_file=mock_oidc_config_file, oidc_backends_config_file=mock_oidc_backend_config_file
+    )
+    backend = MagicMock()
+    backend.decode_user_access_token.return_value = (user, {"sub": "uid", "scope": "https://galaxyproject.org/api:*"})
+    with patch.object(manager, "_get_authnz_backend", return_value=(True, "", backend)):
+        return manager.match_access_token_to_user(MagicMock(), "access-token")
+
+
+def test_access_token_of_deleted_user_is_rejected(mock_oidc_config_file, mock_oidc_backend_config_file):
+    deleted_user = model.User(email="deleted_token_user@example.org", username="deleted_token_user")
+    deleted_user.deleted = True
+
+    with pytest.raises(exceptions.AuthenticationFailed, match="deactivated"):
+        _match_access_token(mock_oidc_config_file, mock_oidc_backend_config_file, deleted_user)
+
+
+def test_access_token_of_purged_user_asks_to_log_in(mock_oidc_config_file, mock_oidc_backend_config_file):
+    purged_user = model.User(email="purged_token_user@example.org", username="purged_token_user")
+    purged_user.deleted = True
+    purged_user.purged = True
+
+    with pytest.raises(exceptions.AuthenticationFailed, match="should log into Galaxy at least once"):
+        _match_access_token(mock_oidc_config_file, mock_oidc_backend_config_file, purged_user)

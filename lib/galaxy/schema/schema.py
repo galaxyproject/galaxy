@@ -1453,7 +1453,7 @@ class HDCADetailed(HDCASummary):
     annotation: str | None = Field(
         None,
         title="Annotation",
-        description="The requesting user's annotation of this collection.",
+        description="An annotation to provide details or to help understand the purpose and usage of this item.",
     )
     column_definitions: SampleSheetColumnDefinitions | None = Field(
         None,
@@ -1769,6 +1769,11 @@ class CustomHistoryView(HistoryDetailed):
         default=None,
         title="Nice Size",
         description="The total size of the contents of this history in a human-readable format.",
+    )
+    paused_jobs_count: int | None = Field(
+        default=None,
+        title="Paused Jobs Count",
+        description="The number of paused jobs in this history, including those with only hidden outputs.",
     )
 
 

@@ -1,0 +1,23 @@
+<tool id="output_filter_on_converted_input_ext" name="output_filter_on_converted_input_ext" version="1.0.0">
+    <!-- output_filter_on_input_ext.xml but the input only accepts tabular, so other datatypes are implicitly converted. -->
+    <command><![CDATA[
+#if $input_1.ext == 'tabular'
+    cp '$input_1' '$out_tabular'
+#else
+    cp '$input_1' '$out_txt'
+#end if
+    ]]></command>
+    <inputs>
+        <param name="input_1" type="data" format="tabular" />
+    </inputs>
+    <outputs>
+        <data name="out_tabular" format="tabular">
+            <filter>input_1.ext == 'tabular'</filter>
+        </data>
+        <data name="out_txt" format="txt">
+            <filter>input_1.ext != 'tabular'</filter>
+        </data>
+    </outputs>
+    <tests>
+    </tests>
+</tool>

@@ -145,15 +145,14 @@ class TestToolCompletionNotifications(IntegrationTestCase):
 
                 [attention] = wait_on(lambda: run_notifications() or None, "paused run notification")
                 assert attention["content"]["event"] == "needs_attention"
-                paused_jobs = wait_on(
-                    lambda: [
-                        job
-                        for job in self._get("jobs", data={"history_id": history_id}).json()
-                        if job["state"] == "paused"
-                    ]
-                    or None,
-                    "quota-paused jobs",
-                )
+
+                def all_jobs_paused():
+                    jobs = self._get("jobs", data={"history_id": history_id}).json()
+                    paused = [job for job in jobs if job["state"] == "paused"]
+                    # The attention notification is sent as soon as the first job is paused.
+                    return paused if len(paused) == 2 else None
+
+                paused_jobs = wait_on(all_jobs_paused, "quota-paused jobs")
             finally:
                 self._delete(f"quotas/{quota['id']}", data={"purge": "true"}, admin=True, json=True).raise_for_status()
             for job in paused_jobs:

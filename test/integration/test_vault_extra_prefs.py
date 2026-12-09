@@ -280,8 +280,8 @@ class TestExtraUserPreferences(integration_util.IntegrationTestCase, integration
         db_user = self._db_user_by_id(user["id"])
         assert db_user.purged
         assert "extra_user_preferences" not in db_user.preferences
-        assert not self._read_vault(db_user, "typed_section/vault_count")
-        assert not self._read_vault(db_user, "vaulttestsection/refresh_token")
+        assert self._read_vault(db_user, "typed_section/vault_count") is None
+        assert self._read_vault(db_user, "vaulttestsection/refresh_token") is None
         assert self._read_vault(db_user, "vaulttestsection/client_id") is None
 
     def _get_prefs(self):

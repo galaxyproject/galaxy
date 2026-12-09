@@ -19,6 +19,10 @@ from galaxy.tool_util.parameters import (
     ToolParameterBundleModel,
     ToolParameterT,
 )
+from galaxy.tool_util.parameters.case import (
+    lazy_test_case_model,
+    TestCaseModelFactory,
+)
 from galaxy.tool_util.parser.interface import (
     InputSource,
     TestCollectionDef,
@@ -72,6 +76,7 @@ def parse_tool_test_descriptions(
 
     raw_tests_dict: ToolSourceTests = tool_source.parse_tests_to_dict()
     tests: list[ToolTestDescription] = []
+    test_case_model: TestCaseModelFactory | None = None
 
     for i, raw_test_dict in enumerate(raw_tests_dict.get("tests", [])):
         validation_exception: Exception | None = None
@@ -81,10 +86,13 @@ def parse_tool_test_descriptions(
             if parameters is None:
                 tool_parameter_bundle = input_models_for_tool_source(tool_source)
                 parameters = tool_parameter_bundle.parameters
+            test_case_model = test_case_model or lazy_test_case_model(parameters)
             qualified_test_dict = cast(
                 ToolSourceTest, {**raw_test_dict, "inputs": _qualify_test_inputs(tool_source, raw_test_dict)}
             )
-            validated_test_case = case_state(qualified_test_dict, parameters, profile, validate=validate_on_load)
+            validated_test_case = case_state(
+                qualified_test_dict, parameters, profile, validate=validate_on_load, test_case_model=test_case_model
+            )
             if validated_test_case.unhandled_inputs:
                 # Inputs that map to no parameter (e.g. legacy unqualified repeats) can't be
                 # represented in a modern request; fall back to the legacy API.
@@ -586,6 +594,7 @@ def _matching_case_for_value(
 
     assert test_param.parse_input_type() == "param"
     test_param_type = test_param.get("type")
+    effective_value: Any = declared_value
 
     if test_param_type == "boolean":
         if declared_value is None:
@@ -593,6 +602,7 @@ def _matching_case_for_value(
             query_value = boolean_is_checked(test_param)
         else:
             query_value = _process_bool_param_value(test_param, declared_value, allow_legacy_test_case_parameters)
+        effective_value = query_value
 
         def matches_declared_value(case_value):
             return _process_bool_param_value(test_param, case_value, allow_legacy_test_case_parameters) == query_value
@@ -610,13 +620,15 @@ def _matching_case_for_value(
             # if static options are available can find the one specified as default or
             # fallback on top most option (like GUI).
 
-            for name, _, selected in static_options:
+            for _, value, selected in static_options:
                 if selected:
-                    default_option = name
+                    default_option = value
+                    break
             else:
                 first_option = static_options[0]
                 first_option_value = first_option[1]
                 default_option = first_option_value
+            effective_value = default_option
 
             def matches_declared_value(case_value):
                 return case_value == default_option
@@ -638,7 +650,7 @@ def _matching_case_for_value(
             return case_when, case_input_sources
     else:
         msg_template = "%s - Failed to find case matching value (%s) for test parameter specification for conditional %s. Remainder of test behavior is unspecified."
-        msg = msg_template % (tool_id, declared_value, cond_name)
+        msg = msg_template % (tool_id, effective_value, cond_name)
         log.info(msg)
     return None
 

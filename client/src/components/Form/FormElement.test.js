@@ -191,6 +191,14 @@ describe("FormElement", () => {
         expect(wrapper.find(".ui-form-title-message").text()).toContain("required");
     });
 
+    it("shows alerts as plain text", async () => {
+        const message = "9 must fulfill (1 <= value <= 5), <img src=x onerror=alert(1)> see https://galaxyproject.org";
+        await wrapper.setProps({ error: message });
+        const error = wrapper.find(".ui-form-error-text");
+        expect(error.text()).toBe(message);
+        expect(error.element.children.length).toBe(0);
+    });
+
     it("renders html help through v-sanitize-html", async () => {
         vi.mocked(sanitizeHtml).mockClear();
         await wrapper.setProps({ help: "Use <b>bold</b> values" });

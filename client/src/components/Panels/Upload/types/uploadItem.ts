@@ -142,7 +142,8 @@ export interface CompositeFileItem {
 export interface LibraryDatasetItem extends IdentifiableUploadItem {
     libraryId: string;
     folderId: string;
-    lddaId: string;
+    /** Library dataset ID: what `source: "library"` copies expect */
+    libraryDatasetId: string;
     url: string;
     name: string;
     extension: string; // Read-only, from library dataset

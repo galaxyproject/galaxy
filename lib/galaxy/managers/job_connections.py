@@ -114,10 +114,17 @@ class JobConnectionsManager:
             else:
                 related_selects.extend(self.outputs_derived_from_input_hdca(related_id))
                 related_selects.extend(self.inputs_for_hdca(related_id))
-        related = union_all(*related_selects).cte("related_items")
+        # Fetch the related items in their own statement and pass their ids to the copy walks.
+        # SQLite expands a CTE at every reference, so referencing them from the recursive walks
+        # exceeds its cursor limit ("VIEWs and/or subqueries nested too deep" since SQLite 3.54).
+        related_by_src: dict[str, set[int]] = {}
+        for row in self.sa_session.execute(union_all(*related_selects)):
+            related_by_src.setdefault(row.src, set()).add(row.id)
         hid_selects: list[Select[tuple[int | None]]] = [select(literal(hid).label("hid"))]
         for item_class in item_classes:
-            related_ids = select(related.c.id).where(related.c.src == item_class.__name__)
+            related_ids = related_by_src.get(item_class.__name__)
+            if not related_ids:
+                continue
             # Direct matches need no ancestry walk, including in histories that were never copied.
             hid_selects.append(
                 select(item_class.hid).where(item_class.history_id == history_id, item_class.id.in_(related_ids))
@@ -133,8 +140,6 @@ class JobConnectionsManager:
                 related_datasets = select(related_hda.dataset_id).where(related_hda.id.in_(related_ids))
                 candidates = and_(candidates, hda.dataset_id.in_(related_datasets))
                 collection_outputs = self._collection_output_hda_ids(candidates, "candidate")
-            else:
-                candidates = and_(candidates, related_ids.exists())
             copies = self._copied_from_chain(
                 item_class,
                 and_(candidates, ~self._has_creating_job(item_class, item_class.id, collection_outputs)),
@@ -150,7 +155,7 @@ class JobConnectionsManager:
         item_class: type[model.HistoryDatasetAssociation] | type[model.HistoryDatasetCollectionAssociation],
         where: ColumnElement[bool],
         name: str,
-        stop_at: Select[tuple[int]] | None = None,
+        stop_at: set[int] | None = None,
         collection_outputs: CTE | None = None,
     ) -> CTE:
         """Pair each selected item's hid with its ordinary-copy ancestors, including the

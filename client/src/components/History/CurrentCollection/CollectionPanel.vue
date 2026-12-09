@@ -114,8 +114,8 @@ async function updateDsc(collection: CollectionEntry, fields: Object | undefined
     // Update only editable fields
     collection.name = updatedCollection.name || collection.name;
     collection.tags = updatedCollection.tags || collection.tags;
-    if (fields && "annotation" in fields) {
-        annotation.value = (fields.annotation as string | null) ?? undefined;
+    if ("annotation" in updatedCollection) {
+        annotation.value = updatedCollection.annotation ?? undefined;
     }
 }
 

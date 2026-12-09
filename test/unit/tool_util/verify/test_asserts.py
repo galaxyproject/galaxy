@@ -1,7 +1,10 @@
 import gzip
+import io
 import os
 import shutil
+import tarfile
 import tempfile
+import zipfile
 
 try:
     import h5py
@@ -954,6 +957,27 @@ def test_has_archive_member_tar():
         ARCHIVE_HAS_ARCHIVE_MEMBER.format(path="(\\./)?testdir/file1.txt", content_assert="", all="false"), TARBYTES
     )
     assert len(a) == 0
+
+
+def test_has_archive_member_tar_with_zip_last_member():
+    """test has_archive_member lists the tar members, not those of a zip stored last in the tar"""
+    inner_zip = io.BytesIO()
+    with zipfile.ZipFile(inner_zip, "w") as zf:
+        zf.writestr("inner.txt", "inner")
+    tar_bytes = io.BytesIO()
+    with tarfile.open(fileobj=tar_bytes, mode="w") as tf:
+        for name, content in (("readme.txt", b"readme"), ("inner.zip", inner_zip.getvalue())):
+            info = tarfile.TarInfo(name)
+            info.size = len(content)
+            tf.addfile(info, io.BytesIO(content))
+    a = run_assertions(
+        ARCHIVE_HAS_ARCHIVE_MEMBER.format(path="readme.txt", content_assert="", all="false"), tar_bytes.getvalue()
+    )
+    assert len(a) == 0
+    a = run_assertions(
+        ARCHIVE_HAS_ARCHIVE_MEMBER.format(path="inner.txt", content_assert="", all="false"), tar_bytes.getvalue()
+    )
+    assert len(a) == 1
 
 
 def test_has_archive_member_nonarchive():

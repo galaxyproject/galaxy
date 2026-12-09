@@ -3,6 +3,8 @@ from typing import (
     Any,
 )
 
+import requests
+
 from galaxy.model.unittest_utils.store_fixtures import one_hda_model_store_dict
 from galaxy.schema.schema import MAX_ANNOTATION_SIZE
 from galaxy.util.wait import wait_on
@@ -536,6 +538,28 @@ class TestHistoryContentsApi(ApiTestCase):
         self._assert_status_code_is(columns_response, 200)
         assert columns_response.json()["data"] == [["y"]]
 
+    @requires_new_user
+    def test_edit_form_only_editable_from_anonymous_owner_session(self):
+        with self._different_user(anon=True):
+            history_id = self._get(urllib.parse.urljoin(self.url, "history/current_history_json")).json()["id"]
+            hda = self.dataset_populator.new_dataset(history_id, content="abc", wait=True)
+            owner_cookies = self.galaxy_interactor.cookies
+        set_edit_url = urllib.parse.urljoin(self.url, "dataset/set_edit")
+        rename = {"dataset_id": hda["id"], "operation": "attributes", "name": "renamed", "info": "", "dbkey": "?"}
+        with self._different_user(anon=True):
+            other_history_id = self._get(urllib.parse.urljoin(self.url, "history/current_history_json")).json()["id"]
+            assert other_history_id != history_id
+            self._assert_status_code_is(self._get_edit(hda["id"]), 400)
+            self._assert_status_code_is(self._set_edit_update(rename), 400)
+        with self._browser_session("anon-dataset-edit@test.galaxyproject.org") as other_user:
+            self._assert_status_code_is(other_user.put(set_edit_url, json=rename), 400)
+        with requests.Session() as owner:
+            owner.cookies = owner_cookies
+            dataset_url = urllib.parse.urljoin(self.url, f"api/datasets/{hda['id']}")
+            assert owner.get(dataset_url).json()["name"] == hda["name"]
+            self._assert_status_code_is(owner.put(set_edit_url, json=rename), 200)
+            assert owner.get(dataset_url).json()["name"] == "renamed"
+
     def test_rename_dataset(self, history_id):
         dataset = self.dataset_populator.new_dataset(history_id, wait=True)
         self.dataset_populator.rename_dataset(dataset["id"])
@@ -625,11 +649,16 @@ class TestHistoryContentsApi(ApiTestCase):
         hda1 = self._wait_for_new_hda(history_id)
         update_response = self._update(history_id, hda1["id"], dict(deleted="not valid"))
         self._assert_status_code_is(update_response, 400)
+        update_response = self._update(history_id, hda1["id"], dict(annotation="a\x00b"))
+        self._assert_status_code_is(update_response, 400)
 
     def _wait_for_new_hda(self, history_id: str):
         hda1 = self.dataset_populator.new_dataset(history_id)
         self.dataset_populator.wait_for_history(history_id)
         return hda1
+
+    def _get_edit(self, dataset_id):
+        return self._get(urllib.parse.urljoin(self.url, "dataset/get_edit"), data={"dataset_id": dataset_id})
 
     def _set_edit_update(self, data):
         update_response = self._put(urllib.parse.urljoin(self.url, "dataset/set_edit"), data=data, json=True)
@@ -854,7 +883,7 @@ class TestHistoryContentsApi(ApiTestCase):
     def test_update_dataset_collection_annotation(self, history_id):
         hdca = self._create_pair_collection(history_id)
         assert self._collection_annotations(history_id, hdca) == {None}
-        update_response = self._update_collection_annotation(history_id, hdca, "Paired reads for sample A")
+        update_response = self._update_collection_annotation(history_id, hdca, "  Paired reads for sample A\n")
         assert update_response.json()["annotation"] == "Paired reads for sample A"
         assert self._collection_annotations(history_id, hdca) == {"Paired reads for sample A"}
         # An annotation is only shown to the user who wrote it.
@@ -866,8 +895,8 @@ class TestHistoryContentsApi(ApiTestCase):
 
     def test_clear_dataset_collection_annotation(self, history_id):
         hdca = self._create_pair_collection(history_id)
-        # null clears the annotation as it does for a dataset, and so does the empty string the client sends.
-        for cleared in (None, ""):
+        # null clears the annotation as it does for a dataset, and so do the client's empty string and blank text.
+        for cleared in (None, "", "  \n"):
             self._update_collection_annotation(history_id, hdca, "Paired reads for sample A")
             assert self._collection_annotations(history_id, hdca) == {"Paired reads for sample A"}
             update_response = self._update_collection_annotation(history_id, hdca, cleared)

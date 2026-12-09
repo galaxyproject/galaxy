@@ -174,6 +174,25 @@ def test_galaxy_directory(monkeypatch):
     assert os.path.isfile(os.path.join(galaxy_dir, "run.sh"))
 
 
+def _fake_checkout(tmp_path: Path, source_marker: str) -> Path:
+    (tmp_path / "run.sh").touch()
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "common_startup.sh").touch()
+    marker = tmp_path / source_marker
+    marker.parent.mkdir(parents=True)
+    marker.touch()
+    return tmp_path
+
+
+@pytest.mark.parametrize("source_marker", ["lib/galaxy", "packages/util/pyproject.toml"])
+def test_is_galaxy_root_accepts_old_and_new_source_layouts(tmp_path, source_marker):
+    assert util.is_galaxy_root(_fake_checkout(tmp_path, source_marker))
+
+
+def test_is_galaxy_root_rejects_unrelated_directory(tmp_path):
+    assert not util.is_galaxy_root(tmp_path)
+
+
 def test_listify() -> None:
     assert util.listify(None) == []
     assert util.listify(False) == []

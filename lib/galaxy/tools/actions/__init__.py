@@ -57,6 +57,7 @@ from galaxy.tools.execute import (
 from galaxy.tools.execution_helpers import (
     on_text_for_dataset_and_collections,
     ToolExecutionCache,
+    UNRESOLVED_EXTENSIONS,
 )
 from galaxy.tools.job_parameters import (
     CHROM_INFO,
@@ -429,7 +430,7 @@ class DefaultToolAction(ToolAction):
                 conversion_required = False
                 for ext in extensions:
                     if ext:
-                        if ext in ("auto", "_sniff_"):
+                        if ext in UNRESOLVED_EXTENSIONS:
                             # A member that finished without resolving its datatype
                             # must not hide another one that may still resolve.
                             dependencies = input_readiness_dependencies(

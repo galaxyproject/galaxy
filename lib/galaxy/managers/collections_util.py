@@ -162,7 +162,7 @@ def dictify_dataset_collection_instance(
             dict_value["implicit_collection_jobs_id"] = None
 
     if user is not None:
-        # Callers that show a single collection pass the requesting user to include that user's annotation.
+        # Include the requesting user's annotation when a user is given.
         dict_value["annotation"] = serialized_annotation(dataset_collection_instance, user)
 
     return dict_value

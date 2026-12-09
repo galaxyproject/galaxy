@@ -17,6 +17,7 @@ from sqlalchemy import select
 from sqlalchemy.engine import make_url
 
 from galaxy import model
+from galaxy.exceptions import ToolExecutionError
 from galaxy.jobs import (
     DestinationTagRegistry,
     JobConfiguration,
@@ -505,6 +506,32 @@ def test_unassigned_job_locked_by_another_handler_is_skipped(handler):
         other_handler.rollback()
     handler.poll()
     assert handler.dispatched == [free, locked]
+
+
+@pytest.mark.parametrize("handler", ["sqlite", "postgresql"], indirect=True)
+def test_unassigned_jobs_that_fail_to_enqueue_leave_the_batch(handler, monkeypatch):
+    user = handler.user()
+    failing = [handler.unassigned_job(user, age=3600) for _ in range(2)]
+    newer = handler.unassigned_job(user, age=3600)
+    handler.recover_unassigned_jobs(min_age=600, max_age=86400)
+    monkeypatch.setattr(handler.queue, "unassigned_job_recovery_batch_size", 2)
+    job_manager = handler.app.job_manager
+    enqueue = job_manager.enqueue
+    attempts = []
+
+    def fail_to_enqueue(job, **kwds):
+        attempts.append(job.id)
+        if job.id in failing:
+            raise ToolExecutionError("Job handler assignment failed.", job=job)
+        return enqueue(job, **kwds)
+
+    monkeypatch.setattr(job_manager, "enqueue", fail_to_enqueue)
+    for _ in range(3):
+        handler.poll()
+    assert handler.dispatched == [newer]
+    assert attempts == [*failing, newer]
+    session = handler.app.model.context
+    assert [session.get(model.Job, job).handler for job in failing] == [None, None]
 
 
 def test_resubmitted_jobs_bypass_ready_window(handler):
