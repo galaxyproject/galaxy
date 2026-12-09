@@ -36,6 +36,7 @@ import {
 } from "@/components/Workflow/Editor/modules/utilities";
 import reportDefault from "@/components/Workflow/Editor/reportDefault";
 import { Services } from "@/components/Workflow/services";
+import { useConfig } from "@/composables/config";
 import { useConfirmDialog } from "@/composables/confirmDialog";
 import { useDatatypesMapper } from "@/composables/datatypesMapper";
 import { useToast } from "@/composables/toast";
@@ -151,6 +152,10 @@ function isActiveSideBar(activityBarId: string) {
     return Boolean(activityBar.value?.isActiveSideBar(activityBarId));
 }
 const reportActive = computed(() => isActiveSideBar("workflow-editor-report"));
+
+// Generating the report with GalaxyAI needs an LLM configured on the server.
+const { config, isConfigLoaded } = useConfig();
+const aiReportAvailable = computed(() => isConfigLoaded.value && Boolean(config.value?.llm_api_configured));
 
 const parameters = ref<UntypedParameters>();
 
@@ -1506,6 +1511,7 @@ initializeWorkflowEditor();
                         object-namespace="workflow" />
 
                     <GButton
+                        v-if="aiReportAvailable"
                         tooltip
                         title="Generate AI GalaxyAI report based on the workflow and its expected results"
                         disabled-title="Please wait for the workflow to finish loading"
