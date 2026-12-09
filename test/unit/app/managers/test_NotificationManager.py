@@ -474,6 +474,12 @@ class TestMessageEmailNotificationTemplateBuilder(NotificationManagerBaseTestCas
         assert "[View history]" not in body
         assert "View history (https://test.galaxy.url/histories/view?id=abc)" in body
 
+    def test_html_body_renders_the_message(self):
+        self.app.config.error_email_to = None
+        body = self._template_builder().get_body(TemplateFormats.HTML)
+        assert '<a href="https://test.galaxy.url/histories/view?id=abc">View history</a>' in body
+        assert "contact us at" not in body
+
     def test_notification_without_galaxy_url_uses_instance_access_url(self):
         self.app.config.instance_access_url = "https://galaxy.example.org"
         self.app.config.galaxy_infrastructure_url = "http://galaxy-internal:8080"
