@@ -1,9 +1,10 @@
 """A patch file's checks, evaluated on the tool as Galaxy finally loads it (macro-expanded, after patching).
 
-Selectors have the ops' semantics (``.`` and '' select the root); a check reads each selected element's own text
-(lxml ``.text``, no text reading as ''), and searches it with the check's pattern, compiled when the file was
-validated. A check without a pattern only asks whether its path selects an element: an ``absent`` one fails when it
-selects any, a ``present`` one passes when it selects one that isn't negated.
+Selectors have the ops' semantics (``.`` selects the root; a check's path is never ''); a check reads each selected
+element's own text (lxml ``.text``, no text reading as ''), and searches it with the check's pattern, compiled when
+the file was validated. A check with a pattern reads elements below the root, whose own text is only white space. A
+check without a pattern only asks whether its path selects an element: an ``absent`` one fails when it selects any, a
+``present`` one passes when it selects one that isn't negated.
 """
 
 import logging

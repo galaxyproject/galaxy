@@ -676,6 +676,8 @@ PRESENT_BODY = {
     "reason": "The label has no validator.",
 }
 ABSENT_CHECK = {"absent": ABSENT_BODY}
+EMPTY_CHECK_PATH = "path must be non-empty (an ops selector such as command)"
+ROOT_PATTERN = "a pattern needs a path below the tool root, not "
 PRESENT_CHECK = {"present": PRESENT_BODY}
 CHECKS = [ABSENT_CHECK, PRESENT_CHECK]
 # QUOTE_LABEL's fix passes it; the probe tool without the fix fails it
@@ -723,6 +725,29 @@ def without(body: Dict[str, Any], *keys: str) -> Dict[str, Any]:
         pytest.param([{"present": {**PRESENT_BODY, "within": "x[0]"}}], "invalid selector", id="invalid_within"),
         pytest.param([{"present": {**PRESENT_BODY, "within": "@version"}}], "root identity", id="within_identity"),
         pytest.param([{"absent": {**ABSENT_BODY, "within": "inputs"}}], "within", id="within_on_absent"),
+        *[
+            pytest.param([{kind: {**body, "path": ""}}], re.escape(EMPTY_CHECK_PATH), id=f"empty_path_{id}")
+            for kind, body, id in (
+                ("absent", ABSENT_BODY, "absent"),
+                ("absent", without(ABSENT_BODY, "pattern"), "absent_without_pattern"),
+                ("present", PRESENT_BODY, "present_within"),
+                ("present", without(PRESENT_BODY, "within", "pattern"), "present"),
+            )
+        ],
+        # a check reads an element's own text, and the root's is only the white space before its first child
+        *[
+            pytest.param([{kind: {**body, "path": path}}], re.escape(f"{ROOT_PATTERN}{path!r}"), id=f"{id}_{path!r}")
+            for path in (".", ".[1]")
+            for kind, body, id in (
+                ("absent", ABSENT_BODY, "absent_pattern_on_the_root"),
+                ("present", without(PRESENT_BODY, "within"), "present_pattern_on_the_root"),
+            )
+        ],
+        pytest.param(
+            [{"present": {**PRESENT_BODY, "within": ".", "path": "."}}],
+            re.escape(f"{ROOT_PATTERN}'.' within '.'"),
+            id="present_pattern_on_the_root_within_the_root",
+        ),
         pytest.param([], "checks", id="empty_list"),
         pytest.param(ABSENT_CHECK, "checks", id="not_a_list"),
     ],
@@ -788,8 +813,8 @@ VALID_SELECTORS = [
     ".",
     "",
 ]
-# the selector_docs places that don't take the tool root
-ROOT_REFUSED_AT = {".": {"op_position"}, "": {"op_position", "check_within"}}
+# the selector_docs places that don't take the tool root (check_path's check has a pattern)
+ROOT_REFUSED_AT = {".": {"op_position", "check_path"}, "": {"op_position", "check_path", "check_within"}}
 # lxml reads a prefixed name ("x:y") only with a prefix map, and Python's ElementPath tokenizer refuses it without
 # one: an invalid selector on every Python.
 SELECTORS_PYTHON_MAY_NOT_TOKENIZE = ["inputs/param[@x:y]"]
@@ -1135,6 +1160,28 @@ def test_a_selector_the_model_refuses_leaves_the_tool_loading(
         ), where
 
 
+@pytest.mark.parametrize(
+    "check,expected",
+    [
+        pytest.param({"absent": {**ABSENT_BODY, "path": ""}}, EMPTY_CHECK_PATH, id="empty_path"),
+        pytest.param({"absent": {**ABSENT_BODY, "path": "."}}, f"{ROOT_PATTERN}'.'", id="absent_pattern_on_the_root"),
+        pytest.param(
+            {"present": {**without(PRESENT_BODY, "within"), "path": "."}},
+            f"{ROOT_PATTERN}'.'",
+            id="present_pattern_on_the_root",
+        ),
+    ],
+)
+def test_a_check_reading_the_root_leaves_the_tool_loading(
+    tmp_path: Path, probe: XmlToolSource, caplog: pytest.LogCaptureFixture, check: Dict[str, Any], expected: str
+) -> None:
+    root = write_collection(tmp_path / "c", {LOCAL_PROBE: security_doc(QUOTE_LABEL, checks=[check])})
+    with caplog.at_level(logging.ERROR, logger="galaxy.tool_util.patches"):
+        patched = load_db(root).apply_patches(probe)
+    assert patched is probe and states_of(patched) == []
+    assert any("is invalid, skipped" in r.getMessage() and expected in r.getMessage() for r in caplog.records)
+
+
 @pytest.mark.parametrize("fragment", FRAGMENTS_WITH_A_DOCTYPE)
 def test_a_fragment_with_a_doctype_leaves_the_tool_loading(
     tmp_path: Path, probe: XmlToolSource, caplog: pytest.LogCaptureFixture, fragment: str
@@ -1211,13 +1258,25 @@ def test_an_invalid_check_rejects_the_file_beside_droppable_metadata() -> None:
             )
             for keys in (("within",), ("pattern",), ("within", "pattern"))
         ],
+        # without a pattern, a check may select the tool root
         *[
-            pytest.param(
-                security_doc(QUOTE_LABEL, checks=[{"absent": {**ABSENT_BODY, "path": path}}]),
-                [{"absent": {**ABSENT_BODY, "path": path}}],
-                id=f"root_path_{path!r}",
+            pytest.param(security_doc(QUOTE_LABEL, checks=[check]), [check], id=f"root_path_{kind}_without_pattern")
+            for kind, check in (
+                ("absent", {"absent": {**without(ABSENT_BODY, "pattern"), "path": "."}}),
+                ("present", {"present": {**without(PRESENT_BODY, "within", "pattern"), "path": "."}}),
+                ("present_within", {"present": {**without(PRESENT_BODY, "pattern"), "path": "."}}),
             )
-            for path in (".", "")
+        ],
+        # under a within that selects elements below the root, "." reads each of them
+        *[
+            pytest.param(security_doc(QUOTE_LABEL, checks=[check]), [check], id=id)
+            for id, check in (
+                (
+                    "pattern_on_the_within_element",
+                    {"present": {**PRESENT_BODY, "within": ".//param[@name='label']/validator", "path": "."}},
+                ),
+                ("pattern_under_a_root_within", {"present": {**PRESENT_BODY, "within": "."}}),
+            )
         ],
         pytest.param(security_doc(QUOTE_LABEL, checks=CHECKS), CHECKS, id="both_types"),
         pytest.param({**MIXED_SECURITY_AND_COMPAT, "checks": CHECKS}, CHECKS, id="mixed_with_security_ops"),
@@ -1829,12 +1888,14 @@ def test_present_check_within_needs_a_match_under_every_element(pattern: Optiona
     assert passes("present", tool, within=".//param[validator]", path="validator", pattern=pattern) is expected
 
 
-@pytest.mark.parametrize("root", [".", ""])
-def test_root_paths_select_the_tool_root(root: str) -> None:
-    assert passes("present", path=root)
-    # the root's own text is the whitespace before its first child
-    assert passes("present", path=root, pattern=r"^\s+$")
-    assert passes("absent", path=root, pattern=r"\S")
+def test_root_paths_select_the_tool_root() -> None:
+    assert passes("present", path=".")
+    assert not passes("absent", path=".")
+    # the root's own text is the white space before its first child: the model refuses a pattern there, and ''
+    for root in (".", ""):
+        assert check_passes(etree.fromstring(CHECK_TOOL), unvalidated_check("present", path=root))
+        assert check_passes(etree.fromstring(CHECK_TOOL), unvalidated_check("present", path=root, pattern=r"^\s+$"))
+        assert check_passes(etree.fromstring(CHECK_TOOL), unvalidated_check("absent", path=root, pattern=r"\S"))
 
 
 def test_an_element_without_text_reads_as_empty() -> None:

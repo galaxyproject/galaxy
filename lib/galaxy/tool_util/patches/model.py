@@ -496,6 +496,20 @@ class ScriptGuard(_FileModel):
         return path
 
 
+def _check_check_path(path: str) -> None:
+    if not path:
+        raise ValueError("path must be non-empty (an ops selector such as command)")
+    _check_selector(path, element_op=False)
+
+
+def _check_pattern_path(path: str, within: Optional[str] = None) -> None:
+    """A check searches each selected element's own text, and the tool root's is only the white space before its
+    first child: a pattern needs an element below it. Under ``within``, ``.`` reads each within element's text."""
+    if selects_root(path) and (within is None or selects_root(within)):
+        on = repr(path) if within is None else f"{path!r} within {within!r}"
+        raise ValueError(f"a pattern needs a path below the tool root, not {on}")
+
+
 def _compile_pattern(pattern: str) -> Pattern[str]:
     try:
         return re.compile(pattern)
@@ -505,7 +519,7 @@ def _compile_pattern(pattern: str) -> Pattern[str]:
 
 class AbsentCheck(_FileModel):
     """Fails when an element ``path`` selects has text in which ``pattern`` is found (without one, when ``path``
-    selects any element)."""
+    selects any element). ``path`` isn't '', and with a pattern it doesn't select the tool root."""
 
     path: StrictStr
     pattern: Optional[NonEmptyStr] = None
@@ -520,8 +534,9 @@ class AbsentCheck(_FileModel):
 
     @model_validator(mode="after")
     def _check(self) -> Self:
-        _check_selector(self.path, element_op=False)
+        _check_check_path(self.path)
         if self.pattern is not None:
+            _check_pattern_path(self.path)
             self._compiled = _compile_pattern(self.pattern)
         return self
 
@@ -530,6 +545,8 @@ class PresentCheck(_FileModel):
     """Passes when an element ``path`` selects has text in which ``pattern`` is found (without one, any element).
 
     With ``within``, ``path`` is relative to each element ``within`` selects, and each of them needs such a match.
+    ``path`` isn't '', and with a pattern it doesn't select the tool root (``.`` under a ``within`` that selects
+    elements below the root reads those elements).
     """
 
     within: Optional[NonEmptyStr] = None
@@ -548,8 +565,9 @@ class PresentCheck(_FileModel):
     def _check(self) -> Self:
         if self.within is not None:
             _check_selector(self.within, element_op=False)
-        _check_selector(self.path, element_op=False)
+        _check_check_path(self.path)
         if self.pattern is not None:
+            _check_pattern_path(self.path, self.within)
             self._compiled = _compile_pattern(self.pattern)
         return self
 
