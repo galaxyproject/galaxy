@@ -50,7 +50,8 @@ watch(
         `select all` status.
         <GProgress
             aria-label="Time left before this notice closes"
-            height="6px"
+            height="4px"
+            borderless
             variant="info"
             :max="dismissSecs"
             :show-progress="false"
