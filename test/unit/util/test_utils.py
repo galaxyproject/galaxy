@@ -305,3 +305,22 @@ def test_to_content_disposition(target, expected_substring, disposition):
     assert expected_substring in result
     # Ensure no trailing whitespace in the header value
     assert result == result.strip()
+
+
+@pytest.mark.parametrize(
+    "url,expected",
+    [
+        ("https://user:secret@example.org/a.bed", "https://example.org/a.bed"),
+        ("https://user:secret@example.org", "https://example.org"),
+        ("ftp://token@example.org:2121/a.bed", "ftp://example.org:2121/a.bed"),
+        ("https://user:sec@ret@example.org/a.bed", "https://example.org/a.bed"),
+        ("https://user:sec ret@example.org/a.bed?x=1#y", "https://example.org/a.bed?x=1#y"),
+        ("drs://user:secret@drs.example.org/object", "drs://drs.example.org/object"),
+        ("https://example.org/a.bed", "https://example.org/a.bed"),
+        ("https://example.org/a@b.bed", "https://example.org/a@b.bed"),
+        ("https://example.org?mail=a@b.org", "https://example.org?mail=a@b.org"),
+        ("not a url", "not a url"),
+    ],
+)
+def test_url_without_userinfo(url, expected):
+    assert util.url_without_userinfo(url) == expected
