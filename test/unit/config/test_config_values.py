@@ -5,7 +5,6 @@ import pytest
 from galaxy import config
 from galaxy.config import DEFAULT_EMAIL_FROM_LOCAL_PART
 from galaxy.exceptions import ConfigurationError
-from galaxy.util.properties import running_from_source
 
 
 @pytest.fixture()
