@@ -13,8 +13,10 @@ import pytest
 from galaxy.exceptions import ObjectNotFound
 from galaxy.managers.notification import (
     DefaultStrategy,
+    MessageEmailNotificationTemplateBuilder,
     NotificationManager,
     NotificationRecipientResolver,
+    TemplateFormats,
 )
 from galaxy.model import (
     Group,
@@ -453,6 +455,75 @@ class TestUserNotificationsWithTasks(NotificationManagerBaseTestCaseWithTasks):
             self.notification_manager.dispatch_pending_notifications_via_channels()
             mock_send_mail.assert_called_once()
             assert len(emails_sent) == 1
+
+
+class TestMessageEmailNotificationTemplateBuilder(NotificationManagerBaseTestCase):
+    message = "Your tool run has completed (1 ok).\n\n[View history](https://test.galaxy.url/histories/view?id=abc)"
+
+    def _template_builder(self) -> MessageEmailNotificationTemplateBuilder:
+        user = self._create_test_user()
+        notification_data = self._default_test_notification_data()
+        notification_data["content"]["message"] = self.message
+        notification, _ = self._send_message_notification_to_users([user], notification=notification_data)
+        assert notification
+        return MessageEmailNotificationTemplateBuilder(self.app.config, notification, user)
+
+    def test_text_body_has_no_markdown(self):
+        body = self._template_builder().get_body(TemplateFormats.TXT)
+        assert "](" not in body
+        assert "[View history]" not in body
+        assert "View history (https://test.galaxy.url/histories/view?id=abc)" in body
+
+    def test_html_body_renders_the_message(self):
+        self.app.config.error_email_to = None
+        body = self._template_builder().get_body(TemplateFormats.HTML)
+        assert '<a href="https://test.galaxy.url/histories/view?id=abc">View history</a>' in body
+        assert "contact us at" not in body
+
+    def test_notification_without_galaxy_url_uses_instance_access_url(self):
+        self.app.config.instance_access_url = "https://galaxy.example.org"
+        self.app.config.galaxy_infrastructure_url = "http://galaxy-internal:8080"
+        builder = self._template_builder()
+        builder.notification.galaxy_url = None
+        body = builder.get_body(TemplateFormats.TXT)
+        assert "Your Galaxy Team at galaxy.example.org" in body
+        assert "https://galaxy.example.org/user/notifications?preferences=true" in body
+
+    def test_trailing_slash_of_instance_access_url_is_dropped(self):
+        self.app.config.instance_access_url = "https://galaxy.example.org/"
+        builder = self._template_builder()
+        builder.notification.galaxy_url = None
+        body = builder.get_body(TemplateFormats.TXT)
+        assert "https://galaxy.example.org/user/notifications?preferences=true" in body
+
+    def test_email_renders_when_instance_access_url_has_no_scheme(self):
+        self.app.config.instance_access_url = "galaxy.example.org"
+        builder = self._template_builder()
+        builder.notification.galaxy_url = None
+        body = builder.get_body(TemplateFormats.TXT)
+        assert f"Your Galaxy Team at {self.app.config.server_name}" in body
+
+    def test_notification_without_galaxy_url_falls_back_to_galaxy_infrastructure_url(self):
+        self.app.config.galaxy_infrastructure_url = "http://galaxy-internal:8080"
+        builder = self._template_builder()
+        builder.notification.galaxy_url = None
+        body = builder.get_body(TemplateFormats.TXT)
+        assert "Your Galaxy Team at galaxy-internal" in body
+        assert "http://galaxy-internal:8080/user/notifications?preferences=true" in body
+
+    def test_email_renders_without_contact_email(self):
+        self.app.config.error_email_to = None
+        body = self._template_builder().get_body(TemplateFormats.TXT)
+        assert "Your Galaxy Team at test.galaxy.url" in body
+        assert "contact us at" not in body
+
+    def test_email_renders_when_no_galaxy_url_is_known(self):
+        self.app.config.galaxy_infrastructure_url = ""
+        builder = self._template_builder()
+        builder.notification.galaxy_url = None
+        body = builder.get_body(TemplateFormats.TXT)
+        assert f"Your Galaxy Team at {self.app.config.server_name}" in body
+        assert "notification settings" not in body
 
 
 class TestNotificationRecipientResolver(NotificationsBaseTestCase):
