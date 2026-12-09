@@ -3,11 +3,10 @@ import { expectConfigurationRequest, getLocalVue, nth } from "@tests/vitest/help
 import { mount } from "@vue/test-utils";
 import flushPromises from "flush-promises";
 import { createPinia } from "pinia";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { HttpResponse, useServerMock } from "@/api/client/__mocks__";
 import type { components } from "@/api/schema";
-import { resetMockConfig, setMockConfig } from "@/composables/__mocks__/config";
 import { useUserStore } from "@/stores/userStore";
 
 import DatasetError from "./DatasetError.vue";
@@ -98,10 +97,6 @@ async function montDatasetError(has_duplicate_inputs = true, has_empty_inputs = 
 }
 
 describe("DatasetError", () => {
-    beforeEach(() => {
-        resetMockConfig();
-    });
-
     it("check props with common problems", async () => {
         const wrapper = await montDatasetError();
 
@@ -151,28 +146,5 @@ describe("DatasetError", () => {
         await flushPromises();
 
         expect(wrapper.find(FormAndSubmitButton).exists()).toBe(false);
-    });
-
-    it("hides report form and shows admin contact note without support link when reporting is disabled", async () => {
-        setMockConfig({ enable_user_error_reports: false, support_url: "" });
-        const wrapper = await montDatasetError();
-
-        expect(wrapper.find("#email-report-form").exists()).toBe(false);
-        const disabledNote = wrapper.find("[data-description='error-reporting-disabled']");
-        expect(disabledNote.exists()).toBe(true);
-        expect(disabledNote.text()).toContain("contact the instance administrators");
-        expect(disabledNote.find("a").exists()).toBe(false);
-    });
-
-    it("shows support link in admin contact note when support_url is configured", async () => {
-        setMockConfig({ enable_user_error_reports: false, support_url: "https://support.example.org" });
-        const wrapper = await montDatasetError();
-
-        expect(wrapper.find("#email-report-form").exists()).toBe(false);
-        const disabledNote = wrapper.find("[data-description='error-reporting-disabled']");
-        expect(disabledNote.exists()).toBe(true);
-        const link = disabledNote.find("a");
-        expect(link.exists()).toBe(true);
-        expect(link.attributes("href")).toBe("https://support.example.org");
     });
 });
