@@ -1,8 +1,9 @@
 import axios from "axios";
+import { http as rawHttp } from "msw";
 import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { useServerMock } from "@/api/client/__mocks__";
+import { HttpResponse, useServerMock } from "@/api/client/__mocks__";
 
 import { type Tool, useToolStore } from "./toolStore";
 
@@ -160,6 +161,26 @@ describe("toolStore", () => {
         expect(requestedToolIds).toEqual([[older.id, "uninstalled"]]);
         expect(store.getToolForId(older.id)).toEqual(older);
         expect(store.getToolForId(latest.id)).toEqual(latest);
+    });
+
+    it("requests tool versions again after a network failure", async () => {
+        const older = { id: "toolshed/repos/owner/fastqc/fastqc/0.1", name: "FastQC" } as Tool;
+        let requests = 0;
+        server.use(
+            rawHttp.get("/api/tools/entries", () => {
+                requests += 1;
+                return requests === 1 ? HttpResponse.error() : HttpResponse.json([older]);
+            }),
+        );
+        const store = useToolStore();
+        store.saveAllTools([]);
+
+        await store.fetchMissingTools([older.id]);
+        expect(store.getToolForId(older.id)).toBeUndefined();
+
+        await store.fetchMissingTools([older.id]);
+        expect(requests).toBe(2);
+        expect(store.getToolForId(older.id)).toEqual(older);
     });
 
     it("loads the names of tool versions the bulk list leaves out in one request", async () => {

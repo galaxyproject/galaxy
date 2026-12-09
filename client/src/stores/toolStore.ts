@@ -381,19 +381,20 @@ export const useToolStore = defineStore("toolStore", () => {
         for (let start = 0; start < missing.length; start += TOOL_ENTRIES_BATCH_SIZE) {
             batches.push(missing.slice(start, start + TOOL_ENTRIES_BATCH_SIZE));
         }
-        const responses = await Promise.all(
+        const responses = await Promise.allSettled(
             batches.map((toolIdsBatch) =>
                 GalaxyApi().GET("/api/tools/entries", { params: { query: { tool_ids: toolIdsBatch } } }),
             ),
         );
         const loaded: Record<string, Tool> = {};
-        responses.forEach(({ data, error }, index) => {
-            if (error) {
+        responses.forEach((response, index) => {
+            // A network failure rejects, an error response resolves with `error`.
+            if (response.status === "rejected" || response.value.error) {
                 // Let a later call retry these ids.
                 batches[index]?.forEach((toolId) => requestedMissingToolIds.delete(toolId));
                 return;
             }
-            for (const entry of data) {
+            for (const entry of response.value.data) {
                 const tool = entry as unknown as Tool;
                 loaded[tool.id] = tool;
             }
