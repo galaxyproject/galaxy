@@ -2013,10 +2013,13 @@ class FastAPIInvocations:
         if completion is None:
             return None
 
+        # Errors can quote what the hook's target answered, which is the owner's business only,
+        # also when the history is shared.
+        is_owner = trans.user_is_admin or (trans.user is not None and invocation.history.user_id == trans.user.id)
         return WorkflowInvocationCompletionResponse(
             completion_time=completion.completion_time,
             job_state_summary=completion.job_state_summary or {},
             hooks_executed=completion.hooks_executed or [],
             hooks_failed=completion.hooks_failed or [],
-            hook_errors=completion.hook_errors or {},
+            hook_errors=(completion.hook_errors or {}) if is_owner else {},
         )

@@ -29744,7 +29744,7 @@ export interface components {
             completion_time: string;
             /**
              * Hook Errors
-             * @description The last error of each completion hook that has not run, by hook name.
+             * @description The last error of each completion hook that has not run, by hook name. Only shown to the invocation's owner and to admins.
              */
             hook_errors?: {
                 [key: string]: string;
