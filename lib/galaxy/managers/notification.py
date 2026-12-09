@@ -736,7 +736,7 @@ class MessageEmailNotificationTemplateBuilder(EmailNotificationTemplateBuilder):
         return content
 
     def get_subject(self) -> str:
-        content = cast(MessageNotificationContent, self.get_content(TemplateFormats.TXT))
+        content = MessageNotificationContent.model_construct(**self.notification.content)  # type:ignore[arg-type]
         return f"[Galaxy] New message: {content.subject}"
 
 
