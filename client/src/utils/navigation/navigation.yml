@@ -578,6 +578,7 @@ tools_list:
     _: '.tools-list'
     search_input: '.tools-list [data-description="filter text input"]'
     tool_card: '[id="g-card-content-${tool_id}"]'
+    tool_cards: '.tools-list [id^="g-card-content-"]'
     version_button: '[id="tools-list-${tool_id}"]'
     favorite_tool_button: '[id="g-card-action-favorite-tool-${tool_id}"]'
     toggle_help: '[id="g-card-content-${tool_id}"] [data-description="tools list toggle tool help"]'

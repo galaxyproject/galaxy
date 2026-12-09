@@ -638,6 +638,34 @@ def test_parameter_input_list_default_after_disabling_multiple():
         module.get_runtime_inputs(mock.MagicMock())
 
 
+@pytest.mark.parametrize(
+    "tool_inputs,expected_value",
+    [
+        ({"optional": False}, None),
+        ({"optional": True}, None),
+        ({"optional": False, "multiple": True}, None),
+        ({"optional": False, "default": "unstranded"}, "unstranded"),
+    ],
+)
+def test_parameter_input_restricted_text_selects_only_its_default(tool_inputs, expected_value):
+    trans = MockTrans()
+    trans.workflow_building_mode = workflow_building_modes.USE_HISTORY
+    module = __from_step(
+        trans=trans,
+        type="parameter_input",
+        label="Strandedness",
+        tool_inputs={
+            "parameter_type": "text",
+            "restrictions": ["stranded - forward", "stranded - reverse", "unstranded"],
+            **tool_inputs,
+        },
+    )
+    field = module.get_runtime_inputs(module.test_step)["input"].to_dict(trans)
+    assert field["type"] == "select"
+    assert field["value"] == expected_value
+    assert field["default_to_first_option"] is False
+
+
 def test_parameter_input_text_list_default_after_disabling_multiple():
     _, errors = __populate_parameter_from_tool_form(multiple=False, default=["a", "b"], parameter_type="text")
     assert "a single value is required" in str(errors["parameter_definition|optional|specify_default|default"])

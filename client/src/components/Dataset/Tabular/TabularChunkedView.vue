@@ -139,8 +139,9 @@ function processChunk(chunk: TabularChunk) {
                 }
             });
     }
+    const skippedLines = offset.value === 0 ? chunk.data_line_offset || 0 : 0;
     parsedChunk.forEach((row: string[], index: number) => {
-        if (index >= (chunk.data_line_offset || 0)) {
+        if (index >= skippedLines) {
             // TODO test perf of a batch update instead of individual row pushes?
             tabularData.rows.push(processRow(row));
         }

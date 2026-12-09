@@ -7,6 +7,7 @@
                     :inputs="inputs"
                     :warnings="warnings"
                     :validation-scroll-to="formValidationScrollTo"
+                    validate-on-load
                     @onChange="onChange"
                     @onValidation="onValidation"
                     @load-more="onLoadMore"

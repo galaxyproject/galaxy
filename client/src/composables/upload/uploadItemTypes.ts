@@ -98,8 +98,8 @@ export interface LibraryDatasetUploadItem extends UploadItemCommon {
     libraryId: string;
     /** ID of the folder containing this dataset */
     folderId: string;
-    /** Library dataset ID (not the LDDA ID): what `source: "library"` copies expect */
-    lddaId: string;
+    /** Library dataset ID: what `source: "library"` copies expect */
+    libraryDatasetId: string;
     /** API URL for dataset retrieval */
     url: string;
 }
@@ -189,7 +189,7 @@ export function validateUploadItem(item: NewUploadItem): string | undefined {
             break;
 
         case "data-library":
-            if (!item.lddaId) {
+            if (!item.libraryDatasetId) {
                 return `No library dataset ID provided for "${item.name}"`;
             }
             break;
