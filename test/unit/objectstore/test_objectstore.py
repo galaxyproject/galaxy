@@ -2921,12 +2921,15 @@ def test_config_parse_cloud_direct_upload():
 
 
 class _CloudUpload:
-    """A cloudbridge multipart upload: signs each part's PUT, and lists the parts the provider holds."""
+    """A cloudbridge multipart upload: signs each part's PUT, lists the parts the provider holds, and completes
+    from reported parts, refusing one the provider doesn't hold at the size it was reported at."""
 
-    def __init__(self, held_sizes=None, headers=None):
+    def __init__(self, held_sizes=None, headers=None, listing_lags=False):
         self.id = "upload-1"
         self.held_sizes = held_sizes or {}
         self.headers = headers or {}
+        # Swift's container listing can omit a segment uploaded moments earlier.
+        self.listing_lags = listing_lags
         self.completed = None
         self.complete_error = None
 
@@ -2935,14 +2938,19 @@ class _CloudUpload:
         return BasePresignedRequest("PUT", url, headers=self.headers)
 
     def list_parts(self):
+        if self.listing_lags:
+            return []
         return [SimpleNamespace(part_number=n, size=size) for n, size in sorted(self.held_sizes.items())]
 
-    def reported_part(self, part_number, etag):
-        return (part_number, etag)
+    def reported_part(self, part_number, etag, size=None):
+        return (part_number, etag, size)
 
     def complete(self, parts):
         if self.complete_error:
             raise self.complete_error
+        for part_number, _, size in parts:
+            if part_number not in self.held_sizes or size not in (None, self.held_sizes[part_number]):
+                raise InvalidPartException(f"part {part_number} isn't held as reported")
         self.completed = parts
 
 
@@ -3006,29 +3014,63 @@ def test_cloud_store_issues_no_upload_target_for_an_empty_object():
 @patch_object_stores_to_skip_initialize
 def test_cloud_complete_upload_completes_from_the_reported_parts():
     with TestConfig(CLOUD_DIRECT_UPLOAD_CONFIG_YAML) as (directory, object_store):
-        upload = _CloudUpload(held_sizes={1: 8, 2: 2})
+        # Two parts: one of the default 50 MiB, and the last 2 bytes.
+        upload = _CloudUpload(held_sizes={1: 50 * MiB, 2: 2})
         bucket = _cloud_store_with_upload(object_store, upload)
         dataset = MockDataset(1)
 
         # Azure answers a block's upload without an ETag.
         object_store.complete_upload(
-            dataset, "upload-1", [{"part_number": 2, "etag": None}, {"part_number": 1, "etag": '"a"'}], 10
+            dataset, "upload-1", [{"part_number": 2, "etag": None}, {"part_number": 1, "etag": '"a"'}], 50 * MiB + 2
         )
 
         bucket.objects.get_multipart_upload.assert_called_once_with(object_store._construct_path(dataset), "upload-1")
-        assert upload.completed == [(1, '"a"'), (2, None)]
+        # Each part is reported at the size Galaxy signed it for.
+        assert upload.completed == [(1, '"a"', 50 * MiB), (2, None, 2)]
+
+
+@patch_object_stores_to_skip_initialize
+def test_cloud_complete_upload_does_not_depend_on_the_providers_listing():
+    # Swift lists a segment only once its container listing catches up, which can be after the upload returned.
+    with TestConfig(CLOUD_DIRECT_UPLOAD_CONFIG_YAML) as (directory, object_store):
+        upload = _CloudUpload(held_sizes={1: 10}, listing_lags=True)
+        _cloud_store_with_upload(object_store, upload)
+
+        object_store.complete_upload(MockDataset(1), "upload-1", [{"part_number": 1, "etag": '"a"'}], 10)
+
+        assert upload.completed == [(1, '"a"', 10)]
 
 
 @patch_object_stores_to_skip_initialize
 def test_cloud_complete_upload_refuses_parts_of_another_size_than_galaxy_signed():
-    # Azure and Swift part URLs can't bind a size, so the parts are checked before completing.
+    # Azure and Swift part URLs can't bind a size, so the store checks each part's when completing.
     with TestConfig(CLOUD_DIRECT_UPLOAD_CONFIG_YAML) as (directory, object_store):
-        upload = _CloudUpload(held_sizes={1: 8, 2: 2000})
+        upload = _CloudUpload(held_sizes={1: 50 * MiB, 2: 2000})
         _cloud_store_with_upload(object_store, upload)
 
         with pytest.raises(RequestParameterInvalidException):
             object_store.complete_upload(
-                MockDataset(1), "upload-1", [{"part_number": 1, "etag": '"a"'}, {"part_number": 2, "etag": '"b"'}], 10
+                MockDataset(1),
+                "upload-1",
+                [{"part_number": 1, "etag": '"a"'}, {"part_number": 2, "etag": '"b"'}],
+                50 * MiB + 2,
+            )
+        assert upload.completed is None
+
+
+@pytest.mark.parametrize("reported", [[1], [1, 1, 2], [1, 2, 3]], ids=["missing", "repeated", "extra"])
+@patch_object_stores_to_skip_initialize
+def test_cloud_complete_upload_refuses_an_upload_not_reported_part_by_part(reported):
+    with TestConfig(CLOUD_DIRECT_UPLOAD_CONFIG_YAML) as (directory, object_store):
+        upload = _CloudUpload(held_sizes={1: 50 * MiB, 2: 2, 3: 1})
+        _cloud_store_with_upload(object_store, upload)
+
+        with pytest.raises(RequestParameterInvalidException):
+            object_store.complete_upload(
+                MockDataset(1),
+                "upload-1",
+                [{"part_number": n, "etag": f'"{n}"'} for n in reported],
+                50 * MiB + 2,
             )
         assert upload.completed is None
 

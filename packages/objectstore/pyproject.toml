@@ -48,7 +48,7 @@ test = [
     "pytest-httpserver",
     "boto3",
     "azure-storage-blob",
-    "cloudbridge>=4.5.0",
+    "cloudbridge>=4.6.0",
 ]
 
 [project.urls]

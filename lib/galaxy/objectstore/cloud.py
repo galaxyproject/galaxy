@@ -411,38 +411,52 @@ class Cloud(CachingConcreteObjectStore):
                 log.exception("Trouble generating URL for dataset '%s'", rel_path)
         return None
 
-    def _upload_target(self, obj, size: int, **kwargs) -> MultipartUploadTarget | None:
-        # Always a multipart upload, even of one part: completing it retires its part URLs, where a
-        # presigned PUT could replace the object until it expired. A part can't be empty, and a file too
-        # large for the providers' limits goes through Galaxy.
+    def _part_sizes(self, size: int) -> list[int] | None:
+        """The sizes of the parts of a direct upload of ``size`` bytes, or None if it can't be one.
+
+        A part can't be empty, and a file too large for the providers' limits goes through Galaxy.
+        """
         transfer_config = self._transfer_config("upload")
         configured_part_size = transfer_config.part_size if transfer_config else None
         part_size = max(configured_part_size or DEFAULT_DIRECT_UPLOAD_PART_SIZE, -(-size // MAX_DIRECT_UPLOAD_PARTS))
         if size <= 0 or part_size > MAX_DIRECT_UPLOAD_PART_SIZE:
             return None
+        return [min(part_size, size - offset) for offset in range(0, size, part_size)]
+
+    def _upload_target(self, obj, size: int, **kwargs) -> MultipartUploadTarget | None:
+        # Always a multipart upload, even of one part: completing it retires its part URLs, where a
+        # presigned PUT could replace the object until it expired.
+        part_sizes = self._part_sizes(size)
+        if part_sizes is None:
+            return None
         upload = self.bucket.objects.create_multipart_upload(self._construct_path(obj, **kwargs))
         parts = []
-        for part_number, offset in enumerate(range(0, size, part_size), start=1):
-            part_bytes = min(part_size, size - offset)
+        offset = 0
+        for part_number, part_bytes in enumerate(part_sizes, start=1):
             request = upload.generate_part_url(part_number, self.direct_upload_expires_in, size=part_bytes)
             part = UploadPart(part_number=part_number, url=request.url, offset=offset, size=part_bytes)
             if request.headers:
                 part["headers"] = dict(request.headers)
             parts.append(part)
+            offset += part_bytes
         return MultipartUploadTarget(upload_id=upload.id, parts=parts)
 
     def _complete_upload(self, obj, upload_id: str, parts: list[CompletedPart], size: int, **kwargs) -> None:
+        # Each part Galaxy signed, reported once at the size it was signed for: Azure and Swift part URLs
+        # can't bind a size, so the store checks it when completing. (Swift's listing of the parts can lag
+        # behind their upload, so it can't be checked against that.)
+        part_sizes = self._part_sizes(size) or []
+        if sorted(part["part_number"] for part in parts) != list(range(1, len(part_sizes) + 1)):
+            raise RequestParameterInvalidException(f"The upload has {len(part_sizes)} parts, each to be reported once.")
         upload = self.bucket.objects.get_multipart_upload(self._construct_path(obj, **kwargs), upload_id)
-        # Azure and Swift part URLs can't bind a part's size, so the parts must add up to the size Galaxy signed.
-        held = {part.part_number: part.size for part in upload.list_parts()}
-        held_size = sum(held.get(part["part_number"]) or 0 for part in parts)
-        if held_size != size:
-            raise RequestParameterInvalidException(
-                f"The parts of the upload hold {held_size} bytes, not the {size} Galaxy accepted."
-            )
         ordered = sorted(parts, key=lambda part: part["part_number"])
         try:
-            upload.complete([upload.reported_part(part["part_number"], part["etag"]) for part in ordered])
+            upload.complete(
+                [
+                    upload.reported_part(part["part_number"], part["etag"], size=part_sizes[part["part_number"] - 1])
+                    for part in ordered
+                ]
+            )
         except InvalidPartException as e:
             raise RequestParameterInvalidException(f"The store refused the parts of the upload: {e}")
 
