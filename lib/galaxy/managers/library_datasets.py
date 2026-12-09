@@ -225,7 +225,7 @@ class LibraryDatasetsManager(ModelManager[LibraryDataset]):
         else:
             return ld
 
-    def check_deletable(self, trans, ld: LibraryDataset) -> LibraryDataset:
+    def check_deletable(self, trans: ProvidesUserContext, ld: LibraryDataset) -> LibraryDataset:
         """
         Check whether the current user may delete or undelete the library dataset, which may be deleted already.
 
