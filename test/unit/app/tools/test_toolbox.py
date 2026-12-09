@@ -328,6 +328,26 @@ class TestToolBox(BaseToolBoxTestCase):
         latest = [entry["id"] for entry in self.toolbox.to_dict(trans, in_panel=False, latest_only=True)]
         assert latest == [f"{guid}/0.2"]
 
+    def test_newest_version_the_user_can_see_replaces_older_versions(self):
+        self._init_tool()
+        self._add_config(f"""<toolbox tool_path="{self.test_directory}">
+    <section id="old" name="Old" version="">
+        {CONFIG_TEST_TOOL_VERSION_1}
+    </section>
+    <section id="new" name="New" version="">
+        {CONFIG_TEST_TOOL_VERSION_2}
+    </section>
+</toolbox>""")
+        self._setup_two_versions()
+        guid = "github.com/galaxyproject/example/test_tool"
+        self.toolbox.get_tool(f"{guid}/0.2").allow_user_access = lambda user, attempting_access=True: False
+        trans = mock_trans()
+
+        panel = self.toolbox.to_panel_view(trans, view="default")
+        assert {section_id: section["tools"] for section_id, section in panel.items()} == {"old": [f"{guid}/0.1"]}
+        latest = [entry["id"] for entry in self.toolbox.to_dict(trans, in_panel=False, latest_only=True)]
+        assert latest == [f"{guid}/0.1"]
+
     def test_list_tools_by_id(self):
         self._init_tool()
         self._setup_two_versions_in_config(section=False)

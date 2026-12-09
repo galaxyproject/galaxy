@@ -7,6 +7,7 @@ import string
 import time
 from collections import namedtuple
 from collections.abc import (
+    Callable,
     Iterable,
     Iterator,
     Mapping,
@@ -384,8 +385,8 @@ class AbstractToolBox(ManagesIntegratedToolPanelMixin):
         # (tool id, is admin). The flat ``GET /api/tools`` listing is assembled
         # from these without serializing the whole list on every request.
         self._tool_list_fragment_cache: dict[tuple[str, bool], tuple[bytes, bytes]] = {}
-        # Each tool id mapped to the id of the newest version of that tool (lazy, cached).
-        self._newest_version_ids: dict[str, str] | None = None
+        # All versions of each tool, newest first, keyed by _versionless_tool_id (lazy, cached).
+        self._versions_newest_first: dict[str, list[ToolLike]] | None = None
         # Lazily-built sets of curated/edam ids drawn from the loaded tools, used to
         # validate favorite-tag / favorite-EDAM additions in O(1) rather than walking
         # the full tool list per request.
@@ -1585,8 +1586,8 @@ class AbstractToolBox(ManagesIntegratedToolPanelMixin):
             self._tool_to_dict_cache_admin.pop(tool_id, None)
             self._tool_list_fragment_cache.pop((tool_id, False), None)
             self._tool_list_fragment_cache.pop((tool_id, True), None)
-        # Adding, reloading or removing a tool can change which version of a tool is the newest.
-        self._newest_version_ids = None
+        # Adding, reloading or removing a tool changes the versions a tool has.
+        self._versions_newest_first = None
         self._curated_tool_tags = None
         self._tool_edam_operations = None
         self._tool_edam_topics = None
@@ -1740,6 +1741,10 @@ class AbstractToolBox(ManagesIntegratedToolPanelMixin):
         if view not in self._tool_panel_view_rendered:
             raise RequestParameterInvalidException(f"No panel view {view} found.")
         filter_method = self._build_filter_method(trans)
+
+        def visible(tool: ToolLike) -> bool:
+            return bool(filter_method(tool, panel_item_types.TOOL))
+
         tool_panel_view = self._tool_panel_view_rendered[view]
         top_level_tool_ids = set()
         for _, item_type, elt in tool_panel_view.panel_items_iter():
@@ -1754,7 +1759,7 @@ class AbstractToolBox(ManagesIntegratedToolPanelMixin):
             ):
                 yield elt
                 continue
-            elt = self._with_newest_versions(elt, item_type)
+            elt = self._with_newest_versions(elt, item_type, visible)
             if item_type == panel_item_types.TOOL:
                 if elt.id in top_level_tool_ids:
                     continue
@@ -1847,14 +1852,19 @@ class AbstractToolBox(ManagesIntegratedToolPanelMixin):
     def _listed_tools(self, trans: "PanelViewTrans", latest_only: bool = False) -> list["Tool"]:
         """The tools the flat listing shows ``trans``'s user, in toolbox order.
 
-        With ``latest_only``, each tool is listed in its newest version only,
-        the version the panel views show (see :meth:`tool_panel_contents`).
+        With ``latest_only``, each tool is listed only in the newest version
+        the user can see, the version the panel views show (see
+        :meth:`tool_panel_contents`).
         """
         filter_method = self._build_filter_method(trans)
         tools = [tool for _, tool in self.tools() if filter_method(tool, panel_item_types.TOOL)]
         if latest_only:
-            newest = self._newest_version_id_map()
-            tools = [tool for tool in tools if newest.get(tool.id) == tool.id]
+            listed_ids = {tool.id for tool in tools}
+
+            def listed(tool: ToolLike) -> bool:
+                return tool.id in listed_ids
+
+            tools = [tool for tool in tools if self._newest_version(tool, listed) is tool]
         return tools
 
     def list_tools_by_id(self, trans: "ProvidesHistoryContext", tool_ids: Iterable[str]) -> list[dict[str, Any]]:
@@ -1871,50 +1881,45 @@ class AbstractToolBox(ManagesIntegratedToolPanelMixin):
                 entries.append(self.get_tool_to_dict(trans, tool))
         return entries
 
-    def _newest_version_id_map(self) -> dict[str, str]:
-        """Map each tool id to the id of the newest version of the same tool.
+    def _tool_versions_newest_first(self) -> dict[str, list[ToolLike]]:
+        """All versions of each tool, newest first, keyed by :func:`_versionless_tool_id`."""
+        if self._versions_newest_first is None:
+            versions: dict[str, list[ToolLike]] = {}
+            for _, tool in self.tools():
+                versions.setdefault(_versionless_tool_id(tool), []).append(tool)
+            for tool_versions in versions.values():
+                tool_versions.sort(key=lambda tool: cast("Tool", tool).version_object, reverse=True)
+            self._versions_newest_first = versions
+        return self._versions_newest_first
 
-        Versions the panel hides lose to visible ones, so a hidden tool is only
-        its own newest version if no version of it is visible.
+    def _newest_version(self, tool: ToolLike, visible: Callable[[ToolLike], bool]) -> ToolLike:
+        """The newest version of ``tool`` that ``visible`` accepts, or ``tool`` if no newer version is accepted.
+
+        ``visible`` applies the request's filters, which also drop hidden
+        tools, so a version the user cannot see never replaces one they can.
         """
-        if self._newest_version_ids is None:
-            tools = [tool for _, tool in self.tools()]
-            newest: dict[str, ToolLike] = {}
-            for tool in tools:
-                key = _versionless_tool_id(tool)
-                current = newest.get(key)
-                if (
-                    current is None
-                    or (current.hidden and not tool.hidden)
-                    or (current.hidden == tool.hidden and self._newer_tool(tool, current))
-                ):
-                    newest[key] = tool
-            self._newest_version_ids = {
-                cast(str, tool.id): cast(str, newest[_versionless_tool_id(tool)].id) for tool in tools
-            }
-        return self._newest_version_ids
+        for version in self._tool_versions_newest_first().get(_versionless_tool_id(tool), []):
+            if version.id == tool.id:
+                return tool
+            if visible(version):
+                return version
+        return tool
 
-    def _newest_version(self, tool: ToolLike) -> ToolLike:
-        newest_id = self._newest_version_id_map().get(cast(str, tool.id))
-        if newest_id is None or newest_id == tool.id:
-            return tool
-        return self._tools_by_id.get(newest_id, tool)
-
-    def _with_newest_versions(self, elt, item_type):
-        """Show the newest version of each tool a panel element places.
+    def _with_newest_versions(self, elt, item_type, visible: Callable[[ToolLike], bool]):
+        """Show the newest version the user can see of each tool a panel element places.
 
         Within a section the toolbox already keeps only the newest version of
         a tool, but a section can still hold a version that was superseded by
         an update installed into another section.
         """
         if item_type == panel_item_types.TOOL:
-            return self._newest_version(elt)
+            return self._newest_version(elt, visible)
         if item_type != panel_item_types.SECTION:
             return elt
         replacements = {}
         for key, section_item_type, section_item in elt.panel_items_iter():
             if section_item_type == panel_item_types.TOOL:
-                newest = self._newest_version(section_item)
+                newest = self._newest_version(section_item, visible)
                 if newest is not section_item:
                     replacements[key] = newest
         if not replacements:
