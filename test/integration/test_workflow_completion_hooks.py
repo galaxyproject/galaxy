@@ -8,6 +8,9 @@ workflow invocations to a configured file source.
 import os
 import zipfile
 
+from sqlalchemy import select
+
+from galaxy.model import WorkflowInvocationCompletion
 from galaxy_test.base.api import UsesCeleryTasks
 from galaxy_test.base.populators import (
     DatasetPopulator,
@@ -72,6 +75,37 @@ class TestWorkflowCompletionExportHook(PosixFileSourceSetup, IntegrationTestCase
         self._write_file_fixtures()
         self.dataset_populator = DatasetPopulator(self.galaxy_interactor)
         self.workflow_populator = WorkflowPopulator(self.galaxy_interactor)
+
+    def test_hook_errors_are_only_shown_to_the_owner(self):
+        with self.dataset_populator.test_history() as history_id:
+            summary = self.workflow_populator.run_workflow(
+                WORKFLOW_SIMPLE_CAT_TWICE,
+                test_data={"input1": "hello world"},
+                history_id=history_id,
+                wait=True,
+            )
+            self.workflow_populator.wait_for_invocation_and_completion(summary.invocation_id, timeout=60)
+            # An error can quote what a hook's target answered, e.g. a webhook receiver's response.
+            session = self._app.model.session
+            completion = session.scalars(
+                select(WorkflowInvocationCompletion).where(
+                    WorkflowInvocationCompletion.workflow_invocation_id
+                    == self._app.security.decode_id(summary.invocation_id)
+                )
+            ).one()
+            completion.hook_errors = {"send_notification": "the target responded 500: internal details"}
+            session.commit()
+            self.dataset_populator.make_public(history_id)
+
+            owner_completion = self.workflow_populator.get_invocation_completion(summary.invocation_id)
+            assert owner_completion is not None
+            assert owner_completion["hook_errors"] == {
+                "send_notification": "the target responded 500: internal details"
+            }
+            with self._different_user("completion_viewer@bx.psu.edu"):
+                completion_response = self._get(f"invocations/{summary.invocation_id}/completion")
+                self._assert_status_code_is(completion_response, 200)
+                assert completion_response.json()["hook_errors"] == {}
 
     def test_export_to_file_source_on_completion(self):
         """Test that export_to_file_source hook exports invocation when workflow completes."""
