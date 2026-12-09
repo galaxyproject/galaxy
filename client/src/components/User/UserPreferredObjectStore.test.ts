@@ -8,9 +8,11 @@ import { describe, expect, it } from "vitest";
 
 import { useServerMock } from "@/api/client/__mocks__";
 import { setupSelectableMock } from "@/components/ObjectStore/mockServices";
+import { useUserStore } from "@/stores/userStore";
 import { ROOT_COMPONENT } from "@/utils/navigation/schema";
 
 import UserPreferredObjectStore from "./UserPreferredObjectStore.vue";
+import GModal from "@/components/BaseComponents/GModal.vue";
 
 setupSelectableMock();
 
@@ -117,5 +119,40 @@ describe("UserPreferredObjectStore.vue", () => {
         const errorEl = wrapper.find(".object-store-selection-error");
         expect(errorEl.exists()).toBeTruthy();
         expect(errorEl.text()).toContain("problem with selection..");
+    });
+
+    it("emits reset when the modal is closed", async () => {
+        const wrapper = await mountComponent();
+
+        wrapper.findComponent(GModal).vm.$emit("close");
+        await flushPromises();
+
+        expect(wrapper.emitted("reset")).toHaveLength(1);
+    });
+
+    it("updates the user store with the new selection", async () => {
+        const userStore = useUserStore();
+        userStore.currentUser = getFakeRegisteredUser({ preferred_object_store_id: null });
+
+        const wrapper = await mountComponent();
+
+        server.use(
+            http.put("/api/users/{user_id}", ({ response }) => {
+                return response(200).json(getFakeRegisteredUser({ preferred_object_store_id: "object_store_2" }));
+            }),
+        );
+
+        await wrapper
+            .find(
+                ROOT_COMPONENT.preferences.object_store_selection.option_card_select({
+                    object_store_id: "object_store_2",
+                }).selector,
+            )
+            .trigger("click");
+        await flushPromises();
+
+        expect(userStore.setCurrentUser).toHaveBeenCalledWith(
+            expect.objectContaining({ preferred_object_store_id: "object_store_2" }),
+        );
     });
 });
