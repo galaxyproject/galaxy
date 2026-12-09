@@ -35,6 +35,8 @@ interface Props {
     precision?: number | string;
     /** Track height, as a CSS length */
     height?: string;
+    /** Drop the track outline, so the fill is as tall as `height`; for thin decorative bars such as countdowns */
+    borderless?: boolean;
     /** Accessible name: of the single bar, or of the group of stacked bars */
     ariaLabel?: string;
     /** ID of the element naming the single bar or the group */
@@ -50,6 +52,7 @@ const props = withDefaults(defineProps<Props>(), {
     showValue: undefined,
     precision: 0,
     height: undefined,
+    borderless: false,
     ariaLabel: undefined,
     ariaLabelledby: undefined,
 });
@@ -73,6 +76,7 @@ provide(progressKey, {
 <template>
     <div
         class="g-progress"
+        :class="{ 'g-progress-borderless': props.borderless }"
         :style="{ height: props.height }"
         :role="$slots.default && (props.ariaLabel || props.ariaLabelledby) ? 'group' : undefined"
         :aria-label="$slots.default ? props.ariaLabel : undefined"
@@ -98,6 +102,11 @@ provide(progressKey, {
     background-color: var(--color-grey-200);
     font-size: var(--font-size-small);
     line-height: 0;
+}
+
+// An outline would eat half of a 4px bar, so the fill gets the whole track height
+.g-progress-borderless {
+    border: none;
 }
 
 // Zero specificity, so a consumer's own class on the track sets its height whatever the CSS order

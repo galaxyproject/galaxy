@@ -327,4 +327,11 @@ describe("GProgress", () => {
         expect(wrapper.attributes("aria-valuemax")).toBe("100");
         expect(wrapper.attributes("style")).toContain("width: 40%");
     });
+
+    it("drops the track outline with borderless", () => {
+        expect(mount(GProgress, { props: { value: 10 } }).classes("g-progress-borderless")).toBe(false);
+        expect(mount(GProgress, { props: { value: 10, borderless: true } }).classes("g-progress-borderless")).toBe(
+            true,
+        );
+    });
 });
