@@ -688,22 +688,26 @@ def invocation_update(app: "MinimalManagerApp", **kwargs) -> None:
     """Push ``invocation_update`` SSE events to the owners and history viewers connected to this worker.
 
     The event data is ``{"invocations": [{"id": <encoded id>, "state": <state>}, ...]}``. An entry
-    means the invocation's state, steps or messages changed; ``state`` is its current state.
+    means the invocation's state, steps or messages changed; ``state`` is its current state, or the
+    newer state of an update this worker pushed already if this one arrived late.
     """
     payload = cast(InvocationUpdatePayload, kwargs)
+    sse_manager = app[SSEConnectionManager]
     encode = app.security.encode_id
+    latest = sse_manager.invocation_states
     routed = (
         RoutedItem(
-            {"id": encode(update["invocation_id"]), "state": update["state"]},
+            {
+                "id": encode(update["invocation_id"]),
+                "state": latest.resolve(update["invocation_id"], update.get("update_time"), update["state"]),
+            },
             update["user_id"],
             None,
             update["history_id"],
         )
         for update in payload["updates"]
     )
-    _push_routed_items(
-        app[SSEConnectionManager], encode, "invocation_update", "invocations", routed, payload.get("event_id")
-    )
+    _push_routed_items(sse_manager, encode, "invocation_update", "invocations", routed, payload.get("event_id"))
 
 
 def job_update(app: "MinimalManagerApp", **kwargs) -> None:

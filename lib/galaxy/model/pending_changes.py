@@ -31,6 +31,10 @@ class InvocationUpdate(TypedDict):
     history_id: int | None
     invocation_id: int
     state: str
+    # The invocation's update_time in the recording transaction (ISO format). Each process sends the
+    # events of its own commits, so they can arrive out of commit order; consumers use this to tell
+    # an update that arrives late from a newer one.
+    update_time: str | None
 
 
 class JobUpdate(TypedDict):
@@ -65,11 +69,13 @@ def record_invocation_change(session: Session, invocation: "WorkflowInvocation",
     if pending is None:
         return
     history = invocation.history
+    update_time = invocation.update_time
     pending.invocations[invocation.id] = InvocationUpdate(
         user_id=history.user_id if history else None,
         history_id=invocation.history_id,
         invocation_id=invocation.id,
         state=str(state),
+        update_time=update_time.isoformat() if update_time else None,
     )
 
 
