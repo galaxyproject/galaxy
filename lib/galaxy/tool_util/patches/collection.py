@@ -44,6 +44,8 @@ log = logging.getLogger(__name__)
 
 FORMAT_VERSION = 1
 PATCH_SUFFIX = ".yml"
+# a reserved name next to version files: a collection keeps its per-version exclusions there, not a patch
+EXCLUSIONS_SUFFIX = ".exclusions.yml"
 SCRIPT_GUARD_FIELD = b"script_sha256"
 REFUSED_LOCAL_PREFIXES = ("CONVERTER_", "__")
 _OVERRIDE_NAME = re.compile(r"^@([0-9a-f]{12}|[0-9a-f]{40})\.yml$")
@@ -236,7 +238,7 @@ class PatchCollection:
         return rel
 
     def _add_version_file(self, prefix: PatchKey, entry: "os.DirEntry[str]") -> None:
-        if not entry.name.endswith(PATCH_SUFFIX):
+        if not entry.name.endswith(PATCH_SUFFIX) or entry.name.endswith(EXCLUSIONS_SUFFIX):
             log.debug("tool patches: ignoring %s", entry.path)
             return
         version = self._segment(entry, entry.name[: -len(PATCH_SUFFIX)])

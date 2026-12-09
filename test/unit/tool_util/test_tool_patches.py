@@ -3125,6 +3125,27 @@ def test_walk_skips_lost_and_found_quietly(tmp_path: Path, caplog: pytest.LogCap
     assert summary.digest == load_db(plain).collections_summary().collections[0].digest
 
 
+def test_walk_skips_exclusions_files(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    doc = security_doc(QUOTE_LABEL)
+    kept = {LOCAL_PROBE: doc, f"{SHED_PROBE}.yml": doc}
+    plain = patch_collection.PatchCollection(str(write_collection(tmp_path / "plain", kept)))
+    # a collection keeps a version's exclusions beside its file; one without a version file beside it is skipped too
+    exclusions = {
+        "_local/patch_probe/1.0+galaxy0.exclusions.yml": {"excluded": ["x"]},
+        f"{SHED_PROBE}.exclusions.yml": {"excluded": ["x"]},
+        "_local/patch_probe/2.0.exclusions.yml": {"excluded": ["x"]},
+    }
+    root = write_collection(tmp_path / "c", {**kept, **exclusions})
+    with caplog.at_level(logging.INFO, logger="galaxy.tool_util.patches"):
+        collection = patch_collection.PatchCollection(str(root))
+    assert not caplog.records
+    assert collection.keys() == plain.keys() == {LOCAL_KEY, SHED_KEY}
+    assert collection.version_file(("_local", "patch_probe", "1.0+galaxy0.exclusions")) is None
+    assert collection.version_file(("_local", "patch_probe", "2.0.exclusions")) is None
+    assert collection.paths() == plain.paths() == [f"patches/{LOCAL_PROBE}", f"patches/{SHED_PROBE}.yml"]
+    assert collection.digest == plain.digest
+
+
 def test_unknown_collection_format_is_skipped(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     bad = write_collection(tmp_path / "bad", {LOCAL_PROBE: security_doc(QUOTE_LABEL)}, format_version=2)
     good = write_collection(tmp_path / "good", {LOCAL_PROBE: security_doc(QUOTE_LABEL)}, name="good")
