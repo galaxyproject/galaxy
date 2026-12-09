@@ -342,8 +342,8 @@ export const useToolStore = defineStore("toolStore", () => {
         if (!allToolsRequest) {
             allToolsRequest = (async () => {
                 try {
-                    // The newest version of each tool, plus any version a panel view places;
-                    // `fetchMissingTools` loads other versions when something refers to them.
+                    // The newest version of each tool; `fetchMissingTools` loads other
+                    // versions when something refers to them.
                     const { data } = await axios.get(`${getAppRoot()}api/tools`, {
                         params: { in_panel: false, latest_only: true },
                     });
@@ -357,14 +357,10 @@ export const useToolStore = defineStore("toolStore", () => {
     }
 
     /**
-     * Load tools the bulk list leaves out, such as an older version of a tool that
-     * a user favorited or ran recently. Does nothing until the bulk list is loaded,
-     * since every id would look missing before that.
-     */
-    /**
      * Add the tool versions that `toolIds` name but the bulk list (newest
      * versions only) leaves out, such as an older version a favorite refers to.
-     * Each id is requested at most once.
+     * Does nothing until the bulk list is loaded, since every id would look
+     * missing before that. Each id is requested once, unless the request fails.
      */
     async function fetchMissingTools(toolIds: string[]) {
         if (!allToolsLoaded.value) {
