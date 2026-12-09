@@ -201,7 +201,7 @@ onMounted(async () => {
                 </b>
             </p>
 
-            <EmailReportForm :submit="submit" />
+            <EmailReportForm v-if="isConfigLoaded && config.enable_user_error_reports" :submit="submit" />
         </div>
     </div>
 </template>

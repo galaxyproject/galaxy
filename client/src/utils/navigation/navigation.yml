@@ -529,10 +529,10 @@ edit_dataset_attributes:
 
   dbkey_dropdown_results:
     selectors:
-      _:  '#select2-drop  > .select2-results'
+      _: '#dbkey-container .multiselect__content-wrapper'
       dbkey_dropdown_option:
         type: xpath
-        selector: '//li[normalize-space() = "${dbkey_text}"]'
+        selector: '//div[@id="dbkey-container"]//li[normalize-space() = "${dbkey_text}"]'
 
 edit_collection_attributes:
   selectors:
@@ -578,6 +578,7 @@ tools_list:
     _: '.tools-list'
     search_input: '.tools-list [data-description="filter text input"]'
     tool_card: '[id="g-card-content-${tool_id}"]'
+    tool_cards: '.tools-list [id^="g-card-content-"]'
     version_button: '[id="tools-list-${tool_id}"]'
     favorite_tool_button: '[id="g-card-action-favorite-tool-${tool_id}"]'
     toggle_help: '[id="g-card-content-${tool_id}"] [data-description="tools list toggle tool help"]'
@@ -1025,6 +1026,10 @@ tool_form:
     parameter_data_label: 'div.ui-form-element[id="form-element-${parameter}"] [data-description="form data label"]'
     parameter_data_select: 'div.ui-form-element[id="form-element-${parameter}"] .multiselect'
     parameter_data_select_value: 'div.ui-form-element[id="form-element-${parameter}"] .multiselect__single'
+    parameter_data_option_by_hid:
+      type: xpath
+      selector: '//div[@id="form-element-${parameter}"]//*[@role="option"]//*[contains(concat(" ", normalize-space(@class), " "), " multiselect__option ")][starts-with(normalize-space(.), "${hid}: ")]'
+    parameter_data_selected: 'div.ui-form-element[id="form-element-${parameter}"] .multiselect :is(.multiselect__single, .multiselect__tag)'
     parameter_color_input: 'div.ui-form-element[id="form-element-${parameter}"] input[type="color"]'
     parameter_text_input: 'div.ui-form-element[id="form-element-${parameter}"] input'
     parameter_form_selection: 'div.ui-form-element[id="form-element-${parameter}"] .form-selection'
@@ -1042,11 +1047,30 @@ tool_form:
     parameter_data_format: 'div.ui-form-element[id="form-element-${parameter}"] [data-description="accepted format"]'
 
     repeat_insert: '[data-description="repeat insert"]'
-    repeat_insert_named: '[data-description="repeat insert"][data-repeat-name="${name}"]'
+    # Insert buttons carry only the repeat's own name; scope them to the top level or to an enclosing instance.
+    repeat_insert_top_level:
+      type: xpath
+      selector: '//*[@data-description="repeat insert"][@data-repeat-name="${name}"][not(ancestor::*[@data-description="repeat block"])]'
+    repeat_insert_in_instance:
+      type: xpath
+      selector: '//*[@id="${instance}_up"]/ancestor::*[@data-description="repeat block"][1]//*[@data-description="repeat insert"][@data-repeat-name="${name}"][ancestor::*[@data-description="repeat block"][1][.//*[@id="${instance}_up"]]]'
+    # A repeat instance by its move-up button, which every instance has, even one holding no field.
+    repeat_instance:
+      type: xpath
+      selector: '//*[@id="${instance}_up"]'
     repeat_move_up: '#${parameter}_up'
     repeat_move_down: '#${parameter}_down'
     repeat_clone: '#${parameter}_clone'
     section_header: '.ui-portlet-section .portlet-header'
+    # Only tool parameters, excluding workflow output cards in Additional Options. The h2 sits in a separator div.
+    # A collapsed section's content is v-show'n out; skip headers that are themselves hidden in one.
+    section_header_collapsed:
+      type: xpath
+      selector: '//h2[normalize-space(.)="Tool Parameters"]/ancestor::div[.//*[contains(@class, "ui-portlet-section")]][1]//*[contains(@class, "ui-portlet-section")]/*[contains(@class, "portlet-header")][following-sibling::*[contains(@class, "portlet-content")][contains(@style, "display: none")]][not(ancestor::*[contains(@style, "display: none")])]'
+    # Relative to a section header: the content its click shows or hides.
+    section_header_content:
+      type: xpath
+      selector: 'following-sibling::*[contains(@class, "portlet-content")]'
     reference: '.formatted-reference'
     about: '.tool-footer'
     creator: '.tool-footer .creative-work-creator'
@@ -1534,6 +1558,8 @@ invocations:
     pager_page_previous: '[data-description="grid pager"] .gx-grid-pager-prev button'
     pager_page_active: '[data-description="grid pager"] .gx-grid-pager-page.active button'
     state_details: '[data-description="workflow invocation state"]'
+    graph_canvas: '[data-description="workflow invocation graph"] #canvas-container'
+    graph_zoom_out: '[data-description="workflow invocation graph"] [aria-label="Zoom Out"]'
     progress_steps_note: '[data-description="workflow invocation state"] .steps-progress .progress-note'
     progress_jobs_note: '[data-description="workflow invocation state"] .jobs-progress .progress-note'
     workflow_rerun_button: '[data-button-rerun][data-title="Rerun Workflow with same inputs"]'
@@ -1548,12 +1574,25 @@ invocations:
     step_details: '[data-step="${order_index}"] .portlet-operations'
     step_header_state: '[data-step="${order_index}"] .portlet-header.header-${state}'
     step_outputs_tab_link: '.invocation-step-outputs-tab > a.nav-link'
+    step_output_expanded: '[data-step="${order_index}"] .invocation-step-output-details .dataset .details'
+    workflow_output_expanded: '[data-description="terminal invocation output"][data-label="${label}"] .dataset .details'
     step_output_collection: '[data-step="${order_index}"] .invocation-step-output-collection-details'
     step_output_collection_toggle: '[data-step="${order_index}"] .invocation-step-output-collection-details .content-title'
     step_output_collection_element_identifier:
       type: xpath
       selector: '//span[contains(@class, "content-title name")][text()="${element_identifier}"]'
     step_output_collection_element_datatype: '[data-step="${order_index}"] .invocation-step-output-collection-details .not-loading .datatype .value'
+    job_dialog: '.g-dialog[open]'
+    job_dialog_id: '.g-dialog[open] h2 code'
+    job_dialog_loading: '.g-dialog[open] [data-description="loading message"]'
+    job_dialog_next: '[data-description="invocation job next"]'
+    job_dialog_previous: '[data-description="invocation job previous"]'
+    job_dialog_close: '.g-dialog[open] [aria-label="Close dialog"]'
+    step_job_row:
+      type: xpath
+      selector: '//div[@data-step="${order_index}"]//tr[td//span[text()="${job_id}"]]'
+    step_job_state_filter: '[data-step="${order_index}"] [data-description="invocation job state filter"][data-state="${state}"]'
+    step_job_active_page: '[data-step="${order_index}"] .pagination .active'
     step_job_details: '[data-step="${order_index}"] .invocation-step-job-details'
     step_job_details_state_counter: '[data-description="invocation step state counter"][data-step-state="${state}"]'
     step_job_information: '[data-step="${order_index}"] .invocation-step-job-details .info_data_table'

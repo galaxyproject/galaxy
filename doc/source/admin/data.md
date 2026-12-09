@@ -367,6 +367,10 @@ configuration).
 :language: yaml
 ```
 
+```{literalinclude} ../../../lib/galaxy/files/templates/examples/production_coscine_s3.yml
+:language: yaml
+```
+
 ![](file_source_s3fs_configuration_template.png)
 
 At runtime, after the `configuration` template is expanded, the resulting dictionary
@@ -572,6 +576,12 @@ and you are comfortable with it storing your user's secrets.
 #### Allow Users to Define Private AWS S3 Buckets as File Sources
 
 ```{literalinclude} ../../../lib/galaxy/files/templates/examples/production_aws_private_bucket.yml
+:language: yaml
+```
+
+#### Allow Users to Define Coscine S3 Resources as File Sources
+
+```{literalinclude} ../../../lib/galaxy/files/templates/examples/production_coscine_s3.yml
 :language: yaml
 ```
 

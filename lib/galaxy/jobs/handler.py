@@ -270,13 +270,15 @@ class JobHandlerQueue(BaseJobHandlerQueue):
 
     #: Seconds between two searches for new jobs without a handler.
     unassigned_job_recovery_interval = 60
-    #: Jobs without a handler enqueued per search. A full batch is followed by a search on the next poll.
+    #: Jobs without a handler selected per search. A full batch is followed by a search on the next poll.
     unassigned_job_recovery_batch_size = 500
 
     def __init__(self, app: MinimalManagerApp, dispatcher):
         super().__init__(app, dispatcher)
         # self.queue contains tuples: (job_id, tool_id)
         self._next_unassigned_job_recovery = 0.0
+        # Creation time of the jobs without a handler that this process failed to enqueue, by job id.
+        self._unassigned_job_recovery_failures: dict[int, datetime.datetime] = {}
 
         # Initialize structures for handling job limits
         self.__clear_job_count()
@@ -320,9 +322,13 @@ class JobHandlerQueue(BaseJobHandlerQueue):
     def job_pair_for_id(self, id: int) -> tuple[model.Job, JobWrapper]:
         job = self.sa_session.get(model.Job, id)
         assert job is not None
+        return job, self.persisted_job_wrapper(job)
+
+    def persisted_job_wrapper(self, job: model.Job) -> JobWrapper:
+        """Wrap a job on its persisted destination, with the fields that are not persisted restored from the job config."""
         job_wrapper = self.job_wrapper(job, use_persisted_destination=True)
         self._restore_unpersisted_destination_fields(job, job_wrapper.job_destination)
-        return job, job_wrapper
+        return job_wrapper
 
     def _restore_unpersisted_destination_fields(self, job: model.Job, job_destination: JobDestination) -> None:
         """Add back what a persisted destination lacks from the job config, e.g. its resubmit rules."""
@@ -470,7 +476,8 @@ class JobHandlerQueue(BaseJobHandlerQueue):
         No handler selects such a job. This happens when the process that created the job stopped before it assigned
         a handler. Only jobs whose age is inside the configured window are enqueued: the minimum age leaves a
         request that is still enqueueing its jobs alone, the maximum age leaves jobs alone that nobody expects to
-        start any more. Handlers skip rows that another handler has locked.
+        start any more. Handlers skip rows that another handler has locked. A job that fails to enqueue is tried
+        once per handler process, so that it leaves its place in the batch to the jobs created after it.
         """
         job_config = self.app.job_config
         min_age = job_config.handler_unassigned_job_recovery_min_age
@@ -480,14 +487,19 @@ class JobHandlerQueue(BaseJobHandlerQueue):
             return
         self._next_unassigned_job_recovery = time.monotonic() + self.unassigned_job_recovery_interval
         current_time = now()
+        oldest_create_time = current_time - datetime.timedelta(
+            seconds=job_config.handler_unassigned_job_recovery_max_age
+        )
+        failures = self._unassigned_job_recovery_failures
+        for job_id in [job_id for job_id, create_time in failures.items() if create_time <= oldest_create_time]:
+            del failures[job_id]
         stmt = (
             select(model.Job.id)
             .where(
                 model.Job.state == model.Job.states.NEW,
                 model.Job.handler.is_(None),
                 model.Job.create_time < current_time - datetime.timedelta(seconds=min_age),
-                model.Job.create_time
-                > current_time - datetime.timedelta(seconds=job_config.handler_unassigned_job_recovery_max_age),
+                model.Job.create_time > oldest_create_time,
                 # Imported jobs are records of jobs that ran elsewhere.
                 model.Job.imported.is_not(true()),
                 # Celery runs these jobs, which get their handler from the first task.
@@ -499,11 +511,12 @@ class JobHandlerQueue(BaseJobHandlerQueue):
         )
         if self.app.config.is_fetch_with_celery_enabled():
             stmt = stmt.where(model.Job.tool_id.is_distinct_from("__DATA_FETCH__"))
+        if failures:
+            stmt = stmt.where(model.Job.id.not_in(failures))
         try:
             job_ids = self.sa_session.scalars(stmt).all()
             # A tool can configure the handler of its jobs.
             tools: dict[tuple[str | None, str | None, int | None], Any] = {}
-            enqueued = 0
             for job_id in job_ids:
                 job = self.sa_session.get(model.Job, job_id)
                 assert job is not None
@@ -513,9 +526,12 @@ class JobHandlerQueue(BaseJobHandlerQueue):
                         tools[tool_key] = self.app.toolbox.tool_for_job(job, check_access=False)
                     handler = self.app.job_manager.enqueue(job, tool=tools[tool_key], flush=False)
                 except Exception:
-                    log.exception("(%d) Failed to enqueue new job without a handler", job_id)
+                    log.exception(
+                        "(%d) Failed to enqueue new job without a handler, this handler leaves the job alone from now on",
+                        job_id,
+                    )
+                    failures[job_id] = job.create_time
                     continue
-                enqueued += 1
                 log.warning(
                     "(%d) New job had no handler %d seconds after its creation, enqueued with handler '%s'",
                     job_id,
@@ -523,7 +539,7 @@ class JobHandlerQueue(BaseJobHandlerQueue):
                     handler,
                 )
             self.sa_session.commit()
-            if enqueued == self.unassigned_job_recovery_batch_size:
+            if len(job_ids) == self.unassigned_job_recovery_batch_size:
                 self._next_unassigned_job_recovery = 0.0
         except Exception:
             log.exception("Failed to recover new jobs without a handler")

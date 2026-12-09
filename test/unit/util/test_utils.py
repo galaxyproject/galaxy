@@ -174,6 +174,25 @@ def test_galaxy_directory(monkeypatch):
     assert os.path.isfile(os.path.join(galaxy_dir, "run.sh"))
 
 
+def _fake_checkout(tmp_path: Path, source_marker: str) -> Path:
+    (tmp_path / "run.sh").touch()
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "common_startup.sh").touch()
+    marker = tmp_path / source_marker
+    marker.parent.mkdir(parents=True)
+    marker.touch()
+    return tmp_path
+
+
+@pytest.mark.parametrize("source_marker", ["lib/galaxy", "packages/util/pyproject.toml"])
+def test_is_galaxy_root_accepts_old_and_new_source_layouts(tmp_path, source_marker):
+    assert util.is_galaxy_root(_fake_checkout(tmp_path, source_marker))
+
+
+def test_is_galaxy_root_rejects_unrelated_directory(tmp_path):
+    assert not util.is_galaxy_root(tmp_path)
+
+
 def test_listify() -> None:
     assert util.listify(None) == []
     assert util.listify(False) == []
@@ -286,3 +305,22 @@ def test_to_content_disposition(target, expected_substring, disposition):
     assert expected_substring in result
     # Ensure no trailing whitespace in the header value
     assert result == result.strip()
+
+
+@pytest.mark.parametrize(
+    "url,expected",
+    [
+        ("https://user:secret@example.org/a.bed", "https://example.org/a.bed"),
+        ("https://user:secret@example.org", "https://example.org"),
+        ("ftp://token@example.org:2121/a.bed", "ftp://example.org:2121/a.bed"),
+        ("https://user:sec@ret@example.org/a.bed", "https://example.org/a.bed"),
+        ("https://user:sec ret@example.org/a.bed?x=1#y", "https://example.org/a.bed?x=1#y"),
+        ("drs://user:secret@drs.example.org/object", "drs://drs.example.org/object"),
+        ("https://example.org/a.bed", "https://example.org/a.bed"),
+        ("https://example.org/a@b.bed", "https://example.org/a@b.bed"),
+        ("https://example.org?mail=a@b.org", "https://example.org?mail=a@b.org"),
+        ("not a url", "not a url"),
+    ],
+)
+def test_url_without_userinfo(url, expected):
+    assert util.url_without_userinfo(url) == expected

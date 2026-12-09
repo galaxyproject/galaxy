@@ -20,7 +20,9 @@ from galaxy.util import galaxy_directory
 
 # Package tests relocate this module.
 GALAXY_ROOT = galaxy_directory()
-STOCK_DATATYPES_CONF = os.path.join(GALAXY_ROOT, "lib", "galaxy", "config", "sample", "datatypes_conf.xml.sample")
+STOCK_DATATYPES_CONF = os.path.join(
+    GALAXY_ROOT, "packages", "config", "src", "galaxy", "config", "sample", "datatypes_conf.xml.sample"
+)
 
 B64_FOR_1_2_3 = b64encode(b"1 2 3").decode("utf-8")
 URI_FOR_1_2_3 = f"base64://{B64_FOR_1_2_3}"
@@ -471,6 +473,32 @@ def test_hdas_single_url_error(test_http_server):
         error = elements[1]["error_message"]
         assert error.startswith("Failed to fetch url: 404 Client Error")
         assert url_12_bed in error
+
+
+def test_hdas_url_error_shows_url_without_userinfo(test_http_server):
+    url_12_bed = test_http_server.get_url(
+        remote_url="https://raw.githubusercontent.com/galaxyproject/galaxy/dev/test-data/12.bed",
+        status=404,
+        body="Not Found",
+    )
+    scheme, rest = url_12_bed.split("://", 1)
+    with _execute_context(allow_localhost=True) as execute_context:
+        request = {
+            "targets": [
+                {
+                    "destination": {"type": "hdas"},
+                    "elements": [{"src": "url", "url": f"{scheme}://user:secret@{rest}"}],
+                }
+            ]
+        }
+        execute_context.execute_request(request)
+        output = _unnamed_output(execute_context)
+        error = output["elements"][0]["error_message"]
+        assert error.startswith("Failed to fetch url: 404 Client Error")
+        # requests quotes the URL it requested in the HTTPError text.
+        assert f"for url: {url_12_bed}" in error
+        assert error.endswith(f"({url_12_bed})")
+        assert "secret" not in error
 
 
 def test_hdca_collection_element_failed(test_http_server):

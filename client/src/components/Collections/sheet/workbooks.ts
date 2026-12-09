@@ -88,7 +88,6 @@ export function parseWorkbook(
 export function withAutoListIdentifiers(rows: string[][]): string[][] {
     const seenBasenames = new Map<string, number>();
     return rows.map((row) => {
-        console.log(row);
         if (row.length === 1 && row[0]) {
             const uri = row[0];
             let basename = uri.split("/").pop() || uri;

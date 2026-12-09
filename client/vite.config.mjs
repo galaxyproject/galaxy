@@ -168,8 +168,8 @@ export default defineConfig(({ command }) => ({
                     return "[name]-[hash].[ext]";
                 },
                 manualChunks: (id) => {
-                    // Put jQuery in its own chunk - jquery-migrate is imported dynamically
-                    if (id.includes("node_modules/jquery/") && !id.includes("jquery-migrate")) {
+                    // Put jQuery in its own chunk
+                    if (id.includes("node_modules/jquery/")) {
                         return "jquery-core";
                     }
                     // Keep app/* files together to avoid circular dependency issues

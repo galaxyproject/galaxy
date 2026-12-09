@@ -851,6 +851,22 @@ def mask_password_from_url(url):
     return url
 
 
+# The authority ends at the first "/", "?" or "#"; its userinfo runs up to the last "@" in it.
+URL_USERINFO_RE = re.compile(r"^([^:/?#]*://)[^/?#]*@")
+
+
+def url_without_userinfo(url: str) -> str:
+    """
+    Remove the userinfo (``user:password@``) from the authority of ``url``, for messages that show the URL.
+
+    >>> url_without_userinfo('https://user:secret@example.org/a.bed')
+    'https://example.org/a.bed'
+    >>> url_without_userinfo('https://example.org/a.bed?mail=a@b.org')
+    'https://example.org/a.bed?mail=a@b.org'
+    """
+    return URL_USERINFO_RE.sub(r"\1", url, count=1)
+
+
 def ready_name_for_url(raw_name: str) -> str:
     """General method to convert a string (i.e. object name) to a URL-ready
     slug.
@@ -1965,11 +1981,11 @@ def safe_str_cmp(a, b):
 GALAXY_INCLUDES_ROOT = os.environ.get("GALAXY_INCLUDES_ROOT")
 
 
-#  Don't use this directly, prefer method version that "works" with packaged Galaxy.
-galaxy_root_path = Path(GALAXY_INCLUDES_ROOT) if GALAXY_INCLUDES_ROOT else Path(__file__).parent.parent.parent.parent
-
-
-GALAXY_ROOT_MARKERS = ("run.sh", "lib/galaxy", "scripts/common_startup.sh")
+GALAXY_ROOT_MARKERS = ("run.sh", "scripts/common_startup.sh")
+# The source tree has lived under ``lib/`` and now moves into the owning
+# workspace packages. Accept either marker so checkout discovery is independent
+# of the source layout.
+GALAXY_SOURCE_MARKERS = ("lib/galaxy", "packages/util/pyproject.toml")
 
 
 class GalaxyRootNotFound(Exception):
@@ -1977,28 +1993,38 @@ class GalaxyRootNotFound(Exception):
 
 
 def is_galaxy_root(path: StrPath) -> bool:
-    return all(os.path.exists(os.path.join(path, marker)) for marker in GALAXY_ROOT_MARKERS)
+    path = os.fspath(path)
+    return all(os.path.exists(os.path.join(path, marker)) for marker in GALAXY_ROOT_MARKERS) and any(
+        os.path.exists(os.path.join(path, marker)) for marker in GALAXY_SOURCE_MARKERS
+    )
+
+
+# Editable installs resolve to the owning package's source tree. Locate the
+# checkout by its markers rather than assuming a fixed source directory depth.
+_source_checkout = next((parent for parent in Path(__file__).resolve().parents if is_galaxy_root(parent)), None)
+
+#  Don't use this directly, prefer method version that "works" with packaged Galaxy.
+galaxy_root_path = (
+    Path(GALAXY_INCLUDES_ROOT)
+    if GALAXY_INCLUDES_ROOT
+    else (_source_checkout or Path(__file__).parent.parent.parent.parent)
+)
 
 
 def galaxy_directory() -> str:
     """Root of the Galaxy checkout backing this install, if there is one."""
-    if in_packages() and not GALAXY_INCLUDES_ROOT:
-        # pytest runs from <galaxy_root>/packages/<package_name>/; an installed Galaxy may
-        # also simply be run from a checkout.
-        cwd = Path.cwd()
-        for candidate in (cwd.parent.parent, cwd):
-            if is_galaxy_root(candidate):
-                path = candidate
-                break
-        else:
-            raise GalaxyRootNotFound(
-                f"No Galaxy checkout at {cwd.parent.parent} or {cwd}. Installed packages ship no "
-                "checkout content; set GALAXY_INCLUDES_ROOT to a Galaxy source directory if this "
-                "code path needs one."
-            )
-    else:
-        path = galaxy_root_path
-    return os.path.abspath(path)
+    if GALAXY_INCLUDES_ROOT:
+        return os.path.abspath(GALAXY_INCLUDES_ROOT)
+    if _source_checkout is not None:
+        return str(_source_checkout)
+    cwd = Path.cwd()
+    for candidate in (cwd, *cwd.parents):
+        if is_galaxy_root(candidate):
+            return str(candidate)
+    raise GalaxyRootNotFound(
+        f"No Galaxy checkout backing this install or containing {cwd}. "
+        "Set GALAXY_INCLUDES_ROOT to a Galaxy source directory if this code path needs one."
+    )
 
 
 def in_packages() -> bool:

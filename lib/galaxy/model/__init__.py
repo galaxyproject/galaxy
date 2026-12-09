@@ -1848,7 +1848,7 @@ class Job(Base, JobLike, UsesCreateAndUpdateTime, Dictifiable, Serializable):
     exit_code: Mapped[int | None]
     traceback: Mapped[str | None] = mapped_column(TEXT)
     session_id: Mapped[int | None] = mapped_column(ForeignKey("galaxy_session.id", ondelete="SET NULL"), index=True)
-    user_id: Mapped[int | None] = mapped_column(ForeignKey("galaxy_user.id"), index=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("galaxy_user.id"))
     job_runner_name: Mapped[str | None] = mapped_column(String(255))
     job_runner_external_id: Mapped[str | None] = mapped_column(String(255), index=True)
     destination_id: Mapped[str | None] = mapped_column(String(255))
@@ -1861,6 +1861,8 @@ class Job(Base, JobLike, UsesCreateAndUpdateTime, Dictifiable, Serializable):
     object_store_id_overrides: Mapped[dict[str, str | None] | None] = mapped_column(JSONType)
     tool_request_id: Mapped[int | None] = mapped_column(ForeignKey("tool_request.id"), index=True)
     tool_state: Mapped[dict[str, Any] | None] = mapped_column(JSON().with_variant(JSONB, "postgresql"))
+
+    __table_args__ = (Index("ix_job_user_id_update_time", "user_id", "update_time"),)
 
     dynamic_tool: Mapped[Optional["DynamicTool"]] = relationship()
     tool_request: Mapped[Optional["ToolRequest"]] = relationship(back_populates="jobs")
@@ -3747,7 +3749,10 @@ class ChatExchange(Base, RepresentById):
     page_id: Mapped[int | None] = mapped_column(ForeignKey("page.id"), index=True, nullable=True)
 
     user: Mapped["User"] = relationship(back_populates="chat_exchanges")
-    messages: Mapped[list["ChatExchangeMessage"]] = relationship(back_populates="chat_exchange")
+    # Routing reads the last turn off this list, so it must not depend on the database's row order.
+    messages: Mapped[list["ChatExchangeMessage"]] = relationship(
+        back_populates="chat_exchange", order_by=lambda: asc(ChatExchangeMessage.id)
+    )
     page: Mapped[Optional["Page"]] = relationship()
 
     def __init__(self, user, job_id=None, page_id=None, message=None, **kwargs):
@@ -5335,14 +5340,16 @@ class Dataset(Base, StorableObject, Serializable):
         assert self.object_store is not None, "Object Store has not been initialized"
         return self.object_store
 
-    def get_extra_files_path(self) -> str:
+    def get_extra_files_path(self, sync_cache: bool = True) -> str:
         # Unlike get_file_name - external_extra_files_path is not backed by an
         # actual database column so if SA instantiates this object - the
         # attribute won't exist yet.
         if not getattr(self, "external_extra_files_path", None):
             object_store = self._assert_object_store_set()
             if object_store.exists(self, dir_only=True, extra_dir=self._extra_files_rel_path):
-                return object_store.get_filename(self, dir_only=True, extra_dir=self._extra_files_rel_path)
+                return object_store.get_filename(
+                    self, dir_only=True, extra_dir=self._extra_files_rel_path, sync_cache=sync_cache
+                )
             return object_store.construct_path(self, dir_only=True, extra_dir=self._extra_files_rel_path, in_cache=True)
         else:
             return os.path.abspath(self.external_extra_files_path)
@@ -5380,6 +5387,14 @@ class Dataset(Base, StorableObject, Serializable):
     @property
     def _extra_files_rel_path(self):
         return self._extra_files_path or self.extra_files_path_name
+
+    def extra_file_object_store_path_kwargs(self, name: str) -> dict[str, Any]:
+        """Where the extra file ``name`` sits in this dataset's object store, as ``get_filename`` takes it."""
+        return dict(extra_dir=self._extra_files_rel_path, alt_name=name)
+
+    def list_extra_files(self) -> list[str]:
+        """Names of this dataset's extra files, relative to its extra files directory, without pulling them."""
+        return self._assert_object_store_set().list_files(self, extra_dir=self._extra_files_rel_path)
 
     def _calculate_size(self) -> int:
         if self.external_filename:
@@ -11947,6 +11962,11 @@ class MetadataFile(Base, StorableObject, Serializable):
             log.exception("Unable to remove the file of metadata file %s", self.id)
             self.deleted, self.purged = previous_flags
 
+    def object_store_path_kwargs(self) -> dict[str, Any]:
+        """Locate this file in its dataset's object store: pass these with `self` to the store."""
+        _, alt_name = self._object_store_and_alt_name()
+        return dict(extra_dir="_metadata_files", extra_dir_at_root=True, alt_name=alt_name)
+
     def get_file_name(self, sync_cache: bool = True, auth: ObjectStoreAuth | None = None) -> str:
         # Ensure the directory structure and the metadata file object exist
         try:
@@ -12932,7 +12952,7 @@ class ToolTagAssociation(Base, ItemTagAssociation, RepresentById):
 
 # Item annotation classes.
 class ItemAnnotationAssociation:
-    """Enforce the annotation limit for legacy API and internal writes that bypass input schemas."""
+    """Enforce the annotation limits for legacy API and internal writes that bypass input schemas."""
 
     @validates("annotation")
     def validates_annotation(self, key, annotation):
@@ -12940,6 +12960,9 @@ class ItemAnnotationAssociation:
             raise galaxy.exceptions.RequestParameterInvalidException(
                 f"Annotation too large ({size}), maximum allowed length ({MAX_ANNOTATION_SIZE})."
             )
+        if annotation is not None and "\x00" in annotation:
+            # PostgreSQL text can't hold U+0000.
+            raise galaxy.exceptions.RequestParameterInvalidException("Annotation can't contain U+0000.")
         return annotation
 
 

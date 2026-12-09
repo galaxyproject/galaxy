@@ -6,8 +6,9 @@ from pathlib import Path
 
 import pytest
 
-# Resolve through packages/data/tests/data, which links to this directory.
-PYPROJECT = Path(__file__).resolve().parents[3] / "packages" / "data" / "pyproject.toml"
+from galaxy.util import galaxy_directory
+
+PYPROJECT = Path(galaxy_directory()) / "packages" / "data" / "pyproject.toml"
 SCRIPTS = tomllib.loads(PYPROJECT.read_text())["project"]["scripts"]
 
 

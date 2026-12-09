@@ -135,6 +135,8 @@
   anon: false
   secret: "UHAJ6asd6asdhasd"
   key: "MCJU76agdt98GGFAROIP7"
+  # Some S3-compatible servers need a fixed way of addressing the bucket: "virtual" or "path".
+  # addressing_style: virtual
 
 - type: s3fs
   label: Genome Ark
@@ -346,6 +348,16 @@
   doc: Public files of a DSpace repository.
   # The public demo resets its content, so point this at your repository.
   api_url: https://demo.dspace.org/server/api
+
+# dCache (https://www.dcache.org) through its WebDAV door. Set token to a macaroon or OIDC
+# access token for files that are not public. dCache redirects downloads to its storage nodes;
+# nodes on this server's own network need their IP addresses in fetch_url_allowlist.
+- type: webdav
+  id: dcache
+  label: dCache
+  doc: Public data on the DESY HIFIS dCache.
+  base_url: https://hifis-storage-ht.desy.de:2880
+  root: /OpenPortal/public-data
 
 # IIIF (International Image Interoperability Framework) file source
 # For examples and to find public IIIF resources, visit: [https://iiif.io/guides/finding_resources/](https://iiif.io/guides/finding_resources/)

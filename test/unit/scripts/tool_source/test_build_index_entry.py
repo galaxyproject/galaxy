@@ -1,14 +1,9 @@
-import sys
 from dataclasses import dataclass
 from datetime import datetime
-from pathlib import Path
 from typing import (
     Any,
     cast,
 )
-
-galaxy_root = Path(__file__).parent.parent.parent.parent.parent
-sys.path.insert(0, str(galaxy_root / "lib"))
 
 from galaxy.tool_util.deps.requirements import (
     ContainerDescription,

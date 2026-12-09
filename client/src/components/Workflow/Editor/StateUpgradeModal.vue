@@ -37,14 +37,15 @@ const props = withDefaults(defineProps<Props>(), {
 const show = ref(props.stateMessages.length > 0 || props.filledDefaults.length > 0);
 const showFilledDefaults = ref(false);
 
-watch(
-    () => [props.stateMessages, props.filledDefaults],
-    () => {
-        if (props.stateMessages.length > 0 || props.filledDefaults.length > 0) {
-            show.value = true;
-        }
-    },
-);
+// Reopen only for a list that now has content: a dismissed modal must stay closed when
+// the other list is merely replaced, e.g. by a new empty array.
+function reopenFor(messages: UpgradeMessage[]) {
+    if (messages.length > 0) {
+        show.value = true;
+    }
+}
+watch(() => props.stateMessages, reopenFor);
+watch(() => props.filledDefaults, reopenFor);
 
 function render(messages: UpgradeMessage[]): RenderedStateMessage[] {
     return messages.map((stateMessage) => {

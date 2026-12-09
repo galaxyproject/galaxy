@@ -310,6 +310,23 @@ class TestWorkflowEditor(SeleniumTestCase, RunsWorkflows, UsesWorkflowAssertions
         assert tool_state["select_single"] == ""
 
     @selenium_test
+    def test_tool_form_fill_on_editor_step(self):
+        workflow_id = self.workflow_populator.upload_yaml_workflow("""
+class: GalaxyWorkflow
+steps:
+  environment:
+    tool_id: environment_variables
+""")
+        self.workflow_index_open()
+        self.components.workflows.edit_button.wait_for_and_click()
+        self.components.workflow_editor.node._(label="environment").title.wait_for_and_click()
+        self.tool_form_fill(values={"inttest": "7"})
+        self.save_after_node_form_changes()
+        workflow = self.workflow_populator.download_workflow(workflow_id)
+        tool_state = json.loads(workflow["steps"]["0"]["tool_state"])
+        assert int(tool_state["inttest"]) == 7
+
+    @selenium_test
     def test_data_input(self):
         editor = self.components.workflow_editor
 
@@ -1368,6 +1385,7 @@ steps:
         self.assert_modal_has_text("Using version '0.2' instead of version '0.0.1'")
         self.screenshot("workflow_editor_tool_upgrade")
         self.components.workflow_editor.state_upgrade_modal_close.wait_for_and_click()
+        self.components.workflow_editor.state_upgrade_modal.wait_for_absent_or_hidden()
         self.assert_workflow_has_changes_and_save()
 
     @selenium_test

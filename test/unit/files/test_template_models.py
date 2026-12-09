@@ -14,7 +14,9 @@ from galaxy.files.templates.models import (
     PosixFileSourceConfiguration,
     S3FSFileSourceConfiguration,
     template_to_configuration,
+    WebdavFileSourceConfiguration,
 )
+from galaxy.util import galaxy_directory
 from galaxy.util.config_templates import (
     read_oauth2_info_from_configuration,
     TemplateVariableSelect,
@@ -329,6 +331,40 @@ def test_production_dspace():
         assert configuration_obj.token == token
 
 
+def test_production_dcache():
+    dcache_template = _get_example_template("production_dcache.yml")
+    for token in ("abc", ""):
+        configuration_obj = template_to_configuration(
+            dcache_template,
+            {"base_url": "https://hifis-storage-ht.desy.de:2880", "root": "/OpenPortal/public-data"},
+            {"token": token},
+            user_details={},
+            environment={},
+        )
+        assert isinstance(configuration_obj, WebdavFileSourceConfiguration)
+        assert configuration_obj.root == "/OpenPortal/public-data"
+        assert configuration_obj.token == token
+        assert configuration_obj.login is None
+
+
+def test_production_coscine_s3():
+    coscine_template = _get_example_template("production_coscine_s3.yml")
+    configuration_obj = template_to_configuration(
+        coscine_template,
+        {"bucket": "my-resource", "access_key": "abc"},
+        {"secret_key": "s3cr3t"},
+        user_details={},
+        environment={},
+    )
+    assert isinstance(configuration_obj, S3FSFileSourceConfiguration)
+    assert configuration_obj.endpoint_url == "https://global.datastorage.nrw"
+    assert configuration_obj.addressing_style == "virtual"
+    assert configuration_obj.bucket == "my-resource"
+    assert configuration_obj.key == "abc"
+    assert configuration_obj.secret == "s3cr3t"
+    assert configuration_obj.writable is False
+
+
 def test_production_github_oauth():
     github_template = _get_example_template("production_github.yml")
     assert github_template.variables is not None
@@ -505,8 +541,10 @@ def test_production_ftp_plain_host_blank_root():
 
 
 def test_examples_parse():
-    # Ensure every YAML example in `lib/galaxy/files/templates/examples/` parses without error
-    examples_dir = Path(__file__).resolve().parents[3] / "lib" / "galaxy" / "files" / "templates" / "examples"
+    # Ensure every YAML example in `packages/files/src/galaxy/files/templates/examples/` parses without error
+    examples_dir = (
+        Path(galaxy_directory()) / "packages" / "files" / "src" / "galaxy" / "files" / "templates" / "examples"
+    )
     for example_file in examples_dir.glob("*.yml"):
         _assert_example_parses(example_file.name)
 

@@ -10,6 +10,8 @@ const defaultConfig = {
     mailing_join_addr: "",
     prefer_custos_login: false,
     registration_warning_message: "",
+    enable_user_error_reports: true,
+    enable_user_invocation_error_reports: true,
     server_mail_configured: false,
     show_welcome_with_login: false,
     terms_url: "",

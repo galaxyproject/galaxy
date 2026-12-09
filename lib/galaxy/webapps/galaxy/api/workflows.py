@@ -41,6 +41,7 @@ from galaxy.managers.context import (
 )
 from galaxy.managers.landing import LandingRequestManager
 from galaxy.managers.workflows import (
+    CreatedWorkflow,
     MissingToolsException,
     RefactorRequest,
     RefactorResponse,
@@ -631,12 +632,12 @@ class WorkflowsAPIController(
             raise exceptions.MessageException("The data content is missing.")
         raw_workflow_description = self.__normalize_workflow(trans, data)
         workflow_create_options = WorkflowCreateOptions(**payload)
-        workflow, missing_tool_tups = self._workflow_from_dict(
+        created_workflow = self._workflow_from_dict(
             trans, raw_workflow_description, workflow_create_options, source=source
         )
-        return self.__api_import_response(workflow)
+        return self.__api_import_response(created_workflow.stored_workflow, created_workflow.input_errors)
 
-    def __api_import_response(self, stored_workflow: model.StoredWorkflow):
+    def __api_import_response(self, stored_workflow: model.StoredWorkflow, input_errors: list[str] | None = None):
         workflow = stored_workflow.latest_workflow
         assert workflow
         response = {
@@ -645,7 +646,8 @@ class WorkflowsAPIController(
             "id": self.app.security.encode_id(stored_workflow.id),
         }
         if workflow.has_errors:
-            response["message"] = "Imported, but some steps in this workflow have validation errors."
+            message = "Imported, but some steps in this workflow have validation errors."
+            response["message"] = " ".join([message, *(input_errors or [])])
             response["status"] = "error"
         elif len(workflow.steps) == 0:
             response["message"] = "Imported, but this workflow has no steps."
@@ -659,11 +661,11 @@ class WorkflowsAPIController(
         data = payload["workflow"]
         raw_workflow_description = self.__normalize_workflow(trans, data)
         workflow_create_options = WorkflowCreateOptions(**payload)
-        workflow, missing_tool_tups = self._workflow_from_dict(
+        workflow = self._workflow_from_dict(
             trans,
             raw_workflow_description,
             workflow_create_options,
-        )
+        ).stored_workflow
         # galaxy workflow newly created id
         workflow_id = workflow.id
         # api encoded, id
@@ -712,7 +714,9 @@ class WorkflowsAPIController(
         item["url"] = url_for("workflow", id=encoded_id)
         return item
 
-    def _workflow_from_dict(self, trans: ProvidesHistoryContext, data, workflow_create_options, source=None):
+    def _workflow_from_dict(
+        self, trans: ProvidesHistoryContext, data, workflow_create_options, source=None
+    ) -> CreatedWorkflow:
         """Creates a workflow from a dict.
 
         Created workflow is stored in the database and returned.
@@ -735,7 +739,7 @@ class WorkflowsAPIController(
             trans.sa_session.commit()
 
         self._import_tools_if_needed(trans, workflow_create_options, raw_workflow_description)
-        return created_workflow.stored_workflow, created_workflow.missing_tools
+        return created_workflow
 
     def _import_tools_if_needed(self, trans: ProvidesUserContext, workflow_create_options, raw_workflow_description):
         if not workflow_create_options.import_tools:

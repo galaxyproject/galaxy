@@ -104,6 +104,16 @@ def _invocation(
     return invocation
 
 
+def _published(invocation: model.WorkflowInvocation, state: str, user_id: int | None) -> InvocationUpdate:
+    return {
+        "user_id": user_id,
+        "history_id": invocation.history_id,
+        "invocation_id": invocation.id,
+        "state": state,
+        "update_time": invocation.update_time.isoformat(),
+    }
+
+
 def test_set_state_is_published_only_once_committed(session, dispatcher):
     user = _user(session)
     invocation = _invocation(session, user)
@@ -112,16 +122,7 @@ def test_set_state_is_published_only_once_committed(session, dispatcher):
     invocation.set_state(States.SCHEDULED)
     assert dispatcher.calls == []
     session.commit()
-    assert dispatcher.calls == [
-        [
-            {
-                "user_id": user.id,
-                "history_id": invocation.history_id,
-                "invocation_id": invocation.id,
-                "state": "scheduled",
-            }
-        ]
-    ]
+    assert dispatcher.calls == [[_published(invocation, "scheduled", user.id)]]
 
 
 def test_rolled_back_change_is_not_published(session, dispatcher):
@@ -164,8 +165,8 @@ def test_changes_of_one_transaction_are_sent_together(session, dispatcher):
     session.commit()
     assert len(dispatcher.calls) == 1
     assert sorted(dispatcher.calls[0], key=lambda u: u["invocation_id"]) == [
-        {"user_id": user.id, "history_id": parent.history_id, "invocation_id": parent.id, "state": "scheduled"},
-        {"user_id": user.id, "history_id": child.history_id, "invocation_id": child.id, "state": "scheduled"},
+        _published(parent, "scheduled", user.id),
+        _published(child, "scheduled", user.id),
     ]
 
 
@@ -180,16 +181,7 @@ def test_released_savepoint_is_published_with_the_root_transaction(session, disp
     assert dispatcher.calls == []
     invocation.set_state(States.SCHEDULED)
     session.commit()
-    assert dispatcher.calls == [
-        [
-            {
-                "user_id": user.id,
-                "history_id": invocation.history_id,
-                "invocation_id": invocation.id,
-                "state": "scheduled",
-            }
-        ]
-    ]
+    assert dispatcher.calls == [[_published(invocation, "scheduled", user.id)]]
 
 
 def test_rolled_back_savepoint_is_not_published(session, dispatcher):
@@ -203,9 +195,7 @@ def test_rolled_back_savepoint_is_not_published(session, dispatcher):
     rolled_back.set_state(States.SCHEDULED)
     savepoint.rollback()
     session.commit()
-    assert dispatcher.calls == [
-        [{"user_id": user.id, "history_id": published.history_id, "invocation_id": published.id, "state": "scheduled"}]
-    ]
+    assert dispatcher.calls == [[_published(published, "scheduled", user.id)]]
 
 
 def test_message_is_published_with_the_current_state(session, dispatcher):
@@ -215,9 +205,30 @@ def test_message_is_published_with_the_current_state(session, dispatcher):
 
     invocation.add_message(InvocationCancellationUserRequest(reason="user_request"))
     session.commit()
-    assert dispatcher.calls == [
-        [{"user_id": user.id, "history_id": invocation.history_id, "invocation_id": invocation.id, "state": "ready"}]
-    ]
+    assert dispatcher.calls == [[_published(invocation, "ready", user.id)]]
+
+
+def test_updates_carry_the_update_time_that_orders_them(session, dispatcher):
+    # The web request that cancels an invocation and the handler that finishes cancelling it
+    # each send their own update, which can arrive in either order.
+    user = _user(session)
+    invocation = _invocation(session, user)
+    dispatcher.calls.clear()
+
+    invocation.cancel()
+    session.commit()
+    cancelling = dispatcher.calls[-1]
+    assert cancelling == [_published(invocation, "cancelling", user.id)]
+    invocation.mark_cancelled()
+    session.commit()
+    cancelled = dispatcher.calls[-1]
+    assert cancelled == [_published(invocation, "cancelled", user.id)]
+    invocation.add_message(InvocationCancellationUserRequest(reason="user_request"))
+    session.commit()
+    message = dispatcher.calls[-1]
+    assert message == [_published(invocation, "cancelled", user.id)]
+    # A message leaves the invocation row, and so its update_time, as it was.
+    assert cancelling[0]["update_time"] < cancelled[0]["update_time"] == message[0]["update_time"]
 
 
 def test_invocation_in_an_ownerless_history_is_published_for_its_viewers(session, dispatcher):
@@ -225,9 +236,7 @@ def test_invocation_in_an_ownerless_history_is_published_for_its_viewers(session
     dispatcher.calls.clear()
     invocation.set_state(States.SCHEDULED)
     session.commit()
-    assert dispatcher.calls == [
-        [{"user_id": None, "history_id": invocation.history_id, "invocation_id": invocation.id, "state": "scheduled"}]
-    ]
+    assert dispatcher.calls == [[_published(invocation, "scheduled", None)]]
 
 
 def test_dispatch_failure_does_not_fail_commit(galaxy_model):
