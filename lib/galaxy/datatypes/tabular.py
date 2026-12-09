@@ -1532,7 +1532,7 @@ class GeoCSV(CSV):
         is_geocsv = False
         try:
             header_row = next(csv.reader(file_prefix.line_iterator(), self.dialect), [])
-            fields = [col.strip().lower() for col in header_row]
+            fields = [col.strip().strip('"').strip().lower() for col in header_row]
             has_lat = any(col in fields for col in ["lat", "latitude"])
             has_lon = any(col in fields for col in ["lon", "lng", "longitude"])
             is_geocsv = has_lat and has_lon

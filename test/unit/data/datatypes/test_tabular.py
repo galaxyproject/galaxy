@@ -394,3 +394,18 @@ def test_geocsv_sniff_quoted_header(tmp_path):
     with path.open("w", encoding="utf-8", newline="") as handle:
         csv.writer(handle, quoting=csv.QUOTE_ALL).writerows([["latitude", "longitude"], ["37.7", "-122.4"]])
     assert GeoCSV().sniff(str(path)) is True
+
+
+@pytest.mark.parametrize(
+    "header, is_geocsv",
+    [
+        ('"lat", "lon"', True),
+        ("lat, lon", True),
+        ('"latitude" , "longitude"', True),
+        ('"name", "lon"', False),
+    ],
+)
+def test_geocsv_sniff_header_with_spaces(tmp_path, header, is_geocsv):
+    path = tmp_path / "test.csv"
+    path.write_text(f"{header}\n37.7, -122.4\n")
+    assert GeoCSV().sniff(str(path)) is is_geocsv
