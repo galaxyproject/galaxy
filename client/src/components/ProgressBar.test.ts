@@ -30,4 +30,14 @@ describe("ProgressBar", () => {
         expect(bars.map((bar) => bar.attributes("aria-valuenow"))).toEqual(["2", "1", "3", "4"]);
         expect(bars.every((bar) => bar.attributes("aria-valuemax") === "10")).toBe(true);
     });
+
+    it("lays the note over pale fills, so its dark text reads on every state", () => {
+        const wrapper = mount(ProgressBar, {
+            props: { note: "Some note", total: 4, okCount: 1, errorCount: 1, runningCount: 1 },
+            global: localVue,
+        });
+
+        expect(wrapper.get(".progress-note").text()).toBe("Some note");
+        expect(wrapper.findAll(".g-progress-bar-subtle")).toHaveLength(4);
+    });
 });

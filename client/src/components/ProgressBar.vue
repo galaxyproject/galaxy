@@ -30,7 +30,7 @@ const props = withDefaults(defineProps<Props>(), {
         <small v-if="props.note" v-g-tooltip.onoverflow class="progress-note" :title="props.note">
             {{ props.note }}<span v-if="props.loading">.<span class="blinking">..</span></span>
         </small>
-        <GProgress :max="props.total" :show-progress="false">
+        <GProgress :max="props.total" :show-progress="false" subtle>
             <GProgressBar variant="success" :value="props.okCount" :aria-label="`${props.note} Completed`" />
             <GProgressBar variant="danger" :value="props.errorCount" :aria-label="`${props.note} Failed`" />
             <GProgressBar variant="warning" :value="props.runningCount" :aria-label="`${props.note} Running`" />
