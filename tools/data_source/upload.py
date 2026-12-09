@@ -25,6 +25,7 @@ from galaxy.datatypes.upload_util import (
 from galaxy.util import (
     bunch,
     is_url,
+    mask_userinfo_fragments,
     safe_makedirs,
     unicodify,
     url_without_userinfo,
@@ -57,8 +58,8 @@ def get_file_sources():
 
 def fetch_problem(url: str, e: Exception) -> UploadProblemException:
     shown_url = url_without_userinfo(url)
-    # HTTP errors from requests quote the URL they requested, userinfo included.
-    reason = unicodify(e).replace(url, shown_url)
+    # Fetch errors can quote the URL, userinfo included, or only part of the userinfo (as in the data fetch tool).
+    reason = mask_userinfo_fragments(unicodify(e).replace(url, shown_url), url)
     return UploadProblemException(f"Unable to fetch {shown_url}\n{reason}")
 
 
