@@ -66,8 +66,11 @@ from galaxy.tool_util.patches.model import (
     standalone_checks,
 )
 from galaxy.tool_util.patches.xmlutil import (
+    fragment_has_doctype,
+    fragment_has_entity_reference,
     invalid_selector_attributes,
     invalid_selector_tags,
+    parse_fragment,
     selector_attributes,
     selector_has_brace_outside_quotes,
     selector_has_whitespace_outside_quotes,
@@ -525,6 +528,93 @@ def test_invalid_metadata_beside_an_invalid_op_still_rejects_the_file() -> None:
     doc = security_doc({**QUOTE_LABEL, "note": "x"}, upstream=[{**UPSTREAM, "pr": "12"}])
     with pytest.raises(ValidationError, match="note"):
         PatchFile.model_validate(doc)
+
+
+def fragment_docs(fragment: str) -> Dict[str, Tuple[str, Dict[str, Any]]]:
+    """``fragment`` in each fragment field of an op, with the field's name."""
+    other = "<help>Other help.</help>"
+    return {
+        "replace_element_old": (
+            "old",
+            security_doc({"replace_element": {"path": "help", "old": fragment, "new": other, "occurrences": 1}}),
+        ),
+        "replace_element_new": (
+            "new",
+            security_doc({"replace_element": {"path": "help", "old": other, "new": fragment, "occurrences": 1}}),
+        ),
+        "add_element_new": ("new", security_doc({"add_element": {"parent": ".", "new": fragment, "occurrences": 1}})),
+        "remove_element_old": (
+            "old",
+            security_doc({"remove_element": {"path": "help", "old": fragment, "occurrences": 1}}),
+        ),
+    }
+
+
+# The fragment parser resolves no declared entity: one stays an entity node, so the element's text reads empty and
+# the patched tool doesn't parse again.
+FRAGMENTS_WITH_A_DOCTYPE = [
+    pytest.param('<!DOCTYPE help [<!ENTITY e "x">]><help>&e;</help>', id="internal_entity"),
+    pytest.param('<!DOCTYPE help [<!ENTITY e SYSTEM "help.ent">]><help>&e;</help>', id="system_entity"),
+    pytest.param('<!DOCTYPE help [<!ENTITY e "x">]><help a="&e;"/>', id="entity_in_an_attribute"),
+    pytest.param('<!DOCTYPE help [<!ENTITY e "x">]><help/>', id="entity_declaration"),
+    pytest.param('<!DOCTYPE help [<!ENTITY % e "x">]><help/>', id="parameter_entity_declaration"),
+    pytest.param("<!DOCTYPE help><help/>", id="bare_doctype"),
+    pytest.param('<!DOCTYPE help SYSTEM "help.dtd"><help/>', id="external_dtd"),
+]
+# The predefined entities and character references are read as text.
+FRAGMENTS_WITH_PREDEFINED_ENTITIES = [
+    *[
+        pytest.param(f"<help>a {ref} b</help>", id=ref.strip("&;"))
+        for ref in ("&lt;", "&gt;", "&amp;", "&quot;", "&apos;")
+    ],
+    *[pytest.param(f"<help>a {ref} b</help>", id=ref.strip("&;")) for ref in ("&#36;", "&#10;", "&#x9;")],
+    pytest.param('<help a="&quot;&#36;">a &gt; b</help>', id="in_an_attribute"),
+    pytest.param("<help><![CDATA[<!DOCTYPE help> <!ENTITY e 'x'> &e;]]></help>", id="doctype_as_cdata_text"),
+    pytest.param("<help><!-- <!DOCTYPE help> --></help>", id="doctype_in_a_comment"),
+]
+
+
+@pytest.mark.parametrize("fragment", FRAGMENTS_WITH_A_DOCTYPE)
+def test_fragments_with_a_doctype_reject_the_file(fragment: str) -> None:
+    for where, (field, doc) in fragment_docs(fragment).items():
+        with pytest.raises(ValidationError, match=f"{field} may not hold a DOCTYPE or entity declarations"):
+            PatchFile.model_validate(doc)
+
+
+def test_an_undeclared_entity_is_not_an_xml_fragment() -> None:
+    for where, (field, doc) in fragment_docs("<help>&e;</help>").items():
+        with pytest.raises(ValidationError, match=f"{field} is not an XML fragment: Entity 'e' not defined"):
+            PatchFile.model_validate(doc)
+
+
+@pytest.mark.parametrize("fragment", FRAGMENTS_WITH_PREDEFINED_ENTITIES)
+def test_fragments_with_predefined_entities_and_character_references_load(fragment: str) -> None:
+    for where, (_, doc) in fragment_docs(fragment).items():
+        PatchFile.model_validate(doc)
+
+
+def test_entity_references_are_read_from_the_parsed_fragment() -> None:
+    assert fragment_has_doctype(parse_fragment("<!DOCTYPE help><help/>"))
+    assert not fragment_has_doctype(parse_fragment("<help><![CDATA[<!DOCTYPE help>]]></help>"))
+    declared = parse_fragment('<!DOCTYPE help [<!ENTITY e "x">]><help>&e;</help>')
+    assert declared.text is None and fragment_has_entity_reference(declared)
+    predefined = parse_fragment("<help>a &gt; b &#36;</help>")
+    assert predefined.text == "a > b $" and not fragment_has_entity_reference(predefined)
+    # an entity node, however it got there
+    element = etree.Element("help")
+    element.append(etree.Entity("e"))
+    assert fragment_has_entity_reference(element)
+
+
+def test_predefined_entities_in_command_text_apply(probe: XmlToolSource) -> None:
+    command = "<command>\ncat '$input1' &gt; '$output1' &amp;&amp;\necho %s &gt;&gt; '$output1'\n    </command>"
+    op = {
+        "replace_element": {"path": "command", "old": command % "$label", "new": command % "'$label'", "occurrences": 1}
+    }
+    applied = run(probe, op)
+    assert applied.state == APPLIED and applied.tree is not None
+    patched = etree.fromstring(etree.tostring(applied.tree))
+    assert "echo '$label' >> '$output1'" in (patched.findtext("command") or "")
 
 
 REVIEW_FINDING_ADVISORY = {**ADVISORY, "fixed_in": "none", "action": "info", "code": "review_finding"}
@@ -1042,6 +1132,22 @@ def test_a_selector_the_model_refuses_leaves_the_tool_loading(
         assert patched is probe and states_of(patched) == [], where
         assert any(
             "is invalid, skipped" in r.getMessage() and re.search(expected, r.getMessage()) for r in caplog.records
+        ), where
+
+
+@pytest.mark.parametrize("fragment", FRAGMENTS_WITH_A_DOCTYPE)
+def test_a_fragment_with_a_doctype_leaves_the_tool_loading(
+    tmp_path: Path, probe: XmlToolSource, caplog: pytest.LogCaptureFixture, fragment: str
+) -> None:
+    for where, (field, doc) in fragment_docs(fragment).items():
+        root = write_collection(tmp_path / where, {LOCAL_PROBE: doc})
+        caplog.clear()
+        with caplog.at_level(logging.ERROR, logger="galaxy.tool_util.patches"):
+            patched = load_db(root).apply_patches(probe)
+        assert patched is probe and states_of(patched) == [], where
+        expected = f"{field} may not hold a DOCTYPE or entity declarations"
+        assert any(
+            "is invalid, skipped" in r.getMessage() and expected in r.getMessage() for r in caplog.records
         ), where
 
 

@@ -50,6 +50,8 @@ from typing_extensions import (
 
 from .xmlutil import (
     canon_fragment,
+    fragment_has_doctype,
+    fragment_has_entity_reference,
     fragment_touches_requirements,
     invalid_selector_attributes,
     invalid_selector_tags,
@@ -141,6 +143,10 @@ def _check_fragment(text: str, field: str) -> None:
         fragment = parse_fragment(text)
     except etree.XMLSyntaxError as e:
         raise ValueError(f"{field} is not an XML fragment: {e}")
+    if fragment_has_doctype(fragment):
+        raise ValueError(f"{field} may not hold a DOCTYPE or entity declarations")
+    if fragment_has_entity_reference(fragment):
+        raise ValueError(f"{field} may not hold an entity reference")
     if fragment.tag == "tool":
         raise ValueError(f"{field} may not be a <tool> element")
 

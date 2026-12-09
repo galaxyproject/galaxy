@@ -31,6 +31,24 @@ def parse_fragment(text: str) -> etree._Element:
     return etree.fromstring(text.strip().encode("utf-8"), parser=_FRAGMENT_PARSER)
 
 
+def fragment_has_doctype(el: etree._Element) -> bool:
+    """Whether the text ``el`` was parsed from has a DOCTYPE, bare or with a DTD (entity declarations included).
+
+    Read from the parsed document, not the text: a ``<!DOCTYPE`` inside CDATA or a comment is text, not a DOCTYPE.
+    """
+    docinfo = el.getroottree().docinfo
+    return bool(docinfo.doctype) or docinfo.internalDTD is not None or docinfo.externalDTD is not None
+
+
+def fragment_has_entity_reference(el: etree._Element) -> bool:
+    """Whether an entity reference is left in ``el``: the fragment parser doesn't resolve declared entities.
+
+    The predefined entities (``&amp;``, ``&lt;``, ...) and character references are read as text, and an undeclared
+    entity is an XML syntax error.
+    """
+    return any(True for _ in el.iter(etree.Entity))
+
+
 def remove_keeping_tail(el: etree._Element) -> None:
     """Remove ``el`` from its parent, keeping any non-whitespace tail text in place."""
     parent = el.getparent()
