@@ -1,7 +1,7 @@
 """Add inference_usage table.
 
 Revision ID: 3f9c1d7e2a64
-Revises: fa5e55c14f6e
+Revises: 185e7c27e597
 """
 
 import sqlalchemy as sa
@@ -12,7 +12,7 @@ from galaxy.model.migrations.util import (
 )
 
 revision = "3f9c1d7e2a64"
-down_revision = "fa5e55c14f6e"
+down_revision = "185e7c27e597"
 branch_labels = None
 depends_on = None
 
