@@ -187,16 +187,57 @@ if [ $SET_VENV -eq 1 ] && [ -z "$VIRTUAL_ENV" ]; then
     exit 1
 fi
 
+: "${GALAXY_WORKSPACE_SYNC:=1}"
+GALAXY_WORKSPACE_READY=0
+
+sync_workspace_packages() {
+    if [ "$FETCH_WHEELS" -eq 0 ] || [ "$GALAXY_WORKSPACE_SYNC" = "0" ]; then
+        return 0
+    fi
+    if command -v uv >/dev/null 2>&1 && [ -f pyproject.toml ] && [ -f uv.lock ]; then
+        # Sync the SERVER distribution closure (web-apps pulls galaxy-app and
+        # every library member as editable installs). For the Tool Shed,
+        # galaxy-tool-shed is the server dist. Override with
+        # $GALAXY_SYNC_PACKAGE for custom profiles.
+        app=${GALAXY_CONDITIONAL_DEPENDENCIES_APP:-galaxy}
+        if [ "$app" = "tool_shed" ]; then
+            : "${GALAXY_SYNC_PACKAGE:=galaxy-tool-shed}"
+        else
+            : "${GALAXY_SYNC_PACKAGE:=galaxy-web-apps}"
+        fi
+        echo "Syncing Galaxy workspace (server closure: $GALAXY_SYNC_PACKAGE) with 'uv sync --locked --inexact'..."
+        # --inexact is deliberate: an exact root sync would strip packages that
+        # later steps install (conditional provider SDKs, dev tools), and would
+        # remove member editables installed by earlier --package syncs.
+        if [ -n "$VIRTUAL_ENV" ] || [ -n "$CONDA_PREFIX" ]; then
+            uv sync --locked --inexact --package "$GALAXY_SYNC_PACKAGE" --active || return 1
+        else
+            uv sync --locked --inexact --package "$GALAXY_SYNC_PACKAGE" || return 1
+        fi
+        GALAXY_WORKSPACE_READY=1
+        return 0
+    fi
+    # Without uv, install all local distributions together so pip resolves
+    # first-party dependencies against this checkout rather than PyPI.
+    if [ -d packages/util ] && [ -d packages/config ]; then
+        echo "Installing local Galaxy workspace packages for bootstrap..."
+        set --
+        for project in packages/*; do
+            [ -f "$project/pyproject.toml" ] || continue
+            set -- "$@" -e "./$project"
+        done
+        # shellcheck disable=SC2086
+        ${PIP_CMD} install "$@" || return 1
+        GALAXY_WORKSPACE_READY=1
+        return 0
+    fi
+}
+
 : "${GALAXY_WHEELS_INDEX_URL:=https://wheels.galaxyproject.org/simple}"
 : "${GALAXY_DEV_REQUIREMENTS:=./lib/galaxy/dependencies/dev-requirements.txt}"
 # Which app's config decides the conditional dependencies to install. Set by the
 # launcher (run_tool_shed.sh exports tool_shed) since this script is shared.
 : "${GALAXY_CONDITIONAL_DEPENDENCIES_APP:=galaxy}"
-
-requirement_args="-r requirements.txt"
-if [ $DEV_WHEELS -eq 1 ]; then
-    requirement_args="$requirement_args -r ${GALAXY_DEV_REQUIREMENTS}"
-fi
 
 [ "$CI" = 'true' ] && export PIP_PROGRESS_BAR=off
 
@@ -207,8 +248,15 @@ if [ $FETCH_WHEELS -eq 1 ]; then
         fi
         ${PIP_CMD} install "pip>=${MIN_PIP_VERSION}" wheel
     fi
-    # shellcheck disable=SC2086
-    ${PIP_CMD} install $requirement_args --extra-index-url "${GALAXY_WHEELS_INDEX_URL}"
+    sync_workspace_packages
+    if [ "$GALAXY_WORKSPACE_READY" -eq 0 ]; then
+        # Fall back to the requirements export for old layouts or when the
+        # workspace sync is explicitly disabled.
+        ${PIP_CMD} install -r requirements.txt --extra-index-url "${GALAXY_WHEELS_INDEX_URL}"
+    fi
+    if [ $DEV_WHEELS -eq 1 ]; then
+        ${PIP_CMD} install -r "${GALAXY_DEV_REQUIREMENTS}" --extra-index-url "${GALAXY_WHEELS_INDEX_URL}"
+    fi
     if [ "$GALAXY_CONDITIONAL_DEPENDENCIES_APP" = "tool_shed" ]; then
         set_tool_shed_config_file_var
         conditional_dependencies_config_file="$TOOL_SHED_CONFIG_FILE"
@@ -216,7 +264,7 @@ if [ $FETCH_WHEELS -eq 1 ]; then
         set_galaxy_config_file_var
         conditional_dependencies_config_file="$GALAXY_CONFIG_FILE"
     fi
-    GALAXY_CONDITIONAL_DEPENDENCIES=$(PYTHONPATH=lib python -c "from __future__ import print_function; import galaxy.dependencies; print('\n'.join(galaxy.dependencies.optional('$conditional_dependencies_config_file', app='$GALAXY_CONDITIONAL_DEPENDENCIES_APP')))")
+    GALAXY_CONDITIONAL_DEPENDENCIES=$(python -c "from __future__ import print_function; import galaxy.dependencies; print('\n'.join(galaxy.dependencies.optional('$conditional_dependencies_config_file', app='$GALAXY_CONDITIONAL_DEPENDENCIES_APP')))")
     if [ -n "$GALAXY_CONDITIONAL_DEPENDENCIES" ]; then
         if ${PIP_CMD} list --format=columns | grep "psycopg2[\(\ ]*2.7.3" > /dev/null; then
             echo "An older version of psycopg2 (non-binary, version 2.7.3) has been detected.  Galaxy now uses psycopg2-binary, which will be installed after removing psycopg2."
@@ -259,7 +307,7 @@ if [ "$SKIP_CLIENT_BUILD" -eq 0 ]; then
         # Prebuilt install: pull the matching galaxy-web-client wheel from PyPI.
         # webapp.py picks it up via `import galaxy.web_client` and serves its
         # bundled dist/ directly -- no pnpm or staging required.
-        GALAXY_WEB_CLIENT_VERSION=$(PYTHONPATH=lib python -c "from galaxy.version import VERSION; print(VERSION)")
+        GALAXY_WEB_CLIENT_VERSION=$(python -c "from galaxy.version import VERSION; print(VERSION)")
         GALAXY_WEB_CLIENT_REQUIREMENT="galaxy-web-client==${GALAXY_WEB_CLIENT_VERSION}"
         case "$GALAXY_WEB_CLIENT_VERSION" in
             *dev*|*rc*)
