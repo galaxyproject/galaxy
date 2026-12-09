@@ -129,6 +129,8 @@ export const useToolStore = defineStore("toolStore", () => {
     let allToolsRequest: Promise<void> | null = null;
     // Ids `fetchMissingTools` has requested already, so one that doesn't resolve isn't requested again.
     const requestedMissingToolIds = new Set<string>();
+    // Ids name lookups missed during the current task, loaded together in one request.
+    const queuedMissingToolIds = new Set<string>();
     const currentPanelView: Ref<string> = useUserLocalStorage("tool-store-view", "");
     const defaultPanelView: Ref<string> = ref("");
     const loading = ref(false);
@@ -223,9 +225,17 @@ export const useToolStore = defineStore("toolStore", () => {
         return (toolId: string) => toolsById.value[toolId];
     });
 
+    /**
+     * The name of the tool with this exact id, or `defaultValue` while it is unknown.
+     * An id the bulk list leaves out, such as the older version a job ran, is loaded
+     * with `fetchMissingTools`, and the name updates once it arrives.
+     */
     const getToolNameById = computed(() => {
         return (toolId: string, defaultValue = "...") => {
             const details = toolsById.value[toolId];
+            if (!details && allToolsLoaded.value) {
+                queueMissingTool(toolId);
+            }
             return details?.name || defaultValue;
         };
     });
@@ -391,6 +401,20 @@ export const useToolStore = defineStore("toolStore", () => {
         if (Object.keys(loaded).length > 0) {
             rawToolsById.value = { ...rawToolsById.value, ...loaded };
         }
+    }
+
+    function queueMissingTool(toolId: string) {
+        if (requestedMissingToolIds.has(toolId) || queuedMissingToolIds.has(toolId)) {
+            return;
+        }
+        if (queuedMissingToolIds.size === 0) {
+            queueMicrotask(() => {
+                const toolIds = [...queuedMissingToolIds];
+                queuedMissingToolIds.clear();
+                fetchMissingTools(toolIds);
+            });
+        }
+        queuedMissingToolIds.add(toolId);
     }
 
     /**

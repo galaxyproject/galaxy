@@ -162,6 +162,31 @@ describe("toolStore", () => {
         expect(store.getToolForId(latest.id)).toEqual(latest);
     });
 
+    it("loads the names of tool versions the bulk list leaves out in one request", async () => {
+        const fastqc = { id: "toolshed/repos/owner/fastqc/fastqc/0.1", name: "FastQC" } as Tool;
+        const bwa = { id: "toolshed/repos/owner/bwa/bwa/0.1", name: "BWA" } as Tool;
+        const requestedToolIds: string[][] = [];
+        server.use(
+            http.get("/api/tools/entries", ({ request, response }) => {
+                const toolIds = new URL(request.url).searchParams.getAll("tool_ids");
+                requestedToolIds.push(toolIds);
+                return response(200).json(
+                    [fastqc, bwa].filter((tool) => toolIds.includes(tool.id)).map((tool) => ({ ...tool })),
+                );
+            }),
+        );
+        const store = useToolStore();
+        store.saveAllTools([]);
+
+        expect(store.getToolNameById(fastqc.id)).toBe("...");
+        expect(store.getToolNameById(bwa.id, "Job Details")).toBe("Job Details");
+        expect(store.getToolNameById(fastqc.id)).toBe("...");
+
+        await vi.waitFor(() => expect(store.getToolNameById(bwa.id)).toBe("BWA"));
+        expect(store.getToolNameById(fastqc.id)).toBe("FastQC");
+        expect(requestedToolIds).toEqual([[fastqc.id, bwa.id]]);
+    });
+
     it("shares one bulk tool request between concurrent callers", async () => {
         const fastqc = { id: "fastqc", name: "FastQC" } as Tool;
         vi.mocked(axios.get).mockResolvedValue({ data: [fastqc] });
