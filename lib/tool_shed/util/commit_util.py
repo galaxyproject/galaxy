@@ -32,7 +32,17 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 UNDESIRABLE_DIRS = [".hg", ".svn", ".git", ".cvs", ".idea"]
-UNDESIRABLE_FILES = [".hg_archival.txt", "hgrc", ".DS_Store", "tool_test_output.html", "tool_test_output.json"]
+# .hgsub and .hgsubstate declare subrepositories, which tool shed repositories do not use and which
+# Mercurial would follow on update (HG-SA-2026-004).
+UNDESIRABLE_FILES = [
+    ".hg_archival.txt",
+    ".hgsub",
+    ".hgsubstate",
+    "hgrc",
+    ".DS_Store",
+    "tool_test_output.html",
+    "tool_test_output.json",
+]
 
 
 def check_archive(repository: "Repository", archive):

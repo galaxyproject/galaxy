@@ -1,3 +1,5 @@
+import tarfile
+
 from tool_shed.context import ProvidesRepositoriesContext
 from tool_shed.util.repository_content_util import upload_tar
 from tool_shed.webapp.model import (
@@ -64,6 +66,28 @@ def test_upload_fails_if_contains_symlink(
     )
     assert not upload_ok
     assert "Invalid paths" in message
+
+
+def test_upload_drops_subrepo_definitions(
+    provides_repositories: ProvidesRepositoriesContext, new_repository: Repository, tmp_path
+):
+    (tmp_path / "README").write_text("readme")
+    (tmp_path / ".hgsub").write_text("sub = ../sub\n")
+    (tmp_path / ".hgsubstate").write_text("0000000000000000000000000000000000000000 sub\n")
+    tar_resource = tmp_path / "upload.tar"
+    with tarfile.open(tar_resource, "w") as tar:
+        for name in ("README", ".hgsub", ".hgsubstate"):
+            tar.add(tmp_path / name, arcname=name)
+    upload_ok, _, _, _, _, files_removed = upload_tar(
+        provides_repositories,
+        new_repository.user.username,
+        new_repository,
+        tar_resource,
+        commit_message="Commit Message",
+    )
+    assert upload_ok
+    assert files_removed == 2
+    assert list(new_repository.hg_repo[b"tip"].manifest()) == [b"README"]
 
 
 def test_upload_dry_run_ok(provides_repositories: ProvidesRepositoriesContext, new_repository: Repository):

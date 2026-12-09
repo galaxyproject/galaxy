@@ -15,6 +15,7 @@ from galaxy.tool_shed.util.hg_util import (
     get_config_from_disk,
     get_ctx_file_path_from_manifest,
     get_file_context_from_ctx,
+    hg_command,
     pull_repository,
     reversed_lower_upper_bounded_changelog,
     reversed_upper_bounded_changelog,
@@ -32,7 +33,9 @@ INITIAL_CHANGELOG_HASH = "000000000000"
 
 def add_changeset(repo_path: "StrPath", path_to_filename_in_archive: "StrPath"):
     try:
-        subprocess.check_output(["hg", "add", path_to_filename_in_archive], stderr=subprocess.STDOUT, cwd=repo_path)
+        subprocess.check_output(
+            hg_command("add", str(path_to_filename_in_archive)), stderr=subprocess.STDOUT, cwd=repo_path
+        )
     except Exception as e:
         error_message = f"Error adding '{path_to_filename_in_archive}' to repository: {unicodify(e)}"
         if isinstance(e, subprocess.CalledProcessError):
@@ -45,7 +48,7 @@ def archive_repository_revision(app, repository, archive_dir, changeset_revision
     repo_path = repository.repo_path(app)
     try:
         subprocess.check_output(
-            ["hg", "archive", "-r", changeset_revision, archive_dir], stderr=subprocess.STDOUT, cwd=repo_path
+            hg_command("archive", "-r", changeset_revision, archive_dir), stderr=subprocess.STDOUT, cwd=repo_path
         )
     except Exception as e:
         error_message = f"Error attempting to archive revision '{changeset_revision}' of repository '{repository.name}': {unicodify(e)}"
@@ -58,7 +61,7 @@ def archive_repository_revision(app, repository, archive_dir, changeset_revision
 def commit_changeset(repo_path: "StrPath", full_path_to_changeset: "StrPath", username: str, message: str) -> None:
     try:
         subprocess.check_output(
-            ["hg", "commit", "-u", username, "-m", message, full_path_to_changeset],
+            hg_command("commit", "-u", username, "-m", message, str(full_path_to_changeset)),
             stderr=subprocess.STDOUT,
             cwd=repo_path,
         )
@@ -220,7 +223,7 @@ def get_rev_label_from_changeset_revision(repo, changeset_revision, include_date
 
 
 def remove_path(repo_path: "StrPath", selected_file: "StrPath"):
-    cmd = ["hg", "remove", "--force", selected_file]
+    cmd = hg_command("remove", "--force", str(selected_file))
     try:
         subprocess.check_output(cmd, stderr=subprocess.STDOUT, cwd=repo_path)
     except Exception as e:
@@ -245,7 +248,7 @@ def init_repository(repo_path: "StrPath"):
     Create a new Mercurial repository in the given directory.
     """
     try:
-        subprocess.check_output(["hg", "init"], stderr=subprocess.STDOUT, cwd=repo_path)
+        subprocess.check_output(hg_command("init"), stderr=subprocess.STDOUT, cwd=repo_path)
     except Exception as e:
         error_message = f"Error initializing repository: {unicodify(e)}"
         if isinstance(e, subprocess.CalledProcessError):
@@ -259,7 +262,7 @@ def changeset2rev(repo_path, changeset_revision):
     """
     try:
         rev = subprocess.check_output(
-            ["hg", "id", "-r", changeset_revision, "-n"], stderr=subprocess.STDOUT, cwd=repo_path
+            hg_command("id", "-r", changeset_revision, "-n"), stderr=subprocess.STDOUT, cwd=repo_path
         )
     except Exception as e:
         error_message = f"Error looking for changeset '{changeset_revision}': {unicodify(e)}"
