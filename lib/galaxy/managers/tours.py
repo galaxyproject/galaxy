@@ -242,7 +242,7 @@ class TourGenerator:
                         if case.inputs is not None:
                             for key, value in case.inputs.items():
                                 if key not in cases.keys():
-                                    cases[key] = value.label
+                                    cases[key] = getattr(value, "label", key)
                     for case_id, case_title in cases.items():
                         tour_id = f"{input.name}|{case_id}"
                         if tour_id in self._test.inputs.keys():

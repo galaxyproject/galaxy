@@ -2063,7 +2063,7 @@ def summarize_job_parameters(trans: ProvidesHistoryContext, job: Job) -> dict[st
                     )
                 elif input.type == "conditional":
                     try:
-                        current_case = input_value["__current_case__"]
+                        current_case = input.get_current_case_from_state(input_value)
                         is_valid = True
                     except Exception:
                         current_case = None

@@ -763,7 +763,7 @@ class Conditional(Group):
     def label(self):
         return f"Conditional ({self.name})"
 
-    def get_current_case(self, value):
+    def get_current_case(self, value) -> int:
         if self.test_param is None:
             raise Exception("Must set 'test_param' attribute to use.")
         # Convert value to user representation
@@ -774,12 +774,31 @@ class Conditional(Group):
                 return index
         raise ValueError("No case matched value:", self.name, str_value)
 
+    def get_current_case_from_state(self, group_state: Mapping[str, Any]) -> int:
+        """Return the index of the case selected by the test parameter's value in ``group_state``.
+
+        The test parameter's value must not be wrapped for templating.
+
+        :raises KeyError: if ``group_state`` has no value for the test parameter.
+        :raises ValueError: if no case matches the value.
+        """
+        if self.test_param is None:
+            raise Exception("Must set 'test_param' attribute to use.")
+        return self.get_current_case(group_state[self.test_param.name])
+
+    def find_current_case_from_state(self, group_state: Mapping[str, Any]) -> int | None:
+        """Like :meth:`get_current_case_from_state`, but return ``None`` if ``group_state`` selects no case."""
+        try:
+            return self.get_current_case_from_state(group_state)
+        except (KeyError, ValueError):
+            return None
+
     def value_to_basic(self, value, app, use_security=False):
         if self.test_param is None:
             raise Exception("Must set 'test_param' attribute to use.")
         rval: dict[str, Any] = {}
         rval[self.test_param.name] = self.test_param.value_to_basic(value[self.test_param.name], app)
-        current_case = rval["__current_case__"] = self.get_current_case(value[self.test_param.name])
+        current_case = self.get_current_case(value[self.test_param.name])
         for input in self.cases[current_case].inputs.values():
             if input.name in value:  # parameter might be absent in unverified workflow
                 rval[input.name] = input.value_to_basic(value[input.name], app, use_security=use_security)
@@ -793,7 +812,7 @@ class Conditional(Group):
             rval[self.test_param.name] = self.test_param.value_from_basic(
                 value.get(self.test_param.name), app, ignore_errors
             )
-            current_case = rval["__current_case__"] = self.get_current_case(rval[self.test_param.name])
+            current_case = self.get_current_case(rval[self.test_param.name])
             # Inputs associated with current case
             for input in self.cases[current_case].inputs.values():
                 # If we do not have a value, and are ignoring errors, we simply
@@ -815,8 +834,6 @@ class Conditional(Group):
         # to determine the current case
         test_value = self.test_param.get_initial_value(trans, context)
         current_case = self.get_current_case(test_value)
-        # Store the current case in a special value
-        rval["__current_case__"] = current_case
         # Store the value of the test element
         rval[self.test_param.name] = test_value
         # Fill in state for selected case
@@ -840,10 +857,11 @@ class Conditional(Group):
 
 class ConditionalWhen(UsesDictVisibleKeys):
     dict_collection_visible_keys = ["value"]
+    inputs: "ToolInputsT"
 
     def __init__(self):
         self.value = None
-        self.inputs = None
+        self.inputs = {}
 
     def to_dict(self, trans: "ProvidesHistoryContext"):
         if self.inputs is None:

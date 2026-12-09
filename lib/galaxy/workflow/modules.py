@@ -131,6 +131,7 @@ from galaxy.tools.parameters import (
     populate_state,
     ToolInputsT,
     visit_input_values,
+    without_repeat_indexes,
 )
 from galaxy.tools.parameters.basic import (
     BaseDataToolParameter,
@@ -2661,7 +2662,7 @@ def _capture_workflow_tool_request_state(
             parameter_bundle, name=f"{tool.id} (job internal model)"
         )
         for param_combination in param_combinations:
-            job_json = to_decoded_json(param_combination)
+            job_json = without_repeat_indexes(to_decoded_json(param_combination))
             job_json.pop("__when_value__", None)
             job_json = fill_static_defaults(job_json, parameter_bundle, tool.profile)
             job_internal = JobInternalToolState(job_json)

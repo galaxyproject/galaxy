@@ -161,7 +161,6 @@ test_data:
         if isinstance(options, str):
             options = loads(options)
         assert options["options"] == selection
-        assert options["__current_case__"] == (0 if selection == "default" else 1)
 
         workflow_id = self.workflow_populator.import_workflow(downloaded)["id"]
         with self.dataset_populator.test_history() as history_id:

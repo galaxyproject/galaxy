@@ -282,10 +282,10 @@ def visit_input_values(
                 initial_value = input.test_param.get_initial_value(None, context)
                 if initial_value is not None:
                     values[input.test_param.name] = initial_value
-            values["__current_case__"] = get_current_case(input, values)
-            if values["__current_case__"] >= 0:
+            current_case = get_current_case(input, values)
+            if current_case >= 0:
                 visit_input_values(
-                    input.cases[values["__current_case__"]].inputs,
+                    input.cases[current_case].inputs,
                     values,
                     callback,
                     new_name_prefix,
@@ -460,6 +460,11 @@ def params_from_strings(params: dict[str, Group | ToolParameter], param_values, 
     return rval
 
 
+def without_repeat_indexes(state: Any) -> Any:
+    """Return a copy of ``state`` without the ``__index__`` that :func:`visit_input_values` adds to repeat instances."""
+    return remap(state, visit=lambda path, key, value: key != "__index__")
+
+
 def params_to_incoming(incoming, inputs, input_values, app, name_prefix=""):
     """
     Given a tool's parameter definition (`inputs`) and a specific set of
@@ -475,9 +480,12 @@ def params_to_incoming(incoming, inputs, input_values, app, name_prefix=""):
                 params_to_incoming(incoming, input.inputs, d, app, new_name_prefix)
         elif isinstance(input, Conditional):
             values = input_values[input.name]
-            current = values["__current_case__"]
             new_name_prefix = f"{name_prefix + input.name}|"
             incoming[new_name_prefix + input.test_param.name] = values[input.test_param.name]
+            current = input.find_current_case_from_state(values)
+            if current is None:
+                # No case matches the selector; the tool form reports it as invalid.
+                continue
             params_to_incoming(incoming, input.cases[current].inputs, values, app, new_name_prefix)
         elif isinstance(input, Section):
             values = input_values[input.name]
@@ -612,7 +620,6 @@ def populate_state(
                         )
                         if cast_errors:
                             errors[input_name] = cast_errors
-                        group_state["__current_case__"] = current_case
                         case_populated = True
                     except Exception:
                         errors[test_param.name] = "The selected case is unavailable/invalid."
@@ -739,7 +746,6 @@ def _populate_state_legacy(
                         check=check,
                         simple_errors=simple_errors,
                     )
-                    group_state["__current_case__"] = current_case
                     case_populated = True
                 except Exception:
                     errors[test_param_key] = "The selected case is unavailable/invalid."
@@ -848,7 +854,6 @@ def populate_state_async(
                     )
                     if cast_errors:
                         errors[input_name] = cast_errors
-                    group_state["__current_case__"] = current_case
                 except Exception:
                     errors[test_param.name] = "The selected case is unavailable/invalid."
             group_state[test_param.name] = value

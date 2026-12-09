@@ -1189,7 +1189,7 @@ def _capture_tool_step(tool_id, mapped_paths, template_inputs, job_states):
 
 def _capture_mapped_conditional_tool(job_states):
     """Capture a step mapping an hdca (id 7) over ``gx_conditional_boolean_implicit``'s ``input``."""
-    template_inputs = {"input": None, "conditional_parameter": {"test_parameter": False, "__current_case__": 1}}
+    template_inputs = {"input": None, "conditional_parameter": {"test_parameter": False}}
     return _capture_tool_step("gx_conditional_boolean_implicit", ["input"], template_inputs, job_states)
 
 
@@ -1249,12 +1249,21 @@ HDCA_7_BATCH = {"__class__": "Batch", "values": [{"src": "hdca", "id": 7}], "lin
             {"parameter": {"data_parameter": {"src": "dce", "id": 21}}},
             id="input mapped inside a section",
         ),
+        pytest.param(
+            "gx_repeat_data",
+            ["parameter_0|data_parameter"],
+            {"parameter": [{"__index__": 0, "data_parameter": {"src": "hdca", "id": 7}}]},
+            {"parameter": [{"__index__": 0, "data_parameter": {"src": "dce", "id": 21}}]},
+            {"parameter": [{"data_parameter": HDCA_7_BATCH}]},
+            {"parameter": [{"data_parameter": {"src": "dce", "id": 21}}]},
+            id="input mapped inside a repeat",
+        ),
     ],
 )
 def test_capture_validates_workflow_execution_state(
     tool_id, mapped_paths, template_inputs, job_state, expected_request, expected_job_state
 ):
-    """The resolved workflow state of a step is recorded as a validated request and job states."""
+    """The resolved workflow state is recorded as validated, without the repeat ``__index__`` key."""
     _, combinations, request = _capture_tool_step(tool_id, mapped_paths, template_inputs, [job_state])
 
     assert request is not None
