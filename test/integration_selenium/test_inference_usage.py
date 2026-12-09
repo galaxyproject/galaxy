@@ -20,7 +20,9 @@ class TestInferenceUsageSeleniumIntegration(SeleniumIntegrationTestCase):
     @requires_admin
     def test_ai_usage_on_storage_dashboard_and_admin_page(self):
         email = self.admin_login()
-        user_id = self._app.security.decode_id(self.get_logged_in_user()["id"])
+        user = self.get_logged_in_user()
+        assert user
+        user_id = self._app.security.decode_id(user["id"])
         with self._app.model.new_session() as session:
             session.add(
                 InferenceUsage(

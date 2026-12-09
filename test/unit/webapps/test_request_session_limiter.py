@@ -601,7 +601,7 @@ async def test_proxy_gives_its_slot_up_while_it_waits_for_the_upstream(gx_app, t
 
 
 async def test_plugin_chat_gives_its_slot_up_while_it_waits_for_the_model(gx_app, thread_limit):
-    async def admit(user, kind, service):
+    async def admit(user, kind, service, model=None):
         pass
 
     async def record(*args, **kwargs):
