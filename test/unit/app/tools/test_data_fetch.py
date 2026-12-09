@@ -368,6 +368,29 @@ def test_hdas_url_error_reason_shows_url_without_userinfo(mock_http_server):
         assert "secret" not in error
 
 
+@pytest.mark.parametrize(
+    "password", ["headtail", "head%40tail", "head@tail", "head:tail", "head'(,tail", "head%20tail", "head%2Ftail"]
+)
+def test_hdas_url_error_reason_masks_userinfo_fragments(password):
+    # Without a port, urllib takes the text after the last ":" as the port and quotes it in its error.
+    with _execute_context(allow_localhost=True) as execute_context:
+        request = {
+            "targets": [
+                {
+                    "destination": {"type": "hdas"},
+                    "elements": [{"src": "url", "url": f"http://user:{password}@127.0.0.1/12.bed"}],
+                }
+            ]
+        }
+        execute_context.execute_request(request)
+        output = _unnamed_output(execute_context)
+        error = output["elements"][0]["error_message"]
+        assert error.startswith("Failed to fetch url http://127.0.0.1/12.bed. ")
+        assert "nonnumeric port" in error
+        assert "head" not in error
+        assert "tail" not in error
+
+
 def test_hdca_collection_element_failed(mock_http_server):
     url_12_bed = mock_http_server.get_url(
         remote_url="https://raw.githubusercontent.com/galaxyproject/galaxy/dev/test-data/12.bed",
