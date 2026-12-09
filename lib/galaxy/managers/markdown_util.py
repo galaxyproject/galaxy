@@ -946,6 +946,7 @@ class _HtmlToPlainText(HTMLParser):
         # href and start offset in self._out of each open <a>.
         self._links: list[tuple[Optional[str], int]] = []
         self._cells_in_row = 0
+        # Depth of open <pre> and <code>, whose text keeps its whitespace.
         self._pre = 0
 
     def _break(self, newlines: int) -> None:
@@ -979,6 +980,8 @@ class _HtmlToPlainText(HTMLParser):
             elif tag == "hr":
                 self._out += "---"
                 self._break(2)
+        elif tag == "code":
+            self._pre += 1
         elif tag == "br":
             self._out += "\n"
         elif tag == "tr":
@@ -1015,6 +1018,8 @@ class _HtmlToPlainText(HTMLParser):
             if tag == "pre":
                 self._pre = max(self._pre - 1, 0)
             self._break(2)
+        elif tag == "code":
+            self._pre = max(self._pre - 1, 0)
         elif tag == "a" and self._links:
             href, start = self._links.pop()
             text = self._out[start:].strip()

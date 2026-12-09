@@ -47,6 +47,10 @@ def test_code_block_keeps_whitespace():
     assert to_plain_text("Code:\n\n    a  b\n      c\n") == "Code:\n\na  b\n  c"
 
 
+def test_fenced_code_keeps_indentation():
+    assert to_plain_text("```\nif x:\n    y\n```\n\nafter") == "if x:\n    y\n\nafter"
+
+
 def test_tables():
     assert to_plain_text("| a | b |\n|---|---|\n| 1 | 2 |") == "a | b\n1 | 2"
 
