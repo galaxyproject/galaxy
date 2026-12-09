@@ -50,6 +50,11 @@ const totalUsageString = computed(() => {
     return bytesToString(total, true);
 });
 
+// Without a quota the bar's value is a byte count against max 100; the text replaces the clamped value for screen readers
+const barValueText = computed(() =>
+    hasQuota.value ? undefined : `${localize("No quota, using")} ${totalUsageString.value}`,
+);
+
 const usage = computed(() => {
     if (hasQuota.value) {
         return currentUser.value?.quota_percent ?? 0;
@@ -82,7 +87,11 @@ const variant = computed(() => {
     <div v-g-tooltip.hover.bottom="{ title: quotaTitle }" class="quota-meter d-flex align-items-center">
         <BLink :id="LINK_ID" class="quota-progress" :to="quotaLink" data-description="storage dashboard link">
             <GProgress :max="100" :show-progress="false">
-                <GProgressBar aria-label="Quota usage" :value="usage" :variant="variant" />
+                <GProgressBar
+                    aria-label="Quota usage"
+                    :aria-valuetext="barValueText"
+                    :value="usage"
+                    :variant="variant" />
             </GProgress>
             <span :class="{ 'quota-text-danger': variant === 'danger' }">
                 <span v-localize>Using</span>{{ " "

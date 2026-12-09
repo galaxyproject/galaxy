@@ -71,6 +71,13 @@ describe("QuotaMeter.vue", () => {
         expect(wrapper.find(".quota-progress > span").text()).toBe("Using 50% of 100 MB");
     });
 
+    it("announces the percentage as the bar value when there is a quota", async () => {
+        const wrapper = await createQuotaMeterWrapper({ enable_quotas: true }, FAKE_USER);
+        const bar = wrapper.find('.quota-progress [role="progressbar"]');
+        expect(bar.attributes("aria-valuenow")).toBe("50");
+        expect(bar.attributes("aria-valuetext")).toBeUndefined();
+    });
+
     it("changes appearance depending on usage", async () => {
         const config = { enable_quotas: true };
         {
@@ -113,12 +120,14 @@ describe("QuotaMeter.vue", () => {
             const config = { enable_quotas: false };
             const wrapper = await createQuotaMeterWrapper(config, user);
             expect(wrapper.find("span").text()).toBe("Using 7 KB");
+            expect(wrapper.find('[role="progressbar"]').attributes("aria-valuetext")).toBe("No quota, using 7 KB");
         }
         {
             const user = { ...FAKE_USER, total_disk_usage: 21000, quota: "unlimited" };
             const config = { enable_quotas: true };
             const wrapper = await createQuotaMeterWrapper(config, user);
             expect(wrapper.find("span").text()).toBe("Using 21 KB");
+            expect(wrapper.find('[role="progressbar"]').attributes("aria-valuetext")).toBe("No quota, using 21 KB");
         }
     });
 
