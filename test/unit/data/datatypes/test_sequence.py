@@ -1,3 +1,4 @@
+import gzip
 import json
 import os
 import subprocess
@@ -70,7 +71,7 @@ class _SplitDataset:
         return self.fqtoc if type == "fqtoc" else None
 
 
-def _split_and_extract(tmp_path, input_dataset, parts):
+def _split_and_extract(tmp_path, input_dataset, split_size, split_mode="number_of_parts"):
     part_dirs = []
 
     def new_dir():
@@ -79,13 +80,18 @@ def _split_and_extract(tmp_path, input_dataset, parts):
         part_dirs.append(part_dir)
         return str(part_dir)
 
-    FastqSanger.split([input_dataset], new_dir, {"split_mode": "number_of_parts", "split_size": parts})
+    FastqSanger.split([input_dataset], new_dir, {"split_mode": split_mode, "split_size": split_size})
     name = os.path.basename(input_dataset.get_file_name())
     output = []
     for part_dir in part_dirs:
         with open(part_dir / f"split_info_{name}.json") as f:
             FastqSanger.process_split_file(json.load(f))
-        output.append((part_dir / name).read_text())
+        part_path = part_dir / name
+        if name.endswith(".gz"):
+            with gzip.open(part_path, "rt") as gz:
+                output.append(gz.read())
+        else:
+            output.append(part_path.read_text())
     return output
 
 
@@ -122,6 +128,40 @@ def test_fastq_split_with_fqtoc(tmp_path, legacy_float_count, parts):
     output = _split_and_extract(tmp_path, _SplitDataset(str(input_file), sequences=10, fqtoc=toc), parts)
     assert len(output) == parts
     assert "".join(output) == "".join(READS)
+
+
+@pytest.mark.parametrize("parts", [1, 2, 4])
+def test_fastq_split_with_fqtoc_compressed(tmp_path, parts):
+    member1 = gzip.compress("".join(READS[:5]).encode())
+    member2 = gzip.compress("".join(READS[5:]).encode())
+    input_file = tmp_path / "input.fastqsanger.gz"
+    input_file.write_bytes(member1 + member2)
+    toc_file = tmp_path / "input.fqtoc"
+    toc_file.write_text(
+        json.dumps(
+            {
+                "sections": [
+                    {"start": 0, "end": len(member1), "sequences": 5},
+                    {"start": len(member1), "end": len(member1) + len(member2), "sequences": 5},
+                ]
+            }
+        )
+    )
+    toc = _SplitDataset(str(toc_file))
+    output = _split_and_extract(tmp_path, _SplitDataset(str(input_file), sequences=10, fqtoc=toc), parts)
+    assert len(output) == parts
+    assert "".join(output) == "".join(READS)
+
+
+@pytest.mark.parametrize("reads,expected_parts", [(READS, 3), ([], 1)])
+def test_fastq_split_to_size(tmp_path, reads, expected_parts):
+    input_file = tmp_path / "input.fastqsanger"
+    input_file.write_text("".join(reads))
+    output = _split_and_extract(
+        tmp_path, _SplitDataset(str(input_file), sequences=len(reads)), 4, split_mode="to_size"
+    )
+    assert len(output) == expected_parts
+    assert "".join(output) == "".join(reads)
 
 
 @pytest.mark.parametrize("value,expected", [(10, 10), ("10", 10), ("10.0", 10)])

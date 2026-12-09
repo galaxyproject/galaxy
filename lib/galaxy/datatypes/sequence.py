@@ -152,20 +152,20 @@ class Sequence(data.Text):
     @staticmethod
     def get_sequences_per_file(total_sequences: int, split_params: dict) -> list:
         """
-        >>> Sequence.get_sequences_per_file(10, dict(split_mode="number_of_parts", split_size=4))
+        >>> Sequence.get_sequences_per_file(10, {"split_mode": "number_of_parts", "split_size": 4})
         [3, 3, 2, 2]
-        >>> Sequence.get_sequences_per_file(2, dict(split_mode="number_of_parts", split_size=4))
+        >>> Sequence.get_sequences_per_file(2, {"split_mode": "number_of_parts", "split_size": 4})
         [1, 1]
-        >>> Sequence.get_sequences_per_file(10, dict(split_mode="to_size", split_size=4))
+        >>> Sequence.get_sequences_per_file(10, {"split_mode": "to_size", "split_size": 4})
         [4, 4, 2]
+        >>> Sequence.get_sequences_per_file(0, {"split_mode": "to_size", "split_size": 4})
+        [0]
         """
         if split_params["split_mode"] == "number_of_parts":
             # legacy basic mode - split into a specified number of parts
             parts = int(split_params["split_size"])
             base, rem = divmod(total_sequences, parts)
             sequences_per_file = [base + 1 if i < rem else base for i in range(parts)]
-            # with fewer sequences than parts, don't create empty parts
-            sequences_per_file = [n for n in sequences_per_file if n > 0] or [0]
         elif split_params["split_mode"] == "to_size":
             # loop through the sections and calculate the number of sequences
             chunk_size = int(split_params["split_size"])
@@ -176,7 +176,8 @@ class Sequence(data.Text):
                 sequences_per_file.append(rem)
         else:
             raise Exception(f"Unsupported split mode {split_params['split_mode']}")
-        return sequences_per_file
+        # never hand back an empty list: do_merge asserts there is at least one sub-task
+        return [n for n in sequences_per_file if n > 0] or [0]
 
     @classmethod
     def do_slow_split(cls, input_datasets, subdir_generator_function, split_params):
