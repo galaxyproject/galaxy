@@ -141,7 +141,10 @@ from sqlalchemy.orm import (
     scoped_session,
     validates,
 )
-from sqlalchemy.orm.attributes import flag_modified
+from sqlalchemy.orm.attributes import (
+    flag_modified,
+    set_committed_value,
+)
 from sqlalchemy.orm.collections import attribute_keyed_dict
 from sqlalchemy.orm.session import (
     Session,
@@ -2778,21 +2781,24 @@ class Job(Base, JobLike, UsesCreateAndUpdateTime, Dictifiable, Serializable):
 
     def _output_instances(self) -> list["DatasetInstance"]:
         """Return the outputs and their copies, with their info as stored, so edits made meanwhile are kept."""
-        instances: list[DatasetInstance] = []
         outputs: list[DatasetInstance] = [
             *(assoc.dataset for assoc in self.output_datasets),
             *(assoc.dataset for assoc in self.output_library_datasets),
         ]
-        for output in outputs:
-            if dataset := output.dataset:
-                instances.extend(i for i in dataset.history_associations if i not in instances)
-                instances.extend(i for i in dataset.library_associations if i not in instances)
+        instances = {id(output): output for output in outputs}
         session = object_session(self)
-        for instance in instances:
-            state = inspect(instance, raiseerr=False)
-            if session and state and state.persistent and "info" in state.unmodified:
-                session.refresh(instance, ["info"])
-        return instances
+        dataset_ids = {output.dataset_id for output in outputs if output.dataset_id}
+        if session is None or not dataset_ids:
+            return outputs
+        # One query per kind of instance, so pausing or resuming many jobs stays cheap.
+        for instance_class in (HistoryDatasetAssociation, LibraryDatasetDatasetAssociation):
+            columns = instance_class.table.c
+            stmt = select(instance_class, columns.info).where(columns.dataset_id.in_(dataset_ids))
+            for instance, stored_info in session.execute(stmt):
+                instances.setdefault(id(instance), instance)
+                if "info" in inspect(instance).unmodified:
+                    set_committed_value(instance, "info", stored_info)
+        return list(instances.values())
 
     def update_output_states(self, supports_skip_locked):
         # TODO: migrate to where-in subqueries?
