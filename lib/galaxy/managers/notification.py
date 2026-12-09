@@ -80,7 +80,8 @@ def public_galaxy_url(config: GalaxyAppConfiguration) -> str | None:
     ``galaxy_infrastructure_url`` is how jobs and containers reach Galaxy, which can be an
     internal address, so it is only used when ``instance_access_url`` is not set.
     """
-    return config.instance_access_url or config.galaxy_infrastructure_url
+    url = config.instance_access_url or config.galaxy_infrastructure_url
+    return url.rstrip("/") if url else None
 
 
 class CleanupResultSummary(NamedTuple):
@@ -698,7 +699,7 @@ class EmailNotificationTemplateBuilder(Protocol):
         user = self.user
         notification_date = notification.publication_time if notification.publication_time else notification.create_time
         galaxy_url = self.notification.galaxy_url or public_galaxy_url(self.config)
-        hostname = urlparse(galaxy_url).hostname if galaxy_url else self.config.server_name
+        hostname = (urlparse(galaxy_url).hostname if galaxy_url else None) or self.config.server_name
         notification_settings_url = f"{galaxy_url}/user/notifications?preferences=true" if galaxy_url else None
         contact_email = self.config.error_email_to or None
         return NotificationContext(

@@ -489,6 +489,20 @@ class TestMessageEmailNotificationTemplateBuilder(NotificationManagerBaseTestCas
         assert "Your Galaxy Team at galaxy.example.org" in body
         assert "https://galaxy.example.org/user/notifications?preferences=true" in body
 
+    def test_trailing_slash_of_instance_access_url_is_dropped(self):
+        self.app.config.instance_access_url = "https://galaxy.example.org/"
+        builder = self._template_builder()
+        builder.notification.galaxy_url = None
+        body = builder.get_body(TemplateFormats.TXT)
+        assert "https://galaxy.example.org/user/notifications?preferences=true" in body
+
+    def test_email_renders_when_instance_access_url_has_no_scheme(self):
+        self.app.config.instance_access_url = "galaxy.example.org"
+        builder = self._template_builder()
+        builder.notification.galaxy_url = None
+        body = builder.get_body(TemplateFormats.TXT)
+        assert f"Your Galaxy Team at {self.app.config.server_name}" in body
+
     def test_notification_without_galaxy_url_falls_back_to_galaxy_infrastructure_url(self):
         self.app.config.galaxy_infrastructure_url = "http://galaxy-internal:8080"
         builder = self._template_builder()
