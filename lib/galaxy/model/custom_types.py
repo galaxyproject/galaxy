@@ -333,6 +333,18 @@ def total_size(o, handlers=None, verbose=False):
     return sizeof(o)
 
 
+def oversized_metadata(metadata, max_size, groups=()):
+    """The keys of `metadata` whose values are larger than `max_size`, with their sizes, together with the other keys
+    of any group of related elements such a key belongs to, so that related values are only stored together. Groups
+    must not share elements."""
+    sizes = {key: total_size(value) for key, value in metadata.items()}
+    oversized = {key for key, size in sizes.items() if size > max_size}
+    for group in groups:
+        if oversized.intersection(group):
+            oversized.update(key for key in group if key in sizes)
+    return {key: sizes[key] for key in sorted(oversized)}
+
+
 class MetadataType(JSONType):
     """
     Backward compatible metadata type. Can read pickles or JSON, but always
@@ -345,11 +357,9 @@ class MetadataType(JSONType):
         if value is not None:
             if MAX_METADATA_VALUE_SIZE is not None:
                 if hasattr(value, "items"):
-                    for k, v in list(value.items()):
-                        sz = total_size(v)
-                        if sz > MAX_METADATA_VALUE_SIZE:
-                            del value[k]
-                            log.warning(f"Refusing to bind metadata key {k} due to size ({sz})")
+                    for k, sz in oversized_metadata(value, MAX_METADATA_VALUE_SIZE).items():
+                        del value[k]
+                        log.warning(f"Refusing to bind metadata key {k} due to size ({sz})")
             value = json_encoder.encode(value).encode()
         return value
 

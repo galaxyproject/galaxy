@@ -712,6 +712,7 @@ class GeoJson(Json):
     """
 
     file_ext = "geojson"
+    metadata_groups = (("property_names", "property_types"),)
     MetadataElement(
         name="geometry_types",
         default=[],

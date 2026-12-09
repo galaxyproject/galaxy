@@ -55,7 +55,7 @@ from galaxy.model import (
     JobOutputNameTooLongError,
     store,
 )
-from galaxy.model.custom_types import total_size
+from galaxy.model.custom_types import oversized_metadata
 from galaxy.model.metadata import MetadataTempFile
 from galaxy.model.store import SessionlessContext
 from galaxy.model.store.discover import (
@@ -166,10 +166,14 @@ def set_meta_with_tool_provided(
         setattr(dataset_instance.metadata, metadata_name, metadata_value)
 
     if max_metadata_value_size:
-        for k, v in list(dataset_instance.metadata.items()):
-            if total_size(v) > max_metadata_value_size:
+        metadata = dict(dataset_instance.metadata.items())
+        groups = dataset_instance.datatype.metadata_groups
+        for k, size in oversized_metadata(metadata, max_metadata_value_size, groups).items():
+            if size > max_metadata_value_size:
                 log.info(f"Key {k} too large for metadata, discarding")
-                dataset_instance.metadata.remove_key(k)
+            else:
+                log.info(f"Key {k} belongs with a key too large for metadata, discarding")
+            dataset_instance.metadata.remove_key(k)
 
 
 def set_metadata():

@@ -633,6 +633,7 @@ class BamNative(CompressedArchive, _BamOrSam):
     edam_format = "format_2572"
     edam_data = "data_0863"
     file_ext = "unsorted.bam"
+    metadata_groups = (("reference_names", "reference_lengths"),)
     sort_flag: str | None = None
 
     MetadataElement(name="columns", default=12, desc="Number of columns", readonly=True, visible=False, no_value=0)

@@ -233,6 +233,30 @@ class TestMetadata(TestCase, tools_support.UsesTools):
         assert output_dataset.metadata.data_lines == 2
         assert output_dataset.metadata.sequences == 1
 
+    def test_oversized_metadata_drops_related_metadata(self):
+        self.app.config.metadata_strategy = "directory"
+        source_file_name = os.path.join(galaxy_directory(), "test/functional/tools/for_workflows/cat.xml")
+        self._init_tool_for_path(source_file_name)
+        output_dataset = self._create_output_dataset(extension="csv")
+        header = ",".join(f"column_{i:04d}" for i in range(300))
+        self._write_output_dataset_contents(output_dataset, f"{header}\n{','.join(['1'] * 300)}\n")
+        output_dataset.dataset.state = model.Dataset.states.RUNNING
+        sa_session = self.app.model.session
+        sa_session.commit()
+        command = self.metadata_command({"out_file1": output_dataset})
+        self._write_job_files()
+        self.exec_metadata_command(command)
+        assert self.metadata_compute_strategy
+        assert self.metadata_compute_strategy.external_metadata_set_successfully(
+            output_dataset, "out_file1", sa_session, working_directory=self.job_working_directory
+        )
+        self.metadata_compute_strategy.load_metadata(
+            output_dataset, "out_file1", sa_session, working_directory=self.job_working_directory
+        )
+        assert "column_names" not in output_dataset._metadata
+        assert "column_types" not in output_dataset._metadata
+        assert output_dataset.metadata.columns == 300
+
     def test_primary_dataset_output_extension_directory(self):
         self.app.config.metadata_strategy = "directory"
         self._test_primary_dataset_output_extension()

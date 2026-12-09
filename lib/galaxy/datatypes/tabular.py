@@ -109,6 +109,7 @@ class TabularData(Text):
     CHUNKABLE = True
     data_line_offset = 0
     max_peek_columns = 50
+    metadata_groups: tuple[tuple[str, ...], ...] = (("column_names", "column_types"),)
     dialect: type[csv.Dialect] | None = None
     # Column index names for column parameter metadata, e.g. ``{"chromCol": "Chrom"}``.
     # A column parameter without an alias is shown by its metadata name.
@@ -654,6 +655,7 @@ class Sam(Tabular, _BamOrSam):
     edam_format = "format_2573"
     edam_data = "data_0863"
     file_ext = "sam"
+    metadata_groups = (("column_names", "column_types"), ("reference_names", "reference_lengths"))
     track_type = "ReadTrack"
     data_sources = {"data": "bam", "index": "bigwig"}
 

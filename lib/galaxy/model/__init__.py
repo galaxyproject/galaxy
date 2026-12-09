@@ -166,12 +166,14 @@ from galaxy.files.templates import (
     FileSourceTemplate,
     template_to_configuration as file_source_template_to_configuration,
 )
+from galaxy.model import custom_types
 from galaxy.model.base import ensure_object_added_to_session
 from galaxy.model.custom_types import (
     DoubleEncodedJsonType,
     JSONType,
     MetadataType,
     MutableJSONType,
+    oversized_metadata,
     TrimmedString,
     UUIDType,
 )
@@ -14155,6 +14157,30 @@ def receive_init(target, args, kwargs):
         if obj:
             add_object_to_object_session(target, obj)
             return  # Once is enough.
+
+
+@event.listens_for(DatasetInstance, "before_insert", propagate=True)
+@event.listens_for(DatasetInstance, "before_update", propagate=True)
+def drop_oversized_metadata_groups(mapper, connection, target):
+    """
+    Drops the metadata elements of a group together when one of them is oversized, before MetadataType
+    checks each remaining value on its own. Only sizes grouped elements, and only when the metadata changed.
+    """
+    max_size = custom_types.MAX_METADATA_VALUE_SIZE
+    if (
+        max_size is not None
+        and _datatypes_registry is not None
+        and target._metadata
+        and inspect(target).attrs._metadata.history.has_changes()
+    ):
+        groups = target.datatype.metadata_groups
+        grouped = {key: target._metadata[key] for group in groups for key in group if key in target._metadata}
+        for key, size in oversized_metadata(grouped, max_size, groups).items():
+            del target._metadata[key]
+            if size > max_size:
+                log.warning(f"Refusing to bind metadata key {key} due to size ({size})")
+            else:
+                log.warning(f"Refusing to bind metadata key {key}, which belongs with a key too large to bind")
 
 
 JobStateSummary = NamedTuple(  # type: ignore[misc]  # Ref https://github.com/python/mypy/issues/848#issuecomment-255237167

@@ -224,6 +224,8 @@ class Data(metaclass=DataMeta):
 
     #: Dictionary of metadata fields for this datatype
     metadata_spec: metadata.MetadataSpecCollection
+    #: Groups of metadata elements that are only stored together, e.g. column names and types; groups must not overlap
+    metadata_groups: tuple[tuple[str, ...], ...] = ()
 
     # Add metadata elements
     MetadataElement(
