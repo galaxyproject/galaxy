@@ -20,12 +20,6 @@ from typing import (
 
 import pytest
 
-# Add Galaxy lib to path for imports
-galaxy_root = Path(__file__).parent.parent.parent.parent.parent
-import sys
-
-sys.path.insert(0, str(galaxy_root / "lib"))
-
 from galaxy.app_unittest_utils.tool_source_support import populate_config
 from galaxy.config import GalaxyAppConfiguration
 from galaxy.tools.source_store import (
@@ -43,6 +37,9 @@ from galaxy.tools.source_store.populator import (
     ToolFileWatcher,
 )
 from galaxy.tools.source_store.sqlalchemy import SqlAlchemyToolSourceStore
+from galaxy.util import galaxy_directory
+
+galaxy_root = Path(galaxy_directory())
 
 # --- Fakes for testing ---
 

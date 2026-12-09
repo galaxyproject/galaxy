@@ -63,7 +63,7 @@ def real_workflow_scheduler(
     harness, hdca, step_count=2, second_hdca=None, tool_file="filter_empty_collection_1.1.0.xml"
 ):
     harness.app.config.log_events = False
-    tool = create_tool_from_source(harness.app, get_tool_source(f"lib/galaxy/tools/{tool_file}"))
+    tool = create_tool_from_source(harness.app, get_tool_source(f"packages/app/src/galaxy/tools/{tool_file}"))
     toolbox = MockToolbox()
     toolbox.tools[tool.id] = tool
     harness.app._toolbox = toolbox
