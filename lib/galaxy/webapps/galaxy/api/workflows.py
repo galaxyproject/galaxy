@@ -1997,7 +1997,9 @@ class FastAPIInvocations:
 
         Returns None if the invocation has not completed yet.
         Completion occurs when all jobs have reached terminal states
-        (ok, error, deleted, skipped, paused, stopped).
+        (ok, error, deleted, skipped, paused, stopped). Invocations that
+        requested on_complete actions also complete when they fail or are
+        cancelled, once the jobs already created have reached terminal states.
         """
         # Verify invocation exists and is accessible
         invocation = self.invocations_service.get_invocation(trans, invocation_id)
@@ -2015,4 +2017,6 @@ class FastAPIInvocations:
             completion_time=completion.completion_time,
             job_state_summary=completion.job_state_summary or {},
             hooks_executed=completion.hooks_executed or [],
+            hooks_failed=completion.hooks_failed or [],
+            hook_errors=completion.hook_errors or {},
         )
