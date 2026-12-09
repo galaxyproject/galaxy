@@ -28,7 +28,10 @@ from galaxy.schema.tasks import (
 from galaxy.workflow.completion_hooks.base import WorkflowCompletionHook
 
 if TYPE_CHECKING:
-    from galaxy.model import WorkflowInvocationCompletion
+    from galaxy.model import (
+        User,
+        WorkflowInvocationCompletion,
+    )
 
 log = logging.getLogger(__name__)
 
@@ -61,7 +64,7 @@ class ExportToFileSourceHook(WorkflowCompletionHook):
 
     plugin_type = "export_to_file_source"
 
-    def validate_config(self, config: Any) -> None:
+    def validate_config(self, config: Any, user: "User | None") -> None:
         if not isinstance(config, dict):
             raise RequestParameterInvalidException("export_to_file_source configuration must be an object")
         target_uri = config.get("target_uri")

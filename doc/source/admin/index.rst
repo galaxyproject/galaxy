@@ -16,6 +16,7 @@ Galaxy Deployment & Administration
    scaling
    sse_updates
    completion_notifications
+   event_targets
    cluster
    jobs
    job_metrics

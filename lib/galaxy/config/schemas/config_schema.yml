@@ -702,6 +702,23 @@ mapping:
         desc: |
           Configured user file source templates embedded into Galaxy's config.
 
+      event_target_templates_config_file:
+        type: str
+        default: event_target_templates.yml
+        path_resolves_to: config_dir
+        required: false
+        desc: |
+          Configured user event target templates configuration file. Users create event
+          targets from these templates, for Galaxy to send events to, such as the
+          completion of a workflow invocation that asked for the send_event action.
+
+      event_target_templates:
+        type: seq
+        sequence:
+          - type: any
+        desc: |
+          Configured user event target templates embedded into Galaxy's config.
+
       user_config_templates_use_saved_configuration:
         type: str
         default: 'fallback'

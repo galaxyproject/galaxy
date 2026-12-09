@@ -76,6 +76,8 @@ class GalaxyAppConfigurationAttributes:
     object_store_templates: list[dict[str, Any]] | None
     file_source_templates_config_file: str | None
     file_source_templates: list[dict[str, Any]] | None
+    event_target_templates_config_file: str | None
+    event_target_templates: list[dict[str, Any]] | None
     user_config_templates_use_saved_configuration: str
     enable_mulled_containers: bool
     container_resolvers_config_file: str | None
