@@ -344,6 +344,7 @@ class LibraryDatasetsController(BaseGalaxyAPIController, UsesVisualizationMixin,
 
         :returns:   dict containing information about the dataset
         :rtype:     dictionary
+        :raises ItemDeletionException:  if ``undelete`` is requested for a purged library dataset
         """
         undelete = util.string_as_bool(kwd.get("undelete", False))
         library_dataset = self.ld_manager.get(
@@ -352,8 +353,12 @@ class LibraryDatasetsController(BaseGalaxyAPIController, UsesVisualizationMixin,
         self.ld_manager.check_deletable(trans, library_dataset)
 
         if undelete:
-            if library_dataset.purged:
-                raise exceptions.ItemDeletionException("A purged library dataset cannot be undeleted.")
+            # Purging is irreversible, so refuse the undelete (as for purged history items).
+            ldda = library_dataset.library_dataset_dataset_association
+            if library_dataset.purged or (ldda and ldda.purged):
+                raise exceptions.ItemDeletionException(
+                    "This item has been permanently deleted and cannot be recovered."
+                )
             library_dataset.deleted = False
         else:
             library_dataset.deleted = True
