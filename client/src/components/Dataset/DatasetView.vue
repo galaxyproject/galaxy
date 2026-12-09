@@ -125,7 +125,7 @@ watch(
 const shownDatasetId = ref<string>();
 // Tabs other than the edit form are rebuilt when the dataset's state changes, to load what the job produced.
 const datasetStateKey = computed(() => `${props.datasetId}-${dataset.value?.state}`);
-const showLoading = computed(() => !dataset.value || (isLoading.value && shownDatasetId.value !== props.datasetId));
+const loadingNewDataset = computed(() => isLoading.value && shownDatasetId.value !== props.datasetId);
 watch(
     [dataset, isLoading],
     () => {
@@ -147,7 +147,7 @@ watch(
             }}
         </p>
     </div>
-    <LoadingSpan v-else-if="showLoading" message="Loading dataset details" />
+    <LoadingSpan v-else-if="!dataset || loadingNewDataset" message="Loading dataset details" />
     <div v-else class="dataset-view d-flex flex-column">
         <header v-if="!displayOnly" :key="`dataset-header-${dataset.id}`" class="dataset-header flex-shrink-0">
             <div class="d-flex">
