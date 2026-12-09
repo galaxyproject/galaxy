@@ -4,6 +4,7 @@ import { computed, ref, watch } from "vue";
 import { GalaxyApi } from "@/api";
 import type { InvocationMessage, StepJobSummary, WorkflowInvocationElementView } from "@/api/invocations";
 import type { WorkflowStepTyped } from "@/api/workflows";
+import { useConfig } from "@/composables/config";
 import { stepJobSummaryLookup, useInvocationGraph } from "@/composables/useInvocationGraph";
 import { useWorkflowInstance } from "@/composables/useWorkflowInstance";
 import { errorMessageAsString } from "@/utils/simple-error";
@@ -22,6 +23,8 @@ const props = defineProps<{
     invocation: WorkflowInvocationElementView;
     invocationMessages: InvocationMessage[];
 }>();
+
+const { config, isConfigLoaded } = useConfig();
 
 const { workflow } = useWorkflowInstance(props.invocation.workflow_id);
 
@@ -143,6 +146,10 @@ async function submit(message: string): Promise<string[][] | undefined> {
             </div>
         </div>
 
-        <EmailReportForm class="mt-3" require-login :submit="submit" />
+        <EmailReportForm
+            v-if="isConfigLoaded && config.enable_user_invocation_error_reports"
+            class="mt-3"
+            require-login
+            :submit="submit" />
     </div>
 </template>

@@ -206,6 +206,12 @@ class ConfigSerializer(base.ModelSerializer):
             "server_starttime": lambda item, key, **context: self.app.server_starttime,
             "mailing_join_addr": _defaults_to("galaxy-announce-join@bx.psu.edu"),  # should this be the schema default?
             "server_mail_configured": lambda item, key, **context: bool(item.smtp_server),
+            "enable_user_error_reports": lambda item, key, **context: (
+                self.app.error_reports.default_error_plugin.can_submit_user_reports()
+            ),
+            "enable_user_invocation_error_reports": lambda item, key, **context: (
+                self.app.error_reports.default_error_plugin.can_submit_user_invocation_reports()
+            ),
             "registration_warning_message": _use_config,
             "welcome_url": _use_config,
             "show_welcome_with_login": _defaults_to(True),  # schema default is False
