@@ -456,7 +456,7 @@ class WorkflowsService(ServiceBase):
             )
         self._workflows_manager.ensure_owns_user_defined_tools(trans.user, workflow)
         self._check_workflow_tools(trans, workflow, bool(payload.require_exact_tool_versions))
-        self._check_on_complete(payload.on_complete)
+        self._check_on_complete(trans.user, payload.on_complete)
         run_configs = build_workflow_run_configs(trans, workflow, payload.model_dump(exclude_unset=True))
         is_batch = payload.batch
         if not is_batch and len(run_configs) != 1:
@@ -756,7 +756,7 @@ class WorkflowsService(ServiceBase):
                 + _describe_tool_references(incompatible_tools, require_exact_tool_versions)
             )
 
-    def _check_on_complete(self, on_complete: list[dict[str, Any]] | None) -> None:
+    def _check_on_complete(self, user: User | None, on_complete: list[dict[str, Any]] | None) -> None:
         available_actions = self._completion_hook_registry.get_available_hooks()
         requested_actions: set[str] = set()
         for action in on_complete or []:
@@ -772,7 +772,7 @@ class WorkflowsService(ServiceBase):
                     )
                 hook = self._completion_hook_registry.get_hook(action_name)
                 assert hook is not None  # The action name was checked against the registry above.
-                hook.validate_config(action[action_name])
+                hook.validate_config(action[action_name], user)
 
     def _create_landing_request_association(
         self, trans: ProvidesUserContext, landing_uuid: UUID4 | None, invocations: list[WorkflowInvocation]

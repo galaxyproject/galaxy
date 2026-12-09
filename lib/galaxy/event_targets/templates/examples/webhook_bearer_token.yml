@@ -1,0 +1,22 @@
+- id: webhook_bearer_token
+  version: 0
+  name: Webhook with a bearer token
+  description: |
+    Galaxy sends each event as a JSON POST request to a URL of your choice, with your
+    token in the `Authorization` header.
+  variables:
+    url:
+      label: URL
+      type: string
+      help: |
+        The https URL that receives the events.
+  secrets:
+    token:
+      label: Token
+      help: |
+        Sent as `Authorization: Bearer <token>`.
+  configuration:
+    type: http
+    url: '{{ variables.url }}'
+    headers:
+      Authorization: 'Bearer {{ secrets.token }}'
