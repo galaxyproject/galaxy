@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { useIntersectionObserver } from "@vueuse/core";
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 
 import type { HistoryItemSummary } from "@/api";
 import { deleteContent, updateContentFields } from "@/components/History/model/queries";
 import { DatasetCollectionProvider, DatasetProvider } from "@/components/providers";
 import { DatasetCollectionElementProvider } from "@/components/providers/storeProviders";
+import { scrollIntoViewUntilSettled } from "@/composables/scrollIntoViewUntilSettled";
 import { Toast } from "@/composables/toast";
 import { useHistoryStore } from "@/stores/historyStore";
 import { errorMessageAsString } from "@/utils/simple-error";
@@ -59,6 +60,12 @@ const containerEl = ref<HTMLElement | null>(null);
 const hasBeenVisible = ref(false);
 const contentEl = ref<HTMLElement | null>(null);
 const scrollPending = ref(false);
+let stopKeepingInView: (() => void) | undefined;
+function stopScrolling() {
+    stopKeepingInView?.();
+    stopKeepingInView = undefined;
+}
+onBeforeUnmount(stopScrolling);
 const { stop: stopObserver } = useIntersectionObserver(containerEl, ([entry]) => {
     if (entry?.isIntersecting) {
         hasBeenVisible.value = true;
@@ -69,6 +76,7 @@ const { stop: stopObserver } = useIntersectionObserver(containerEl, ([entry]) =>
 watch(
     () => props.expanded,
     (value) => {
+        stopScrolling();
         scrollPending.value = Boolean(value && props.scrollOnExpand && !userToggled);
         userToggled = false;
         if (value === undefined) {
@@ -88,12 +96,14 @@ watch(
 );
 
 // Wait for the provider to render content or its error: at mount the empty output list may fit
-// entirely in the viewport, making an earlier scroll a no-op.
+// entirely in the viewport, making an earlier scroll a no-op. Sibling items above may still be
+// loading, so keep the target aligned until they settle.
 watch([contentEl, scrollPending], async ([content, pending]) => {
     if (content && pending) {
         await nextTick();
-        if (scrollPending.value) {
-            containerEl.value?.scrollIntoView({ block: "start" });
+        if (scrollPending.value && containerEl.value) {
+            stopScrolling();
+            stopKeepingInView = scrollIntoViewUntilSettled(containerEl.value);
             scrollPending.value = false;
         }
     }

@@ -185,6 +185,28 @@ describe.each(["hda", "hdca"])("GenericItem (%s)", (itemSrc) => {
         }
     });
 
+    it("keeps a URL target aligned while content above it loads, until it is collapsed", async () => {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "requestAnimationFrame", "cancelAnimationFrame"] });
+        fetchItem.mockResolvedValue(item as never);
+        vi.mocked(fetchCollectionDetails).mockResolvedValue({ data: item } as never);
+        let top = 0;
+        vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(() => ({ top }) as DOMRect);
+        const scroll = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation(() => {
+            top = 0;
+        });
+        mountItem(true, true);
+        await flushPromises();
+        expect(scroll).toHaveBeenCalledOnce();
+        // Sibling items above finish loading and push the target down.
+        top = 1033;
+        await vi.advanceTimersByTimeAsync(16);
+        expect(scroll).toHaveBeenCalledTimes(2);
+        await wrapper.setProps({ expanded: undefined });
+        top = 1033;
+        await vi.advanceTimersByTimeAsync(16 * 3);
+        expect(scroll).toHaveBeenCalledTimes(2);
+    });
+
     it("scrolls to a URL target that fails to load", async () => {
         fetchItem.mockRejectedValue(new TypeError("Failed to fetch"));
         vi.mocked(fetchCollectionDetails).mockRejectedValue(new TypeError("Failed to fetch"));
