@@ -1,6 +1,8 @@
 import errno
 import os
 import tempfile
+import time
+import tracemalloc
 from enum import Enum
 from io import (
     BytesIO,
@@ -259,3 +261,69 @@ def test_to_content_disposition(target, expected_substring):
 )
 def test_url_without_userinfo(url, expected):
     assert util.url_without_userinfo(url) == expected
+
+
+@pytest.mark.parametrize(
+    "text,url,expected",
+    [
+        ("port: 'secret@example.org'", "https://user:secret@example.org/a", "port: '***@example.org'"),
+        ("port: 'ret@example.org'", "https://user:sec:ret@example.org/a", "port: '***@example.org'"),
+        ("port: 'sec ret@example.org'", "https://user:sec%20ret@example.org/a", "port: '***@example.org'"),
+        ("port: 'sec/ret@example.org'", "https://user:sec%2Fret@example.org/a", "port: '***@example.org'"),
+        ("port: 'sec@ret@example.org'", "https://user:sec%40ret@example.org/a", "port: '***@example.org'"),
+        ("port: 'sec'(,ret@example.org'", "https://user:sec'(,ret@example.org/a", "port: '***@example.org'"),
+        ("for url: https://user:secret@example.org/a", "https://example.org/a", "for url: https://***@example.org/a"),
+        ("HTTP Error 404: Not Found", "https://user:secret@example.org/a", "HTTP Error 404: Not Found"),
+        ("https://example.org/a", "https://example.org/a", "https://example.org/a"),
+        ("port: 'b c@example.org'", "https://user:a:b%20c@example.org/a", "port: '***@example.org'"),
+        # Any text up to an "@" counts as userinfo, so an e-mail address in the reason is masked too.
+        ("no mail for a@b.org", "https://example.org/a", "no mail for ***@b.org"),
+    ],
+)
+def test_mask_userinfo_fragments(text, url, expected):
+    assert util.mask_userinfo_fragments(text, url) == expected
+
+
+def _best_cpu_seconds(func, *args):
+    best = float("inf")
+    for _ in range(3):
+        start = time.process_time()
+        func(*args)
+        best = min(best, time.process_time() - start)
+    return best
+
+
+@pytest.mark.parametrize(
+    "text,url",
+    [
+        ("x" * 100_000, "https://user:secret@example.org/a"),
+        ("a@b " * 25_000, "https://user:secret@example.org/a"),
+        ("a/" * 50_000, "https://user:secret@example.org/a"),
+        ("a" * 100_000, f"https://user:{'a' * 50_000}b@example.org/a"),
+        (f"port: '{':' * 4000}@example.org'", f"https://{':' * 4000}@example.org/a"),
+    ],
+    ids=["long-token", "many-at-tokens", "many-slashes", "long-userinfo", "many-colons"],
+)
+def test_mask_userinfo_fragments_is_linear(text, url):
+    assert _best_cpu_seconds(util.mask_userinfo_fragments, text, url) < 0.05
+
+
+def test_mask_userinfo_fragments_memory_is_bounded():
+    url = f"https://user{':x' * 4000}@example.org/a"
+    tracemalloc.start()
+    try:
+        util.mask_userinfo_fragments(f"port: 'x@example.org' {'y' * 10_000}", url)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 1_000_000
+
+
+def test_mask_userinfo_fragments_masks_before_truncating():
+    max_length = util.MASKED_TEXT_MAX_LENGTH
+    # The secret starts just before the cut, so truncating first would leave part of it unmasked.
+    text = f"{'p' * (max_length - 4)} secret@example.org"
+    masked = util.mask_userinfo_fragments(text, "https://example.org/a")
+    assert "sec" not in masked
+    assert masked.endswith(" [truncated]")
+    assert len(masked) == max_length + len(" [truncated]")
