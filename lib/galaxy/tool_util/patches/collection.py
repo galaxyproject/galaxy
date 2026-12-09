@@ -6,6 +6,7 @@ import os
 import re
 import stat
 import threading
+from collections.abc import Hashable
 from dataclasses import dataclass
 from typing import (
     Any,
@@ -100,6 +101,9 @@ class _UniqueKeyLoader(yaml.SafeLoader):
         seen = set()
         for key_node, _ in node.value:
             key = self.construct_object(key_node, deep=deep)
+            if not isinstance(key, Hashable):
+                # left to the base loader, which refuses it with its own "found unhashable key" error
+                continue
             if key in seen:
                 raise yaml.constructor.ConstructorError(None, None, f"duplicate key {key!r}", key_node.start_mark)
             seen.add(key)

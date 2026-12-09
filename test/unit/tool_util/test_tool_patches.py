@@ -3471,6 +3471,18 @@ def test_unknown_collection_format_is_skipped(tmp_path: Path, caplog: pytest.Log
     assert len(errors) == 2 and "format_version" in errors[0]
 
 
+def test_collection_file_with_an_unhashable_key_is_skipped(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    bad = write_collection(tmp_path / "bad", {LOCAL_PROBE: security_doc(QUOTE_LABEL)})
+    with open(bad / "collection.yml", "a") as f:
+        f.write("? [a]\n: b\n")
+    good = write_collection(tmp_path / "good", {LOCAL_PROBE: security_doc(QUOTE_LABEL)}, name="good")
+    with caplog.at_level(logging.ERROR, logger="galaxy.tool_util.patches"):
+        db = load_db(bad, good)
+    assert [c.name for c in db.collections_summary().collections] == ["good"]
+    (error,) = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
+    assert "can't read collection.yml" in error and "found unhashable key" in error
+
+
 @pytest.mark.parametrize(
     "codes",
     [
@@ -3510,6 +3522,7 @@ def test_codes_file_with_a_wrongly_typed_entry_leaves_out_only_that_entry(
         pytest.param(yaml.safe_dump({"format_version": 1}), id="no_codes"),
         pytest.param(yaml.safe_dump({"format_version": 1, "codes": ["partial_fix"]}), id="codes_not_a_mapping"),
         pytest.param(yaml.safe_dump({"format_version": 2, "codes": CODES}), id="format_version"),
+        pytest.param("format_version: 1\ncodes:\n  ? [partial_fix]\n  : {}\n", id="unhashable_key"),
     ],
 )
 def test_unusable_codes_file_reads_as_absent(tmp_path: Path, content: str, caplog: pytest.LogCaptureFixture) -> None:
@@ -3802,6 +3815,27 @@ def test_duplicate_yaml_keys_reject_the_file(tmp_path: Path, probe: XmlToolSourc
     db = load_db(write_collection(tmp_path / "c", {LOCAL_PROBE: doc}))
     patched = db.apply_patches(probe)
     assert patched is probe and patched.patch_state is not None and patched.patch_state.states == []
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        pytest.param("[a]", id="sequence"),
+        pytest.param("{a: b}", id="mapping"),
+        pytest.param("!!set {a}", id="set"),
+    ],
+)
+def test_unhashable_yaml_keys_reject_the_file(
+    tmp_path: Path, probe: XmlToolSource, key: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    doc = yaml.safe_dump(security_doc(QUOTE_LABEL)) + f"metadata:\n  ? {key}\n  : b\n"
+    with caplog.at_level(logging.ERROR, logger="galaxy.tool_util.patches"):
+        db = load_db(write_collection(tmp_path / "c", {LOCAL_PROBE: doc}))
+        patched = db.apply_patches(probe)
+    assert patched is probe and patched.patch_state is not None and patched.patch_state.states == []
+    (error,) = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
+    assert error.startswith(f"tool patches: test-patches: patches/{LOCAL_PROBE} is invalid, skipped: ")
+    assert "found unhashable key" in error
 
 
 # --- script_sha256 guards and the advisories of applied units ---
