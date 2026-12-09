@@ -245,7 +245,9 @@ class TestPerUserObjectStoreIntegration(BaseUserObjectStoreIntegration):
             index_response = self.dataset_populator._get("object_store_instances")
             index_response.raise_for_status()
             assert uuid not in [instance["uuid"] for instance in index_response.json()]
-            assert object_store_id not in self.dataset_populator.selectable_object_store_ids()
+            # still listed so datasets stored in it keep their storage label
+            selectable = {s["object_store_id"]: s for s in self.dataset_populator.selectable_object_stores()}
+            assert selectable[object_store_id]["purged"] is True
 
             # new outputs can no longer be directed to the purged object store ...
             hda1_input = {"src": "hda", "id": output["id"]}
