@@ -1213,6 +1213,9 @@ class SelectToolParameter(ToolParameter):
     # A stored string is a single selected option. Subclasses that parse separated
     # strings in from_json leave stored strings to from_json instead.
     stored_string_is_single_option: bool = True
+    # A required single select with no option marked selected starts on its first option.
+    # Workflow parameter inputs turn this off: their only preselection is the declared default.
+    default_to_first_option: bool = True
 
     def __init__(self, tool: Optional["Tool"], input_source, context=None):
         input_source = ensure_input_source(input_source)
@@ -1454,7 +1457,7 @@ class SelectToolParameter(ToolParameter):
             return None
         value = [option.value for option in options if option.selected]
         if len(value) == 0:
-            if not self.optional and not self.multiple and options:
+            if self.default_to_first_option and not self.optional and not self.multiple and options:
                 # Nothing selected, but not optional and not a multiple select, with some values,
                 # so we have to default to something (the HTML form will anyway)
                 value2: str | list[str] | None = options[0].value
@@ -1518,6 +1521,8 @@ class SelectToolParameter(ToolParameter):
         d["display"] = self.display
         d["multiple"] = self.multiple
         d["textable"] = is_runtime_context(trans, other_values)
+        if not self.default_to_first_option:
+            d["default_to_first_option"] = False
         return d
 
     def validate(self, value, trans: "ProvidesHistoryContext | None" = None):

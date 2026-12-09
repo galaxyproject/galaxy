@@ -729,6 +729,7 @@ onBeforeMount(() => {
                             :sync-with-graph="showGraph"
                             :active-node-id="computedActiveNodeId"
                             workflow-run
+                            validate-on-load
                             :steps-not-matching-request="stepsNotMatchingRequest"
                             @onChange="onChange"
                             @onValidation="onValidation"
