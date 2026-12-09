@@ -69,6 +69,48 @@ def _set_geojson_meta(tmp_path, content):
             ["id"],
             ["int"],
         ),
+        (
+            {
+                "properties": {"title": "x"},
+                "geometry": {"type": "Polygon"},
+                "features": [{"type": "Feature", "geometry": None, "properties": {"id": 1}}],
+                "type": "FeatureCollection",
+            },
+            [],
+            ["id"],
+            ["int"],
+        ),
+        (
+            {
+                "type": "FeatureCollection",
+                "features": [
+                    {"type": "Feature", "geometry": None, "properties": {"site": {"name": "a", "depth": 3}, "id": 1}},
+                    {"type": "Feature", "geometry": None, "properties": {"site": None, "id": 2}},
+                ],
+            },
+            [],
+            ["site", "id"],
+            ["str", "int"],
+        ),
+        (
+            {"features": [{"type": "Feature", "geometry": {"type": "Point"}, "properties": {"id": 1}}]},
+            [],
+            [],
+            [],
+        ),
+        (
+            {
+                "type": "Feature",
+                "geometry": {"type": "Point", "coordinates": [0, 0]},
+                "properties": {"id": 1},
+                "features": [{"type": "Feature", "geometry": {"type": "Polygon"}, "properties": {"name": "b"}}],
+            },
+            ["Point"],
+            ["id"],
+            ["int"],
+        ),
+        ({"type": "Feature", "geometry": None, "properties": "Point"}, [], [], []),
+        ({"type": "Feature", "geometry": {"type": {"name": "a"}}, "properties": None}, [], [], []),
         ({"type": "Point", "coordinates": [0, 0]}, ["Point"], [], []),
         (
             {"type": "GeometryCollection", "geometries": [{"type": "Point", "coordinates": [0, 0]}]},

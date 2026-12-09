@@ -689,8 +689,8 @@ GEOJSON_GEOMETRY_TYPES = (
     "Point",
     "Polygon",
 )
-GEOJSON_GEOMETRY_PATHS = ("type", "geometry.type", "features.item.geometry.type")
-GEOJSON_PROPERTIES_PATHS = ("properties", "features.item.properties")
+GEOJSON_GEOMETRY_TYPE_PATHS = {"geometry.type": "Feature", "features.item.geometry.type": "FeatureCollection"}
+GEOJSON_PROPERTIES_PATHS = {"properties": "Feature", "features.item.properties": "FeatureCollection"}
 GEOJSON_PROPERTY_TYPE_ORDER = ("int", "float", "list", "str")
 
 
@@ -741,25 +741,38 @@ class GeoJson(Json):
         """
         super().set_meta(dataset, overwrite=overwrite, **kwd)
         if dataset.has_data():
-            geometry_types = set()
-            property_types: dict[str, set[str]] = {}
-            property_name = None
+            document_type = ""
+            geometry_types_by_document: dict[str, set[str]] = {"Feature": set(), "FeatureCollection": set()}
+            property_types_by_document: dict[str, dict[str, set[str]]] = {"Feature": {}, "FeatureCollection": {}}
+            value_types = None
             try:
                 with open(dataset.get_file_name(), "rb") as fh:
                     for prefix, event, value in ijson.parse(fh):
-                        if property_name is not None:
+                        if value_types is not None:
                             if event == "number":
-                                property_types[property_name].add("int" if isinstance(value, int) else "float")
+                                value_types.add("int" if isinstance(value, int) else "float")
                             elif event == "start_array":
-                                property_types[property_name].add("list")
+                                value_types.add("list")
                             elif event != "null":
-                                property_types[property_name].add("str")
-                            property_name = None
-                        if event == "string" and prefix in GEOJSON_GEOMETRY_PATHS and value in GEOJSON_GEOMETRY_TYPES:
-                            geometry_types.add(value)
+                                value_types.add("str")
+                            value_types = None
+                        if event == "string" and prefix == "type":
+                            document_type = value
+                        elif (
+                            event == "string"
+                            and prefix in GEOJSON_GEOMETRY_TYPE_PATHS
+                            and value in GEOJSON_GEOMETRY_TYPES
+                        ):
+                            geometry_types_by_document[GEOJSON_GEOMETRY_TYPE_PATHS[prefix]].add(value)
                         elif event == "map_key" and prefix in GEOJSON_PROPERTIES_PATHS:
-                            property_types.setdefault(value, set())
-                            property_name = value
+                            document = GEOJSON_PROPERTIES_PATHS[prefix]
+                            value_types = property_types_by_document[document].setdefault(value, set())
+                if document_type in GEOJSON_GEOMETRY_TYPES:
+                    geometry_types = {document_type}
+                    property_types: dict[str, set[str]] = {}
+                else:
+                    geometry_types = geometry_types_by_document.get(document_type, set())
+                    property_types = property_types_by_document.get(document_type, {})
                 dataset.metadata.geometry_types = sorted(geometry_types)
                 dataset.metadata.property_names = list(property_types)
                 dataset.metadata.property_types = [
