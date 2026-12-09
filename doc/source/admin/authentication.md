@@ -113,11 +113,30 @@ To set this up:
 2. At the IdP, turn on passkeys and/or a second factor for the client Galaxy uses, in the way the IdP documents. Where the IdP supports it, require verified e-mail addresses, because Galaxy matches IdP users to existing accounts by e-mail address.
 3. Optionally request a specific authentication level with `acr_values`, as shown in [Authorization request parameters](#authorization-request-parameters). The IdP has to enforce the result, since Galaxy does not check the `acr` claim.
 
-Keep in mind what this does not cover:
+#### Making two-step login required
 
-- **Local login and API keys.** While password login is enabled, users can still log in with their Galaxy password and no second factor. Galaxy API keys do not involve the IdP either. `disable_local_accounts: true` in `galaxy.yml` needs at least one configured OIDC provider. It hides the password form and turns off local registration, but the server still accepts passwords at `/user/login` and `/api/authenticate/baseauth`, and `/user/reset_password` still sends reset links when SMTP is configured. To make the server reject passwords, also set `config/auth_conf.xml` to `<auth></auth>`. With no authenticators configured, every password check fails. This has a side effect: with exactly one OIDC provider and no authenticators, a first OIDC login is linked automatically to the existing account with the same e-mail address, and when `enable_account_interface` is false, e-mail address and public name are synced from the IdP. `prefer_oidc_login: true` only moves the OIDC option to the front of the login page. API requests that send an IdP access token as `Authorization: Bearer <token>` are accepted only if the token's JWT carries the `<oidc_scope_prefix>:*` scope (see `oidc_scope_prefix` in `galaxy.yml`) and the user has logged in through that provider once. Such a token works for as long as it is valid, so the IdP's token lifetimes apply.
-- **Existing accounts.** An OIDC login whose e-mail address matches an existing Galaxy account is linked to it, either automatically when there is a single OIDC provider and no authenticators in `auth_conf.xml` (the default configuration includes the `localdb` authenticator), or after the user logs in to that account and confirms the link. See [Removing or replacing an OIDC provider](#removing-or-replacing-an-oidc-provider) for the details. Plan this step before disabling local accounts.
-- **Logout.** By default, logging out of Galaxy leaves the user's IdP session intact. Set `enable_idp_logout` for the provider in `oidc_backends_config_file` to also end it.
+Passkeys and second factors are only enforced for users who log in through the IdP. As long as password login is enabled, users can also log in with their Galaxy password and no second factor. To make the IdP the only way to log in, set this in `galaxy.yml`:
+
+```yaml
+galaxy:
+  disable_local_accounts: true
+  prefer_oidc_login: true
+```
+
+And replace the authenticators in `config/auth_conf.xml` with an empty list:
+
+```xml
+<auth></auth>
+```
+
+What each setting does:
+
+- `disable_local_accounts: true` hides the password form on the login page and turns off local registration. It needs at least one configured OIDC provider.
+- `<auth></auth>` configures no authenticators, so the server rejects every password check. This covers `/user/login` and `/api/authenticate/baseauth`. `disable_local_accounts` alone does not do this: the server still accepts passwords at those endpoints, and `/user/reset_password` still sends reset links when SMTP is configured.
+- With exactly one OIDC provider and no authenticators, a first OIDC login is linked automatically to the existing account with the same e-mail address. When `enable_account_interface` is false, e-mail address and public name are also synced from the IdP. With the default `localdb` authenticator, or with several providers, users instead log in to their existing account and confirm the link (see [Removing or replacing an OIDC provider](#removing-or-replacing-an-oidc-provider)). Plan the account linking before you disable local accounts.
+- `prefer_oidc_login: true` moves the OIDC option to the front of the login page. It does not change which logins the server accepts.
+- API keys do not involve the IdP. API requests that send an IdP access token as `Authorization: Bearer <token>` are accepted only if the token's JWT carries the `<oidc_scope_prefix>:*` scope (see `oidc_scope_prefix` in `galaxy.yml`) and the user has logged in through that provider once. Such a token works for as long as it is valid, so the IdP's token lifetimes apply.
+- `enable_idp_logout` is set per provider in `oidc_backends_config_file`. By default, logging out of Galaxy leaves the user's IdP session intact. With `enable_idp_logout`, the IdP session ends too.
 
 ## Sending users back to another site after login
 
