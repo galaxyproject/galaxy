@@ -4,6 +4,7 @@ import axios from "axios";
 import {
     faBell,
     faBroadcastTower,
+    faBullhorn,
     faCubes,
     faFile,
     faHdd,
@@ -24,6 +25,7 @@ import { getUserPreferencesModel } from "@/components/User/UserPreferencesModel"
 import { useConfig } from "@/composables/config";
 import { useConfirmDialog } from "@/composables/confirmDialog";
 import { useToast } from "@/composables/toast";
+import { useEventTargetTemplatesStore } from "@/stores/eventTargetTemplatesStore";
 import { useFileSourceTemplatesStore } from "@/stores/fileSourceTemplatesStore";
 import { useObjectStoreTemplatesStore } from "@/stores/objectStoreTemplatesStore";
 import localize from "@/utils/localization";
@@ -52,6 +54,7 @@ const { config, isConfigLoaded } = useConfig();
 
 const objectStoreTemplatesStore = useObjectStoreTemplatesStore();
 const fileSourceTemplatesStore = useFileSourceTemplatesStore();
+const eventTargetTemplatesStore = useEventTargetTemplatesStore();
 
 const Toast = useToast();
 
@@ -162,6 +165,7 @@ onMounted(async () => {
 
     objectStoreTemplatesStore.ensureTemplates();
     fileSourceTemplatesStore.ensureTemplates();
+    eventTargetTemplatesStore.ensureTemplates();
 });
 </script>
 
@@ -299,6 +303,19 @@ onMounted(async () => {
                         )
                     "
                     to="/file_source_instances/index" />
+
+                <UserPreferencesElement
+                    v-if="eventTargetTemplatesStore.hasTemplates"
+                    id="manage-event-targets"
+                    class="manage-event-targets"
+                    :icon="faBullhorn"
+                    :title="localize('Manage Event Targets')"
+                    :description="
+                        localize(
+                            'Add, remove, or update the places Galaxy sends events to, such as webhooks or GitHub repositories, when your workflows finish.',
+                        )
+                    "
+                    to="/event_target_instances/index" />
             </div>
 
             <div class="d-flex flex-wrap mb-4 user-preferences-cards">
