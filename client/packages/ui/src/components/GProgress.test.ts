@@ -355,4 +355,15 @@ describe("GProgress", () => {
             true,
         );
     });
+
+    it("leaves the fill end unmarked in a borderless track", () => {
+        const bar = (borderless: boolean) =>
+            mountStacked(`
+                <GProgress :max="100" :borderless="${borderless}" :show-progress="false">
+                    <GProgressBar :value="40" variant="success" />
+                </GProgress>`).get('[role="progressbar"]');
+
+        expect(bar(false).classes("g-progress-bar-marked")).toBe(true);
+        expect(bar(true).classes("g-progress-bar-marked")).toBe(false);
+    });
 });

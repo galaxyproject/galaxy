@@ -15,6 +15,7 @@ export interface ProgressContext {
     showProgress: ComputedRef<boolean | undefined>;
     showValue: ComputedRef<boolean | undefined>;
     precision: ComputedRef<number>;
+    borderless: ComputedRef<boolean>;
 }
 
 export const progressKey: InjectionKey<ProgressContext> = Symbol("g-progress");

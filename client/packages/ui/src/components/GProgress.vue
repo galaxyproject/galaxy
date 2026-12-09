@@ -37,7 +37,7 @@ interface Props {
     precision?: number | string;
     /** Track height, as a CSS length */
     height?: string;
-    /** Drop the track outline, so the fill is as tall as `height`; for thin decorative bars such as countdowns */
+    /** Plain track: no outline, so the fill is as tall as `height`, and no end marker on the fills; for thin bars and bars with text laid over them */
     borderless?: boolean;
     /** Accessible name: of the single bar, or of the group of stacked bars */
     ariaLabel?: string;
@@ -73,6 +73,7 @@ provide(progressKey, {
     animated: computed(() => props.animated),
     showProgress: computed(() => props.showProgress),
     showValue: computed(() => props.showValue),
+    borderless: computed(() => props.borderless),
     precision: computed(() => Math.max(Math.floor(toNumber(props.precision, 0)), 0)),
 });
 </script>

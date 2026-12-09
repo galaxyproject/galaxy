@@ -8,7 +8,7 @@
  * Content, by priority: the default slot, `label`, the value (`showValue`), the percentage. Bars
  * show their percentage by default because some fills fall below 3:1 against the track; set
  * `:show-progress="false"` only where text has no room or the value is shown nearby; those fills
- * then mark their end. Below 5% of `max` the percentage is dropped the same way, since it would be
+ * then mark their end, unless the GProgress is `borderless`. Below 5% of `max` the percentage is dropped the same way, since it would be
  * clipped; `aria-valuenow` still carries the value. A bar with no fill renders no content.
  * `subtle` fills are paler than the track, so give such a bar its value in text or `aria-label`.
  */
@@ -98,7 +98,8 @@ const needsMarker = computed(
         VARIANTS_BELOW_TRACK_CONTRAST.includes(variant.value) &&
         percent.value > 0 &&
         percent.value < 100 &&
-        !text.value,
+        !text.value &&
+        !progress?.borderless.value,
 );
 
 const classes = computed(() => ({
