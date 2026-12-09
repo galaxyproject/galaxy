@@ -14,7 +14,8 @@
                 aria-label="Time until this message closes"
                 class="mt-1"
                 height="4px"
-                variant="info"
+                borderless
+                variant="primary"
                 :max="dismissSecs"
                 :show-progress="false"
                 :value="dismissCountDown" />
