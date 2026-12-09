@@ -10,6 +10,7 @@
  * `:show-progress="false"` only where text has no room or the value is shown nearby; those fills
  * then mark their end. Below 5% of `max` the percentage is dropped the same way, since it would be
  * clipped; `aria-valuenow` still carries the value. A bar with no fill renders no content.
+ * `subtle` fills are paler than the track, so give such a bar its value in text or `aria-label`.
  */
 
 import { computed, inject } from "vue";
@@ -26,6 +27,8 @@ interface Props {
     variant?: ProgressVariant;
     /** Visible text, also announced as aria-valuetext */
     label?: string;
+    /** Pale fill under dark text, for a note laid over the bar; its end is not marked */
+    subtle?: boolean;
     /** Diagonal stripes */
     striped?: boolean;
     /** Moving stripes (implies striped); still under prefers-reduced-motion */
@@ -48,6 +51,7 @@ const props = withDefaults(defineProps<Props>(), {
     max: undefined,
     variant: undefined,
     label: undefined,
+    subtle: undefined,
     striped: undefined,
     animated: undefined,
     showProgress: undefined,
@@ -70,6 +74,7 @@ const width = computed(() => `${Math.min(Math.max(percent.value, 0), 100)}%`);
 const valueNow = computed(() => Math.min(Math.max(value.value, 0), max.value).toFixed(precision.value));
 
 const variant = computed(() => props.variant ?? progress?.variant.value ?? "primary");
+const subtle = computed(() => props.subtle ?? progress?.subtle.value ?? false);
 const animated = computed(() => props.animated ?? progress?.animated.value ?? false);
 const striped = computed(() => animated.value || (props.striped ?? progress?.striped.value ?? false));
 
@@ -89,6 +94,7 @@ const text = computed(() => {
 
 const needsMarker = computed(
     () =>
+        !subtle.value &&
         VARIANTS_BELOW_TRACK_CONTRAST.includes(variant.value) &&
         percent.value > 0 &&
         percent.value < 100 &&
@@ -97,6 +103,7 @@ const needsMarker = computed(
 
 const classes = computed(() => ({
     [prefix(variant.value)]: true,
+    "g-progress-bar-subtle": subtle.value,
     "g-progress-bar-striped": striped.value,
     "g-progress-bar-animated": animated.value,
     "g-progress-bar-empty": percent.value <= 0,
@@ -167,6 +174,40 @@ const classes = computed(() => ({
     &.g-dark {
         background-color: var(--color-grey-800);
         --g-progress-stripe: rgb(100% 100% 100% / 0.15);
+    }
+
+    // Pale fills under grey-900 text or a note: grey-900 reaches 4.5:1 on each
+    &.g-progress-bar-subtle {
+        color: var(--color-grey-900);
+
+        &.g-primary {
+            background-color: var(--color-blue-300);
+        }
+
+        &.g-secondary {
+            background-color: var(--color-grey-300);
+        }
+
+        &.g-success {
+            background-color: var(--color-green-300);
+        }
+
+        &.g-danger {
+            background-color: var(--color-red-300);
+        }
+
+        &.g-warning {
+            background-color: var(--color-orange-300);
+        }
+
+        &.g-info {
+            background-color: var(--color-blue-200);
+        }
+
+        &.g-dark {
+            background-color: var(--color-grey-400);
+            --g-progress-stripe: rgb(0% 0% 0% / 0.15);
+        }
     }
 
     &.g-progress-bar-marked {

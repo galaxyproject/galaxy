@@ -3,7 +3,7 @@
  * Progress track. With `value` and no content it shows one bar and gives it `ariaLabel` /
  * `ariaLabelledby`; with GProgressBar children the bars stack in one track against its `max`, and
  * the track becomes a labelled group. Bars take `max`, `variant`, `striped`, `animated`,
- * `showProgress`, `showValue` and `precision` from here unless they set their own.
+ * `showProgress`, `showValue`, `subtle` and `precision` from here unless they set their own.
  *
  * Attributes such as `class` land on the track.
  */
@@ -23,6 +23,8 @@ interface Props {
     variant?: ProgressVariant;
     /** Visible text of the single bar, also announced as aria-valuetext */
     label?: string;
+    /** Pale fills for bars that sit behind dark text, such as a note laid over the bar */
+    subtle?: boolean;
     /** Diagonal stripes */
     striped?: boolean;
     /** Moving stripes (implies striped); still under prefers-reduced-motion */
@@ -48,6 +50,7 @@ const props = withDefaults(defineProps<Props>(), {
     max: 100,
     variant: undefined,
     label: undefined,
+    subtle: false,
     showProgress: undefined,
     showValue: undefined,
     precision: 0,
@@ -65,6 +68,7 @@ const max = computed(() => {
 provide(progressKey, {
     max,
     variant: computed(() => props.variant),
+    subtle: computed(() => props.subtle),
     striped: computed(() => props.striped),
     animated: computed(() => props.animated),
     showProgress: computed(() => props.showProgress),

@@ -312,6 +312,27 @@ describe("GProgress", () => {
         expect(mount(GProgressBar, { props: { ...options, showValue: true } }).text()).toBe("1");
     });
 
+    it("shows pale fills with dark text on subtle bars, from the progress or the bar", () => {
+        const wrapper = mountStacked(`
+            <GProgress :max="10" subtle>
+                <GProgressBar :value="2" variant="danger" />
+                <GProgressBar :value="3" variant="success" :subtle="false" />
+            </GProgress>`);
+        const [inherits, own] = bars(wrapper);
+
+        expect(inherits!.classes("g-progress-bar-subtle")).toBe(true);
+        expect(own!.classes("g-progress-bar-subtle")).toBe(false);
+        expect(mount(GProgressBar, { props: { value: 5, subtle: true } }).classes("g-progress-bar-subtle")).toBe(true);
+        expect(mount(GProgressBar, { props: { value: 5 } }).classes("g-progress-bar-subtle")).toBe(false);
+    });
+
+    it("leaves the fill end of a subtle bar unmarked", () => {
+        const props = { value: 40, variant: "success" as const, showProgress: false };
+
+        expect(mount(GProgressBar, { props }).classes("g-progress-bar-marked")).toBe(true);
+        expect(mount(GProgressBar, { props: { ...props, subtle: true } }).classes("g-progress-bar-marked")).toBe(false);
+    });
+
     it("renders no content in a bar with no fill", () => {
         for (const props of [{}, { showValue: true }, { label: "None" }]) {
             expect(mount(GProgressBar, { props: { value: 0, ...props } }).text()).toBe("");
