@@ -97,9 +97,11 @@ def public_galaxy_url(config: GalaxyAppConfiguration) -> str | None:
     """The URL users reach this Galaxy at, for notifications sent outside a request.
 
     ``galaxy_infrastructure_url`` is how jobs and containers reach Galaxy, which can be an
-    internal address, so it is only used when ``instance_access_url`` is not set.
+    internal address, so it is only used when ``instance_access_url`` is not set. Email templates
+    append paths to it, so it has no trailing slash.
     """
-    return config.instance_access_url or config.galaxy_infrastructure_url
+    url = config.instance_access_url or config.galaxy_infrastructure_url
+    return url.rstrip("/") if url else None
 
 
 class CleanupResultSummary(NamedTuple):
