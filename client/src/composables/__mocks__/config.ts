@@ -14,7 +14,6 @@ const defaultConfig = {
     enable_user_invocation_error_reports: true,
     server_mail_configured: false,
     show_welcome_with_login: false,
-    support_url: "",
     terms_url: "",
     welcome_url: "",
     citation_bibtex: "",

@@ -16,7 +16,6 @@ import EmailReportForm from "../Common/EmailReportForm.vue";
 import InvocationMessageView from "./InvocationMessage.vue";
 import WorkflowInvocationStep from "./WorkflowInvocationStep.vue";
 import GAlert from "@/components/BaseComponents/GAlert.vue";
-import ExternalLink from "@/components/ExternalLink.vue";
 
 const props = defineProps<{
     invocationId: string;
@@ -152,14 +151,5 @@ async function submit(message: string): Promise<string[][] | undefined> {
             class="mt-3"
             require-login
             :submit="submit" />
-        <p v-else-if="isConfigLoaded" class="mt-3" data-description="error-reporting-disabled">
-            <span v-localize>
-                Error reporting is not configured for this Galaxy instance. Please contact the instance administrators
-                for assistance.
-            </span>
-            <ExternalLink v-if="config.support_url" :href="config.support_url">
-                <span v-localize>Get Support</span>
-            </ExternalLink>
-        </p>
     </div>
 </template>
