@@ -86,7 +86,7 @@ const variant = computed(() => {
 <template>
     <div v-g-tooltip.hover.bottom="{ title: quotaTitle }" class="quota-meter d-flex align-items-center">
         <BLink :id="LINK_ID" class="quota-progress" :to="quotaLink" data-description="storage dashboard link">
-            <GProgress :max="100" :show-progress="false">
+            <GProgress :max="100" borderless :show-progress="false">
                 <GProgressBar
                     aria-label="Quota usage"
                     :aria-valuetext="barValueText"

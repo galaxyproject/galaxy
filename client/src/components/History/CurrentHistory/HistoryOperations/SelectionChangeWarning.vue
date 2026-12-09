@@ -52,7 +52,7 @@ watch(
             aria-label="Time left before this notice closes"
             height="4px"
             borderless
-            variant="info"
+            variant="primary"
             :max="dismissSecs"
             :show-progress="false"
             :value="dismissCountDown" />
