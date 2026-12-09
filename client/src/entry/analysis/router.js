@@ -32,6 +32,11 @@ import DatasetList from "@/components/Dataset/DatasetList.vue";
 import DatasetView from "@/components/Dataset/DatasetView.vue";
 import DatasetDetails from "@/components/DatasetInformation/DatasetDetails.vue";
 import RecentDownloads from "@/components/Downloads/RecentDownloads.vue";
+import CreateEventTargetInstance from "@/components/EventTargets/Instances/CreateInstance.vue";
+import EditEventTargetInstance from "@/components/EventTargets/Instances/EditInstance.vue";
+import ManageEventTargetIndex from "@/components/EventTargets/Instances/ManageIndex.vue";
+import UpgradeEventTargetInstance from "@/components/EventTargets/Instances/UpgradeInstance.vue";
+import CreateUserEventTarget from "@/components/EventTargets/Templates/CreateUserEventTarget.vue";
 import CreateFileSourceInstance from "@/components/FileSources/Instances/CreateInstance.vue";
 import EditFileSourceInstance from "@/components/FileSources/Instances/EditInstance.vue";
 import ManageFileSourceIndex from "@/components/FileSources/Instances/ManageIndex.vue";
@@ -492,6 +497,35 @@ export function getRouter(Galaxy) {
                         path: "object_store_templates/:templateId/new",
                         component: CreateObjectStoreInstance,
                         props: true,
+                    },
+                    {
+                        path: "event_target_instances/create",
+                        component: CreateUserEventTarget,
+                    },
+                    {
+                        path: "event_target_instances/index",
+                        component: ManageEventTargetIndex,
+                        props: (route) => {
+                            return { message: route.query["message"] };
+                        },
+                    },
+                    {
+                        path: "event_target_instances/:instanceId/edit",
+                        component: EditEventTargetInstance,
+                        props: true,
+                    },
+                    {
+                        path: "event_target_instances/:instanceId/upgrade",
+                        component: UpgradeEventTargetInstance,
+                        props: true,
+                    },
+                    {
+                        path: "event_target_templates/:templateId/new",
+                        component: CreateEventTargetInstance,
+                        props: (route) => ({
+                            templateId: route.params.templateId,
+                            uuid: route.query.uuid,
+                        }),
                     },
                     {
                         path: "file_source_instances/create",
