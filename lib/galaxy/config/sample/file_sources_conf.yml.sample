@@ -135,6 +135,8 @@
   anon: false
   secret: "UHAJ6asd6asdhasd"
   key: "MCJU76agdt98GGFAROIP7"
+  # Some S3-compatible servers need a fixed way of addressing the bucket: "virtual" or "path".
+  # addressing_style: virtual
 
 - type: s3fs
   label: Genome Ark
