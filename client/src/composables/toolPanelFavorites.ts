@@ -44,8 +44,8 @@ export function useToolPanelFavorites(
     // Derived recent tools data
     const recentToolIds = computed(() => [...new Set(recentTools.value || [])]);
 
-    // The bulk tool list holds only the newest version of most tools; load the
-    // versions a favorite or recent tool refers to.
+    // The bulk tool list holds only the newest version of each tool; load the
+    // older versions a favorite or recent tool refers to.
     watch(
         () => [favoriteToolIds.value, recentToolIds.value, toolStore.allToolsLoaded] as const,
         ([favorites, recents]) => toolStore.fetchMissingTools([...favorites, ...recents]),

@@ -305,9 +305,10 @@ class TestToolBox(BaseToolBoxTestCase):
         latest = [entry["id"] for entry in self.toolbox.to_dict(mock_trans(), in_panel=False, latest_only=True)]
         assert latest == [f"{guid}/0.2"]
 
-    def test_to_dict_latest_only_keeps_versions_a_panel_places(self):
-        # A section holding an older version must still resolve: the client
-        # looks up the ids a panel view lists in the flat listing.
+    def test_panel_shows_newest_version_placed_in_another_section(self):
+        # An update installed into another section leaves the older version in
+        # its section; the panel shows the newest version in both, so the
+        # latest_only listing covers every tool the panel lists.
         self._init_tool()
         self._add_config(f"""<toolbox tool_path="{self.test_directory}">
     <section id="old" name="Old" version="">
@@ -319,10 +320,23 @@ class TestToolBox(BaseToolBoxTestCase):
 </toolbox>""")
         self._setup_two_versions()
         guid = "github.com/galaxyproject/example/test_tool"
-        assert self.toolbox.panel_view_tool_ids("default") == {f"{guid}/0.1", f"{guid}/0.2"}
+        trans = mock_trans()
 
-        latest = [entry["id"] for entry in self.toolbox.to_dict(mock_trans(), in_panel=False, latest_only=True)]
-        assert latest == [f"{guid}/0.1", f"{guid}/0.2"]
+        panel = self.toolbox.to_panel_view(trans, view="default")
+        assert panel["old"]["tools"] == [f"{guid}/0.2"]
+        assert panel["new"]["tools"] == [f"{guid}/0.2"]
+        latest = [entry["id"] for entry in self.toolbox.to_dict(trans, in_panel=False, latest_only=True)]
+        assert latest == [f"{guid}/0.2"]
+
+    def test_list_tools_by_id(self):
+        self._init_tool()
+        self._setup_two_versions_in_config(section=False)
+        self._setup_two_versions()
+        guid = "github.com/galaxyproject/example/test_tool"
+        trans = mock_trans()
+
+        entries = self.toolbox.list_tools_by_id(trans, [f"{guid}/0.1", "not_installed", f"{guid}/0.1"])
+        assert entries == [self.toolbox.get_tool_to_dict(trans, self.toolbox.get_tool(f"{guid}/0.1"))]
 
     def test_tool_list_response(self):
         self._init_tool()

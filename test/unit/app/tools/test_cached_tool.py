@@ -914,7 +914,7 @@ def _registry_box():
     box._tool_to_dict_cache = {}
     box._tool_to_dict_cache_admin = {}
     box._tool_list_fragment_cache = {}
-    box._panel_view_referenced_tool_ids = None
+    box._newest_version_ids = None
     box._curated_tool_tags = None
     box._tool_edam_operations = None
     box._tool_edam_topics = None

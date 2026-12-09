@@ -205,6 +205,11 @@ ToolVersionPathParam: str = Path(
     description="The full version string defined on the Galaxy tool wrapper.",
 )
 ToolVersionQueryParam: str | None = Query(default=None, title="Tool Version", description="")
+ToolIdsQueryParam: list[str] | None = Query(
+    default=None,
+    title="Tool IDs",
+    description="Full ids of the tools to return, including the version of tool shed tools.",
+)
 ToolTypeQueryParam: str | None = Query(
     default=None,
     title="Tool Type",
@@ -578,6 +583,23 @@ class FetchTools:
         return self.service.data_inputs_by_tool_id(trans, tool_type=tool_type)
 
     @router.get(
+        "/api/tools/entries",
+        operation_id="tools__entries",
+        summary="Return the flat tool listing entries of the given tool ids.",
+        description=(
+            "Entries have the shape of `GET /api/tools?in_panel=false`. Ids of tools that are not installed or "
+            "that the user cannot see are left out. A client that loads the listing with `latest_only=true` "
+            "uses this to add the older tool versions that favorites or recently used tools refer to."
+        ),
+    )
+    def entries(
+        self,
+        trans: ProvidesHistoryContext = DependsOnTrans,
+        tool_ids: list[str] | None = ToolIdsQueryParam,
+    ) -> list[dict[str, Any]]:
+        return self.service.list_tools_by_id(trans, tool_ids or [])
+
+    @router.get(
         "/api/tools/{tool_id:path}/interop",
         operation_id="tools__interop",
         summary="Return Galaxy's meta model description of the tool's metadata, inputs, and outputs.",
@@ -628,8 +650,8 @@ class ToolsController(BaseGalaxyAPIController, UsesVisualizationMixin):
         :param tool_help: if true, include each tool's help as written (``help``)
                           and its format (``help_format``)
         :param latest_only: only with ``in_panel=false``: list each tool in its
-                            newest version only, plus any other version that a
-                            panel view places
+                            newest version only, the version the panel shows;
+                            ``GET /api/tools/entries`` returns other versions
 
         Note: When cached toolbox is enabled, search and flat listing use a
         pre-computed index for O(1) access instead of iterating over all tools.

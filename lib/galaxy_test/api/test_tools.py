@@ -174,6 +174,12 @@ class TestToolsApi(ApiTestCase, TestsTools):
         assert set(self.__tool_ids()) <= set(latest_ids)
         assert latest.headers["ETag"]
 
+    def test_tool_entries(self):
+        listing = {tool["id"]: tool for tool in self._get("tools", data=dict(in_panel=False)).json()}
+        response = self._get("tools/entries", data=dict(tool_ids=["upload1", "not_an_installed_tool", "cat1"]))
+        self._assert_status_code_is_ok(response)
+        assert response.json() == [listing["upload1"], listing["cat1"]]
+
     def test_latest_only_requires_flat_listing(self):
         response = self._get("tools", data=dict(latest_only=True))
         self._assert_status_code_is(response, 400)

@@ -829,6 +829,10 @@ class ToolsService(ServiceBase):
         """The flat tool listing as pre-serialized JSON and an ETag, see :meth:`list_tools`."""
         return trans.app.toolbox.tool_list_response(trans, latest_only=latest_only)
 
+    def list_tools_by_id(self, trans: ProvidesHistoryContext, tool_ids: list[str]) -> list[dict[str, Any]]:
+        """Flat listing entries for exactly ``tool_ids``, see :meth:`AbstractToolBox.list_tools_by_id`."""
+        return trans.app.toolbox.list_tools_by_id(trans, tool_ids)
+
     def search_tools(
         self,
         trans: ProvidesUserContext,

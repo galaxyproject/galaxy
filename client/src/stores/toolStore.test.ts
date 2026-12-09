@@ -2,6 +2,8 @@ import axios from "axios";
 import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { useServerMock } from "@/api/client/__mocks__";
+
 import { type Tool, useToolStore } from "./toolStore";
 
 vi.mock("axios", () => ({
@@ -13,6 +15,8 @@ vi.mock("axios", () => ({
 vi.mock("@/components/ToolsList/utilities", () => ({
     parseHelpForSummary: vi.fn(() => ""),
 }));
+
+const { server, http } = useServerMock();
 
 describe("toolStore", () => {
     beforeEach(() => {
@@ -131,26 +135,29 @@ describe("toolStore", () => {
         expect(store.getInteractiveTools()).toEqual([igv]);
     });
 
-    it("loads tool versions the bulk list leaves out, once each", async () => {
+    it("loads tool versions the bulk list leaves out in one request, once each", async () => {
         const latest = { id: "toolshed/repos/owner/fastqc/fastqc/0.2", name: "FastQC" } as Tool;
         const older = { id: "toolshed/repos/owner/fastqc/fastqc/0.1", name: "FastQC" } as Tool;
+        const requestedToolIds: string[][] = [];
+        server.use(
+            http.get("/api/tools/entries", ({ request, response }) => {
+                const toolIds = new URL(request.url).searchParams.getAll("tool_ids");
+                requestedToolIds.push(toolIds);
+                return response(200).json(toolIds.includes(older.id) ? [{ ...older }] : []);
+            }),
+        );
         const store = useToolStore();
 
         // Before the bulk list arrives every id would look missing.
         await store.fetchMissingTools([older.id]);
-        expect(axios.get).not.toHaveBeenCalled();
+        expect(requestedToolIds).toEqual([]);
 
-        vi.mocked(axios.get)
-            .mockResolvedValueOnce({ data: [latest] })
-            .mockResolvedValueOnce({ data: older })
-            .mockRejectedValueOnce(new Error("Not found"));
+        vi.mocked(axios.get).mockResolvedValueOnce({ data: [latest] });
         await store.fetchTools();
         await store.fetchMissingTools([latest.id, older.id, "uninstalled"]);
         await store.fetchMissingTools([older.id, "uninstalled"]);
 
-        expect(axios.get).toHaveBeenCalledTimes(3);
-        expect(axios.get).toHaveBeenCalledWith(expect.stringContaining(`api/tools/${older.id}`));
-        expect(axios.get).toHaveBeenCalledWith(expect.stringContaining("api/tools/uninstalled"));
+        expect(requestedToolIds).toEqual([[older.id, "uninstalled"]]);
         expect(store.getToolForId(older.id)).toEqual(older);
         expect(store.getToolForId(latest.id)).toEqual(latest);
     });

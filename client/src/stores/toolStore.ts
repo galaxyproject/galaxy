@@ -6,6 +6,7 @@ import axios, { type AxiosResponse } from "axios";
 import { defineStore } from "pinia";
 import { computed, type Ref, ref, shallowRef } from "vue";
 
+import { GalaxyApi } from "@/api";
 import {
     MY_PANEL_VIEW_DESCRIPTION,
     MY_PANEL_VIEW_ID,
@@ -17,6 +18,9 @@ import { parseHelpForSummary } from "@/components/ToolsList/utilities";
 import { useUserLocalStorage } from "@/composables/userLocalStorage";
 import { getAppRoot } from "@/onload/loadConfig";
 import { rethrowSimple } from "@/utils/simple-error";
+
+/** Tool ids per `GET /api/tools/entries` request, so the URL stays well below common server limits. */
+const TOOL_ENTRIES_BATCH_SIZE = 50;
 
 export type FilterValue = string | string[] | undefined;
 
@@ -347,6 +351,11 @@ export const useToolStore = defineStore("toolStore", () => {
      * a user favorited or ran recently. Does nothing until the bulk list is loaded,
      * since every id would look missing before that.
      */
+    /**
+     * Add the tool versions that `toolIds` name but the bulk list (newest
+     * versions only) leaves out, such as an older version a favorite refers to.
+     * Each id is requested at most once.
+     */
     async function fetchMissingTools(toolIds: string[]) {
         if (!allToolsLoaded.value) {
             return;
@@ -358,14 +367,25 @@ export const useToolStore = defineStore("toolStore", () => {
             return;
         }
         missing.forEach((toolId) => requestedMissingToolIds.add(toolId));
-        const responses = await Promise.allSettled(
-            missing.map((toolId) => axios.get<Tool>(`${getAppRoot()}api/tools/${toolId}`)),
+        const batches: string[][] = [];
+        for (let start = 0; start < missing.length; start += TOOL_ENTRIES_BATCH_SIZE) {
+            batches.push(missing.slice(start, start + TOOL_ENTRIES_BATCH_SIZE));
+        }
+        const responses = await Promise.all(
+            batches.map((toolIdsBatch) =>
+                GalaxyApi().GET("/api/tools/entries", { params: { query: { tool_ids: toolIdsBatch } } }),
+            ),
         );
         const loaded: Record<string, Tool> = {};
-        responses.forEach((response, index) => {
-            const toolId = missing[index];
-            if (response.status === "fulfilled" && toolId) {
-                loaded[toolId] = response.value.data;
+        responses.forEach(({ data, error }, index) => {
+            if (error) {
+                // Let a later call retry these ids.
+                batches[index]?.forEach((toolId) => requestedMissingToolIds.delete(toolId));
+                return;
+            }
+            for (const entry of data) {
+                const tool = entry as unknown as Tool;
+                loaded[tool.id] = tool;
             }
         });
         if (Object.keys(loaded).length > 0) {

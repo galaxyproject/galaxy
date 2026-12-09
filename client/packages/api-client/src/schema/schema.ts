@@ -5817,6 +5817,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tools/entries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Return the flat tool listing entries of the given tool ids.
+         * @description Entries have the shape of `GET /api/tools?in_panel=false`. Ids of tools that are not installed or that the user cannot see are left out. A client that loads the listing with `latest_only=true` uses this to add the older tool versions that favorites or recently used tools refer to.
+         */
+        get: operations["tools__entries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tools/fetch": {
         parameters: {
             query?: never;
@@ -52744,6 +52764,52 @@ export interface operations {
                     "application/json": {
                         [key: string]: components["schemas"]["ToolDataInput"][];
                     };
+                };
+            };
+            /** @description Request Error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExceptionModel"];
+                };
+            };
+            /** @description Server Error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExceptionModel"];
+                };
+            };
+        };
+    };
+    tools__entries: {
+        parameters: {
+            query?: {
+                /** @description Full ids of the tools to return, including the version of tool shed tools. */
+                tool_ids?: string[] | null;
+            };
+            header?: {
+                /** @description The user ID that will be used to effectively make this API call. Only admins and designated users can make API calls on behalf of other users. */
+                "run-as"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    }[];
                 };
             };
             /** @description Request Error */
