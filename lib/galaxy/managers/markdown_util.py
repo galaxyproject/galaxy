@@ -961,7 +961,8 @@ class _HtmlToPlainText(HTMLParser):
     def handle_starttag(self, tag: str, attrs: list[tuple[str, Optional[str]]]) -> None:
         if tag in ("ul", "ol"):
             self._break(1 if self._lists else 2)
-            self._lists.append(None if tag == "ul" else 1)
+            start = dict(attrs).get("start") or "1"
+            self._lists.append(None if tag == "ul" else int(start) if start.isdecimal() else 1)
         elif tag == "li":
             self._break(1)
             marker = "- "

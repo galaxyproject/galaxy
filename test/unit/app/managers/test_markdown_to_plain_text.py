@@ -35,6 +35,10 @@ def test_lists():
     assert as_text == "Intro\n\n- one\n- two\n  - nested\n\nSteps:\n\n1. first\n2. second\n\nOutro"
 
 
+def test_ordered_list_counts_from_its_start():
+    assert to_plain_text('<ol start="3"><li>three</li><li>four</li></ol>') == "3. three\n4. four"
+
+
 def test_loose_list_items_stay_on_the_marker_line():
     assert to_plain_text("- one\n\n- two") == "- one\n- two"
 
