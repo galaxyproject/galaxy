@@ -131,13 +131,21 @@ def test_geojson_set_meta(tmp_path, content, geometry_types, property_names, pro
     "values, property_type",
     [
         ([1, 2.5], "float"),
-        ([[1], 2.5], "list"),
+        ([[1], 2.5], "str"),
+        ([[1], [2, 3]], "list"),
+        (["a", None, "b"], "str"),
         ([1, "a"], "str"),
         ([1, ""], "str"),
         ([1.5, "NA"], "str"),
         ([1, None], "int"),
         ([None, None], "str"),
-        ([True], "str"),
+        ([True], "bool"),
+        ([True, False], "bool"),
+        ([True, None], "bool"),
+        ([True, 1], "str"),
+        ([False, 1.5], "str"),
+        ([True, "yes"], "str"),
+        ([True, [1]], "str"),
     ],
 )
 def test_geojson_set_meta_property_types(tmp_path, values, property_type):

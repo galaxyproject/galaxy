@@ -691,7 +691,17 @@ GEOJSON_GEOMETRY_TYPES = (
 )
 GEOJSON_GEOMETRY_TYPE_PATHS = {"geometry.type": "Feature", "features.item.geometry.type": "FeatureCollection"}
 GEOJSON_PROPERTIES_PATHS = {"properties": "Feature", "features.item.properties": "FeatureCollection"}
-GEOJSON_PROPERTY_TYPE_ORDER = ("int", "float", "list", "str")
+
+
+def geojson_property_type(types: set[str]) -> str:
+    """The type a property's non-null values share, float for a mix of int and float, and str otherwise."""
+    if len(types) == 1:
+        property_type = next(iter(types))
+    elif types == {"int", "float"}:
+        property_type = "float"
+    else:
+        property_type = "str"
+    return property_type
 
 
 @build_sniff_from_prefix
@@ -753,6 +763,8 @@ class GeoJson(Json):
                                 value_types.add("int" if isinstance(value, int) else "float")
                             elif event == "start_array":
                                 value_types.add("list")
+                            elif event == "boolean":
+                                value_types.add("bool")
                             elif event != "null":
                                 value_types.add("str")
                             value_types = None
@@ -775,10 +787,7 @@ class GeoJson(Json):
                     property_types = property_types_by_document.get(document_type, {})
                 dataset.metadata.geometry_types = sorted(geometry_types)
                 dataset.metadata.property_names = list(property_types)
-                dataset.metadata.property_types = [
-                    max(types, key=GEOJSON_PROPERTY_TYPE_ORDER.index, default="str")
-                    for types in property_types.values()
-                ]
+                dataset.metadata.property_types = [geojson_property_type(types) for types in property_types.values()]
             except ijson.JSONError:
                 log.warning("Could not parse GeoJSON metadata from %s", dataset.get_file_name())
 
