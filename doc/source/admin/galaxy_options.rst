@@ -6784,6 +6784,23 @@
 :Type: seq
 
 
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+``user_defined_tool_denied_data_tables``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+:Description:
+    Tool data tables that user defined tools may not read through a
+    ``reference_data`` input. Every other table is open, including
+    tables installed from the Tool Shed later, so anyone allowed to
+    run user defined tools can read their entries. A lone ``*`` closes
+    every table. A table marked ``user_accessible="true"`` in a tool
+    data table configuration file stays open whatever this option
+    says. Closing a table doesn't decide which files a user defined
+    tool can read; see the user defined tools admin documentation.
+:Default: ``[]``
+:Type: seq
+
+
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 ``enable_beta_tool_formats``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
