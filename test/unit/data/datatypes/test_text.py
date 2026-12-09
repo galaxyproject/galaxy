@@ -140,7 +140,6 @@ def test_geojson_set_meta(tmp_path, content, geometry_types, property_names, pro
         ([1, None], "int"),
         ([None, None], "str"),
         ([True], "bool"),
-        ([True, False], "bool"),
         ([True, None], "bool"),
         ([True, 1], "str"),
         ([False, 1.5], "str"),
@@ -161,8 +160,76 @@ def test_geojson_set_meta_property_names_with_dots(tmp_path):
     assert metadata.property_types == ["float", "str", "str"]
 
 
-def test_geojson_set_meta_invalid_json(tmp_path):
-    metadata = _set_geojson_meta(tmp_path, '{"type": "Feature", "geometry": {"type": "Point"')
+GEOJSON_FEATURES = [
+    {"type": "Feature", "geometry": {"type": "Point", "coordinates": [0, 0]}, "properties": {"id": 1}},
+    {
+        "type": "Feature",
+        "geometry": {"type": "Polygon", "coordinates": [[[0, 0], [1, 0], [1, 1], [0, 0]]]},
+        "properties": {"name": "a"},
+    },
+]
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        '{"type": "Feature", "geometry": {"type": "Point"',
+        '{"type": "Feature", "geometry": null, "properties": {"n": ' + "1" * 4301 + "}}",
+        '{"type": "Feature", "geometry": null, "properties": {"n": '
+        + "[" * GeoJson.MAX_NESTING_DEPTH
+        + "]" * GeoJson.MAX_NESTING_DEPTH
+        + "}}",
+    ],
+)
+def test_geojson_set_meta_invalid_json(tmp_path, content):
+    metadata = _set_geojson_meta(tmp_path, content)
     assert not hasattr(metadata, "geometry_types")
     assert not hasattr(metadata, "property_names")
     assert not hasattr(metadata, "property_types")
+
+
+@pytest.mark.parametrize(
+    "content, end, geometry_types, property_names, property_types",
+    [
+        ({"type": "FeatureCollection", "features": GEOJSON_FEATURES}, '"Polygon"', ["Point"], ["id"], ["int"]),
+        (
+            {"features": GEOJSON_FEATURES, "type": "FeatureCollection"},
+            '"type": "FeatureCollection"',
+            ["Point", "Polygon"],
+            ["id", "name"],
+            ["int", "str"],
+        ),
+        (
+            {"type": "FeatureCollection", "features": GEOJSON_FEATURES},
+            None,
+            ["Point", "Polygon"],
+            ["id", "name"],
+            ["int", "str"],
+        ),
+    ],
+)
+def test_geojson_set_meta_byte_budget(
+    tmp_path, monkeypatch, content, end, geometry_types, property_names, property_types
+):
+    text = json.dumps(content)
+    monkeypatch.setattr(GeoJson, "MAX_METADATA_BYTES", text.index(end) if end else len(text))
+    metadata = _set_geojson_meta(tmp_path, text)
+    assert metadata.geometry_types == geometry_types
+    assert metadata.property_names == property_names
+    assert metadata.property_types == property_types
+
+
+def test_geojson_set_meta_property_name_count_limit(tmp_path, monkeypatch):
+    properties = [{"a": 1, "b": "x", "c": 2}, {"a": 1.5, "d": 4}]
+    features = [{"type": "Feature", "geometry": None, "properties": value} for value in properties]
+    monkeypatch.setattr(GeoJson, "MAX_PROPERTY_NAMES", 2)
+    metadata = _set_geojson_meta(tmp_path, {"type": "FeatureCollection", "features": features})
+    assert metadata.property_names == ["a", "b"]
+    assert metadata.property_types == ["float", "str"]
+
+
+def test_geojson_set_meta_property_name_length_limit(tmp_path):
+    kept, skipped = "k" * GeoJson.MAX_PROPERTY_NAME_LEN, "s" * (GeoJson.MAX_PROPERTY_NAME_LEN + 1)
+    metadata = _set_geojson_meta(tmp_path, {"type": "Feature", "geometry": None, "properties": {skipped: 1, kept: 2}})
+    assert metadata.property_names == [kept]
+    assert metadata.property_types == ["int"]

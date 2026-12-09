@@ -693,6 +693,19 @@ GEOJSON_GEOMETRY_TYPE_PATHS = {"geometry.type": "Feature", "features.item.geomet
 GEOJSON_PROPERTIES_PATHS = {"properties": "Feature", "features.item.properties": "FeatureCollection"}
 
 
+def _limit_nesting(events, max_depth: int):
+    """Passes ijson basic_parse events through, and raises ijson.JSONError past `max_depth` nested maps and arrays."""
+    depth = 0
+    for event, value in events:
+        if event in ("start_map", "start_array"):
+            depth += 1
+            if depth > max_depth:
+                raise ijson.JSONError(f"JSON nested deeper than {max_depth}")
+        elif event in ("end_map", "end_array"):
+            depth -= 1
+        yield event, value
+
+
 def geojson_property_type(types: set[str]) -> str:
     """The type a property's non-null values share, float for a mix of int and float, and str otherwise."""
     if len(types) == 1:
@@ -712,6 +725,12 @@ class GeoJson(Json):
     """
 
     file_ext = "geojson"
+
+    MAX_METADATA_BYTES = 16 * 1024 * 1024
+    MAX_PROPERTY_NAMES = 1024
+    MAX_PROPERTY_NAME_LEN = 255
+    MAX_NESTING_DEPTH = 64
+
     MetadataElement(
         name="geometry_types",
         default=[],
@@ -747,7 +766,9 @@ class GeoJson(Json):
 
     def set_meta(self, dataset: DatasetProtocol, overwrite: bool = True, **kwd) -> None:
         """
-        Store the geometry types and the feature property names and types.
+        Store the geometry types and the feature property names and types, from at most the first
+        MAX_METADATA_BYTES of the file nested at most MAX_NESTING_DEPTH deep, and at most MAX_PROPERTY_NAMES names
+        of up to MAX_PROPERTY_NAME_LEN characters.
         """
         super().set_meta(dataset, overwrite=overwrite, **kwd)
         if dataset.has_data():
@@ -755,30 +776,49 @@ class GeoJson(Json):
             geometry_types_by_document: dict[str, set[str]] = {"Feature": set(), "FeatureCollection": set()}
             property_types_by_document: dict[str, dict[str, set[str]]] = {"Feature": {}, "FeatureCollection": {}}
             value_types = None
+            with open(dataset.get_file_name(), "rb") as fh:
+                content = fh.read(self.MAX_METADATA_BYTES)
+                truncated = bool(fh.read(1))
             try:
-                with open(dataset.get_file_name(), "rb") as fh:
-                    for prefix, event, value in ijson.parse(fh):
-                        if value_types is not None:
-                            if event == "number":
-                                value_types.add("int" if isinstance(value, int) else "float")
-                            elif event == "start_array":
-                                value_types.add("list")
-                            elif event == "boolean":
-                                value_types.add("bool")
-                            elif event != "null":
-                                value_types.add("str")
-                            value_types = None
-                        if event == "string" and prefix == "type":
-                            document_type = value
-                        elif (
-                            event == "string"
-                            and prefix in GEOJSON_GEOMETRY_TYPE_PATHS
-                            and value in GEOJSON_GEOMETRY_TYPES
+                events = _limit_nesting(ijson.basic_parse(content, use_float=True), self.MAX_NESTING_DEPTH)
+                for prefix, event, value in ijson.parse(events):
+                    if value_types is not None:
+                        if event == "number":
+                            value_types.add("int" if isinstance(value, int) else "float")
+                        elif event == "start_array":
+                            value_types.add("list")
+                        elif event == "boolean":
+                            value_types.add("bool")
+                        elif event != "null":
+                            value_types.add("str")
+                        value_types = None
+                    if event == "string" and prefix == "type":
+                        document_type = value
+                    elif (
+                        event == "string" and prefix in GEOJSON_GEOMETRY_TYPE_PATHS and value in GEOJSON_GEOMETRY_TYPES
+                    ):
+                        geometry_types_by_document[GEOJSON_GEOMETRY_TYPE_PATHS[prefix]].add(value)
+                    elif event == "map_key" and prefix in GEOJSON_PROPERTIES_PATHS:
+                        properties = property_types_by_document[GEOJSON_PROPERTIES_PATHS[prefix]]
+                        if value in properties or (
+                            len(properties) < self.MAX_PROPERTY_NAMES and len(value) <= self.MAX_PROPERTY_NAME_LEN
                         ):
-                            geometry_types_by_document[GEOJSON_GEOMETRY_TYPE_PATHS[prefix]].add(value)
-                        elif event == "map_key" and prefix in GEOJSON_PROPERTIES_PATHS:
-                            document = GEOJSON_PROPERTIES_PATHS[prefix]
-                            value_types = property_types_by_document[document].setdefault(value, set())
+                            value_types = properties.setdefault(value, set())
+                parsed = True
+            except ijson.JSONError:
+                parsed = truncated
+                if not parsed:
+                    log.warning("Could not parse GeoJSON metadata from %s", dataset.get_file_name())
+            if parsed:
+                if truncated and not document_type:
+                    document_type = next(
+                        (
+                            document
+                            for document in ("FeatureCollection", "Feature")
+                            if geometry_types_by_document[document] or property_types_by_document[document]
+                        ),
+                        "",
+                    )
                 if document_type in GEOJSON_GEOMETRY_TYPES:
                     geometry_types = {document_type}
                     property_types: dict[str, set[str]] = {}
@@ -788,8 +828,6 @@ class GeoJson(Json):
                 dataset.metadata.geometry_types = sorted(geometry_types)
                 dataset.metadata.property_names = list(property_types)
                 dataset.metadata.property_types = [geojson_property_type(types) for types in property_types.values()]
-            except ijson.JSONError:
-                log.warning("Could not parse GeoJSON metadata from %s", dataset.get_file_name())
 
     def sniff_prefix(self, file_prefix: FilePrefix) -> bool:
         """
