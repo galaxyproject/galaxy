@@ -12744,6 +12744,66 @@ steps:
         assert r.status_code == 400
         assert "Invalid collection type:" in r.json()["err_msg"]
 
+    @skip_without_tool("__SAMPLE_SHEET_TO_TABULAR__")
+    def test_run_workflow_with_sample_sheet_still_being_fetched(self, history_id, test_http_server):
+        if test_http_server.is_remote:
+            pytest.skip("needs the local test HTTP server to hold the fetch open")
+        wf = """class: GalaxyWorkflow
+inputs:
+  sample_sheet_input:
+    type: collection
+    collection_type: sample_sheet
+steps:
+  sample_sheet_to_tabular:
+    tool_id: __SAMPLE_SHEET_TO_TABULAR__
+    in:
+      input: sample_sheet_input
+"""
+        workflow_id = self.workflow_populator.upload_yaml_workflow(wf)
+        elements = [
+            {
+                "src": "url",
+                "url": test_http_server.get_url(
+                    remote_url=f"https://example.org/{identifier}.txt",
+                    body=f"{identifier} content\n",
+                    sleep_ms=10000,
+                ),
+                "name": identifier,
+                "ext": "txt",
+            }
+            for identifier in ("sample1", "sample2")
+        ]
+        payload = {
+            "history_id": history_id,
+            "targets": [
+                {
+                    "destination": {"type": "hdca"},
+                    "collection_type": "sample_sheet",
+                    "name": "fetched sample sheet",
+                    "column_definitions": [{"type": "int", "name": "replicate", "optional": False}],
+                    "rows": {"sample1": [1], "sample2": [2]},
+                    "elements": elements,
+                }
+            ],
+        }
+        fetch_response = self.dataset_populator.fetch(payload, wait=False)
+        self._assert_status_code_is(fetch_response, 200)
+        hdca_id = fetch_response.json()["output_collections"][0]["id"]
+        hdca = self.dataset_populator.get_history_collection_details(history_id, content_id=hdca_id)
+        assert hdca["populated_state"] == "new"
+
+        invocation_id = self.workflow_populator.invoke_workflow_and_assert_ok(
+            workflow_id,
+            history_id=history_id,
+            inputs={"sample_sheet_input": {"src": "hdca", "id": hdca_id}},
+            inputs_by="name",
+        )
+        self.workflow_populator.wait_for_invocation_and_jobs(history_id, workflow_id, invocation_id)
+        invocation = self.workflow_populator.get_invocation(invocation_id, step_details=True)
+        tabular_output = invocation["steps"][1]["outputs"]["output"]
+        content = self.dataset_populator.get_history_dataset_content(history_id, dataset_id=tabular_output["id"])
+        assert content == "sample1\t1\nsample2\t2\n"
+
     @skip_without_tool("multi_data_optional")
     def test_invalid_sample_sheet_definitions_rejected(self):
         valid_collection_type = """

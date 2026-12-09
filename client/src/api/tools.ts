@@ -102,11 +102,15 @@ export function nestedElement(identifier: string, elements: NestedElement["eleme
     return nestedElement;
 }
 
-export async function fetchDatasetsToJobId(payload: FetchDataPayload) {
+export async function fetchDatasetsToResponse(payload: FetchDataPayload) {
     const { data } = await GalaxyApi().POST("/api/tools/fetch", {
         body: payload,
     });
-    return fetchResponseToJobId(data as FetchDataResponse);
+    return data as FetchDataResponse;
+}
+
+export async function fetchDatasetsToJobId(payload: FetchDataPayload) {
+    return fetchResponseToJobId(await fetchDatasetsToResponse(payload));
 }
 
 /**
@@ -166,7 +170,7 @@ export interface FetchDatasetsCallbacks {
     progress?: (percentage: number) => void;
 }
 
-function fetchResponseToJobId(response: FetchDataResponse) {
+export function fetchResponseToJobId(response: FetchDataResponse) {
     return response.jobs[0]!.id;
 }
 
