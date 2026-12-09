@@ -87,6 +87,8 @@ from galaxy.tool_util.parameters import (
     RequestInternalToWorkflowStateError,
     ToolParameterBundleModel,
     validate_against_model,
+    visit_input_values_with_path,
+    VISITOR_NO_REPLACEMENT,
 )
 from galaxy.tool_util.parser import get_input_source
 from galaxy.tool_util.parser.output_objects import (
@@ -2635,17 +2637,18 @@ def _capture_workflow_tool_request_state(
         # job). Mapped inputs are overwritten by the converter from
         # collection_info, so their resolved value is irrelevant - null them
         # before projection so a parent collection sitting at a data parameter
-        # does not trip state serialization.
+        # does not trip state serialization. collection_info names them by
+        # their flat path, so look them up by path at any depth.
         resolved_state, _, _ = resolve_execution_state(None)
-        template_inputs = resolved_state.inputs
-        for input_name in mapped_inputs:
-            if input_name in template_inputs:
-                template_inputs[input_name] = None
+        template_inputs = visit_input_values_with_path(
+            parameter_bundle,
+            JobInternalToolState(resolved_state.inputs),
+            lambda parameter, value, path: None if path in mapped_inputs else VISITOR_NO_REPLACEMENT,
+        )
         # to_decoded_json maps resolved model objects -> {src, id} (the same
         # projection expand_meta_parameters_async uses to build job_internal);
         # params_to_json_internal would emit the legacy value_to_basic shape.
         template_json = to_decoded_json(template_inputs)
-        template_json.pop("__when_value__", None)
         request_internal = from_workflow_execution_state(template_json, mapped_inputs, parameter_bundle)
         validated_template = RequestInternalDereferencedToolState(request_internal.input_state)
         validated_template.validate(parameter_bundle, f"{tool.id} (request internal model)")
