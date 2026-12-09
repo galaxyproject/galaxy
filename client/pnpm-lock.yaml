@@ -111,10 +111,10 @@ importers:
         version: 1.20.0
       bootstrap:
         specifier: '4.6'
-        version: 4.6.2(jquery@3.5.0)(popper.js@1.16.1)
+        version: 4.6.2(jquery@3.8.0)(popper.js@1.16.1)
       bootstrap-vue:
         specifier: ^2.23.0
-        version: 2.23.1(patch_hash=8d6ee546ef0cc1c1178bc1ad8eaadd36be6dedb922c3e1eefc5dd2da4e76f567)(jquery@3.5.0)(vue@3.5.43(typescript@5.8.3))
+        version: 2.23.1(patch_hash=8d6ee546ef0cc1c1178bc1ad8eaadd36be6dedb922c3e1eefc5dd2da4e76f567)(jquery@3.8.0)(vue@3.5.43(typescript@5.8.3))
       csv-parse:
         specifier: ^7.0.2
         version: 7.0.3
@@ -176,17 +176,8 @@ importers:
         specifier: ^7.1.3
         version: 7.6.1
       jquery:
-        specifier: '3'
-        version: 3.5.0
-      jquery-migrate:
-        specifier: ~1.4
-        version: 1.4.1
-      jquery-mousewheel:
-        specifier: ^3.1.13
-        version: 3.2.2
-      jquery-ui:
-        specifier: ^1.13.2
-        version: 1.14.2
+        specifier: ^3.8.0
+        version: 3.8.0
       katex:
         specifier: ^0.18.2
         version: 0.18.2
@@ -268,9 +259,6 @@ importers:
       timers-browserify:
         specifier: ^2.0.12
         version: 2.0.12
-      toastr:
-        specifier: ^2.1.4
-        version: 2.1.4
       tus-js-client:
         specifier: ^3.1.1
         version: 3.1.1
@@ -3814,17 +3802,8 @@ packages:
     resolution: {integrity: sha512-34wB/Y7MW7bzjKRjUKTa46I2Z7eV62Rkhva+KkopW7Qvv/OSWBqvkSY7vusOPrNuZcUG3tApvdVgNB8POj3SPw==}
     engines: {node: '>=10'}
 
-  jquery-migrate@1.4.1:
-    resolution: {integrity: sha512-RwIqqAaEC1gQ9KFtdw69wse2bUGQnGNwbkZBkCwSCYkAICMlpVxAbHmfvWaS7SfLGJrYd13FZTuuQgZ6gBotJQ==}
-
-  jquery-mousewheel@3.2.2:
-    resolution: {integrity: sha512-JP71xTAg08ZY3hcs9ZbYUZ5i+dkSsz4yRl/zpWkAmtzc+kMs5EfPkpkINSidiLYMaR0MTo3DfFGF9WIezMsFQQ==}
-
-  jquery-ui@1.14.2:
-    resolution: {integrity: sha512-1gSl7PUjyipa2adSr780Ujk16faicrV7PjPPzPtvWk7tTqBnsqp67NNV9jZK2+BIxUPXWSnIUU/LBCgwgGZE+Q==}
-
-  jquery@3.5.0:
-    resolution: {integrity: sha512-Xb7SVYMvygPxbFMpTFQiHh1J7HClEaThguL15N/Gg37Lri/qKyhRGZYzHRyLH8Stq3Aow0LsHO2O2ci86fCrNQ==}
+  jquery@3.8.0:
+    resolution: {integrity: sha512-AOYt0viqPysMUTq45O8gF9DuOnBT3Il/8WtM/TT8z/2QeGsZ70ImwSJtNFxznn2R71v8yIgaEunOGo82OY/f0g==}
 
   js-base64@3.7.5:
     resolution: {integrity: sha512-3MEt5DTINKqfScXKfJFrRbxkrnk2AxPWGBL/ycjz4dK8iqiSJ06UxD8jh8xuh6p10TX4t2+7FsBYVxxQbMg+qA==}
@@ -5036,9 +5015,6 @@ packages:
   to-regex-range@5.0.1:
     resolution: {integrity: sha512-65P7iz6X5yEr1cwcgvQxbbIw7Uk3gOy5dIdtZ4rDveLqhrdJP+Li/Hx6tyK0NEb+2GCyneCMJiGqrADCSNk8sQ==}
     engines: {node: '>=8.0'}
-
-  toastr@2.1.4:
-    resolution: {integrity: sha512-LIy77F5n+sz4tefMmFOntcJ6HL0Fv3k1TDnNmFZ0bU/GcvIIfy6eG2v7zQmMiYgaalAiUv75ttFrPn5s0gyqlA==}
 
   toidentifier@1.0.1:
     resolution: {integrity: sha512-o5sSPKEkg/DIQNmH43V0/uerLrpzVedkUh8tGNvaeXpfpuwjKenlSox/2O/BTlZUtEe+JG7s5YhEz608PlAHRA==}
@@ -7112,7 +7088,7 @@ snapshots:
       obug: 2.2.1
       std-env: 4.3.0
       tinyrainbow: 3.2.0
-      vitest: 4.1.11(@types/node@26.6.11)(@vitest/coverage-v8@4.1.11)(@vitest/ui@4.1.11)(happy-dom@21.0.4)(jsdom@28.1.0)(msw@2.14.6(@types/node@26.6.11)(typescript@5.8.3))(vite@8.4.1(@types/node@26.6.11)(esbuild@0.27.7)(sass@1.101.0)(yaml@2.9.0))
+      vitest: 4.1.11(@types/node@26.6.11)(@vitest/coverage-v8@4.1.11)(@vitest/ui@4.1.11)(happy-dom@21.0.4)(jsdom@28.1.0)(msw@2.10.5(@types/node@26.6.11)(typescript@5.8.3))(vite@8.3.3(@types/node@26.6.11)(esbuild@0.28.2)(sass@1.101.0)(yaml@2.9.0))
 
   '@vitest/expect@4.1.11':
     dependencies:
@@ -7168,7 +7144,7 @@ snapshots:
       sirv: 3.0.2
       tinyglobby: 0.2.17
       tinyrainbow: 3.2.0
-      vitest: 4.1.11(@types/node@26.6.11)(@vitest/coverage-v8@4.1.11)(@vitest/ui@4.1.11)(happy-dom@21.0.4)(jsdom@28.1.0)(msw@2.14.6(@types/node@26.6.11)(typescript@5.8.3))(vite@8.4.1(@types/node@26.6.11)(esbuild@0.27.7)(sass@1.101.0)(yaml@2.9.0))
+      vitest: 4.1.11(@types/node@26.6.11)(@vitest/coverage-v8@4.1.11)(@vitest/ui@4.1.11)(happy-dom@21.0.4)(jsdom@28.1.0)(msw@2.10.5(@types/node@26.6.11)(typescript@5.8.3))(vite@8.3.3(@types/node@26.6.11)(esbuild@0.28.2)(sass@1.101.0)(yaml@2.9.0))
 
   '@vitest/utils@4.1.11':
     dependencies:
@@ -7532,10 +7508,10 @@ snapshots:
 
   boolbase@1.0.0: {}
 
-  bootstrap-vue@2.23.1(patch_hash=8d6ee546ef0cc1c1178bc1ad8eaadd36be6dedb922c3e1eefc5dd2da4e76f567)(jquery@3.5.0)(vue@3.5.43(typescript@5.8.3)):
+  bootstrap-vue@2.23.1(patch_hash=8d6ee546ef0cc1c1178bc1ad8eaadd36be6dedb922c3e1eefc5dd2da4e76f567)(jquery@3.8.0)(vue@3.5.43(typescript@5.8.3)):
     dependencies:
       '@nuxt/opencollective': 0.3.3
-      bootstrap: 4.6.2(jquery@3.5.0)(popper.js@1.16.1)
+      bootstrap: 4.6.2(jquery@3.8.0)(popper.js@1.16.1)
       popper.js: 1.16.1
       portal-vue: 2.1.7(vue@3.5.43(typescript@5.8.3))
       vue-functional-data-merge: 3.1.0
@@ -7544,9 +7520,9 @@ snapshots:
       - jquery
       - vue
 
-  bootstrap@4.6.2(jquery@3.5.0)(popper.js@1.16.1):
+  bootstrap@4.6.2(jquery@3.8.0)(popper.js@1.16.1):
     dependencies:
-      jquery: 3.5.0
+      jquery: 3.8.0
       popper.js: 1.16.1
 
   brace-expansion@1.1.22:
@@ -9031,17 +9007,7 @@ snapshots:
 
   joycon@3.1.1: {}
 
-  jquery-migrate@1.4.1: {}
-
-  jquery-mousewheel@3.2.2:
-    dependencies:
-      jquery: 3.5.0
-
-  jquery-ui@1.14.2:
-    dependencies:
-      jquery: 3.5.0
-
-  jquery@3.5.0: {}
+  jquery@3.8.0: {}
 
   js-base64@3.7.5: {}
 
@@ -10355,10 +10321,6 @@ snapshots:
   to-regex-range@5.0.1:
     dependencies:
       is-number: 7.0.0
-
-  toastr@2.1.4:
-    dependencies:
-      jquery: 3.5.0
 
   toidentifier@1.0.1: {}
 
