@@ -19,6 +19,7 @@ import { useRouter } from "vue-router";
 import type { RequestedTool, UserNotification } from "@/api/notifications";
 import type { CardAction, TitleIcon } from "@/components/Common/GCard.types";
 import { useMarkdown } from "@/composables/markdown";
+import { getAppRoot } from "@/onload/loadConfig";
 import { useNotificationsStore } from "@/stores/notificationsStore";
 import { absPath } from "@/utils/redirect";
 import { capitalizeFirstLetter } from "@/utils/strings";
@@ -77,6 +78,29 @@ function toolDetailRows(tool: RequestedTool | undefined): ToolDetailRow[] {
     return rows;
 }
 
+/**
+ * Categories whose message Galaxy writes itself, linking only to its own pages. Notifications sent
+ * before these links became relative hold absolute ones built from `galaxy_infrastructure_url`,
+ * which can name another origin (by default http://localhost:8080) than the one the user is
+ * signed in on, so their links are followed in-app whatever their origin.
+ */
+const GALAXY_LINK_CATEGORIES = ["tool_execution_completed", "workflow_execution_completed"];
+
+/** The router location of a Galaxy URL: the router's base is the app root, so a path under it drops the root. */
+function routerLocation(url: URL): string {
+    const root = getAppRoot().replace(/\/+$/, "");
+    const path = root && url.pathname.startsWith(`${root}/`) ? url.pathname.slice(root.length) : url.pathname;
+    return path + url.search + url.hash;
+}
+
+/**
+ * The router location of a link Galaxy wrote to one of its own pages. Older notifications hold
+ * absolute links built from `galaxy_infrastructure_url`, whose origin can differ from this one.
+ */
+function galaxyRoute(href: string): string {
+    return routerLocation(new URL(href, window.location.origin));
+}
+
 function handleMessageClick(event: MouseEvent) {
     const target = event.target as HTMLElement;
     const anchor = target.closest("a");
@@ -84,12 +108,15 @@ function handleMessageClick(event: MouseEvent) {
     if (anchor) {
         const href = anchor.getAttribute("href");
         if (href) {
-            // Check if this is an internal link (same origin or relative path)
             try {
                 const url = new URL(href, window.location.origin);
-                if (url.origin === window.location.origin) {
+                const galaxyLink =
+                    GALAXY_LINK_CATEGORIES.includes(props.notification.category) &&
+                    ["http:", "https:"].includes(url.protocol);
+                // Internal links (same origin or relative path) stay in the user's session.
+                if (url.origin === window.location.origin || galaxyLink) {
                     event.preventDefault();
-                    router.push(url.pathname + url.search + url.hash);
+                    router.push(routerLocation(url));
                 }
             } catch {
                 // If URL parsing fails, let the browser handle it
@@ -321,12 +348,12 @@ function markNotificationAsSeen() {
                         <span class="mx-2">|</span>
                         <strong>Skipped:</strong> {{ props.notification.content.skipped_count }}
                     </p>
-                    <BLink
+                    <RouterLink
                         class="text-primary"
-                        :href="props.notification.content.run_url"
+                        :to="galaxyRoute(props.notification.content.run_url)"
                         @click="markNotificationAsSeen()">
                         Open storage operation run status
-                    </BLink>
+                    </RouterLink>
                 </template>
                 <template v-else>
                     <span
