@@ -22,6 +22,10 @@ def test_link_whose_text_is_its_url_is_not_repeated():
     )
 
 
+def test_data_url_of_a_link_is_left_out():
+    assert to_plain_text("[report](data:text/html;base64,AAAA) attached") == "report attached"
+
+
 def test_emphasis_and_headers_are_dropped():
     assert to_plain_text("# Header\n\nSome **bold**, *em* and `code`.") == "Header\n\nSome bold, em and code."
 

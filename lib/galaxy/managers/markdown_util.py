@@ -1017,7 +1017,7 @@ class _HtmlToPlainText(HTMLParser):
         elif tag == "a" and self._links:
             href, start = self._links.pop()
             text = self._out[start:].strip()
-            if href and href not in (text, f"mailto:{text}"):
+            if href and not href.startswith("data:") and href not in (text, f"mailto:{text}"):
                 self._out += f" ({href})" if text else href
 
     def handle_data(self, data: str) -> None:
