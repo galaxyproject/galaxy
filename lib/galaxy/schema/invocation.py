@@ -733,7 +733,10 @@ class WorkflowInvocationCompletionResponse(Model):
     hook_errors: dict[str, str] = Field(
         default_factory=dict,
         title="Hook Errors",
-        description="The last error of each completion hook that has not run, by hook name.",
+        description=(
+            "The last error of each completion hook that has not run, by hook name. "
+            "Only shown to the invocation's owner and to admins."
+        ),
     )
 
 
