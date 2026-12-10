@@ -3809,6 +3809,7 @@ class CwlPopulator:
             use_fetch_api=False,
             tool_or_workflow=tool_or_workflow,
             job_dir=test_data_directory,
+            by_shape=True,
         )
         if datasets:
             self.dataset_populator.wait_for_history(history_id=history_id, assert_ok=True)
@@ -4721,12 +4722,16 @@ def stage_inputs(
     tool_or_workflow: Literal["tool", "workflow"] = "workflow",
     job_dir: str | None = None,
     input_models: ToolParameterBundle | None = None,
+    by_shape: bool = False,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """Alternative to load_data_dict that uses production-style workflow inputs.
 
     With ``input_models`` only the values of data and collection inputs are
-    staged; without them every value is staged by its shape.
+    staged. ``by_shape=True`` stages every value by its shape instead, for the
+    upload tools, which have no parameter models, and for CWL jobs.
     """
+    if (input_models is None) != by_shape:
+        raise ValueError("Pass either input_models or by_shape=True to stage_inputs")
     test_data_resolver = TestDataResolver()
 
     def resolve_data(filename):
@@ -4760,7 +4765,7 @@ def stage_rules_example(
     input_dict = example["test_data"].copy()
     input_dict["collection_type"] = input_dict.pop("type")
     input_dict["class"] = "Collection"
-    inputs, _ = stage_inputs(galaxy_interactor, history_id=history_id, job={"input": input_dict})
+    inputs, _ = stage_inputs(galaxy_interactor, history_id=history_id, job={"input": input_dict}, by_shape=True)
     return inputs
 
 
