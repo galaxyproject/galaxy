@@ -5,6 +5,7 @@ Pydantic schemas for AI agent responses and requests.
 from enum import StrEnum
 from typing import (
     Any,
+    Literal,
 )
 from urllib.parse import urlparse
 
@@ -263,3 +264,47 @@ class WorkflowReportResponse(BaseModel):
     report: str = Field(description="Generated markdown report for the workflow")
     total_tokens: int | None = Field(default=None, description="Total tokens consumed by the generation")
     model: str | None = Field(default=None, description="LLM model used to generate the report")
+
+
+class TextReplacement(BaseModel):
+    """One exact replacement in the source text.
+
+    Every replacement in a batch is located in the source as it was given, not in
+    the text left by the other replacements, and all of them are applied together.
+    """
+
+    old_text: str = Field(
+        description=(
+            "The text to replace, copied character for character from the source, including "
+            "indentation and line breaks. It must occur exactly once in the source: include enough "
+            "surrounding lines to make it unique. It must not be empty and must not overlap the "
+            "old_text of another replacement."
+        )
+    )
+    new_text: str = Field(
+        description=(
+            "The text that takes the place of old_text. It must differ from old_text. Use an empty "
+            "string to delete old_text. To insert text, put a neighbouring line in old_text and "
+            "repeat it here together with the new lines."
+        )
+    )
+    reason: str = Field(default="", description="A short phrase saying why this replacement is needed.")
+
+
+TextReplacementFailureKind = Literal["empty_anchor", "no_op", "not_found", "ambiguous", "overlap"]
+
+
+class TextReplacementFailure(BaseModel):
+    """Why one replacement in a batch could not be applied."""
+
+    index: int = Field(description="0-based position of the replacement in the batch")
+    kind: TextReplacementFailureKind = Field(description="Which rule the replacement broke")
+    message: str = Field(description="One sentence saying what is wrong, usable as is in a retry prompt")
+    occurrences: int | None = Field(
+        default=None,
+        description="How often old_text occurs in the source: 0 for not_found, 2 or more for ambiguous, otherwise null",
+    )
+    conflicts_with: int | None = Field(
+        default=None,
+        description="For overlap, the index of the earlier replacement this one collides with; otherwise null",
+    )
