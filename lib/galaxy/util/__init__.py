@@ -1355,6 +1355,16 @@ def compare_urls(url1, url2, compare_scheme=True, compare_hostname=True, compare
     return True
 
 
+def instance_url_for(instance_access_url: Optional[str], path: str, **params) -> Optional[str]:
+    """Return an absolute URL for ``path`` under ``instance_access_url``, or None if it is unset."""
+    if not instance_access_url:
+        return None
+    url = f"{instance_access_url.rstrip('/')}/{path.lstrip('/')}"
+    if params:
+        url = f"{url}?{urlencode(params)}"
+    return url
+
+
 def read_build_sites(filename, check_builds=True):
     """read db names to ucsc mappings from file, this file should probably be merged with the one above"""
     build_sites = []

@@ -39,12 +39,13 @@ class TestPasswordResetSeleniumIntegration(SeleniumIntegrationTestCase):
             email_message = json.load(f)
         assert email_message["to"] == email
         assert email_message["subject"] == "Galaxy Password Reset"
-        match = re.search(r"(?:https?://)?[^/\s]+/login/start\?token=\w+", email_message["body"])
+        match = re.search(r"(?:https?://[^/\s]+)?(?:/[^/\s?]+)*/login/start\?token=\w+", email_message["body"])
         assert match, "Password reset email must contain a reset link"
         reset_link = match.group()
-        # The 25.1 mail template emits a host/path without the scheme.
-        if not reset_link.startswith(("http://", "https://")):
-            reset_link = f"{urlsplit(self.url).scheme}://{reset_link}"
+        # Without instance_access_url the email carries only the link's path.
+        if reset_link.startswith("/"):
+            server = urlsplit(self.url)
+            reset_link = f"{server.scheme}://{server.netloc}{reset_link}"
         self.get(reset_link)
         self.components.change_password.password.wait_for_visible()
         self.components.change_password.confirm.wait_for_visible()
