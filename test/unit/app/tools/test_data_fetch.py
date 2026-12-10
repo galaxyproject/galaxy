@@ -21,6 +21,7 @@ from uuid import uuid4
 import pytest
 import responses
 
+from galaxy.tools import data_fetch
 from galaxy.tools.data_fetch import main
 from galaxy.util import galaxy_directory
 from galaxy.util.unittest_utils.test_http_server import (
@@ -1451,14 +1452,17 @@ def test_job_reports_progress_without_query_strings(tmp_path, caplog):
 
     messages = _progress_messages(caplog)
     assert messages[0] == "Downloading 2 URLs, up to 2 at a time"
-    # Downloads finish in any order.
+    # Downloads finish in any order, and processing a.txt may overlap the download of b.txt.
     assert sorted(message for message in messages if message.startswith("Downloaded")) == [
         "Downloaded a.txt: 10 bytes in <time>",
         "Downloaded b.txt: 10 bytes in <time>",
     ]
+    # Processing these small files is fast, so it is not reported.
+    assert [message for message in messages if message.startswith("Processed")] == []
 
 
-def test_job_progress_omits_userinfo_of_a_url_without_path(tmp_path, caplog):
+def test_job_progress_omits_userinfo_of_a_url_without_path(tmp_path, caplog, monkeypatch):
+    monkeypatch.setattr(data_fetch, "LOG_PROCESSING_OVER_SECONDS", -1.0)
     caplog.set_level(logging.INFO, logger="galaxy.tools.data_fetch")
     # The directory server answers a request for "/" with index.html.
     with _serve_concurrently(tmp_path, {"/index.html": b"root\n"}) as server:
@@ -1475,7 +1479,10 @@ def test_job_progress_omits_userinfo_of_a_url_without_path(tmp_path, caplog):
                 }
             )
 
-    assert _progress_messages(caplog) == [f"Downloaded {host}: 5 bytes in <time>"]
+    assert _progress_messages(caplog) == [
+        f"Downloaded {host}: 5 bytes in <time>",
+        f"Processed {host} (txt) in <time>",
+    ]
 
 
 def _progress_messages(caplog) -> list[str]:

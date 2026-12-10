@@ -61,6 +61,9 @@ log = logging.getLogger(__name__)
 # Upper bound on the URLs one fetch job downloads at the same time, whatever the request asks for.
 MAX_PARALLEL_DOWNLOADS = 8
 
+# Datasets that take longer than this to process after download get a line in the job output.
+LOG_PROCESSING_OVER_SECONDS = 1.0
+
 # A URL download started in advance: its local path and the metadata its file source reported.
 _Download = Future[tuple[str, RealizedSourceMetadata]]
 
@@ -424,6 +427,7 @@ def _fetch_target(upload_config: "UploadConfig", target: dict[str, Any]):
                 default_in_place = True
         else:
             name, path = _has_src_to_name(item) or "Deferred Dataset", None
+        processing_started = time.monotonic()
 
         if path is not None and os.path.isdir(path):
             # Strip trailing slashes before deriving the basename.
@@ -599,6 +603,9 @@ def _fetch_target(upload_config: "UploadConfig", target: dict[str, Any]):
         }
         if path:
             rval["filename"] = path
+            processing_seconds = time.monotonic() - processing_started
+            if processing_seconds > LOG_PROCESSING_OVER_SECONDS:
+                log.info("Processed %s (%s) in %.1f s", _log_name(name, url), ext, processing_seconds)
         if staged_extra_files:
             rval["extra_files"] = os.path.abspath(staged_extra_files)
         return _copy_and_validate_simple_attributes(item, rval)
