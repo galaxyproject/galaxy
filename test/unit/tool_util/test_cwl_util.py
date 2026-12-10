@@ -501,3 +501,26 @@ def test_galactic_job_json_passes_collection_fields():
     }
     galactic_job_json(job, ".", _mock_upload_func, collection_create_func, tool_or_workflow="tool")
     assert created == [fields, None]
+
+
+def test_galactic_job_json_uploads_equal_files_once():
+    captured_targets = []
+
+    def upload_func(upload_target):
+        captured_targets.append(upload_target)
+        return _mock_upload_func(upload_target)
+
+    reads = {"class": "File", "contents": "ACGT", "filetype": "txt"}
+    job = {
+        "input1": reads,
+        "input2": dict(reads),
+        "collection": [dict(reads)],
+        "other_type": {**reads, "filetype": "tabular"},
+    }
+    result_job, datasets = galactic_job_json(
+        job, ".", upload_func, _mock_collection_create_func, tool_or_workflow="tool"
+    )
+    assert len(captured_targets) == 2
+    assert len(datasets) == 2
+    assert result_job["input1"] == result_job["input2"]
+    assert result_job["other_type"] != result_job["input1"]

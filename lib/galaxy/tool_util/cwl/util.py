@@ -4,6 +4,7 @@ Used to share code between the Galaxy test framework
 and other Galaxy CWL clients (e.g. Planemo)."""
 
 import abc
+import copy
 import hashlib
 import io
 import json
@@ -151,7 +152,9 @@ class JobStager:
     ``Directory`` or ``Collection`` dictionary becomes a dataset or collection,
     a list a list collection and any other dictionary a record collection. In
     workflow mode a scalar is uploaded as an ``expression.json`` dataset.
-    ``datasets`` and ``dataset_collections`` accumulate what was created.
+    ``datasets`` and ``dataset_collections`` accumulate what was created. A
+    ``class: File`` or ``Directory`` value is uploaded once per stager; staging
+    an equal value again reuses that dataset.
     """
 
     def __init__(
@@ -169,6 +172,7 @@ class JobStager:
         self.resolve_data = resolve_data
         self.datasets: list[dict[str, Any]] = []
         self.dataset_collections: list[dict[str, Any]] = []
+        self._staged_files: dict[str, Any] = {}
 
     def _response_to_hda(self, target: "UploadTarget", upload_response: dict[str, Any]) -> dict[str, str]:
         assert isinstance(upload_response, dict), upload_response
@@ -226,9 +230,9 @@ class JobStager:
 
         if force_to_file:
             if is_file:
-                return self._replacement_file(value)
+                return self._staged_file(value, self._replacement_file)
             elif is_directory:
-                return self._replacement_directory(value)
+                return self._staged_file(value, self._replacement_directory)
             else:
                 return self._upload_object(value)
 
@@ -242,13 +246,19 @@ class JobStager:
                 return value
 
         if is_file:
-            return self._replacement_file(value)
+            return self._staged_file(value, self._replacement_file)
         elif is_directory:
-            return self._replacement_directory(value)
+            return self._staged_file(value, self._replacement_directory)
         elif is_collection:
             return self._replacement_collection(value)
         else:
             return self._replacement_record(value)
+
+    def _staged_file(self, value: dict[str, Any], replace: Callable[[dict[str, Any]], Any]) -> Any:
+        key = json.dumps(value, sort_keys=True, default=str)
+        if key not in self._staged_files:
+            self._staged_files[key] = replace(value)
+        return copy.deepcopy(self._staged_files[key])
 
     def _replacement_file(self, value):
         if value.get("galaxy_id"):
