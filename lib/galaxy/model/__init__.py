@@ -5392,7 +5392,8 @@ class DatasetInstance(RepresentById, UsesCreateAndUpdateTime, _HasTable):
         return `False` if there exists an associated job that may still read or write it.
 
         Copies of a running job's outputs are locked too: when the job finishes, it sets its results
-        on every instance of the output datasets.
+        on every instance of the output datasets. So is a dataset whose implicit conversion a job
+        reads: editing the dataset clears its conversions, and the job would lose its input.
         """
 
         def exists_clause(dataset_id_column, editable_states):
@@ -5422,12 +5423,26 @@ class DatasetInstance(RepresentById, UsesCreateAndUpdateTime, _HasTable):
                 .where(LibraryDatasetDatasetAssociation.dataset_id == self.dataset_id)
                 .where(Job.state.not_in(Job.metadata_editable_states))
                 .exists(),
+                # A paused job counts too: it can't start once its converted input is cleared.
+                select(Job.id)
+                .join(JobToInputDatasetAssociation)
+                .join(
+                    ImplicitlyConvertedDatasetAssociation,
+                    ImplicitlyConvertedDatasetAssociation.hda_id == JobToInputDatasetAssociation.dataset_id,
+                )
+                .where(self._implicit_conversion_parent_id_column() == self.id)
+                .where(ImplicitlyConvertedDatasetAssociation.deleted.is_not(true()))
+                .where(Job.state.not_in(Job.metadata_editable_states))
+                .exists(),
             )
         )
         return not required_object_session(self).scalar(stmt)
 
     def _job_association_dataset_id_columns(self):
         return JobToInputDatasetAssociation.dataset_id, JobToOutputDatasetAssociation.dataset_id
+
+    def _implicit_conversion_parent_id_column(self):
+        return ImplicitlyConvertedDatasetAssociation.hda_parent_id
 
     def change_datatype(self, new_ext):
         self.clear_associated_files()
@@ -6715,6 +6730,9 @@ class LibraryDatasetDatasetAssociation(DatasetInstance, HasName, Serializable):
 
     def _job_association_dataset_id_columns(self):
         return JobToInputLibraryDatasetAssociation.ldda_id, JobToOutputLibraryDatasetAssociation.ldda_id
+
+    def _implicit_conversion_parent_id_column(self):
+        return ImplicitlyConvertedDatasetAssociation.ldda_parent_id
 
     def to_history_dataset_association(
         self, target_history, parent_id=None, add_to_history=False, visible=None, commit=True
