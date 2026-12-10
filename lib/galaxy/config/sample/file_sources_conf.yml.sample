@@ -349,6 +349,16 @@
   # The public demo resets its content, so point this at your repository.
   api_url: https://demo.dspace.org/server/api
 
+# figshare (https://figshare.com), read-only, with Public items and My items folders. Do not set a token
+# here: every user would see that account's private items. Users add their own token in a figshare source
+# made from the production_figshare.yml template. Items of institutional portals that have not moved to
+# figshare API v3 yet need api_url: https://api.figshare.com/v2.
+- type: figshare
+  id: figshare
+  label: figshare
+  doc: Public items on figshare.
+  api_url: https://api.figshare.com/v3
+
 # dCache (https://www.dcache.org) through its WebDAV door. Set token to a macaroon or OIDC
 # access token for files that are not public. dCache redirects downloads to its storage nodes;
 # nodes on this server's own network need their IP addresses in fetch_url_allowlist.

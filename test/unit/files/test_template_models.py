@@ -6,6 +6,7 @@ from galaxy.files.templates.examples import get_example
 from galaxy.files.templates.manager import raw_config_to_catalog
 from galaxy.files.templates.models import (
     DSpaceFileSourceConfiguration,
+    FigshareFileSourceConfiguration,
     FileSourceTemplate,
     FileSourceTemplateCatalog,
     FtpFileSourceConfiguration,
@@ -328,6 +329,17 @@ def test_production_dspace():
         )
         assert isinstance(configuration_obj, DSpaceFileSourceConfiguration)
         assert configuration_obj.api_url == "https://demo.dspace.org/server/api"
+        assert configuration_obj.token == token
+
+
+def test_production_figshare():
+    figshare_template = _get_example_template("production_figshare.yml")
+    for api_url, token in (("https://api.figshare.com/v3", "abc"), ("https://api.figshare.com/v2", "")):
+        configuration_obj = template_to_configuration(
+            figshare_template, {"api_url": api_url}, {"token": token}, user_details={}, environment={}
+        )
+        assert isinstance(configuration_obj, FigshareFileSourceConfiguration)
+        assert configuration_obj.api_url == api_url
         assert configuration_obj.token == token
 
 

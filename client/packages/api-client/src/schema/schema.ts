@@ -14248,7 +14248,8 @@ export interface components {
                 | "gitlab"
                 | "arc"
                 | "nomad"
-                | "dspace";
+                | "dspace"
+                | "figshare";
             /** Variables */
             variables?:
                 | (
@@ -28249,7 +28250,8 @@ export interface components {
                 | "gitlab"
                 | "arc"
                 | "nomad"
-                | "dspace";
+                | "dspace"
+                | "figshare";
             /** Uri Root */
             uri_root: string;
             /**
