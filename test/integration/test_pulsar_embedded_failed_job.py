@@ -20,6 +20,7 @@ EMBEDDED_PULSAR_FAILED_JOB_CONFIG_FILE = os.path.join(SCRIPT_DIRECTORY, "embedde
 EMBEDDED_PULSAR_FAILED_JOB_RESUBMIT_CONFIG_FILE = os.path.join(
     SCRIPT_DIRECTORY, "embedded_pulsar_failed_job_resubmit_conf.yml"
 )
+FAKE_SLURM_CLI_JOB_CONFIG_FILE = os.path.join(SCRIPT_DIRECTORY, "fake_slurm_cli_job_conf.yml")
 OOM_KILL_MESSAGE = "slurmstepd: error: Detected 1 oom-kill event(s)"
 
 # Runs the batch script in the background and, like Slurm's cgroup OOM killer, reports a job that
@@ -88,15 +89,19 @@ mkdir -p "$state"
 ) < /dev/null > /dev/null 2>&1 &
 echo "Submitted batch job $$"
 """
+# Galaxy's CLI runner asks for all jobs, Pulsar for one with -j.
 FAKE_WALLTIME_SQUEUE = """#!/bin/sh
 for job_id; do :; done
-state="$(dirname "$0")/jobs/$job_id/state"
+jobs="$(dirname "$0")/jobs"
+[ -d "$jobs/$job_id" ] || job_id=$(ls "$jobs")
 echo "JOBID ST"
-if [ -f "$state" ]; then
-    echo "$job_id $(cat "$state")"
-else
-    echo "$job_id R"
-fi
+for id in $job_id; do
+    if [ -f "$jobs/$id/state" ]; then
+        echo "$id $(cat "$jobs/$id/state")"
+    else
+        echo "$id R"
+    fi
+done
 """
 # Pulsar asks scontrol why a job failed.
 FAKE_WALLTIME_SCONTROL = """#!/bin/sh
@@ -265,3 +270,14 @@ class TestEmbeddedPulsarWalltimeResubmitIntegration(EmbeddedPulsarFakeSlurmWallt
             job_id = self._run_interactive_tool_to_walltime(history_id)
             destination = self._get(f"jobs/{job_id}/destination_params", admin=True).json()
             assert destination["Runner"] != "local"
+
+
+class TestFakeSlurmCliWalltimeIntegration(EmbeddedPulsarFakeSlurmWalltimeTestCase):
+    # Galaxy's own CLI runner with the same Slurm plugin, without Pulsar.
+    job_config_file = FAKE_SLURM_CLI_JOB_CONFIG_FILE
+
+    def test_interactive_tool_at_walltime_is_stopped(self):
+        with self.dataset_populator.test_history() as history_id:
+            self._run_interactive_tool_to_walltime(history_id)
+            output = self.dataset_populator.get_history_dataset_details(history_id)
+            assert output["misc_info"].startswith(INTERACTIVE_TOOL_WALLTIME_MESSAGE)
