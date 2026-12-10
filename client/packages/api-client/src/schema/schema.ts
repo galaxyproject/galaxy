@@ -3208,6 +3208,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/histories/{history_id}/resume_paused_jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Resume the paused jobs of a history.
+         * @description Resumes the paused jobs of the history, for example the ones paused because the user was over their
+         *     quota, and the jobs waiting on their outputs. A job that still can't run is paused again.
+         */
+        put: operations["resume_paused_jobs_api_histories__history_id__resume_paused_jobs_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/histories/{history_id}/share_with_users": {
         parameters: {
             query?: never;
@@ -3573,10 +3594,39 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get PDF summarizing invocation for reporting. */
+        /**
+         * Get PDF summarizing invocation for reporting.
+         * @description Render the invocation report as a PDF in the web process.
+         *
+         *     Only available when Celery tasks are disabled; otherwise use
+         *     `POST /api/invocations/{invocation_id}/report/prepare_pdf_download`.
+         */
         get: operations["show_invocation_report_pdf_api_invocations__invocation_id__report_pdf_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/invocations/{invocation_id}/report/prepare_pdf_download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Prepare a PDF summarizing the invocation for download.
+         * @description Return a short term storage reference for the invocation report rendered as a PDF.
+         *
+         *     Requires Celery tasks. Poll `GET /api/short_term_storage/{storage_request_id}/ready`, then download
+         *     the PDF from `GET /api/short_term_storage/{storage_request_id}`.
+         */
+        post: operations["prepare_invocation_report_pdf_api_invocations__invocation_id__report_prepare_pdf_download_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3695,7 +3745,10 @@ export interface paths {
         /** Index */
         get: operations["index_api_jobs_get"];
         put?: never;
-        /** Create */
+        /**
+         * Schedule a tool request that creates jobs.
+         * @description Requires Celery tasks to be enabled on the server (`enable_celery_tasks`).
+         */
         post: operations["create_api_jobs_post"];
         delete?: never;
         options?: never;
@@ -4556,7 +4609,8 @@ export interface paths {
          * Return a PDF document of the last revision of the Page.
          * @description Return a PDF document of the last revision of the Page.
          *
-         *     This feature may not be available in this Galaxy.
+         *     This feature may not be available in this Galaxy. Only available when Celery tasks are
+         *     disabled; otherwise use `POST /api/pages/{id}/prepare_download`.
          */
         get: operations["show_pdf_api_pages__id__pdf_get"];
         put?: never;
@@ -5808,6 +5862,26 @@ export interface paths {
         put?: never;
         /** Generate a template workbook to use with the activity builder UI */
         post: operations["tools__fetch_workbook_parse"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tools/outputs_preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Describe the outputs a tool request would create, without running the tool
+         * @description **Warning**: This API is unstable and may change without notice.
+         */
+        post: operations["tools__outputs_preview"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7380,6 +7454,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workflows/{workflow_id}/subworkflow_versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the versions a sub-workflow step using this workflow version can switch to.
+         * @description Pass a sub-workflow step's `content_id` with `instance=true`. Lists the versions of the workflow's stored workflow
+         *     and, for a workflow imported from a TRS server, the versions that server offers. Switch to one
+         *     with the `upgrade_subworkflow` refactoring action.
+         */
+        get: operations["subworkflow_versions_api_workflows__workflow_id__subworkflow_versions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workflows/{workflow_id}/tags": {
         parameters: {
             query?: never;
@@ -8640,6 +8736,48 @@ export interface components {
              * @constant
              */
             type: "baseurl";
+        };
+        /**
+         * BasedOnWork
+         * @description An upstream work (https://schema.org/isBasedOn) a workflow was derived from, e.g. an nf-core pipeline.
+         */
+        BasedOnWork: {
+            /** Alternate Name */
+            alternateName?: string | null;
+            /**
+             * Class
+             * @description The schema.org class of the upstream work, e.g. SoftwareSourceCode or ComputationalWorkflow.
+             * @default SoftwareSourceCode
+             */
+            class: string;
+            /**
+             * Creator
+             * @description The creators of the upstream work.
+             */
+            creator?: (components["schemas"]["Person"] | components["schemas"]["CreatorOrganization"])[] | null;
+            /** Description */
+            description?: string | null;
+            /** Identifier */
+            identifier?: string | null;
+            /** Image URL */
+            image?: string | null;
+            /**
+             * License
+             * @description SPDX Identifier of the license of the upstream work.
+             */
+            license?: string | null;
+            /**
+             * Name
+             * @description The name of the upstream work.
+             */
+            name: string;
+            /** URL */
+            url?: string | null;
+            /**
+             * Version
+             * @description The version of the upstream work.
+             */
+            version?: string | null;
         };
         /** BasicRoleModel */
         BasicRoleModel: {
@@ -11069,6 +11207,11 @@ export interface components {
              */
             nice_size?: string | null;
             /**
+             * Paused Jobs Count
+             * @description The number of paused jobs in this history, including those with only hidden outputs.
+             */
+            paused_jobs_count?: number | null;
+            /**
              * Preferred Object Store ID
              * @description The ID of the object store that should be used to store new datasets in this history.
              */
@@ -11312,6 +11455,11 @@ export interface components {
              * @description The total size of the contents of this history in a human-readable format.
              */
             nice_size?: string | null;
+            /**
+             * Paused Jobs Count
+             * @description The number of paused jobs in this history, including those with only hidden outputs.
+             */
+            paused_jobs_count?: number | null;
             /**
              * Preferred Object Store ID
              * @description The ID of the object store that should be used to store new datasets in this history.
@@ -12548,6 +12696,12 @@ export interface components {
              */
             errors?: components["schemas"]["DatasetErrorMessage"][] | null;
             /**
+             * Purge Tasks
+             * @description Background tasks purging the datasets. Wait for them to finish to know that the underlying files have been removed. Empty if purging finished during the request.
+             * @default []
+             */
+            purge_tasks: components["schemas"]["AsyncTaskResultSummary"][];
+            /**
              * Success Count
              * @description The number of datasets successfully processed.
              */
@@ -12587,6 +12741,15 @@ export interface components {
              * @default false
              */
             stop_job: boolean;
+        };
+        /** DeleteHistoryContentResult */
+        DeleteHistoryContentResult: {
+            /**
+             * Purge Tasks
+             * @description Background tasks purging the datasets. Wait for them to finish to know that the underlying files have been removed. Empty if purging finished during the request.
+             * @default []
+             */
+            purge_tasks: components["schemas"]["AsyncTaskResultSummary"][];
         };
         /** DeleteHistoryPayload */
         DeleteHistoryPayload: {
@@ -13418,7 +13581,7 @@ export interface components {
         ExportRecordData: {
             /**
              * Ignore Errors
-             * @description Last resort. If True, skip serialization errors caused by missing provenance (e.g. orphan implicit collection job associations, null job param refs from older histories that pre-date collections) instead of failing. Exported data may be incomplete or corrupt.
+             * @description Last resort. If True, skip serialization errors caused by missing provenance (e.g. orphan implicit collection job associations, null job param refs from older histories that pre-date collections) instead of failing. For history exports, datasets in state ok whose file cannot be found in the object store are exported as discarded, without file contents. Exported data may be incomplete or corrupt.
              */
             ignore_errors?: boolean | null;
             /**
@@ -14082,7 +14245,8 @@ export interface components {
                 | "commoncrawl"
                 | "gitlab"
                 | "arc"
-                | "nomad";
+                | "nomad"
+                | "dspace";
             /** Variables */
             variables?:
                 | (
@@ -15611,6 +15775,11 @@ export interface components {
          */
         HDCACustom: {
             /**
+             * Annotation
+             * @description An annotation to provide details or to help understand the purpose and usage of this item.
+             */
+            annotation?: string | null;
+            /**
              * Dataset Collection ID
              * @example 0123456789ABCDEF
              */
@@ -15782,6 +15951,11 @@ export interface components {
          * @description History Dataset Collection Association detailed information.
          */
         HDCADetailed: {
+            /**
+             * Annotation
+             * @description An annotation to provide details or to help understand the purpose and usage of this item.
+             */
+            annotation?: string | null;
             /**
              * Dataset Collection ID
              * @example 0123456789ABCDEF
@@ -16650,6 +16824,12 @@ export interface components {
         HistoryContentBulkOperationResult: {
             /** Errors */
             errors: components["schemas"]["BulkOperationItemError"][];
+            /**
+             * Purge Tasks
+             * @description Background tasks purging the datasets. Wait for them to finish to know that the underlying files have been removed. Empty if purging finished during the request.
+             * @default []
+             */
+            purge_tasks: components["schemas"]["AsyncTaskResultSummary"][];
             /** Success Count */
             success_count: number;
         };
@@ -19210,8 +19390,8 @@ export interface components {
              */
             value?:
                 | (components["schemas"]["EncodedJobParameterHistoryItem"] | null)[]
-                | number
                 | boolean
+                | number
                 | string
                 | null;
         };
@@ -19237,6 +19417,13 @@ export interface components {
             inputs?: {
                 [key: string]: unknown;
             } | null;
+            /**
+             * Output Actions
+             * @description Changes to make to the outputs the run creates, by tool output name. Changes of outputs the run doesn't create, e.g. ones its filters leave out, do nothing. On a mapped-over run they apply to the collections of the outputs. Tags given in `tags` go to every output in addition.
+             */
+            output_actions?: {
+                [key: string]: components["schemas"]["ToolOutputActions"];
+            };
             /** Preferred Object Store ID */
             preferred_object_store_id?: string | null;
             /**
@@ -22560,7 +22747,8 @@ export interface components {
             | "tool_version_change"
             | "tool_state_adjustment"
             | "connection_drop_forced"
-            | "workflow_output_drop_forced";
+            | "workflow_output_drop_forced"
+            | "subworkflow_versions_unavailable";
         /** RefactorRequest */
         RefactorRequest: {
             /** Actions */
@@ -22797,9 +22985,9 @@ export interface components {
             path: string;
             /**
              * Size
-             * @description The size of the file in bytes.
+             * @description The size of the file in bytes, or null if the file source does not report it.
              */
-            size: number;
+            size: number | null;
             /**
              * URI
              * @description The URI of the entry.
@@ -25037,6 +25225,11 @@ export interface components {
                 [key: string]: components["schemas"]["WorkflowInput"];
             };
             /**
+             * Is Based On
+             * @description Upstream works (e.g. a pipeline in another workflow language) this workflow was derived from.
+             */
+            is_based_on?: components["schemas"]["BasedOnWork"][] | null;
+            /**
              * Latest workflow UUID
              * @description TODO
              */
@@ -25183,6 +25376,89 @@ export interface components {
             /**
              * Workflow ID
              * @description The encoded ID of the workflow that will be run on this step.
+             * @example 0123456789ABCDEF
+             */
+            workflow_id: string;
+        };
+        /** SubworkflowStoredVersion */
+        SubworkflowStoredVersion: {
+            /**
+             * Steps
+             * @description The number of steps in this version.
+             */
+            steps: number;
+            /**
+             * Update Time
+             * Format: date-time
+             */
+            update_time: string;
+            /**
+             * Version
+             * @description The version of the stored workflow, counted from 0 for the oldest.
+             */
+            version: number;
+            /**
+             * Workflow ID
+             * @description The id of this workflow version, the `content_id` of a step using it.
+             * @example 0123456789ABCDEF
+             */
+            workflow_id: string;
+        };
+        /** SubworkflowTrsVersion */
+        SubworkflowTrsVersion: {
+            /** Name */
+            name: string;
+            /**
+             * TRS Version ID
+             * @description The version as it appears in a TRS version URL, the `trs_version_id` of an `upgrade_subworkflow` action.
+             */
+            trs_version_id: string;
+        };
+        /** SubworkflowVersionsResponse */
+        SubworkflowVersionsResponse: {
+            /**
+             * Current Version
+             * @description The version of the stored workflow that the step uses now.
+             */
+            current_version: number;
+            /**
+             * Stored Workflow ID
+             * @example 0123456789ABCDEF
+             */
+            stored_workflow_id: string;
+            /**
+             * TRS Error
+             * @description Why the TRS versions could not be listed, if they could not.
+             */
+            trs_error?: string | null;
+            /**
+             * TRS Tool ID
+             * @description The TRS tool this workflow was imported from, if any.
+             */
+            trs_tool_id?: string | null;
+            /**
+             * TRS Upgrade Version ID
+             * @description The TRS version an `upgrade_subworkflow` action without a target moves to, if any.
+             */
+            trs_upgrade_version_id?: string | null;
+            /**
+             * TRS Version ID
+             * @description The imported TRS version.
+             */
+            trs_version_id?: string | null;
+            /**
+             * TRS Versions
+             * @description The versions the TRS server offers: numbered versions newest first, then the others by name.
+             */
+            trs_versions?: components["schemas"]["SubworkflowTrsVersion"][] | null;
+            /**
+             * Versions
+             * @description The versions of the stored workflow, oldest first.
+             */
+            versions: components["schemas"]["SubworkflowStoredVersion"][];
+            /**
+             * Workflow ID
+             * @description The current workflow version.
              * @example 0123456789ABCDEF
              */
             workflow_id: string;
@@ -26315,8 +26591,40 @@ export interface components {
              */
             uuid: string;
         };
+        /**
+         * ToolOutputActions
+         * @description Changes to make to an output of a tool run, applied as post job actions.
+         */
+        ToolOutputActions: {
+            /**
+             * Add Tags
+             * @description Tags to add to the output.
+             */
+            add_tags?: string[];
+            /**
+             * Hide
+             * @description Hide the output once the job has finished; the collection of a mapped-over run is hidden right away.
+             * @default false
+             */
+            hide: boolean;
+            /**
+             * Remove Tags
+             * @description Tags to remove from the output, e.g. ones it inherits from its inputs.
+             */
+            remove_tags?: string[];
+            /**
+             * Rename
+             * @description The new name of the output. ``#{input_name}`` is replaced with the name of that input.
+             */
+            rename?: string | null;
+        };
         /** ToolOutputBoolean */
         ToolOutputBoolean: {
+            /**
+             * Filters
+             * @description Raw filter expressions from the tool definition. All must evaluate to true for the output to be produced. An empty list means the output is unconditional.
+             */
+            filters?: string[];
             /**
              * Hidden
              * @description Hide the output in the history. The dataset is still created and usable by other tools and workflows.
@@ -26362,6 +26670,11 @@ export interface components {
                       | components["schemas"]["ToolProvidedMetadataDatasetCollection"]
                   )[]
                 | null;
+            /**
+             * Filters
+             * @description Raw filter expressions from the tool definition. All must evaluate to true for the output to be produced. An empty list means the output is unconditional.
+             */
+            filters?: string[];
             /**
              * Format
              * @description Default datatype extension assigned to collection elements.
@@ -26416,6 +26729,11 @@ export interface components {
                   )[]
                 | null;
             /**
+             * Filters
+             * @description Raw filter expressions from the tool definition. All must evaluate to true for the output to be produced. An empty list means the output is unconditional.
+             */
+            filters?: string[];
+            /**
              * Format
              * @description Galaxy datatype extension assigned when the command always produces a fixed representation. Use `format_source` instead when the datatype depends on an input.
              */
@@ -26465,6 +26783,11 @@ export interface components {
         /** ToolOutputFloat */
         ToolOutputFloat: {
             /**
+             * Filters
+             * @description Raw filter expressions from the tool definition. All must evaluate to true for the output to be produced. An empty list means the output is unconditional.
+             */
+            filters?: string[];
+            /**
              * Hidden
              * @description Hide the output in the history. The dataset is still created and usable by other tools and workflows.
              */
@@ -26488,6 +26811,11 @@ export interface components {
         /** ToolOutputInteger */
         ToolOutputInteger: {
             /**
+             * Filters
+             * @description Raw filter expressions from the tool definition. All must evaluate to true for the output to be produced. An empty list means the output is unconditional.
+             */
+            filters?: string[];
+            /**
              * Hidden
              * @description Hide the output in the history. The dataset is still created and usable by other tools and workflows.
              */
@@ -26508,8 +26836,70 @@ export interface components {
              */
             type: "integer";
         };
+        /** ToolOutputPreview */
+        ToolOutputPreview: {
+            /**
+             * Collection Type
+             * @description The collection type, including the levels added by mapping over inputs, e.g. ``list:paired``.
+             */
+            collection_type?: string | null;
+            /**
+             * Dynamic
+             * @description Whether the job discovers the datasets of this output.
+             * @default false
+             */
+            dynamic: boolean;
+            /**
+             * Element Count
+             * @description The number of top-level elements of the collection, if known before the run.
+             */
+            element_count?: number | null;
+            /**
+             * Format
+             * @description The datatype of the created dataset, or of all datasets in the collection; null if the job decides it or the collection mixes datatypes.
+             */
+            format?: string | null;
+            /**
+             * Format Source
+             * @description The input whose datatype this output takes.
+             */
+            format_source?: string | null;
+            /**
+             * Hidden
+             * @description Whether the run creates the output hidden.
+             * @default false
+             */
+            hidden: boolean;
+            /**
+             * Label
+             * @description The name the run gives the created dataset or collection; null if it can't be rendered yet.
+             */
+            label: string | null;
+            /**
+             * Mapped Over
+             * @description Whether the output collects the outputs of the jobs of a mapped-over run.
+             * @default false
+             */
+            mapped_over: boolean;
+            /**
+             * Name
+             * @description The name of the output in the tool.
+             */
+            name: string;
+            /**
+             * Output Type
+             * @description Whether the run creates a dataset, a collection or a parameter value for this output. Outputs of a mapped-over run are always collections.
+             * @enum {string}
+             */
+            output_type: "data" | "collection" | "parameter";
+        };
         /** ToolOutputText */
         ToolOutputText: {
+            /**
+             * Filters
+             * @description Raw filter expressions from the tool definition. All must evaluate to true for the output to be produced. An empty list means the output is unconditional.
+             */
+            filters?: string[];
             /**
              * Hidden
              * @description Hide the output in the history. The dataset is still created and usable by other tools and workflows.
@@ -26530,6 +26920,76 @@ export interface components {
              * @enum {string}
              */
             type: "text";
+        };
+        /**
+         * ToolOutputsPreview
+         * @description The jobs and outputs a tool request would create.
+         *
+         *     Inputs that a run would first convert to another datatype are described in their current one: formats
+         *     that follow them are left unknown, but output filters, ``change_format`` checks and labels read the
+         *     current datatype.
+         */
+        ToolOutputsPreview: {
+            /**
+             * Job Count
+             * @description The number of jobs the run would create.
+             * @default 0
+             */
+            job_count: number;
+            /**
+             * Outputs
+             * @description The outputs the run would create.
+             */
+            outputs?: components["schemas"]["ToolOutputPreview"][];
+            /**
+             * Supported
+             * @description Whether the outputs of this tool can be described before it runs.
+             */
+            supported: boolean;
+            /**
+             * Unsupported Reason
+             * @description Why the outputs can't be described.
+             */
+            unsupported_reason?: string | null;
+        };
+        /**
+         * ToolOutputsPreviewRequest
+         * @description A tool request, in the shape ``POST /api/jobs`` takes, whose outputs to describe.
+         */
+        ToolOutputsPreviewRequest: {
+            /**
+             * History Id
+             * @description The history the run would create its outputs in; the current history if not set.
+             */
+            history_id?: string | null;
+            /**
+             * Inputs
+             * @description The tool state, as for a tool request.
+             */
+            inputs?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Strict
+             * @description Turn on strict validation of the inputs that drops support for some inconsistent legacy behavior.
+             * @default true
+             */
+            strict: boolean;
+            /**
+             * Tool Id
+             * @description The ID of the tool to run.
+             */
+            tool_id?: string | null;
+            /**
+             * Tool Uuid
+             * @description The UUID of the tool to run, for user-defined tools.
+             */
+            tool_uuid?: string | null;
+            /**
+             * Tool Version
+             * @description The version of the tool to run.
+             */
+            tool_version?: string | null;
         };
         /** ToolProvidedMetadataDatasetCollection */
         ToolProvidedMetadataDatasetCollection: {
@@ -27397,20 +27857,72 @@ export interface components {
                 [key: string]: string | boolean | number;
             };
         };
-        /** UpgradeSubworkflowAction */
+        /**
+         * UpgradeSubworkflowAction
+         * @description Switch a sub-workflow step to another version of its sub-workflow, or to another workflow.
+         *
+         *     Without a target, a sub-workflow imported from a TRS server moves to the newest numbered TRS
+         *     version if that is newer than the current one, and any other sub-workflow moves to the newest
+         *     version of its stored workflow.
+         *
+         *     A target owned by someone else, e.g. a published workflow, is copied into this user's account as
+         *     a hidden workflow, and the step uses the copy. A dry run reads the target without copying it.
+         *
+         *     A workflow from a TRS server or a URL is imported as a hidden workflow, which later upgrades
+         *     to the same version or content reuse. A dry run imports nothing.
+         */
         UpgradeSubworkflowAction: {
             /**
              * @description discriminator enum property added by openapi-typescript
              * @enum {string}
              */
             action_type: "upgrade_subworkflow";
-            /** Content Id */
+            /**
+             * Content Id
+             * @description The encoded id of the workflow version (not stored workflow) to switch to. It may be a version of another workflow this user owns or can access.
+             */
             content_id?: string | null;
+            /**
+             * Recursive
+             * @description Also upgrade the sub-workflow steps nested inside the target sub-workflow to their newest versions, innermost first, saving a new version of each nested sub-workflow that changes. Sub-workflows imported from a URL or a TRS server are left as published, and so are a target copied from another user and a target that is not the newest version of its stored workflow. A dry run saves no nested upgrades: it reports what they would change, but the returned workflow still points at the target's current nested versions.
+             * @default false
+             */
+            recursive: boolean;
             /**
              * Step
              * @description The target step for this action.
              */
             step: components["schemas"]["StepReferenceByOrderIndex"] | components["schemas"]["StepReferenceByLabel"];
+            /**
+             * Stored Workflow Id
+             * @description The encoded id of another stored workflow this user owns or can access, e.g. a published one, to switch to. Uses its newest version, or the one given by `version`.
+             */
+            stored_workflow_id?: string | null;
+            /**
+             * Trs Server
+             * @description The id of the TRS server configured on this Galaxy that holds `trs_tool_id`.
+             */
+            trs_server?: string | null;
+            /**
+             * Trs Tool Id
+             * @description The id of a workflow on `trs_server` to switch to, at the version given by `trs_version_id`.
+             */
+            trs_tool_id?: string | null;
+            /**
+             * Trs Version Id
+             * @description The TRS version to switch to: a version of `trs_tool_id` if given, else of the TRS workflow the sub-workflow was imported from. The version is imported if this user has no copy of it yet.
+             */
+            trs_version_id?: string | null;
+            /**
+             * Url
+             * @description The URL of a workflow file to switch to, e.g. a link to a file on GitHub, or of a version on a TRS server. The workflow is imported unless this user already imported the same content from this URL.
+             */
+            url?: string | null;
+            /**
+             * Version
+             * @description The version to switch to, counted from 0 for the oldest, as listed by `/api/workflows/{workflow_id}/versions`. A version of `stored_workflow_id` if given, else of the sub-workflow's own stored workflow.
+             */
+            version?: number | null;
         };
         /** UpgradeToolAction */
         UpgradeToolAction: {
@@ -27734,7 +28246,8 @@ export interface components {
                 | "commoncrawl"
                 | "gitlab"
                 | "arc"
-                | "nomad";
+                | "nomad"
+                | "dspace";
             /** Uri Root */
             uri_root: string;
             /**
@@ -29595,7 +30108,7 @@ export interface components {
             bco_override_xref?: components["schemas"]["XrefItem"][] | null;
             /**
              * Ignore Errors
-             * @description Last resort. If True, skip serialization errors caused by missing provenance (e.g. orphan implicit collection job associations, null job param refs from older histories that pre-date collections) instead of failing. Exported data may be incomplete or corrupt.
+             * @description Last resort. If True, skip serialization errors caused by missing provenance (e.g. orphan implicit collection job associations, null job param refs from older histories that pre-date collections) instead of failing. For history exports, datasets in state ok whose file cannot be found in the object store are exported as discarded, without file contents. Exported data may be incomplete or corrupt.
              */
             ignore_errors?: boolean | null;
             /**
@@ -29631,7 +30144,7 @@ export interface components {
         WriteStoreToPayload: {
             /**
              * Ignore Errors
-             * @description Last resort. If True, skip serialization errors caused by missing provenance (e.g. orphan implicit collection job associations, null job param refs from older histories that pre-date collections) instead of failing. Exported data may be incomplete or corrupt.
+             * @description Last resort. If True, skip serialization errors caused by missing provenance (e.g. orphan implicit collection job associations, null job param refs from older histories that pre-date collections) instead of failing. For history exports, datasets in state ok whose file cannot be found in the object store are exported as discarded, without file contents. Exported data may be incomplete or corrupt.
              */
             ignore_errors?: boolean | null;
             /**
@@ -36154,7 +36667,9 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["DeleteHistoryContentResult"];
+                };
             };
             /** @description Request has been executed. */
             204: {
@@ -42904,7 +43419,9 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["DeleteHistoryContentResult"];
+                };
             };
             /** @description Request has been executed. */
             204: {
@@ -43324,7 +43841,9 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["DeleteHistoryContentResult"];
+                };
             };
             /** @description Request has been executed. */
             204: {
@@ -44275,6 +44794,48 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["SharingStatus"];
                 };
+            };
+            /** @description Request Error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExceptionModel"];
+                };
+            };
+            /** @description Server Error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExceptionModel"];
+                };
+            };
+        };
+    };
+    resume_paused_jobs_api_histories__history_id__resume_paused_jobs_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The user ID that will be used to effectively make this API call. Only admins and designated users can make API calls on behalf of other users. */
+                "run-as"?: string | null;
+            };
+            path: {
+                /** @description The encoded database identifier of the History. */
+                history_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Request Error */
             "4XX": {
@@ -45392,6 +45953,57 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request Error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExceptionModel"];
+                };
+            };
+            /** @description Server Error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExceptionModel"];
+                };
+            };
+        };
+    };
+    prepare_invocation_report_pdf_api_invocations__invocation_id__report_prepare_pdf_download_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The user ID that will be used to effectively make this API call. Only admins and designated users can make API calls on behalf of other users. */
+                "run-as"?: string | null;
+            };
+            path: {
+                /** @description The encoded database identifier of the Invocation. */
+                invocation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Short term storage reference for async monitoring of this download. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AsyncFile"];
+                };
+            };
+            /** @description PDF conversion service not available. */
+            501: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -52292,6 +52904,51 @@ export interface operations {
             };
         };
     };
+    tools__outputs_preview: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The user ID that will be used to effectively make this API call. Only admins and designated users can make API calls on behalf of other users. */
+                "run-as"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ToolOutputsPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolOutputsPreview"];
+                };
+            };
+            /** @description Request Error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExceptionModel"];
+                };
+            };
+            /** @description Server Error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExceptionModel"];
+                };
+            };
+        };
+    };
     get_icon_api_tools__tool_id__icon_get: {
         parameters: {
             query?: never;
@@ -53668,7 +54325,7 @@ export interface operations {
     delete_user_api_users__user_id__delete: {
         parameters: {
             query?: {
-                /** @description Whether to definitely remove this user. Only deleted users can be purged. */
+                /** @description Whether to definitely remove this user. A user who is not deleted yet is deleted first. */
                 purge?: boolean;
             };
             header?: {
@@ -57242,6 +57899,52 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Request Error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExceptionModel"];
+                };
+            };
+            /** @description Server Error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExceptionModel"];
+                };
+            };
+        };
+    };
+    subworkflow_versions_api_workflows__workflow_id__subworkflow_versions_get: {
+        parameters: {
+            query?: {
+                instance?: boolean | null;
+            };
+            header?: {
+                /** @description The user ID that will be used to effectively make this API call. Only admins and designated users can make API calls on behalf of other users. */
+                "run-as"?: string | null;
+            };
+            path: {
+                /** @description The encoded database identifier of the Stored Workflow. */
+                workflow_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubworkflowVersionsResponse"];
+                };
             };
             /** @description Request Error */
             "4XX": {

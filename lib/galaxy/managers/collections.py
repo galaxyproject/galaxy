@@ -9,6 +9,7 @@ from typing import (
 )
 from zipfile import ZipFile
 
+from celery.result import AsyncResult
 from sqlalchemy.orm import (
     joinedload,
     Query,
@@ -21,6 +22,7 @@ from galaxy.exceptions import (
     MessageException,
     RequestParameterInvalidException,
 )
+from galaxy.managers.base import ModelValidator
 from galaxy.managers.collections_util import validate_input_element_identifiers
 from galaxy.managers.context import (
     ProvidesAppContext,
@@ -496,13 +498,16 @@ class DatasetCollectionManager:
     def collection_builder_for(self, dataset_collection):
         return builder.BoundCollectionBuilder(dataset_collection)
 
-    def delete(self, trans: ProvidesHistoryContext, instance_type, id, recursive=False, purge=False):
+    def delete(
+        self, trans: ProvidesHistoryContext, instance_type, id, recursive=False, purge=False
+    ) -> list[AsyncResult]:
+        """Delete a collection instance, returning the purge tasks of any datasets purged asynchronously."""
         dataset_collection_instance = self.get_dataset_collection_instance(
             trans, instance_type, id, check_ownership=True
         )
         dataset_collection_instance.deleted = True
         trans.sa_session.add(dataset_collection_instance)
-        async_result = None
+        purge_tasks: list[AsyncResult] = []
         if recursive:
             for dataset in dataset_collection_instance.collection.dataset_instances:
                 try:
@@ -517,9 +522,11 @@ class DatasetCollectionManager:
 
                 if purge and not dataset.purged:
                     async_result = self.hda_manager.purge(dataset, user=trans.user)
+                    if async_result is not None:
+                        purge_tasks.append(async_result)
 
         trans.sa_session.commit()
-        return async_result
+        return purge_tasks
 
     def update(self, trans: ProvidesHistoryContext, instance_type, id, payload):
         dataset_collection_instance = self.get_dataset_collection_instance(
@@ -571,11 +578,16 @@ class DatasetCollectionManager:
         changed = dataset_collection_instance.set_from_dict(new_data)
 
         # the rest (often involving the trans) - do here
-        if "annotation" in new_data.keys() and trans.get_user():
-            dataset_collection_instance.add_item_annotation(
-                trans.sa_session, trans.get_user(), dataset_collection_instance, new_data["annotation"]
-            )
-            changed["annotation"] = new_data["annotation"]
+        if "annotation" in new_data.keys() and (user := trans.get_user()):
+            # Reads return the annotation stripped, so it is stored stripped and a blank one is deleted.
+            annotation = (new_data["annotation"] or "").strip() or None
+            if annotation is None:
+                dataset_collection_instance.delete_item_annotation(trans.sa_session, user, dataset_collection_instance)
+            else:
+                dataset_collection_instance.add_item_annotation(
+                    trans.sa_session, user, dataset_collection_instance, annotation
+                )
+            changed["annotation"] = annotation
 
         # the api promises a list of changed fields, but tags are not marked as changed to avoid the
         # flush, so we must handle changed tag responses manually
@@ -600,6 +612,10 @@ class DatasetCollectionManager:
     def _validate_and_parse_update_payload(self, payload):
         validated_payload = {}
         for key, val in payload.items():
+            if key == "annotation":
+                # None is kept: it deletes the annotation, as it does for a dataset.
+                validated_payload[key] = ModelValidator.nullable_basestring(key, val)
+                continue
             if val is None:
                 continue
             if key in ("name"):

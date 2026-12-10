@@ -30,6 +30,7 @@ class TestComponent:
         self.delayed_element = SelectorTemplate("#delayed-element", "css")
         self.data_element = SelectorTemplate("#data-element", "css")
         self.class_element = SelectorTemplate("#class-element", "css")
+        self.input_model = SelectorTemplate("#input-model", "css")
 
 
 @pytest.fixture(params=["selenium", "playwright"])
@@ -252,6 +253,18 @@ class TestSmartTargetInputMethods:
         # Verify input was cleared and new text sent
         element = has_driver_instance.find_element_by_id("test-input")
         assert element is not None
+
+    def test_wait_for_and_clear(self, smart_component, has_driver_instance, base_url):
+        """Test that wait_for_and_clear empties the input and the page hears about it."""
+        has_driver_instance.navigate_to(f"{base_url}/smart_components.html")
+        smart_component.input_field.wait_for_and_send_keys("initial text")
+        smart_component.input_model.assert_data_value("value", "initial text")
+
+        smart_component.input_field.wait_for_and_clear()
+
+        input_element = has_driver_instance.find_element_by_id("test-input")
+        assert has_driver_instance.get_input_value(input_element) == ""
+        smart_component.input_model.assert_data_value("value", "")
 
     def test_wait_for_and_clear_aggressive_and_send_keys(self, smart_component, has_driver_instance, base_url):
         """Test that wait_for_and_clear_aggressive_and_send_keys aggressively clears and sends keys."""

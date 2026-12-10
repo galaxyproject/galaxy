@@ -357,6 +357,11 @@
     <datatype extension="ndpi" type="galaxy.datatypes.images:Hamamatsu" subclass="true" display_in_upload="false"/>
     <datatype extension="mrxs" type="galaxy.datatypes.images:Mirax" mimetype="image/mirax"/>
     <datatype extension="svslide" type="galaxy.datatypes.images:Sakura" mimetype="image/sakura"/>
+    <datatype extension="czi" type="galaxy.datatypes.images:Czi" mimetype="image/czi" display_in_upload="true" description="Carl Zeiss Image format" description_url="https://bio-formats.readthedocs.io/en/latest/supported-formats.html"/>
+    <datatype extension="lif" type="galaxy.datatypes.images:Lif" mimetype="image/lif" display_in_upload="true" description="Leica Image File format" description_url="https://bio-formats.readthedocs.io/en/latest/supported-formats.html"/>
+    <datatype extension="obf" type="galaxy.datatypes.images:Obf" mimetype="image/obf" display_in_upload="true" description="Abberior/Imspector OBF format" description_url="https://bio-formats.readthedocs.io/en/latest/supported-formats.html"/>
+    <datatype extension="nd2" type="galaxy.datatypes.images:Nd2" mimetype="image/nd2" display_in_upload="true" description="Nikon NIS-Elements ND2 format" description_url="https://bio-formats.readthedocs.io/en/latest/supported-formats.html"/>
+    <datatype extension="oib" type="galaxy.datatypes.images:Oib" mimetype="image/oib" display_in_upload="true" description="Olympus FluoView OIB format" description_url="https://bio-formats.readthedocs.io/en/latest/supported-formats.html"/>
     <datatype extension="bmp" type="galaxy.datatypes.images:Bmp" mimetype="image/bmp"/>
     <datatype extension="im" type="galaxy.datatypes.images:Im" mimetype="image/im"/>
     <datatype extension="pcd" type="galaxy.datatypes.images:Pcd" mimetype="image/pcd"/>
@@ -410,6 +415,7 @@
     <datatype extension="egapx_local_cache" display_in_upload="true" type="galaxy.datatypes.data:Directory" subclass="true"/>
     <datatype extension="lexicmap_index" display_in_upload="true" type="galaxy.datatypes.data:Directory" subclass="true"/>
     <datatype extension="kmindex" display_in_upload="true" type="galaxy.datatypes.data:Directory" subclass="true"/>
+    <datatype extension="panagram_index" display_in_upload="true" type="galaxy.datatypes.data:Directory" subclass="true"/>
     <datatype extension="zarr" type="galaxy.datatypes.data:ZarrDirectory">
         <infer_from suffix="zarr" />
     </datatype>
@@ -431,6 +437,7 @@
     <datatype extension="psms" type="galaxy.datatypes.proteomics:PSMS" display_in_upload="true"/>
     <datatype extension="pepxml.tsv" type="galaxy.datatypes.proteomics:PepXmlReport" display_in_upload="true"/>
     <datatype extension="protxml.tsv" type="galaxy.datatypes.proteomics:ProtXmlReport" display_in_upload="true"/>
+    <datatype extension="sdrf.tsv" type="galaxy.datatypes.proteomics:Sdrf" display_in_upload="true" description="SDRF-Proteomics (Sample and Data Relationship Format) is a tab-delimited metadata format that relates the samples of a proteomics experiment to their data files." description_url="https://github.com/bigbio/proteomics-sample-metadata"/>
     <datatype extension="mascotdat" type="galaxy.datatypes.proteomics:MascotDat" display_in_upload="false"/>
     <datatype extension="mzid" type="galaxy.datatypes.proteomics:MzIdentML" mimetype="application/xml" display_in_upload="true"/>
     <datatype extension="idxml" type="galaxy.datatypes.proteomics:IdXML" mimetype="application/xml" display_in_upload="true"/>
@@ -446,7 +453,7 @@
     <datatype extension="wiff2.tar" type="galaxy.datatypes.binary:Wiff2Tar" display_in_upload="true"/>
     <datatype extension="mascotxml" type="galaxy.datatypes.proteomics:MascotXML" mimetype="application/xml" display_in_upload="true"/>
     <datatype extension="mztab" type="galaxy.datatypes.proteomics:MzTab" display_in_upload="true"  description="mzTab has been designed to act as a lightweight, tab-delimited file format for mass spec-derived omics data. This is the version 1.x originally designed for proteomics." description_url="https://github.com/HUPO-PSI/mzTab/"/>
-    <datatype extension="mztab2" type="galaxy.datatypes.proteomics:MzTab2" display_in_upload="true" description="mzTab-M is a lightweight, tab-delimited file format for reporting mass spectrometry-based metabolomics results. This is the version 2.x-M of mzTab format which is a refined version of version 1.x to take into account metabolomics aspects." description_url="https://github.com/HUPO-PSI/mzTab/" />
+    <datatype extension="mztab2" type="galaxy.datatypes.proteomics:MzTab2" display_in_upload="true" description="mzTab-M is a lightweight, tab-delimited file format for reporting mass spectrometry-based metabolomics results. This is the version 2.x-M of mzTab format which is a refined version of version 1.x to take into account metabolomics aspects. Covers mzTab-M 2.0 and 2.1." description_url="https://github.com/HUPO-PSI/mzTab-M" />
     <datatype extension="mzml" type="galaxy.datatypes.proteomics:MzML" mimetype="application/xml" display_in_upload="true">
         <infer_from suffix="mzml" />
     </datatype>
@@ -1460,6 +1467,7 @@
     <sniffer type="galaxy.datatypes.proteomics:Kroenik"/>
     <sniffer type="galaxy.datatypes.proteomics:PepList"/>
     <sniffer type="galaxy.datatypes.proteomics:PSMS"/>
+    <sniffer type="galaxy.datatypes.proteomics:Sdrf"/>
     <sniffer type="galaxy.datatypes.proteomics:PepXml"/>
     <sniffer type="galaxy.datatypes.proteomics:ProtXML"/>
     <sniffer type="galaxy.datatypes.proteomics:SPLib"/>
@@ -1539,7 +1547,7 @@
     <sniffer type="galaxy.datatypes.text:CytoscapeJson"/>
     <sniffer type="galaxy.datatypes.text:GeoJson"/>
     <sniffer type="galaxy.datatypes.text:VitessceJson"/>
-    <snipper type="galaxy.datatypes.text:AuspiceJson"/>
+    <sniffer type="galaxy.datatypes.text:AuspiceJson"/>
     <sniffer type="galaxy.datatypes.text:PithyaResult"/>
     <sniffer type="galaxy.datatypes.text:BCSLts"/>
     <sniffer type="galaxy.datatypes.text:Json"/>
@@ -1570,6 +1578,10 @@
     <sniffer type="galaxy.datatypes.binary:RDS"/>
     <sniffer type="galaxy.datatypes.images:Mrc2014"/>
     <sniffer type="galaxy.datatypes.images:Jpg"/>
+    <sniffer type="galaxy.datatypes.images:Czi"/>
+    <sniffer type="galaxy.datatypes.images:Lif"/>
+    <sniffer type="galaxy.datatypes.images:Obf"/>
+    <sniffer type="galaxy.datatypes.images:Nd2"/>
     <sniffer type="galaxy.datatypes.images:Png"/>
     <sniffer type="galaxy.datatypes.images:OMETiff"/>
     <sniffer type="galaxy.datatypes.images:Tiff"/>

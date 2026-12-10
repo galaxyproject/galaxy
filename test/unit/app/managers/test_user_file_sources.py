@@ -1215,9 +1215,7 @@ class TestFileSourcesTestCase(BaseTestCase):
         assert self._read_secret(user_file_source, secret_name) == expected_value
 
     def _assert_secret_absent(self, user_file_source: UserFileSourceModel, secret_name: str):
-        sec_val = self._read_secret(user_file_source, secret_name)
-        # deleting vs never inserted...
-        assert sec_val in ["", None]
+        assert self._read_secret(user_file_source, secret_name) is None
 
     def _assert_modify_throws_exception(
         self, user_file_source: UserFileSourceModel, modify: ModifyInstancePayload, exception_type: type[Exception]

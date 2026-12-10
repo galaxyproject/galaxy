@@ -205,7 +205,8 @@ def parse(payload: ParseFetchWorkbook) -> ParsedFetchWorkbook:
     column_headers, inferred_column_log = column_titles_to_headers(workbook.column_titles())
     parse_log.extend(inferred_column_log)
     _validate_parsed_column_headers(column_headers)
-    raw_rows = _load_row_data(workbook, column_headers, payload)
+    column_indexes = [mapping.column_index for mapping in inferred_column_log]
+    raw_rows = _load_row_data(workbook, column_headers, column_indexes)
     # the rule builder does require splitting the paired data in this way but it might
     # be worth it to do it with an "initial rule" instead to demo how you'd do it
     # with actual rule builder rules? Not sure.
@@ -286,21 +287,28 @@ def _request_to_columns(request: GenerateFetchWorkbookRequest) -> list[HeaderCol
 
 
 def _load_row_data(
-    workbook: ReadOnlyWorkbook, column_headers: list[HeaderColumn], payload: ParseFetchWorkbook
+    workbook: ReadOnlyWorkbook, column_headers: list[HeaderColumn], column_indexes: list[int]
 ) -> ParsedRows:
+    """Read each recognized column from its own position in the sheet.
+
+    ``column_indexes`` holds the sheet position of each entry of ``column_headers``,
+    so columns with unrecognized titles are skipped instead of shifting the values
+    of the columns after them.
+    """
     rows: ParsedRows = []
 
-    columns_to_read = len(column_headers)
-    index_of_first_uri = _index_of_fist_uri_column(column_headers)
+    columns_to_read = max(column_indexes) + 1
+    index_of_first_uri = column_indexes[_index_of_fist_uri_column(column_headers)]
 
     for row_index, row in enumerate(workbook.iter_rows(columns_to_read)):
         if row_index == 0:  # skip column headers
             continue
-        if not row[index_of_first_uri]:
+        if index_of_first_uri >= len(row) or not row[index_of_first_uri]:
             break
         parsed_row: ParsedRow = {}
-        for value, column in zip(row, column_headers):
-            parsed_row[column.name] = value
+        for column, column_index in zip(column_headers, column_indexes):
+            if column_index < len(row):
+                parsed_row[column.name] = row[column_index]
         rows.append(parsed_row)
     return rows
 

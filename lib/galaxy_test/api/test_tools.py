@@ -649,6 +649,33 @@ class TestToolsApi(ApiTestCase, TestsTools):
             assert len(direct) == 1 and len(multirun) == 1, matching
             assert multirun[0]["map_over_type"] == "list", multirun[0]
 
+    @skip_without_tool("collection_list_or_nested_list_input")
+    def test_build_collection_options_pagination_keeps_direct_and_multirun_entries_together(self):
+        """The direct and multirun entries of one HDCA share a page, even past
+        the limit, so ``has_more`` (which counts HDCAs) never hides the second
+        one. An offset landing between them resumes at the multirun entry, so
+        clients must still merge pages by (src, id, map_over_type)."""
+        with self.dataset_populator.test_history() as history_id:
+            ll = self._create_hdca(history_id, "list_of_list")
+            flat = self._create_hdca(history_id, "list")
+
+            def page(offset, limit, search=None):
+                spec = {"offset": offset, "limit": limit, "search": search}
+                f1 = self._build_tool_param(
+                    "collection_list_or_nested_list_input",
+                    history_id,
+                    options_pagination={"f1": {"hdca": spec}},
+                )
+                entries = [(e["id"], e.get("map_over_type")) for e in f1["options"]["hdca"]]
+                return entries, f1["options_meta"]["hdca"]["has_more"]
+
+            both = [(ll["id"], None), (ll["id"], "list")]
+            # the nested list is the last listed HDCA: its multirun entry would be unreachable if split off
+            assert page(0, 1, search=ll["name"]) == (both, False)
+            assert page(0, 2)[0] == [(flat["id"], None), *both]
+            assert page(1, 1)[0] == both
+            assert page(2, 1)[0] == [(ll["id"], "list")]
+
     @skip_without_tool("collection_paired_test")
     def test_build_collection_options_unmappable_excluded(self):
         """A plain ``list`` collection neither directly matches a ``paired``
@@ -1153,6 +1180,48 @@ class TestToolsApi(ApiTestCase, TestsTools):
             )
             assert unzipped_hdca["elements"][0]["element_type"] == "hda", unzipped_hdca
 
+    @skip_without_tool("__SAMPLE_SHEET_TO_TABULAR__")
+    def test_sample_sheet_to_tabular(self, history_id):
+        hdca_id = self._build_sample_sheet(
+            history_id,
+            column_definitions=[
+                {"type": "int", "name": "replicate", "optional": False},
+                {"type": "string", "name": "treatment", "optional": False},
+                {"type": "boolean", "name": "control", "optional": False},
+            ],
+            rows={"sample1": [1, "treatment1", True], "sample2": [2, "none", False]},
+        )
+        assert (
+            self._sample_sheet_to_tabular(history_id, hdca_id)
+            == "sample1\t1\ttreatment1\tTRUE\nsample2\t2\tnone\tFALSE\n"
+        )
+        assert self._sample_sheet_to_tabular(history_id, hdca_id, include_headers=True, bool_true_replace="yes") == (
+            "element_identifier\treplicate\ttreatment\tcontrol\nsample1\t1\ttreatment1\tyes\nsample2\t2\tnone\tFALSE\n"
+        )
+
+    @skip_without_tool("__SAMPLE_SHEET_TO_TABULAR__")
+    def test_sample_sheet_to_tabular_keeps_one_row_per_element(self, history_id):
+        hdca_id = self._build_sample_sheet(
+            history_id,
+            column_definitions=[{"type": "string", "name": "treatment", "optional": False}],
+            rows={"sample\none": ["a"], "sample\ttwo": ["b"]},
+        )
+        assert self._sample_sheet_to_tabular(history_id, hdca_id) == "sample one\ta\nsample two\tb\n"
+
+    def _build_sample_sheet(self, history_id, column_definitions, rows):
+        contents = [(identifier, "1\t2\t3") for identifier in rows]
+        create_response = self.dataset_collection_populator.create_sample_sheet(
+            history_id, contents=contents, column_definitions=column_definitions, rows=rows
+        )
+        assert_status_code_is(create_response, 200)
+        return create_response.json()["id"]
+
+    def _sample_sheet_to_tabular(self, history_id, hdca_id, **params):
+        inputs = {"input": {"src": "hdca", "id": hdca_id}, **params}
+        response = self._run("__SAMPLE_SHEET_TO_TABULAR__", history_id, inputs, assert_ok=True)
+        self.dataset_populator.wait_for_job(response["jobs"][0]["id"], assert_ok=True)
+        return self.dataset_populator.get_history_dataset_content(history_id, dataset=response["outputs"][0])
+
     def test_zip_inputs(self):
         with self.dataset_populator.test_history(require_new=False) as history_id:
             hda1 = dataset_to_param(self.dataset_populator.new_dataset(history_id, content="1\t2\t3"))
@@ -1184,6 +1253,19 @@ class TestToolsApi(ApiTestCase, TestsTools):
             with self._different_user_and_history() as other_history_id:
                 response = self._run("__ZIP_COLLECTION__", other_history_id, inputs, assert_ok=False)
                 self._assert_dataset_permission_denied_response(response)
+
+    @skip_without_tool("__UNZIP_COLLECTION__")
+    def test_unzip_collection_rejects_a_list_of_pairs(self):
+        with self.dataset_populator.test_history(require_new=False) as history_id:
+            list_paired_id = self.dataset_collection_populator.create_list_of_pairs_in_history(
+                history_id, wait=True
+            ).json()["outputs"][0]["id"]
+            inputs = {
+                "input": {"src": "hdca", "id": list_paired_id},
+            }
+            response = self._run("__UNZIP_COLLECTION__", history_id, inputs, assert_ok=False)
+            assert_status_code_is(response, 400)
+            assert_error_message_contains(response, "takes a collection of type 'paired', got 'list:paired'")
 
     @skip_without_tool("__UNZIP_COLLECTION__")
     def test_collection_operation_collection_input_permissions(self):
@@ -3092,6 +3174,23 @@ class TestToolsApi(ApiTestCase, TestsTools):
         assert len(implicit_collections) == 2
         self._check_implicit_collection_populated(create)
 
+    @skip_without_tool("output_filter_on_converted_input_ext")
+    def test_map_over_with_output_filter_on_converted_input(self, history_id):
+        # The jobs get the tabular conversion of the fasta inputs, so they create out_tabular and not out_txt.
+        hdca = self.dataset_collection_populator.create_list_of_named_datasets(
+            history_id, [("A", ">A\nACGT\n"), ("B", ">B\nACGT\n")], ext="fasta"
+        )
+        inputs = {
+            "input_1": {"batch": True, "values": [{"src": "hdca", "id": hdca["id"]}]},
+        }
+        create = self._run("output_filter_on_converted_input_ext", history_id, inputs, assert_ok=True)
+        assert len(create["jobs"]) == 2
+        assert [c["output_name"] for c in create["implicit_collections"]] == ["out_tabular"]
+        self._check_implicit_collection_populated(create)
+        self.dataset_populator.wait_for_history(history_id, assert_ok=True)
+        # Each input is converted once.
+        assert len(self.dataset_populator.history_jobs_for_tool(history_id, "CONVERTER_fasta_to_tabular")) == 2
+
     @skip_without_tool("Cut1")
     def test_map_over_with_complex_output_actions(self, history_id):
         hdca_id = self._bed_list(history_id)
@@ -3156,6 +3255,21 @@ class TestToolsApi(ApiTestCase, TestsTools):
         assert messages[0]["extension"] == "notadatatype"
         assert messages[0]["error_level"] == 2
         assert "2 output datasets set to 'data'" in messages[0]["desc"]
+
+    @skip_without_tool("unnamed_output_unknown_ext")
+    def test_unknown_unnamed_output_extension_job_message(self, history_id):
+        response = self._run("unnamed_output_unknown_ext", history_id, {})
+        self._assert_status_code_is(response, 200)
+        job_id = response.json()["jobs"][0]["id"]
+        self.dataset_populator.wait_for_job(job_id, assert_ok=True)
+        (unnamed,) = self.dataset_populator.get_history_contents(history_id)
+        assert unnamed["name"] == "unnamed"
+        assert unnamed["extension"] == "data"
+        job_details = self.dataset_populator.get_job_details(job_id, full=True).json()
+        messages = [message for message in job_details["job_messages"] if message["type"] == "unknown_datatype"]
+        assert len(messages) == 1, job_details["job_messages"]
+        assert messages[0]["extension"] == "notadatatype"
+        assert "1 output dataset set to 'data'" in messages[0]["desc"]
 
     def _bed_list(self, history_id):
         bed1_contents = open(self.get_filename("1.bed")).read()
@@ -3498,6 +3612,40 @@ class TestToolsApi(ApiTestCase, TestsTools):
             tool_request_id = response.json()["tool_request_id"]
             assert self.dataset_populator.wait_on_tool_request(tool_request_id)
             self.dataset_populator.wait_for_history(history_id, assert_ok=True)
+
+    @skip_without_tool("collection_creates_list")
+    def test_can_map_over_dce_on_collection_param(self):
+        with self.dataset_populator.test_history() as history_id:
+            inner_list_ids = [
+                self.dataset_collection_populator.create_list_in_history(history_id, wait=True).json()[
+                    "output_collections"
+                ][0]["id"]
+                for _ in range(2)
+            ]
+            list_of_lists_id = self.dataset_collection_populator.create_nested_collection(
+                history_id, collection_type="list:list", collection=inner_list_ids
+            ).json()["id"]
+            outer = self.dataset_collection_populator.create_nested_collection(
+                history_id, collection_type="list:list:list", collection=[list_of_lists_id]
+            ).json()
+            dce = outer["elements"][0]
+            assert dce["object"]["collection_type"] == "list:list"
+
+            inputs = {
+                "input1": {
+                    "batch": True,
+                    "values": [{"src": "dce", "id": dce["id"], "map_over_type": "list"}],
+                },
+            }
+            response_object = self._run("collection_creates_list", history_id, inputs, assert_ok=True)
+            assert len(response_object["jobs"]) == 2
+            assert len(response_object["implicit_collections"]) == 1
+            self.dataset_populator.wait_for_jobs(response_object["jobs"], assert_ok=True)
+            implicit = self.dataset_populator.get_history_collection_details(
+                history_id, content_id=response_object["implicit_collections"][0]["id"], wait=False
+            )
+            assert implicit["collection_type"] == "list:list"
+            assert [e["element_identifier"] for e in implicit["elements"]] == ["test0", "test1"]
 
     @skip_without_tool("identifier_source")
     def test_default_identifier_source_map_over(self):

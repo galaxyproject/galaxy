@@ -272,7 +272,11 @@ class ShowFullJobResponse(EncodedJobDetails):
 class FastAPIJobs:
     service: JobsService = depends(JobsService)
 
-    @router.post("/api/jobs")
+    @router.post(
+        "/api/jobs",
+        summary="Schedule a tool request that creates jobs.",
+        description="Requires Celery tasks to be enabled on the server (`enable_celery_tasks`).",
+    )
     def create(
         self, trans: ProvidesHistoryContext = DependsOnTrans, job_request: JobRequest = Body(...)
     ) -> JobCreateResponse:
@@ -595,6 +599,7 @@ class FastAPIJobs:
                 param_dump=param_dump,
                 job_state=payload.state,
                 history_id=payload.history_id,
+                dynamic_tool_id=tool.dynamic_tool_id,
             )
             if job:
                 jobs.append(job)

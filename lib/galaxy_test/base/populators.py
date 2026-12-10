@@ -942,8 +942,15 @@ class BaseDatasetPopulator(BasePopulator):
             delete_response = self._delete(dataset_url, {"purge": purge, "stop_job": stop_job}, json=True)
         delete_response.raise_for_status()
         if wait_for_purge and delete_response.status_code == 202:
+            # Servers without purge task reporting answer 202 with an empty body.
+            self.wait_on_purge_tasks(delete_response.json() if delete_response.content else {})
             return self.wait_for_purge(history_id, content_id)
         return delete_response
+
+    def wait_on_purge_tasks(self, purge_result: dict) -> None:
+        """Wait for the purge tasks of a delete or bulk purge response, which finish after the dataset is marked purged."""
+        for purge_task in purge_result.get("purge_tasks", []):
+            assert self.wait_on_task_id(purge_task["id"]), f"Purge task {purge_task['id']} failed"
 
     def wait_for_purge(self, history_id, content_id):
         dataset_url = f"histories/{history_id}/contents/{content_id}"
@@ -1353,6 +1360,7 @@ class BaseDatasetPopulator(BasePopulator):
         preferred_object_store_id: str | None = None,
         tool_uuid: str | None = None,
         send_notification: bool = False,
+        use_cached_jobs: bool = False,
     ) -> Response:
         payload: dict[str, Any] = {
             "history_id": history_id,
@@ -1365,6 +1373,8 @@ class BaseDatasetPopulator(BasePopulator):
             payload["tool_uuid"] = tool_uuid
         if send_notification:
             payload["send_notification"] = True
+        if use_cached_jobs:
+            payload["use_cached_jobs"] = True
         if preferred_object_store_id is not None:
             payload["preferred_object_store_id"] = preferred_object_store_id
         response = self._post("jobs", data=payload, json=True)
@@ -2437,14 +2447,20 @@ class BaseDatasetPopulator(BasePopulator):
         return response.json()
 
     def export_history_to_uri_async(
-        self, history_id: str, target_uri: str, model_store_format: str = "tgz", include_files: bool = True
+        self,
+        history_id: str,
+        target_uri: str,
+        model_store_format: str = "tgz",
+        include_files: bool = True,
+        ignore_errors: bool | None = None,
     ):
         url = f"histories/{history_id}/write_store"
-        download_response = self._post(
-            url,
-            dict(target_uri=target_uri, include_files=include_files, model_store_format=model_store_format),
-            json=True,
+        payload: dict[str, Any] = dict(
+            target_uri=target_uri, include_files=include_files, model_store_format=model_store_format
         )
+        if ignore_errors is not None:
+            payload["ignore_errors"] = ignore_errors
+        download_response = self._post(url, payload, json=True)
         api_asserts.assert_status_code_is_ok(download_response)
         task_ok = self.wait_on_task(download_response)
         assert task_ok, f"Task: Writing history to {target_uri} task failed"
@@ -3082,8 +3098,11 @@ steps: []
         api_asserts.assert_status_code_is(response, 200)
         return response.json()
 
-    def workflow_report_pdf(self, workflow_id: str, invocation_id: str) -> Response:
-        response = self._get(f"workflows/{workflow_id}/invocations/{invocation_id}/report.pdf")
+    def workflow_report_pdf(self, invocation_id: str) -> Response:
+        prepare_response = self._post(f"invocations/{invocation_id}/report/prepare_pdf_download")
+        storage_request_id = self.dataset_populator.assert_download_request_ok(prepare_response)
+        self.dataset_populator.wait_for_download_ready(storage_request_id)
+        response = self._get(f"short_term_storage/{storage_request_id}")
         api_asserts.assert_status_code_is(response, 200)
         return response
 
@@ -5445,6 +5464,14 @@ class TargetHistory:
             "hdca",
             self._dataset_collection_populator.create_list_of_list_in_history(self._history_id, wait=True).json()["id"],
         )
+
+    def with_example_list_of_list_of_pairs(self) -> "HasSrcDict":
+        list_of_pairs_id = self._dataset_collection_populator.example_list_of_pairs(self._history_id)
+        response = self._dataset_collection_populator.create_nested_collection(
+            self._history_id, "list:list:paired", collection=[list_of_pairs_id]
+        )
+        api_asserts.assert_status_code_is_ok(response)
+        return HasSrcDict("hdca", response.json())
 
     @classmethod
     def _fetch_response(clz, response: Response) -> "HasSrcDict":

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import axios from "axios";
-import { computed, type PropType, ref } from "vue";
+import { computed, type PropType, ref, watch } from "vue";
 
 import { getPermissions, isHistoryPrivate, makePrivate, type PermissionsResponse } from "@/components/History/services";
 import { useConfirmDialog } from "@/composables/confirmDialog";
@@ -142,6 +142,9 @@ function reset() {
     currentSelectedStoreId.value = props.preferredObjectStoreId;
     currentSelectedStorePrivate.value = false;
 }
+
+// The selection must follow the history's stored value when the history is switched or updated
+watch(() => props.preferredObjectStoreId, reset);
 </script>
 
 <template>

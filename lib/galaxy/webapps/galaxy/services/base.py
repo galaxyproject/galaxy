@@ -56,6 +56,17 @@ def ensure_celery_tasks_enabled(config):
         )
 
 
+def ensure_synchronous_pdf_allowed(config, prepare_route: str):
+    """Reject rendering a PDF in the web process when Celery tasks are enabled.
+
+    With Celery tasks enabled, a Celery worker renders PDFs, and ``prepare_route`` starts that render.
+    """
+    if config.enable_celery_tasks:
+        raise ConfigDoesNotAllowException(
+            f"This Galaxy server renders PDFs in background tasks. Use {prepare_route} to prepare the PDF for download."
+        )
+
+
 class SecurityNotProvidedError(Exception):
     pass
 

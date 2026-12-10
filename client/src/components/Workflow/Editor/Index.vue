@@ -21,7 +21,7 @@ import { computed, nextTick, onUnmounted, ref, unref, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
 import { generateAIReport as generateAIReportFetch } from "@/api/chat";
-import type { Creator, RefactorRequestAction } from "@/api/workflows";
+import type { BasedOnWork, Creator, RefactorRequestAction } from "@/api/workflows";
 import { InsertStepAction, useStepActions } from "@/components/Workflow/Editor/Actions/stepActions";
 import {
     CopyIntoWorkflowAction,
@@ -229,6 +229,19 @@ function setCreator(newCreator?: Creator[] | null) {
     setCreatorHandler.set(creator.value, newCreator);
 }
 
+const isBasedOn = ref<BasedOnWork[] | null>(null);
+const setIsBasedOnHandler = new SetValueActionHandler(
+    undoRedoStore,
+    (value) => (isBasedOn.value = value as BasedOnWork[] | null),
+    showAttributes,
+    "set based on",
+    "based on",
+);
+/** user set upstream works. queues an undo/redo action */
+function setIsBasedOn(newIsBasedOn: BasedOnWork[] | null) {
+    setIsBasedOnHandler.set(isBasedOn.value, newIsBasedOn);
+}
+
 const doi = ref<string[] | null>(null);
 const setDoiHandler = new SetValueActionHandler(
     undoRedoStore,
@@ -428,6 +441,7 @@ const workflowData = computed<Workflow>(() => ({
     readme: readme.value,
     help: help.value,
     doi: doi.value || undefined,
+    is_based_on: isBasedOn.value,
 }));
 
 /** Is true when we are on a fresh workflow editor with no ID yet (uncreated workflow) */
@@ -864,6 +878,8 @@ async function onActivityClicked(activityId: string) {
         onDownload();
     } else if (activityId === "workflow-upgrade") {
         onUpgrade();
+    } else if (activityId === "workflow-upgrade-subworkflows") {
+        onUpgradeSubworkflows();
     } else if (activityId === "workflow-run") {
         onRun();
     } else if (activityId === "save-workflow") {
@@ -1006,6 +1022,17 @@ function onLabel(nodeId: string, newLabel: string) {
 
 function onUpgrade() {
     onAttemptRefactor([{ action_type: "upgrade_all_steps" }]);
+}
+
+function onUpgradeSubworkflows() {
+    const actions = Object.values(steps.value)
+        .filter((step) => step.type === "subworkflow")
+        .map((step) => ({ action_type: "upgrade_subworkflow", step: { order_index: step.id }, recursive: true }));
+    if (actions.length === 0) {
+        Toast.info("This workflow has no sub-workflows.");
+        return;
+    }
+    onAttemptRefactor(actions);
 }
 
 async function generateAIReport() {
@@ -1240,6 +1267,7 @@ function applyWorkflowAttributes(data: any) {
     tags.value = data.tags;
     license.value = data.license;
     creator.value = data.creator;
+    isBasedOn.value = data.is_based_on;
     doi.value = data.doi;
 }
 
@@ -1247,9 +1275,8 @@ async function loadEditorData(data: any) {
     applyWorkflowAttributes(data);
     hideErrorModal();
 
-    stateMessages.value = getStateUpgradeMessages(data);
-    filledDefaults.value = [];
-    const hasStateMessages = stateMessages.value.length > 0;
+    const newStateMessages = getStateUpgradeMessages(data);
+    const hasStateMessages = newStateMessages.length > 0;
 
     // The attribute watchers just marked these loaded values as changes; undo that now,
     // not after the versions request, so the editor isn't dirty while it's pending.
@@ -1264,7 +1291,9 @@ async function loadEditorData(data: any) {
         await nextTick();
         hasChanges.value = hasStateMessages;
     }
-    // filled defaults aren't changes to save; show them only now, so accepting them isn't reset above
+    // Show issues and filled defaults together, so the modal opens once and doesn't reopen after the user
+    // closed it. Filled defaults aren't changes to save; show them only now, so accepting them isn't reset above.
+    stateMessages.value = newStateMessages;
     filledDefaults.value = getFilledDefaults(data);
 }
 
@@ -1348,6 +1377,13 @@ function onCreator(cr: Creator[]) {
     if (!isEqual(creator.value, cr)) {
         hasChanges.value = true;
         setCreator(cr);
+    }
+}
+
+function onIsBasedOn(works: BasedOnWork[]) {
+    if (!isEqual(isBasedOn.value, works)) {
+        hasChanges.value = true;
+        setIsBasedOn(works);
     }
 }
 
@@ -1480,6 +1516,7 @@ initializeWorkflowEditor();
                     :versions="versions"
                     :license="license"
                     :creator="creator || undefined"
+                    :is-based-on="isBasedOn || undefined"
                     :doi="doi || undefined"
                     :logo-url="logoUrl"
                     :help="help"
@@ -1487,6 +1524,7 @@ initializeWorkflowEditor();
                     @tags="setTags"
                     @license="onLicense"
                     @creator="onCreator"
+                    @is-based-on="onIsBasedOn"
                     @doi="onDoi"
                     @update:nameCurrent="setName"
                     @update:annotationCurrent="setAnnotation"

@@ -1450,6 +1450,11 @@ class HDCADetailed(HDCASummary):
         None,
         description="Encoded ID for the ICJ object describing the collection of jobs corresponding to this collection",
     )
+    annotation: str | None = Field(
+        None,
+        title="Annotation",
+        description="An annotation to provide details or to help understand the purpose and usage of this item.",
+    )
     column_definitions: SampleSheetColumnDefinitions | None = Field(
         None,
         description="Column data associated with each element of this collection.",
@@ -1539,6 +1544,16 @@ class HistoryContentBulkOperationPayload(Model):
     params: AnyBulkOperationParams | None = None
 
 
+PurgeTasksField: list["AsyncTaskResultSummary"] = Field(
+    default=[],
+    title="Purge Tasks",
+    description=(
+        "Background tasks purging the datasets. Wait for them to finish to know that the "
+        "underlying files have been removed. Empty if purging finished during the request."
+    ),
+)
+
+
 class BulkOperationItemError(Model):
     item: EncodedHistoryContentItem
     error: str
@@ -1547,6 +1562,7 @@ class BulkOperationItemError(Model):
 class HistoryContentBulkOperationResult(Model):
     success_count: int
     errors: list[BulkOperationItemError]
+    purge_tasks: list["AsyncTaskResultSummary"] = PurgeTasksField
 
 
 class UpdateHistoryContentsPayload(Model):
@@ -1753,6 +1769,11 @@ class CustomHistoryView(HistoryDetailed):
         default=None,
         title="Nice Size",
         description="The total size of the contents of this history in a human-readable format.",
+    )
+    paused_jobs_count: int | None = Field(
+        default=None,
+        title="Paused Jobs Count",
+        description="The number of paused jobs in this history, including those with only hidden outputs.",
     )
 
 
@@ -2279,7 +2300,9 @@ class WriteStoreToPayload(StoreExportPayload):
             "Last resort. If True, skip serialization errors caused by missing "
             "provenance (e.g. orphan implicit collection job associations, null "
             "job param refs from older histories that pre-date collections) "
-            "instead of failing. Exported data may be incomplete or corrupt."
+            "instead of failing. For history exports, datasets in state ok whose "
+            "file cannot be found in the object store are exported as discarded, "
+            "without file contents. Exported data may be incomplete or corrupt."
         ),
     )
 
@@ -3024,6 +3047,26 @@ class Grant(Thing):
     )
 
 
+class BasedOnWork(Thing):
+    """An upstream work (https://schema.org/isBasedOn) a workflow was derived from, e.g. an nf-core pipeline."""
+
+    class_: str = Field(
+        "SoftwareSourceCode",
+        alias="class",
+        description="The schema.org class of the upstream work, e.g. SoftwareSourceCode or ComputationalWorkflow.",
+    )
+    name: str = Field(..., title="Name", description="The name of the upstream work.")
+    version: str | None = Field(None, title="Version", description="The version of the upstream work.")
+    license: str | None = Field(
+        None, title="License", description="SPDX Identifier of the license of the upstream work."
+    )
+    creator: list[Person | CreatorOrganization] | None = Field(
+        None,
+        title="Creator",
+        description="The creators of the upstream work.",
+    )
+
+
 class Input(Model):
     name: str = Field(..., title="Name", description="The name of the input.")
     description: str = Field(..., title="Description", description="The annotation or description of the input.")
@@ -3205,6 +3248,11 @@ class WorkflowToExport(Model):
         None,
         title="Creator",
         description=("Additional information about the creator (or multiple creators) of this workflow."),
+    )
+    is_based_on: list[BasedOnWork] | None = Field(
+        None,
+        title="Is Based On",
+        description="Upstream works (e.g. a pipeline in another workflow language) this workflow was derived from.",
     )
     license: str | None = Field(
         None, title="License", description="SPDX Identifier of the license associated with this workflow."
@@ -4535,6 +4583,12 @@ CustomHistoryView.model_rebuild()
 ArchivedHistorySummary.model_rebuild()
 ArchivedHistoryDetailed.model_rebuild()
 CustomArchivedHistoryView.model_rebuild()
+HistoryContentBulkOperationResult.model_rebuild()
+
+
+class DeleteHistoryContentResult(Model):
+    purge_tasks: list[AsyncTaskResultSummary] = PurgeTasksField
+
 
 ToolRequestIdField = Field(title="ID", description="Encoded ID of the role")
 

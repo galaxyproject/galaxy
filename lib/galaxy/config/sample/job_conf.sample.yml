@@ -417,6 +417,16 @@ handling:
   # See https://docs.galaxyproject.org/en/latest/admin/jobs.html#ready-window-size for details.
   #ready_window_size: 100
 
+  # Enqueue new jobs again that have no handler. Such a job is left behind when the process that created it stopped
+  # before it assigned a handler, and no handler picks it up. Disabled by default; set a minimum age in seconds to
+  # enable it. Only jobs older than the minimum age and younger than the maximum age (default: 86400, one day) are
+  # enqueued, so jobs that have been waiting for longer never start unexpectedly. This applies to the database
+  # handler assignment methods, not to `mem-self`.
+  #
+  # See https://docs.galaxyproject.org/en/latest/admin/jobs.html#jobs-without-a-handler for details.
+  #unassigned_job_recovery_min_age: 600
+  #unassigned_job_recovery_max_age: 86400
+
   # An ID or tag of the handler(s) that should handle any jobs not assigned to a specific handler (which is probably
   # most of them). If unset, the default is any untagged handlers plus any handlers in the `job-handlers` (no tag) pool.
   #default: handler0
@@ -942,6 +952,19 @@ execution:
        #file_action_config: file_actions.yaml
        #file_actions: {}
 
+       # Serve Pulsar's inputs straight from the object store, so Pulsar needs
+       # no object store credentials. Requires rewrite_parameters and a
+       # default_file_action of remote_transfer or remote_transfer_tus.
+       #   stream:   Galaxy streams each input from the store, caching it on
+       #             the way as dataset downloads do.
+       #   redirect: Galaxy redirects Pulsar (0.15.16 or later) to a presigned
+       #             URL if the store has enable_direct_download set, and
+       #             streams otherwise. Pulsar must be able to reach the store,
+       #             whose presigned URLs must expire (not irods or pithos).
+       # Input URLs are bearer credentials in the query string, valid until the
+       # job finishes, so keep query strings out of access logs.
+       #object_store_staging: stream
+
        # The non-legacy Pulsar runners will attempt to resolve Galaxy
        # dependencies remotely - to enable this set a tool_dependency_dir
        # in Pulsar's configuration (can work with all the same dependency
@@ -1148,6 +1171,8 @@ execution:
     #   - "node_failure" (True if and only if the job runner indicates a node the job was running on failed)
     #   - "preempted" (True if and only if the job runner indicates the job was preempted by another job)
     #   - "job_output_not_returned_from_cluster" (True if and only if the job runner indicates the job's outputs were not returned from the cluster)
+    #   - "input_staging_failed" (True if and only if Pulsar indicates the job's inputs could not be transferred; the tool did not run)
+    #   - "output_staging_failed" (True if and only if Pulsar indicates the job's outputs could not be transferred; resubmitting runs the tool again)
     #   - "unknown_error" (True for job or job runner problems that aren't otherwise classified)
     #   - "runner_state" (the reason reported by the job runner as a string, e.g. ``runner_state == 'node_failure'``)
     #   - "attempt" (the re-submission attempt number this is)

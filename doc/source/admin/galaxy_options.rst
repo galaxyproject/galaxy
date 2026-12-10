@@ -3407,6 +3407,20 @@
 :Type: str
 
 
+~~~~~~~~~~~~~~~~~~~~~~~~~
+``anonymous_cors_routes``
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+:Description:
+    Groups of API routes that web pages on any other site can call, as
+    a comma-separated list. Galaxy never allows credentials on these
+    routes. Remove a group to turn it off. Leave the value empty to
+    turn off all groups. See
+    https://docs.galaxyproject.org/en/master/admin/security.html#cross-origin-requests-cors
+:Default: ``landings,dataset_bytes``
+:Type: str
+
+
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 ``trust_jupyter_notebook_conversion``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -5641,6 +5655,20 @@
 :Type: str
 
 
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+``markdown_export_pdf_timeout``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+:Description:
+    Maximum time in seconds that a Celery worker spends rendering a
+    Markdown PDF prepared for download, such as a page PDF. The worker
+    renders the PDF in a separate process and terminates that process
+    when the limit is reached, releasing its memory, and the download
+    fails with an error. Set to 0 for no limit.
+:Default: ``30``
+:Type: int
+
+
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 ``job_resource_params_file``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -6756,6 +6784,23 @@
 :Type: seq
 
 
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+``user_defined_tool_denied_data_tables``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+:Description:
+    Tool data tables that user defined tools may not read through a
+    ``reference_data`` input. Every other table is open, including
+    tables installed from the Tool Shed later, so anyone allowed to
+    run user defined tools can read their entries. A lone ``*`` closes
+    every table. A table marked ``user_accessible="true"`` in a tool
+    data table configuration file stays open whatever this option
+    says. Closing a table doesn't decide which files a user defined
+    tool can read; see the user defined tools admin documentation.
+:Default: ``[]``
+:Type: seq
+
+
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 ``enable_beta_tool_formats``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -6778,4 +6823,20 @@
     the job destinations isolate them in some other way (or for
     testing).
 :Default: ``true``
+:Type: bool
+
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+``allow_user_defined_tools_for_all_users``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+:Description:
+    Allow every logged-in user to create and run user defined tools,
+    instead of only users holding a role of type ``user_tool_execute``
+    (granted directly or through a group). Anonymous users are still
+    refused. ``enable_beta_tool_formats`` must also be enabled. With
+    ``allow_user_creation`` on, this lets anyone who registers run
+    their own command lines as jobs, so make sure user defined tools
+    are sent to a suitably sandboxed (e.g. containerized) destination.
+:Default: ``false``
 :Type: bool

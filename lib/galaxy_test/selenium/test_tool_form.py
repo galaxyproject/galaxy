@@ -94,6 +94,27 @@ class TestToolForm(SeleniumTestCase, UsesHistoryItemAssertions, UsesUploadActivi
         self.assert_item_peek_includes(1, "dd a")
         self.assert_item_peek_includes(1, "dd_recurse aa,aba,abb,ba,bba,bbb")
 
+    @selenium_test
+    def test_rename_and_tag_output(self):
+        self.home()
+        self.tool_open("environment_variables")
+        self.tool_set_value("inttest", "42")
+        tool_form = self.components.tool_form
+        tool_form.outputs_heading.wait_for_and_click()
+        tool_form.output_row(output="out_file1").wait_for_visible()
+
+        tool_form.output_rename(output="out_file1").wait_for_and_send_keys("renamed output")
+        self.tags_add_from_button(
+            tool_form.output_add_tags_button(output="out_file1"),
+            tool_form.output_add_tags_input(output="out_file1"),
+            ["group:e2e"],
+        )
+        self.tool_form_execute()
+
+        self.history_panel_wait_for_hid_ok(1)
+        hda = self.latest_history_item()
+        assert (hda["name"], hda["tags"]) == ("renamed output", ["group:e2e"])
+
     def _open_drilldown_test_tool(self):
         self.home()
         self.tool_open("drill_down")
@@ -118,6 +139,108 @@ class TestToolForm(SeleniumTestCase, UsesHistoryItemAssertions, UsesUploadActivi
             key_value_pairs.append((tds[0], tds[1]))
 
         return key_value_pairs
+
+    @selenium_test
+    def test_tool_form_fill_by_parameter_path(self):
+        history_id = self.current_history_id()
+        first = self.dataset_populator.new_dataset(history_id, content="first\n", wait=True)
+        second = self.dataset_populator.new_dataset(history_id, content="second\n", wait=True)
+        self.home()
+        self.tool_open("cat1")
+        self.tool_form_fill(data={"input1": first["hid"], "queries_0|input2": second["hid"]})
+        self.tool_form_execute()
+        self.history_panel_wait_for_hid_ok(3)
+        assert self.dataset_populator.get_history_dataset_content(history_id, hid=3) == "first\nsecond\n"
+
+    @selenium_test
+    def test_tool_form_fill_maps_over_collection(self):
+        history_id = self.current_history_id()
+        single = self.dataset_populator.new_dataset(history_id, content="single\n", wait=True)
+        hdca = self.dataset_collection_populator.create_list_in_history(
+            history_id, contents=["a1\n", "a2\n"], wait=True
+        ).json()["output_collections"][0]
+        self.home()
+        self.tool_open("cat1")
+        self.tool_form_fill(data={"input1": hdca["hid"], "queries_0|input2": single["hid"]})
+        hint = self.tool_form_wait_for_batch_info("input1", "mapped over")
+        assert hint.startswith("The supplied input will be mapped over this tool"), hint
+        self.screenshot("tool_form_fill_maps_over_collection")
+
+    @selenium_test
+    def test_tool_form_parameters_match_form(self):
+        self.home()
+        self.tool_open("gx_conditional_select")
+        parameters = self.tool_form_parameters("gx_conditional_select")
+        test_path = "conditional_parameter|test_parameter"
+        shown = [p.path for p in parameters if all(condition == f"{test_path}=a" for condition in p.conditions)]
+        assert shown == [test_path, "conditional_parameter|integer_parameter"]
+        for path in shown:
+            self.components.tool_form.parameter_div(parameter=path).wait_for_visible()
+
+        boolean = next(p for p in parameters if p.conditions == (f"{test_path}=b",))
+        # Same depth, so the boolean is tried first, before case b shows it, and must be retried.
+        self.tool_form_fill(values={boolean.path: True, test_path: "b"})
+        checkbox = self.components.tool_form.parameter_checkbox_input(parameter=boolean.path).wait_for_present()
+        assert checkbox.is_selected()
+
+    @selenium_test
+    def test_tool_form_fill_adds_repeat_instances_in_conditional(self):
+        history_id = self.current_history_id()
+        first = self.dataset_populator.new_dataset(history_id, content="first\n", wait=True)
+        second = self.dataset_populator.new_dataset(history_id, content="second\n", wait=True)
+        self.home()
+        self.tool_open("async_conditional_no_default_nested_data")
+        # rep_level sits in the select_data conditional and has min="1", so rep_level_0 is already rendered.
+        self.tool_form_fill(
+            data={
+                "select_data|rep_level_0|countsFile": first["hid"],
+                "select_data|rep_level_1|countsFile": second["hid"],
+            }
+        )
+        self.components.tool_form.parameter_div(parameter="select_data|rep_level_2|countsFile").assert_absent()
+        self.tool_form_execute()
+        self.history_panel_wait_for_hid_ok(3)
+        assert self.dataset_populator.get_history_dataset_content(history_id, hid=3) == "first\nsecond\ndone\n"
+
+    @selenium_test
+    def test_tool_form_fill_adds_repeat_instances_in_the_conditional_case_it_selects(self):
+        history_id = self.current_history_id()
+        first = self.dataset_populator.new_dataset(history_id, content="first\n", wait=True)
+        second = self.dataset_populator.new_dataset(history_id, content="second\n", wait=True)
+        self.home()
+        self.tool_open("async_conditional_no_default_nested_data")
+        # Leave the case holding rep_level, so its insert button isn't rendered until the fill selects it again.
+        self.tool_form_fill(values={"select_data|how": "Group tags"})
+        self.components.tool_form.parameter_div(parameter="select_data|rep_level_0|countsFile").wait_for_absent()
+        self.tool_form_fill(
+            values={"select_data|how": "Datasets per level"},
+            data={
+                "select_data|rep_level_0|countsFile": first["hid"],
+                "select_data|rep_level_1|countsFile": second["hid"],
+            },
+        )
+        self.tool_form_execute()
+        self.history_panel_wait_for_hid_ok(3)
+        assert self.dataset_populator.get_history_dataset_content(history_id, hid=3) == "first\nsecond\ndone\n"
+
+    @selenium_test
+    def test_tool_form_fill_conditional_named_like_a_repeat_instance(self):
+        self.home()
+        self.tool_open("conditional_name_digit_suffix")
+        self.tool_form_fill(values={"outer|inner_options_1|mode": "By Name", "outer|inner_options_1|label": "lbl"})
+        label = self.components.tool_form.parameter_text_input(parameter="outer|inner_options_1|label")
+        assert label.wait_for_value() == "lbl"
+
+    @selenium_test
+    def test_tool_form_fill_expands_only_collapsed_sections(self):
+        history_id = self.current_history_id()
+        self.home()
+        self.tool_open("section")
+        # The int section starts expanded and the float section collapsed; both must end up open.
+        self.tool_form_fill(values={"int|inttest": 12456, "float|floattest": 6.789})
+        self.tool_form_execute()
+        self.history_panel_wait_for_hid_ok(1)
+        assert self.dataset_populator.get_history_dataset_content(history_id, hid=1) == "12456\n6.789\n"
 
     @selenium_test
     def test_repeat_reordering(self):
@@ -222,6 +345,18 @@ class TestToolForm(SeleniumTestCase, UsesHistoryItemAssertions, UsesUploadActivi
         self._check_dataset_details_for_inttest_value(2)
 
     @selenium_test
+    def test_tool_form_parameters_for_rerun(self):
+        self._run_environment_test_tool()
+        self.history_panel_wait_for_hid_ok(1)
+        job_id = self.dataset_populator.get_history_dataset_details(self.current_history_id(), hid=1)["creating_job"]
+        self.hda_click_primary_action_button(1, "rerun")
+        inttest = next(p for p in self.tool_form_parameters(job_id=job_id) if p.path == "inttest")
+        # The job's value, not the tool's default of 1.
+        assert str(inttest.value) == "42"
+        input_element = self.components.tool_form.parameter_input(parameter="inttest").wait_for_visible()
+        assert input_element.get_attribute("value") == "42"
+
+    @selenium_test
     def test_rerun_with_non_latest_version(self):
         version = "0.1+galaxy6"
         self._run_multiple_version_test_tool(version)
@@ -253,10 +388,7 @@ class TestToolForm(SeleniumTestCase, UsesHistoryItemAssertions, UsesUploadActivi
         # validate initial warnings
         error_input1 = self.components.tool_form.parameter_error(parameter="input1").wait_for_visible()
         error_col = self.components.tool_form.parameter_error(parameter="col").wait_for_visible()
-        assert (
-            error_input1.text
-            == "Parameter 'input1': the previously selected dataset has been deleted. Using default: ''."
-        )
+        self._assert_deleted_dataset_replaced_by_hid_2(error_input1.text)
         assert error_col.text == "Parameter 'col': an invalid option ('3') was selected (valid options: 1)"
         # validate errors when inputs are missing
         self.components.tool_form.parameter_data_input_collection(parameter="input1").wait_for_and_click()
@@ -272,11 +404,13 @@ class TestToolForm(SeleniumTestCase, UsesHistoryItemAssertions, UsesUploadActivi
         self.sleep_for(self.wait_types.UX_TRANSITION)
         error_input1 = self.components.tool_form.parameter_error(parameter="input1").wait_for_visible()
         error_col = self.components.tool_form.parameter_error(parameter="col").wait_for_visible()
-        assert (
-            error_input1.text
-            == "Parameter 'input1': the previously selected dataset has been deleted. Using default: ''."
-        )
+        self._assert_deleted_dataset_replaced_by_hid_2(error_input1.text)
         assert error_col.text == "Parameter 'col': an invalid option ('3') was selected (valid options: 1)"
+
+    def _assert_deleted_dataset_replaced_by_hid_2(self, text):
+        prefix = "Parameter 'input1': the previously selected dataset has been deleted. Using default: '2: "
+        assert text.startswith(prefix) and text.endswith("'."), text
+        assert "<" not in text, text
 
     @selenium_test
     def test_rerun_dataset_collection_element(self):
@@ -663,6 +797,54 @@ class TestLoggedInToolForm(SeleniumTestCase, UsesUploadActivity):
     def test_run_apply_rules_flatten_with_indices(self):
         self._apply_rules_and_check(rules_test_data.EXAMPLE_FLATTEN_USING_INDICES)
         self.screenshot("tool_apply_rules_example_flatten_with_indices_final")
+
+    @selenium_test
+    @managed_history
+    def test_run_apply_rules_nest_from_menus(self):
+        history_id = self.current_history_id()
+        hdca = self.dataset_collection_populator.create_list_in_history(
+            history_id, contents=[("s2", "b\n"), ("s1", "a\n")], wait=True
+        ).json()["output_collections"][0]
+        self.home()
+        self._tool_open_apply_rules()
+        self.tool_set_value("input", f"{hdca['hid']}:", expected_type="data_collection")
+        self.tool_parameter_edit_rules()
+        rule_builder = self.components.rule_builder
+        rule_builder._.wait_for_visible()
+        self.rule_builder_add_column_basename("A")
+        # Non-default columns, so a selector that sets nothing fails the source check.
+        self.rule_builder_add_column_basename("B")
+        self.rule_builder_sort("B")
+        self.rule_builder_set_mapping("list-identifiers", ["A", "C"])
+        self.screenshot("tool_apply_rules_nest_from_menus")
+        source = self.rule_builder_show_and_get_source_as_json()
+        self.assert_rule_builder_source(
+            source,
+            [
+                {"type": "add_column_metadata", "value": "identifier0"},
+                {"type": "add_column_basename", "target_column": 0},
+                {"type": "add_column_basename", "target_column": 1},
+                {"type": "sort", "target_column": 1, "numeric": False},
+            ],
+            [("list_identifiers", [0, 2])],
+        )
+        rule_builder.main_button_ok.wait_for_and_click()
+        self.tool_form_execute()
+        nested_hid = self.history_wait_for_new_collection(hdca["hid"])["hid"]
+        self.history_panel_wait_for_hid_ok(nested_hid)
+        nested = self.dataset_populator.get_history_collection_details(history_id, hid=nested_hid)
+        assert nested["collection_type"] == "list:list"
+        assert [e["element_identifier"] for e in nested["elements"]] == ["s1", "s2"]
+        assert [[i["element_identifier"] for i in e["object"]["elements"]] for e in nested["elements"]] == [
+            ["s1"],
+            ["s2"],
+        ]
+
+        self.home()
+        self.tool_open("__SORTLIST__")
+        self.tool_set_value("input", f"{nested_hid}:", expected_type="data_collection")
+        hint = self.tool_form_wait_for_batch_info("input", "one job per list")
+        assert hint == "The supplied input will be mapped over this tool: one job per list."
 
     def _apply_rules_tutorial_table(self) -> str:
         rows = [

@@ -91,6 +91,23 @@ describe("StateUpgradeModal.vue", () => {
         expect(wrapper.find(MODAL_CONTENT_SELECTOR).exists()).toBeFalsy();
     });
 
+    it("stays closed when filled defaults are replaced by a new empty list", async () => {
+        // the editor assigns filled defaults after the versions request returns, possibly after the user closed the modal
+        await mountSomeInitialMessagesAndDismiss();
+        await wrapper.setProps({ filledDefaults: [] });
+
+        expect(wrapper.find(MODAL_CONTENT_SELECTOR).exists()).toBeFalsy();
+    });
+
+    it("stays closed when issues are replaced by a new empty list", async () => {
+        await mountWith([], filledDefaults);
+        wrapper.find("dialog").element.dispatchEvent(new Event("close"));
+        await nextTick();
+        await wrapper.setProps({ stateMessages: [] });
+
+        expect(wrapper.find(MODAL_CONTENT_SELECTOR).exists()).toBeFalsy();
+    });
+
     it("renders upgrade details through v-sanitize-html with the links profile", async () => {
         vi.mocked(sanitizeHtml).mockImplementation((html) => `<span class="sanitized">${html}</span>`);
         const detail =

@@ -3,6 +3,7 @@ import json
 from typing import cast
 
 from galaxy.managers.sse import SSEConnectionManager
+from galaxy.model.pending_changes import InvocationUpdate
 from galaxy.queue_worker import (
     history_update,
     invocation_update,
@@ -39,6 +40,18 @@ async def _received(queue: asyncio.Queue) -> list[dict]:
 
 def _job(job_id, state="ok", user_id=None, session_id=None, history_id=None) -> dict:
     return {"job_id": job_id, "state": state, "user_id": user_id, "session_id": session_id, "history_id": history_id}
+
+
+def _invocation(
+    invocation_id, state, update_time="2026-12-08T09:15:58", user_id=None, history_id=None
+) -> InvocationUpdate:
+    return {
+        "user_id": user_id,
+        "history_id": history_id,
+        "invocation_id": invocation_id,
+        "state": state,
+        "update_time": update_time,
+    }
 
 
 async def test_owner_subscribed_to_own_history_gets_one_event_and_viewers_get_its_items():
@@ -94,13 +107,36 @@ async def test_invocation_update_reaches_owner_and_viewers():
     viewer = _connect(app, user_id=2)
     app.sse_manager.subscribe_user_viewer(2, encode(10))
 
-    invocation_update(
-        cast(MinimalManagerApp, app), updates=[{"user_id": 1, "history_id": 10, "invocation_id": 3, "state": "ready"}]
-    )
+    invocation_update(cast(MinimalManagerApp, app), updates=[_invocation(3, "ready", user_id=1, history_id=10)])
 
     expected = [{"event": "invocation_update", "invocations": [{"id": encode(3), "state": "ready"}]}]
     assert await _received(owner) == expected
     assert await _received(viewer) == expected
+
+
+async def test_invocation_update_arriving_late_does_not_revert_the_state():
+    app = App()
+    encode = app.security.encode_id
+    owner = _connect(app, user_id=1)
+
+    # The handler's commit came second, but its update arrives first.
+    invocation_update(
+        cast(MinimalManagerApp, app), updates=[_invocation(3, "cancelled", "2026-12-08T09:15:58.190000", user_id=1)]
+    )
+    invocation_update(
+        cast(MinimalManagerApp, app), updates=[_invocation(3, "cancelling", "2026-12-08T09:15:58.080000", user_id=1)]
+    )
+    # A later change goes out as it is.
+    invocation_update(
+        cast(MinimalManagerApp, app), updates=[_invocation(3, "failed", "2026-12-08T09:15:59", user_id=1)]
+    )
+
+    assert [event["invocations"] for event in await _received(owner)] == [
+        [{"id": encode(3), "state": "cancelled"}],
+        # Still sent, since the invocation's steps or messages may have changed.
+        [{"id": encode(3), "state": "cancelled"}],
+        [{"id": encode(3), "state": "failed"}],
+    ]
 
 
 async def test_history_update_skips_owner_subscribed_as_viewer():

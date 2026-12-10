@@ -187,6 +187,8 @@ from galaxy.workflow.workflow_parameter_input_definitions import (
     get_default_parameter,
     INPUT_PARAMETER_TYPES,
     numeric_bounds_inverted,
+    numeric_default_changes_when_parsed,
+    numeric_default_error,
     NumericBounds,
     split_numeric_bounds,
     validators_from_form,
@@ -860,6 +862,25 @@ def disconnected_subworkflow_inputs_message(input_steps: list[WorkflowStep]) -> 
     return f"Subworkflow has disconnected required input {input_names}"
 
 
+def _missing_element_failure(
+    step: WorkflowStep, input_name: str, element_identifier: str | None
+) -> InvocationFailureOutputNotFound | InvocationUnexpectedFailure:
+    """Build the failure for a map-over element of ``input_name`` that holds no dataset or collection."""
+    if connections := step.input_connections_by_name.get(input_name):
+        connection = connections[0]
+        return InvocationFailureOutputNotFound(
+            reason=FailureReason.output_not_found,
+            workflow_step_id=step.id,
+            output_name=connection.output_name,
+            dependent_workflow_step_id=connection.output_step_id,
+        )
+    return InvocationUnexpectedFailure(
+        reason=FailureReason.unexpected_failure,
+        workflow_step_id=step.id,
+        details=f"Collection element '{element_identifier}' provided for input '{input_name}' is empty.",
+    )
+
+
 class SubWorkflowModule(WorkflowModule):
     # Two step improvements to build runtime inputs for subworkflow modules
     # - First pass verify nested workflow doesn't have an RuntimeInputs
@@ -876,12 +897,17 @@ class SubWorkflowModule(WorkflowModule):
     @classmethod
     def from_dict(Class, trans: "ProvidesHistoryContext", d, **kwds):
         module = super().from_dict(trans, d, **kwds)
+        detached = kwds.get("detached", False)
         if "subworkflow" in d:
-            detached = kwds.get("detached", False)
             assert not detached  # dry run requires content_id
             module.subworkflow = d["subworkflow"]
         elif "content_id" in d:
-            module.subworkflow = trans.app.workflow_manager.get_owned_workflow(trans, d["content_id"])
+            workflow_manager = trans.app.workflow_manager
+            if detached:
+                # A dry run may preview another user's workflow that saving would copy, see upgrade_subworkflow.
+                module.subworkflow = workflow_manager.get_accessible_workflow(trans, d["content_id"])
+            else:
+                module.subworkflow = workflow_manager.get_owned_workflow(trans, d["content_id"])
         else:
             raise Exception("Step associated subworkflow could not be found.")
         return module
@@ -1474,6 +1500,19 @@ class InputParameterModule(WorkflowModule):
     optional = default_optional
     default_value = default_default_value
 
+    def recover_state(self, state, **kwds):
+        super().recover_state(state, **kwds)
+        if kwds.get("from_tool_form", False):
+            return
+        # Decoding parses the default as the input's type. A default that parsing would change stays as saved,
+        # so it is reported by get_errors and exported unchanged.
+        saved_state = safe_loads(state)
+        if "default" in saved_state and numeric_default_changes_when_parsed(
+            saved_state["parameter_type"], saved_state["default"]
+        ):
+            specify_default = self.state.inputs["parameter_definition"]["optional"]["specify_default"]
+            specify_default["default"] = saved_state["default"]
+
     def populate_state_from_tool_form(
         self, incoming: ToolStateJobInstanceT, errors: ParameterValidationErrorsT
     ) -> dict[str, Any]:
@@ -1826,14 +1865,36 @@ class InputParameterModule(WorkflowModule):
             log.debug("Failed to generate options for text parameter, falling back to free text.", exc_info=True)
 
     def get_errors(self, **kwargs):
-        bounds, _ = split_numeric_bounds(self._parse_state_into_dict())
-        return self._inverted_bounds_error(bounds) if bounds else None
+        return self._definition_error(check_default_range=True)
+
+    def get_run_form_warning(self) -> str | None:
+        """The step error to show with the input on the run form.
+
+        The run form's number fields report a value outside the input's bounds themselves, so an out-of-range
+        default is left to them.
+        """
+        return self._definition_error(check_default_range=False)
+
+    def _definition_error(self, check_default_range: bool) -> str | None:
+        parameter_def = self._parse_state_into_dict()
+        bounds, _ = split_numeric_bounds(parameter_def)
+        if bounds and (inverted_bounds_error := self._inverted_bounds_error(bounds)):
+            return inverted_bounds_error
+        return self._default_error(parameter_def, check_range=check_default_range)
+
+    def _input_name(self) -> str:
+        return f"Workflow input '{self.label}'" if self.label else "A workflow input"
 
     def _inverted_bounds_error(self, bounds: NumericBounds) -> str | None:
         if not numeric_bounds_inverted(bounds):
             return None
-        input_name = f"Workflow input '{self.label}'" if self.label else "A workflow input"
-        return f"{input_name} has a minimum ({bounds['min']}) greater than its maximum ({bounds['max']})."
+        return f"{self._input_name()} has a minimum ({bounds['min']}) greater than its maximum ({bounds['max']})."
+
+    def _default_error(self, parameter_def: dict[str, Any], check_range: bool) -> str | None:
+        reason = numeric_default_error(parameter_def, check_range=check_range)
+        if reason is None:
+            return None
+        return f"{self._input_name()} has an invalid default value ({parameter_def['default']}): {reason}."
 
     def get_runtime_inputs(self, step, connections: Iterable[WorkflowStepConnection] | None = None):
         parameter_def = self._parse_state_into_dict()
@@ -1901,6 +1962,8 @@ class InputParameterModule(WorkflowModule):
         )
         input_source = get_input_source(input_source_dict, trusted=False)
         input = parameter_class(None, input_source)
+        if isinstance(input, SelectToolParameter):
+            input.default_to_first_option = False
         return dict(input=input)
 
     def get_runtime_state(self):
@@ -3407,6 +3470,12 @@ class ToolModule(WorkflowModule):
                 replacement: StepInputReplacement = NO_REPLACEMENT
                 if iteration_elements and prefixed_name in iteration_elements:
                     replacement = iteration_elements[prefixed_name]
+                    if isinstance(replacement, model.DatasetCollectionElement) and replacement.element_object is None:
+                        # The job that should have created this element filtered the output out.
+                        # Fail before any job of this step is created.
+                        raise FailWorkflowEvaluation(
+                            why=_missing_element_failure(step, prefixed_name, replacement.element_identifier)
+                        )
                     # When mapping flat collections over paired_or_unpaired via
                     # single_datasets, wrap each element in an adapter so the
                     # tool sees a paired_or_unpaired collection.
@@ -3578,7 +3647,26 @@ class ToolModule(WorkflowModule):
         progress.set_step_outputs(invocation_step, step_outputs, already_persisted=not invocation_step.is_new)
 
         if collection_info:
-            step_inputs = mapping_params.param_template
+            # Inputs by prefixed name (``queries_0|input2``) for #{input} in new names, with mapped-over
+            # inputs as their collections.
+            step_inputs: dict[str, Any] = {}
+
+            def add_input(input: ToolParameter, prefixed_name: str, value: Any, **kwargs: Any) -> None:
+                if prefixed_name in collection_info.collections:
+                    # Mapped-over input, named after its collection below.
+                    return
+                if not (isinstance(input, DataToolParameter) and isinstance(value, list)):
+                    step_inputs[prefixed_name] = value
+                    return
+                # Name multiple="true" data inputs like a job's input datasets (galaxy.tools.actions):
+                # ``name`` for the first dataset, and ``name1``, ``name2``, ... for each one.
+                step_inputs[prefixed_name] = value[0] if value else None
+                for i, item in enumerate(value, start=1):
+                    step_inputs[f"{prefixed_name}{i}"] = item
+
+            # Without jobs (empty collection) there are only placeholders in the step's tool state to read.
+            if execution_tracker.param_combinations:
+                visit_input_values(tool_inputs, execution_tracker.param_combinations[0], add_input)
             step_inputs.update(collection_info.collections)
 
             self._handle_mapped_over_post_job_actions(
@@ -3645,12 +3733,14 @@ class ToolModule(WorkflowModule):
         return effective_post_job_actions
 
     def _handle_mapped_over_post_job_actions(self, step, step_inputs, step_outputs, replacement_dict):
-        effective_post_job_actions = self._effective_post_job_actions(step)
-        for pja in effective_post_job_actions:
-            if pja.action_type in ActionBox.mapped_over_output_actions:
-                ActionBox.execute_on_mapped_over(
-                    self.trans, self.trans.sa_session, pja, step_inputs, step_outputs, replacement_dict
-                )
+        ActionBox.apply_to_mapped_over(
+            self.trans,
+            self.trans.sa_session,
+            self._effective_post_job_actions(step),
+            step_inputs,
+            step_outputs,
+            replacement_dict,
+        )
 
     def _resolve_credentials_context(self, tool: "Tool") -> CredentialsContext | None:
         """Auto-resolve the user's current credentials for a tool in workflow execution."""
@@ -3691,16 +3781,14 @@ class ToolModule(WorkflowModule):
 
         # Combine workflow and runtime post job actions into the effective post
         # job actions for this execution.
-        effective_post_job_actions = self._effective_post_job_actions(step)
-        for pja in effective_post_job_actions:
-            if pja.action_type in ActionBox.immediate_actions or isinstance(self.tool, DatabaseOperationTool):
-                ActionBox.execute(self.trans.app, self.trans.sa_session, pja, job, replacement_dict)
-            else:
-                if job.id:
-                    pjaa = model.PostJobActionAssociation(pja, job_id=job.id)
-                else:
-                    pjaa = model.PostJobActionAssociation(pja, job=job)
-                self.trans.sa_session.add(pjaa)
+        ActionBox.apply_to_job(
+            self.trans.app,
+            self.trans.sa_session,
+            self._effective_post_job_actions(step),
+            job,
+            replacement_dict,
+            execute_all_now=isinstance(self.tool, DatabaseOperationTool),
+        )
 
     def __restore_step_meta_runtime_state(self, step_runtime_state):
         if RUNTIME_POST_JOB_ACTIONS_KEY in step_runtime_state:

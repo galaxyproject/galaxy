@@ -2,12 +2,10 @@
 import { faCaretSquareDown, faCaretSquareUp } from "@fortawesome/free-regular-svg-icons";
 import { faArrowsAltH, faTimes } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
-import purify from "dompurify";
 import type { ComputedRef } from "vue";
 import { computed, ref, useAttrs } from "vue";
 
 import type { IconLike } from "@/components/icons/galaxyIcons";
-import { linkify } from "@/utils/utils";
 
 import { type ExtendedCollectionType, isDataUri } from "./Elements/FormData/types";
 import type { FormParameterAttributes, FormParameterTypes, FormParameterValue } from "./parameterTypes";
@@ -259,9 +257,7 @@ const isRequiredType = computed(() => props.type !== "boolean");
 const isOptional = computed(() => !isRequired.value && attrs.value["optional"] !== undefined);
 const formAlert = ref<string>();
 const alerts = computed(() => {
-    return [formAlert.value, props.error, props.warning]
-        .filter((v) => v !== undefined && v !== null)
-        .map((v) => linkify(purify.sanitize(v!, { USE_PROFILES: { html: true } })));
+    return [formAlert.value, props.error, props.warning].filter((v): v is string => v !== undefined && v !== null);
 });
 
 /** Adds a temporary 2 sec focus to the element. */
@@ -463,6 +459,7 @@ const extendedCollectionType = computed<ExtendedCollectionType>(() => {
                     :display="attrs.display"
                     :options="attrs.options"
                     :optional="attrs.optional"
+                    :default-to-first-option="attrs.default_to_first_option !== false"
                     :multiple="attrs.multiple" />
                 <FormDataUri
                     v-else-if="isUriDataField"

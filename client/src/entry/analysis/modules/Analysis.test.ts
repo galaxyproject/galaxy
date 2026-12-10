@@ -31,7 +31,7 @@ function countingPage(name: string, mounts: string[]) {
 async function mountAnalysis() {
     const mounts: string[] = [];
     const router = createTestRouter([
-        { path: "/tools/list", component: countingPage("ToolsList", mounts) },
+        { path: "/tools/list", component: countingPage("ToolsList", mounts), meta: { reuseOnQueryChange: true } },
         { path: "/other", component: countingPage("Other", mounts) },
     ]);
     await router.push("/tools/list?search=fastqc");
@@ -46,7 +46,7 @@ async function mountAnalysis() {
 }
 
 describe("Analysis", () => {
-    it("keeps the tools list mounted while only its query changes", async () => {
+    it("keeps a reuseOnQueryChange page mounted while only its query changes", async () => {
         const { mounts, router } = await mountAnalysis();
         expect(mounts).toEqual(["ToolsList"]);
 

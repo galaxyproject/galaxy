@@ -45,6 +45,7 @@ from sqlalchemy import (
     inspect,
     or_,
     select,
+    union,
     update,
 )
 from sqlalchemy.engine import CursorResult
@@ -400,6 +401,7 @@ class JobConfiguration(ConfiguresHandlers):
     DEFAULT_NWORKERS = 4
 
     DEFAULT_HANDLER_READY_WINDOW_SIZE = 100
+    DEFAULT_UNASSIGNED_JOB_RECOVERY_MAX_AGE = 24 * 60 * 60
 
     JOB_RESOURCE_CONDITIONAL_XML = """<conditional name="__job_resource">
         <param name="__job_resource__select" type="select" label="Job Resource Parameters">
@@ -418,6 +420,9 @@ class JobConfiguration(ConfiguresHandlers):
         self.handler_runner_plugins: dict[str, str] = {}
         self.default_handler_id: str | None = None
         self.handler_ready_window_size: int | None = None
+        # Seconds. Recovery of new jobs without a handler is disabled unless a minimum age is configured.
+        self.handler_unassigned_job_recovery_min_age: int | None = None
+        self.handler_unassigned_job_recovery_max_age: int = JobConfiguration.DEFAULT_UNASSIGNED_JOB_RECOVERY_MAX_AGE
         self.destinations: dict[str, list[JobDestination]] = {}
         self.destination_tags = DestinationTagRegistry()
         self.default_destination_id: str | None = None
@@ -523,6 +528,13 @@ class JobConfiguration(ConfiguresHandlers):
             log.info("Tag [%s] handlers: %s", tag, ", ".join(handlers))
         self.handler_ready_window_size = int(
             handling_config_dict.get("ready_window_size", JobConfiguration.DEFAULT_HANDLER_READY_WINDOW_SIZE)
+        )
+        if (min_age := handling_config_dict.get("unassigned_job_recovery_min_age")) is not None:
+            self.handler_unassigned_job_recovery_min_age = int(min_age)
+        self.handler_unassigned_job_recovery_max_age = int(
+            handling_config_dict.get(
+                "unassigned_job_recovery_max_age", JobConfiguration.DEFAULT_UNASSIGNED_JOB_RECOVERY_MAX_AGE
+            )
         )
 
         # Parse environments
@@ -1520,6 +1532,7 @@ class MinimalJobWrapper(HasResourceParameters):
                 param_dump=json_internal,
                 require_name_match=False,
                 element_identifiers=element_identifiers,
+                dynamic_tool_id=job.dynamic_tool_id,
             )
             if job_to_copy and isinstance(job_to_copy, Job):
                 job.copy_from_job(job_to_copy, copy_outputs=True)
@@ -2199,23 +2212,52 @@ class MinimalJobWrapper(HasResourceParameters):
             self._setup_working_directory(job=job)
 
     def _set_unknown_output_extensions_to_data(self, job: Job) -> None:
-        """Set outputs whose extension is not a registered datatype, and all their copies, to ``data``.
+        """Set datasets the job created whose extension is not a registered datatype, and all their copies, to ``data``.
 
-        Each replaced extension is recorded as an ``unknown_datatype`` job message.
+        These are the job's outputs and the datasets it created without an output association, such as
+        ``__unnamed_outputs`` in ``galaxy.json``. Each replaced extension is recorded as an ``unknown_datatype``
+        job message.
         """
         datatypes_registry = self.app.datatypes_registry
-        replaced: dict[str, int] = {}
-        for dataset_assoc in job.output_datasets + job.output_library_datasets:
-            extension = dataset_assoc.dataset.extension
+
+        def is_unregistered(extension: str | None) -> bool:
             # auto is resolved on materialization of deferred outputs
-            if (
-                not extension
-                or extension == "auto"
-                or datatypes_registry.get_datatype_by_extension(extension) is not None
-            ):
-                continue
-            dataset = dataset_assoc.dataset.dataset
-            assert dataset is not None
+            return (
+                bool(extension)
+                and extension != "auto"
+                and datatypes_registry.get_datatype_by_extension(extension) is None
+            )
+
+        unregistered: dict[Dataset, str] = {}
+        for dataset_assoc in job.output_datasets + job.output_library_datasets:
+            dataset_instance = dataset_assoc.dataset
+            if is_unregistered(dataset_instance.extension):
+                assert dataset_instance.dataset is not None
+                unregistered.setdefault(dataset_instance.dataset, dataset_instance.extension)
+        # Also the datasets the job created without an output association. Output discovery leaves them unflushed.
+        self.sa_session.flush()
+        instance_classes = (model.HistoryDatasetAssociation, LibraryDatasetDatasetAssociation)
+        created_extensions = self.sa_session.scalars(
+            union(
+                *(
+                    select(instance_class.extension).join(instance_class.dataset).where(Dataset.job_id == job.id)
+                    for instance_class in instance_classes
+                )
+            )
+        )
+        if unregistered_created_extensions := [
+            extension for extension in created_extensions if is_unregistered(extension)
+        ]:
+            for instance_class in instance_classes:
+                created_datasets = self.sa_session.execute(
+                    select(Dataset, instance_class.extension)
+                    .join(instance_class, instance_class.dataset_id == Dataset.id)
+                    .where(Dataset.job_id == job.id, instance_class.extension.in_(unregistered_created_extensions))
+                )
+                for dataset, extension in created_datasets:
+                    unregistered.setdefault(dataset, extension)
+        replaced: dict[str, int] = {}
+        for dataset, extension in unregistered.items():
             for dataset_instance in dataset.history_associations + dataset.library_associations:
                 if dataset_instance.extension == extension:
                     dataset_instance.extension = "data"
@@ -2461,6 +2503,7 @@ class MinimalJobWrapper(HasResourceParameters):
                 metadata_directory = os.path.join(self.working_directory, "metadata")
                 # The job writes this model store, so it may only edit the job's own outputs. User-defined tools
                 # can't link their outputs to server files or move them to another object store either.
+                # Unregistered extensions are set to data, with a job message, by _set_unknown_output_extensions_to_data.
                 user_defined_tool = bool(job.dynamic_tool and job.dynamic_tool.tool_format == "GalaxyUserTool")
                 import_options = store.ImportOptions(
                     allow_dataset_object_edit=True,
@@ -2473,6 +2516,7 @@ class MinimalJobWrapper(HasResourceParameters):
                     datasets_attrs_at_job_setup=store.load_datasets_attrs_by_id(
                         os.path.join(metadata_directory, "outputs_new")
                     ),
+                    keep_unregistered_extensions=True,
                 )
                 import_model_store = store.get_import_model_store_for_directory(
                     os.path.join(metadata_directory, "outputs_populated"),
@@ -2638,6 +2682,7 @@ class MinimalJobWrapper(HasResourceParameters):
         # custom post process setup
 
         # Once datasets are collected, set the total dataset size (includes extra files)
+        purged_datasets = []
         for dataset_assoc in job.output_datasets:
             dataset = dataset_assoc.dataset.dataset
             assert dataset is not None
@@ -2645,6 +2690,7 @@ class MinimalJobWrapper(HasResourceParameters):
             if dataset.purged:
                 # Purge, in case job wrote directly to object store
                 dataset.full_delete()
+                purged_datasets.append(dataset)
 
         # Calculate dataset hash - only if the job completed successfully,
         # otherwise dataset files may be missing/invalid (e.g. failed fetch from 404 URL).
@@ -2737,6 +2783,15 @@ class MinimalJobWrapper(HasResourceParameters):
         except Exception:
             log.exception(f"Updating update_time of invocation steps failed for job {self.job_id}")
             self.sa_session.rollback()
+        # With extended metadata the job sets the metadata of outputs purged while it ran, which can add
+        # metadata files. Removing them flushes the session, so it runs once the finished job is committed.
+        for dataset in purged_datasets:
+            try:
+                dataset.purge_metadata_files()
+                self.sa_session.commit()
+            except Exception:
+                log.exception(f"Purging metadata files of dataset {dataset.id} failed for job {self.job_id}")
+                self.sa_session.rollback()
         if job.state == job.states.ERROR:
             self._report_error()
         elif task_wrapper:

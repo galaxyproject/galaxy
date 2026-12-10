@@ -8,6 +8,7 @@ the relationship cardinalities are obvious (e.g. prefer Dataset to Data)
 import abc
 import base64
 import errno
+import functools
 import json
 import logging
 import numbers
@@ -416,9 +417,10 @@ class Base(DeclarativeBase, _HasTable):
     mapper_registry.metadata = metadata
     registry = mapper_registry
 
-    @classmethod
-    def __declare_last__(cls):
-        cls.table = cls.__table__
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        if not cls.__dict__.get("__abstract__", False):
+            cls.table = cls.__table__
 
 
 class RepresentById:
@@ -1846,7 +1848,7 @@ class Job(Base, JobLike, UsesCreateAndUpdateTime, Dictifiable, Serializable):
     exit_code: Mapped[int | None]
     traceback: Mapped[str | None] = mapped_column(TEXT)
     session_id: Mapped[int | None] = mapped_column(ForeignKey("galaxy_session.id", ondelete="SET NULL"), index=True)
-    user_id: Mapped[int | None] = mapped_column(ForeignKey("galaxy_user.id"), index=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("galaxy_user.id"))
     job_runner_name: Mapped[str | None] = mapped_column(String(255))
     job_runner_external_id: Mapped[str | None] = mapped_column(String(255), index=True)
     destination_id: Mapped[str | None] = mapped_column(String(255))
@@ -1859,6 +1861,8 @@ class Job(Base, JobLike, UsesCreateAndUpdateTime, Dictifiable, Serializable):
     object_store_id_overrides: Mapped[dict[str, str | None] | None] = mapped_column(JSONType)
     tool_request_id: Mapped[int | None] = mapped_column(ForeignKey("tool_request.id"), index=True)
     tool_state: Mapped[dict[str, Any] | None] = mapped_column(JSON().with_variant(JSONB, "postgresql"))
+
+    __table_args__ = (Index("ix_job_user_id_update_time", "user_id", "update_time"),)
 
     dynamic_tool: Mapped[Optional["DynamicTool"]] = relationship()
     tool_request: Mapped[Optional["ToolRequest"]] = relationship(back_populates="jobs")
@@ -2074,8 +2078,11 @@ class Job(Base, JobLike, UsesCreateAndUpdateTime, Dictifiable, Serializable):
                     ):
                         # A map-over element job hides its outputs, a plain job shows them. The late job
                         # cache search pairs either kind with either kind, so keep this job's visibility.
+                        # Keep the tags this job gave its output when it was created, as the job
+                        # cache search at job creation does: they come from this job's inputs and
+                        # output actions, which may differ from the cached job's.
                         visible = self_output.visible
-                        self_output.copy_from(out_data, include_metadata=True)
+                        self_output.copy_from(out_data, include_tags=False, include_metadata=True)
                         self_output.visible = visible
                 else:
                     assert output_name.startswith("__") and isinstance(out_data, HistoryDatasetAssociation)
@@ -3742,7 +3749,10 @@ class ChatExchange(Base, RepresentById):
     page_id: Mapped[int | None] = mapped_column(ForeignKey("page.id"), index=True, nullable=True)
 
     user: Mapped["User"] = relationship(back_populates="chat_exchanges")
-    messages: Mapped[list["ChatExchangeMessage"]] = relationship(back_populates="chat_exchange")
+    # Routing reads the last turn off this list, so it must not depend on the database's row order.
+    messages: Mapped[list["ChatExchangeMessage"]] = relationship(
+        back_populates="chat_exchange", order_by=lambda: asc(ChatExchangeMessage.id)
+    )
     page: Mapped[Optional["Page"]] = relationship()
 
     def __init__(self, user, job_id=None, page_id=None, message=None, **kwargs):
@@ -5330,14 +5340,16 @@ class Dataset(Base, StorableObject, Serializable):
         assert self.object_store is not None, "Object Store has not been initialized"
         return self.object_store
 
-    def get_extra_files_path(self) -> str:
+    def get_extra_files_path(self, sync_cache: bool = True) -> str:
         # Unlike get_file_name - external_extra_files_path is not backed by an
         # actual database column so if SA instantiates this object - the
         # attribute won't exist yet.
         if not getattr(self, "external_extra_files_path", None):
             object_store = self._assert_object_store_set()
             if object_store.exists(self, dir_only=True, extra_dir=self._extra_files_rel_path):
-                return object_store.get_filename(self, dir_only=True, extra_dir=self._extra_files_rel_path)
+                return object_store.get_filename(
+                    self, dir_only=True, extra_dir=self._extra_files_rel_path, sync_cache=sync_cache
+                )
             return object_store.construct_path(self, dir_only=True, extra_dir=self._extra_files_rel_path, in_cache=True)
         else:
             return os.path.abspath(self.external_extra_files_path)
@@ -5375,6 +5387,14 @@ class Dataset(Base, StorableObject, Serializable):
     @property
     def _extra_files_rel_path(self):
         return self._extra_files_path or self.extra_files_path_name
+
+    def extra_file_object_store_path_kwargs(self, name: str) -> dict[str, Any]:
+        """Where the extra file ``name`` sits in this dataset's object store, as ``get_filename`` takes it."""
+        return dict(extra_dir=self._extra_files_rel_path, alt_name=name)
+
+    def list_extra_files(self) -> list[str]:
+        """Names of this dataset's extra files, relative to its extra files directory, without pulling them."""
+        return self._assert_object_store_set().list_files(self, extra_dir=self._extra_files_rel_path)
 
     def _calculate_size(self) -> int:
         if self.external_filename:
@@ -5474,9 +5494,37 @@ class Dataset(Base, StorableObject, Serializable):
                     self.object_store.delete(self, entire_dir=True, extra_dir=rel_path, dir_only=True)
                 except galaxy.exceptions.ObjectNotFound:
                     pass
-        # TODO: purge metadata files
+        # Metadata files belong to the dataset's HDAs, purge_metadata_files() removes them.
         self.deleted = True
         self.purged = True
+
+    def purge_metadata_files(self, user=None) -> None:
+        """Remove the metadata files of this dataset's HDAs once no HDA or LDDA uses the dataset any more.
+
+        An HDA's metadata can name the metadata files of another HDA of the same dataset: job cache hits made
+        before each output got its own copies share the source output's. So no file is removed while any HDA of
+        the dataset isn't purged, or while a library uses it.
+        """
+        session = required_object_session(self)
+        session.flush()
+        HDA = HistoryDatasetAssociation
+        in_use = select(HDA.id).where(HDA.dataset_id == self.id, HDA.purged.is_not(true())).limit(1)
+        in_library = (
+            select(LibraryDatasetDatasetAssociation.id)
+            .where(LibraryDatasetDatasetAssociation.dataset_id == self.id)
+            .limit(1)
+        )
+        if session.scalars(in_use).first() is not None or session.scalars(in_library).first() is not None:
+            return
+        stmt = (
+            select(MetadataFile)
+            .join(HDA, MetadataFile.hda_id == HDA.id)
+            .where(HDA.dataset_id == self.id, MetadataFile.purged.is_not(true()))
+            .order_by(MetadataFile.id)
+        )
+        auth = ObjectStoreAuth(user=user) if user else None
+        for metadata_file in session.scalars(stmt).all():
+            metadata_file.purge(auth=auth)
 
     def get_access_roles(self, security_agent):
         return self._roles_for_action(security_agent.permitted_actions.DATASET_ACCESS.action)
@@ -9544,6 +9592,9 @@ class Workflow(Base, Dictifiable, RepresentById):
     help: Mapped[str | None] = mapped_column(Text)
     uuid: Mapped[UUID | str | None] = mapped_column(UUIDType)
     doi: Mapped[list[str] | None] = mapped_column(JSON)
+    # Upstream works (e.g. an nf-core pipeline) this workflow was adapted from, as
+    # schema.org isBasedOn entries - their authors are credited there, not in creator_metadata.
+    is_based_on: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
 
     steps: Mapped[list["WorkflowStep"]] = relationship(
         "WorkflowStep",
@@ -9696,6 +9747,7 @@ class Workflow(Base, Dictifiable, RepresentById):
         copied_workflow.help = self.help
         copied_workflow.logo_url = self.logo_url
         copied_workflow.doi = self.doi
+        copied_workflow.is_based_on = self.is_based_on
         # uuid identifies a single revision and __init__ mints a fresh one, and
         # source_metadata records where this exact content was fetched from and is
         # dropped whenever a workflow is modified (see test_trs_import) - so neither
@@ -11866,6 +11918,55 @@ class MetadataFile(Base, StorableObject, Serializable):
         identifier = getattr(self, store_by)
         return object_store, f"metadata_{identifier}.dat"
 
+    def purge(self, auth: ObjectStoreAuth | None = None) -> None:
+        """Remove this metadata file from the object store and mark it purged.
+
+        A missing file still marks the row purged. If the file can't be removed the row is left as it was, so a
+        later purge retries it.
+        """
+        previous_flags = (self.deleted, self.purged)
+        self.deleted = True
+        self.purged = True
+        session = required_object_session(self)
+        # Flush now so that a row sharing this file, purged after this one, sees this one purged.
+        session.flush([self])
+        object_store, alt_name = self._object_store_and_alt_name()
+        if alt_name == f"metadata_{self.uuid}.dat":
+            # The file is named by uuid, and importing a model store can give several rows the same uuid.
+            # Rows in other object stores are counted too, to keep the file rather than risk a shared one.
+            stmt = (
+                select(MetadataFile.id)
+                .where(
+                    MetadataFile.uuid == self.uuid,
+                    MetadataFile.id != self.id,
+                    MetadataFile.purged.is_not(true()),
+                )
+                .limit(1)
+            )
+            if session.scalars(stmt).first() is not None:
+                log.debug("Keeping file of purged metadata file %s, another metadata file uses it", self.id)
+                return
+        try:
+            removed = object_store.delete(
+                self, extra_dir="_metadata_files", extra_dir_at_root=True, alt_name=alt_name, auth=auth
+            )
+            # Some object stores report a missing file as False rather than raising ObjectNotFound.
+            if not removed and object_store.exists(
+                self, extra_dir="_metadata_files", extra_dir_at_root=True, alt_name=alt_name
+            ):
+                log.error("Unable to remove the file of metadata file %s", self.id)
+                self.deleted, self.purged = previous_flags
+        except galaxy.exceptions.ObjectNotFound:
+            log.debug("File of metadata file %s is already gone", self.id)
+        except Exception:
+            log.exception("Unable to remove the file of metadata file %s", self.id)
+            self.deleted, self.purged = previous_flags
+
+    def object_store_path_kwargs(self) -> dict[str, Any]:
+        """Locate this file in its dataset's object store: pass these with `self` to the store."""
+        _, alt_name = self._object_store_and_alt_name()
+        return dict(extra_dir="_metadata_files", extra_dir_at_root=True, alt_name=alt_name)
+
     def get_file_name(self, sync_cache: bool = True, auth: ObjectStoreAuth | None = None) -> str:
         # Ensure the directory structure and the metadata file object exist
         try:
@@ -12851,7 +12952,7 @@ class ToolTagAssociation(Base, ItemTagAssociation, RepresentById):
 
 # Item annotation classes.
 class ItemAnnotationAssociation:
-    """Enforce the annotation limit for legacy API and internal writes that bypass input schemas."""
+    """Enforce the annotation limits for legacy API and internal writes that bypass input schemas."""
 
     @validates("annotation")
     def validates_annotation(self, key, annotation):
@@ -12859,6 +12960,9 @@ class ItemAnnotationAssociation:
             raise galaxy.exceptions.RequestParameterInvalidException(
                 f"Annotation too large ({size}), maximum allowed length ({MAX_ANNOTATION_SIZE})."
             )
+        if annotation is not None and "\x00" in annotation:
+            # PostgreSQL text can't hold U+0000.
+            raise galaxy.exceptions.RequestParameterInvalidException("Annotation can't contain U+0000.")
         return annotation
 
 
@@ -14012,21 +14116,34 @@ Workflow.step_count = column_property(  # type: ignore[assignment]
 # <user_obj>.preferences[pref_name] = pref_value
 User.preferences = association_proxy("_preferences", "value", creator=UserPreference)
 
+
 # Optimized version of getting the current Galaxy session.
 # See https://github.com/sqlalchemy/sqlalchemy/discussions/7638 for approach
-session_partition = select(
-    GalaxySession,
-    func.row_number()
-    .over(
-        order_by=(GalaxySession.update_time.desc().nulls_last(), GalaxySession.id.desc()),
-        partition_by=GalaxySession.user_id,
-    )
-    .label("index"),
-).alias()
-partitioned_session = aliased(GalaxySession, session_partition)
+@functools.cache
+def _partitioned_galaxy_session():
+    # aliased() configures every mapper, which takes about half a second. The
+    # relationship calls this when mappers are configured, so that importing
+    # this module does not pay for it.
+    session_partition = select(
+        GalaxySession,
+        func.row_number()
+        .over(
+            order_by=(GalaxySession.update_time.desc().nulls_last(), GalaxySession.id.desc()),
+            partition_by=GalaxySession.user_id,
+        )
+        .label("index"),
+    ).alias()
+    return session_partition, aliased(GalaxySession, session_partition)
+
+
+def _current_galaxy_session_primaryjoin():
+    session_partition, partitioned_session = _partitioned_galaxy_session()
+    return and_(partitioned_session.user_id == User.id, session_partition.c.index < 2)
+
+
 User.current_galaxy_session = relationship(
-    partitioned_session,
-    primaryjoin=and_(partitioned_session.user_id == User.id, session_partition.c.index < 2),
+    lambda: _partitioned_galaxy_session()[1],
+    primaryjoin=_current_galaxy_session_primaryjoin,
     uselist=False,
     viewonly=True,
 )

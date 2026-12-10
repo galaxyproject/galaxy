@@ -65,7 +65,8 @@ export interface PasteUrlItem extends BaseUploadItem, IdentifiableUploadItem, De
  * Remote file upload item (used in RemoteFilesUpload.vue)
  */
 export interface RemoteFileItem extends PasteUrlItem {
-    size: number;
+    /** File size in bytes, or null if the file source does not report it */
+    size: number | null;
     hashes?: FetchDatasetHash[];
 }
 
@@ -141,7 +142,8 @@ export interface CompositeFileItem {
 export interface LibraryDatasetItem extends IdentifiableUploadItem {
     libraryId: string;
     folderId: string;
-    lddaId: string;
+    /** Library dataset ID: what `source: "library"` copies expect */
+    libraryDatasetId: string;
     url: string;
     name: string;
     extension: string; // Read-only, from library dataset

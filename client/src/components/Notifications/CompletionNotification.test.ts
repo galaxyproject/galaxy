@@ -111,6 +111,150 @@ describe("Run completion notification bell", () => {
         },
     );
 
+    it("applies an email choice made while delivery preferences are reloading", async () => {
+        const wrapper = await mountControl("tool");
+        // close and reopen the popover; hold the second preferences request open
+        await wrapper.get(bellSelector).trigger("click");
+        await flushPromises();
+        let releaseRead!: () => void;
+        const readHeld = new Promise<void>((resolve) => (releaseRead = resolve));
+        server.use(
+            http.get("/api/notifications/preferences", async ({ response }) => {
+                reads++;
+                await readHeld;
+                return response(200).json({ preferences }, { headers: { "supported-channels": "push,email" } });
+            }),
+        );
+        await wrapper.get(bellSelector).trigger("click");
+        await flushPromises();
+        expect(reads).toBe(2);
+        expect(wrapper.emitted("busy")?.at(-1)).toEqual([true]);
+
+        await body.get(emailSelector).setValue(true);
+        await flushPromises();
+        expect(updates).toEqual([]);
+        expect(body.get<HTMLInputElement>(emailSelector).element.checked).toBe(true);
+
+        releaseRead();
+        await flushPromises();
+        expect(updates).toEqual([
+            {
+                preferences: {
+                    tool_execution_completed: { enabled: true, channels: { email: true, push: true } },
+                },
+            },
+        ]);
+        expect(preferences.tool_execution_completed!.channels.email).toBe(true);
+        expect(body.get<HTMLInputElement>(emailSelector).element.checked).toBe(true);
+        expect(wrapper.emitted("busy")?.at(-1)).toEqual([false]);
+    });
+
+    it("does not let a reload started during a save overwrite the saved email choice", async () => {
+        const wrapper = await mountControl();
+        let releaseWrite!: () => void;
+        let releaseRead!: () => void;
+        const writeHeld = new Promise<void>((resolve) => (releaseWrite = resolve));
+        const readHeld = new Promise<void>((resolve) => (releaseRead = resolve));
+        const stale = structuredClone(preferences);
+        server.use(
+            http.get("/api/notifications/preferences", async ({ response }) => {
+                reads++;
+                await readHeld;
+                return response(200).json({ preferences: stale }, { headers: { "supported-channels": "push,email" } });
+            }),
+            http.put("/api/notifications/preferences", async ({ request, response }) => {
+                const payload = await request.json();
+                updates.push(payload);
+                preferences = { ...preferences, ...payload.preferences };
+                await writeHeld;
+                return response(200).json({ preferences });
+            }),
+        );
+        await body.get(emailSelector).setValue(true);
+        await flushPromises();
+        expect(updates).toHaveLength(1);
+        // close and reopen the popover while the save is still in flight
+        await wrapper.get(bellSelector).trigger("click");
+        await flushPromises();
+        await wrapper.get(bellSelector).trigger("click");
+        await flushPromises();
+        releaseWrite();
+        await flushPromises();
+        releaseRead();
+        await flushPromises();
+        expect(body.get<HTMLInputElement>(emailSelector).element.checked).toBe(true);
+        expect(wrapper.emitted("busy")?.at(-1)).toEqual([false]);
+    });
+
+    it("sends a follow-up PUT when the email choice changes during a save", async () => {
+        await mountControl();
+        let releaseFirstWrite!: () => void;
+        const firstWriteHeld = new Promise<void>((resolve) => (releaseFirstWrite = resolve));
+        server.use(
+            http.put("/api/notifications/preferences", async ({ request, response }) => {
+                const payload = await request.json();
+                updates.push(payload);
+                preferences = { ...preferences, ...payload.preferences };
+                if (updates.length === 1) {
+                    await firstWriteHeld;
+                }
+                return response(200).json({ preferences });
+            }),
+        );
+        await body.get(emailSelector).setValue(true);
+        await flushPromises();
+        await body.get(emailSelector).setValue(false);
+        await flushPromises();
+        expect(updates).toHaveLength(1);
+        releaseFirstWrite();
+        await flushPromises();
+        expect(updates).toEqual([
+            { preferences: { [category]: { enabled: true, channels: { email: true, push: true } } } },
+            { preferences: { [category]: { enabled: true, channels: { email: false, push: true } } } },
+        ]);
+        expect(body.get<HTMLInputElement>(emailSelector).element.checked).toBe(false);
+    });
+
+    it("shows the stored email value instead of retrying when the server keeps a different one", async () => {
+        const wrapper = await mountControl();
+        server.use(
+            http.put("/api/notifications/preferences", async ({ request, response }) => {
+                updates.push(await request.json());
+                return response(200).json({ preferences });
+            }),
+        );
+        await body.get(emailSelector).setValue(true);
+        await flushPromises();
+        expect(updates).toHaveLength(1);
+        expect(body.get<HTMLInputElement>(emailSelector).element.checked).toBe(false);
+        expect(wrapper.emitted("busy")?.at(-1)).toEqual([false]);
+    });
+
+    it("drops an email choice made during a reload that fails", async () => {
+        const wrapper = await mountControl();
+        await wrapper.get(bellSelector).trigger("click");
+        await flushPromises();
+        let releaseRead!: () => void;
+        const readHeld = new Promise<void>((resolve) => (releaseRead = resolve));
+        server.use(
+            http.get("/api/notifications/preferences", async () => {
+                await readHeld;
+                return HttpResponse.error();
+            }),
+        );
+        await wrapper.get(bellSelector).trigger("click");
+        await flushPromises();
+        await body.get(emailSelector).setValue(true);
+        await flushPromises();
+        expect(body.get<HTMLInputElement>(emailSelector).element.checked).toBe(true);
+        releaseRead();
+        await flushPromises();
+        expect(updates).toEqual([]);
+        expect(body.get<HTMLInputElement>(emailSelector).element.checked).toBe(false);
+        expect(body.text()).toContain("Could not load or save settings");
+        expect(wrapper.emitted("busy")?.at(-1)).toEqual([false]);
+    });
+
     it("warns about an account mute and does not silently undo it when changing email", async () => {
         preferences[category]!.enabled = false;
         await mountControl();

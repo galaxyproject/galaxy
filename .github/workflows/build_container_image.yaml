@@ -333,7 +333,7 @@ jobs:
           fi
 
       - name: Send Slack notification
-        uses: slackapi/slack-github-action@v4.0.0
+        uses: slackapi/slack-github-action@v4.1.0
         with:
           webhook: ${{ secrets.K8S_SLACK_WEBHOOK_URL }}
           webhook-type: incoming-webhook

@@ -34,6 +34,7 @@
   <tool file="select_from_url.xml" />
   <tool file="multi_select.xml" />
   <tool file="multi_select_numeric.xml" />
+  <tool file="select_comma_value.xml" />
   <tool file="multi_output.xml" />
   <tool file="multi_output_configured.xml" />
   <tool file="multi_output_assign_primary.xml" />
@@ -58,6 +59,7 @@
   <tool file="tool_provided_metadata_security.xml" />
   <tool file="output_symlink_containment.xml" />
   <tool file="output_symlink_containment_timeout.xml" />
+  <tool file="tool_provided_metadata_13.xml" />
   <tool file="empty_datasets.xml" />
   <tool file="is_of_type.xml" />
   <tool file="data_optional.xml" />
@@ -130,6 +132,7 @@
   <tool file="exit_code_oom.xml" />
   <tool file="exit_code_from_file.xml" />
   <tool file="exit_code_from_env.xml" />
+  <tool file="kill_job_script.xml" />
   <tool file="gzipped_inputs.xml" />
   <tool file="options_from_metadata_file.xml" />
   <tool file="output_order.xml" />
@@ -150,6 +153,8 @@
   <tool file="output_empty_work_dir.xml" />
   <tool file="output_filter_with_input.xml" />
   <tool file="output_filter_with_input_optional.xml" />
+  <tool file="output_filter_on_input_ext.xml" />
+  <tool file="output_filter_on_converted_input_ext.xml" />
   <tool file="output_filter_all_by_param.xml" />
   <tool file="output_filter_exception_1.xml" />
   <tool file="output_collection_filter.xml" />
@@ -266,6 +271,7 @@
   <tool file="discover_long_name.xml" />
   <tool file="discover_default_ext.xml" />
   <tool file="discover_unknown_ext.xml" />
+  <tool file="unnamed_output_unknown_ext.xml" />
   <tool file="discover_format_tokens.xml" />
   <tool file="expression_forty_two.xml" />
   <tool file="expression_pick_larger_file.xml" />
@@ -411,6 +417,7 @@
 
   <!-- Tools without tool test but useful for hand-crafted, artisanal test cases. -->
   <tool file="cat_data_and_sleep.xml" />
+  <tool file="cat_data_and_sleep_two_outputs.xml" />
   <tool file="parameters/gx_int_min_max.xml" />
 
   <!-- Load collection operation tools - I consider these part of the

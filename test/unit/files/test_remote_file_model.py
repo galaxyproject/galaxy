@@ -42,3 +42,20 @@ def test_remote_file_ctime_assignment_is_utc(non_utc_local_time):
     remote_file.ctime = datetime(2024, 1, 15, 10, 20, 30)
     assert remote_file.ctime == UTC_TIME
     assert remote_file.ctime.utcoffset() == timedelta(0)
+
+
+@pytest.mark.parametrize(
+    "size, expected",
+    [
+        (2048, 2048),
+        ("2048", 2048),
+        (0, 0),
+        ("0", 0),
+        (None, None),
+        ("", None),
+        ("not a size", None),
+        (float("inf"), None),
+    ],
+)
+def test_remote_file_size_is_none_when_unknown(size, expected):
+    assert RemoteFile(name="a", uri="gxfiles://test1/a", path="/a", size=size).size == expected

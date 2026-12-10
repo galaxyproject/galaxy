@@ -11,6 +11,7 @@ from typing import (
 from uuid import UUID
 
 from celery import chain
+from celery.result import AsyncResult
 from pydantic import (
     ConfigDict,
     Field,
@@ -18,7 +19,10 @@ from pydantic import (
 from typing_extensions import Protocol
 
 from galaxy import exceptions
-from galaxy.celery.helpers import async_task_summary
+from galaxy.celery.helpers import (
+    async_task_summary,
+    dispatched_task_summary,
+)
 from galaxy.celery.tasks import (
     bulk_move_storage,
     change_datatype,
@@ -783,10 +787,14 @@ class HistoriesContentsService(ServiceBase, ServesExportStores, ConsumesModelSto
                 history,
                 filters,
             )
-        errors = self._apply_bulk_operation(contents, payload.operation, payload.params, trans)
+        errors, purge_tasks = self._apply_bulk_operation(contents, payload.operation, payload.params, trans)
         trans.sa_session.commit()
         success_count = len(contents) - len(errors)
-        return HistoryContentBulkOperationResult(success_count=success_count, errors=errors)
+        return HistoryContentBulkOperationResult(
+            success_count=success_count,
+            errors=errors,
+            purge_tasks=[dispatched_task_summary(purge_task) for purge_task in purge_tasks],
+        )
 
     def bulk_storage_operation_preview(
         self,
@@ -919,18 +927,21 @@ class HistoriesContentsService(ServiceBase, ServesExportStores, ConsumesModelSto
         id: DecodedDatabaseIdField,
         contents_type: HistoryContentType,
         payload: DeleteHistoryContentPayload,
-    ):
+    ) -> list[AsyncTaskResultSummary]:
         """
         Delete the history content with the given ``id`` and specified type (defaults to dataset)
+
+        Returns the tasks purging datasets in the background, if any.
         """
         if contents_type == HistoryContentType.dataset:
-            return self.__delete_dataset(trans, id, payload.purge, payload.stop_job)
+            purge_tasks = self.__delete_dataset(trans, id, payload.purge, payload.stop_job)
         elif contents_type == HistoryContentType.dataset_collection:
-            return self.dataset_collection_manager.delete(
+            purge_tasks = self.dataset_collection_manager.delete(
                 trans, "history", id, recursive=payload.recursive, purge=payload.purge
             )
         else:
             raise exceptions.UnknownContentsType(f"Unknown contents type: {contents_type}")
+        return [dispatched_task_summary(purge_task) for purge_task in purge_tasks]
 
     def archive(
         self,
@@ -1043,17 +1054,19 @@ class HistoriesContentsService(ServiceBase, ServesExportStores, ConsumesModelSto
             archive.write(file_path, archive_path)
         return archive
 
-    def __delete_dataset(self, trans: ProvidesHistoryContext, id: DecodedDatabaseIdField, purge: bool, stop_job: bool):
+    def __delete_dataset(
+        self, trans: ProvidesHistoryContext, id: DecodedDatabaseIdField, purge: bool, stop_job: bool
+    ) -> list[AsyncResult]:
         hda = self.hda_manager.get_owned(id, trans.user, current_history=trans.history)
         assert hda.history is not None
         self.history_manager.error_unless_mutable(hda.history)
         self.hda_manager.error_if_uploading(hda)
 
         if purge:
-            return self.hda_manager.purge(hda, user=trans.user)
-        else:
-            self.hda_manager.delete(hda, stop_job=stop_job)
-        return None
+            purge_task = self.hda_manager.purge(hda, user=trans.user)
+            return [purge_task] if purge_task is not None else []
+        self.hda_manager.delete(hda, stop_job=stop_job)
+        return []
 
     def __update_dataset_collection(
         self, trans: ProvidesHistoryContext, id: DecodedDatabaseIdField, payload: dict[str, Any]
@@ -1300,7 +1313,9 @@ class HistoriesContentsService(ServiceBase, ServesExportStores, ConsumesModelSto
     ):
         dataset_collection_instance = self.__get_accessible_collection(trans, id)
         view = serialization_params.view or "element"
-        return self.__collection_dict(trans, dataset_collection_instance, view=view, fuzzy_count=fuzzy_count)
+        return self.__collection_dict(
+            trans, dataset_collection_instance, view=view, fuzzy_count=fuzzy_count, user=trans.user
+        )
 
     def __get_accessible_collection(self, trans: ProvidesHistoryContext, id: DecodedDatabaseIdField):
         return self.dataset_collection_manager.get_dataset_collection_instance(
@@ -1521,29 +1536,20 @@ class HistoriesContentsService(ServiceBase, ServesExportStores, ConsumesModelSto
         operation: HistoryContentItemOperation,
         params: AnyBulkOperationParams | None,
         trans: ProvidesHistoryContext,
-    ) -> list[BulkOperationItemError]:
+    ) -> tuple[list[BulkOperationItemError], list[AsyncResult]]:
         errors: list[BulkOperationItemError] = []
+        purge_tasks: list[AsyncResult] = []
         for item in contents:
-            error = self._apply_operation_to_item(operation, item, params, trans)
-            if error:
-                errors.append(error)
-        return errors
-
-    def _apply_operation_to_item(
-        self,
-        operation: HistoryContentItemOperation,
-        item: "HistoryItem",
-        params: AnyBulkOperationParams | None,
-        trans: ProvidesHistoryContext,
-    ) -> BulkOperationItemError | None:
-        try:
-            self.item_operator.apply(operation, item, params, trans)
-            return None
-        except Exception as exc:
-            return BulkOperationItemError(
-                item=EncodedHistoryContentItem(id=item.id, history_content_type=item.history_content_type),
-                error=str(exc),
-            )
+            try:
+                purge_tasks.extend(self.item_operator.apply(operation, item, params, trans))
+            except Exception as exc:
+                errors.append(
+                    BulkOperationItemError(
+                        item=EncodedHistoryContentItem(id=item.id, history_content_type=item.history_content_type),
+                        error=str(exc),
+                    )
+                )
+        return errors, purge_tasks
 
     def _get_contents_by_item_list(
         self, trans: ProvidesHistoryContext, history: History, items: list[HistoryContentItem]
@@ -1591,7 +1597,6 @@ class HistoryItemOperator:
             HistoryContentItemOperation.unhide: lambda item, params, trans: self._unhide(item),
             HistoryContentItemOperation.delete: lambda item, params, trans: self._delete(item, trans),
             HistoryContentItemOperation.undelete: lambda item, params, trans: self._undelete(item),
-            HistoryContentItemOperation.purge: lambda item, params, trans: self._purge(item, trans),
             HistoryContentItemOperation.change_datatype: lambda item, params, trans: self._change_datatype(
                 item, params, trans
             ),
@@ -1606,8 +1611,12 @@ class HistoryItemOperator:
         item: "HistoryItem",
         params: AnyBulkOperationParams | None,
         trans: ProvidesHistoryContext,
-    ):
+    ) -> list[AsyncResult]:
+        """Apply the operation to the item, returning the tasks purging datasets in the background, if any."""
+        if operation == HistoryContentItemOperation.purge:
+            return self._purge(item, trans)
         self._operation_map[operation](item, params, trans)
+        return []
 
     def _get_item_manager(self, item: "HistoryItem"):
         if isinstance(item, HistoryDatasetAssociation):
@@ -1638,14 +1647,15 @@ class HistoryItemOperator:
         # or when the item was purged as undelete will not trigger an update
         item.update()
 
-    def _purge(self, item: "HistoryItem", trans: ProvidesHistoryContext):
+    def _purge(self, item: "HistoryItem", trans: ProvidesHistoryContext) -> list[AsyncResult]:
         if getattr(item, "purged", False):
             # TODO: remove this `update` when we can properly track the operation results to notify the history
             item.update()
-            return
+            return []
         if isinstance(item, HistoryDatasetCollectionAssociation):
             return self.dataset_collection_manager.delete(trans, "history", item.id, recursive=True, purge=True)
-        self.hda_manager.purge(item, flush=True, user=trans.user)
+        purge_task = self.hda_manager.purge(item, flush=True, user=trans.user)
+        return [purge_task] if purge_task is not None else []
 
     def _change_datatype(
         self, item: "HistoryItem", params: ChangeDatatypeOperationParams, trans: ProvidesHistoryContext

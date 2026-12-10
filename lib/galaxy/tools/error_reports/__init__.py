@@ -39,6 +39,12 @@ class ErrorReports:
 
 
 class NullErrorPlugin:
+    def can_submit_user_reports(self) -> bool:
+        return False
+
+    def can_submit_user_invocation_reports(self) -> bool:
+        return False
+
     def submit_report(self, dataset, job, tool, **kwargs):
         log.warning("Bug report for dataset %s, job %s submitted to NullErrorPlugin", dataset, job)
         return [("Error reporting is not configured for this Galaxy instance", "danger")]
@@ -57,6 +63,12 @@ class ErrorPlugin:
         self.app = kwargs["app"]
         self.plugin_classes = plugin_classes
         self.plugins = self.__plugins_from_source(plugins_source)
+
+    def can_submit_user_reports(self) -> bool:
+        return any(plugin.user_submission and plugin.can_submit() for plugin in self.plugins)
+
+    def can_submit_user_invocation_reports(self) -> bool:
+        return any(plugin.user_submission and plugin.can_submit_invocation_report() for plugin in self.plugins)
 
     def _can_access_dataset(self, dataset, user):
         if user:

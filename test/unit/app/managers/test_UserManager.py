@@ -617,6 +617,43 @@ class TestUserManager(BaseTestCase):
 
         assert self._oidc_tokens_for(user2) == []
 
+    def test_purge_drops_activity(self):
+        self.log("purging a user should drop their session details, chats, API keys and password reset tokens")
+        self.trans.app.config.allow_user_deletion = True
+        user2 = self.user_manager.create(**user2_data)
+        user3 = self.user_manager.create(**user3_data)
+        api_key_manager = ApiKeyManager(self.app)
+        for user in (user2, user3):
+            self.trans.sa_session.add(
+                model.GalaxySession(
+                    user=user,
+                    remote_addr="203.0.113.7",
+                    remote_host="client.example.org",
+                    referer="https://example.org/page",
+                    is_valid=True,
+                )
+            )
+            self.trans.sa_session.add(model.ChatExchange(user=user, message="a question"))
+            self.trans.sa_session.add(model.PasswordResetToken(user))
+            api_key_manager.create_api_key(user)
+        self.trans.sa_session.commit()
+
+        self.user_manager.purge(user2)
+        self.trans.sa_session.expire_all()
+
+        sessions = self._rows_for(model.GalaxySession, user2)
+        assert [(s.remote_addr, s.remote_host, s.referer, s.is_valid) for s in sessions] == [(None, None, None, False)]
+        assert self._chat_messages_for(user2) == []
+        assert self._rows_for(model.ChatExchange, user2) == []
+        assert self._rows_for(model.APIKeys, user2) == []
+        assert self._rows_for(model.PasswordResetToken, user2) == []
+        # Another user's rows are left alone.
+        sessions = self._rows_for(model.GalaxySession, user3)
+        assert [(s.remote_addr, s.is_valid) for s in sessions] == [("203.0.113.7", True)]
+        assert self._chat_messages_for(user3) == ["a question"]
+        assert [key.deleted for key in self._rows_for(model.APIKeys, user3)] == [False]
+        assert len(self._rows_for(model.PasswordResetToken, user3)) == 1
+
     def test_purge_logs_compliance_event_with_user_id(self, caplog):
         self.log("purging a user should log the user ID, not their PII, to the compliance logger")
         self.trans.app.config.allow_user_deletion = True
@@ -628,6 +665,76 @@ class TestUserManager(BaseTestCase):
 
         compliance_messages = [r.getMessage() for r in caplog.records if r.name == COMPLIANCE_LOGGER_NAME]
         assert compliance_messages == [f"delete-user-event: {user2.id}"]
+
+    def test_purge_deletes_user_first(self):
+        self.log("purging a user who is not deleted should delete them and stop their active jobs")
+        self.trans.app.config.allow_user_deletion = True
+        user2 = self.user_manager.create(**user2_data)
+        user2_email = user2.email
+        job = model.Job()
+        job.user = user2
+        job.state = model.Job.states.RUNNING
+        self.trans.sa_session.add(job)
+        self.trans.sa_session.commit()
+        assert not user2.deleted
+
+        self.user_manager.purge(user2)
+
+        assert user2.deleted
+        assert user2.purged
+        assert user2.email != user2_email
+        assert job.state == model.Job.states.DELETED
+
+    def test_purge_without_flush_commits_nothing(self):
+        self.log("purging a user should save the deletion, the stopped jobs and the redaction in one commit")
+        self.trans.app.config.allow_user_deletion = True
+        user2 = self.user_manager.create(**user2_data)
+        user2_email = user2.email
+        job = model.Job()
+        job.user = user2
+        job.state = model.Job.states.RUNNING
+        self.trans.sa_session.add(job)
+        self.trans.sa_session.commit()
+
+        self.user_manager.purge(user2, flush=False)
+        self.trans.sa_session.rollback()
+
+        assert not user2.deleted
+        assert not user2.purged
+        assert user2.email == user2_email
+        assert job.state == model.Job.states.RUNNING
+
+    def test_failed_purge_leaves_user_undeleted(self):
+        self.log("a purge that fails part way should not leave the user deleted or their jobs stopped")
+        self.trans.app.config.allow_user_deletion = True
+        user2 = self.user_manager.create(**user2_data)
+        user2_email = user2.email
+        job = model.Job()
+        job.user = user2
+        job.state = model.Job.states.RUNNING
+        self.trans.sa_session.add(job)
+        self.trans.sa_session.commit()
+
+        with patch("galaxy.managers.users._cleanup_nonprivate_user_roles", side_effect=RuntimeError("purge failed")):
+            with pytest.raises(RuntimeError):
+                self.user_manager.purge(user2)
+        self.trans.sa_session.rollback()
+
+        assert not user2.deleted
+        assert not user2.purged
+        assert user2.email == user2_email
+        assert job.state == model.Job.states.RUNNING
+
+    def test_purge_not_allowed_leaves_user_undeleted(self):
+        self.log("a purge refused by the configuration should not delete the user either")
+        self.trans.app.config.allow_user_deletion = False
+        user2 = self.user_manager.create(**user2_data)
+
+        with pytest.raises(exceptions.ConfigDoesNotAllowException):
+            self.user_manager.purge(user2)
+
+        assert not user2.deleted
+        assert not user2.purged
 
     def test_new_remote_user_default_access_private(self):
         self.app.config.use_remote_user = True
@@ -677,6 +784,17 @@ class TestUserManager(BaseTestCase):
 
     def _oidc_tokens_for(self, user):
         stmt = select(model.UserAuthnzToken).where(model.UserAuthnzToken.user_id == user.id)
+        return list(self.trans.sa_session.scalars(stmt))
+
+    def _rows_for(self, model_class, user):
+        return list(self.trans.sa_session.scalars(select(model_class).where(model_class.user_id == user.id)))
+
+    def _chat_messages_for(self, user):
+        stmt = (
+            select(model.ChatExchangeMessage.message)
+            .join(model.ChatExchange)
+            .where(model.ChatExchange.user_id == user.id)
+        )
         return list(self.trans.sa_session.scalars(stmt))
 
 

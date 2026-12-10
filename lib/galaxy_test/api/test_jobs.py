@@ -4,6 +4,7 @@ import os
 import time
 from operator import itemgetter
 from unittest import SkipTest
+from uuid import uuid4
 
 import requests
 from dateutil.parser import isoparse
@@ -20,6 +21,7 @@ from galaxy_test.base.populators import (
     DatasetCollectionPopulator,
     DatasetPopulator,
     skip_without_tool,
+    TOOL_WITH_SHELL_COMMAND,
     wait_on,
     wait_on_state,
     WorkflowPopulator,
@@ -862,6 +864,43 @@ steps:
         dataset_details = self._get(f"histories/{history_id}/contents/{output['id']}").json()
         assert dataset_details["state"] == "ok"
 
+    @requires_new_history
+    @skip_without_tool("job_properties")
+    @skip_without_tool("gx_data_user")
+    def test_rerun_remap_resumes_tool_request_job(self, history_id):
+        # The failing job sleeps, so that the tool request job is created waiting on its output.
+        failing_run = self.dataset_populator.run_tool(
+            tool_id="job_properties",
+            inputs={"thebool": "true", "failbool": "true", "sleepsecs": 5},
+            history_id=history_id,
+        )
+        failed_output = next(o for o in failing_run["outputs"] if o["output_name"] == "out_file1")
+        response = self.dataset_populator.tool_request_raw(
+            tool_id="gx_data_user",
+            inputs={"parameter": {"src": "hda", "id": failed_output["id"]}},
+            history_id=history_id,
+        )
+        response.raise_for_status()
+        tool_request_id = response.json()["tool_request_id"]
+        assert self.dataset_populator.wait_on_tool_request(tool_request_id)
+        dependent_job_id = self.galaxy_interactor.jobs_for_tool_request(tool_request_id)[0]["id"]
+        self.dataset_populator.wait_for_job(failing_run["jobs"][0]["id"], assert_ok=False)
+        self.dataset_populator.wait_for_job(dependent_job_id)
+        assert self.dataset_populator.get_job_details(dependent_job_id).json()["state"] == "paused"
+
+        rerun_response = self.dataset_populator.run_tool(
+            tool_id="job_properties",
+            inputs={"thebool": "true", "failbool": "false", "rerun_remap_job_id": failing_run["jobs"][0]["id"]},
+            history_id=history_id,
+        )
+        rerun_output = next(o for o in rerun_response["outputs"] if o["output_name"] == "out_file1")
+        self.dataset_populator.wait_for_job(dependent_job_id, assert_ok=True)
+        dependent_job = self.dataset_populator.get_job_details(dependent_job_id, full=True).json()
+        assert dependent_job["inputs"]["parameter"]["id"] == rerun_output["id"]
+        output = self.galaxy_interactor.job_outputs(dependent_job_id)[0]
+        content = self.dataset_populator.get_history_dataset_content(history_id, dataset=output["dataset"], wait=False)
+        assert content == "This is a line of text.\n"
+
     def _get_history_item_as_admin(self, history_id, item_id):
         response = self._get(f"histories/{history_id}/contents/{item_id}?view=detailed", admin=True)
         assert_status_code_is_ok(response)
@@ -890,6 +929,16 @@ steps:
         delete_response = self._delete(f"histories/{new_history_id}/contents/{new_dataset_id}")
         self._assert_status_code_is_ok(delete_response)
         self._search(search_payload, expected_search_count=0)
+
+    @requires_new_history
+    def test_search_admin_dynamic_tool(self, history_id):
+        tool_id = f"search_dynamic_{uuid4().hex[:8]}"
+        tool = {**TOOL_WITH_SHELL_COMMAND, "class": "GalaxyTool", "id": tool_id}
+        self.dataset_populator.create_tool(tool)
+        dataset_id = self.__history_with_ok_dataset(history_id)
+        inputs = json.dumps({"input": {"src": "hda", "id": dataset_id}})
+        # The search has to pass this tool's revision; None would only match jobs of non-dynamic tools.
+        self._job_search(tool_id=tool_id, history_id=history_id, inputs=inputs)
 
     @requires_new_history
     def test_search_handle_identifiers(self, history_id):
@@ -1020,6 +1069,45 @@ steps:
                 for e in hdca["elements"]
             ]
             assert [(e["history_id"], e["hid"] > 0) for e in elements] == [(history_id_two, True)] * 2
+
+    @requires_new_history
+    def test_use_cached_job_workflow_step_applies_its_own_output_actions(self, history_id):
+        hda_id = self.dataset_populator.new_dataset(history_id, content="a\n", wait=True)["id"]
+        self.dataset_populator.tag_dataset(history_id, hda_id, ["name:foo", "name:kept"])
+        first = self._run_tool_and_wait(history_id, _plain_inputs(hda_id), tool_id="cat1")
+        assert sorted(self._output_details(history_id, first)["tags"]) == ["name:foo", "name:kept"]
+        # The rename makes the cache match in the job wrapper instead of at job creation.
+        self.dataset_populator.rename_dataset(hda_id, "renamed")
+        workflow_id = self.workflow_populator.upload_yaml_workflow("""
+class: GalaxyWorkflow
+inputs:
+  input1: data
+steps:
+  cat:
+    tool_id: cat1
+    in:
+      input1: input1
+    out:
+      out_file1:
+        rename: "cached output"
+        add_tags:
+          - "group:bar"
+        remove_tags:
+          - "name:foo"
+""")
+        invocation_id = self.workflow_populator.invoke_workflow_and_wait(
+            workflow_id,
+            history_id=history_id,
+            inputs={"0": {"src": "hda", "id": hda_id}},
+            request={"use_cached_job": True},
+        ).json()["id"]
+        (job,) = self.workflow_populator.get_invocation_jobs(invocation_id)
+        job_details = self.dataset_populator.get_job_details(job["id"], full=True).json()
+        assert job_details["copied_from_job_id"] == first["jobs"][0]["id"]
+        output = self.dataset_populator.get_history_dataset_details(
+            history_id, dataset_id=job_details["outputs"]["out_file1"]["id"]
+        )
+        assert (output["name"], sorted(output["tags"])) == ("cached output", ["group:bar", "name:kept"])
 
     def _assert_pair_matches(self, history_id, cached, original):
         def pair_datasets(run_response):
@@ -1596,6 +1684,30 @@ steps:
         response = self._get(f"/api/jobs/{job_id}/parameters_display")
         self._assert_status_code_is(response, 200)
         return _output_values(response.json())
+
+    @requires_new_history
+    def test_parameters_display_keeps_value_types(self, history_id):
+        dataset_id = self.dataset_populator.new_dataset(history_id, wait=True)["id"]
+        inputs = {
+            "p1|p1use": True,
+            "p1|p1val": "007",
+            "booltest": True,
+            "inttest": 1,
+            "floattest": 1.5,
+            "files_0|file": {"src": "hda", "id": dataset_id},
+        }
+        run_response = self.dataset_populator.run_tool("simple_constructs", inputs, history_id)
+        job_id = run_response["jobs"][0]["id"]
+        self.dataset_populator.wait_for_job(job_id, assert_ok=True)
+        response = self._get(f"/api/jobs/{job_id}/parameters_display")
+        self._assert_status_code_is(response, 200)
+        values = {parameter["text"]: parameter["value"] for parameter in response.json()["parameters"]}
+        assert values["p1use"] == "true"
+        assert values["p1val"] == "007"
+        assert values["booltest"] == "True"
+        assert values["inttest"] == "1"
+        assert values["floattest"] == "1.5"
+        assert [item["id"] for item in values["file"]] == [dataset_id]
 
     def _create_and_search_job(self, history_id, inputs, tool_id):
         # create a job

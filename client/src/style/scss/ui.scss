@@ -68,13 +68,6 @@ $ui-margin-horizontal: $margin-h;
 $ui-margin-horizontal-small: $margin-h * 0.5;
 $ui-margin-horizontal-large: $margin-v * 2;
 
-.ui-autocomplete {
-    max-height: 9.5rem;
-    position: fixed;
-    overflow-y: auto;
-    overflow-x: hidden;
-}
-
 .ui-modal {
     display: none;
     overflow: auto;
@@ -269,25 +262,6 @@ $ui-margin-horizontal-large: $margin-v * 2;
         cursor: pointer;
         -webkit-appearance: none;
         -moz-border-radius: $border-radius-base;
-    }
-    .select2-container {
-        width: 100%;
-        .select2-choice {
-            @extend .ui-input;
-            background-image: none;
-            background: transparent;
-            -webkit-appearance: none;
-            -moz-border-radius: $border-radius-base;
-            line-height: 1.5rem;
-            .select2-arrow {
-                display: none;
-            }
-        }
-    }
-    .select2-container-multi {
-        .select2-choices {
-            @extend .ui-input;
-        }
     }
 }
 

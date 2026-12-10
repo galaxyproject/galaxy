@@ -62,6 +62,7 @@ from galaxy_test.base.workflow_fixtures import (
     WORKFLOW_KEEP_SUCCESSFUL_DATASETS,
     WORKFLOW_KEEP_SUCCESSFUL_DATASETS_TEST_DATA,
     WORKFLOW_LIST_PAIRED_INPUT_TO_TYPE_SOURCE,
+    WORKFLOW_LIST_PAIRED_MAPPED_OVER_PAIRED,
     WORKFLOW_NESTED_REPLACEMENT_PARAMETER,
     WORKFLOW_NESTED_RUNTIME_PARAMETER,
     WORKFLOW_NESTED_SIMPLE,
@@ -97,6 +98,25 @@ from .sharable import SharingApiTests
 def _default_file_location(test_http_server) -> str:
     return test_http_server.get_url(remote_url=DEFAULT_FILE_DATASET_INPUT_LOCATION, file_path="test-data/1.bed")
 
+
+REPLACEMENT_SUBWORKFLOW = """
+class: GalaxyWorkflow
+inputs:
+  inner_input: data
+outputs:
+  workflow_output:
+    outputSource: random_lines/out_file1
+steps:
+  random_lines:
+    tool_id: random_lines1
+    state:
+      num_lines: 3
+      input:
+        $link: inner_input
+      seed_source:
+        seed_source_selector: set_seed
+        seed: asdf
+"""
 
 NESTED_WORKFLOW_AUTO_LABELS_MODERN_SYNTAX = """
 class: GalaxyWorkflow
@@ -166,6 +186,22 @@ steps:
       sel_mult: AA
       sel: CC
 """
+
+
+IS_BASED_ON = [
+    {
+        "class": "SoftwareSourceCode",
+        "name": "nf-core/demo",
+        "url": "https://github.com/nf-core/demo",
+        "version": "1.0.2",
+        "identifier": "https://doi.org/10.5281/zenodo.12192442",
+        "license": "MIT",
+        "creator": [
+            {"class": "Person", "name": "Christopher Hakkaart"},
+            {"class": "Organization", "name": "nf-core", "url": "https://nf-co.re"},
+        ],
+    }
+]
 
 
 class BaseWorkflowsApiTestCase(ApiTestCase, RunsWorkflowFixtures):
@@ -364,6 +400,183 @@ class TestWorkflowsApi(BaseWorkflowsApiTestCase, ChangeDatatypeTests):
         assert subworkflow_step["type"] == "subworkflow"
         assert isinstance(subworkflow_step["workflow_id"], str)
         self._get(f"workflows/{subworkflow_step['workflow_id']}", {"style": "instance"}).json()
+
+    def test_subworkflow_versions(self):
+        workflow_id = self.workflow_populator.upload_yaml_workflow(WORKFLOW_NESTED_SIMPLE)
+        subworkflow_id = self._subworkflow_step_workflow_id(workflow_id)
+        versions = self._subworkflow_versions(subworkflow_id)
+        assert versions["workflow_id"] == subworkflow_id
+        assert versions["current_version"] == 0
+        assert [v["workflow_id"] for v in versions["versions"]] == [subworkflow_id]
+        assert versions["trs_tool_id"] is None
+        assert versions["trs_versions"] is None
+
+        rename = [{"action_type": "update_step_label", "step": {"label": "random_lines"}, "label": "renamed"}]
+        self.workflow_populator.refactor_workflow(versions["stored_workflow_id"], rename).raise_for_status()
+        versions = self._subworkflow_versions(subworkflow_id)
+        assert versions["current_version"] == 0
+        assert [v["version"] for v in versions["versions"]] == [0, 1]
+
+        upgrade = [{"action_type": "upgrade_subworkflow", "step": {"label": "nested_workflow"}, "version": 1}]
+        self.workflow_populator.refactor_workflow(workflow_id, upgrade).raise_for_status()
+        upgraded_id = self._subworkflow_step_workflow_id(workflow_id)
+        assert upgraded_id == versions["versions"][1]["workflow_id"]
+        assert self._subworkflow_versions(upgraded_id)["current_version"] == 1
+
+        with self._different_user():
+            self._assert_status_code_is(
+                self._get(f"workflows/{subworkflow_id}/subworkflow_versions?instance=true"), 403
+            )
+
+    def test_replace_subworkflow_with_another_users_workflow(self):
+        workflow_id = self.workflow_populator.upload_yaml_workflow(WORKFLOW_NESTED_SIMPLE)
+        subworkflow_id = self._subworkflow_step_workflow_id(workflow_id)
+        with self._different_user():
+            published_id = self.workflow_populator.upload_yaml_workflow(REPLACEMENT_SUBWORKFLOW, publish=True)
+            rename = [{"action_type": "update_step_label", "step": {"label": "random_lines"}, "label": "renamed"}]
+            self.workflow_populator.refactor_workflow(published_id, rename).raise_for_status()
+            private_id = self.workflow_populator.upload_yaml_workflow(REPLACEMENT_SUBWORKFLOW)
+
+        replace = [
+            {
+                "action_type": "upgrade_subworkflow",
+                "step": {"label": "nested_workflow"},
+                "stored_workflow_id": published_id,
+                "version": 0,
+            }
+        ]
+        hidden_workflows = self._get("workflows", {"show_hidden": True}).json()
+        dry_run = self.workflow_populator.refactor_workflow(workflow_id, replace, dry_run=True)
+        self._assert_status_code_is(dry_run, 200)
+        assert dry_run.json()["changed"]
+        assert dry_run.json()["action_executions"][0]["messages"] == []
+        assert self._subworkflow_step_workflow_id(workflow_id) == subworkflow_id
+        assert self._get("workflows", {"show_hidden": True}).json() == hidden_workflows
+
+        self.workflow_populator.refactor_workflow(workflow_id, replace).raise_for_status()
+        copy_id = self._subworkflow_step_workflow_id(workflow_id)
+        copy = self._get(f"workflows/{copy_id}", {"instance": True}).json()
+        assert copy["owner"] == self._get("users/current").json()["username"]
+        assert copy["hidden"]
+        downloaded = self.workflow_populator.download_workflow(workflow_id)
+        nested_step = next(step for step in downloaded["steps"].values() if step["label"] == "nested_workflow")
+        assert nested_step["input_connections"]["inner_input"]
+        nested_tool_step = nested_step["subworkflow"]["steps"]["1"]
+        assert nested_tool_step["label"] == "random_lines"
+        assert json.loads(nested_tool_step["tool_state"])["num_lines"] == "3"
+        assert [v["workflow_id"] for v in self._subworkflow_versions(copy_id)["versions"]] == [copy_id]
+
+        replace_private = [{**replace[0], "stored_workflow_id": private_id, "version": None}]
+        for dry_run_flag in (True, False):
+            response = self.workflow_populator.refactor_workflow(workflow_id, replace_private, dry_run=dry_run_flag)
+            self._assert_status_code_is(response, 403)
+
+    def test_replace_subworkflow_from_url(self):
+        workflow_id = self.workflow_populator.upload_yaml_workflow(WORKFLOW_NESTED_SIMPLE)
+
+        def base64_url(content: str) -> str:
+            return "base64://" + base64.b64encode(content.encode()).decode()
+
+        def replace(url: str, dry_run: bool = False) -> Response:
+            action = {"action_type": "upgrade_subworkflow", "step": {"label": "nested_workflow"}, "url": url}
+            return self.workflow_populator.refactor_workflow(workflow_id, [action], dry_run=dry_run)
+
+        def workflow_count() -> int:
+            return len(self._get("workflows", {"show_hidden": True}).json())
+
+        url = base64_url(REPLACEMENT_SUBWORKFLOW)
+        count = workflow_count()
+        dry_run = replace(url, dry_run=True)
+        self._assert_status_code_is(dry_run, 200)
+        assert dry_run.json()["changed"]
+        assert workflow_count() == count
+        replace(url).raise_for_status()
+        assert workflow_count() == count + 1
+        imported_id = self._subworkflow_step_workflow_id(workflow_id)
+        imported = self._get(f"workflows/{imported_id}", {"instance": True}).json()
+        assert imported["hidden"]
+        assert imported["source_metadata"]["url"] == url
+
+        downloaded = self.workflow_populator.download_workflow(workflow_id)
+        nested_step = next(step for step in downloaded["steps"].values() if step["label"] == "nested_workflow")
+        assert nested_step["input_connections"]["inner_input"]
+
+        replace(url).raise_for_status()
+        assert self._subworkflow_step_workflow_id(workflow_id) == imported_id
+        assert workflow_count() == count + 1
+
+        replace(base64_url(REPLACEMENT_SUBWORKFLOW.replace("num_lines: 3", "num_lines: 4"))).raise_for_status()
+        assert self._subworkflow_step_workflow_id(workflow_id) != imported_id
+        assert workflow_count() == count + 2
+
+        not_a_workflow = replace(base64_url("<html><body>a page</body></html>"))
+        self._assert_status_code_is(not_a_workflow, 400)
+        assert "is not a Galaxy workflow" in not_a_workflow.json()["err_msg"]
+        invalid_step = {"class": "GalaxyWorkflow", "inputs": {}, "steps": {"bad": {"run": {"class": "GalaxyTool"}}}}
+        invalid_workflow = replace(base64_url(yaml.safe_dump(invalid_step)))
+        self._assert_status_code_is(invalid_workflow, 400)
+        assert "is not a valid Galaxy workflow" in invalid_workflow.json()["err_msg"]
+        self._assert_status_code_is(replace("file:///etc/passwd"), 400)
+        self._assert_status_code_is(replace("http://169.254.169.254/workflow.ga"), 403)
+        self._assert_status_code_is(replace("http://169.254.169.254/ga4gh/trs/v2/tools/a/versions/b"), 403)
+        assert workflow_count() == count + 2
+
+    def test_replace_subworkflow_from_url_with_user_tool_saves_tool_only_with_refactor(self):
+        replacement = {
+            "class": "GalaxyWorkflow",
+            "inputs": {"inner_input": {"type": "data"}},
+            "outputs": {"workflow_output": {"outputSource": "user_tool/output"}},
+            "steps": {"user_tool": {"run": TOOL_WITH_SHELL_COMMAND, "in": {"input": "inner_input"}}},
+        }
+        url = "base64://" + base64.b64encode(yaml.safe_dump(replacement).encode()).decode()
+        replace = {"action_type": "upgrade_subworkflow", "step": {"label": "nested_workflow"}, "url": url}
+        missing_version = {"action_type": "upgrade_subworkflow", "step": {"label": "nested_workflow"}, "version": 99}
+        with self.dataset_populator.user_tool_execute_permissions():
+            workflow_id = self.workflow_populator.upload_yaml_workflow(WORKFLOW_NESTED_SIMPLE)
+            tools_before = len(self.dataset_populator.get_unprivileged_tools())
+
+            dry_run = self.workflow_populator.refactor_workflow(workflow_id, [replace], dry_run=True)
+            self._assert_status_code_is(dry_run, 200)
+            assert len(self.dataset_populator.get_unprivileged_tools()) == tools_before
+
+            failed = self.workflow_populator.refactor_workflow(workflow_id, [replace, missing_version])
+            self._assert_status_code_is(failed, 400)
+            assert len(self.dataset_populator.get_unprivileged_tools()) == tools_before
+
+            self.workflow_populator.refactor_workflow(workflow_id, [replace]).raise_for_status()
+            assert len(self.dataset_populator.get_unprivileged_tools()) == tools_before + 1
+
+    def test_replace_subworkflow_targets(self):
+        workflow_id = self.workflow_populator.upload_yaml_workflow(WORKFLOW_NESTED_SIMPLE)
+        my_email = self.dataset_populator.user_email()
+        with self._different_user():
+            published_id = self.workflow_populator.upload_yaml_workflow(REPLACEMENT_SUBWORKFLOW, publish=True)
+            shared_id = self.workflow_populator.upload_yaml_workflow(REPLACEMENT_SUBWORKFLOW)
+            self.workflow_populator.share_with_user(shared_id, my_email)
+            deleted_id = self.workflow_populator.upload_yaml_workflow(REPLACEMENT_SUBWORKFLOW, publish=True)
+            self._delete(f"workflows/{deleted_id}").raise_for_status()
+        published = next(w for w in self._get("workflows", {"show_published": True}).json() if w["id"] == published_id)
+
+        def dry_run(target: dict[str, Any]) -> Response:
+            action = {"action_type": "upgrade_subworkflow", "step": {"label": "nested_workflow"}, **target}
+            return self.workflow_populator.refactor_workflow(workflow_id, [action], dry_run=True)
+
+        self._assert_status_code_is(dry_run({"content_id": published["latest_workflow_id"]}), 200)
+        self._assert_status_code_is(dry_run({"stored_workflow_id": shared_id}), 200)
+        self._assert_status_code_is(dry_run({"stored_workflow_id": deleted_id}), 400)
+        itself = dry_run({"stored_workflow_id": workflow_id})
+        self._assert_status_code_is(itself, 400)
+        assert "contains itself" in itself.json()["err_msg"]
+
+    def _subworkflow_step_workflow_id(self, workflow_id: str) -> str:
+        workflow = self._get(f"workflows/{workflow_id}", {"style": "instance"}).json()
+        (subworkflow_step,) = (step for step in workflow["steps"].values() if step["type"] == "subworkflow")
+        return subworkflow_step["workflow_id"]
+
+    def _subworkflow_versions(self, workflow_id: str) -> dict[str, Any]:
+        response = self._get(f"workflows/{workflow_id}/subworkflow_versions?instance=true")
+        self._assert_status_code_is(response, 200)
+        return response.json()
 
     def test_show_invalid_key_is_400(self):
         show_response = self._get(f"workflows/{self._random_key()}")
@@ -2169,6 +2382,7 @@ steps:
         base_workflow_json["logo_url"] = logo_url
         base_workflow_json["help"] = help
         base_workflow_json["doi"] = doi
+        base_workflow_json["is_based_on"] = IS_BASED_ON
         workflow_with_metadata_str = json.dumps(base_workflow_json)
         base64_url = "base64://" + base64.b64encode(workflow_with_metadata_str.encode("utf-8")).decode("utf-8")
         response = self._post("workflows", data={"archive_source": base64_url})
@@ -2180,6 +2394,24 @@ steps:
         assert workflow["help"] == help
         assert workflow["logo_url"] == logo_url
         assert workflow["doi"] == doi
+        assert workflow["is_based_on"] == IS_BASED_ON
+        assert "creator" not in workflow
+        workflow_show = self._get(f"workflows/{workflow_id}").json()
+        assert workflow_show["is_based_on"][0]["name"] == "nf-core/demo"
+        assert workflow_show["is_based_on"][0]["creator"][0]["name"] == "Christopher Hakkaart"
+
+    def test_is_based_on_invalid(self):
+        for invalid_work in (
+            {"name": "nf-core/demo", "creator": "not a list"},
+            {"url": "https://github.com/nf-core/demo"},
+        ):
+            base_workflow_json = json.loads(workflow_str)
+            base_workflow_json["is_based_on"] = [invalid_work]
+            workflow_with_metadata_str = json.dumps(base_workflow_json)
+            base64_url = "base64://" + base64.b64encode(workflow_with_metadata_str.encode("utf-8")).decode("utf-8")
+            response = self._post("workflows", data={"archive_source": base64_url})
+            self._assert_status_code_is(response, 400)
+            self._assert_error_code_is(response, error_codes.error_codes_by_name["USER_REQUEST_INVALID_PARAMETER"])
 
     def test_readme_too_large(self):
         big_but_valid_readme = "READ_" * 3999
@@ -2350,6 +2582,14 @@ steps:
             if step["type"] == "subworkflow":
                 return step["subworkflow"]
         raise AssertionError("No subworkflow step found in downloaded workflow")
+
+    def test_import_refuses_subworkflow_url_with_other_scheme(self):
+        outer_workflow = self._build_outer_ga_workflow(
+            {"content_source": "url", "content_id": "gxfiles://posix/inner.ga"}
+        )
+        response = self.workflow_populator.create_workflow_response(outer_workflow)
+        self._assert_status_code_is(response, 400)
+        assert "is not an http or https URL" in response.json()["err_msg"]
 
     def test_import_ga_workflow_with_url_subworkflow(self):
         """Test importing a .ga workflow where a subworkflow is referenced via a base64:// URL."""
@@ -2608,6 +2848,7 @@ steps:
         workflow_object["help"] = help
         workflow_object["logo_url"] = logo_url
         workflow_object["doi"] = doi
+        workflow_object["is_based_on"] = IS_BASED_ON
         workflow_id = self.workflow_populator.create_workflow(workflow_object, publish=True)
 
         with self._different_user():
@@ -2620,6 +2861,7 @@ steps:
             assert imported_workflow["help"] == help
             assert imported_workflow["logo_url"] == logo_url
             assert imported_workflow["doi"] == doi
+            assert imported_workflow["is_based_on"] == IS_BASED_ON
 
     def test_export(self):
         uploaded_workflow_id = self.workflow_populator.simple_workflow("test_for_export")
@@ -9612,6 +9854,8 @@ test_data:
             assert not default_datasets, default_datasets
 
     def test_run_delayed_tool_step_with_default_file(self, test_http_server):
+        # create_10 is delayed until the split job has populated its output collection, whatever the
+        # number of elements. Two input lines keep it mapped over, with 2 jobs and 20 output datasets.
         with self.dataset_populator.test_history() as history_id:
             self._run_workflow(
                 f"""
@@ -9635,9 +9879,11 @@ steps:
           location: {_default_file_location(test_http_server)}
 test_data:
   outer_input:
-    value: 1.bed
     type: File
     file_type: txt
+    content: |
+      a
+      b
 """,
                 history_id=history_id,
                 wait=True,
@@ -9645,6 +9891,96 @@ test_data:
             )
             default_datasets = self._history_contents_named(history_id, "a file")
             assert len(default_datasets) == 1, default_datasets
+
+    @skip_without_tool("collection_paired_test")
+    def test_delayed_mapped_over_step_creates_output_collection_once(self, test_http_server):
+        # The mapped-over step is delayed until the slow uploads resolve their 'auto' datatype.
+        # Each scheduling attempt precreates the output collection, and a delayed attempt must
+        # not leave that collection, or the hid it took, in the history.
+        with self.dataset_populator.test_history() as history_id:
+            slow_hdas = self._fetch_slow_auto_hdas(history_id, test_http_server)
+            contents, tool_step = self._run_list_paired_mapped_over_paired(history_id, [slow_hdas])
+            self._assert_single_output_collection(contents, tool_step)
+
+    @skip_without_tool("collection_paired_test")
+    def test_partially_delayed_mapped_over_step_runs_every_element(self, test_http_server):
+        # The first pair is ready, so its job is built before the slow second pair delays the step.
+        with self.dataset_populator.test_history() as history_id:
+            ready_hdas = self.dataset_populator.fetch_hdas(
+                history_id, [{"src": "pasted", "paste_content": "chr1\t1\t2\n", "ext": "bed"} for _ in range(2)]
+            )
+            slow_hdas = self._fetch_slow_auto_hdas(history_id, test_http_server)
+            contents, tool_step = self._run_list_paired_mapped_over_paired(history_id, [ready_hdas, slow_hdas])
+            self._assert_single_output_collection(contents, tool_step)
+            assert [job["state"] for job in tool_step["jobs"]] == ["ok", "ok"], tool_step
+
+    def _fetch_slow_auto_hdas(
+        self, history_id: str, test_http_server, body: str = "chr1\t147962192\t147962580\n"
+    ) -> list[dict[str, Any]]:
+        urls = [
+            test_http_server.get_url(
+                remote_url="https://raw.githubusercontent.com/galaxyproject/galaxy/release_26.0/test-data/1.bed",
+                body=body,
+                sleep_ms=3000,
+            )
+            for _ in range(2)
+        ]
+        return self.dataset_populator.fetch_hdas(
+            history_id, [{"src": "url", "url": url, "ext": "auto"} for url in urls], wait=False
+        )
+
+    def _run_list_paired_mapped_over_paired(
+        self, history_id: str, pairs: list[list[dict[str, Any]]]
+    ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        create_response = self._post(
+            "dataset_collections",
+            {
+                "history_id": history_id,
+                "instance_type": "history",
+                "collection_type": "list:paired",
+                "copy_elements": True,
+                "element_identifiers": [
+                    {
+                        "name": f"pair{i}",
+                        "src": "new_collection",
+                        "collection_type": "paired",
+                        "element_identifiers": [
+                            {"name": "forward", "src": "hda", "id": hdas[0]["id"]},
+                            {"name": "reverse", "src": "hda", "id": hdas[1]["id"]},
+                        ],
+                    }
+                    for i, hdas in enumerate(pairs)
+                ],
+            },
+            json=True,
+        )
+        self._assert_status_code_is(create_response, 200)
+        workflow_id = self.workflow_populator.upload_yaml_workflow(WORKFLOW_LIST_PAIRED_MAPPED_OVER_PAIRED)
+        invocation_response = self.workflow_populator.invoke_workflow(
+            workflow_id, history_id=history_id, inputs={"0": {"src": "hdca", "id": create_response.json()["id"]}}
+        )
+        self._assert_status_code_is(invocation_response, 200)
+        invocation_id = invocation_response.json()["id"]
+        self.workflow_populator.wait_for_invocation_and_jobs(history_id, workflow_id, invocation_id)
+        contents = self._get(f"histories/{history_id}/contents").json()
+        invocation = self.workflow_populator.get_invocation(invocation_id, step_details=True)
+        tool_step = next(step for step in invocation["steps"] if step["order_index"] == 1)
+        return contents, tool_step
+
+    def _assert_single_output_collection(self, contents: list[dict[str, Any]], tool_step: dict[str, Any]) -> None:
+        output_collections = [
+            item
+            for item in contents
+            if item["history_content_type"] == "dataset_collection"
+            and (item["name"] or "").startswith("collection_paired_test")
+        ]
+        assert len(output_collections) == 1, output_collections
+        assert output_collections[0]["populated_state"] == "ok", output_collections
+        hids = sorted(item["hid"] for item in contents)
+        assert hids == list(range(1, len(hids) + 1)), hids
+        assert [output["id"] for output in tool_step["output_collections"].values()] == [
+            output_collections[0]["id"]
+        ], tool_step
 
     def test_run_tool_step_with_default_file_and_pending_parameter_connection(self, test_http_server):
         with self.dataset_populator.test_history() as history_id:
@@ -10554,6 +10890,146 @@ steps:
                     print(content)
                     assert content["populated_state"] == "ok"
 
+    def _run_output_filter_on_input_ext(
+        self,
+        history_id: str,
+        second_ext: str,
+        consumed_output: str,
+        first_ext: str = "txt",
+        tool_id: str = "output_filter_on_input_ext",
+    ):
+        """Map ``tool_id`` over a list and feed ``consumed_output`` into a mapped-over cat."""
+        summary = self._run_workflow(
+            f"""
+class: GalaxyWorkflow
+inputs:
+  input1:
+    type: collection
+    collection_type: list
+steps:
+  output_filter:
+    tool_id: {tool_id}
+    in:
+      input_1: input1
+  consumer:
+    tool_id: cat
+    in:
+      input1: output_filter/{consumed_output}
+test_data:
+  input1:
+    collection_type: list
+    elements:
+      - identifier: A
+        content: ">A\\nACGT"
+        ext: {first_ext}
+      - identifier: B
+        content: ">B\\nACGT"
+        ext: {second_ext}
+""",
+            history_id=history_id,
+            assert_ok=False,
+            wait=True,
+        )
+        return self.workflow_populator.get_invocation(summary.invocation_id, step_details=True)
+
+    def _assert_failed_on_output_not_found(self, invocation: dict, output_name: str):
+        assert invocation["state"] == "failed"
+        assert len(invocation["messages"]) == 1
+        message = invocation["messages"][0]
+        assert message["reason"] == "output_not_found"
+        assert message["output_name"] == output_name
+        assert message["workflow_step_id"] == 2
+        assert message["dependent_workflow_step_id"] == 1
+
+    @skip_without_tool("output_filter_on_input_ext")
+    def test_map_over_output_filtered_on_input_ext(self, history_id):
+        # Every job filters out_tabular out, so the step must not create a collection for it.
+        invocation = self._run_output_filter_on_input_ext(history_id, second_ext="txt", consumed_output="out_tabular")
+        assert set(invocation["steps"][1]["output_collections"]) == {"out_txt"}
+        self._assert_failed_on_output_not_found(invocation, "out_tabular")
+
+    @skip_without_tool("output_filter_on_input_ext")
+    def test_map_over_output_filtered_for_some_elements(self, history_id):
+        # The job of element B filters out_txt out, which leaves that element of the collection empty.
+        invocation = self._run_output_filter_on_input_ext(history_id, second_ext="tabular", consumed_output="out_txt")
+        self._assert_failed_on_output_not_found(invocation, "out_txt")
+        assert not invocation["steps"][2]["jobs"]
+
+    @skip_without_tool("output_filter_on_converted_input_ext")
+    def test_map_over_output_filtered_on_converted_input_ext(self, history_id):
+        # The jobs get the tabular conversion of the fasta inputs, so they create out_tabular and not out_txt.
+        invocation = self._run_output_filter_on_input_ext(
+            history_id,
+            first_ext="fasta",
+            second_ext="fasta",
+            consumed_output="out_tabular",
+            tool_id="output_filter_on_converted_input_ext",
+        )
+        assert set(invocation["steps"][1]["output_collections"]) == {"out_tabular"}
+        # The invocation completes once its jobs are done, which can be before it is read here.
+        assert invocation["state"] in ("scheduled", "completed")
+        assert not invocation["messages"]
+        assert len(invocation["steps"][2]["jobs"]) == 2
+        self.dataset_populator.wait_for_history(history_id, assert_ok=True)
+        # Each input is converted once, by a job that belongs to the invocation like the jobs of the step.
+        converter_jobs = self.dataset_populator.history_jobs_for_tool(history_id, "CONVERTER_fasta_to_tabular")
+        assert len(converter_jobs) == 2
+        for converter_job in converter_jobs:
+            job_details = self.dataset_populator.get_job_details(converter_job["id"], full=True).json()
+            assert "__workflow_invocation_uuid__" in job_details["params"]
+
+    @skip_without_tool("output_filter_on_input_ext")
+    def test_delayed_map_over_keeps_output_filtered_on_unresolved_input_ext(self, test_http_server):
+        # The step creates its output collections and is then delayed, because the datatypes of
+        # the collection input are not resolved yet. Its jobs are created once they are, and get
+        # tabular inputs. The collection of out_tabular must not be filtered out on 'auto'.
+        with self.dataset_populator.test_history() as history_id:
+            slow_hdas = self._fetch_slow_auto_hdas(history_id, test_http_server, body="a\tb\nc\td\n")
+            create_response = self._post(
+                "dataset_collections",
+                {
+                    "history_id": history_id,
+                    "instance_type": "history",
+                    "collection_type": "list",
+                    "copy_elements": True,
+                    "element_identifiers": [
+                        {"name": f"element{i}", "src": "hda", "id": hda["id"]} for i, hda in enumerate(slow_hdas)
+                    ],
+                },
+                json=True,
+            )
+            self._assert_status_code_is(create_response, 200)
+            workflow_id = self.workflow_populator.upload_yaml_workflow("""
+class: GalaxyWorkflow
+inputs:
+  input_list:
+    type: collection
+    collection_type: list
+steps:
+  output_filter:
+    tool_id: output_filter_on_input_ext
+    in:
+      input_1: input_list
+      input_2: input_list
+""")
+            invocation_response = self.workflow_populator.invoke_workflow(
+                workflow_id, history_id=history_id, inputs={"0": {"src": "hdca", "id": create_response.json()["id"]}}
+            )
+            self._assert_status_code_is(invocation_response, 200)
+            invocation_id = invocation_response.json()["id"]
+            self.workflow_populator.wait_for_invocation(workflow_id, invocation_id)
+            invocation = self.workflow_populator.get_invocation(invocation_id, step_details=True)
+            tool_step = next(step for step in invocation["steps"] if step["order_index"] == 1)
+            assert len(tool_step["jobs"]) == 2, tool_step
+            assert "out_tabular" in tool_step["output_collections"], tool_step
+            out_tabular_id = tool_step["output_collections"]["out_tabular"]["id"]
+            # Both jobs end in error: the step also keeps the collection of out_txt, which the jobs
+            # filter out, and metadata setup fails on its empty elements. So the history is not ok.
+            out_tabular = self.dataset_populator.get_history_collection_details(
+                history_id, content_id=out_tabular_id, assert_ok=False
+            )
+            assert all(element["object"] for element in out_tabular["elements"]), out_tabular
+
     @skip_without_tool("cat")
     def test_run_rename_on_mapped_over_collection(self):
         with self.dataset_populator.test_history() as history_id:
@@ -10631,6 +11107,151 @@ input1:
             name = content["name"]
             assert content["history_content_type"] == "dataset_collection", content
             assert name == "the_dataset_list suffix", name
+
+    @skip_without_tool("cat")
+    def test_run_rename_based_on_repeat_input_on_mapped_over_collection(self):
+        with self.dataset_populator.test_history() as history_id:
+            self._run_jobs(
+                """
+class: GalaxyWorkflow
+inputs:
+  input1:
+    type: collection
+    collection_type: list
+  input2: data
+steps:
+  first_cat:
+    tool_id: cat
+    state:
+      input1:
+        $link: input1
+      queries:
+        - input2:
+            $link: input2
+    out:
+      out_file1:
+        rename: "#{input2} and #{queries_0.input2 | basename} suffix"
+""",
+                test_data="""
+input1:
+  collection_type: list
+  name: the_dataset_list
+  elements:
+    - identifier: el1
+      value: 1.fastq
+      type: File
+input2:
+  value: 1.fasta
+  type: File
+  name: fasta2.fasta
+""",
+                history_id=history_id,
+            )
+            content = self.dataset_populator.get_history_collection_details(
+                history_id, hid=4, wait=True, assert_ok=True
+            )
+            assert content["history_content_type"] == "dataset_collection", content
+            assert content["name"] == "fasta2.fasta and fasta2 suffix", content["name"]
+
+    @skip_without_tool("mapper2")
+    def test_run_rename_based_on_conditional_and_unmapped_inputs_on_mapped_over_collection(self):
+        with self.dataset_populator.test_history() as history_id:
+            self._run_jobs(
+                """
+class: GalaxyWorkflow
+inputs:
+  fasta_input: data
+  fastq_input:
+    type: collection
+    collection_type: list
+steps:
+  mapping:
+    tool_id: mapper2
+    state:
+      fastq_input:
+        fastq_input_selector: single
+        fastq_input1:
+          $link: fastq_input
+      reference:
+        $link: fasta_input
+    out:
+      out_file1:
+        rename: "#{fastq_input.fastq_input1} and #{reference} suffix"
+""",
+                test_data="""
+fasta_input:
+  value: 1.fasta
+  type: File
+  name: fasta1
+  file_type: fasta
+fastq_input:
+  collection_type: list
+  name: the_fastq_list
+  elements:
+    - identifier: el1
+      value: 1.fastqsanger
+      type: File
+      ext: fastqsanger
+""",
+                history_id=history_id,
+            )
+            content = self.dataset_populator.get_history_collection_details(
+                history_id, hid=4, wait=True, assert_ok=True
+            )
+            assert content["history_content_type"] == "dataset_collection", content
+            assert content["name"] == "the_fastq_list and fasta1 suffix", content["name"]
+
+    @skip_without_tool("validation_empty_dataset")
+    def test_run_rename_based_on_multiple_input_on_mapped_over_collection(self):
+        with self.dataset_populator.test_history() as history_id:
+            self._run_jobs(
+                """
+class: GalaxyWorkflow
+inputs:
+  input1:
+    type: collection
+    collection_type: list
+  bed1: data
+  bed2: data
+steps:
+  validate:
+    tool_id: validation_empty_dataset
+    in:
+      input1: input1
+      input_mult:
+        - bed1
+        - bed2
+    out:
+      out_file1:
+        rename: "#{input_mult}, #{input_mult1} and #{input_mult2} suffix"
+""",
+                test_data="""
+input1:
+  collection_type: list
+  name: the_dataset_list
+  elements:
+    - identifier: el1
+      value: 1.bed
+      type: File
+      ext: txt
+bed1:
+  value: 1.bed
+  type: File
+  name: first.bed
+  file_type: txt
+bed2:
+  value: 2.bed
+  type: File
+  name: second.bed
+  file_type: txt
+""",
+                history_id=history_id,
+            )
+            content = self.dataset_populator.get_history_collection_details(
+                history_id, hid=5, wait=True, assert_ok=True
+            )
+            assert content["history_content_type"] == "dataset_collection", content
+            assert content["name"] == "first.bed, first.bed and second.bed suffix", content["name"]
 
     @skip_without_tool("collection_creates_pair")
     def test_run_rename_collection_output(self):
@@ -11707,6 +12328,33 @@ steps:
         assert len(options) == 5
         assert options[0] == ["Ex1", "--ex1", False]
 
+    def test_required_restricted_text_without_default_has_no_preselected_value(self):
+        workflow_id = self.workflow_populator.upload_yaml_workflow("""
+class: GalaxyWorkflow
+inputs:
+  select_text:
+     type: text
+     restrictOnConnections: true
+  strandedness:
+     type: text
+     restrictions: ["stranded - forward", "stranded - reverse", "unstranded"]
+steps:
+  select:
+    tool_id: multi_select
+    in:
+      select_ex: select_text
+""")
+        with self.dataset_populator.test_history() as history_id:
+            run_workflow = self._download_workflow(workflow_id, style="run", history_id=history_id)
+        for step in run_workflow["steps"][:2]:
+            run_input = step["inputs"][0]
+            assert run_input["type"] == "select"
+            assert run_input["optional"] is False
+            assert run_input["options"]
+            assert not any(selected for _, _, selected in run_input["options"])
+            assert run_input["value"] is None
+            assert run_input["default_to_first_option"] is False
+
     def test_value_restriction_selects_multiple_text_list_default(self):
         workflow_id = self.workflow_populator.upload_yaml_workflow("""
 class: GalaxyWorkflow
@@ -11855,6 +12503,28 @@ steps:
         option_values = {opt[1] for opt in options}
         assert option_values == {"--ex1", "ex2", "--ex3", "--ex4", "ex5"}
 
+    def test_run_form_input_steps_list_items_of_requested_history(self):
+        workflow_id = self.workflow_populator.upload_yaml_workflow("""
+class: GalaxyWorkflow
+inputs:
+  data_input:
+    type: data
+    format: txt
+  collection_input:
+    type: collection
+    collection_type: list
+""")
+        with self.dataset_populator.test_history() as history_id:
+            hda = self.dataset_populator.new_dataset(history_id, wait=True)
+            hdca = self.dataset_collection_populator.create_list_in_history(history_id, wait=True).json()[
+                "output_collections"
+            ][0]
+            run_workflow = self._download_workflow(workflow_id, style="run", history_id=history_id)
+        data_options = run_workflow["steps"][0]["inputs"][0]["options"]
+        collection_options = run_workflow["steps"][1]["inputs"][0]["options"]
+        assert hda["id"] in {option["id"] for option in data_options["hda"]}
+        assert hdca["id"] in {option["id"] for option in collection_options["hdca"]}
+
     def test_numeric_input_bounds_reach_run_form(self):
         workflow_id = self._upload_bounded_integer_workflow(1, 5)
         with self.dataset_populator.test_history() as history_id:
@@ -11877,16 +12547,57 @@ steps:
         export_steps = self._download_workflow(workflow_id)["steps"]
         assert export_steps["0"]["errors"] == message
 
-    def _upload_bounded_integer_workflow(self, minimum: int, maximum: int) -> str:
-        return self.workflow_populator.upload_yaml_workflow(f"""
+    def test_numeric_input_invalid_default_flagged_on_import_edit_and_run(self):
+        response = self._post(
+            "workflows",
+            files={"archive_file": io.StringIO(self._bounded_integer_workflow_yaml(1, 5, default=9))},
+        )
+        self._assert_status_code_is(response, 200)
+        import_response = response.json()
+        message = "Workflow input 'count' has an invalid default value (9): Value ('9') must fulfill (1 <= value <= 5)."
+        assert import_response["status"] == "error"
+        assert import_response["message"].endswith(message)
+        workflow_id = import_response["id"]
+        editor_steps = self._download_workflow(workflow_id, style="editor")["steps"]
+        assert editor_steps["0"]["errors"] == message
+        export_steps = self._download_workflow(workflow_id)["steps"]
+        assert export_steps["0"]["errors"] == message
+        with self.dataset_populator.test_history() as history_id:
+            run_workflow = self._download_workflow(workflow_id, style="run", history_id=history_id)
+        count_input = run_workflow["steps"][0]["inputs"][0]
+        assert count_input["value"] == "9"
+        assert count_input["min"] == 1 and count_input["max"] == 5
+        assert "warning" not in count_input
+
+    def test_integer_input_fractional_default_kept_and_flagged(self):
+        response = self._post(
+            "workflows",
+            files={"archive_file": io.StringIO(self._bounded_integer_workflow_yaml(1, 5, default=2.7))},
+        )
+        self._assert_status_code_is(response, 200)
+        workflow_id = response.json()["id"]
+        message = "Workflow input 'count' has an invalid default value (2.7): an integer is required."
+        export_step = self._download_workflow(workflow_id)["steps"]["0"]
+        assert json.loads(export_step["tool_state"])["default"] == 2.7
+        assert export_step["errors"] == message
+        with self.dataset_populator.test_history() as history_id:
+            run_workflow = self._download_workflow(workflow_id, style="run", history_id=history_id)
+        assert run_workflow["steps"][0]["inputs"][0]["warning"] == message
+
+    def _bounded_integer_workflow_yaml(self, minimum: int, maximum: int, default: float | None = None) -> str:
+        default_line = f"    default: {default}\n" if default is not None else ""
+        return f"""
 class: GalaxyWorkflow
 inputs:
   count:
     type: int
     min: {minimum}
     max: {maximum}
-steps: []
-""")
+{default_line}steps: []
+"""
+
+    def _upload_bounded_integer_workflow(self, minimum: int, maximum: int) -> str:
+        return self.workflow_populator.upload_yaml_workflow(self._bounded_integer_workflow_yaml(minimum, maximum))
 
     def test_value_restriction_static_default_selected(self):
         workflow_id = self.workflow_populator.upload_yaml_workflow("""
@@ -13946,6 +14657,48 @@ steps:
 
 class TestAdminWorkflowsApi(BaseWorkflowsApiTestCase):
     require_admin_user = True
+
+    def test_replace_subworkflow_with_admin_tool_loads_tool_only_with_refactor(self):
+        tool_id = f"embedded_admin_tool_{uuid4().hex[:8]}"
+        replacement = {
+            "a_galaxy_workflow": "true",
+            "format-version": "0.1",
+            "name": "Embedded admin tool",
+            "annotation": "",
+            "steps": {
+                "0": {
+                    "id": 0,
+                    "type": "data_input",
+                    "label": "inner_input",
+                    "tool_state": json.dumps({"optional": False}),
+                    "inputs": [{"name": "inner_input", "description": ""}],
+                },
+                "1": {
+                    "id": 1,
+                    "type": "tool",
+                    "tool_representation": dict(TOOL_WITH_SHELL_COMMAND, **{"class": "GalaxyTool", "id": tool_id}),
+                    "tool_state": "{}",
+                    "input_connections": {"input": {"id": 0, "output_name": "output"}},
+                    "workflow_outputs": [{"output_name": "output", "label": "workflow_output"}],
+                },
+            },
+        }
+        url = "base64://" + base64.b64encode(json.dumps(replacement).encode()).decode()
+        replace = {"action_type": "upgrade_subworkflow", "step": {"label": "nested_workflow"}, "url": url}
+        missing_version = {"action_type": "upgrade_subworkflow", "step": {"label": "nested_workflow"}, "version": 99}
+        workflow_id = self.workflow_populator.upload_yaml_workflow(WORKFLOW_NESTED_SIMPLE)
+
+        self._assert_status_code_is(
+            self.workflow_populator.refactor_workflow(workflow_id, [replace], dry_run=True), 200
+        )
+        self._assert_status_code_is(self._get(f"tools/{tool_id}"), 404)
+
+        failed = self.workflow_populator.refactor_workflow(workflow_id, [replace, missing_version])
+        self._assert_status_code_is(failed, 400)
+        self._assert_status_code_is(self._get(f"tools/{tool_id}"), 404)
+
+        self.workflow_populator.refactor_workflow(workflow_id, [replace]).raise_for_status()
+        self._assert_status_code_is(self._get(f"tools/{tool_id}"), 200)
 
     @pytest.mark.parametrize("metadata", ["output", "rename"])
     def test_import_embedded_admin_tool_after_step_metadata(self, metadata):

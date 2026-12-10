@@ -1,9 +1,14 @@
 import copy
+import hashlib
 import json
 import logging
 import os
+import re
 import uuid
-from collections.abc import Collection
+from collections.abc import (
+    Callable,
+    Collection,
+)
 from typing import (
     Annotated,
     Any,
@@ -26,6 +31,8 @@ from pydantic import (
     BaseModel,
     Field,
     SerializerFunctionWrapHandler,
+    TypeAdapter,
+    ValidationError,
     WrapSerializer,
 )
 from sqlalchemy import (
@@ -70,6 +77,11 @@ from galaxy.managers.context import (
     ProvidesHistoryContext,
     ProvidesUserContext,
 )
+from galaxy.managers.deferred_commits import (
+    commit_unless_deferred,
+    deferred_commits,
+    rollback,
+)
 from galaxy.managers.executables import artifact_class
 from galaxy.managers.markdown_parse import validate_galaxy_markdown_fence_types
 from galaxy.managers.tools import DynamicToolManager
@@ -98,8 +110,14 @@ from galaxy.model.index_filter_util import (
 from galaxy.model.item_attrs import UsesAnnotations
 from galaxy.schema.invocation import InvocationCancellationUserRequest
 from galaxy.schema.schema import (
+    BasedOnWork,
     CuratedWorkflowsQueryPayload,
     WorkflowIndexQueryPayload,
+)
+from galaxy.schema.workflows import (
+    SubworkflowStoredVersion,
+    SubworkflowTrsVersion,
+    SubworkflowVersionsResponse,
 )
 from galaxy.structured_app import MinimalManagerApp
 from galaxy.tool_util_models.dynamic_tool_models import DynamicUnprivilegedToolCreatePayload
@@ -128,10 +146,14 @@ from galaxy.util.search import (
     parse_filters_structured,
     RawTextTerm,
 )
-from galaxy.work.context import WorkRequestContext
+from galaxy.work.context import (
+    proxy_work_context_for_history,
+    WorkRequestContext,
+)
 from galaxy.workflow.curated import parse_curated_search
 from galaxy.workflow.modules import (
     ConnectedInputName,
+    InputParameterModule,
     module_factory,
     PickValueModule,
     SubWorkflowModule,
@@ -143,6 +165,8 @@ from galaxy.workflow.refactor.execute import WorkflowRefactorExecutor
 from galaxy.workflow.refactor.schema import (
     RefactorActionExecution,
     RefactorActions,
+    StepReferenceByOrderIndex,
+    UpgradeSubworkflowAction,
 )
 from galaxy.workflow.render import (
     STANDALONE_SVG_TEMPLATE,
@@ -154,7 +178,12 @@ from galaxy.workflow.steps import (
     attach_ordered_steps,
     has_cycles,
 )
-from galaxy.workflow.trs_proxy import TrsProxy
+from galaxy.workflow.trs_proxy import (
+    trs_upgrade_version_id,
+    trs_version_id,
+    TrsProxy,
+    TrsServer,
+)
 
 if TYPE_CHECKING:
     from sqlalchemy.engine import ScalarResult
@@ -162,6 +191,8 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 MAX_SUBWORKFLOW_URL_DEPTH = 10
+GITHUB_FILE_URL_REGEX = re.compile(r"https://(?:www\.)?github\.com/(?P<repo>[^/]+/[^/]+)/(?:blob|raw)/(?P<path>[^?#]+)")
+BASED_ON_ADAPTER = TypeAdapter(list[BasedOnWork])
 
 INDEX_SEARCH_FILTERS = {
     "name": "name",
@@ -179,6 +210,13 @@ INVOCATION_INDEX_SEARCH_FILTERS = {
     "history": "history",
     "history_id": "history_id",
 }
+
+
+def github_raw_file_url(url: str) -> str:
+    """The URL serving the file itself for a link to a file page on github.com, other URLs as they are."""
+    if match := GITHUB_FILE_URL_REGEX.match(url):
+        return f"https://raw.githubusercontent.com/{match['repo']}/{match['path']}"
+    return url
 
 
 def _tool_steps(workflow: model.Workflow) -> list[model.WorkflowStep]:
@@ -567,10 +605,21 @@ class WorkflowsManager(sharable.SharableModelManager[model.StoredWorkflow], dele
         # To properly serialize them we do need a StoredWorkflow, so we create and attach one here.
         # We hide the new StoredWorkflow to avoid cluttering the default workflow view.
         if workflow and workflow.stored_workflow is None and self.check_security(trans, has_workflow=workflow):
-            stored_workflow = StoredWorkflow(user=trans.user, name=workflow.name, workflow=workflow, hidden=True)
+            owner = workflow.top_level_stored_workflow.user
+            stored_workflow = StoredWorkflow(user=owner, name=workflow.name, workflow=workflow, hidden=True)
             trans.sa_session.add(stored_workflow)
-            trans.sa_session.commit()
+            commit_unless_deferred(trans.sa_session)
             return stored_workflow
+
+    def get_accessible_workflow(self, trans: ProvidesUserContext, encoded_workflow_id) -> Workflow:
+        """Get a workflow (non-stored) from an encoded workflow id and make sure the user can
+        access its stored workflow: owns it, or it is importable or shared with the user.
+        """
+        workflow = trans.sa_session.get(Workflow, decode_id(self.app, encoded_workflow_id))
+        if workflow is None:
+            raise exceptions.ObjectNotFound("No such workflow found.")
+        self.get_stored_accessible_workflow(trans, workflow.top_level_stored_workflow.id)
+        return workflow
 
     def get_owned_workflow(self, trans: ProvidesUserContext, encoded_workflow_id):
         """Get a workflow (non-stored) from an encoded workflow id and
@@ -846,6 +895,16 @@ class CreatedWorkflow(NamedTuple):
     stored_workflow: StoredWorkflow
     workflow: model.Workflow
     missing_tools: MissingToolsT
+    # validation errors of the workflow's input parameter steps, for the import response
+    input_errors: list[str]
+
+
+class SubworkflowUpgradeTarget(NamedTuple):
+    workflow: Workflow
+    # Set when the step couldn't be upgraded as asked and kept its version.
+    warning: str | None = None
+    # Whether ``workflow`` belongs to another user and the step gets a copy of it.
+    copied: bool = False
 
 
 class RefactorRequest(RefactorActions):
@@ -985,7 +1044,7 @@ class WorkflowContentsManager(UsesAnnotations):
         trans.workflow_building_mode = workflow_building_modes.ENABLED
         # If there's a source, put it in the workflow name.
         if "name" not in data:
-            raise exceptions.RequestParameterInvalidException(f"Invalid workflow format detected [{data}]")
+            raise exceptions.RequestParameterInvalidException("Invalid workflow format detected, it has no name.")
 
         workflow_input_name = data["name"]
         imported_sufix = f"(imported from {source})"
@@ -993,7 +1052,7 @@ class WorkflowContentsManager(UsesAnnotations):
             name = f"{workflow_input_name} {imported_sufix}"
         else:
             name = workflow_input_name
-        workflow, missing_tool_tups = self._workflow_from_raw_description(
+        workflow, missing_tool_tups, input_errors = self._workflow_from_raw_description(
             trans,
             raw_workflow_description,
             workflow_create_options,
@@ -1020,7 +1079,7 @@ class WorkflowContentsManager(UsesAnnotations):
             annotation = sanitize_html(data["annotation"])
             self.add_item_annotation(trans.sa_session, stored.user, stored, annotation)
         workflow_tags = data.get("tags", [])
-        trans.tag_handler.set_tags_from_list(user=trans.user, item=stored, new_tags_list=workflow_tags)
+        trans.tag_handler.set_tags_from_list(user=trans.user, item=stored, new_tags_list=workflow_tags, flush=False)
 
         # Persist
         trans.sa_session.add(stored)
@@ -1032,9 +1091,11 @@ class WorkflowContentsManager(UsesAnnotations):
             menuEntry.stored_workflow = stored
             trans.user.stored_workflow_menu_entries.append(menuEntry)
 
-        trans.sa_session.commit()
+        commit_unless_deferred(trans.sa_session)
 
-        return CreatedWorkflow(stored_workflow=stored, workflow=workflow, missing_tools=missing_tool_tups)
+        return CreatedWorkflow(
+            stored_workflow=stored, workflow=workflow, missing_tools=missing_tool_tups, input_errors=input_errors
+        )
 
     def update_workflow_from_raw_description(
         self,
@@ -1048,7 +1109,7 @@ class WorkflowContentsManager(UsesAnnotations):
         # Put parameters in workflow mode
         trans.workflow_building_mode = workflow_building_modes.ENABLED
         dry_run = workflow_update_options.dry_run
-        workflow, missing_tool_tups = self._workflow_from_raw_description(
+        workflow, missing_tool_tups, _ = self._workflow_from_raw_description(
             trans,
             raw_workflow_description,
             workflow_update_options,
@@ -1104,7 +1165,7 @@ class WorkflowContentsManager(UsesAnnotations):
 
         # Persist
         if not dry_run:
-            trans.sa_session.commit()
+            commit_unless_deferred(trans.sa_session)
             if stored_workflow.from_path:
                 self._sync_stored_workflow(trans, stored_workflow)
         # Return something informative
@@ -1123,7 +1184,7 @@ class WorkflowContentsManager(UsesAnnotations):
         name,
         is_subworkflow: bool = False,
         **kwds,
-    ) -> tuple[model.Workflow, MissingToolsT]:
+    ) -> tuple[model.Workflow, MissingToolsT, list[str]]:
         # don't commit the workflow or attach its part to the sa session - just build a
         # a transient model to operate on or render.
         dry_run = kwds.pop("dry_run", False)
@@ -1150,6 +1211,12 @@ class WorkflowContentsManager(UsesAnnotations):
                 if not util.validate_doi(doi):
                     raise exceptions.RequestParameterInvalidException(f"Invalid DOI format: {doi}")
             workflow.doi = data["doi"]
+        if is_based_on := data.get("is_based_on"):
+            try:
+                BASED_ON_ADAPTER.validate_python(is_based_on)
+            except ValidationError as e:
+                raise exceptions.RequestParameterInvalidException(f"Invalid is_based_on: {e}")
+            workflow.is_based_on = is_based_on
         try:
             if "help" in data:
                 workflow.help = data["help"]
@@ -1195,6 +1262,7 @@ class WorkflowContentsManager(UsesAnnotations):
         # the local Galaxy instance.  Each tuple in the list of missing_tool_tups
         # will be (tool_id, tool_name, tool_version, step_id).
         missing_tool_tups = []
+        input_errors: list[str] = []
         for step_dict in self.__walk_step_dicts(data):
             if not dry_run:
                 self.__load_subworkflows(
@@ -1218,8 +1286,10 @@ class WorkflowContentsManager(UsesAnnotations):
                 missing_tool_tup = (module.tool_id, module.get_name(), module.tool_version, step_dict["id"])
                 if missing_tool_tup not in missing_tool_tups:
                     missing_tool_tups.append(missing_tool_tup)
-            if module.get_errors():
+            if step_errors := module.get_errors():
                 workflow.has_errors = True
+                if isinstance(module, InputParameterModule):
+                    input_errors.append(step_errors)
 
         # Second pass to deal with connections between steps
         self.__connect_workflow_steps(steps, steps_by_external_id, dry_run)
@@ -1260,7 +1330,7 @@ class WorkflowContentsManager(UsesAnnotations):
             # Order the steps if possible
             attach_ordered_steps(workflow)
 
-        return workflow, missing_tool_tups
+        return workflow, missing_tool_tups, input_errors
 
     def workflow_to_dict(
         self,
@@ -1437,6 +1507,9 @@ class WorkflowContentsManager(UsesAnnotations):
         for step in workflow.steps:
             step_order_indices[step.id] = step.order_index
         step_models = []
+        history_context = proxy_work_context_for_history(
+            trans, history, workflow_building_mode=workflow_building_modes.USE_HISTORY
+        )
         for step in workflow.steps:
             assert step.module is not None
             step_model = None
@@ -1469,7 +1542,7 @@ class WorkflowContentsManager(UsesAnnotations):
                 inputs = step.module.get_runtime_inputs(step, connections=step.output_connections)
                 input_dicts = []
                 for input in inputs.values():
-                    input_dict = input.to_dict(trans)
+                    input_dict = input.to_dict(history_context)
                     # Frontend paginates ``data`` / ``data_collection`` workflow
                     # input dropdowns directly against ``/api/histories/{id}/contents``;
                     # ship the precomputed accept-set (formats ∪ implicit-conversion
@@ -1481,6 +1554,9 @@ class WorkflowContentsManager(UsesAnnotations):
                         # Start with no selection so the default is used unless a dataset is picked.
                         input_dict["value"] = None
                     input_dicts.append(input_dict)
+                if isinstance(step.module, InputParameterModule) and (warning := step.module.get_run_form_warning()):
+                    for input_dict in input_dicts:
+                        input_dict["warning"] = warning
                 step_model = {"inputs": input_dicts}
             step_model["when"] = step.when_expression
             step_model["replacement_parameters"] = step.module.get_informal_replacement_parameters(step)
@@ -1678,6 +1754,7 @@ class WorkflowContentsManager(UsesAnnotations):
         data["help"] = workflow.help
         data["logo_url"] = workflow.logo_url
         data["doi"] = workflow.doi
+        data["is_based_on"] = workflow.is_based_on
         data["source_metadata"] = workflow.source_metadata
         data["annotation"] = self.get_item_annotation_str(trans.sa_session, trans.user, stored) or ""
         data["comments"] = [comment.to_dict() for comment in workflow.comments]
@@ -1964,6 +2041,8 @@ class WorkflowContentsManager(UsesAnnotations):
             data["logo_url"] = workflow.logo_url
         if workflow.doi is not None:
             data["doi"] = workflow.doi
+        if workflow.is_based_on:
+            data["is_based_on"] = workflow.is_based_on
 
         # For each step, rebuild the form and encode the state
         for step in workflow.steps:
@@ -2193,6 +2272,7 @@ class WorkflowContentsManager(UsesAnnotations):
         item["help"] = workflow.help
         item["logo_url"] = workflow.logo_url
         item["doi"] = workflow.doi
+        item["is_based_on"] = workflow.is_based_on
 
         steps = {}
         steps_to_order_index = {}
@@ -2486,6 +2566,11 @@ class WorkflowContentsManager(UsesAnnotations):
     def _is_url(value: str) -> bool:
         return value.startswith(("http://", "https://", "base64://"))
 
+    def __validate_subworkflow_url(self, trans: ProvidesHistoryContext, url: str) -> None:
+        if not self._is_url(url):
+            raise exceptions.RequestParameterInvalidException(f"'{url}' is not an http or https URL.")
+        validate_uri_access(url, trans.user_is_admin, trans.app.config.fetch_url_allowlist_ips)
+
     def __build_subworkflow_from_url(
         self,
         trans: ProvidesHistoryContext,
@@ -2498,10 +2583,23 @@ class WorkflowContentsManager(UsesAnnotations):
             raise exceptions.RequestParameterInvalidException(
                 f"Maximum subworkflow URL resolution depth ({MAX_SUBWORKFLOW_URL_DEPTH}) exceeded"
             )
-        validate_uri_access(url, trans.user_is_admin, trans.app.config.fetch_url_allowlist_ips)
+        self.__validate_subworkflow_url(trans, url)
         workflow_content = stream_url_to_str(url, file_sources=trans.app.file_sources)
-        as_dict = yaml.safe_load(workflow_content)
-        raw_workflow_description = self.normalize_workflow_format(trans, as_dict)
+        return self.__build_subworkflow_from_url_content(trans, url, yaml.safe_load(workflow_content), resolving_urls)
+
+    def __build_subworkflow_from_url_content(
+        self,
+        trans: ProvidesHistoryContext,
+        url: str,
+        as_dict: dict[str, Any],
+        resolving_urls: frozenset[str],
+    ) -> model.Workflow:
+        try:
+            raw_workflow_description = self.normalize_workflow_format(trans, as_dict)
+        except ValidationError as e:
+            raise exceptions.RequestParameterInvalidException(
+                f"The file at '{url}' is not a valid Galaxy workflow: {e.errors()[0]['msg']}"
+            )
         created_workflow = self.build_workflow_from_raw_description(
             trans,
             raw_workflow_description,
@@ -2643,7 +2741,11 @@ class WorkflowContentsManager(UsesAnnotations):
                 step.label = module.label = default_label
 
     def do_refactor(
-        self, trans: ProvidesHistoryContext, stored_workflow: StoredWorkflow, refactor_request: RefactorRequest
+        self,
+        trans: ProvidesHistoryContext,
+        stored_workflow: StoredWorkflow,
+        refactor_request: RefactorRequest,
+        upgrading: frozenset[int] = frozenset(),
     ) -> tuple[Workflow, list[RefactorActionExecution], bool]:
         """Apply supplied actions to either the latest version of the workflow or a specific version to build a new version."""
         # Get the workflow version to refactor (latest or specific version)
@@ -2671,16 +2773,24 @@ class WorkflowContentsManager(UsesAnnotations):
         scratch_workflow = self._build_detached(
             trans, stored_workflow, raw_workflow_description, workflow_update_options
         )
-        refactor_executor = WorkflowRefactorExecutor(raw_workflow_description, scratch_workflow, module_injector)
+        refactor_executor = WorkflowRefactorExecutor(
+            raw_workflow_description, scratch_workflow, module_injector, upgrading=upgrading | {stored_workflow.id}
+        )
         action_executions = refactor_executor.refactor(refactor_request)
 
         # Export a build like the source, so both sides of the comparison come from the same code.
         dry_run_workflow = self._build_detached(
             trans, stored_workflow, raw_workflow_description, workflow_update_options
         )
+        # A dry run of a recursive upgrade can't point the description at the nested upgrades it
+        # didn't save, so the executor reports them separately.
         changed = (
-            self._refactor_comparison_dict(trans, dry_run_workflow, dry_run_workflow.stored_workflow) != source_dict
+            refactor_executor.nested_changes
+            or self._refactor_comparison_dict(trans, dry_run_workflow, dry_run_workflow.stored_workflow) != source_dict
         )
+        # A recursive upgrade only switches sub-workflow versions, so pending tool substitutions alone save nothing.
+        if upgrading and not (refactor_executor.nested_changes or refactor_executor.subworkflow_steps_changed):
+            changed = False
         if refactor_request.dry_run:
             return dry_run_workflow, action_executions, changed
         # Refactoring an older version always saves, making it the latest version again.
@@ -2733,13 +2843,278 @@ class WorkflowContentsManager(UsesAnnotations):
     def refactor(
         self, trans: ProvidesHistoryContext, stored_workflow: StoredWorkflow, refactor_request: RefactorRequest
     ):
-        refactored_workflow, action_executions, changed = self.do_refactor(trans, stored_workflow, refactor_request)
-        return RefactorResponse(
-            action_executions=action_executions,
-            workflow=self.workflow_to_dict(trans, refactored_workflow.stored_workflow, style=refactor_request.style),
-            dry_run=refactor_request.dry_run,
-            changed=changed,
+        """Apply ``refactor_request`` in one transaction: a dry run or a failed refactor saves nothing."""
+        undo: list[Callable[[], None]] = []
+        try:
+            with deferred_commits() as undo:
+                refactored_workflow, action_executions, changed = self.do_refactor(
+                    trans, stored_workflow, refactor_request
+                )
+                response = RefactorResponse(
+                    action_executions=action_executions,
+                    workflow=self.workflow_to_dict(
+                        trans, refactored_workflow.stored_workflow, style=refactor_request.style
+                    ),
+                    dry_run=refactor_request.dry_run,
+                    changed=changed,
+                )
+        except BaseException:
+            rollback(trans.sa_session, undo)
+            raise
+        if refactor_request.dry_run:
+            rollback(trans.sa_session, undo)
+        else:
+            trans.sa_session.commit()
+        return response
+
+    def resolve_subworkflow_upgrade(
+        self,
+        trans: ProvidesHistoryContext,
+        current: Workflow,
+        action: UpgradeSubworkflowAction,
+        dry_run: bool = False,
+        follow_trs_releases: bool = True,
+    ) -> SubworkflowUpgradeTarget:
+        """The workflow version an ``upgrade_subworkflow`` action moves a step using ``current`` to.
+
+        Without a target the step moves to the newest version of its stored workflow, or, with
+        ``follow_trs_releases``, to a newer TRS release of a sub-workflow imported from a TRS server.
+        """
+        workflow_manager = self.app.workflow_manager
+        version = action.version
+        trs_version_id = action.trs_version_id
+        if action.content_id is not None:
+            return self.replacement_subworkflow(
+                trans, current, workflow_manager.get_accessible_workflow(trans, action.content_id), dry_run
+            )
+        if action.stored_workflow_id is not None:
+            replacement = workflow_manager.get_stored_accessible_workflow(trans, action.stored_workflow_id)
+            return self.replacement_subworkflow(trans, current, replacement.get_internal_version(version), dry_run)
+        owner = current.top_level_stored_workflow.user
+        if action.url is not None:
+            url = action.url.strip()
+            if self.trs_proxy._match_url(url):
+                server, trs_tool_id, url_trs_version_id = self.trs_proxy.get_trs_id_and_version_from_trs_url(
+                    trs_url=url
+                )
+                return SubworkflowUpgradeTarget(
+                    self.get_or_import_trs_workflow(trans, owner, server, trs_tool_id, url_trs_version_id)
+                )
+            return SubworkflowUpgradeTarget(self.get_or_import_url_workflow(trans, owner, url))
+        if action.trs_tool_id is not None:
+            assert action.trs_server is not None and trs_version_id is not None
+            server = self.trs_proxy.get_server(action.trs_server)
+            return SubworkflowUpgradeTarget(
+                self.get_or_import_trs_workflow(trans, owner, server, action.trs_tool_id, trs_version_id)
+            )
+        stored_workflow = current.stored_workflow or workflow_manager.attach_stored_workflow(trans, current)
+        if version is not None:
+            return SubworkflowUpgradeTarget(stored_workflow.get_internal_version(version))
+        if trs_version_id is not None:
+            trs_source = self.subworkflow_trs_source(current)
+            if trs_source is None:
+                raise exceptions.RequestParameterInvalidException(
+                    "A TRS version was requested for a sub-workflow that was not imported from a TRS server."
+                )
+            server, trs_tool_id, current_trs_version_id = trs_source
+            if trs_version_id == current_trs_version_id:
+                return SubworkflowUpgradeTarget(current)
+            return SubworkflowUpgradeTarget(
+                self.get_or_import_trs_workflow(trans, owner, server, trs_tool_id, trs_version_id)
+            )
+        latest_workflow = stored_workflow.latest_workflow
+        # Newer local versions of an imported workflow take precedence over newer TRS releases.
+        if latest_workflow.id != current.id:
+            return SubworkflowUpgradeTarget(latest_workflow)
+        if not follow_trs_releases:
+            return SubworkflowUpgradeTarget(current)
+        return self.__newest_trs_release(trans, owner, current)
+
+    def __newest_trs_release(
+        self, trans: ProvidesHistoryContext, owner: User, current: Workflow
+    ) -> SubworkflowUpgradeTarget:
+        """The newer TRS release ``current`` can move to, else ``current``, with a warning if TRS couldn't be used."""
+        current_trs_version_id = (current.source_metadata or {}).get("trs_version_id")
+        try:
+            trs_source = self.subworkflow_trs_source(current)
+            if trs_source is None:
+                return SubworkflowUpgradeTarget(current)
+            server, trs_tool_id, current_trs_version_id = trs_source
+            upgrade_version_id = trs_upgrade_version_id(server.get_sorted_versions(trs_tool_id), current_trs_version_id)
+            if upgrade_version_id is None:
+                return SubworkflowUpgradeTarget(current)
+            return SubworkflowUpgradeTarget(
+                self.get_or_import_trs_workflow(trans, owner, server, trs_tool_id, upgrade_version_id)
+            )
+        except exceptions.ItemOwnershipException:
+            raise
+        except exceptions.MessageException as e:
+            return SubworkflowUpgradeTarget(
+                current,
+                warning=f"Kept TRS version {current_trs_version_id}, a newer one could not be retrieved: {e.err_msg}",
+            )
+
+    def replacement_subworkflow(
+        self, trans: ProvidesHistoryContext, current: Workflow, replacement: Workflow, dry_run: bool
+    ) -> SubworkflowUpgradeTarget:
+        """``replacement`` if the owner of the step's workflow owns it, else a hidden copy of it for that owner.
+
+        A step can only use a workflow its owner owns. A dry run reads ``replacement`` in place.
+        """
+        owner = current.top_level_stored_workflow.user
+        replacement_stored_workflow = replacement.top_level_stored_workflow
+        if replacement_stored_workflow.deleted:
+            raise exceptions.ItemDeletionException(f"Workflow '{replacement.name}' has been deleted.")
+        if replacement_stored_workflow.user == owner:
+            return SubworkflowUpgradeTarget(replacement)
+        self.__require_owner(
+            trans, owner, "Only the owner of this workflow can replace a sub-workflow with another user's workflow."
         )
+        if dry_run:
+            return SubworkflowUpgradeTarget(replacement, copied=True)
+        copied_workflow = self.app.workflow_manager.copy_workflow_for_user(owner, replacement)
+        copied_workflow.stored_workflow = StoredWorkflow(
+            user=owner, name=copied_workflow.name, workflow=copied_workflow, hidden=True
+        )
+        # Flushed so the step can reference its id.
+        trans.sa_session.add(copied_workflow.stored_workflow)
+        trans.sa_session.flush()
+        return SubworkflowUpgradeTarget(copied_workflow, copied=True)
+
+    def subworkflow_trs_source(self, workflow: Workflow) -> tuple[TrsServer, str, str] | None:
+        """The TRS server, tool id and version ``workflow`` was imported from, if it came from a TRS server."""
+        source_metadata = workflow.source_metadata or {}
+        trs_tool_id = source_metadata.get("trs_tool_id")
+        trs_version_id = source_metadata.get("trs_version_id")
+        if not trs_tool_id or not trs_version_id:
+            return None
+        if trs_url := source_metadata.get("trs_url"):
+            server, _, _ = self.trs_proxy.get_trs_id_and_version_from_trs_url(trs_url=trs_url)
+        elif trs_server := source_metadata.get("trs_server"):
+            server = self.trs_proxy.get_server(trs_server)
+        else:
+            return None
+        return server, trs_tool_id, trs_version_id
+
+    @staticmethod
+    def __require_owner(trans: ProvidesHistoryContext, owner: User, message: str) -> None:
+        # A copy or import belongs to whoever makes it, and the owner couldn't use a step pointing at it.
+        if trans.user != owner:
+            raise exceptions.ItemOwnershipException(message)
+
+    def get_or_import_trs_workflow(
+        self, trans: ProvidesHistoryContext, owner: User, server: TrsServer, trs_tool_id: str, trs_version_id: str
+    ) -> Workflow:
+        """The owner's copy of a TRS version, imported as a hidden workflow if there is none yet."""
+        trs_url = server.get_trs_url(trs_tool_id, trs_version_id)
+        stored_workflow = self.get_workflow_by_trs_id_and_version(
+            trs_id=trs_tool_id, trs_version=trs_version_id, user_id=owner.id, trs_url=trs_url
+        )
+        if stored_workflow:
+            return stored_workflow.latest_workflow
+        self.__require_owner(
+            trans, owner, "Only the owner of this workflow can import a new TRS version of its sub-workflow."
+        )
+        return self.__build_subworkflow_from_trs_url(trans, trs_url, frozenset())
+
+    def get_or_import_url_workflow(self, trans: ProvidesHistoryContext, owner: User, url: str) -> Workflow:
+        """The owner's import of the workflow file at ``url``, made as a hidden workflow unless this content has one.
+
+        A URL can serve new content over time, e.g. a branch on GitHub, so an import is reused only
+        for the same URL and content.
+        """
+        url = github_raw_file_url(url)
+        self.__validate_subworkflow_url(trans, url)
+        try:
+            workflow_content = stream_url_to_str(url, file_sources=trans.app.file_sources)
+        except Exception as e:
+            raise exceptions.RequestParameterInvalidException(f"Failed to open URL '{url}'.") from e
+        content_sha256 = hashlib.sha256(workflow_content.encode("utf-8")).hexdigest()
+        sa_session = trans.sa_session
+        imported_statement = (
+            select(StoredWorkflow)
+            .join(Workflow, Workflow.id == StoredWorkflow.latest_workflow_id)
+            .where(
+                StoredWorkflow.user_id == owner.id,
+                StoredWorkflow.deleted == false(),
+                to_json(sa_session, Workflow.source_metadata, ["url"]) == url,
+                to_json(sa_session, Workflow.source_metadata, ["content_sha256"]) == content_sha256,
+            )
+            .order_by(StoredWorkflow.id.desc())
+            .limit(1)
+        )
+        if imported := sa_session.execute(imported_statement).scalar():
+            return imported.latest_workflow
+        self.__require_owner(trans, owner, "Only the owner of this workflow can import a sub-workflow into it.")
+        try:
+            as_dict = yaml.safe_load(workflow_content)
+        except yaml.YAMLError:
+            as_dict = None
+        if not isinstance(as_dict, dict) or not {"steps", "$graph"} & as_dict.keys():
+            raise exceptions.RequestParameterInvalidException(f"The file at '{url}' is not a Galaxy workflow.")
+        workflow = self.__build_subworkflow_from_url_content(trans, url, as_dict, frozenset())
+        workflow.source_metadata = {**(workflow.source_metadata or {}), "content_sha256": content_sha256}
+        commit_unless_deferred(sa_session)
+        return workflow
+
+    def upgrade_nested_subworkflows(
+        self, trans: ProvidesHistoryContext, workflow: Workflow, dry_run: bool, upgrading: frozenset[int]
+    ) -> tuple[Workflow, list[RefactorActionExecution], bool]:
+        """Upgrade the sub-workflow steps of ``workflow`` recursively, saving a new version if anything changes.
+
+        Returns the upgraded workflow, a detached build of it for a dry run, along with the action
+        executions and whether anything changed. Workflows imported from a URL or a TRS server stay
+        as published, and an older version stays as it is, since saving it would make it the newest.
+        ``upgrading`` holds the stored workflows the recursion is inside of, which no step may switch to.
+        """
+        stored_workflow = workflow.stored_workflow
+        actions = [
+            UpgradeSubworkflowAction(
+                action_type="upgrade_subworkflow",
+                step=StepReferenceByOrderIndex(order_index=step.order_index),
+                recursive=True,
+            )
+            for step in workflow.steps
+            if step.type == "subworkflow"
+        ]
+        if (
+            not actions
+            or workflow.source_metadata
+            or stored_workflow is None
+            or stored_workflow.latest_workflow.id != workflow.id
+        ):
+            return workflow, [], False
+        self.app.workflow_manager.check_security(trans, stored_workflow, check_ownership=True)
+        return self.do_refactor(
+            trans, stored_workflow, RefactorRequest(actions=actions, dry_run=dry_run), upgrading=upgrading
+        )
+
+    def subworkflow_versions(self, stored_workflow: StoredWorkflow, workflow: Workflow) -> SubworkflowVersionsResponse:
+        """The versions a sub-workflow step using ``workflow``, a version of ``stored_workflow``, can switch to."""
+        response = SubworkflowVersionsResponse(
+            workflow_id=workflow.id,
+            stored_workflow_id=stored_workflow.id,
+            current_version=stored_workflow.version_of(workflow),
+            versions=[
+                SubworkflowStoredVersion(version=i, workflow_id=w.id, update_time=w.update_time, steps=len(w.steps))
+                for i, w in enumerate(reversed(stored_workflow.workflows))
+            ],
+        )
+        try:
+            trs_source = self.subworkflow_trs_source(workflow)
+            if trs_source is not None:
+                server, trs_tool_id, current_trs_version_id = trs_source
+                response.trs_tool_id = trs_tool_id
+                response.trs_version_id = current_trs_version_id
+                sorted_versions = server.get_sorted_versions(trs_tool_id)
+                response.trs_versions = [
+                    SubworkflowTrsVersion(trs_version_id=trs_version_id(v), name=v.get("name") or trs_version_id(v))
+                    for v in sorted_versions
+                ]
+                response.trs_upgrade_version_id = trs_upgrade_version_id(sorted_versions, current_trs_version_id)
+        except exceptions.MessageException as e:
+            response.trs_error = e.err_msg
+        return response
 
     def get_all_tools(self, workflow):
         tools = []
@@ -2834,7 +3209,7 @@ class WorkflowContentsManager(UsesAnnotations):
         return created_workflow.stored_workflow
 
     def get_workflow_by_trs_id_and_version(
-        self, trs_id: str, trs_version: str, user_id: int | None = None
+        self, trs_id: str, trs_version: str, user_id: int | None = None, trs_url: str | None = None
     ) -> model.StoredWorkflow | None:
         sa_session = self.app.model.session
 
@@ -2849,6 +3224,8 @@ class WorkflowContentsManager(UsesAnnotations):
                 )
             )
         )
+        if trs_url:
+            stmnt = stmnt.filter(to_json(sa_session, model.Workflow.source_metadata, ["trs_url"]) == trs_url)
         if user_id:
             stmnt = stmnt.filter(
                 model.StoredWorkflow.user_id == user_id,

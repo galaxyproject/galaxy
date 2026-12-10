@@ -5,6 +5,11 @@ Proteomics Datatypes
 import json
 import logging
 import re
+from collections.abc import (
+    Iterable,
+    Iterator,
+)
+from itertools import islice
 from typing import (
     IO,
 )
@@ -14,7 +19,10 @@ import ijson
 from galaxy import util
 from galaxy.datatypes import data
 from galaxy.datatypes.binary import Binary
-from galaxy.datatypes.data import Text
+from galaxy.datatypes.data import (
+    DatatypeValidation,
+    Text,
+)
 from galaxy.datatypes.metadata import MetadataElement
 from galaxy.datatypes.protocols import (
     DatasetHasHidProtocol,
@@ -136,7 +144,8 @@ class MzTab(Text):
     False
     """
 
-    edam_data = "data_3681"
+    edam_data = "data_2536"
+    edam_format = "format_3681"
     file_ext = "mztab"
     # section names (except MTD)
     _sections = ["PRH", "PRT", "PEH", "PEP", "PSH", "PSM", "SMH", "SML", "COM"]
@@ -187,26 +196,122 @@ class MzTab2(MzTab):
     This is version 2.x.x-M of mzTab (mzTab-M) a lightweight, tab-delimited file format for reporting mass spectrometry-based metabolomics results
     https://github.com/HUPO-PSI/mzTab-M
 
+    Covers mzTab-M 2.0 and 2.1 (still a draft), which share the section layout; 2.1 adds the optional ``mzTab-profile``.
+
     >>> from galaxy.datatypes.sniff import get_test_fname
     >>> fname = get_test_fname('test.mztab2')
+    >>> MzTab2().sniff(fname)
+    True
+    >>> fname = get_test_fname('test_2_1.mztab2')
     >>> MzTab2().sniff(fname)
     True
     >>> fname = get_test_fname('test.mztab')
     >>> MzTab2().sniff(fname)
     False
+    >>> MzTab2._infer_profile(["SMH\\tSML_ID", "SML\\t1", "SFH\\tSMF_ID", "SMF\\t1"])
+    'M+S+F'
+    >>> list(MzTab2._mtd_fields(["COM\\tnote", "", "MTD\\tmzTab-version\\t2.1.0-M", "MTD\\tmzTab-ID\\tid1", "SMH\\tSML_ID"]))
+    [('mzTab-version', '2.1.0-M'), ('mzTab-ID', 'id1')]
     """
 
-    edam_data = "data_4058"
+    edam_data = "data_2536"
+    edam_format = "format_4058"
     file_ext = "mztab2"
     # section names (except MTD)
     _sections = ["SMH", "SML", "SFH", "SMF", "SEH", "SME", "COM"]
     _version_re = r"(2)(\.[0-9]+)?(\.[0-9]+)?-M$"
+    _supported_version_re = re.compile(r"2\.[01]\.[0-9]+-M")
     # mandatory metadata fields and list of allowed entries (in lower case)
     # (or None if everything is allowed)
     _man_mtd = {"mzTab-ID": None}
+    # M+S+F is not in the 2.1 profile list, but 2.0 files with SML and SMF but no SME are common
+    _profiles = {"M", "M+S", "M+F", "M+F+E", "M+S+F", "M+S+F+E"}
+
+    MetadataElement(
+        name="mztab2_version",
+        default=None,
+        desc="mzTab-M version",
+        readonly=True,
+        optional=True,
+        no_value=None,
+    )
+
+    MetadataElement(
+        name="mztab2_profile",
+        default=None,
+        desc="mzTab-M profile, declared or inferred from the tables present",
+        readonly=True,
+        optional=True,
+        no_value=None,
+    )
 
     def __init__(self, **kwd):
         super().__init__(**kwd)
+
+    @staticmethod
+    def _mtd_fields(lines: Iterable[str]) -> Iterator[tuple[str, str]]:
+        """Yield the (key, value) pairs of the leading MTD section, skipping comments and blank lines."""
+        for line in lines:
+            line = line.rstrip("\r\n")
+            if not line.strip() or line.split("\t", 1)[0] == "COM":
+                continue
+            if not line.startswith("MTD\t"):
+                return
+            _, key, *value = line.split("\t", 2)
+            # some writers pad MTD lines with trailing tabs
+            yield key, (value[0].strip() if value else "")
+
+    @staticmethod
+    def _infer_profile(lines: Iterable[str]) -> str:
+        """Infer the profile from the table headers, as mzTab-M 2.1 asks for files without mzTab-profile."""
+        has_summary = has_features = has_evidence = False
+        for line in lines:
+            if line.startswith("SMH\t"):
+                has_summary = True
+            elif line.startswith("SFH\t"):
+                has_features = True
+            elif line.startswith("SEH\t"):
+                # last table header, the rest of the file is evidence rows
+                has_evidence = True
+                break
+        # flags, not string appends: repeated header lines must not grow the profile
+        return "M" + "+S" * has_summary + "+F" * has_features + "+E" * has_evidence
+
+    def validate(self, dataset: DatasetProtocol, **kwd) -> DatatypeValidation:
+        """Check the rules mzTab-M 2.0 and 2.1 share: the first two MTD fields are mzTab-version and mzTab-ID."""
+        with open(dataset.get_file_name(), encoding="utf-8-sig", errors="replace") as f:
+            fields = list(islice(self._mtd_fields(util.iter_start_of_line(f, 1024)), 2))
+        errors = []
+        if not fields or fields[0][0] != "mzTab-version":
+            errors.append("The first MTD field must be mzTab-version.")
+        elif self._supported_version_re.fullmatch(fields[0][1]) is None:
+            # the value is file content: cap what the message echoes
+            shown = fields[0][1][:64] + ("..." if len(fields[0][1]) > 64 else "")
+            errors.append(f"Unsupported mzTab-version '{shown}', expected 2.0.x-M or 2.1.x-M.")
+        if len(fields) < 2 or fields[1][0] != "mzTab-ID":
+            errors.append("The second MTD field must be mzTab-ID.")
+        if errors:
+            return DatatypeValidation.invalid("\n".join(errors))
+        return DatatypeValidation.validated()
+
+    def set_meta(self, dataset: DatasetProtocol, *, overwrite: bool = True, **kwd) -> None:
+        """Set the mzTab-M version and profile."""
+        if dataset.dataset.purged:
+            return
+        super().set_meta(dataset, overwrite=overwrite, **kwd)
+        # the spec fixes the order of the first MTD fields: mzTab-version, mzTab-ID, mzTab-profile
+        with open(dataset.get_file_name(), encoding="utf-8-sig", errors="replace") as f:
+            header = dict(islice(self._mtd_fields(util.iter_start_of_line(f, 1024)), 3))
+        version = header.get("mzTab-version")
+        # the value is file content: keep it only when it looks like a version
+        if version is not None and re.fullmatch(self._version_re, version) is None:
+            version = None
+        dataset.metadata.mztab2_version = version
+        profile = header.get("mzTab-profile")
+        if profile is None and version is not None:
+            with open(dataset.get_file_name(), encoding="utf-8-sig", errors="replace") as f:
+                profile = self._infer_profile(util.iter_start_of_line(f, 1024))
+        dataset.metadata.mztab2_profile = profile if profile in self._profiles else None
 
     def display_data(
         self,
@@ -497,6 +602,57 @@ class PSMS(Tabular):
         if line == self.column_names:
             return True
         return False
+
+
+@build_sniff_from_prefix
+class Sdrf(Tabular):
+    """
+    Sample and Data Relationship Format for Proteomics (SDRF-Proteomics) as
+    specified by the HUPO Proteomics Standards Initiative, see
+    https://github.com/bigbio/proteomics-sample-metadata and
+    https://www.psidev.info/sdrf-sample-data-relationship-format
+
+    An SDRF file is a tab-delimited table with one row per relation between a
+    sample and a data file. The header is machine readable: columns are either
+    plain names (``source name``, ``assay name``) or parameters of the form
+    ``type[name]``, e.g. ``characteristics[organism]``, ``comment[data file]``
+    or ``factor value[phenotype]``.
+
+    SDRF files are named ``<something>.sdrf.tsv``, e.g. ``PXD001819.sdrf.tsv``
+    in PRIDE, hence the compound extension.
+
+    >>> from galaxy.datatypes.sniff import get_test_fname
+    >>> fname = get_test_fname('test.sdrf.tsv')
+    >>> Sdrf().sniff(fname)
+    True
+    >>> fname = get_test_fname('test.peplist')
+    >>> Sdrf().sniff(fname)
+    False
+    """
+
+    edam_data = "data_2536"
+    edam_format = "format_4050"
+    file_ext = "sdrf.tsv"
+
+    #: columns that every SDRF file has, compared case-insensitively
+    required_columns = ("source name", "comment[data file]")
+    #: column prefixes of which at least one is required to tell SDRF files
+    #: apart from other tables that happen to have the required columns
+    distinctive_column_prefixes = ("characteristics[", "factor value[", "technology type")
+
+    def sniff_prefix(self, file_prefix: FilePrefix) -> bool:
+        header = file_prefix.string_io().readline()
+        if not header:
+            return False
+        columns = header.rstrip("\r\n").split("\t")
+        columns = [column.strip().lower() for column in columns]
+        if not all(column in columns for column in self.required_columns):
+            return False
+        return any(column.startswith(self.distinctive_column_prefixes) for column in columns)
+
+    def get_column_names(self, first_line: str) -> list[str] | None:
+        """Show the (bracket typed) SDRF column names in the dataset preview."""
+        return first_line.strip().split("\t")
 
 
 @build_sniff_from_prefix

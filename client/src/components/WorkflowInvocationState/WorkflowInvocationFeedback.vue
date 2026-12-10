@@ -4,6 +4,7 @@ import { computed, ref, watch } from "vue";
 import { GalaxyApi } from "@/api";
 import type { InvocationMessage, StepJobSummary, WorkflowInvocationElementView } from "@/api/invocations";
 import type { WorkflowStepTyped } from "@/api/workflows";
+import { useConfig } from "@/composables/config";
 import { stepJobSummaryLookup, useInvocationGraph } from "@/composables/useInvocationGraph";
 import { useWorkflowInstance } from "@/composables/useWorkflowInstance";
 import { errorMessageAsString } from "@/utils/simple-error";
@@ -22,6 +23,8 @@ const props = defineProps<{
     invocation: WorkflowInvocationElementView;
     invocationMessages: InvocationMessage[];
 }>();
+
+const { config, isConfigLoaded } = useConfig();
 
 const { workflow } = useWorkflowInstance(props.invocation.workflow_id);
 
@@ -52,10 +55,11 @@ watch(
 const stepsWithErrors = computed(() => {
     if (steps.value) {
         const findStepJobSummary = stepJobSummaryLookup(props.stepsJobsSummary);
+        const invocationSteps = new Map(props.invocation.steps.map((step) => [step.order_index, step]));
         return Object.entries(steps.value)
             .filter(([index, step]) => {
                 if (!isWorkflowInput(step.type)) {
-                    const invocationStep = props.invocation.steps[Number(index)];
+                    const invocationStep = invocationSteps.get(Number(index));
                     const invocationStepSummary = invocationStep && findStepJobSummary(invocationStep);
                     if (invocationStepSummary) {
                         return errorCount(invocationStepSummary) > 0;
@@ -142,6 +146,10 @@ async function submit(message: string): Promise<string[][] | undefined> {
             </div>
         </div>
 
-        <EmailReportForm class="mt-3" require-login :submit="submit" />
+        <EmailReportForm
+            v-if="isConfigLoaded && config.enable_user_invocation_error_reports"
+            class="mt-3"
+            require-login
+            :submit="submit" />
     </div>
 </template>

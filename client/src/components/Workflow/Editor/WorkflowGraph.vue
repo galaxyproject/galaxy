@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useElementBounding, useEventListener, useScroll } from "@vueuse/core";
 import { storeToRefs } from "pinia";
-import { computed, type PropType, provide, reactive, type Ref, ref, watch, watchEffect } from "vue";
+import { computed, nextTick, type PropType, provide, reactive, type Ref, ref, watch, watchEffect } from "vue";
 
 import { DatatypesMapperModel } from "@/components/Datatypes/model";
 import { useFocusedNodes } from "@/components/Graph/composables/useFocusedNodes";
@@ -10,7 +10,6 @@ import { useViewportBoundingBox } from "@/composables/viewportBoundingBox";
 import { useWorkflowStores } from "@/composables/workflowStores";
 import type { TerminalPosition, XYPosition } from "@/stores/workflowEditorStateStore";
 import type { Step } from "@/stores/workflowStepStore";
-import { assertDefined } from "@/utils/assertions";
 import type { Vector } from "@/utils/geometry";
 
 import { AutoLayoutAction } from "./Actions/stepActions";
@@ -170,31 +169,44 @@ const isDragging = ref(false);
 provide("isDragging", isDragging);
 provide("transform", transform);
 
+// The step to center on, once it has a measured size and its final position (after any first layout).
+const readyScrollTarget = computed(() => {
+    if (
+        props.scrollToId === null ||
+        stateStore.needsInitialLayout ||
+        elementBounding.width.value <= 0 ||
+        elementBounding.height.value <= 0
+    ) {
+        return null;
+    }
+    const bounds = stateStore.stepPosition[props.scrollToId];
+    return bounds && bounds.width > 0 && bounds.height > 0 ? props.scrollToId : null;
+});
 watch(
-    () => props.scrollToId,
-    () => {
-        if (props.scrollToId !== null) {
-            const scrollToPosition = stateStore.stepPosition[props.scrollToId];
-            const step = stepStore.getStep(props.scrollToId);
-
-            assertDefined(scrollToPosition);
-            assertDefined(step);
-
-            const { width: stepWidth, height: stepHeight } = scrollToPosition;
-            const { position: stepPosition } = step;
-            if (stepPosition) {
-                const { width, height } = reactive(elementBounding);
-                const centerScreenX = width / 2;
-                const centerScreenY = height / 2;
-                const offsetX = centerScreenX - (stepPosition.left + stepWidth / 2);
-                const offsetY = centerScreenY - (stepPosition.top + stepHeight / 2);
-                zoomTo(1, { x: offsetX, y: offsetY });
-            } else {
-                console.log("Step has no position");
-            }
-            emit("scrollTo");
+    readyScrollTarget,
+    async (id) => {
+        if (id === null) {
+            return;
         }
+        // Selecting a step can resize the canvas (the invocation view halves it to make room for the step
+        // details), so center the step in the canvas as it is laid out once that change is rendered.
+        await nextTick();
+        if (readyScrollTarget.value !== id) {
+            return;
+        }
+        elementBounding.update();
+
+        const bounds = stateStore.stepPosition[id];
+        const position = stepStore.getStep(id)?.position;
+        if (!bounds || !position) {
+            return;
+        }
+        const offsetX = elementBounding.width.value / 2 - (position.left + bounds.width / 2);
+        const offsetY = elementBounding.height.value / 2 - (position.top + bounds.height / 2);
+        zoomTo(1, { x: offsetX, y: offsetY });
+        emit("scrollTo");
     },
+    { immediate: true },
 );
 
 function zoomTo(zoomLevel: number, panTo: XYPosition | null = null, origin?: Vector) {

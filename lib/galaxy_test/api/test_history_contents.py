@@ -3,7 +3,10 @@ from typing import (
     Any,
 )
 
+import requests
+
 from galaxy.model.unittest_utils.store_fixtures import one_hda_model_store_dict
+from galaxy.schema.schema import MAX_ANNOTATION_SIZE
 from galaxy.util.wait import wait_on
 from galaxy_test.api._framework import ApiTestCase
 from galaxy_test.base.decorators import (
@@ -535,6 +538,28 @@ class TestHistoryContentsApi(ApiTestCase):
         self._assert_status_code_is(columns_response, 200)
         assert columns_response.json()["data"] == [["y"]]
 
+    @requires_new_user
+    def test_edit_form_only_editable_from_anonymous_owner_session(self):
+        with self._different_user(anon=True):
+            history_id = self._get(urllib.parse.urljoin(self.url, "history/current_history_json")).json()["id"]
+            hda = self.dataset_populator.new_dataset(history_id, content="abc", wait=True)
+            owner_cookies = self.galaxy_interactor.cookies
+        set_edit_url = urllib.parse.urljoin(self.url, "dataset/set_edit")
+        rename = {"dataset_id": hda["id"], "operation": "attributes", "name": "renamed", "info": "", "dbkey": "?"}
+        with self._different_user(anon=True):
+            other_history_id = self._get(urllib.parse.urljoin(self.url, "history/current_history_json")).json()["id"]
+            assert other_history_id != history_id
+            self._assert_status_code_is(self._get_edit(hda["id"]), 400)
+            self._assert_status_code_is(self._set_edit_update(rename), 400)
+        with self._browser_session("anon-dataset-edit@test.galaxyproject.org") as other_user:
+            self._assert_status_code_is(other_user.put(set_edit_url, json=rename), 400)
+        with requests.Session() as owner:
+            owner.cookies = owner_cookies
+            dataset_url = urllib.parse.urljoin(self.url, f"api/datasets/{hda['id']}")
+            assert owner.get(dataset_url).json()["name"] == hda["name"]
+            self._assert_status_code_is(owner.put(set_edit_url, json=rename), 200)
+            assert owner.get(dataset_url).json()["name"] == "renamed"
+
     def test_rename_dataset(self, history_id):
         dataset = self.dataset_populator.new_dataset(history_id, wait=True)
         self.dataset_populator.rename_dataset(dataset["id"])
@@ -624,11 +649,16 @@ class TestHistoryContentsApi(ApiTestCase):
         hda1 = self._wait_for_new_hda(history_id)
         update_response = self._update(history_id, hda1["id"], dict(deleted="not valid"))
         self._assert_status_code_is(update_response, 400)
+        update_response = self._update(history_id, hda1["id"], dict(annotation="a\x00b"))
+        self._assert_status_code_is(update_response, 400)
 
     def _wait_for_new_hda(self, history_id: str):
         hda1 = self.dataset_populator.new_dataset(history_id)
         self.dataset_populator.wait_for_history(history_id)
         return hda1
+
+    def _get_edit(self, dataset_id):
+        return self._get(urllib.parse.urljoin(self.url, "dataset/get_edit"), data={"dataset_id": dataset_id})
 
     def _set_edit_update(self, data):
         update_response = self._put(urllib.parse.urljoin(self.url, "dataset/set_edit"), data=data, json=True)
@@ -725,16 +755,21 @@ class TestHistoryContentsApi(ApiTestCase):
 
     def _check_pair_creation(self, history_id: str, endpoint, payload):
         pre_collection_count = self.__count_contents(history_id, type="dataset_collection")
-        pre_dataset_count = self.__count_contents(history_id, type="dataset")
-        pre_combined_count = self.__count_contents(history_id, type="dataset,dataset_collection")
+        pre_dataset_count = self.__count_contents(history_id, type="dataset", visible=True)
+        pre_combined_count = self.__count_contents(history_id, type="dataset,dataset_collection", visible=True)
+        pre_hidden_dataset_count = self.__count_contents(history_id, type="dataset", visible=False)
 
         dataset_collection_response = self._post(endpoint, payload, json=True)
 
         dataset_collection = self.__check_create_collection_response(dataset_collection_response)
+        # The fetch job creates the (hidden) element datasets asynchronously; wait for it so the
+        # counts below don't depend on whether the job has run yet.
+        self.dataset_collection_populator.wait_for_fetched_collection(dataset_collection_response)
 
         post_collection_count = self.__count_contents(history_id, type="dataset_collection")
-        post_dataset_count = self.__count_contents(history_id, type="dataset")
-        post_combined_count = self.__count_contents(history_id, type="dataset,dataset_collection")
+        post_dataset_count = self.__count_contents(history_id, type="dataset", visible=True)
+        post_combined_count = self.__count_contents(history_id, type="dataset,dataset_collection", visible=True)
+        post_hidden_dataset_count = self.__count_contents(history_id, type="dataset", visible=False)
 
         # Test filtering types with index.
         assert pre_collection_count == 0
@@ -742,6 +777,8 @@ class TestHistoryContentsApi(ApiTestCase):
         assert post_combined_count == pre_dataset_count + 1
         assert post_combined_count == pre_combined_count + 1
         assert pre_dataset_count == post_dataset_count
+        # The pair's forward and reverse datasets are hidden.
+        assert post_hidden_dataset_count == pre_hidden_dataset_count + 2
 
         # Test show dataset collection.
         collection_url = f"histories/{history_id}/contents/dataset_collections/{dataset_collection['id']}"
@@ -843,13 +880,67 @@ class TestHistoryContentsApi(ApiTestCase):
         show_response = self.__show(history_id, hdca)
         assert str(show_response.json()["name"]) == "newnameforpair"
 
+    def test_update_dataset_collection_annotation(self, history_id):
+        hdca = self._create_pair_collection(history_id)
+        assert self._collection_annotations(history_id, hdca) == {None}
+        update_response = self._update_collection_annotation(history_id, hdca, "  Paired reads for sample A\n")
+        assert update_response.json()["annotation"] == "Paired reads for sample A"
+        assert self._collection_annotations(history_id, hdca) == {"Paired reads for sample A"}
+        # An annotation is only shown to the user who wrote it.
+        with self._different_user():
+            assert self._get(f"dataset_collections/{hdca['id']}").status_code == 403
+        self._put(f"histories/{history_id}", data=dict(published=True), json=True).raise_for_status()
+        with self._different_user():
+            assert self._get(f"dataset_collections/{hdca['id']}").json()["annotation"] is None
+
+    def test_clear_dataset_collection_annotation(self, history_id):
+        hdca = self._create_pair_collection(history_id)
+        # null clears the annotation as it does for a dataset, and so do the client's empty string and blank text.
+        for cleared in (None, "", "  \n"):
+            self._update_collection_annotation(history_id, hdca, "Paired reads for sample A")
+            assert self._collection_annotations(history_id, hdca) == {"Paired reads for sample A"}
+            update_response = self._update_collection_annotation(history_id, hdca, cleared)
+            assert update_response.json()["annotation"] is None
+            assert self._collection_annotations(history_id, hdca) == {None}
+
+    def _update_collection_annotation(self, history_id: str, hdca, annotation: str | None):
+        update_response = self._put(
+            f"histories/{history_id}/contents/dataset_collections/{hdca['id']}",
+            data=dict(annotation=annotation),
+            json=True,
+        )
+        self._assert_status_code_is(update_response, 200)
+        return update_response
+
+    def _collection_annotations(self, history_id: str, hdca) -> set[str | None]:
+        """The collection's annotation as every endpoint that returns it reports it; they should agree."""
+        detailed = self._get(
+            f"histories/{history_id}/contents?v=dev&view=detailed&q=history_content_type-eq&qv=dataset_collection"
+        ).json()
+        return {
+            self.__show(history_id, hdca).json()["annotation"],
+            self._get(f"dataset_collections/{hdca['id']}").json()["annotation"],
+            # The view the client reads the annotation from.
+            self._get(f"dataset_collections/{hdca['id']}?view=collection").json()["annotation"],
+            *(item["annotation"] for item in detailed if item["id"] == hdca["id"]),
+        }
+
     def test_update_batch_dataset_collection(self, history_id):
         hdca = self._create_pair_collection(history_id)
-        body = {"items": [{"history_content_type": "dataset_collection", "id": hdca["id"]}], "name": "newnameforpair"}
+        body = {
+            "items": [{"history_content_type": "dataset_collection", "id": hdca["id"]}],
+            "name": "newnameforpair",
+            "annotation": "Paired reads for sample A",
+        }
         update_response = self._put(f"histories/{history_id}/contents", data=body, json=True)
         self._assert_status_code_is(update_response, 200)
         show_response = self.__show(history_id, hdca)
         assert str(show_response.json()["name"]) == "newnameforpair"
+        assert show_response.json()["annotation"] == "Paired reads for sample A"
+        # The batch payload takes any field, so the size limit is the model's here.
+        too_long = {**body, "annotation": "a" * (MAX_ANNOTATION_SIZE + 1)}
+        self._assert_status_code_is(self._put(f"histories/{history_id}/contents", data=too_long, json=True), 400)
+        assert self.__show(history_id, hdca).json()["annotation"] == "Paired reads for sample A"
 
     def _create_pair_collection(self, history_id: str):
         payload = self.dataset_collection_populator.create_pair_payload(history_id, type="dataset_collection")
