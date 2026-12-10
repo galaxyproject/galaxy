@@ -2075,6 +2075,27 @@ class HierarchicalObjectStore(NestedObjectStore):
     def _construct_path(self, obj, **kwargs) -> str:
         return self.backends[0].construct_path(obj, **kwargs)
 
+    def _list_files(self, obj, extra_dir: str, **kwargs) -> list[str]:
+        """List this directory of `obj` on the backend that holds `obj`.
+
+        Found by `obj` itself, not by the directory: some stores can't see a directory they hold. If no
+        backend holds `obj`, list the files of the first backend that has any here. If none does and one
+        couldn't list, raise, as an empty listing would be a guess.
+        """
+        for store in self.backends.values():
+            if store.exists(obj):
+                return store.list_files(obj, extra_dir=extra_dir)
+        cannot_list = None
+        for store in self.backends.values():
+            try:
+                if names := store.list_files(obj, extra_dir=extra_dir):
+                    return names
+            except NotImplementedError as e:
+                cannot_list = e
+        if cannot_list is not None:
+            raise cannot_list
+        return []
+
     def _create(self, obj, **kwargs):
         """Call the primary object store."""
         return self.backends[0].create(obj, **kwargs)

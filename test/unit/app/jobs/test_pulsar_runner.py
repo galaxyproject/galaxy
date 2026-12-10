@@ -21,6 +21,7 @@ from uuid import uuid4
 
 import pytest
 from packaging.version import Version
+from pulsar.client.action_mapper import FileActionMapper
 from pulsar.client.client import (
     JobClient,
     MessageJobClient,
@@ -916,16 +917,18 @@ def _staging_runner():
     return runner
 
 
-def _staging_job_wrapper(dataset_id=5):
-    input_path = DatasetPath(dataset_id, INPUT_CACHE_PATH, dataset_uuid=uuid4(), object_store_id="s3")
+def _staging_job_wrapper(dataset_id=5, path=INPUT_CACHE_PATH):
+    input_path = DatasetPath(dataset_id, path, dataset_uuid=uuid4(), object_store_id="s3")
     return SimpleNamespace(job_id=7, job_io=_RecordingJobIO([input_path]))
 
 
-def _staging_compute_environment(staging, metadata_file_ids=None, extra_files=None):
+def _staging_compute_environment(staging, metadata_file_ids=None, extra_files=None, file_actions=None):
     metadata_file_ids = metadata_file_ids or {}
     extra_files = extra_files or {}
+    action_mapper = FileActionMapper(config={"default_action": "remote_transfer", "paths": file_actions or []})
     return SimpleNamespace(
         object_store_staging=staging,
+        path_mapper=SimpleNamespace(action_mapper=action_mapper),
         materialized_objects={},
         path_rewrites_input_extra={path: f"/pulsar/inputs/{os.path.basename(path)}" for path in extra_files},
         path_rewrites_input_metadata={path: f"/pulsar/inputs/{os.path.basename(path)}" for path in metadata_file_ids},
@@ -1017,6 +1020,112 @@ def test_inputs_keep_path_staging_without_object_store_staging():
     assert job_wrapper.job_io.sync_cache is True
 
 
+# Galaxy leaves an input staged from its URL unpulled, so an action reading its path finds nothing.
+@pytest.mark.parametrize(
+    "path,metadata_file_ids,extra_files",
+    [
+        (INPUT_CACHE_PATH, None, None),
+        (METADATA_CACHE_PATH, {METADATA_CACHE_PATH: 9}, None),
+        (f"{EXTRA_FILES_CACHE_PATH}/sub/deep.txt", None, {EXTRA_FILES_CACHE_PATH: (5, ["Sequences", "sub/deep.txt"])}),
+    ],
+    ids=["dataset", "metadata-file", "extra-file"],
+)
+def test_file_action_reading_the_path_of_an_input_staged_from_its_url_is_a_misconfiguration(
+    path, metadata_file_ids, extra_files
+):
+    runner = _staging_runner()
+    compute_environment = _staging_compute_environment(
+        "stream", metadata_file_ids, extra_files, file_actions=[{"path": path, "action": "copy"}]
+    )
+    with pytest.raises(ConfigurationError, match=f"^Galaxy is misconfigured.* {re.escape(path)} .*'copy'"):
+        runner._client_inputs(_staging_job_wrapper(), compute_environment, {})
+
+
+# A store Galaxy reads in place, such as a disk store on a mount Pulsar shares, has the input at its path.
+@pytest.mark.parametrize("action", ["none", "copy"])
+@pytest.mark.parametrize("kind", ["dataset", "metadata-file", "extra-file"])
+def test_file_action_may_read_the_path_of_an_input_staged_from_its_url_where_galaxy_has_it(tmp_path, kind, action):
+    dataset_path, metadata_path, extra_dir = tmp_path / "dataset_5.dat", tmp_path / "metadata_9.dat", tmp_path / "files"
+    (extra_dir / "sub").mkdir(parents=True)
+    for path in (dataset_path, metadata_path, extra_dir / "sub" / "deep.txt"):
+        path.write_text("on Galaxy's disk")
+    runner = _staging_runner()
+    compute_environment = _staging_compute_environment(
+        "stream",
+        {str(metadata_path): 9} if kind == "metadata-file" else None,
+        {str(extra_dir): (5, ["sub/deep.txt"])} if kind == "extra-file" else None,
+        file_actions=[{"path": str(tmp_path), "action": action}],
+    )
+
+    client_inputs = runner._client_inputs(_staging_job_wrapper(path=str(dataset_path)), compute_environment, {})
+
+    _assert_signed_input_url(next(iter(client_inputs)).url, "dataset", 5, redirect=False)
+
+
+@pytest.mark.parametrize(
+    "staging,dataset_id",
+    [("stream", None), (None, 5)],
+    ids=["materialized-input", "path-staging"],
+)
+def test_inputs_staged_by_path_keep_any_file_action(staging, dataset_id):
+    runner = _staging_runner()
+    compute_environment = _staging_compute_environment(
+        staging, file_actions=[{"path": INPUT_CACHE_PATH, "action": "copy"}]
+    )
+    client_inputs = runner._client_inputs(_staging_job_wrapper(dataset_id=dataset_id), compute_environment, {})
+    assert [client_input.url for client_input in client_inputs] == [None]
+
+
+def _queue_job(tmp_path, compute_environment):
+    """Queue a job prepared with ``compute_environment``: the messages it failed with."""
+    compute_environment.path_rewrites_unstructured = {}
+    compute_environment.output_names = getattr(compute_environment, "output_names", lambda: [])
+    client = SimpleNamespace(destination_params={"rewrite_parameters": "true"})
+    runner = _staging_runner()
+    runner._populate_parameter_defaults = lambda job_destination: None
+    runner._PulsarJobRunner__prepare_job = lambda job_wrapper, job_destination: (
+        "cat input",
+        client,
+        {"pulsar_version": "0.16.3"},
+        compute_environment,
+        None,
+        None,
+    )
+    fail_messages: list[str] = []
+    job_wrapper = _staging_job_wrapper()
+    job_wrapper.job_destination = SimpleNamespace(params={})
+    job_wrapper.remote_command_line = False
+    job_wrapper.working_directory = str(tmp_path)
+    job_wrapper.fail = lambda message, exception=False: fail_messages.append(message)
+    os.makedirs(tmp_path / "metadata")
+
+    runner.queue_job(job_wrapper)
+
+    return fail_messages
+
+
+def test_job_whose_input_a_file_action_would_read_from_galaxy_fails_naming_it(tmp_path):
+    compute_environment = _staging_compute_environment(
+        "stream", file_actions=[{"path": INPUT_CACHE_PATH, "action": "copy"}]
+    )
+
+    (fail_message,) = _queue_job(tmp_path, compute_environment)
+
+    assert fail_message.startswith(MISCONFIGURED)
+    assert INPUT_CACHE_PATH in fail_message
+
+
+def test_job_failing_on_a_configuration_error_not_meant_for_users_fails_without_its_message(tmp_path):
+    compute_environment = _staging_compute_environment("stream")
+
+    def output_names():
+        raise ConfigurationError("an internal detail")
+
+    compute_environment.output_names = output_names
+
+    assert _queue_job(tmp_path, compute_environment) == ["failure running job"]
+
+
 def _staging_compute_environment_for_rewrites(staging):
     compute_environment = cast(Any, object.__new__(PulsarComputeEnvironment))
     compute_environment.object_store_staging = staging
@@ -1056,6 +1165,10 @@ def test_input_metadata_rewrite_records_the_metadata_file_to_stage_by_identity(t
     remote_path = compute_environment.input_metadata_rewrite(hda, "bam_index", metadata_file)
     assert remote_path == f"/pulsar/inputs/{os.path.basename(metadata_path)}"
     assert compute_environment.input_metadata_file_ids == {metadata_path: metadata_file.id}
+
+
+# The job fails with these messages, so they tell users to contact their administrator.
+MISCONFIGURED = "Galaxy is misconfigured, please contact administrator. "
 
 
 def _prepare_job(monkeypatch, destination_params, default_file_action="remote_transfer"):
@@ -1117,6 +1230,7 @@ def test_object_store_staging_with_a_default_file_action_that_cannot_fetch_urls_
     prepared, fail_messages = _prepare_job(monkeypatch, destination_params, default_file_action)
     assert prepared == []
     (fail_message,) = fail_messages
+    assert fail_message.startswith(MISCONFIGURED)
     assert re.search(f"default_file_action.*not '{default_file_action}'", fail_message)
 
 
@@ -1124,6 +1238,7 @@ def test_unknown_object_store_staging_mode_fails_the_job_unprepared(monkeypatch)
     prepared, fail_messages = _prepare_job(monkeypatch, {"object_store_staging": "true", "rewrite_parameters": "true"})
     assert prepared == []
     (fail_message,) = fail_messages
+    assert fail_message.startswith(MISCONFIGURED)
     assert "object_store_staging must be one of" in fail_message
 
 
@@ -1132,6 +1247,7 @@ def test_object_store_staging_without_rewrite_parameters_fails_the_job_unprepare
     prepared, fail_messages = _prepare_job(monkeypatch, {"object_store_staging": "stream"})
     assert prepared == []
     (fail_message,) = fail_messages
+    assert fail_message.startswith(MISCONFIGURED)
     assert "object_store_staging needs rewrite_parameters" in fail_message
 
 
@@ -1192,13 +1308,19 @@ def test_input_extra_files_are_listed_once_however_often_the_tool_reads_their_pa
     list_files.assert_called_once()
 
 
-def test_input_extra_files_rewrite_fails_for_a_store_that_cannot_list_them(tmp_path):
-    # Raised while the job is prepared, so the job fails with the store's message.
+def test_input_extra_files_rewrite_for_a_store_that_cannot_list_them_says_to_stage_by_path(tmp_path):
+    # Raised while the job is prepared, so the job fails with this message.
     app = GalaxyDataTestApp()
     hda = _composite_hda(app, tmp_path)
     cannot_list = NotImplementedError("IRODSObjectStore cannot list the files in a directory")
 
     compute_environment = _staging_compute_environment_for_rewrites("stream")
     with mock.patch.object(app.object_store, "list_files", side_effect=cannot_list):
-        with pytest.raises(NotImplementedError, match="IRODSObjectStore cannot list"):
+        with pytest.raises(ConfigurationError) as raised:
             compute_environment.input_extra_files_rewrite(hda)
+    message = str(raised.value)
+    assert message.startswith(
+        "Galaxy is misconfigured, please contact administrator. object_store_staging cannot stage the extra files"
+    )
+    assert "IRODSObjectStore cannot list the files in a directory" in message
+    assert "by path" in message

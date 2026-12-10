@@ -1006,6 +1006,11 @@ extra_dirs:
   path: "${temp_directory}/tmp_s3"
 """
 
+# A cache of about a byte (its size is in gigabytes), so that any object is bigger than it.
+BOTO3_TEE_STREAMING_TINY_CACHE_TEST_CONFIG_YAML = BOTO3_TEE_STREAMING_TEST_CONFIG_YAML.replace(
+    "size: 1000", "size: 0.000000001"
+)
+
 
 # The examples cache under a relative ``database/``, shared by every test run from the checkout.
 AZURE_TEMP_CACHE_TEST_CONFIG_YAML = get_example("azure_simple.yml").replace("database/", "${temp_directory}/")
@@ -1111,12 +1116,11 @@ def test_get_data_stream_discards_partial_cache_when_remote_read_fails():
 
 @patch_object_stores_to_skip_initialize
 def test_get_data_stream_bypasses_cache_when_object_is_bigger_than_cache():
-    with TestConfig(BOTO3_TEE_STREAMING_TEST_CONFIG_YAML) as (directory, object_store):
+    with TestConfig(BOTO3_TEE_STREAMING_TINY_CACHE_TEST_CONFIG_YAML) as (directory, object_store):
         dataset = MockDataset(1)
-        one_terabyte = 1024**4
         with (
             patch.object(object_store, "_stream_remote", return_value=_remote_stream([b"chunk1", b"chunk2"])),
-            patch.object(object_store, "_get_remote_size", return_value=one_terabyte),
+            patch.object(object_store, "_get_remote_size", return_value=12),
         ):
             stream = object_store.get_data_stream(dataset)
             assert stream is not None
@@ -1288,6 +1292,20 @@ def test_get_data_stream_does_not_cache_a_truncated_object():
 
 
 @patch_object_stores_to_skip_initialize
+def test_get_data_stream_left_out_of_the_cache_rejects_a_truncated_object():
+    # A reader given fewer bytes than the store's size, with no error, takes the object as complete.
+    with TestConfig(BOTO3_TEE_STREAMING_TEST_CONFIG_YAML) as (directory, object_store):
+        with (
+            patch.object(object_store, "_stream_remote", return_value=_remote_stream([b"chunk1"])),
+            patch.object(object_store, "_get_remote_size", return_value=12),
+        ):
+            stream = object_store.get_data_stream(MockDataset(1), write_cache=False)
+            assert stream is not None
+            with pytest.raises(OSError, match="returned 6 bytes, expected 12"):
+                b"".join(stream)
+
+
+@patch_object_stores_to_skip_initialize
 def test_get_data_stream_returns_none_when_remote_size_is_unknown():
     with TestConfig(BOTO3_TEE_STREAMING_TEST_CONFIG_YAML) as (directory, object_store):
         # Backends report an unknown size as a negative number; without a size there is nothing to
@@ -1381,16 +1399,15 @@ def test_get_data_stream_releases_the_remote_read_when_it_errors():
 
 @patch_object_stores_to_skip_initialize
 def test_get_data_stream_releases_the_remote_read_when_it_is_not_cached():
-    with TestConfig(BOTO3_TEE_STREAMING_TEST_CONFIG_YAML) as (directory, object_store):
+    with TestConfig(BOTO3_TEE_STREAMING_TINY_CACHE_TEST_CONFIG_YAML) as (directory, object_store):
         closed = []
-        one_terabyte = 1024**4
         with (
             patch.object(
                 object_store,
                 "_stream_remote",
                 return_value=_remote_stream([b"chunk1", b"chunk2"], on_close=lambda: closed.append(True)),
             ),
-            patch.object(object_store, "_get_remote_size", return_value=one_terabyte),
+            patch.object(object_store, "_get_remote_size", return_value=12),
         ):
             stream = object_store.get_data_stream(MockDataset(1))
             assert stream is not None
@@ -1872,6 +1889,85 @@ def test_store_that_cannot_list_says_so_rather_than_listing_nothing():
     # An empty listing would stage a composite input without its files.
     with TestConfig(PITHOS_TEST_CONFIG_YAML) as (directory, object_store):
         with pytest.raises(NotImplementedError):
+            object_store.list_files(MockDataset(1), extra_dir=EXTRA_FILES_DIR)
+
+
+# The backend that cannot list comes first, so the hierarchical store asks it before the disk backend.
+HIERARCHICAL_WITH_PITHOS_TEST_CONFIG_YAML = """
+type: hierarchical
+backends:
+   - id: pithos
+     type: pithos
+     auth:
+       url: http://example.org/
+       token: extoken123
+     container:
+       name: foo
+       project: cow
+     extra_dirs:
+     - type: temp
+       path: "${temp_directory}/tmp_pithos"
+     - type: job_work
+       path: "${temp_directory}/working_pithos"
+   - id: files1
+     type: disk
+     files_dir: "${temp_directory}/files1"
+     extra_dirs:
+     - type: temp
+       path: "${temp_directory}/tmp1"
+     - type: job_work
+       path: "${temp_directory}/job_working_directory1"
+"""
+
+
+def _pithos_backend(object_store):
+    (pithos,) = [backend for backend in object_store.backends.values() if backend.store_type == "pithos"]
+    return pithos
+
+
+def _pithos_backend_seeing_no_directories(object_store):
+    # As iRODS and Rucio do for a directory that is only in the store.
+    return patch.object(_pithos_backend(object_store), "_exists", return_value=False)
+
+
+def _pithos_backend_holding_the_dataset(object_store):
+    # iRODS and Rucio see a data object they hold, but not a directory that is only in the store.
+    return patch.object(
+        _pithos_backend(object_store), "_exists", side_effect=lambda obj, **kwargs: not kwargs.get("dir_only")
+    )
+
+
+@patch_object_stores_to_skip_initialize
+def test_hierarchical_store_with_a_backend_that_cannot_list_says_so_rather_than_listing_nothing():
+    with TestConfig(HIERARCHICAL_WITH_PITHOS_TEST_CONFIG_YAML) as (directory, object_store):
+        with _pithos_backend_seeing_no_directories(object_store), pytest.raises(NotImplementedError):
+            object_store.list_files(MockDataset(1), extra_dir=EXTRA_FILES_DIR)
+
+
+@patch_object_stores_to_skip_initialize
+def test_hierarchical_store_lists_the_files_a_backend_holds_beside_one_that_cannot_list():
+    with TestConfig(HIERARCHICAL_WITH_PITHOS_TEST_CONFIG_YAML) as (directory, object_store):
+        for name in EXTRA_FILES:
+            directory.write(name, f"files1/000/{EXTRA_FILES_DIR}/{name}")
+
+        with _pithos_backend_seeing_no_directories(object_store):
+            assert object_store.list_files(MockDataset(1), extra_dir=EXTRA_FILES_DIR) == EXTRA_FILES
+
+
+@patch_object_stores_to_skip_initialize
+def test_hierarchical_store_lists_no_files_where_the_backend_holding_the_dataset_has_none():
+    # A dataset without extra files on the disk backend, beside a backend that cannot list.
+    with TestConfig(HIERARCHICAL_WITH_PITHOS_TEST_CONFIG_YAML) as (directory, object_store):
+        directory.write("primary", "files1/000/dataset_1.dat")
+
+        with _pithos_backend_seeing_no_directories(object_store):
+            assert object_store.list_files(MockDataset(1), extra_dir=EXTRA_FILES_DIR) == []
+
+
+@patch_object_stores_to_skip_initialize
+def test_hierarchical_store_says_so_when_the_backend_holding_the_dataset_cannot_list():
+    with TestConfig(HIERARCHICAL_WITH_PITHOS_TEST_CONFIG_YAML) as (directory, object_store):
+        with _pithos_backend_holding_the_dataset(object_store), pytest.raises(NotImplementedError):
             object_store.list_files(MockDataset(1), extra_dir=EXTRA_FILES_DIR)
 
 
