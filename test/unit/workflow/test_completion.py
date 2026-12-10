@@ -9,6 +9,7 @@ from sqlalchemy import (
     event,
     select,
 )
+from sqlalchemy.orm import Session
 
 from galaxy import model
 from galaxy.app_unittest_utils.galaxy_mock import MockApp
@@ -660,6 +661,20 @@ class FakeHookRegistry:
         self.executed.append(name)
 
 
+class ParallelMarkRegistry:
+    """Does not apply its hook, while a parallel task marks another hook of the invocation as executed."""
+
+    def __init__(self, bind):
+        self.bind = bind
+
+    def execute_hook(self, name, completion):
+        with Session(bind=self.bind) as other:
+            parallel = other.get(model.WorkflowInvocationCompletion, completion.id)
+            assert parallel
+            parallel.hooks_executed = [*(parallel.hooks_executed or []), "send_notification"]
+            other.commit()
+
+
 class TestCompletionWatch:
     @pytest.mark.parametrize("state", [InvocationState.FAILED, InvocationState.CANCELLED])
     def test_terminated_invocation_completes_once_created_jobs_settle(self, monkeypatch, state):
@@ -757,6 +772,30 @@ class TestCompletionWatch:
         assert completion.hooks_failed == ["export_to_file_source"]
         assert completion.hook_errors == {"export_to_file_source": "No token"}
         assert "Giving up on hook 'export_to_file_source'" in caplog.text
+
+    def test_hook_that_does_not_apply_keeps_a_parallel_mark(self, monkeypatch):
+        watched = WatchedInvocation(monkeypatch, job_state=JobState.OK)
+        watched.step()
+        [task] = watched.queued
+        assert not watched.run(task, ParallelMarkRegistry(watched.session.get_bind()))
+        assert sorted(watched.completion().hooks_executed or []) == ["export_to_file_source", "send_notification"]
+
+    def test_hook_error_keeps_a_parallel_error(self, monkeypatch):
+        watched = WatchedInvocation(monkeypatch, job_state=JobState.OK)
+        watched.step()
+        # The completion is loaded before another task records its hook's error.
+        completion = watched.completion()
+        with Session(bind=watched.session.get_bind()) as other:
+            parallel = other.get(model.WorkflowInvocationCompletion, completion.id)
+            assert parallel
+            parallel.hook_errors = {"send_notification": "No SMTP server"}
+            other.commit()
+        watched.manager.record_hook_error(watched.invocation_id, "export_to_file_source", "No token", permanent=False)
+        watched.session.remove()
+        assert watched.completion().hook_errors == {
+            "send_notification": "No SMTP server",
+            "export_to_file_source": "No token",
+        }
 
     def test_retry_delays_stay_below_the_rabbitmq_consumer_timeout(self):
         delays = [
