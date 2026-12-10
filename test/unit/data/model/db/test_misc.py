@@ -369,6 +369,40 @@ def test_ok_to_edit_metadata_depends_on_job_state(session, make_hda, make_job, a
     assert hda.ok_to_edit_metadata() is editable
 
 
+@pytest.mark.parametrize("output_type", ["hda", "ldda"])
+@pytest.mark.parametrize("copy_type", ["hda", "ldda"])
+def test_ok_to_edit_metadata_copy_of_running_output_is_locked(
+    session, make_hda, make_ldda, make_job, output_type, copy_type
+):
+    make_instance = {"hda": make_hda, "ldda": make_ldda}
+    add_output = {"hda": "add_output_dataset", "ldda": "add_output_library_dataset"}
+    output = make_instance[output_type](create_dataset=True, sa_session=session)
+    copy = make_instance[copy_type](dataset=output.dataset)
+    job = make_job()
+    job.state = m.Job.states.RUNNING
+    getattr(job, add_output[output_type])("output", output)
+    session.commit()
+
+    assert not copy.ok_to_edit_metadata()
+
+    job.state = m.Job.states.OK
+    session.commit()
+
+    assert copy.ok_to_edit_metadata()
+
+
+def test_ok_to_edit_metadata_copy_of_running_input_is_editable(session, make_hda, make_job):
+    hda = make_hda(create_dataset=True, sa_session=session)
+    copy = make_hda(dataset=hda.dataset)
+    job = make_job()
+    job.state = m.Job.states.RUNNING
+    job.add_input_dataset("input", hda)
+    session.commit()
+
+    assert not hda.ok_to_edit_metadata()
+    assert copy.ok_to_edit_metadata()
+
+
 @pytest.mark.parametrize("add_association", ["add_input_library_dataset", "add_output_library_dataset"])
 def test_ok_to_edit_metadata_ldda_in_use(session, make_ldda, make_job, add_association):
     ldda = make_ldda(create_dataset=True, sa_session=session)

@@ -5388,6 +5388,9 @@ class DatasetInstance(RepresentById, UsesCreateAndUpdateTime, _HasTable):
         """
         Prevent modifying metadata when dataset is queued or running as input/output:
         return `False` if there exists an associated job that may still read or write it.
+
+        Copies of a running job's outputs are locked too: when the job finishes, it sets its results
+        on every instance of the output datasets.
         """
 
         def exists_clause(dataset_id_column):
@@ -5404,6 +5407,19 @@ class DatasetInstance(RepresentById, UsesCreateAndUpdateTime, _HasTable):
             or_(
                 exists_clause(input_dataset_id),
                 exists_clause(output_dataset_id),
+                # Jobs record the dataset they create on it, so copies are found without scanning them.
+                select(Job.id)
+                .join(Dataset, Dataset.job_id == Job.id)
+                .where(Dataset.id == self.dataset_id)
+                .where(Job.state.not_in(Job.metadata_editable_states))
+                .exists(),
+                # Jobs writing library datasets don't record it, so their outputs are matched through the copies.
+                select(Job.id)
+                .join(JobToOutputLibraryDatasetAssociation)
+                .join(LibraryDatasetDatasetAssociation)
+                .where(LibraryDatasetDatasetAssociation.dataset_id == self.dataset_id)
+                .where(Job.state.not_in(Job.metadata_editable_states))
+                .exists(),
             )
         )
         return not required_object_session(self).scalar(stmt)
