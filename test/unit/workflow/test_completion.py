@@ -797,6 +797,18 @@ class TestCompletionWatch:
             "export_to_file_source": "No token",
         }
 
+    def test_action_no_longer_offered_is_recorded_as_failed(self, monkeypatch):
+        watched = WatchedInvocation(monkeypatch, job_state=JobState.OK)
+        watched.invocation.on_complete = [{"removed_action": {}}]
+        watched.session.commit()
+        watched.session.remove()
+        watched.step()
+        assert [task["hook_name"] for task in watched.queued] == ["removed_action"]
+        assert watched.run_queued(WorkflowCompletionHookRegistry(cast(MinimalManagerApp, watched.app))) == [False]
+        completion = watched.completion()
+        assert completion.hooks_failed == ["removed_action"]
+        assert completion.hook_errors == {"removed_action": "Completion action 'removed_action' is not available"}
+
     def test_retry_delays_stay_below_the_rabbitmq_consumer_timeout(self):
         delays = [
             workflow_completion.completion_hook_retry_delay(retries)

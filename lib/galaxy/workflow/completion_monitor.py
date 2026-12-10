@@ -207,28 +207,11 @@ class WorkflowCompletionMonitor(Monitors):
             )
             return
 
-        # Extract action names from action objects
-        # Each action is a dict like {"export_to_file_source": {...config...}}
-        available_hooks = self.hook_registry.get_available_hooks()
-        hooks_to_queue = []
-        for action in on_complete:
-            if isinstance(action, dict):
-                for action_name in action.keys():
-                    if action_name in available_hooks:
-                        hooks_to_queue.append(action_name)
-                    else:
-                        log.warning(
-                            "Unknown on_complete action '%s' for invocation %d",
-                            action_name,
-                            invocation.id,
-                        )
-
-        if not hooks_to_queue:
-            log.debug(
-                "No matching hooks for on_complete actions in invocation %d",
-                invocation.id,
-            )
-            return
+        # Each action is a dict like {"export_to_file_source": {...config...}}. Actions this server no
+        # longer offers are queued too: their task records them in hooks_failed.
+        hooks_to_queue = list(
+            dict.fromkeys(action_name for action in on_complete if isinstance(action, dict) for action_name in action)
+        )
 
         log.debug(
             "Queuing %d completion hooks for invocation %d: %s",
