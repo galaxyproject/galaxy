@@ -106,6 +106,7 @@ preferences:
     manage_api_key: '#g-card-edit-preferences-api-key'
     custom_builds: '#g-card-edit-preferences-custom-builds'
     dataset_permissions: '#g-card-edit-preferences-permissions'
+    extra_preferences: '#g-card-edit-preferences-extra'
     # Set Dataset Permissions for New Histories' "Make new datasets private" switch
     new_datasets_private_input: '[data-description="make new datasets private"]'
     new_datasets_private_label: '[data-description="make new datasets private"] + .g-checkbox-label'
@@ -183,6 +184,14 @@ toolbox_filters:
       type: xpath
       selector: "//span[contains(., '${description}')]/../div/label[contains(@class, 'g-checkbox')]"
     submit: '#submit:not([aria-disabled])'
+
+extra_preferences:
+  selectors:
+    # key is "<section>|<input>"
+    input: "[id='${key}']"
+    element: "[id='form-element-${key}']"
+    save: '#save-extra-preferences:not([aria-disabled="true"])'
+    saved: '#user-extra-preferences .alert-success'
 
 change_user_email:
   selectors:
