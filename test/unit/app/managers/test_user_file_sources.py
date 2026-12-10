@@ -799,7 +799,7 @@ class TestFileSourcesTestCase(BaseTestCase):
         persisted_file_source.template_definition = {**persisted_file_source.template_definition, "form_alerts": None}
         session.commit()
         with pytest.raises(ValidationError):
-            persisted_file_source.template
+            _ = persisted_file_source.template
 
         self.manager.purge_user_instances(self.trans.user)
 
