@@ -1,12 +1,17 @@
 """What the checks of a user-defined tool report: one problem, and one result for a whole run."""
 
 from collections.abc import Sequence
-from typing import Literal
+from typing import (
+    Any,
+    Literal,
+)
 
 from pydantic import (
     BaseModel,
     field_validator,
 )
+
+from ._models import _navigable_path
 
 UserToolCheckName = Literal["yaml_parse", "schema", "lint", "templates", "container_allowlist", "script_invocation"]
 UserToolCheckStage = Literal["parse", "schema", "rest"]
@@ -67,6 +72,18 @@ def save_would_accept(result: UserToolCheckResult) -> bool:
 
 def passes_all_checks(result: UserToolCheckResult) -> bool:
     return not result.problems and not result.not_run
+
+
+def schema_problem_path(validated: Any, loc: tuple[str | int, ...]) -> list[str | int] | None:
+    """Where in ``validated`` a schema error at ``loc`` is, or None when it has no place there.
+
+    ``validated`` is the mapping the model was given, after the model rewrote it, so mapping-form inputs
+    and outputs get their list index.
+    """
+    if not loc or not isinstance(validated, dict):
+        return None
+    _, cleaned = _navigable_path(validated, loc)
+    return cleaned or None
 
 
 def format_user_tool_problem(problem: UserToolProblem) -> str:
