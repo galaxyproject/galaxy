@@ -12,7 +12,10 @@ from collections.abc import (
     Iterator,
 )
 from contextlib import contextmanager
-from typing import Optional
+from typing import (
+    Any,
+    Optional,
+)
 from urllib.error import HTTPError
 from urllib.parse import (
     quote,
@@ -377,6 +380,12 @@ def refuse_a_private_address(url: str, ip_allowlist: list[IpAllowedListEntryT], 
         raise MessageException(f"Could not find {host}, the address of {label}.") from e
 
 
+def url_origin(url: str) -> tuple[str | None, str | None, int | None]:
+    """The scheme, host and port of ``url``, to keep credentials to the origin they belong to."""
+    parsed = parse_url(url.strip())
+    return parsed.scheme, parsed.host, parsed.port
+
+
 @contextmanager
 def get_checking_every_redirect(
     url: str,
@@ -384,16 +393,23 @@ def get_checking_every_redirect(
     headers_for: Callable[[str], dict[str, str]],
     params: dict[str, str] | None = None,
     max_redirects: int = 5,
+    method: str = "GET",
+    json: Any = None,
 ) -> Iterator[requests.Response]:
-    """Stream a GET of ``url``, following redirects here so ``check_url`` vets each hop before it is requested.
+    """Stream a request to ``url``, following redirects here so ``check_url`` vets each hop before it is requested.
 
-    ``headers_for`` gets each hop's URL, so credentials can be kept to the origin they belong to.
+    ``headers_for`` gets each hop's URL, so credentials can be kept to the origin they belong to. A ``json`` body
+    is never sent on to a redirect target, so it needs ``max_redirects=0``.
     """
+    if json is not None and max_redirects:
+        raise ValueError("A request with a body does not follow redirects; pass max_redirects=0.")
     for _ in range(max_redirects + 1):
         check_url(url)
-        response = galaxy_requests.get(
+        response = galaxy_requests.request(
+            method,
             url,
             params=params,
+            json=json,
             headers=headers_for(url),
             stream=True,
             timeout=DEFAULT_SOCKET_TIMEOUT,
@@ -404,6 +420,10 @@ def get_checking_every_redirect(
         response.close()
         url, params = urljoin(response.url, response.headers["Location"]), None
     else:
+        if not max_redirects:
+            raise requests.exceptions.TooManyRedirects(
+                f"The request was redirected to {url}, which it does not follow."
+            )
         raise requests.exceptions.TooManyRedirects(f"More than {max_redirects} redirects, the last to {url}.")
     with response:
         yield response
@@ -418,6 +438,8 @@ def open_checking_every_redirect(
     params: dict[str, str] | None = None,
     max_redirects: int = 5,
     check_status: Callable[[requests.Response], None] | None = None,
+    method: str = "GET",
+    json: Any = None,
 ) -> Iterator[requests.Response]:
     """``get_checking_every_redirect`` for a file source, with error statuses and dropped connections turned
     into Galaxy errors that name ``service``.
@@ -425,7 +447,7 @@ def open_checking_every_redirect(
     ``check_status`` sees the response first, to raise a more specific error for the service.
     """
     try:
-        with get_checking_every_redirect(url, check_url, headers_for, params, max_redirects) as response:
+        with get_checking_every_redirect(url, check_url, headers_for, params, max_redirects, method, json) as response:
             if check_status:
                 check_status(response)
             if response.status_code in (400, 422):
