@@ -198,8 +198,7 @@ class TestEmbeddedPulsarFailedJobResubmitIntegration(EmbeddedPulsarFakeSlurmTest
             assert destination["Runner"] == "local"
 
 
-class TestEmbeddedPulsarWalltimeIntegration(EmbeddedPulsarFakeSlurmTestCase):
-    job_config_file = EMBEDDED_PULSAR_FAILED_JOB_CONFIG_FILE
+class EmbeddedPulsarFakeSlurmWalltimeTestCase(EmbeddedPulsarFakeSlurmTestCase):
     fake_slurm_commands = {
         "sbatch": FAKE_WALLTIME_SBATCH,
         "squeue": FAKE_WALLTIME_SQUEUE,
@@ -216,13 +215,19 @@ class TestEmbeddedPulsarWalltimeIntegration(EmbeddedPulsarFakeSlurmTestCase):
         config["interactivetools_enable"] = True
         config["interactivetools_map"] = interactivetools_map
 
+    def _run_interactive_tool_to_walltime(self, history_id: str) -> str:
+        result = self.dataset_populator.run_tool("interactivetool_output_and_sleep", {"sleep_time": 600}, history_id)
+        job_id = result["jobs"][0]["id"]
+        self.dataset_populator.wait_for_job(job_id, assert_ok=True)
+        return job_id
+
+
+class TestEmbeddedPulsarWalltimeIntegration(EmbeddedPulsarFakeSlurmWalltimeTestCase):
+    job_config_file = EMBEDDED_PULSAR_FAILED_JOB_CONFIG_FILE
+
     def test_interactive_tool_at_walltime_is_stopped(self):
         with self.dataset_populator.test_history() as history_id:
-            result = self.dataset_populator.run_tool(
-                "interactivetool_output_and_sleep", {"sleep_time": 600}, history_id
-            )
-            job_id = result["jobs"][0]["id"]
-            self.dataset_populator.wait_for_job(job_id, assert_ok=True)
+            job_id = self._run_interactive_tool_to_walltime(history_id)
             job = self.dataset_populator.get_job_details(job_id, full=True).json()
             assert WALLTIME_KILL_MESSAGE in job["job_stderr"]
             # The killed job script never recorded the tool's exit code, as when a user stops a session.
@@ -249,3 +254,14 @@ class TestEmbeddedPulsarWalltimeIntegration(EmbeddedPulsarFakeSlurmTestCase):
                 history_id, dataset_id=result["outputs"][0]["id"], assert_ok=False
             )
             assert RUNNER_STATE_DEFINITIONS[runner_states.WALLTIME_REACHED].fail_message in output["misc_info"]
+
+
+class TestEmbeddedPulsarWalltimeResubmitIntegration(EmbeddedPulsarFakeSlurmWalltimeTestCase):
+    # Resubmits jobs that reach their walltime to the local runner.
+    job_config_file = EMBEDDED_PULSAR_FAILED_JOB_RESUBMIT_CONFIG_FILE
+
+    def test_interactive_tool_at_walltime_is_not_resubmitted(self):
+        with self.dataset_populator.test_history() as history_id:
+            job_id = self._run_interactive_tool_to_walltime(history_id)
+            destination = self._get(f"jobs/{job_id}/destination_params", admin=True).json()
+            assert destination["Runner"] != "local"
