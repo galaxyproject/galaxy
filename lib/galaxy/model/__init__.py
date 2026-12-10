@@ -1713,6 +1713,8 @@ class Job(Base, JobLike, UsesCreateAndUpdateTime, Dictifiable, Serializable):
     #: job states in which the job no longer reads its inputs or writes its outputs, so their metadata can be edited.
     #: A stopped job still collects its outputs and moves on to ok or error.
     metadata_editable_states = (states.OK, states.ERROR, states.DELETED, states.SKIPPED, states.FAILED)
+    #: a paused job reads its inputs only once resumed, so they can be fixed (e.g. failed metadata) while it waits.
+    metadata_editable_input_states = (*metadata_editable_states, states.PAUSED)
     #: job states where the job hasn't finished and the model may still change
     non_ready_states = [
         states.NEW,
@@ -5393,20 +5395,20 @@ class DatasetInstance(RepresentById, UsesCreateAndUpdateTime, _HasTable):
         on every instance of the output datasets.
         """
 
-        def exists_clause(dataset_id_column):
+        def exists_clause(dataset_id_column, editable_states):
             return (
                 select(dataset_id_column)
                 .join(Job)
                 .where(dataset_id_column == self.id)
-                .where(Job.state.not_in(Job.metadata_editable_states))
+                .where(Job.state.not_in(editable_states))
                 .exists()
             )
 
         input_dataset_id, output_dataset_id = self._job_association_dataset_id_columns()
         stmt = select(
             or_(
-                exists_clause(input_dataset_id),
-                exists_clause(output_dataset_id),
+                exists_clause(input_dataset_id, Job.metadata_editable_input_states),
+                exists_clause(output_dataset_id, Job.metadata_editable_states),
                 # Jobs record the dataset they create on it, so copies are found without scanning them.
                 select(Job.id)
                 .join(Dataset, Dataset.job_id == Job.id)
