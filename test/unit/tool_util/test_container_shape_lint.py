@@ -8,6 +8,10 @@ from pydantic import ValidationError
 from galaxy.tool_util.lint import (
     get_lint_context_for_tool_source,
     lint_user_tool_source,
+    lint_user_tool_source_messages,
+    LintContext,
+    LintLevel,
+    NETWORK_LINTERS,
 )
 from galaxy.tool_util.linters.containers import ContainerImageShape
 from galaxy.tool_util.parser.util import ParseException
@@ -84,6 +88,30 @@ def test_lint_user_tool_source_surfaces_container_shape_failure():
     bullets = lint_user_tool_source(user_tool)
     assert any("does not match a recognized shape" in b for b in bullets)
     assert any(b.startswith(f"{ContainerImageShape.name()}:") for b in bullets)
+
+
+def test_lint_user_tool_source_messages_carry_level_and_linter():
+    user_tool = UserToolSource.model_validate(_doc(container="totally bogus value"))
+    messages = lint_user_tool_source_messages(user_tool)
+    assert [(m.level, m.linter) for m in messages] == [("warning", ContainerImageShape.name())]
+    assert lint_user_tool_source(user_tool) == [f"{m.linter}: {m.message}" for m in messages]
+    assert lint_user_tool_source_messages(UserToolSource.model_validate(VALID_TOOL)) == []
+
+
+def test_lint_user_tool_source_messages_put_errors_first_and_skip_network_linters(monkeypatch):
+    context = LintContext(level=LintLevel.SILENT)
+    context.warn("a warning", linter="W")
+    context.error("an error", linter="E")
+    seen = {}
+
+    def fake_context(tool_source, **kwds):
+        seen.update(kwds)
+        return context
+
+    monkeypatch.setattr("galaxy.tool_util.lint.get_lint_context_for_tool_source", fake_context)
+    messages = lint_user_tool_source_messages(UserToolSource.model_validate(VALID_TOOL))
+    assert [(m.level, m.linter) for m in messages] == [("error", "E"), ("warning", "W")]
+    assert seen["skip_types"] == list(NETWORK_LINTERS)
 
 
 CONTAINER_REQUIREMENTS = [
