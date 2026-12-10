@@ -571,6 +571,15 @@ class TestHistoryContentsApi(ApiTestCase):
             details = self.dataset_populator.get_history_dataset_details(history_id, content_id=hda["id"])
         assert (details["name"], details["extension"]) == (hda["name"], "txt")
 
+    def test_update_refuses_datatype_change_of_purged_dataset(self, history_id):
+        hda = self.dataset_populator.new_dataset(history_id, wait=True)
+        self.dataset_populator.delete_dataset(history_id, hda["id"], purge=True, wait_for_purge=True)
+        update_response = self._update(history_id, hda["id"], {"datatype": "tabular"})
+        self._assert_status_code_is(update_response, 400)
+        assert update_response.json()["err_msg"] == "Cannot change the datatype of a purged dataset."
+        details = self.dataset_populator.get_history_dataset_details(history_id, content_id=hda["id"])
+        assert details["extension"] == "txt"
+
     def test_rename_dataset(self, history_id):
         dataset = self.dataset_populator.new_dataset(history_id, wait=True)
         self.dataset_populator.rename_dataset(dataset["id"])
@@ -1661,6 +1670,26 @@ class TestHistoryContentsApiBulkOperation(ApiTestCase):
             assert len(bulk_operation_result["errors"]) == 2
             for error in bulk_operation_result["errors"]:
                 assert error["item"]["id"] in dataset_ids_in_use
+
+    def test_bulk_datatype_change_refused_for_purged_dataset(self):
+        with self.dataset_populator.test_history() as history_id:
+            hda = self.dataset_populator.new_dataset(history_id, wait=True)
+            self.dataset_populator.delete_dataset(history_id, hda["id"], purge=True, wait_for_purge=True)
+            payload = {
+                "operation": "change_datatype",
+                "items": [{"id": hda["id"], "history_content_type": "dataset"}],
+                "params": {"type": "change_datatype", "datatype": "tabular"},
+            }
+            bulk_operation_result = self._apply_bulk_operation(history_id, payload)
+            assert bulk_operation_result["success_count"] == 0
+            assert bulk_operation_result["errors"] == [
+                {
+                    "item": {"id": hda["id"], "history_content_type": "dataset"},
+                    "error": "Cannot change the datatype of a purged dataset.",
+                }
+            ]
+            details = self.dataset_populator.get_history_dataset_details(history_id, content_id=hda["id"])
+            assert details["extension"] == "txt"
 
     def test_bulk_datatype_change_auto(self):
         with self.dataset_populator.test_history() as history_id:

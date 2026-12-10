@@ -516,6 +516,10 @@ class DatasetAssociationManager(
                 raise exceptions.RequestParameterInvalidException("The dataset is in error and has no data.")
 
     def ensure_can_change_datatype(self, dataset: U, raiseException: bool = True) -> bool:
+        if dataset.purged or dataset.dataset.purged:
+            if not raiseException:
+                return False
+            raise exceptions.ItemDeletionException("Cannot change the datatype of a purged dataset.")
         if not dataset.datatype.is_datatype_change_allowed():
             if not raiseException:
                 return False
@@ -869,6 +873,8 @@ class DatasetAssociationDeserializer(base.ModelDeserializer, deletable.PurgableD
         return unwrapped_val
 
     def deserialize_datatype(self, item, key, val, **context):
+        if item.purged or item.dataset.purged:
+            raise exceptions.ItemDeletionException("Cannot change the datatype of a purged dataset.")
         if not item.datatype.is_datatype_change_allowed():
             raise exceptions.RequestParameterInvalidException("The current datatype does not allow datatype changes.")
         target_datatype = self.app.datatypes_registry.get_datatype_by_extension(val)
