@@ -1,0 +1,23 @@
+- id: webhook
+  version: 0
+  name: Webhook
+  description: |
+    Galaxy sends each event as a JSON POST request to a URL of your choice, signed with
+    the [Standard Webhooks](https://www.standardwebhooks.com/) headers so the receiver
+    can check that it came from Galaxy.
+  variables:
+    url:
+      label: URL
+      type: string
+      help: |
+        The https URL that receives the events.
+  secrets:
+    signing_secret:
+      label: Signing secret
+      help: |
+        A secret shared with the receiver, which uses it to check the `webhook-signature`
+        header. A Standard Webhooks secret starting with `whsec_` is used as such.
+  configuration:
+    type: http
+    url: '{{ variables.url }}'
+    signing_secret: '{{ secrets.signing_secret }}'
