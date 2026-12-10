@@ -12,6 +12,7 @@ from galaxy.files.templates.models import (
     GithubFileSourceConfiguration,
     HALFileSourceConfiguration,
     PosixFileSourceConfiguration,
+    RadarFileSourceConfiguration,
     S3FSFileSourceConfiguration,
     template_to_configuration,
     WebdavFileSourceConfiguration,
@@ -363,6 +364,18 @@ def test_production_coscine_s3():
     assert configuration_obj.key == "abc"
     assert configuration_obj.secret == "s3cr3t"
     assert configuration_obj.writable is False
+
+
+def test_production_radar():
+    configuration_obj = template_to_configuration(
+        _get_example_template("production_radar.yml"),
+        {"base_url": "https://kondata.uni-konstanz.de"},
+        {},
+        user_details={},
+        environment={},
+    )
+    assert isinstance(configuration_obj, RadarFileSourceConfiguration)
+    assert configuration_obj.base_url == "https://kondata.uni-konstanz.de"
 
 
 def test_production_github_oauth():
