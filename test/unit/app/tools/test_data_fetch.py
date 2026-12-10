@@ -1,6 +1,8 @@
 import errno
 import json
+import logging
 import os
+import re
 import shutil
 import tempfile
 import threading
@@ -1483,6 +1485,40 @@ def test_parallel_downloads_skip_deferred_urls():
     assert server.requested_paths == ["/fetched.txt"]
 
 
+def test_job_reports_progress_without_query_strings(caplog):
+    files = {"/a.txt": _ServedFile(b"content a\n"), "/b.txt": _ServedFile(b"content b\n")}
+    caplog.set_level(logging.INFO, logger="galaxy.tools.data_fetch")
+    with _serve_concurrently(files, hold_until_in_flight=2) as server:
+        with _execute_context(allow_localhost=True) as execute_context:
+            execute_context.execute_request(
+                {
+                    "max_parallel_downloads": 2,
+                    "targets": [
+                        {
+                            "destination": {"type": "hdas"},
+                            "elements": [
+                                {"src": "url", "url": server.url("/a.txt")},
+                                {"src": "url", "url": server.url("/b.txt?token=secret")},
+                            ],
+                        }
+                    ],
+                }
+            )
+
+    messages = [
+        # Durations and rates vary from run to run.
+        re.sub(r" in \d+\.\d s( \(.+\))?$", " in <time>", record.getMessage())
+        for record in caplog.records
+        if record.name == "galaxy.tools.data_fetch"
+    ]
+    assert messages[0] == "Downloading 2 URLs, up to 2 at a time"
+    # Downloads finish in any order.
+    assert sorted(message for message in messages if message.startswith("Downloaded")) == [
+        "Downloaded a.txt: 10 bytes in <time>",
+        "Downloaded b.txt: 10 bytes in <time>",
+    ]
+
+
 def _ok_missing_ok_files() -> dict[str, "_ServedFile"]:
     return {
         "/first.txt": _ServedFile(b"first\n"),
@@ -1564,7 +1600,7 @@ def _serve_concurrently(
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
-            served = recorder.serve(self.path)
+            served = recorder.serve(self.path.split("?", 1)[0])
             self.send_response(served.status)
             self.send_header("Content-Type", "application/octet-stream")
             self.send_header("Content-Length", str(len(served.body)))

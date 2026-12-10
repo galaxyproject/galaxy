@@ -1,10 +1,12 @@
 import argparse
 import errno
 import json
+import logging
 import os
 import shutil
 import sys
 import tempfile
+import time
 from collections.abc import Iterator
 from concurrent.futures import (
     Future,
@@ -38,6 +40,7 @@ from galaxy.files.uris import (
 )
 from galaxy.util import (
     in_directory,
+    nice_size,
     safe_contains,
     safe_makedirs,
     safe_relpath,
@@ -53,6 +56,8 @@ from galaxy.util.hash_util import (
 
 DESCRIPTION = """Data Import Script"""
 
+log = logging.getLogger(__name__)
+
 # Upper bound on the URLs one fetch job downloads at the same time, whatever the request asks for.
 MAX_PARALLEL_DOWNLOADS = 8
 
@@ -61,6 +66,7 @@ def main(argv=None):
     if argv is None:
         argv = sys.argv[1:]
     args = _arg_parser().parse_args(argv)
+    _report_to_stdout()
     registry = Registry()
     registry.load_datatypes(root_dir=args.galaxy_root, config=args.datatypes_registry)
     do_fetch(
@@ -68,6 +74,16 @@ def main(argv=None):
         working_directory=args.working_directory or os.getcwd(),
         registry=registry,
     )
+
+
+def _report_to_stdout() -> None:
+    """Write this module's progress lines to the job's stdout."""
+    if not any(getattr(handler, "_data_fetch_stdout", False) for handler in log.handlers):
+        handler = logging.StreamHandler(sys.stdout)
+        handler.setFormatter(logging.Formatter("%(message)s"))
+        handler._data_fetch_stdout = True  # type: ignore[attr-defined]
+        log.addHandler(handler)
+    log.setLevel(logging.INFO)
 
 
 def do_fetch(
@@ -744,6 +760,8 @@ def _download_url(upload_config: "UploadConfig", item: dict[str, Any]) -> tuple[
     # Populated by file sources that can report a better name than the URI offers -
     # a DRS URI's last path segment is typically an opaque identifier.
     source_metadata: RealizedSourceMetadata = {}
+    shown_url = url_without_userinfo(url)
+    started = time.monotonic()
     try:
         path = stream_url_to_file(
             url,
@@ -753,12 +771,25 @@ def _download_url(upload_config: "UploadConfig", item: dict[str, Any]) -> tuple[
             metadata_out=source_metadata,
         )
     except Exception as e:
-        shown_url = url_without_userinfo(url)
         # HTTP errors from requests quote the URL they requested, userinfo included.
         reason = str(e).replace(url, shown_url)
         # Reason before URL: the HDA info column keeps only the first 255 characters.
         raise Exception(f"Failed to fetch url: {reason} ({shown_url})") from e
+    shown_name = item.get("name") or source_metadata.get("name") or os.path.basename(_log_label(shown_url).rstrip("/"))
+    _log_download(_log_label(shown_name), path, started)
     return path, source_metadata
+
+
+def _log_download(name: str, path: str, started: float) -> None:
+    seconds = time.monotonic() - started
+    size = os.path.getsize(path)
+    rate = f"{nice_size(size / seconds)}/s" if seconds > 0 else "n/a"
+    log.info("Downloaded %s: %s in %.1f s (%s)", name, nice_size(size), seconds, rate)
+
+
+def _log_label(name_or_url: str) -> str:
+    """Drop a query string or fragment, which may carry credentials, before logging."""
+    return name_or_url.split("?", 1)[0].split("#", 1)[0]
 
 
 @contextmanager
@@ -776,6 +807,7 @@ def _start_url_downloads(
         yield {}
         return
     max_workers = min(max_workers, len(url_items))
+    log.info("Downloading %d URLs, up to %d at a time", len(url_items), max_workers)
     executor = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="data_fetch")
     try:
         yield {id(item): executor.submit(_download_url, upload_config, item) for item in url_items}
