@@ -1,10 +1,8 @@
 import os
-from collections.abc import Callable
 from dataclasses import (
     dataclass,
     replace,
 )
-from functools import cache
 from re import compile
 from typing import (
     Any,
@@ -13,7 +11,6 @@ from typing import (
 )
 
 from packaging.version import Version
-from pydantic import BaseModel
 
 from galaxy.exceptions import RequestParameterInvalidException
 from galaxy.tool_util.parser.interface import (
@@ -49,7 +46,10 @@ from galaxy.util import (
 )
 from .factory import input_models_for_tool_source
 from .model_validation import validate_against_model
-from .state import TestCaseToolState
+from .state import (
+    ParameterModelFactory,
+    TestCaseToolState,
+)
 from .visitor import (
     flat_state_path,
     repeat_inputs_to_array,
@@ -65,21 +65,12 @@ COLUMN_NAME_STR_PATTERN = compile(r"^c(\d+): .*$")
 # unambigious test cases are being loaded.
 WARN_ON_UNTYPED_XML_STRINGS = False
 
-TestCaseModelFactory = Callable[[], type[BaseModel]]
+TestCaseModelFactory = ParameterModelFactory
 
 
 def lazy_test_case_model(tool_parameter_bundle: list[ToolParameterT], name: str | None = None) -> TestCaseModelFactory:
-    """Return a function that builds the tool's test-case model on first call and reuses it afterwards.
-
-    Building the model is expensive and it only depends on the tool's parameters, so share one
-    factory across all tests of a tool. A failed build is retried on the next call.
-    """
-
-    @cache
-    def build() -> type[BaseModel]:
-        return TestCaseToolState.parameter_model_for(tool_parameter_bundle, name=name)
-
-    return build
+    """Return a function that builds the tool's test-case model once, to share across all tests of a tool."""
+    return TestCaseToolState.lazy_parameter_model_for(tool_parameter_bundle, name=name)
 
 
 @dataclass

@@ -16,9 +16,13 @@ from galaxy.exceptions import (
 from galaxy.managers.workflows import WorkflowContentsManager
 from galaxy.objectstore.unittest_utils import Config as ObjectStoreConfig
 from galaxy.schema.invocation import FailureReason
-from galaxy.tool_util.parameters import input_models_for_tool_source
+from galaxy.tool_util.parameters import (
+    input_models_for_tool_source,
+    state as parameter_state,
+)
 from galaxy.tool_util.parser.output_objects import ToolOutput
 from galaxy.tool_util.unittest_utils.parameters import parameter_tool_source
+from galaxy.tool_util_models.parameters import create_job_internal_model
 from galaxy.tools.parameters import populate_state
 from galaxy.tools.parameters.basic import ParameterValueError
 from galaxy.tools.parameters.meta import to_decoded_json
@@ -1163,8 +1167,8 @@ class _PersistableFakeTool(_CaptureFakeTool):
     tool_source = bunch.Bunch(to_string=lambda: "<tool/>")
 
 
-def test_capture_persists_request_for_implicit_false_branch():
-    """An omitted false XML branch must not prevent mapped workflow request capture."""
+def _capture_mapped_conditional_tool(job_states):
+    """Capture a step mapping an hdca (id 7) over ``gx_conditional_boolean_implicit``'s ``input``."""
     tool = _PersistableFakeTool()
     tool.tool_source = parameter_tool_source("gx_conditional_boolean_implicit")
     tool.parameters = input_models_for_tool_source(tool.tool_source).parameters
@@ -1172,7 +1176,6 @@ def test_capture_persists_request_for_implicit_false_branch():
     history = model.History(name="target")
     trans.sa_session.add(history)
     collection_info = bunch.Bunch(collections={"input": bunch.Bunch(id=7)}, subcollection_types={})
-    job_state = {"input": {"src": "hda", "id": 13}, "conditional_parameter": {"test_parameter": False}}
 
     def resolve(iteration_elements):
         return (
@@ -1186,9 +1189,16 @@ def test_capture_persists_request_for_implicit_false_branch():
             None,
         )
 
-    template, combinations, request = modules._capture_workflow_tool_request_state(
-        trans, tool, None, collection_info, history, resolve, [job_state]
+    return modules._capture_workflow_tool_request_state(
+        trans, tool, None, collection_info, history, resolve, job_states
     )
+
+
+def test_capture_persists_request_for_implicit_false_branch():
+    """An omitted false XML branch must not prevent mapped workflow request capture."""
+    job_state = {"input": {"src": "hda", "id": 13}, "conditional_parameter": {"test_parameter": False}}
+
+    template, combinations, request = _capture_mapped_conditional_tool([job_state])
 
     assert request is not None
     assert request.id is not None
@@ -1201,6 +1211,28 @@ def test_capture_persists_request_for_implicit_false_branch():
     assert template.input_state == request.request
     assert combinations is not None
     assert [combination.input_state for combination in combinations] == [job_state]
+
+
+def test_capture_builds_job_internal_model_once_for_all_mapped_jobs(monkeypatch):
+    model_builds = []
+
+    def counting_create_job_internal_model(parameters, name=None):
+        model_builds.append(name)
+        return create_job_internal_model(parameters, name)
+
+    monkeypatch.setattr(parameter_state, "create_job_internal_model", counting_create_job_internal_model)
+    job_states = [
+        {"input": {"src": "hda", "id": 13}, "conditional_parameter": {"test_parameter": False}},
+        {"input": {"src": "hda", "id": 14}, "conditional_parameter": {"test_parameter": False}},
+    ]
+
+    _, combinations, request = _capture_mapped_conditional_tool(job_states)
+
+    assert request is not None
+    assert request.request_state == "validated"
+    assert combinations is not None
+    assert [combination.input_state for combination in combinations] == job_states
+    assert model_builds == ["test_tool (job internal model)"]
 
 
 def test_capture_propagates_failure_flushing_unrelated_pending_objects():

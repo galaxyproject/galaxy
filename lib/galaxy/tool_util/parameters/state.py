@@ -2,6 +2,8 @@ from abc import (
     ABC,
     abstractmethod,
 )
+from collections.abc import Callable
+from functools import cache
 from typing import (
     Any,
     Literal,
@@ -32,6 +34,7 @@ from .model_validation import (
 )
 
 HasToolParameters = list[ToolParameterT] | ToolParameterBundle
+ParameterModelFactory = Callable[[], type[BaseModel]]
 
 
 class ToolState(ABC):
@@ -64,6 +67,20 @@ class ToolState(ABC):
         else:
             bundle = parameters
         return cls._parameter_model_for(bundle, name=name)
+
+    @classmethod
+    def lazy_parameter_model_for(cls, parameters: HasToolParameters, name: str | None = None) -> ParameterModelFactory:
+        """Return a function that builds this state's model on first call and reuses it afterwards.
+
+        Building the model is expensive and it only depends on the parameters and the name, so share one
+        factory wherever many states of a tool are validated. A failed build is retried on the next call.
+        """
+
+        @cache
+        def build() -> type[BaseModel]:
+            return cls.parameter_model_for(parameters, name=name)
+
+        return build
 
     @classmethod
     @abstractmethod
