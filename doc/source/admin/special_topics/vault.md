@@ -146,4 +146,4 @@ The tool credentials system provides a REST API at `/api/users/{user_id}/credent
 - Building custom credential management interfaces
 - Integrating with external identity management systems
 
-For more information on the tool credentials system from a developer perspective, see the [Tool XML Schema documentation](https://docs.galaxyproject.org/en/master/dev/schema.html#tool-requirements-credentials).
+For more information on the tool credentials system from a developer perspective, see the [Tool XML Schema documentation](../../dev/schema.md#tool-requirements-credentials).

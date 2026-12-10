@@ -112,7 +112,7 @@ your user's to define individual buckets by name:
 If you want to just target AWS S3 and let your users utilize that as quickly
 and easily as possible that templates might look like this:
 
-```{literalinclude} ../../../lib/galaxy/objectstore/templates/examples/production_aws_bucket.yml
+```{literalinclude} ../../../lib/galaxy/objectstore/templates/examples/production_aws_s3.yml
 :language: yaml
 ```
 
@@ -237,7 +237,7 @@ For information on adding validation constraints to template variables, see the 
 The templates are sufficiently generic that they may make sense for a variety of
 Galaxy instances, address a variety of potential use cases, and do not need any
 additional tailoring, parameterization, or other customization. These assume your
-Galaxy instance has [a Vault configured](https://docs.galaxyproject.org/en/master/admin/special_topics/vault.html)
+Galaxy instance has [a Vault configured](special_topics/vault.md)
 and you're comfortable with it storing your user's secrets.
 
 #### Allow Users to Define Azure Blob Storage as Object Stores
@@ -479,7 +479,7 @@ For information on adding validation constraints to template variables, see the 
 The templates are sufficiently generic that they may make sense for a variety of
 Galaxy instances, address a variety of potential use cases, and do not need any
 additional tailoring, parameterization, or other customization. These (mostly) assume
-your Galaxy instance has [a Vault configured](https://docs.galaxyproject.org/en/master/admin/special_topics/vault.html)
+your Galaxy instance has [a Vault configured](special_topics/vault.md)
 and you are comfortable with it storing your user's secrets.
 
 #### Allow Users to Define Generic FTP Servers as File Sources
@@ -899,7 +899,7 @@ example - the password field is a secret.
 ```
 
 Instead of being saved in the database in plain text, Galaxy will use a configured Vault to store
-this data. Check out Galaxy admin documentation on [Storing secrets in the vault](https://docs.galaxyproject.org/en/master/admin/special_topics/vault.html) for descriptions of how to configure
+this data. Check out Galaxy admin documentation on [Storing secrets in the vault](special_topics/vault.md) for descriptions of how to configure
 a vault. Most interesting user defined file sources and/or object stores will require a Galaxy Vault.
 
 In this FTP example, a new Vault key will be created for each FTP instance the user creates.
