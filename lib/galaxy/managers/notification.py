@@ -215,7 +215,7 @@ class NotificationManager:
         encoded_history_id = encode_id(run.history_id)
         encoded_run_id = encode_id(run.id)
         relative_run_url = f"/histories/{encoded_history_id}/storage/runs/{encoded_run_id}"
-        galaxy_url = getattr(self.config, "galaxy_infrastructure_url", None)
+        galaxy_url = public_galaxy_url(self.config)
         run_url = f"{galaxy_url}{relative_run_url}" if galaxy_url else relative_run_url
 
         if execution_result.state == StorageOperationRunState.failed:
