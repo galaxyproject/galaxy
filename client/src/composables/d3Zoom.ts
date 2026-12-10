@@ -29,12 +29,20 @@ const filter = (event: D3ZoomEvent<HTMLElement, unknown>["sourceEvent"]) => {
     return true;
 };
 
+export interface D3ZoomOptions {
+    /** Called for every zoom or pan the user makes with mouse, wheel or touch,
+     * with the DOM event behind it. Programmatic changes (`setZoom`, `panBy`,
+     * `moveTo`, `setTransform`) don't call it. */
+    onUserZoom?: (sourceEvent: Event) => void;
+}
+
 export function useD3Zoom(
     k: number,
     minZoom: number,
     maxZoom: number,
     targetRef: Ref<HTMLElement | null>,
     initialPan: XYPosition = { x: 0, y: 0 },
+    { onUserZoom }: D3ZoomOptions = {},
 ) {
     const transform = ref<WorkflowTransform>({ x: initialPan.x, y: initialPan.y, k: k });
     const d3Zoom = zoom<HTMLElement, unknown>().filter(filter).scaleExtent([minZoom, maxZoom]);
@@ -50,6 +58,9 @@ export function useD3Zoom(
 
         d3Zoom.on("zoom", (event: D3ZoomEvent<HTMLElement, unknown>) => {
             transform.value = event.transform;
+            if (event.sourceEvent) {
+                onUserZoom?.(event.sourceEvent);
+            }
         });
 
         d3Zoom.on("start", (event: D3ZoomEvent<HTMLElement, unknown>) => {

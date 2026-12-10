@@ -8,9 +8,11 @@ import { useD3Zoom } from "@/composables/d3Zoom";
 import { useViewportBoundingBox } from "@/composables/viewportBoundingBox";
 import { maxZoom, minZoom } from "@/utils/zoomLevels";
 
+import { useBackgroundClick } from "./composables/useBackgroundClick";
 import { useFocusedNodes } from "./composables/useFocusedNodes";
 import { layoutGraph } from "./layoutGraph";
 import type { GraphEdge, GraphLayout, GraphNode } from "./types";
+import { fitZoom, isRectClear, type Rect } from "./viewport";
 
 import GraphEdges from "./GraphEdges.vue";
 import GraphMinimap from "./GraphMinimap.vue";
@@ -116,9 +118,26 @@ watch(
 );
 
 // ── Zoom / pan ───────────────────────────────────────────────────────
+/** Set once the user pans or zooms; from then on the view is never refitted. */
+let userMovedView = false;
 const scale = ref(1);
 const canvasContainer: Ref<HTMLElement | null> = ref(null);
-const { transform, setZoom, panBy, moveTo } = useD3Zoom(1, minZoom, maxZoom, canvasContainer, { x: 50, y: 50 });
+const { transform, setZoom, panBy, moveTo } = useD3Zoom(
+    1,
+    minZoom,
+    maxZoom,
+    canvasContainer,
+    { x: 50, y: 50 },
+    {
+        // Mouse drags are judged by `useBackgroundClick`, so a click with a little
+        // jitter doesn't count as a pan.
+        onUserZoom: (sourceEvent) => {
+            if (sourceEvent.type !== "mousemove") {
+                userMovedView = true;
+            }
+        },
+    },
+);
 const elementBounding = useElementBounding(canvasContainer, { windowResize: false, windowScroll: false });
 const { viewportBoundingBox } = useViewportBoundingBox(elementBounding, scale, transform);
 
@@ -130,14 +149,28 @@ watch(
 );
 
 function onZoom(zoomLevel: number) {
+    userMovedView = true;
     setZoom(zoomLevel);
+}
+
+function onMinimapPanBy(offset: { x: number; y: number }) {
+    userMovedView = true;
+    panBy(offset);
+}
+
+function onMinimapMoveTo(position: { x: number; y: number }) {
+    userMovedView = true;
+    moveTo(position);
 }
 
 const canvasStyle = computed(() => ({
     transform: `translate(${transform.value.x}px, ${transform.value.y}px) scale(${transform.value.k})`,
 }));
 
-// ── Fit to view (initial layout only) ────────────────────────────────
+// ── Fit to view ──────────────────────────────────────────────────────
+// The first layout is fitted to the canvas, and the fit is redone whenever the
+// canvas is resized (side panels collapsed, details pane opened) — until the
+// user pans or zooms (`userMovedView`), after which their view is kept.
 function fitView() {
     const current = layout.value;
     if (!current || current.nodes.length === 0) {
@@ -148,15 +181,55 @@ function fitView() {
         moveTo({ x: focusNode.x + focusNode.width / 2, y: focusNode.y + focusNode.height / 2 });
         return;
     }
-    const viewWidth = elementBounding.width.value;
-    const viewHeight = elementBounding.height.value;
-    if (viewWidth > 0 && viewHeight > 0 && current.width > 0 && current.height > 0) {
-        const padding = 40;
-        const fit = Math.min((viewWidth - padding) / current.width, (viewHeight - padding) / current.height);
-        setZoom(Math.max(minZoom, Math.min(1, fit)));
+    const zoom = fitZoom(
+        current,
+        { width: elementBounding.width.value, height: elementBounding.height.value },
+        minZoom,
+    );
+    if (zoom !== null) {
+        setZoom(zoom);
     }
     moveTo({ x: current.width / 2, y: current.height / 2 });
 }
+
+const minimap = ref<InstanceType<typeof GraphMinimap> | null>(null);
+
+/** Pan the selected node to the centre if it is cut off or under the minimap. */
+function revealSelectedNode() {
+    const node = selectedNodeId.value ? layout.value?.nodes.find((n) => n.id === selectedNodeId.value) : undefined;
+    const container = canvasContainer.value;
+    if (!node || !container) {
+        return;
+    }
+    const { x, y, k } = transform.value;
+    const nodeRect: Rect = { x: x + node.x * k, y: y + node.y * k, width: node.width * k, height: node.height * k };
+    const view: Rect = { x: 0, y: 0, width: elementBounding.width.value, height: elementBounding.height.value };
+    const obstructions: Rect[] = [];
+    const minimapElement = minimap.value?.$el as HTMLElement | undefined;
+    if (minimapElement) {
+        const containerBox = container.getBoundingClientRect();
+        const minimapBox = minimapElement.getBoundingClientRect();
+        obstructions.push({
+            x: minimapBox.left - containerBox.left,
+            y: minimapBox.top - containerBox.top,
+            width: minimapBox.width,
+            height: minimapBox.height,
+        });
+    }
+    if (!isRectClear(nodeRect, view, obstructions)) {
+        moveTo({ x: node.x + node.width / 2, y: node.y + node.height / 2 });
+    }
+}
+
+watch([elementBounding.width, elementBounding.height], () => {
+    if (!fitted) {
+        return;
+    }
+    if (!userMovedView) {
+        fitView();
+    }
+    revealSelectedNode();
+});
 
 // ── Selection ────────────────────────────────────────────────────────
 const selectedNodeId = ref<string | null>(null);
@@ -181,24 +254,17 @@ function onNodeSelect(nodeId: string) {
     }
 }
 
-const mouseMovementThreshold = 9;
-let pointerDownPos: { x: number; y: number } | null = null;
-
-function onPointerDown(e: PointerEvent) {
-    pointerDownPos = { x: e.clientX, y: e.clientY };
-}
-
-function onPointerUp(e: PointerEvent) {
-    if (!pointerDownPos) {
-        return;
-    }
-    const moved = Math.abs(e.clientX - pointerDownPos.x) + Math.abs(e.clientY - pointerDownPos.y);
-    pointerDownPos = null;
-    if (moved <= mouseMovementThreshold && !(e.target as HTMLElement).closest(".graph-node")) {
+// A click on the background clears the selection; a pan (drag) doesn't.
+const { onPointerDown } = useBackgroundClick({
+    ignoreSelector: ".graph-node",
+    onClick: () => {
         selectedNodeId.value = null;
         emit("nodeSelected", null);
-    }
-}
+    },
+    onDrag: () => {
+        userMovedView = true;
+    },
+});
 
 // Render current node content at the latest known positions. Keeping the prior
 // positions during a re-layout (rather than clearing them) avoids a blank.
@@ -218,7 +284,7 @@ const renderNodes = computed<GraphNode[]>(() => {
 <template>
     <div class="graph-canvas rounded">
         <ZoomControl v-if="showZoomControls && layout" :zoom-level="scale" @onZoom="onZoom" />
-        <div ref="canvasContainer" class="canvas-container" @pointerdown="onPointerDown" @pointerup="onPointerUp">
+        <div ref="canvasContainer" class="canvas-container" @pointerdown="onPointerDown">
             <div class="graph-node-area" :class="{ measuring }" :style="canvasStyle">
                 <GraphEdges
                     v-if="layout"
@@ -243,14 +309,15 @@ const renderNodes = computed<GraphNode[]>(() => {
         <div v-if="showScrollOverlays" class="graph-scroll-overlay overlay-right" />
         <GraphMinimap
             v-if="showMinimap && layout"
+            ref="minimap"
             :layout="layout"
             :viewport-bounding-box="viewportBoundingBox"
             :selected-node-id="selectedNodeId"
             :node-color="nodeColor"
             :parent-right="elementBounding.right.value"
             :parent-bottom="elementBounding.bottom.value"
-            @panBy="panBy"
-            @moveTo="moveTo" />
+            @panBy="onMinimapPanBy"
+            @moveTo="onMinimapMoveTo" />
     </div>
 </template>
 
