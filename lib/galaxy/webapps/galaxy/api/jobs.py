@@ -599,6 +599,7 @@ class FastAPIJobs:
                 param_dump=param_dump,
                 job_state=payload.state,
                 history_id=payload.history_id,
+                tool_inputs=tool.inputs,
             )
             if job:
                 jobs.append(job)
