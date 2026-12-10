@@ -52,6 +52,7 @@ from typing import (
 )
 from urllib.parse import (
     quote,
+    unquote,
     urlencode,
     urlparse,
     urlsplit,
@@ -853,6 +854,65 @@ def mask_password_from_url(url):
             )
             url = urlunsplit(split)
     return url
+
+
+# The authority ends at the first "/", "?" or "#"; its userinfo runs up to the last "@" in it.
+URL_USERINFO_RE = re.compile(r"^([^:/?#]*://)[^/?#]*@")
+
+
+def url_without_userinfo(url: str) -> str:
+    """
+    Remove the userinfo (``user:password@``) from the authority of ``url``, for messages that show the URL.
+
+    >>> url_without_userinfo('https://user:secret@example.org/a.bed')
+    'https://example.org/a.bed'
+    >>> url_without_userinfo('https://example.org/a.bed?mail=a@b.org')
+    'https://example.org/a.bed?mail=a@b.org'
+    """
+    return URL_USERINFO_RE.sub(r"\1", url, count=1)
+
+
+# Userinfo may hold quotes, brackets, "," and ";", so only whitespace and "/" end a fragment.
+USERINFO_FRAGMENT_BOUNDARY_RE = re.compile(r"([\s/]+)")
+MASKED_TEXT_MAX_LENGTH = 4096
+
+
+def mask_userinfo_fragments(text: str, url: str) -> str:
+    """
+    Mask what can be userinfo in ``text`` (anything up to an ``@``), for error messages that may quote part of ``url``.
+
+    The userinfo of ``url`` is masked first: whole, from after its first ``:`` and from after its last ``:``, each
+    also percent-decoded, as errors can quote it so. Then, in each fragment ended by whitespace or ``/``, the text
+    before the last ``@`` is masked, so an e-mail address is masked too. Text longer than
+    ``MASKED_TEXT_MAX_LENGTH`` is cut after masking.
+
+    >>> mask_userinfo_fragments("nonnumeric port: 'sec ret@example.org'", 'https://user:sec%20ret@example.org/a')
+    "nonnumeric port: '***@example.org'"
+    >>> mask_userinfo_fragments('HTTP Error 404: Not Found', 'https://user:secret@example.org/a')
+    'HTTP Error 404: Not Found'
+    >>> mask_userinfo_fragments('no mail for a@b.org', 'https://example.org/a')
+    'no mail for ***@b.org'
+    """
+    match = URL_USERINFO_RE.match(url)
+    if match:
+        userinfo = match.group(0)[len(match.group(1)) : -1]
+        fragments: set[str] = set()
+        for form in (userinfo, unquote(userinfo)):
+            fragments.update((form, form.partition(":")[2], form.rpartition(":")[2]))
+        for fragment in sorted(fragments, key=len, reverse=True):
+            if fragment:
+                text = text.replace(f"{fragment}@", "***@")
+    # Even items are fragments, odd items the whitespace and "/" between them.
+    parts = USERINFO_FRAGMENT_BOUNDARY_RE.split(text)
+    for i in range(0, len(parts), 2):
+        head, at, tail = parts[i].rpartition("@")
+        quote = head[:1] if head[:1] in ("'", '"') else ""
+        if at and len(head) > len(quote):
+            parts[i] = f"{quote}***@{tail}"
+    text = "".join(parts)
+    if len(text) > MASKED_TEXT_MAX_LENGTH:
+        text = f"{text[:MASKED_TEXT_MAX_LENGTH]} [truncated]"
+    return text
 
 
 def ready_name_for_url(raw_name):
