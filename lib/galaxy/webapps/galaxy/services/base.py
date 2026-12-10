@@ -44,6 +44,13 @@ from galaxy.short_term_storage import (
 from galaxy.util import ready_name_for_url
 
 
+def public_galaxy_url(trans) -> Optional[str]:
+    """Galaxy base URL for emailed links, preferring the configured ``instance_access_url``."""
+    if instance_access_url := trans.app.config.instance_access_url:
+        return instance_access_url.rstrip("/")
+    return str(trans.url_builder("/", qualified=True)).rstrip("/") if trans.url_builder else None
+
+
 def ensure_celery_tasks_enabled(config):
     if not config.enable_celery_tasks:
         raise ConfigDoesNotAllowException(

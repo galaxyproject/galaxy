@@ -13,6 +13,7 @@ try:
     from fs.dropboxfs import DropboxFS
 except ImportError:
     DropboxFS = None
+from pydantic import UUID4
 from requests.exceptions import HTTPError
 from yaml import safe_load
 
@@ -387,6 +388,16 @@ class TestFileSourcesTestCase(BaseTestCase):
         self._modify(user_file_source, hide)
         assert user_file_source.uri_root not in self._uri_roots()
 
+    def test_purged_not_listed(self, tmp_path):
+        self.init_user_in_database()
+        self._init_managers(tmp_path)
+        user_file_source = self._create_user_file_source()
+        assert user_file_source.uuid in self._index_uuids()
+        assert user_file_source.uri_root in self._uri_roots()
+        self.manager.purge_instance(self.trans, user_file_source.uuid)
+        assert user_file_source.uuid not in self._index_uuids()
+        assert user_file_source.uri_root not in self._uri_roots()
+
     def test_find_best_match_not_filters_hidden(self, tmp_path):
         self.init_user_in_database()
         self._init_managers(tmp_path)
@@ -404,6 +415,9 @@ class TestFileSourcesTestCase(BaseTestCase):
         self._modify(user_file_source, deactivate)
         match = self.file_sources.find_best_match(user_file_source.uri_root)
         assert not match
+
+    def _index_uuids(self) -> list[UUID4]:
+        return [s.uuid for s in self.manager.index(self.trans)]
 
     def _uri_roots(self) -> list[str]:
         sources_as_dicts = self.file_sources.user_file_sources_to_dicts(

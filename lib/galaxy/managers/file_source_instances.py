@@ -225,7 +225,11 @@ class FileSourceInstancesManager:
         return f"file_source_templates/{template_id}/new?uuid={new_object_uuid}"
 
     def index(self, trans: ProvidesUserContext) -> list[UserFileSourceModel]:
-        stores = self._sa_session.query(UserFileSource).filter(UserFileSource.user_id == trans.user.id).all()
+        stores = (
+            self._sa_session.query(UserFileSource)
+            .filter(UserFileSource.user_id == trans.user.id, UserFileSource.purged.is_(False))
+            .all()
+        )
         return [self._to_model(trans, s) for s in stores]
 
     def show(self, trans: ProvidesUserContext, uuid: UUID4) -> UserFileSourceModel:
@@ -616,7 +620,7 @@ class UserDefinedFileSourcesImpl(UserDefinedFileSources):
             return []
         all_file_source_properties: list[dict[str, Any]] = []
         for user_file_source in user.file_sources:
-            if user_file_source.hidden:
+            if user_file_source.hidden or user_file_source.purged:
                 continue
             try:
                 files_source_properties = self._file_source_properties(user_file_source)

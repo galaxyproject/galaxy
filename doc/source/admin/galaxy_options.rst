@@ -1767,7 +1767,10 @@
 
 :Description:
     URL used to access this Galaxy server. Used outside of web
-    contexts such as in Galaxy markdown report generation.
+    contexts such as in Galaxy markdown report generation and as the
+    base of links in emails. If smtp_server is set and this is not,
+    password reset and account activation emails contain only the path
+    of the link.
     Example value 'https://usegalaxy.org'
 :Default: ``None``
 :Type: str

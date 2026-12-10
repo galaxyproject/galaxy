@@ -421,12 +421,14 @@ class BaseFilesSource(FilesSource, Generic[TTemplateConfig, TResolvedConfig]):
         """
         user_data = UserData(context=user_context)
 
-        # Update template config with extra properties if provided
+        resolved_config = self._evaluate_template_config(user_data)
+
+        # extra_props come from request-time callers (fetch headers, DRS access_url headers) and are
+        # untrusted: apply them after templating so they are never evaluated, and only to this
+        # call's copy so they can't persist on the shared plugin into other users' requests.
         if opts and opts.extra_props:
             extra_props = opts.extra_props.model_dump(exclude_unset=True)
-            self.template_config = self.template_config.model_copy(update=extra_props)
-
-        resolved_config = self._evaluate_template_config(user_data)
+            resolved_config = self.resolved_config_class.model_validate({**resolved_config.model_dump(), **extra_props})
         return FilesSourceRuntimeContext(user_data=user_data, config=resolved_config)
 
     def _apply_defaults_to_template(
