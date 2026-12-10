@@ -208,6 +208,37 @@ describe("toolStore", () => {
         expect(requestedToolIds).toEqual([[fastqc.id, bwa.id]]);
     });
 
+    it("loads a tool version the bulk list leaves out when it is looked up", async () => {
+        const older = { id: "toolshed/repos/owner/fastqc/fastqc/0.1", name: "FastQC" } as Tool;
+        server.use(http.get("/api/tools/entries", ({ response }) => response(200).json([{ ...older }])));
+        const store = useToolStore();
+        store.saveAllTools([]);
+
+        expect(store.getToolForId(older.id)).toBeUndefined();
+
+        await vi.waitFor(() => expect(store.getToolForId(older.id)).toEqual(older));
+    });
+
+    it("waits for a request another caller started for the same tool version", async () => {
+        const older = { id: "toolshed/repos/owner/fastqc/fastqc/0.1", name: "FastQC" } as Tool;
+        let requests = 0;
+        server.use(
+            http.get("/api/tools/entries", ({ response }) => {
+                requests += 1;
+                return response(200).json([{ ...older }]);
+            }),
+        );
+        const store = useToolStore();
+        store.saveAllTools([]);
+        const pending = store.fetchMissingTools([older.id]);
+
+        await store.fetchMissingTools([older.id]);
+
+        expect(store.getToolForId(older.id)).toEqual(older);
+        expect(requests).toBe(1);
+        await pending;
+    });
+
     it("shares one bulk tool request between concurrent callers", async () => {
         const fastqc = { id: "fastqc", name: "FastQC" } as Tool;
         vi.mocked(axios.get).mockResolvedValue({ data: [fastqc] });

@@ -127,9 +127,10 @@ export const useToolStore = defineStore("toolStore", () => {
     const allToolsLoaded = ref(false);
     // Shared by concurrent callers so the bulk list is downloaded once.
     let allToolsRequest: Promise<void> | null = null;
-    // Ids `fetchMissingTools` has requested already, so one that doesn't resolve isn't requested again.
-    const requestedMissingToolIds = new Set<string>();
-    // Ids name lookups missed during the current task, loaded together in one request.
+    // The request loading each id `fetchMissingTools` has asked for. An id is requested
+    // once, even if it doesn't resolve, and later callers wait for the same request.
+    const missingToolRequests = new Map<string, Promise<void>>();
+    // Ids lookups missed during the current task, loaded together in one request.
     const queuedMissingToolIds = new Set<string>();
     const currentPanelView: Ref<string> = useUserLocalStorage("tool-store-view", "");
     const defaultPanelView: Ref<string> = ref("");
@@ -221,23 +222,24 @@ export const useToolStore = defineStore("toolStore", () => {
         };
     });
 
-    const getToolForId = computed(() => {
-        return (toolId: string) => toolsById.value[toolId];
-    });
-
     /**
-     * The name of the tool with this exact id, or `defaultValue` while it is unknown.
-     * An id the bulk list leaves out, such as the older version a job ran, is loaded
-     * with `fetchMissingTools`, and the name updates once it arrives.
+     * The tool with this exact id, or `undefined` while it is unknown. An id the bulk
+     * list leaves out, such as an older version a favorite or a job refers to, is
+     * loaded with `fetchMissingTools`, and the result updates once it arrives.
      */
-    const getToolNameById = computed(() => {
-        return (toolId: string, defaultValue = "...") => {
-            const details = toolsById.value[toolId];
-            if (!details && allToolsLoaded.value) {
+    const getToolForId = computed(() => {
+        return (toolId: string): Tool | undefined => {
+            const tool = toolsById.value[toolId];
+            if (!tool && allToolsLoaded.value) {
                 queueMissingTool(toolId);
             }
-            return details?.name || defaultValue;
+            return tool;
         };
+    });
+
+    /** The name of the tool with this exact id, or `defaultValue` while it is unknown (see `getToolForId`). */
+    const getToolNameById = computed(() => {
+        return (toolId: string, defaultValue = "...") => getToolForId.value(toolId)?.name || defaultValue;
     });
 
     const isPanelPopulated = computed(() => {
@@ -360,48 +362,48 @@ export const useToolStore = defineStore("toolStore", () => {
      * Add the tool versions that `toolIds` name but the bulk list (newest
      * versions only) leaves out, such as an older version a favorite refers to.
      * Does nothing until the bulk list is loaded, since every id would look
-     * missing before that. Each id is requested once, unless the request fails.
+     * missing before that. Each id is requested once, unless the request fails;
+     * resolves once every id has been answered, including ids another caller
+     * requested.
      */
     async function fetchMissingTools(toolIds: string[]) {
         if (!allToolsLoaded.value) {
             return;
         }
-        const missing = [...new Set(toolIds)].filter(
-            (toolId) => !rawToolsById.value[toolId] && !requestedMissingToolIds.has(toolId),
-        );
-        if (missing.length === 0) {
+        const wanted = [...new Set(toolIds)].filter((toolId) => !rawToolsById.value[toolId]);
+        const missing = wanted.filter((toolId) => !missingToolRequests.has(toolId));
+        for (let start = 0; start < missing.length; start += TOOL_ENTRIES_BATCH_SIZE) {
+            const batch = missing.slice(start, start + TOOL_ENTRIES_BATCH_SIZE);
+            const request = fetchToolEntries(batch);
+            batch.forEach((toolId) => missingToolRequests.set(toolId, request));
+        }
+        await Promise.all(new Set(wanted.map((toolId) => missingToolRequests.get(toolId))));
+    }
+
+    /** Load these tool versions. Never rejects: a failed request is forgotten, so a later call retries its ids. */
+    async function fetchToolEntries(toolIds: string[]) {
+        let entries: unknown[] | undefined;
+        try {
+            const { data } = await GalaxyApi().GET("/api/tools/entries", {
+                params: { query: { tool_ids: toolIds } },
+            });
+            // An error response resolves without `data`.
+            entries = data;
+        } catch {
+            // A network failure rejects.
+        }
+        if (!entries) {
+            toolIds.forEach((toolId) => missingToolRequests.delete(toolId));
             return;
         }
-        missing.forEach((toolId) => requestedMissingToolIds.add(toolId));
-        const batches: string[][] = [];
-        for (let start = 0; start < missing.length; start += TOOL_ENTRIES_BATCH_SIZE) {
-            batches.push(missing.slice(start, start + TOOL_ENTRIES_BATCH_SIZE));
-        }
-        const responses = await Promise.allSettled(
-            batches.map((toolIdsBatch) =>
-                GalaxyApi().GET("/api/tools/entries", { params: { query: { tool_ids: toolIdsBatch } } }),
-            ),
-        );
-        const loaded: Record<string, Tool> = {};
-        responses.forEach((response, index) => {
-            // A network failure rejects, an error response resolves with `error`.
-            if (response.status === "rejected" || response.value.error) {
-                // Let a later call retry these ids.
-                batches[index]?.forEach((toolId) => requestedMissingToolIds.delete(toolId));
-                return;
-            }
-            for (const entry of response.value.data) {
-                const tool = entry as unknown as Tool;
-                loaded[tool.id] = tool;
-            }
-        });
-        if (Object.keys(loaded).length > 0) {
+        if (entries.length > 0) {
+            const loaded = Object.fromEntries((entries as Tool[]).map((tool) => [tool.id, tool]));
             rawToolsById.value = { ...rawToolsById.value, ...loaded };
         }
     }
 
     function queueMissingTool(toolId: string) {
-        if (requestedMissingToolIds.has(toolId) || queuedMissingToolIds.has(toolId)) {
+        if (missingToolRequests.has(toolId) || queuedMissingToolIds.has(toolId)) {
             return;
         }
         if (queuedMissingToolIds.size === 0) {
