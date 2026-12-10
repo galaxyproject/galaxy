@@ -179,7 +179,7 @@ proto-plus==1.29.0
 protobuf==7.37.0
 prov==1.5.1
 psutil==7.2.2
-pulsar-galaxy-lib @ git+https://github.com/nuwang/pulsar@44cff07319a16f7b6e022e9e1a3b0bad94213b42
+pulsar-galaxy-lib @ git+https://github.com/nuwang/pulsar@0865bf33beb6333d545da48cef2fc6c675a4b5a1
 pulsar-relay-client==0.2.2
 py-key-value-aio==0.5.0
 pyasn1==0.6.5

@@ -537,7 +537,9 @@ class S3ObjectStore(CachingConcreteObjectStore):
                 "upload_part", Key=key, UploadId=upload_id, PartNumber=part_number, ContentLength=part_bytes
             )
             parts.append(UploadPart(part_number=part_number, url=url, offset=offset, size=part_bytes))
-        return MultipartUploadTarget(upload_id=upload_id, parts=parts)
+        # max_concurrency, as boto3 holds it; without threads boto3 uploads one part at a time.
+        max_concurrency = config.max_request_concurrency if config.use_threads else 1
+        return MultipartUploadTarget(upload_id=upload_id, parts=parts, max_concurrency=max_concurrency)
 
     def _presign_upload(self, client_method: str, **params: Any) -> str:
         # ContentLength is signed: the store refuses an upload of any other size.

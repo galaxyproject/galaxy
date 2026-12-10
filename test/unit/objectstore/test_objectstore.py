@@ -1097,6 +1097,8 @@ def test_upload_target_for_a_small_object_is_a_multipart_upload_of_one_part():
         assert target == MultipartUploadTarget(
             upload_id="upload-1",
             parts=[{"part_number": 1, "url": f"https://s3.example.org/{key}?part=1", "offset": 0, "size": 1024}],
+            # boto3's default, as for the store's own uploads.
+            max_concurrency=10,
         )
         client.generate_presigned_url.assert_called_once_with(
             ClientMethod="upload_part",
@@ -1110,6 +1112,38 @@ def test_upload_target_for_a_small_object_is_a_multipart_upload_of_one_part():
             ExpiresIn=3600,
             HttpMethod="PUT",
         )
+
+
+@patch_object_stores_to_skip_initialize
+def test_upload_target_lets_the_uploader_put_as_many_parts_at_once_as_the_store_uploads():
+    config = BOTO3_DIRECT_UPLOAD_CONFIG_YAML + """
+transfer:
+  upload_max_concurrency: 3
+"""
+    with TestConfig(config) as (directory, object_store):
+        _mock_boto3_client(object_store)
+
+        target = object_store.get_upload_target(MockDataset(1), size=20 * MiB)
+
+        assert isinstance(target, MultipartUploadTarget)
+        assert target.max_concurrency == 3
+
+
+@patch_object_stores_to_skip_initialize
+def test_upload_target_lets_the_uploader_put_one_part_at_a_time_where_the_store_uploads_without_threads():
+    # boto3 ignores max_concurrency without threads.
+    config = BOTO3_DIRECT_UPLOAD_CONFIG_YAML + """
+transfer:
+  upload_max_concurrency: 3
+  upload_use_threads: false
+"""
+    with TestConfig(config) as (directory, object_store):
+        _mock_boto3_client(object_store)
+
+        target = object_store.get_upload_target(MockDataset(1), size=20 * MiB)
+
+        assert isinstance(target, MultipartUploadTarget)
+        assert target.max_concurrency == 1
 
 
 @patch_object_stores_to_skip_initialize
@@ -2983,7 +3017,24 @@ def test_cloud_upload_target_passes_on_each_parts_signed_request():
                     "headers": {"x-goog-content-length-range": "1024,1024"},
                 }
             ],
+            # cloudbridge's default, as for the store's own uploads.
+            max_concurrency=5,
         )
+
+
+@patch_object_stores_to_skip_initialize
+def test_cloud_upload_target_lets_the_uploader_put_as_many_parts_at_once_as_the_store_uploads():
+    config = CLOUD_DIRECT_UPLOAD_CONFIG_YAML + """
+transfer:
+  upload_max_concurrency: 3
+"""
+    with TestConfig(config) as (directory, object_store):
+        _cloud_store_with_upload(object_store, _CloudUpload())
+
+        target = object_store.get_upload_target(MockDataset(1), size=120 * MiB)
+
+        assert isinstance(target, MultipartUploadTarget)
+        assert target.max_concurrency == 3
 
 
 @patch_object_stores_to_skip_initialize

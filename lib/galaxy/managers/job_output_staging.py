@@ -270,6 +270,7 @@ class JobOutputStagingManager:
             return {
                 "type": "multipart",
                 "parts": [dict(part) for part in upload_target.parts],
+                "max_concurrency": upload_target.max_concurrency,
                 "complete_url": self._upload_url(job_id, "complete", payload, upload_expires),
             }
         # The store takes no direct uploads: the runner uploads to Galaxy, which writes to the store.

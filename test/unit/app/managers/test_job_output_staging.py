@@ -145,11 +145,12 @@ def test_multipart_target_is_completed_through_galaxy(app, manager):
         UploadPart(part_number=1, url="https://bucket.example/1", offset=0, size=10),
         UploadPart(part_number=2, url="https://bucket.example/2", offset=10, size=5),
     ]
-    multipart = MultipartUploadTarget(upload_id="upload-1", parts=parts)
+    multipart = MultipartUploadTarget(upload_id="upload-1", parts=parts, max_concurrency=4)
     with mock.patch.object(app.object_store, "get_upload_target", return_value=multipart) as get_upload_target:
         [target] = manager.issue_targets(files=[_file(_dataset(output).uuid, size=15)], **_targets_request(app, job))
     assert target["type"] == "multipart"
     assert target["parts"] == parts
+    assert target["max_concurrency"] == 4
     (obj, size), location = get_upload_target.call_args
     assert (obj.uuid, size, location) == (_dataset(output).uuid, 15, {})
 

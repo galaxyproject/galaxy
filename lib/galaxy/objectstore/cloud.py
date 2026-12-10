@@ -72,6 +72,8 @@ MIN_MULTIPART_CHUNKSIZE = 5 * 1024 * 1024
 # The parts of a direct upload, as cloudbridge sizes them when not configured, within every provider's
 # limits: Swift holds 1,000 segments in a large object by default, and Azure 4,000 MiB in a block.
 DEFAULT_DIRECT_UPLOAD_PART_SIZE = 50 * 1024 * 1024
+# How many parts of a direct upload to PUT at once, as cloudbridge uploads them when not configured.
+DEFAULT_DIRECT_UPLOAD_MAX_CONCURRENCY = 5
 MAX_DIRECT_UPLOAD_PARTS = 1000
 MAX_DIRECT_UPLOAD_PART_SIZE = 4000 * 1024 * 1024
 
@@ -439,7 +441,13 @@ class Cloud(CachingConcreteObjectStore):
                 part["headers"] = dict(request.headers)
             parts.append(part)
             offset += part_bytes
-        return MultipartUploadTarget(upload_id=upload.id, parts=parts)
+        transfer_config = self._transfer_config("upload")
+        configured_max_concurrency = transfer_config.max_concurrency if transfer_config else None
+        return MultipartUploadTarget(
+            upload_id=upload.id,
+            parts=parts,
+            max_concurrency=configured_max_concurrency or DEFAULT_DIRECT_UPLOAD_MAX_CONCURRENCY,
+        )
 
     def _complete_upload(self, obj, upload_id: str, parts: list[CompletedPart], size: int, **kwargs) -> None:
         # Each part Galaxy signed, reported once at the size it was signed for: Azure and Swift part URLs

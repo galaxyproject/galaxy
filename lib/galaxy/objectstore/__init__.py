@@ -124,7 +124,8 @@ class CompletedPart(TypedDict):
 
 @dataclass(frozen=True)
 class MultipartUploadTarget:
-    """PUT each part's byte range to its URL, then ``complete_upload`` with the parts as uploaded.
+    """PUT each part's byte range to its URL, up to ``max_concurrency`` parts at once, then ``complete_upload``
+    with the parts as uploaded.
 
     Even a small file is a multipart upload, of one part: a presigned URL works until it expires, and
     completing the upload is what stops its part URLs from writing the object.
@@ -132,9 +133,11 @@ class MultipartUploadTarget:
 
     upload_id: str
     parts: list[UploadPart]
+    # As many as the store uploads at once itself (its upload_max_concurrency).
+    max_concurrency: int
 
 
-# Upload URLs must outlive the whole upload: a large file's parts are uploaded in turn.
+# Upload URLs must outlive the whole upload: a large file's parts are uploaded a few at a time.
 DEFAULT_DIRECT_UPLOAD_EXPIRES_IN = 24 * 60 * 60
 
 

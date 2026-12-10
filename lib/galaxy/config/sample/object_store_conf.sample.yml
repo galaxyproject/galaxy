@@ -208,7 +208,8 @@ bucket:
 # handed out. Applies to every store type supporting enable_direct_download. Defaults to 3600.
 # direct_download_expires_in: 3600
 # Let remote jobs upload their outputs straight to this bucket through presigned URLs, instead of
-# through Galaxy. The bucket must be reachable from the compute nodes. Upload URLs last
+# through Galaxy. The bucket must be reachable from the compute nodes. A job uploads up to
+# upload_max_concurrency parts of an output at once. Upload URLs last
 # direct_upload_expires_in seconds (default 86400). Give the bucket an AbortIncompleteMultipartUpload
 # lifecycle rule to clear uploads that never complete. Defaults to false.
 # enable_direct_upload: true
