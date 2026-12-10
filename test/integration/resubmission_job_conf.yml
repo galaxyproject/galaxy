@@ -76,6 +76,11 @@ execution:
       - condition: any_failure
         environment: retry_after_delay
 
+    fail_first_destination_key:
+      runner: dynamic
+      type: python
+      function: fail_first_destination_key
+
     fails_without_resubmission:
       runner: failure_runner
 
@@ -98,6 +103,10 @@ execution:
     retry_test_generic:
       runner: assertion_runner
       dest_name: retry_test_generic
+
+    retry_destination_key:
+      runner: assertion_runner
+      dest_name: retry_destination_key
 
     local:
       runner: local
