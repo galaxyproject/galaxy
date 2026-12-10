@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { faExclamationTriangle } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
-import { BLink, BProgress, BProgressBar } from "bootstrap-vue";
+import { BLink } from "bootstrap-vue";
 import { storeToRefs } from "pinia";
 import { computed } from "vue";
 
@@ -17,6 +17,8 @@ import { bytesToString } from "@/utils/utils";
 import QuotaSourcesList from "./QuotaSourcesList.vue";
 import QuotaSourcesLogin from "./QuotaSourcesLogin.vue";
 import QuotaSourcesPopover from "./QuotaSourcesPopover.vue";
+import GProgress from "@/components/BaseComponents/GProgress.vue";
+import GProgressBar from "@/components/BaseComponents/GProgressBar.vue";
 
 const { config } = useConfig();
 const { currentUser, isAnonymous } = storeToRefs(useUserStore());
@@ -79,10 +81,10 @@ const variant = computed(() => {
 <template>
     <div v-g-tooltip.hover.bottom="{ title: quotaTitle }" class="quota-meter d-flex align-items-center">
         <BLink :id="LINK_ID" class="quota-progress" :to="quotaLink" data-description="storage dashboard link">
-            <BProgress :max="100">
-                <BProgressBar aria-label="Quota usage" :value="usage" :variant="variant" />
-            </BProgress>
-            <span>
+            <GProgress :max="100" :show-progress="false">
+                <GProgressBar aria-label="Quota usage" :value="usage" :variant="variant" />
+            </GProgress>
+            <span :class="{ 'quota-text-danger': variant === 'danger' }">
                 <span v-localize>Using</span>{{ " "
                 }}<span v-if="hasQuota"
                     ><span>{{ usage.toFixed(0) }}%</span>{{ " "
@@ -126,6 +128,14 @@ const variant = computed(() => {
             text-align: center;
             line-height: 1.4em;
             pointer-events: none;
+        }
+        // The text spans the fill and the track; grey-900 reaches 4.5:1 on both
+        & > span {
+            color: var(--color-grey-900);
+        }
+        // grey-900 text gets only 3.7:1 on the red fill, which then covers most of the track
+        & > span.quota-text-danger {
+            color: var(--color-danger-foreground);
         }
     }
     :deep(a) {

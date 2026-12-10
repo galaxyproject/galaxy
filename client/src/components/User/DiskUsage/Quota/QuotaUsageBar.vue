@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { BProgress, BProgressBar } from "bootstrap-vue";
 import { computed, ref } from "vue";
 
 import { useQuotaSourceNames } from "@/composables/quotaSourceNames";
 import localize from "@/utils/localization";
 
 import type { QuotaUsage } from "./model/QuotaUsage";
+
+import GProgress from "@/components/BaseComponents/GProgress.vue";
+import GProgressBar from "@/components/BaseComponents/GProgressBar.vue";
 
 interface QuotaUsageBarProps {
     quotaUsage: QuotaUsage;
@@ -85,11 +87,11 @@ defineExpose({
         <span v-if="quotaHasLimit && !compact" class="quota-percent-text" :data-quota-percent="quotaUsage.quotaPercent">
             {{ quotaUsage.quotaPercent }}{{ percentOfDiskQuotaUsedText }}
         </span>
-        <BProgress v-if="quotaHasLimit || !(embedded || compact)" max="100">
-            <BProgressBar
-                :value="quotaUsage.quotaPercent"
+        <GProgress v-if="quotaHasLimit || !(embedded || compact)" :max="100" :show-progress="false">
+            <GProgressBar
+                :value="quotaUsage.quotaPercent ?? 0"
                 :variant="progressVariant"
                 :aria-label="`${sourceName} disk quota used`" />
-        </BProgress>
+        </GProgress>
     </div>
 </template>
