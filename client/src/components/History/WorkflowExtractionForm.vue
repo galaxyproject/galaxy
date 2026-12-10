@@ -499,7 +499,10 @@ async function submitWorkflow() {
             Toast.warning(data.report_warnings.join("\n"), "Some report directives were dropped");
         }
 
-        router.push(`/published/workflow?id=${data.id}`);
+        // Open the new workflow in the editor (as the pre-26.0 extraction did): it is private, so the
+        // published view only says "not published", while the editor shows the extracted steps, the
+        // report carried over from a notebook and the best-practices panel to finish it off.
+        router.push(`/workflows/edit?id=${data.id}`);
     } catch (error) {
         errorMessage.value = errorMessageAsString(error);
     } finally {
