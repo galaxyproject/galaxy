@@ -354,7 +354,6 @@ def test_ok_to_edit_metadata_ldda_ignores_hda_job_associations(session, make_hda
         (m.Job.states.QUEUED, False),
         (m.Job.states.RUNNING, False),
         (m.Job.states.STOPPING, False),
-        (m.Job.states.STOPPED, False),
         (m.Job.states.DELETING, False),
     ],
 )
@@ -362,6 +361,21 @@ def test_ok_to_edit_metadata_depends_on_job_state(session, make_hda, make_job, a
     hda = make_hda(create_dataset=True, sa_session=session)
     job = make_job()
     job.state = job_state
+    getattr(job, add_association)("dataset", hda)
+    session.commit()
+
+    assert hda.ok_to_edit_metadata() is editable
+
+
+@pytest.mark.parametrize("add_association", ["add_input_dataset", "add_output_dataset"])
+@pytest.mark.parametrize("external_id, editable", [("4242", False), (None, True)])
+def test_ok_to_edit_metadata_stopped_job_locks_only_once_submitted(
+    session, make_hda, make_job, add_association, external_id, editable
+):
+    hda = make_hda(create_dataset=True, sa_session=session)
+    job = make_job()
+    job.state = m.Job.states.STOPPED
+    job.job_runner_external_id = external_id
     getattr(job, add_association)("dataset", hda)
     session.commit()
 

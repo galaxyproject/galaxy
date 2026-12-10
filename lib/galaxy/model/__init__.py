@@ -1711,7 +1711,7 @@ class Job(Base, JobLike, UsesCreateAndUpdateTime, Dictifiable, Serializable):
     # deleting state should not turn back into any of the non-ready states
     finished_states = terminal_states + [states.DELETING]
     #: job states in which the job no longer reads its inputs or writes its outputs, so their metadata can be edited.
-    #: A stopped job still collects its outputs and moves on to ok or error.
+    #: A stopped job that a runner submitted still collects its outputs and moves on to ok or error.
     metadata_editable_states = (states.OK, states.ERROR, states.DELETED, states.SKIPPED, states.FAILED)
     #: a paused job reads its inputs only once resumed, so they can be fixed (e.g. failed metadata) while it waits.
     metadata_editable_input_states = (*metadata_editable_states, states.PAUSED)
@@ -5396,12 +5396,19 @@ class DatasetInstance(RepresentById, UsesCreateAndUpdateTime, _HasTable):
         reads: editing the dataset clears its conversions, and the job would lose its input.
         """
 
+        def job_unfinished(editable_states):
+            return and_(
+                Job.state.not_in(editable_states),
+                # A job stopped before a runner submitted it never runs, so it reads and writes nothing.
+                or_(Job.state != Job.states.STOPPED, Job.job_runner_external_id.is_not(None)),
+            )
+
         def exists_clause(dataset_id_column, editable_states):
             return (
                 select(dataset_id_column)
                 .join(Job)
                 .where(dataset_id_column == self.id)
-                .where(Job.state.not_in(editable_states))
+                .where(job_unfinished(editable_states))
                 .exists()
             )
 
@@ -5414,14 +5421,14 @@ class DatasetInstance(RepresentById, UsesCreateAndUpdateTime, _HasTable):
                 select(Job.id)
                 .join(Dataset, Dataset.job_id == Job.id)
                 .where(Dataset.id == self.dataset_id)
-                .where(Job.state.not_in(Job.metadata_editable_states))
+                .where(job_unfinished(Job.metadata_editable_states))
                 .exists(),
                 # Jobs writing library datasets don't record it, so their outputs are matched through the copies.
                 select(Job.id)
                 .join(JobToOutputLibraryDatasetAssociation)
                 .join(LibraryDatasetDatasetAssociation)
                 .where(LibraryDatasetDatasetAssociation.dataset_id == self.dataset_id)
-                .where(Job.state.not_in(Job.metadata_editable_states))
+                .where(job_unfinished(Job.metadata_editable_states))
                 .exists(),
                 # A paused job counts too: it can't start once its converted input is cleared.
                 select(Job.id)
@@ -5432,7 +5439,7 @@ class DatasetInstance(RepresentById, UsesCreateAndUpdateTime, _HasTable):
                 )
                 .where(self._implicit_conversion_parent_id_column() == self.id)
                 .where(ImplicitlyConvertedDatasetAssociation.deleted.is_not(true()))
-                .where(Job.state.not_in(Job.metadata_editable_states))
+                .where(job_unfinished(Job.metadata_editable_states))
                 .exists(),
             )
         )
