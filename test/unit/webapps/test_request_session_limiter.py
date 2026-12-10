@@ -607,7 +607,7 @@ async def test_plugin_chat_gives_its_slot_up_while_it_waits_for_the_model(gx_app
     async def record(*args, **kwargs):
         pass
 
-    governance = SimpleNamespace(admit=admit, record=record)
+    governance = SimpleNamespace(admit=admit, record=record, model_name=lambda service: "model")
     app = gx_app(pool_size=3)  # a single slot
     app.visualizations_registry = SimpleNamespace(
         get_plugin=lambda name: SimpleNamespace(config={"specs": {"ai_prompt": "Help with notebooks."}})
