@@ -5132,6 +5132,7 @@ class DescribeToolExecution:
     _input_format: INPUT_FORMAT_T | None = None
     _inputs: dict[str, Any]
     _tool_request_id: str | None = None  # if input_format == "request" request ID
+    _job: dict[str, Any] | None = None
 
     def __init__(
         self,
@@ -5173,6 +5174,18 @@ class DescribeToolExecution:
         self._input_format = "request"
         return self
 
+    def with_job(self, job: dict[str, Any]) -> Self:
+        """Submit ``job`` as a tool request after uploading its files and collections.
+
+        ``job`` is nested tool state whose data and collection inputs may be
+        ``class: File`` and ``class: Collection`` values; the tool's parameter
+        models decide which values those are.
+        """
+        assert self._tool_id, "staging a job needs the tool's parameter models, which are looked up by tool ID"
+        self._job = job
+        self._input_format = "request"
+        return self
+
     def _execute(self):
         kwds: dict[str, Any] = {}
         if self.use_cached_job:
@@ -5183,6 +5196,8 @@ class DescribeToolExecution:
         if self._tool_uuid is not None:
             kwds["tool_uuid"] = self._tool_uuid
         history_id = self._ensure_history_id
+        if self._job is not None:
+            self._inputs = self._stage_job(history_id)
         if self._input_format == "request":
             execute_response = self._dataset_populator.tool_request_raw(
                 self._tool_id, self._inputs, history_id, strict=False, tool_uuid=self._tool_uuid
@@ -5196,6 +5211,21 @@ class DescribeToolExecution:
             self._execute_response = self._dataset_populator.run_tool_raw(
                 self._tool_id, self._inputs, history_id, assert_ok=False, **kwds
             )
+
+    def _stage_job(self, history_id: str) -> dict[str, Any]:
+        assert self._job is not None and self._tool_id
+        galaxy_interactor = self._dataset_populator.galaxy_interactor
+        staged_job, datasets = stage_inputs(
+            galaxy_interactor,
+            history_id,
+            self._job,
+            use_path_paste=False,
+            tool_or_workflow="tool",
+            input_models=galaxy_interactor.get_tool_inputs(self._tool_id),
+        )
+        if datasets:
+            self._dataset_populator.wait_for_history(history_id, assert_ok=True)
+        return staged_job
 
     @property
     def _ensure_history_id(self) -> str:

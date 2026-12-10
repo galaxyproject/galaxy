@@ -251,6 +251,39 @@ def test_identifier_multiple_in_conditional(target_history: TargetHistory, requi
     execute.assert_has_single_job.assert_has_single_output.with_contents_stripped("Normal HDA1")
 
 
+@requires_tool_id("identifier_multiple_in_conditional")
+def test_job_with_multiple_data_in_nested_conditional(required_tool: RequiredTool):
+    job = {
+        "outer_cond": {
+            "cond_param_outer": True,
+            "inner_cond": {
+                "cond_param_inner": True,
+                "input1": [
+                    {"class": "File", "contents": "123", "name": "Normal HDA1"},
+                    {"class": "File", "contents": "456", "name": "Normal HDA2"},
+                ],
+            },
+        },
+    }
+    execute = required_tool.execute().with_job(job)
+    execute.assert_has_single_job.assert_has_single_output.with_contents_stripped("Normal HDA1\nNormal HDA2")
+
+
+@requires_tool_id("identifier_multiple_in_repeat")
+def test_job_with_collection_in_repeat(required_tool: RequiredTool):
+    pair = {
+        "class": "Collection",
+        "collection_type": "paired",
+        "elements": [
+            {"identifier": "forward", "class": "File", "contents": "forward"},
+            {"identifier": "reverse", "class": "File", "contents": "reverse"},
+        ],
+    }
+    job = {"the_repeat": [{"the_data": {"cond_param": True, "input1": pair}}]}
+    execute = required_tool.execute().with_job(job)
+    execute.assert_has_single_job.assert_has_single_output.with_contents_stripped("forward\nreverse")
+
+
 @requires_tool_id("identifier_multiple")
 def test_identifier_with_multiple_normal_datasets(target_history: TargetHistory, required_tool: RequiredTool):
     hda1 = target_history.with_dataset("123", named="Normal HDA1")
