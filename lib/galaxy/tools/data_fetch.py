@@ -61,6 +61,9 @@ log = logging.getLogger(__name__)
 # Upper bound on the URLs one fetch job downloads at the same time, whatever the request asks for.
 MAX_PARALLEL_DOWNLOADS = 8
 
+# A URL download started in advance: its local path and the metadata its file source reported.
+_Download = Future[tuple[str, RealizedSourceMetadata]]
+
 
 def main(argv=None):
     if argv is None:
@@ -78,10 +81,9 @@ def main(argv=None):
 
 def _report_to_stdout() -> None:
     """Write this module's progress lines to the job's stdout."""
-    if not any(getattr(handler, "_data_fetch_stdout", False) for handler in log.handlers):
+    if not log.handlers:
         handler = logging.StreamHandler(sys.stdout)
         handler.setFormatter(logging.Formatter("%(message)s"))
-        handler._data_fetch_stdout = True  # type: ignore[attr-defined]
         log.addHandler(handler)
     log.setLevel(logging.INFO)
 
@@ -173,6 +175,8 @@ def _fetch_target(upload_config: "UploadConfig", target: dict[str, Any]):
     destination_type = destination["type"]
     is_collection = destination_type == "hdca"
     failed_elements = []
+    # URL downloads started in advance, keyed by id(item); set by _start_url_downloads below.
+    downloads: dict[int, _Download] = {}
 
     if "collection_type" in target:
         fetched_target["collection_type"] = target["collection_type"]
@@ -402,11 +406,7 @@ def _fetch_target(upload_config: "UploadConfig", target: dict[str, Any]):
 
         deferred = upload_config.get_option(item, "deferred")
 
-        link_data_only = upload_config.link_data_only
-        link_data_only_explicit = upload_config.link_data_only_explicit
-        if "link_data_only" in item:
-            # Allow overriding this on a per file basis.
-            link_data_only, link_data_only_explicit = _link_data_only(item)
+        link_data_only, link_data_only_explicit = _item_link_data_only(upload_config, item)
 
         name: str
         path: str | None
@@ -612,7 +612,6 @@ def _fetch_target(upload_config: "UploadConfig", target: dict[str, Any]):
             failed_elements.append(rval)
             return rval
 
-    downloads: dict[int, Future[tuple[str, RealizedSourceMetadata]]] = {}
     if expansion_error is None:
         with _start_url_downloads(upload_config, items) as downloads:
             elements = elements_tree_map(_resolve_item_capture_error, items)
@@ -704,7 +703,7 @@ def _has_src_to_path(
     is_dataset: bool = False,
     link_data_only: bool = False,
     link_data_only_explicitly_set: bool = False,
-    download: Future[tuple[str, RealizedSourceMetadata]] | None = None,
+    download: _Download | None = None,
 ) -> tuple[str, str, bool]:
     assert "src" in item, item
     src = item.get("src")
@@ -750,6 +749,7 @@ def _has_src_to_path(
 
 
 def _download_url(upload_config: "UploadConfig", item: dict[str, Any]) -> tuple[str, RealizedSourceMetadata]:
+    """Download ``item``'s URL into the working directory and log how long it took."""
     url = item["url"]
     headers = item.get("headers")
     file_source_options: FilesSourceOptions | None = None
@@ -775,35 +775,39 @@ def _download_url(upload_config: "UploadConfig", item: dict[str, Any]) -> tuple[
         reason = str(e).replace(url, shown_url)
         # Reason before URL: the HDA info column keeps only the first 255 characters.
         raise Exception(f"Failed to fetch url: {reason} ({shown_url})") from e
-    shown_name = item.get("name") or source_metadata.get("name") or os.path.basename(_log_label(shown_url).rstrip("/"))
-    _log_download(_log_label(shown_name), path, started)
-    return path, source_metadata
-
-
-def _log_download(name: str, path: str, started: float) -> None:
     seconds = time.monotonic() - started
     size = os.path.getsize(path)
     rate = f"{nice_size(size / seconds)}/s" if seconds > 0 else "n/a"
-    log.info("Downloaded %s: %s in %.1f s (%s)", name, nice_size(size), seconds, rate)
+    name = item.get("name") or source_metadata.get("name") or url.split("/")[-1]
+    log.info("Downloaded %s: %s in %.1f s (%s)", _log_name(name, url), nice_size(size), seconds, rate)
+    return path, source_metadata
 
 
-def _log_label(name_or_url: str) -> str:
-    """Drop a query string or fragment, which may carry credentials, before logging."""
+def _log_name(name: str, url: str | None) -> str:
+    """``name`` as it can be logged: without the query string, fragment or userinfo of ``url`` it was taken from."""
+    if url and name == url.split("/")[-1]:
+        # A URL without a path (https://user:secret@host) would put its userinfo in the name.
+        name = os.path.basename(_strip_query_and_fragment(url_without_userinfo(url)).rstrip("/"))
+    return _strip_query_and_fragment(name)
+
+
+def _strip_query_and_fragment(name_or_url: str) -> str:
     return name_or_url.split("?", 1)[0].split("#", 1)[0]
 
 
 @contextmanager
-def _start_url_downloads(
-    upload_config: "UploadConfig", items: list[dict[str, Any]]
-) -> Iterator[dict[int, Future[tuple[str, RealizedSourceMetadata]]]]:
+def _start_url_downloads(upload_config: "UploadConfig", items: list[dict[str, Any]]) -> Iterator[dict[int, _Download]]:
     """Start downloading the URL datasets of ``items`` in parallel, in request order.
 
     Yields the downloads keyed by ``id(item)``; items without one are resolved as before.
     Sniffing, conversion and moving into the working directory stay sequential.
     """
     max_workers = upload_config.max_parallel_downloads
-    url_items = [item for item in _leaf_items(items) if _downloads_url_dataset(upload_config, item)]
-    if max_workers <= 1 or len(url_items) <= 1:
+    if max_workers <= 1:
+        yield {}
+        return
+    url_items = [item for item in _leaf_items(items) if _can_download_in_advance(upload_config, item)]
+    if len(url_items) <= 1:
         yield {}
         return
     max_workers = min(max_workers, len(url_items))
@@ -823,7 +827,7 @@ def _leaf_items(items: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:
             yield item
 
 
-def _downloads_url_dataset(upload_config: "UploadConfig", item: dict[str, Any]) -> bool:
+def _can_download_in_advance(upload_config: "UploadConfig", item: dict[str, Any]) -> bool:
     """Whether resolving ``item`` downloads its http(s) or ftp URL as a dataset's primary file.
 
     Mirrors ``_resolve_item``. Other file sources (DRS, S3, user-defined sources, ...) keep
@@ -836,10 +840,7 @@ def _downloads_url_dataset(upload_config: "UploadConfig", item: dict[str, Any]) 
         return False
     if upload_config.get_option(item, "deferred"):
         return False
-    if "link_data_only" in item:
-        _, link_data_only_explicit = _link_data_only(item)
-    else:
-        link_data_only_explicit = upload_config.link_data_only_explicit
+    _, link_data_only_explicit = _item_link_data_only(upload_config, item)
     try:
         file_source, _ = ensure_file_sources(upload_config.file_sources).get_file_source_path(item["url"])
     except Exception:
@@ -951,6 +952,13 @@ class UploadConfig:
             shutil.copy(path, new_path)
 
         return new_path
+
+
+def _item_link_data_only(upload_config: "UploadConfig", item: dict[str, Any]) -> tuple[bool, bool]:
+    """Whether to link ``item``'s data and whether that was set explicitly; items may override the request."""
+    if "link_data_only" in item:
+        return _link_data_only(item)
+    return upload_config.link_data_only, upload_config.link_data_only_explicit
 
 
 def _link_data_only(has_config_dict) -> tuple[bool, bool]:

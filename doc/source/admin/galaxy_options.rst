@@ -4346,10 +4346,12 @@
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 :Description:
-    Maximum number of http(s) and ftp URLs that one data fetch job
-    (for example one "Upload from URL" request with several URLs)
-    downloads at the same time. The default of 1 downloads them one
-    after another. Values above 8 are treated as 8; 2 to 4 is a
+    Maximum number of http(s) and ftp URLs of one fetch request target
+    (for example the elements of a collection uploaded from URLs) that
+    a data fetch job downloads at the same time. URLs uploaded as
+    separate datasets from the upload dialog each get their own job,
+    which this option does not affect. The default of 1 downloads them
+    one after another. Values above 8 are treated as 8; 2 to 4 is a
     reasonable choice for larger servers. Parallel downloads shorten
     the wait when the remote host is not the bottleneck. All users of
     a server share its IP address, so against a host that throttles
