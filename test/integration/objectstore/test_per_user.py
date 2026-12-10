@@ -232,6 +232,37 @@ class TestPerUserObjectStoreIntegration(BaseUserObjectStoreIntegration):
             assert contents.startswith("1 2 3")
             self.dataset_populator.set_user_preferred_object_store_id(None)
 
+    def test_purged_object_store_not_listed_or_selectable(self):
+        object_store_id = self._create_simple_object_store()
+        uuid = object_store_id.split("://", 1)[1]
+        with self.dataset_populator.test_history() as history_id:
+            storage_info, output = self._run_tool_with_object_store_id_and_then_revert(history_id, object_store_id)
+            assert storage_info["object_store_id"] == object_store_id
+
+            delete_response = self.dataset_populator._delete(f"object_store_instances/{uuid}")
+            assert delete_response.status_code == 204
+
+            index_response = self.dataset_populator._get("object_store_instances")
+            index_response.raise_for_status()
+            assert uuid not in [instance["uuid"] for instance in index_response.json()]
+            # still listed so datasets stored in it keep their storage label
+            selectable = {s["object_store_id"]: s for s in self.dataset_populator.selectable_object_stores()}
+            assert selectable[object_store_id]["purged"] is True
+
+            # new outputs can no longer be directed to the purged object store ...
+            hda1_input = {"src": "hda", "id": output["id"]}
+            run_response = self.dataset_populator.run_tool_raw(
+                "multi_data_param",
+                {"f1": hda1_input, "f2": hda1_input},
+                history_id,
+                preferred_object_store_id=object_store_id,
+            )
+            api_asserts.assert_status_code_is(run_response, 400)
+
+            # ... but datasets already stored in it remain readable.
+            contents = self.dataset_populator.get_history_dataset_content(history_id, dataset=output)
+            assert contents.startswith("1 2 3")
+
     def test_running_with_inaccessible_object_store_not_allowed(self):
         object_store_id = self._create_simple_object_store()
         workflow_populator = WorkflowPopulator(self.galaxy_interactor)
