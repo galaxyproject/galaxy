@@ -1468,14 +1468,19 @@ class HistoryItemOperator:
         self, item: "HistoryItem", params: ChangeDatatypeOperationParams, trans: ProvidesHistoryContext
     ):
         if isinstance(item, HistoryDatasetAssociation):
+            self._ensure_can_change_item_datatype(item)
             wrapped_task = self._change_item_datatype(item, params, trans)
             trans.sa_session.commit()
             if wrapped_task:
                 wrapped_task.delay()
 
         elif isinstance(item, HistoryDatasetCollectionAssociation):
+            dataset_instances = item.dataset_instances
+            # Check every element first, so a refused element leaves none of the others half-changed.
+            for dataset_instance in dataset_instances:
+                self._ensure_can_change_item_datatype(dataset_instance)
             wrapped_tasks = []
-            for dataset_instance in item.dataset_instances:
+            for dataset_instance in dataset_instances:
                 wrapped_task = self._change_item_datatype(dataset_instance, params, trans)
                 if wrapped_task:
                     wrapped_tasks.append(wrapped_task)
@@ -1490,11 +1495,13 @@ class HistoryItemOperator:
                 ),
             ).delay()
 
+    def _ensure_can_change_item_datatype(self, item: HistoryDatasetAssociation):
+        self.hda_manager.ensure_can_change_datatype(item)
+        self.hda_manager.ensure_can_set_metadata(item)
+
     def _change_item_datatype(
         self, item: HistoryDatasetAssociation, params: ChangeDatatypeOperationParams, trans: ProvidesHistoryContext
     ):
-        self.hda_manager.ensure_can_change_datatype(item)
-        self.hda_manager.ensure_can_set_metadata(item)
         is_deferred = item.has_deferred_data
         item.state = item.dataset.states.SETTING_METADATA
         if is_deferred:
