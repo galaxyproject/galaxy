@@ -172,7 +172,9 @@ def test_completion_email_links_absolutely_to_galaxy(app, manager, history, tmp_
     assert manager.check_and_notify(request.id)
     app[NotificationManager].dispatch_completion_emails()
     [email] = read_mock_emails(email_dir)
-    assert f"]({link})" in email["body"]
+    # The text part renders the Markdown link as plain text.
+    assert f" ({link})" in email["body"]
+    assert "](" not in email["body"]
     assert f'href="{link}"' in email["html"]
 
 
