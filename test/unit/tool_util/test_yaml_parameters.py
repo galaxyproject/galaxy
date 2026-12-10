@@ -375,6 +375,33 @@ def test_user_tool_source_rejects_unknown_top_level_key():
         UserToolSource.model_validate(bad)
 
 
+@pytest.mark.parametrize("section", ["inputs", "outputs"])
+@pytest.mark.parametrize("entry", [5, None, "text", ["x"]])
+def test_user_tool_source_reports_non_mapping_entries_of_mapping_form_inputs_and_outputs(section, entry):
+    with pytest.raises(ValidationError) as exc:
+        UserToolSource.model_validate({**CAT_USER_DEFINED, section: {"entry1": entry}})
+    assert [(e["type"], e["loc"]) for e in exc.value.errors()] == [("model_attributes_type", (section, 0))]
+
+
+@pytest.mark.parametrize(
+    "section, entry",
+    [
+        ("inputs", {"type": "data", "format": "txt"}),
+        ("outputs", {"type": "data", "from_work_dir": "output.txt"}),
+    ],
+)
+def test_user_tool_source_keeps_the_position_of_a_non_mapping_mapping_form_entry(section, entry):
+    entries = {"input1": entry, "half_typed": None, "last": entry}
+    with pytest.raises(ValidationError) as exc:
+        UserToolSource.model_validate({**CAT_USER_DEFINED, section: entries})
+    assert [(e["type"], e["loc"]) for e in exc.value.errors()] == [("model_attributes_type", (section, 1))]
+
+
+def test_user_tool_source_accepts_mapping_form_inputs():
+    tool = UserToolSource.model_validate({**CAT_USER_DEFINED, "inputs": {"input1": {"type": "data", "format": "txt"}}})
+    assert tool.inputs[0].root.name == "input1"
+
+
 @pytest.mark.parametrize(
     "overrides",
     [
