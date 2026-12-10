@@ -876,7 +876,7 @@ class TestToolInstallationRequestEmailBuilder(NotificationManagerBaseTestCase):
         assert "confirmation" in builder.get_template_path(TemplateFormats.TXT)
         assert builder.get_subject() == "[Galaxy] Tool installation request submitted: bwa"
 
-    def test_server_only_fields_do_not_reach_the_response_model(self):
+    def test_response_model_carries_requester_and_workflow_name_but_not_server_only_fields(self):
         admin = self._create_test_user()
         self._send_stored_request(admin)
         user_notification = self.notification_manager.get_user_notifications(admin)[0]
@@ -884,5 +884,6 @@ class TestToolInstallationRequestEmailBuilder(NotificationManagerBaseTestCase):
             response = UserNotificationResponse.model_validate(user_notification)
         content = response.content.model_dump()
         assert content["requester_email"] == "requester@user.email"
+        # The admin card names the requester and the workflow before listing the tools.
+        assert content["workflow_name"] == "Mapping pipeline"
         assert "is_confirmation" not in content
-        assert "workflow_name" not in content
