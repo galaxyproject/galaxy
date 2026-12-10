@@ -118,7 +118,7 @@ from galaxy.tool_util_models.dynamic_tool_models import DynamicUnprivilegedToolC
 from galaxy.tool_util_models.sample_sheet import SampleSheetColumnDefinitions
 from galaxy.util import (
     DEFAULT_SOCKET_TIMEOUT,
-    galaxy_root_path,
+    galaxy_directory,
     UNKNOWN,
 )
 from galaxy.util.path import StrPath
@@ -149,7 +149,7 @@ def local_file_url(test_http_server: TestHttpServer) -> str:
     return test_http_server.get_url(remote_url=FILE_URL, file_path="test-data/4.bed")
 
 
-CWL_TOOL_DIRECTORY = os.path.join(galaxy_root_path, "test", "functional", "tools", "cwl_tools")
+CWL_TOOL_DIRECTORY = os.path.join(galaxy_directory(), "test", "functional", "tools", "cwl_tools")
 
 # Simple workflow that takes an input and call cat wrapper on it.
 workflow_str = resource_string(__name__, "data/test_workflow_1.ga")

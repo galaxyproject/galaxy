@@ -5,7 +5,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from galaxy.tool_util_models.sample_sheet import SampleSheetColumnDefinitions
-from galaxy.util import galaxy_root_path
+from galaxy.util import galaxy_directory
 from galaxy_test.base.api_asserts import (
     assert_error_message_contains,
     assert_has_key,
@@ -658,7 +658,9 @@ class TestDatasetCollectionsApi(ApiTestCase):
             return header == b"\x50\x4b\x03\x04"
 
     def test_workbook_parse(self):
-        xlsx_path = Path(galaxy_root_path) / "lib" / "galaxy" / "model" / "unittest_utils" / "filled_in_workbook_1.xlsx"
+        xlsx_path = (
+            Path(galaxy_directory()) / "lib" / "galaxy" / "model" / "unittest_utils" / "filled_in_workbook_1.xlsx"
+        )
         example_as_bytes = xlsx_path.read_bytes()
         response = self.dataset_collection_populator.parse_workbook(
             example_as_bytes, "sample_sheet", TEST_COLUMN_DEFINITIONS_1
@@ -679,7 +681,7 @@ class TestDatasetCollectionsApi(ApiTestCase):
             ).json()["outputs"][0]["id"]
 
             xlsx_path = (
-                Path(galaxy_root_path)
+                Path(galaxy_directory())
                 / "lib"
                 / "galaxy"
                 / "model"

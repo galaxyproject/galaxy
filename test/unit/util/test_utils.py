@@ -1,5 +1,7 @@
 import errno
 import os
+import subprocess
+import sys
 import tempfile
 from enum import StrEnum
 from io import (
@@ -12,6 +14,8 @@ import pytest
 
 from galaxy import util
 from galaxy.util.json import safe_loads
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
 
 SECTION_XML = """<?xml version="1.0" ?>
 <section id="fasta_fastq_manipulation" name="Fasta Fastq Manipulation" version="">
@@ -175,6 +179,7 @@ def test_galaxy_directory(monkeypatch):
 
 
 def _fake_checkout(tmp_path: Path, source_marker: str) -> Path:
+    tmp_path.mkdir(parents=True, exist_ok=True)
     (tmp_path / "run.sh").touch()
     (tmp_path / "scripts").mkdir()
     (tmp_path / "scripts" / "common_startup.sh").touch()
@@ -191,6 +196,105 @@ def test_is_galaxy_root_accepts_old_and_new_source_layouts(tmp_path, source_mark
 
 def test_is_galaxy_root_rejects_unrelated_directory(tmp_path):
     assert not util.is_galaxy_root(tmp_path)
+
+
+def test_galaxy_directory_from_package_source_outside_checkout(tmp_path):
+    env = os.environ.copy()
+    env.pop("GALAXY_INCLUDES_ROOT", None)
+    env["PYTHONPATH"] = str(REPO_ROOT / "packages" / "util" / "src")
+    result = subprocess.run(
+        [sys.executable, "-c", "from galaxy.util import galaxy_directory; print(galaxy_directory())"],
+        cwd=tmp_path,
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert result.stdout.strip() == str(REPO_ROOT)
+
+
+def test_import_galaxy_util_does_not_resolve_checkout(tmp_path):
+    env = os.environ.copy()
+    env.pop("GALAXY_INCLUDES_ROOT", None)
+    env["PYTHONPATH"] = str(REPO_ROOT / "lib")
+    result = subprocess.run(
+        [sys.executable, "-c", "import galaxy.util; print(galaxy.util._source_checkout.cache_info().currsize)"],
+        cwd=tmp_path,
+        env=env,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert result.stdout.strip() == "0"
+
+
+def test_galaxy_directory_prefers_includes_root(monkeypatch, tmp_path):
+    includes_root = _fake_checkout(tmp_path / "includes", "lib/galaxy")
+    module_root = _fake_checkout(tmp_path / "module", "lib/galaxy")
+    monkeypatch.setattr(util, "GALAXY_INCLUDES_ROOT", str(includes_root))
+    monkeypatch.setattr(util, "_source_checkout", lambda: module_root)
+    monkeypatch.chdir(module_root)
+    assert util.galaxy_directory() == str(includes_root)
+
+
+def test_galaxy_directory_uses_module_checkout_before_cwd(monkeypatch, tmp_path):
+    module_root = _fake_checkout(tmp_path / "module", "lib/galaxy")
+    cwd_root = _fake_checkout(tmp_path / "cwd", "lib/galaxy")
+    monkeypatch.setattr(util, "GALAXY_INCLUDES_ROOT", None)
+    monkeypatch.setattr(util, "_source_checkout", lambda: module_root)
+    monkeypatch.chdir(cwd_root)
+    assert util.galaxy_directory() == str(module_root)
+
+
+def test_galaxy_directory_falls_back_to_cwd(monkeypatch, tmp_path):
+    cwd_root = _fake_checkout(tmp_path / "cwd", "packages/util/pyproject.toml")
+    monkeypatch.setattr(util, "GALAXY_INCLUDES_ROOT", None)
+    monkeypatch.setattr(util, "_source_checkout", lambda: None)
+    monkeypatch.chdir(cwd_root)
+    assert Path(util.galaxy_directory()).resolve() == cwd_root.resolve()
+
+
+def test_galaxy_directory_raises_without_checkout(monkeypatch, tmp_path):
+    monkeypatch.setattr(util, "GALAXY_INCLUDES_ROOT", None)
+    monkeypatch.setattr(util, "_source_checkout", lambda: None)
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(util.GalaxyRootNotFound):
+        util.galaxy_directory()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="symlink creation requires privileges")
+def test_source_checkout_keeps_symlink_path(tmp_path, monkeypatch):
+    checkout_link = tmp_path / "server"
+    checkout_link.symlink_to(REPO_ROOT, target_is_directory=True)
+    monkeypatch.setattr(util, "__file__", str(checkout_link / "lib" / "galaxy" / "util" / "__init__.py"))
+    util._source_checkout.cache_clear()
+    try:
+        assert util._source_checkout() == checkout_link
+    finally:
+        util._source_checkout.cache_clear()
+
+
+def test_galaxy_root_path_is_lazy(monkeypatch, tmp_path):
+    root = _fake_checkout(tmp_path / "root", "lib/galaxy")
+    monkeypatch.setattr(util, "GALAXY_INCLUDES_ROOT", str(root))
+    assert util.galaxy_root_path == root
+
+
+def test_config_directories_from_setting_resolves_relative_paths_at_call_time(monkeypatch, tmp_path):
+    root = _fake_checkout(tmp_path / "root", "lib/galaxy")
+    plugins = root / "plugins"
+    plugins.mkdir()
+    monkeypatch.setattr(util, "GALAXY_INCLUDES_ROOT", str(root))
+    assert util.config_directories_from_setting("plugins") == [str(plugins)]
+
+
+def test_config_directories_from_setting_absolute_path_needs_no_checkout(monkeypatch, tmp_path):
+    plugins = tmp_path / "plugins"
+    plugins.mkdir()
+    monkeypatch.setattr(util, "GALAXY_INCLUDES_ROOT", None)
+    monkeypatch.setattr(util, "_source_checkout", lambda: None)
+    monkeypatch.chdir(tmp_path)
+    assert util.config_directories_from_setting(str(plugins)) == [str(plugins)]
 
 
 def test_listify() -> None:
