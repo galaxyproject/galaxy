@@ -48,9 +48,12 @@ from galaxy.tool_util.verify import (
     verify,
     verify_job_metadata,
 )
+from galaxy.tool_util.verify._types import ToolTestDescriptionDict
 from galaxy.tool_util.verify.interactor import (
     discovered_output_name,
     prepare_request_params,
+    stage_request_in_history,
+    ToolTestDescription,
 )
 from galaxy.util import (
     asbool,
@@ -77,7 +80,6 @@ from galaxy_test.base.env import (
 from galaxy_test.base.populators import (
     Cat1Run,
     load_data_dict,
-    stage_inputs,
 )
 from galaxy_test.base.testcase import FunctionalTestCase
 
@@ -858,6 +860,21 @@ class UsesHistoryItemAssertions(NavigatesGalaxyMixin):
         assert hid_text == f"{hid}:", hid_text
 
 
+def _flat_state(state: dict[str, Any], prefix: str = "") -> dict[str, Any]:
+    """Flatten nested tool state to the keys of the tool form: ``cond|param`` and ``repeat_0|param``."""
+    flat: dict[str, Any] = {}
+    for key, value in state.items():
+        name = f"{prefix}{key}"
+        if isinstance(value, dict) and "src" not in value:
+            flat.update(_flat_state(value, f"{name}|"))
+        elif isinstance(value, list) and value and all(isinstance(v, dict) and "src" not in v for v in value):
+            for index, instance in enumerate(value):
+                flat.update(_flat_state(instance, f"{name}_{index}|"))
+        else:
+            flat[name] = value
+    return flat
+
+
 class RunsToolTests(NavigatesGalaxyMixin):
     """Mixin that drives tool execution through the browser form using tool test definitions."""
 
@@ -880,70 +897,30 @@ class RunsToolTests(NavigatesGalaxyMixin):
     # -- Data staging --
 
     def _stage_test_data(
-        self, test_def: dict, history_id: str, galaxy_interactor
+        self, test_def: ToolTestDescriptionDict, history_id: str, galaxy_interactor
     ) -> tuple[dict[str, int], set[str], dict[str, int]]:
-        """Stage test data files and collections using stage_inputs().
+        """Stage the test's datasets and collections the way the tool test interactor does.
 
         Returns (hid_map, required_filenames, collection_hid_map) where:
-        - hid_map maps filenames to HIDs for scalar data params
+        - hid_map maps filenames to HIDs for data params
         - required_filenames is the set of filenames from required_files
-        - collection_hid_map maps param keys to collection HIDs
+        - collection_hid_map maps flat param keys (``cond|param``, ``repeat_0|param``) to collection HIDs
         """
-        required_files = test_def.get("required_files", [])
-        inputs = test_def.get("inputs", {})
-        required_filenames = {f[0] for f in required_files}
+        required_filenames = {f[0] for f in test_def.get("required_files", [])}
+        staged_request = stage_request_in_history(galaxy_interactor, ToolTestDescription(test_def), history_id)
 
-        file_meta: dict[str, dict] = {}
-        for entry in required_files:
-            fname = entry[0]
-            if len(entry) > 1 and isinstance(entry[1], dict):
-                file_meta[fname] = entry[1]
-
-        job: dict = {}
-        filename_by_key: dict[str, str] = {}
-        collection_keys: set[str] = set()
-
-        for key, value in inputs.items():
-            raw = value[0] if isinstance(value, list) and len(value) == 1 else value
-            if isinstance(raw, dict) and raw.get("model_class") == "TestCollectionDef":
-                job[key] = self._convert_collection_def(raw, file_meta)
-                collection_keys.add(key)
-            elif isinstance(raw, str) and raw in required_filenames:
-                file_entry: dict = {"class": "File", "path": raw}
-                ftype = file_meta.get(raw, {}).get("ftype")
-                if ftype:
-                    file_entry["filetype"] = ftype
-                job[key] = file_entry
-                filename_by_key[key] = raw
-
-        if not job:
-            return {}, required_filenames, {}
-
-        staged_job, datasets = stage_inputs(
-            galaxy_interactor,
-            history_id,
-            job,
-            use_path_paste=False,
-            tool_or_workflow="tool",
-        )
-
-        dataset_id_to_hid = {ds["id"]: ds["hid"] for ds in datasets}
+        contents = self.api_get(f"histories/{history_id}/contents")
+        hids = {(item["history_content_type"], item["id"]): item["hid"] for item in contents}
         hid_map: dict[str, int] = {}
-        for key, ref in staged_job.items():
-            if key in collection_keys:
-                continue
-            filename = filename_by_key.get(key)
-            if filename and ref.get("id") in dataset_id_to_hid:
-                hid_map[filename] = dataset_id_to_hid[ref["id"]]
-
-        collection_hid_map: dict[str, int] = {}
-        if collection_keys:
-            contents = self.api_get(f"histories/{history_id}/contents?type=dataset_collection")
-            collection_id_to_hid = {item["id"]: item["hid"] for item in contents}
-            for key in collection_keys:
-                ref = staged_job.get(key, {})
-                if ref.get("id") in collection_id_to_hid:
-                    collection_hid_map[key] = collection_id_to_hid[ref["id"]]
+        for filename in required_filenames:
+            reference = galaxy_interactor.uploads.get(os.path.basename(filename))
+            if reference is not None:
+                hid_map[filename] = hids[("dataset", reference["id"])]
+        collection_hid_map = {
+            key: hids[("dataset_collection", value["id"])]
+            for key, value in _flat_state(staged_request).items()
+            if isinstance(value, dict) and value.get("src") == "hdca"
+        }
 
         for hid in hid_map.values():
             self.history_panel_wait_for_hid_ok(hid)
@@ -951,36 +928,6 @@ class RunsToolTests(NavigatesGalaxyMixin):
             self.history_panel_wait_for_hid_ok(hid)
 
         return hid_map, required_filenames, collection_hid_map
-
-    @staticmethod
-    def _convert_collection_def(coll_def: dict, file_meta: dict | None = None) -> dict:
-        """Convert a TestCollectionDef dict to a CWL-like collection job entry."""
-        file_meta = file_meta or {}
-        elements = []
-        for elem in coll_def["elements"]:
-            inner = elem["element_definition"]
-            if inner.get("model_class") == "TestCollectionDef":
-                converted = RunsToolTests._convert_collection_def(inner, file_meta)
-                converted["identifier"] = elem["element_identifier"]
-                elements.append(converted)
-            else:
-                file_entry: dict = {
-                    "identifier": elem["element_identifier"],
-                    "class": "File",
-                    "path": inner["value"],
-                }
-                ftype = file_meta.get(inner["value"], {}).get("ftype")
-                if ftype:
-                    file_entry["filetype"] = ftype
-                elements.append(file_entry)
-        result: dict = {
-            "class": "Collection",
-            "collection_type": coll_def["collection_type"],
-            "elements": elements,
-        }
-        if coll_def.get("name"):
-            result["name"] = coll_def["name"]
-        return result
 
     # -- Form filling --
 
