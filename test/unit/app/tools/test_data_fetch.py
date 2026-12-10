@@ -3,8 +3,19 @@ import json
 import os
 import shutil
 import tempfile
+import threading
+import time
 from base64 import b64encode
+from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import (
+    dataclass,
+    field,
+)
+from http.server import (
+    BaseHTTPRequestHandler,
+    ThreadingHTTPServer,
+)
 from shutil import rmtree
 from tempfile import mkdtemp
 from typing import (
@@ -1266,3 +1277,310 @@ def test_directory_uploads_refuse_checksums(tmp_path, checksum):
         result = _unnamed_output(execute_context)["elements"][0]
 
     assert "checksums are not supported" in result["error_message"]
+
+
+@pytest.mark.parametrize(
+    "max_parallel_downloads, url_count, expected_peak",
+    [
+        pytest.param(None, 3, 1, id="not-set-downloads-one-at-a-time"),
+        pytest.param(1, 3, 1, id="one-downloads-one-at-a-time"),
+        pytest.param(2, 4, 2, id="limit-below-url-count"),
+        pytest.param(4, 3, 3, id="limit-above-url-count"),
+        pytest.param(20, 16, 8, id="limit-clamped-to-eight"),
+    ],
+)
+def test_url_downloads_run_concurrently_up_to_the_limit(max_parallel_downloads, url_count, expected_peak):
+    files = {f"/{i}.txt": _ServedFile(f"file {i}\n".encode()) for i in range(url_count)}
+    with _serve_concurrently(files, hold_until_in_flight=expected_peak) as server:
+        with _execute_context(allow_localhost=True) as execute_context:
+            request: dict[str, Any] = {
+                "targets": [
+                    {
+                        "destination": {"type": "hdas"},
+                        "elements": [{"src": "url", "url": server.url(path)} for path in files],
+                    }
+                ]
+            }
+            if max_parallel_downloads is not None:
+                request["max_parallel_downloads"] = max_parallel_downloads
+            execute_context.execute_request(request)
+
+    assert server.peak_in_flight == expected_peak
+
+
+def test_parallel_downloads_keep_request_order_and_content():
+    files = {
+        # The first download finishes last, so completion order differs from request order.
+        "/a.txt": _ServedFile(b"content a\n", delay_seconds=0.3),
+        "/b.txt": _ServedFile(b"content b\n"),
+        "/c.txt": _ServedFile(b"content c\n"),
+    }
+    with _serve_concurrently(files, hold_until_in_flight=3) as server:
+        with _execute_context(allow_localhost=True) as execute_context:
+            local_path = os.path.join(execute_context.job_directory, "local.txt")
+            with open(local_path, "w") as f:
+                f.write("local content\n")
+            execute_context.execute_request(
+                {
+                    "max_parallel_downloads": 4,
+                    "targets": [
+                        {
+                            "destination": {"type": "hdas"},
+                            "elements": [
+                                {"src": "url", "url": server.url("/a.txt")},
+                                {"src": "path", "path": local_path},
+                                {"src": "url", "url": server.url("/b.txt")},
+                                {"src": "url", "url": server.url("/c.txt")},
+                            ],
+                        }
+                    ],
+                }
+            )
+            elements = _unnamed_output(execute_context)["elements"]
+            names_and_contents = [(element["name"], _read(element["filename"])) for element in elements]
+
+    assert names_and_contents == [
+        ("a.txt", "content a\n"),
+        ("local.txt", "local content\n"),
+        ("b.txt", "content b\n"),
+        ("c.txt", "content c\n"),
+    ]
+
+
+def test_parallel_downloads_fill_nested_collection_in_request_order():
+    files = {
+        "/s1_forward.txt": _ServedFile(b"s1 forward\n", delay_seconds=0.3),
+        "/s1_reverse.txt": _ServedFile(b"s1 reverse\n"),
+        "/s2_forward.txt": _ServedFile(b"s2 forward\n"),
+        "/s2_reverse.txt": _ServedFile(b"s2 reverse\n"),
+    }
+    with _serve_concurrently(files, hold_until_in_flight=4) as server:
+        with _execute_context(allow_localhost=True) as execute_context:
+            execute_context.execute_request(
+                {
+                    "max_parallel_downloads": 4,
+                    "targets": [
+                        {
+                            "destination": {"type": "hdca"},
+                            "collection_type": "list:paired",
+                            "elements": [
+                                {
+                                    "name": sample,
+                                    "elements": [
+                                        {"name": "forward", "src": "url", "url": server.url(f"/{sample}_forward.txt")},
+                                        {"name": "reverse", "src": "url", "url": server.url(f"/{sample}_reverse.txt")},
+                                    ],
+                                }
+                                for sample in ("s1", "s2")
+                            ],
+                        }
+                    ],
+                }
+            )
+            samples = _unnamed_output(execute_context)["elements"]
+            tree = [
+                (sample["name"], [(pair["name"], _read(pair["filename"])) for pair in sample["elements"]])
+                for sample in samples
+            ]
+
+    assert tree == [
+        ("s1", [("forward", "s1 forward\n"), ("reverse", "s1 reverse\n")]),
+        ("s2", [("forward", "s2 forward\n"), ("reverse", "s2 reverse\n")]),
+    ]
+
+
+@pytest.mark.parametrize("max_parallel_downloads", [1, 3])
+def test_failed_url_among_parallel_downloads_fails_only_its_dataset(max_parallel_downloads):
+    with _serve_concurrently(_ok_missing_ok_files(), hold_until_in_flight=1) as server:
+        with _execute_context(allow_localhost=True) as execute_context:
+            execute_context.execute_request(
+                {
+                    "max_parallel_downloads": max_parallel_downloads,
+                    "targets": [{"destination": {"type": "hdas"}, "elements": _url_elements(server)}],
+                }
+            )
+            elements = _unnamed_output(execute_context)["elements"]
+
+    missing_url = server.url("/missing.txt")
+    assert [element.get("state") for element in elements] == ["ok", None, "ok"]
+    assert elements[1]["error_message"] == _expected_404_error(missing_url)
+
+
+@pytest.mark.parametrize("max_parallel_downloads", [1, 3])
+def test_failed_url_among_parallel_downloads_fails_the_collection(max_parallel_downloads):
+    with _serve_concurrently(_ok_missing_ok_files(), hold_until_in_flight=1) as server:
+        with _execute_context(allow_localhost=True) as execute_context:
+            execute_context.execute_request(
+                {
+                    "max_parallel_downloads": max_parallel_downloads,
+                    "targets": [
+                        {
+                            "destination": {"type": "hdca"},
+                            "collection_type": "list",
+                            "elements": _url_elements(server),
+                        }
+                    ],
+                }
+            )
+            output = _unnamed_output(execute_context)
+
+    missing_url = server.url("/missing.txt")
+    assert output["elements"] is None
+    assert output["error_message"] == (
+        f"Failed to fetch collection element(s):\n\n- {_expected_404_error(missing_url)}"
+    )
+
+
+@pytest.mark.parametrize("max_parallel_downloads", [1, 3])
+def test_failed_url_among_parallel_downloads_with_allow_failed_collections(max_parallel_downloads):
+    with _serve_concurrently(_ok_missing_ok_files(), hold_until_in_flight=1) as server:
+        with _execute_context(allow_localhost=True) as execute_context:
+            execute_context.execute_request(
+                {
+                    "max_parallel_downloads": max_parallel_downloads,
+                    "allow_failed_collections": True,
+                    "targets": [
+                        {
+                            "destination": {"type": "hdca"},
+                            "collection_type": "list",
+                            "elements": _url_elements(server),
+                        }
+                    ],
+                }
+            )
+            output = _unnamed_output(execute_context)
+
+    missing_url = server.url("/missing.txt")
+    assert "error_message" not in output
+    assert [element.get("error_message") for element in output["elements"]] == [
+        None,
+        _expected_404_error(missing_url),
+        None,
+    ]
+
+
+def test_parallel_downloads_skip_deferred_urls():
+    files = {"/deferred.txt": _ServedFile(b"deferred\n"), "/fetched.txt": _ServedFile(b"fetched\n")}
+    with _serve_concurrently(files, hold_until_in_flight=1) as server:
+        with _execute_context(allow_localhost=True) as execute_context:
+            execute_context.execute_request(
+                {
+                    "max_parallel_downloads": 4,
+                    "targets": [
+                        {
+                            "destination": {"type": "hdas"},
+                            "elements": [
+                                {"src": "url", "url": server.url("/deferred.txt"), "deferred": True},
+                                {"src": "url", "url": server.url("/fetched.txt")},
+                            ],
+                        }
+                    ],
+                }
+            )
+            states = [element["state"] for element in _unnamed_output(execute_context)["elements"]]
+
+    assert states == ["deferred", "ok"]
+    assert server.requested_paths == ["/fetched.txt"]
+
+
+def _ok_missing_ok_files() -> dict[str, "_ServedFile"]:
+    return {
+        "/first.txt": _ServedFile(b"first\n"),
+        "/missing.txt": _ServedFile(b"Not Found", status=404),
+        "/third.txt": _ServedFile(b"third\n"),
+    }
+
+
+def _url_elements(server: "_ConcurrencyRecordingServer") -> list[dict[str, Any]]:
+    return [{"src": "url", "url": server.url(path)} for path in ("/first.txt", "/missing.txt", "/third.txt")]
+
+
+def _expected_404_error(url: str) -> str:
+    return f"Failed to fetch url: 404 Client Error: Not Found for url: {url} ({url})"
+
+
+def _read(path: str) -> str:
+    with open(path) as f:
+        return f.read()
+
+
+# How long a request waits for the expected number of concurrent requests before it is served anyway.
+CONCURRENCY_WAIT_SECONDS = 3.0
+# After the expected number is reached, requests stay open this long, so a request over the limit is counted too.
+CONCURRENCY_GRACE_SECONDS = 0.1
+
+
+@dataclass
+class _ServedFile:
+    body: bytes
+    status: int = 200
+    delay_seconds: float = 0.0
+
+
+@dataclass
+class _ConcurrencyRecordingServer:
+    """Serves fixed files concurrently and records the peak number of requests open at once.
+
+    Each request is held until ``hold_until_in_flight`` requests are open (or a timeout passes),
+    so downloads that really run in parallel reach that peak however slowly their threads start.
+    """
+
+    files: dict[str, _ServedFile] = field(repr=False)
+    hold_until_in_flight: int
+    base_url: str = field(default="", repr=False)
+    peak_in_flight: int = 0
+    requested_paths: list[str] = field(default_factory=list)
+    _in_flight: int = field(default=0, repr=False)
+    _condition: threading.Condition = field(default_factory=threading.Condition, repr=False)
+
+    def url(self, path: str) -> str:
+        return f"{self.base_url}{path}"
+
+    def serve(self, path: str) -> _ServedFile:
+        with self._condition:
+            self.requested_paths.append(path)
+            self._in_flight += 1
+            self.peak_in_flight = max(self.peak_in_flight, self._in_flight)
+            self._condition.notify_all()
+            reached = self._condition.wait_for(
+                lambda: self._in_flight >= self.hold_until_in_flight, timeout=CONCURRENCY_WAIT_SECONDS
+            )
+        try:
+            if reached:
+                time.sleep(CONCURRENCY_GRACE_SECONDS)
+            served = self.files[path]
+            time.sleep(served.delay_seconds)
+            return served
+        finally:
+            with self._condition:
+                self._in_flight -= 1
+
+
+@contextmanager
+def _serve_concurrently(
+    files: dict[str, _ServedFile], hold_until_in_flight: int
+) -> Iterator[_ConcurrencyRecordingServer]:
+    recorder = _ConcurrencyRecordingServer(files=files, hold_until_in_flight=hold_until_in_flight)
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            served = recorder.serve(self.path)
+            self.send_response(served.status)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(len(served.body)))
+            self.end_headers()
+            self.wfile.write(served.body)
+
+        def log_message(self, format: str, *args: Any) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.daemon_threads = True
+    recorder.base_url = f"http://127.0.0.1:{server.server_address[1]}"
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield recorder
+    finally:
+        server.shutdown()
+        server.server_close()
