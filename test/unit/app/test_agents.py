@@ -76,6 +76,7 @@ from galaxy.agents.custom_tool import (
 from galaxy.agents.registry import build_default_registry
 from galaxy.agents.tools import SimplifiedToolRecommendationResult
 from galaxy.managers.agents import AgentService
+from galaxy.tool_util.deps.image_references import ContainerAllowlist
 from galaxy.tool_util.deps.mulled.recommend import (
     ContainerRecommendation,
     MatchQuality,
@@ -228,6 +229,7 @@ class TestAgentUnitMocked:
             config=self.mock_config,
             get_agent=agent_registry.get_agent,
             job_manager=None,
+            container_allowlist=ContainerAllowlist(["*"]),
         )
 
     def test_agent_config_fallback_chain(self):
@@ -478,6 +480,12 @@ class TestAgentUnitMocked:
         assert deps.get_capability_blurb is not None
         assert deps.get_capability_blurb("history") == HistoryAgent.capability_blurb
         assert deps.get_capability_blurb("nonexistent") is None
+
+    def test_agent_service_wires_container_allowlist(self):
+        allowlist = ContainerAllowlist(["quay.io/biocontainers/*"])
+        self.mock_trans.app.dynamic_tool_manager.container_allowlist = allowlist
+        service = AgentService(config=self.mock_config, job_manager=self.mock_job_manager, registry=agent_registry)
+        assert service.create_dependencies(self.mock_trans, self.mock_user).container_allowlist is allowlist
 
     def test_router_prompt_lists_enabled_capabilities_and_limitation(self):
         """The composed router prompt states the limitation and lists enabled blurbs."""
@@ -3034,6 +3042,7 @@ class TestAgentUnitLiveLLM:
             config=self.mock_config,
             get_agent=agent_registry.get_agent,
             job_manager=None,
+            container_allowlist=ContainerAllowlist(["*"]),
         )
 
     @pytest.mark.asyncio
@@ -3206,6 +3215,7 @@ class TestCustomToolAgentReflection:
             config=self.mock_config,
             get_agent=agent_registry.get_agent,
             job_manager=None,
+            container_allowlist=ContainerAllowlist(["*"]),
         )
 
     @pytest.mark.asyncio
@@ -3845,6 +3855,7 @@ class TestAgentConsistencyLiveLLM:
             config=mock_config,
             get_agent=agent_registry.get_agent,
             job_manager=None,
+            container_allowlist=ContainerAllowlist(["*"]),
         )
 
     @pytest.mark.asyncio
