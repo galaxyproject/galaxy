@@ -421,12 +421,16 @@ class ToolDataTable(Dictifiable):
 
     def reload_from_files(self) -> int:
         new_version = self._update_version()
-        merged_info = self._merged_load_info
-        self.__init__(*self._load_info[0], **self._load_info[1])  # type: ignore[misc]
-        self._update_version(version=new_version)
-        for tool_data_table_class, load_info in merged_info:
-            self.merge_tool_data_table(tool_data_table_class(*load_info[0], **load_info[1]), allow_duplicates=False)
-        return self._update_version()
+        # Load into a new instance and swap its state in at the end: other threads
+        # (job preparation, data manager hooks) read this table while the queue
+        # worker reloads it and must not see it empty or partially loaded.
+        reloaded = self.__class__(*self._load_info[0], **self._load_info[1])
+        reloaded._update_version(version=new_version)
+        for tool_data_table_class, load_info in self._merged_load_info:
+            reloaded.merge_tool_data_table(tool_data_table_class(*load_info[0], **load_info[1]), allow_duplicates=False)
+        reloaded._update_version()
+        self.__dict__ = reloaded.__dict__
+        return self._loaded_content_version
 
 
 class TabularToolDataTable(ToolDataTable):
