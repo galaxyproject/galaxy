@@ -6,6 +6,8 @@ from typing import (
     cast,
 )
 
+from sqlalchemy import select
+
 from galaxy import model
 from galaxy.app_unittest_utils.galaxy_mock import MockApp
 from galaxy.jobs.handler import JobHandlerQueue
@@ -41,8 +43,10 @@ def _deliver(server_name: str, job_handler: str, **runner_params: str) -> tuple[
     updates: list[str] = []
     cast(Any, runner)._job_state = lambda job, job_wrapper: job_wrapper
     cast(Any, runner)._update_job_state_for_status = lambda job_state, status, full_status=None: updates.append(status)
-    runner._PulsarJobRunner__async_update({"job_id": str(job.id), "status": "complete"})  # type: ignore[attr-defined]
-    return updates, queue.wrapped, job.handler
+    job_id = job.id
+    runner._PulsarJobRunner__async_update({"job_id": str(job_id), "status": "complete"})  # type: ignore[attr-defined]
+    # The update releases the session, which detaches ``job``.
+    return updates, queue.wrapped, app.model.session.scalar(select(model.Job.handler).where(model.Job.id == job_id))
 
 
 def test_relay_update_is_left_to_the_owning_handler():
