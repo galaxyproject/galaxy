@@ -107,6 +107,8 @@ class TestAdminResendActivationEmail(integration_util.IntegrationTestCase):
         config["activation_grace_period"] = 3
         config["email_from"] = "galaxy-noreply@example.com"
         config["smtp_server"] = f"mock_emails_to_path://{cls.email_directory}/email.json"
+        # Emailed links are only qualified when instance_access_url is set; otherwise they carry just the path.
+        config["instance_access_url"] = "https://galaxy.example.org"
 
     def test_resend_activation_includes_qualified_link(self):
         user = self._setup_user("resend-activation@test.gx")
@@ -120,5 +122,6 @@ class TestAdminResendActivationEmail(integration_util.IntegrationTestCase):
         match = re.search(r"(https?://[^/\s]+/user/activate\?[^\s]+)", email["body"])
         assert match, f"No qualified activation link found in email body:\n{email['body']}"
         link = match.group(1)
+        assert link.startswith("https://galaxy.example.org/user/activate?")
         assert "activation_token=" in link
         assert "email=" in link
