@@ -586,11 +586,11 @@ def get_image_metric(
     metric_name = attributes.get("metric", DEFAULT_METRIC)
     pin_labels = _parse_label_list(attributes.get("pin_labels", DEFAULT_PIN_LABELS))
     metrics = {
-        "mae": lambda arr1, arr2: numpy.abs(arr1 - arr2).mean(),
-        # Convert to float before squaring to prevent overflows
-        "mse": lambda arr1, arr2: numpy.square((arr1 - arr2).astype(float)).mean(),
-        "rms": lambda arr1, arr2: math.sqrt(numpy.square((arr1 - arr2).astype(float)).mean()),
-        "fro": lambda arr1, arr2: numpy.linalg.norm((arr1 - arr2).reshape(1, -1), "fro"),
+        # Convert to float before subtraction to prevent over-/underflows
+        "mae": lambda arr1, arr2: numpy.abs(arr1.astype(float) - arr2.astype(float)).mean(),
+        "mse": lambda arr1, arr2: numpy.square(arr1.astype(float) - arr2.astype(float)).mean(),
+        "rms": lambda arr1, arr2: math.sqrt(numpy.square(arr1.astype(float) - arr2.astype(float)).mean()),
+        "fro": lambda arr1, arr2: numpy.linalg.norm((arr1.astype(float) - arr2.astype(float)).reshape(1, -1), "fro"),
         "iou": lambda arr1, arr2: 1 - intersection_over_union(arr1, arr2, pin_labels),
     }
     try:
