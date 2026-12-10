@@ -88,7 +88,6 @@ export function generateToolInstallationRequestNotification(): ToolInstallationR
                 },
             ],
             workflow_id: null,
-            workflow_name: null,
             additional_remarks: null,
             requester_email: "requester@example.com",
         },

@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { BLink } from "bootstrap-vue";
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 
 import type { ToolInstallationRequestNotificationContent } from "@/api/notifications";
+import { getWorkflowInfo } from "@/api/workflows";
 import { toolLabel, toolRepositoryLabel } from "@/components/Notifications/toolInstallationRequest";
 
 import GButton from "@/components/BaseComponents/GButton.vue";
@@ -18,6 +19,28 @@ const showAllTools = ref(false);
 
 /** Fold the list only when that hides more than one tool, or the button would take the space it saves. */
 const collapsible = computed(() => props.content.tools.length > COLLAPSED_TOOL_COUNT + 1);
+
+/** Name of the requested workflow; until it loads, or if it cannot be loaded, the link shows the workflow id. */
+const workflowName = ref<string>();
+
+watch(
+    () => props.content.workflow_id,
+    async (workflowId) => {
+        workflowName.value = undefined;
+        if (!workflowId) {
+            return;
+        }
+        try {
+            const workflow = await getWorkflowInfo(workflowId);
+            if (props.content.workflow_id === workflowId) {
+                workflowName.value = workflow.name;
+            }
+        } catch {
+            // A deleted or no longer accessible workflow is still identified by its id.
+        }
+    },
+    { immediate: true },
+);
 
 const visibleTools = computed(() =>
     collapsible.value && !showAllTools.value ? props.content.tools.slice(0, COLLAPSED_TOOL_COUNT) : props.content.tools,
@@ -36,7 +59,7 @@ const visibleTools = computed(() =>
             <template v-if="props.content.workflow_id">
                 {{ props.content.requester_email ? " for workflow " : "For workflow "
                 }}<RouterLink :to="`/workflows/run?id=${props.content.workflow_id}`">{{
-                    props.content.workflow_name || props.content.workflow_id
+                    workflowName || props.content.workflow_id
                 }}</RouterLink>
             </template>
         </p>

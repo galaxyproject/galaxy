@@ -26114,9 +26114,8 @@ export interface components {
          * ToolInstallationRequestNotificationContent
          * @description A tool installation request as delivered to its recipients.
          *
-         *     Adds the fields the server stamps at submission, so the admin's
-         *     notification card can say who asked and for which workflow before listing
-         *     the tools.
+         *     Adds ``requester_email``, taken from the authenticated submitter, so the
+         *     admin's notification card can name and contact the requester.
          */
         ToolInstallationRequestNotificationContent: {
             /**
@@ -26144,11 +26143,6 @@ export interface components {
              * @description Encoded ID of the workflow requiring these tools, if applicable.
              */
             workflow_id?: string | null;
-            /**
-             * Workflow name
-             * @description Name of the workflow referenced by ``workflow_id`` at the time of the request.
-             */
-            workflow_name?: string | null;
         };
         /** ToolLandingRequest */
         ToolLandingRequest: {

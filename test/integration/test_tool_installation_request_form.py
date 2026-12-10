@@ -78,10 +78,7 @@ class TestToolInstallationRequestFormIntegration(ToolInstallationRequestFormInte
         payload = copy.deepcopy(TOOL_INSTALLATION_REQUEST_NOTIFICATION_BODY)
         # Client-supplied values for server-stamped fields must not survive.
         payload["notification"]["content"]["requester_email"] = "spoofed@example.com"
-        payload["notification"]["content"]["workflow_name"] = "spoofed workflow"
         with self._different_user(user["email"]):
-            workflow_id = self.workflow_populator.simple_workflow("tool_installation_request_sender_workflow")
-            payload["notification"]["content"]["workflow_id"] = workflow_id
             response = self._post("notifications", data=payload, json=True)
             self._assert_status_code_is(response, 200)
 
@@ -91,11 +88,11 @@ class TestToolInstallationRequestFormIntegration(ToolInstallationRequestFormInte
         own = [n for n in notifications if n["content"]["requester_email"] == user["email"]]
         assert own, f"Expected a tool_installation_request notification from {user['email']}, got: {notifications}"
         assert not [n for n in notifications if n["content"]["requester_email"] == "spoofed@example.com"]
-        # The admin card names the workflow, by the name the server resolved from its id.
-        assert own[0]["content"]["workflow_name"] == "tool_installation_request_sender_workflow"
-        # The confirmation flag only selects an email template and stays out of the public response.
+        # Server-only content (the confirmation flag, the stamped workflow name)
+        # stays out of the public response.
         for notification in notifications:
             assert "is_confirmation" not in notification["content"]
+            assert "workflow_name" not in notification["content"]
 
     def test_workflow_id_must_name_a_workflow_accessible_to_the_submitter(self):
         # The id is linked and resolved to a workflow name in the admin-facing

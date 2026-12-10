@@ -326,9 +326,8 @@ class ToolInstallationRequestCreateContent(Model):
 class ToolInstallationRequestNotificationContent(ToolInstallationRequestCreateContent):
     """A tool installation request as delivered to its recipients.
 
-    Adds the fields the server stamps at submission, so the admin's
-    notification card can say who asked and for which workflow before listing
-    the tools.
+    Adds ``requester_email``, taken from the authenticated submitter, so the
+    admin's notification card can name and contact the requester.
     """
 
     requester_email: str | None = Field(
@@ -336,26 +335,23 @@ class ToolInstallationRequestNotificationContent(ToolInstallationRequestCreateCo
         title="Requester email",
         description="Email address of the user who made the request.",
     )
-    workflow_name: str | None = Field(
-        None,
-        title="Workflow name",
-        description="Name of the workflow referenced by ``workflow_id`` at the time of the request.",
-    )
-
-    @field_validator("workflow_name", mode="before")
-    @classmethod
-    def _sanitize_workflow_name(cls, value: Any) -> Any:
-        return _sanitize_single_line(value) if isinstance(value, str) else value
 
 
 class StoredToolInstallationRequestContent(ToolInstallationRequestNotificationContent):
     """A tool installation request as persisted.
 
     ``is_confirmation`` selects the confirmation email template for the
-    submitter's copy.
+    submitter's copy; ``workflow_name`` is the referenced workflow's name at
+    submission time, so rendering needs no database lookup.
     """
 
     is_confirmation: bool = False
+    workflow_name: str | None = None
+
+    @field_validator("workflow_name", mode="before")
+    @classmethod
+    def _sanitize_workflow_name(cls, value: Any) -> Any:
+        return _sanitize_single_line(value) if isinstance(value, str) else value
 
 
 NotificationContentField = Field(

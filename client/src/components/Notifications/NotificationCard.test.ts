@@ -4,9 +4,10 @@ import { getLocalVue } from "@tests/vitest/helpers";
 import { mount, RouterLinkStub, type VueWrapper } from "@vue/test-utils";
 import flushPromises from "flush-promises";
 import { type Pinia, setActivePinia } from "pinia";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { nextTick } from "vue";
 
+import { HttpResponse, useServerMock } from "@/api/client/__mocks__";
 import type { StorageOperationNotification, ToolCompletionNotification } from "@/api/notifications";
 import {
     generateMessageNotification,
@@ -32,6 +33,8 @@ vi.mock("@/onload/loadConfig", async (importOriginal) => ({
 }));
 
 const localVue = getLocalVue(true);
+
+const { server, http } = useServerMock();
 
 async function mountComponent(
     component: object,
@@ -279,11 +282,21 @@ describe("Notifications categories", () => {
                 requested_version: `1.${index}+galaxy0`,
             }));
             notification.content.workflow_id = "encoded-workflow-id-abc";
-            notification.content.workflow_name = "RNA-seq paired-end";
             notification.content.requester_email = "jane@example.org";
             notification.content.additional_remarks = "Needed for the course.";
             return notification;
         }
+
+        beforeEach(() => {
+            server.use(
+                http.get("/api/workflows/{workflow_id}", ({ params, response }) => {
+                    if (params.workflow_id !== "encoded-workflow-id-abc") {
+                        return response("4XX").json({ err_msg: "Not found", err_code: 404 }, { status: 404 });
+                    }
+                    return response.untyped(HttpResponse.json({ id: params.workflow_id, name: "RNA-seq paired-end" }));
+                }),
+            );
+        });
 
         function description(wrapper: VueWrapper, notificationId: string) {
             return wrapper.find(`#g-card-description-${notificationId}`);
@@ -306,6 +319,16 @@ describe("Notifications categories", () => {
             expect(workflowLink.props("to")).toBe("/workflows/run?id=encoded-workflow-id-abc");
             expect(workflowLink.text()).toBe("RNA-seq paired-end");
             expect(wrapper.find("a[href='mailto:jane@example.org']").exists()).toBe(true);
+        });
+
+        it("names the workflow by its id when it cannot be loaded", async () => {
+            const notification = workflowToolRequest(2);
+            notification.content.workflow_id = "deleted-workflow-id";
+            const wrapper = await mountComponent(NotificationCard, { notification });
+
+            expect(wrapper.find(".tool-request-summary").text()).toBe(
+                "Requested by jane@example.org for workflow deleted-workflow-id",
+            );
         });
 
         it("shows a tool shed tool compactly, keeping the full repository id in its tooltip", async () => {
