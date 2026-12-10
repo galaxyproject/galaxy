@@ -1,4 +1,4 @@
-"""Only the owning handler acts on a status update that pulsar-relay delivers to every handler."""
+"""Which handler acts on a Pulsar status update, and which updates it ignores."""
 
 from types import SimpleNamespace
 from typing import (
@@ -24,8 +24,10 @@ class _JobQueue(JobHandlerQueue):
         return cast(Any, SimpleNamespace(job=job, job_destination=None))
 
 
-def _deliver(server_name: str, job_handler: str, **runner_params: str) -> tuple[list[str], list[int], str | None]:
-    """Deliver a ``complete`` status for a job owned by ``job_handler`` to a handler named ``server_name``.
+def _deliver(
+    server_name: str, job_handler: str, state: str = model.Job.states.RUNNING, **runner_params: str
+) -> tuple[list[str], list[int], str | None]:
+    """Deliver a ``complete`` status for a job in ``state`` owned by ``job_handler`` to a handler named ``server_name``.
 
     Returns the status updates acted on, the ids of the jobs wrapped, and the job's handler afterwards.
     """
@@ -33,6 +35,7 @@ def _deliver(server_name: str, job_handler: str, **runner_params: str) -> tuple[
     app.config.server_name = server_name
     job = model.Job()
     job.handler = job_handler
+    job.state = state
     app.model.session.add(job)
     app.model.session.commit()
     queue = _JobQueue(app.model.session)
@@ -66,3 +69,13 @@ def test_amqp_update_is_handled_by_whichever_handler_receives_it():
     assert len(wrapped) == 1
     # The terminal message reached this handler only, so it claims the job for startup recovery.
     assert handler == "handler_1"
+
+
+def test_repeated_complete_update_for_finished_job_is_ignored():
+    # Pulsar publishes the update again when Galaxy did not acknowledge it, possibly after handling it.
+    updates, wrapped, handler = _deliver(
+        "handler_1", "handler_0", state=model.Job.states.OK, amqp_url="amqp://guest:guest@localhost:5672//"
+    )
+    assert updates == []
+    assert wrapped == []
+    assert handler == "handler_0"
