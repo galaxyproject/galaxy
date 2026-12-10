@@ -3,6 +3,7 @@ import type { IconDefinition } from "font-awesome-6";
 import { faNetworkWired } from "font-awesome-6";
 import { computed, ref } from "vue";
 
+import type { EventTargetTemplateSummaries } from "@/api/eventTargets";
 import type { FileSourceTemplateSummaries } from "@/api/fileSources";
 import type { ObjectStoreTemplateSummaries } from "@/api/objectStores.templates";
 import type { BreadcrumbItem } from "@/components/Common/index";
@@ -31,7 +32,7 @@ const props = defineProps<{
     breadcrumbItems: BreadcrumbItem[];
     optionTypes: Record<string, SourceOptionType>;
     validFilters: Record<string, ValidFilter<any>>;
-    templates: FileSourceTemplateSummaries | ObjectStoreTemplateSummaries;
+    templates: FileSourceTemplateSummaries | EventTargetTemplateSummaries | ObjectStoreTemplateSummaries;
     showBadges?: boolean;
 }>();
 

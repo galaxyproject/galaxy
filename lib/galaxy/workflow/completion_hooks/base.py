@@ -17,7 +17,10 @@ from typing import (
 from galaxy.structured_app import MinimalManagerApp
 
 if TYPE_CHECKING:
-    from galaxy.model import WorkflowInvocationCompletion
+    from galaxy.model import (
+        User,
+        WorkflowInvocationCompletion,
+    )
 
 
 class WorkflowCompletionHookError(Exception):
@@ -60,8 +63,8 @@ class WorkflowCompletionHook(ABC):
         """
         self.app = app
 
-    def validate_config(self, config: Any) -> None:
-        """Validate submitted configuration before creating an invocation.
+    def validate_config(self, config: Any, user: "User | None") -> None:
+        """Validate submitted configuration before creating an invocation for ``user``.
 
         Hooks may raise RequestParameterInvalidException for invalid configuration.
         The default accepts any configuration for compatibility with existing hooks.
