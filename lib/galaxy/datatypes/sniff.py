@@ -3,6 +3,7 @@ File format detector
 """
 
 import bz2
+import codecs
 import gzip
 import io
 import logging
@@ -638,7 +639,10 @@ class FilePrefix:
             try:
                 contents_header_bytes = f.read(SNIFF_PREFIX_BYTES)
                 truncated = len(contents_header_bytes) == SNIFF_PREFIX_BYTES
-                contents_header = contents_header_bytes.decode("utf-8")
+                # A truncated prefix may end inside a multibyte character: leave that partial character out.
+                contents_header = codecs.getincrementaldecoder("utf-8")().decode(
+                    contents_header_bytes, final=not truncated
+                )
             finally:
                 f.close()
         except UnicodeDecodeError as e:
