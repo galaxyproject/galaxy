@@ -547,6 +547,30 @@ class TestHistoryContentsApi(ApiTestCase):
             self._assert_status_code_is(owner.put(set_edit_url, json=rename), 200)
             assert owner.get(dataset_url).json()["name"] == "renamed"
 
+    @requires_new_user
+    def test_edit_form_refuses_purged_dataset(self):
+        email = "purged-dataset-edit@test.galaxyproject.org"
+        with self._different_user(email):
+            history_id = self.dataset_populator.new_history()
+            hda = self.dataset_populator.new_dataset(history_id, wait=True)
+            self.dataset_populator.delete_dataset(history_id, hda["id"], purge=True, wait_for_purge=True)
+        set_edit_url = urllib.parse.urljoin(self.url, "dataset/set_edit")
+        rename = {"dataset_id": hda["id"], "operation": "attributes", "name": "renamed", "info": "", "dbkey": "?"}
+        change_datatype = {"dataset_id": hda["id"], "operation": "datatype", "datatype": "tabular"}
+        with self._browser_session(email) as session:
+            get_edit_response = session.get(
+                urllib.parse.urljoin(self.url, "dataset/get_edit"), params={"dataset_id": hda["id"]}
+            )
+            rename_response = session.put(set_edit_url, json=rename)
+            change_datatype_response = session.put(set_edit_url, json=change_datatype)
+        purged_error = (400, "The dataset you are attempting to edit has been purged.")
+        assert (get_edit_response.status_code, get_edit_response.json().get("err_msg")) == purged_error
+        assert (rename_response.status_code, rename_response.json().get("err_msg")) == purged_error
+        assert (change_datatype_response.status_code, change_datatype_response.json().get("err_msg")) == purged_error
+        with self._different_user(email):
+            details = self.dataset_populator.get_history_dataset_details(history_id, content_id=hda["id"])
+        assert (details["name"], details["extension"]) == (hda["name"], "txt")
+
     def test_rename_dataset(self, history_id):
         dataset = self.dataset_populator.new_dataset(history_id, wait=True)
         self.dataset_populator.rename_dataset(dataset["id"])

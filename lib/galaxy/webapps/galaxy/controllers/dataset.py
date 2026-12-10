@@ -429,6 +429,8 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
         if not self.hda_manager.is_owner(data, trans.user, current_history=trans.history, trans=trans):
             trans.log_event(f"User attempted to edit a dataset they do not own (encoded: {dataset_id}, decoded: {id}).")
             return None, self.message_exception(trans, "The dataset id is invalid.")
+        if data.purged or data.dataset.purged:
+            return None, self.message_exception(trans, "The dataset you are attempting to edit has been purged.")
         if data.history.user and not data.dataset.has_manage_permissions_roles(trans.app.security_agent):
             # Permission setting related to DATASET_MANAGE_PERMISSIONS was broken for a period of time,
             # so it is possible that some Datasets have no roles associated with the DATASET_MANAGE_PERMISSIONS
