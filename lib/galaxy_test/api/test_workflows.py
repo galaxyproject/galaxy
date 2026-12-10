@@ -31,6 +31,7 @@ from galaxy.util.unittest_utils import (
     skip_if_github_down,
     skip_if_workflowhub_down,
 )
+from galaxy.util.unittest_utils.test_http_server import ResponseGate
 from galaxy_test.base import rules_test_data
 from galaxy_test.base.api_asserts import assert_error_message_contains
 from galaxy_test.base.api_mixins import (
@@ -9915,13 +9916,19 @@ test_data:
             assert [job["state"] for job in tool_step["jobs"]] == ["ok", "ok"], tool_step
 
     def _fetch_slow_auto_hdas(
-        self, history_id: str, test_http_server, body: str = "chr1\t147962192\t147962580\n"
+        self,
+        history_id: str,
+        test_http_server,
+        body: str = "chr1\t147962192\t147962580\n",
+        gate: ResponseGate | None = None,
     ) -> list[dict[str, Any]]:
+        # Without a gate, the uploads take a few seconds.
         urls = [
             test_http_server.get_url(
                 remote_url="https://raw.githubusercontent.com/galaxyproject/galaxy/release_26.0/test-data/1.bed",
                 body=body,
-                sleep_ms=3000,
+                sleep_ms=3000 if gate is None else 0,
+                gate=gate,
             )
             for _ in range(2)
         ]
@@ -10983,23 +10990,29 @@ test_data:
         # The step creates its output collections and is then delayed, because the datatypes of
         # the collection input are not resolved yet. Its jobs are created once they are, and get
         # tabular inputs. The collection of out_tabular must not be filtered out on 'auto'.
+        gate = ResponseGate()
         with self.dataset_populator.test_history() as history_id:
-            slow_hdas = self._fetch_slow_auto_hdas(history_id, test_http_server, body="a\tb\nc\td\n")
-            create_response = self._post(
-                "dataset_collections",
-                {
-                    "history_id": history_id,
-                    "instance_type": "history",
-                    "collection_type": "list",
-                    "copy_elements": True,
-                    "element_identifiers": [
-                        {"name": f"element{i}", "src": "hda", "id": hda["id"]} for i, hda in enumerate(slow_hdas)
-                    ],
-                },
-                json=True,
-            )
-            self._assert_status_code_is(create_response, 200)
-            workflow_id = self.workflow_populator.upload_yaml_workflow("""
+            try:
+                slow_hdas = self._fetch_slow_auto_hdas(history_id, test_http_server, body="a\tb\nc\td\n", gate=gate)
+                # Copy the uploads while their job downloads them, so after the job is set up.
+                assert gate.requested.wait(60), "The upload job did not request its source"
+                create_response = self._post(
+                    "dataset_collections",
+                    {
+                        "history_id": history_id,
+                        "instance_type": "history",
+                        "collection_type": "list",
+                        "copy_elements": True,
+                        "element_identifiers": [
+                            {"name": f"element{i}", "src": "hda", "id": hda["id"]} for i, hda in enumerate(slow_hdas)
+                        ],
+                    },
+                    json=True,
+                )
+                self._assert_status_code_is(create_response, 200)
+                input_hdca = create_response.json()
+                assert [element["object"]["file_ext"] for element in input_hdca["elements"]] == ["auto", "auto"]
+                workflow_id = self.workflow_populator.upload_yaml_workflow("""
 class: GalaxyWorkflow
 inputs:
   input_list:
@@ -11012,11 +11025,26 @@ steps:
       input_1: input_list
       input_2: input_list
 """)
-            invocation_response = self.workflow_populator.invoke_workflow(
-                workflow_id, history_id=history_id, inputs={"0": {"src": "hdca", "id": create_response.json()["id"]}}
-            )
-            self._assert_status_code_is(invocation_response, 200)
-            invocation_id = invocation_response.json()["id"]
+                invocation_response = self.workflow_populator.invoke_workflow(
+                    workflow_id, history_id=history_id, inputs={"0": {"src": "hdca", "id": input_hdca["id"]}}
+                )
+                self._assert_status_code_is(invocation_response, 200)
+                invocation_id = invocation_response.json()["id"]
+
+                def tool_step_with_outputs():
+                    invocation = self.workflow_populator.get_invocation(invocation_id, step_details=True)
+                    for step in invocation["steps"]:
+                        if step["order_index"] == 1 and step["output_collections"]:
+                            return step
+                    return None
+
+                # The step is scheduled while its inputs are still 'auto', creates its output
+                # collections and is delayed until they are resolved.
+                tool_step = wait_on(tool_step_with_outputs, "the tool step to create its output collections")
+                assert tool_step["jobs"] == [], tool_step
+                assert sorted(tool_step["output_collections"]) == ["out_tabular", "out_txt"], tool_step
+            finally:
+                gate.released.set()
             self.workflow_populator.wait_for_invocation(workflow_id, invocation_id)
             invocation = self.workflow_populator.get_invocation(invocation_id, step_details=True)
             tool_step = next(step for step in invocation["steps"] if step["order_index"] == 1)
@@ -11029,6 +11057,10 @@ steps:
                 history_id, content_id=out_tabular_id, assert_ok=False
             )
             assert all(element["object"] for element in out_tabular["elements"]), out_tabular
+            # The copies made while the upload ran get the datatype it found.
+            input_hdca = self._get(f"histories/{history_id}/contents/dataset_collections/{input_hdca['id']}").json()
+            input_exts = [element["object"]["file_ext"] for element in input_hdca["elements"]]
+            assert input_exts == ["tabular", "tabular"], input_hdca
 
     @skip_without_tool("cat")
     def test_run_rename_on_mapped_over_collection(self):
@@ -13067,6 +13099,66 @@ steps:
         r = self._post("workflows", files={"archive_file": io.StringIO(invalid_collection_type)})
         assert r.status_code == 400
         assert "Invalid collection type:" in r.json()["err_msg"]
+
+    @skip_without_tool("__SAMPLE_SHEET_TO_TABULAR__")
+    def test_run_workflow_with_sample_sheet_still_being_fetched(self, history_id, test_http_server):
+        if test_http_server.is_remote:
+            pytest.skip("needs the local test HTTP server to hold the fetch open")
+        wf = """class: GalaxyWorkflow
+inputs:
+  sample_sheet_input:
+    type: collection
+    collection_type: sample_sheet
+steps:
+  sample_sheet_to_tabular:
+    tool_id: __SAMPLE_SHEET_TO_TABULAR__
+    in:
+      input: sample_sheet_input
+"""
+        workflow_id = self.workflow_populator.upload_yaml_workflow(wf)
+        elements = [
+            {
+                "src": "url",
+                "url": test_http_server.get_url(
+                    remote_url=f"https://example.org/{identifier}.txt",
+                    body=f"{identifier} content\n",
+                    sleep_ms=10000,
+                ),
+                "name": identifier,
+                "ext": "txt",
+            }
+            for identifier in ("sample1", "sample2")
+        ]
+        payload = {
+            "history_id": history_id,
+            "targets": [
+                {
+                    "destination": {"type": "hdca"},
+                    "collection_type": "sample_sheet",
+                    "name": "fetched sample sheet",
+                    "column_definitions": [{"type": "int", "name": "replicate", "optional": False}],
+                    "rows": {"sample1": [1], "sample2": [2]},
+                    "elements": elements,
+                }
+            ],
+        }
+        fetch_response = self.dataset_populator.fetch(payload, wait=False)
+        self._assert_status_code_is(fetch_response, 200)
+        hdca_id = fetch_response.json()["output_collections"][0]["id"]
+        hdca = self.dataset_populator.get_history_collection_details(history_id, content_id=hdca_id)
+        assert hdca["populated_state"] == "new"
+
+        invocation_id = self.workflow_populator.invoke_workflow_and_assert_ok(
+            workflow_id,
+            history_id=history_id,
+            inputs={"sample_sheet_input": {"src": "hdca", "id": hdca_id}},
+            inputs_by="name",
+        )
+        self.workflow_populator.wait_for_invocation_and_jobs(history_id, workflow_id, invocation_id)
+        invocation = self.workflow_populator.get_invocation(invocation_id, step_details=True)
+        tabular_output = invocation["steps"][1]["outputs"]["output"]
+        content = self.dataset_populator.get_history_dataset_content(history_id, dataset_id=tabular_output["id"])
+        assert content == "sample1\t1\nsample2\t2\n"
 
     @skip_without_tool("multi_data_optional")
     def test_invalid_sample_sheet_definitions_rejected(self):

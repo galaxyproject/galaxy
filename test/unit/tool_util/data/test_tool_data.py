@@ -5,6 +5,7 @@ import pytest
 
 from galaxy.tool_util.data import (
     DataTableColumnMismatch,
+    TabularToolDataTable,
     tool_data_table_config_sources,
     ToolDataTableConfigSource,
     ToolDataTableManager,
@@ -158,6 +159,32 @@ def test_merging_tables_preserves_distinct_rows_with_known_value(tmp_path, caplo
     # reloading re-applies the same merge rules
     table.reload_from_files()
     assert table.data == expected_data
+
+
+def test_reload_keeps_live_table_complete(merged_tdt_manager, monkeypatch):
+    # Other threads (job preparation serializing the tables, data manager
+    # hooks reading ``filenames``) read a table while the queue worker
+    # reloads it; they must never see a partially loaded table.
+    table = merged_tdt_manager["testbeta"]
+    filenames = set(table.filenames)
+    data = list(table.data)
+    assert len(filenames) == 2
+    assert len(data) == 2
+    observed = []
+    parse_file_fields = TabularToolDataTable.parse_file_fields
+
+    def observing_parse_file_fields(self, *args, **kwd):
+        observed.append((set(table.filenames), list(table.data)))
+        return parse_file_fields(self, *args, **kwd)
+
+    monkeypatch.setattr(TabularToolDataTable, "parse_file_fields", observing_parse_file_fields)
+    merged_tdt_manager.reload_tables("testbeta")
+    assert len(observed) == 2
+    for observed_filenames, observed_data in observed:
+        assert observed_filenames == filenames
+        assert observed_data == data
+    assert set(table.filenames) == filenames
+    assert table.data == data
 
 
 def test_to_json(merged_tdt_manager, tmp_path):

@@ -18,6 +18,7 @@ import type GModal from "@/components/BaseComponents/GModal.vue";
 import { testDatatypesMapper } from "@/components/Datatypes/test_fixtures";
 import { Services } from "@/components/Workflow/services";
 import { getWorkflowFull } from "@/components/Workflow/workflows.services";
+import { resetMockConfig, setMockConfig } from "@/composables/__mocks__/config";
 import { getAppRoot } from "@/onload/loadConfig";
 import { useDatatypesMapperStore } from "@/stores/datatypesMapperStore";
 import { useUndoRedoStore } from "@/stores/undoRedoStore";
@@ -34,7 +35,9 @@ import StateUpgradeModal from "./StateUpgradeModal.vue";
 import ActivityBar from "@/components/ActivityBar/ActivityBar.vue";
 import GFormInput from "@/components/BaseComponents/Form/GFormInput.vue";
 import GAlert from "@/components/BaseComponents/GAlert.vue";
+import GButtonComponent from "@/components/BaseComponents/GButton.vue";
 import ChangesIndicator from "@/components/Common/ChangesIndicator.vue";
+import MarkdownEditor from "@/components/Markdown/MarkdownEditor.vue";
 import NodeInspector from "@/components/Workflow/Editor/NodeInspector.vue";
 import ReadmeEditor from "@/components/Workflow/Editor/ReadmeEditor.vue";
 import WorkflowAttributes from "@/components/Workflow/Editor/WorkflowAttributes.vue";
@@ -51,6 +54,7 @@ const GET_APP_ROOT_PREFIX = "prefix/" as const;
 (ActivityBar as unknown as { name?: string }).name = "ActivityBar";
 (WorkflowGraph as unknown as { name?: string }).name = "WorkflowGraph";
 (ChangesIndicator as unknown as { name?: string }).name = "ChangesIndicator";
+(MarkdownEditor as unknown as { name?: string }).name = "MarkdownEditor";
 
 const localVue = getLocalVue();
 
@@ -120,6 +124,7 @@ vi.mock("./modules/services");
 vi.mock("@/onload/loadConfig");
 vi.mock("./modules/utilities");
 vi.mock("@/components/Workflow/workflows.services");
+vi.mock("@/composables/config");
 
 const { server, http } = useServerMock();
 
@@ -1045,6 +1050,60 @@ describe("Index", () => {
             await flushPromises();
 
             expect(mockPush).toHaveBeenCalledWith("/workflows/edit");
+        });
+    });
+
+    describe("AI report button", () => {
+        const AI_REPORT_TITLE = "Generate AI GalaxyAI report based on the workflow and its expected results";
+
+        beforeEach(() => {
+            resetMockConfig();
+        });
+
+        /** Mounts the editor with the report editor open, rendering its `buttons` slot. */
+        async function mountReportEditor() {
+            const testingPinia = createTestingPinia({ createSpy: vi.fn, stubActions: false });
+            setActivePinia(testingPinia);
+            useDatatypesMapperStore().datatypesMapper = testDatatypesMapper;
+
+            const wrapper = shallowMount(Index as object, {
+                propsData: {
+                    workflowId: "workflow_id",
+                    initialVersion: 1,
+                    workflowTags: [],
+                    workflows: [],
+                    toolbox: [],
+                },
+                global: localVue,
+                pinia: testingPinia,
+                stubs: {
+                    ...editorStubs(),
+                    MarkdownEditor: { template: `<div><slot name="buttons" /></div>` },
+                },
+            });
+            await flushPromises();
+            (wrapper.findComponent(activityBarStub).vm as unknown as { activeSideBar: string }).activeSideBar =
+                "workflow-editor-report";
+            await nextTick();
+            return wrapper;
+        }
+
+        function reportButtonTitles(wrapper: VueWrapper) {
+            return wrapper.findAllComponents(GButtonComponent).map((b) => b.attributes("title"));
+        }
+
+        it("shows the AI report button when an LLM is configured", async () => {
+            setMockConfig({ llm_api_configured: true });
+            const wrapper = await mountReportEditor();
+            expect(reportButtonTitles(wrapper)).toContain(AI_REPORT_TITLE);
+        });
+
+        it("hides the AI report button when no LLM is configured", async () => {
+            setMockConfig({ llm_api_configured: false });
+            const wrapper = await mountReportEditor();
+            // The report editor's other buttons still render.
+            expect(reportButtonTitles(wrapper)).toContain("Return to Workflow");
+            expect(reportButtonTitles(wrapper)).not.toContain(AI_REPORT_TITLE);
         });
     });
 });

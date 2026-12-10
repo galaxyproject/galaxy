@@ -63,6 +63,18 @@ test_tools = integration_util.integration_tool_runner(
 )
 
 
+def test_records_job_script_metrics(instance):
+    populator = DatasetPopulator(instance.galaxy_interactor)
+    with populator.test_history() as history_id:
+        dataset = populator.new_dataset(history_id, content="ABC", wait=True)
+        response = populator.run_tool("cat1", {"input1": {"src": "hda", "id": dataset["id"]}}, history_id)
+        job_id = response["jobs"][0]["id"]
+        populator.wait_for_job(job_id, assert_ok=True)
+        metrics = {(m["plugin"], m["name"]) for m in populator._get(f"/api/jobs/{job_id}/metrics", admin=True).json()}
+    # Written by the job script into the job's metadata directory on the Pulsar side.
+    assert ("core", "runtime_seconds") in metrics
+
+
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads files without read permission, so the copy wouldn't fail")
 def test_failed_directory_output_copy_fails_job(instance):
     populator = DatasetPopulator(instance.galaxy_interactor)

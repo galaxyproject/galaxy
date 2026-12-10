@@ -19,7 +19,7 @@ the email is sent:
 - variant                   The notification variant indicates the level of importance of the notification (i.e. info, warning, urgent)
 - content                   The message payload
   - subject                 The message subject
-  - content                 The message content in HTML (converted from Markdown)
+  - message                 The message content in HTML (converted from Markdown)
 - galaxy_url                The URL to the Galaxy instance (i.e. https://usegalaxy.*)
 
 Template begins here >>>>>>
@@ -39,16 +39,15 @@ Template begins here >>>>>>
       <br><br>
     </p>
 
-    <p style="font-size: 12pt;">
-      <strong>Subject:</strong> 
+    <div style="font-size: 12pt;">
+      <strong>Subject:</strong>
       <br>
       {{ content['subject'] }}
       <br><br>
       <strong>Message:</strong>
       <br>
       {{ content['message'] | safe }}
-      <br><br>
-    </p>
+    </div>
     
     <p style="font-size: 12pt;">
       Thank you for using Galaxy!

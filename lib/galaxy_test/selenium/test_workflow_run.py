@@ -6,6 +6,7 @@ from typing import (
 )
 from uuid import uuid4
 
+import pytest
 import yaml
 from selenium.webdriver.common.by import By
 from selenium.webdriver.common.keys import Keys
@@ -518,6 +519,62 @@ class TestWorkflowRun(SeleniumTestCase, UsesHistoryItemAssertions, RunsWorkflows
         sample_sheet.collection_created_message.wait_for_present()
         self.workflow_run_submit()
         self._expect_chipseq_table(history_id, 18)
+
+    @selenium_test
+    @managed_history
+    def test_collection_input_sample_sheet_selected_while_importing(self):
+        if self.test_http_server.is_remote:
+            pytest.skip("needs the local test HTTP server to hold the fetch open")
+        history_id = self.current_history_id()
+        workflow_id = self.workflow_populator.upload_yaml_workflow("""
+class: GalaxyWorkflow
+inputs:
+  input1:
+    type: collection
+    collection_type: sample_sheet
+    column_definitions:
+    - type: string
+      name: condition
+      default_value: treatment
+      optional: false
+steps:
+  as_table:
+    tool_id: __SAMPLE_SHEET_TO_TABULAR__
+    in:
+      input: input1
+""")
+        urls = [
+            self.test_http_server.get_url(
+                remote_url=f"https://example.org/{identifier}.txt",
+                body=f"{identifier} content\n",
+                content_type="text/plain",
+                sleep_ms=10000,
+            )
+            for identifier in ("sample1", "sample2")
+        ]
+        self.workflow_run_with_id(workflow_id)
+        workflow_run = self.components.workflow_run
+        input = workflow_run.input._(label="input1")
+        input.upload.wait_for_and_click()
+        sample_sheet = workflow_run.input.sample_sheet
+        sample_sheet._.wait_for_present()
+        sample_sheet.data_import_source_from(source="pasted_table").wait_for_and_click()
+        sample_sheet.wizard_next_button.wait_for_and_click()
+        sample_sheet.paste_table_textarea.wait_for_and_send_keys("\n".join(urls))
+        sample_sheet.wizard_next_button.wait_for_and_click()
+        self.sleep_for(self.wait_types.UX_RENDER)
+        sample_sheet.wizard_next_button.wait_for_and_click()
+
+        sample_sheet.collection_importing_message.wait_for_present()
+        self.screenshot("workflow_run_sample_sheet_selected_while_importing")
+        collection = self.dataset_populator.get_history_collection_details(history_id, hid=1)
+        assert collection["populated_state"] == "new"
+        assert input.selected_value.wait_for_visible().text.endswith(collection["name"])
+        self.workflow_run_submit()
+
+        self.history_panel_wait_for_hid_ok(4)
+        contents = self.dataset_populator.get_history_dataset_content(history_id, hid=4)
+        assert contents.splitlines() == ["sample1\ttreatment", "sample2\ttreatment"], contents
 
     def _expect_chipseq_table(self, history_id: str, hid: int):
         self.history_panel_wait_for_hid_ok(hid)

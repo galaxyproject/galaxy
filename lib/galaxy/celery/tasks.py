@@ -503,7 +503,9 @@ def setup_fetch_data(
     request_json.write_text(json.loads(request_json_value))
     mini_job_wrapper.setup_external_metadata(
         output_fnames=mini_job_wrapper.job_io.get_output_fnames(),
-        set_extension=True,
+        # The fetch has not run, so an output without a datatype would get 'data'. Keep 'auto' until the
+        # job finishes: a workflow step waits for it, and copies made in the meantime get the sniffed datatype.
+        set_extension=False,
         tmp_dir=mini_job_wrapper.working_directory,
         # We don't want to overwrite metadata that was copied over in init_meta(), as per established behavior
         kwds={"overwrite": False},
