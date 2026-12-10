@@ -20,7 +20,6 @@ from galaxy.schema.schema import (
     ExportObjectType,
     ModelStoreFormat,
 )
-from galaxy.schema.states import InvocationState
 from galaxy.schema.tasks import (
     RequestUser,
     WriteInvocationTo,
@@ -28,15 +27,9 @@ from galaxy.schema.tasks import (
 from galaxy.workflow.completion_hooks.base import WorkflowCompletionHook
 
 if TYPE_CHECKING:
-    from galaxy.model import (
-        User,
-        WorkflowInvocationCompletion,
-    )
+    from galaxy.model import WorkflowInvocationCompletion
 
 log = logging.getLogger(__name__)
-
-# Invocations in these states have partial results, which are not exported.
-PARTIAL_INVOCATION_STATES = (InvocationState.FAILED, InvocationState.CANCELLING, InvocationState.CANCELLED)
 
 
 class ExportToFileSourceHook(WorkflowCompletionHook):
@@ -64,7 +57,7 @@ class ExportToFileSourceHook(WorkflowCompletionHook):
 
     plugin_type = "export_to_file_source"
 
-    def validate_config(self, config: Any, user: "User | None") -> None:
+    def validate_config(self, config: Any) -> None:
         if not isinstance(config, dict):
             raise RequestParameterInvalidException("export_to_file_source configuration must be an object")
         target_uri = config.get("target_uri")
@@ -185,9 +178,7 @@ class ExportToFileSourceHook(WorkflowCompletionHook):
 
     def is_applicable(self, completion: "WorkflowInvocationCompletion") -> bool:
         """
-        Only export if requested in on_complete and configuration is present,
-        and the invocation was not failed or cancelled, which would export
-        partial results.
+        Only export if requested in on_complete and configuration is present.
 
         Args:
             completion: The completion record.
@@ -196,8 +187,5 @@ class ExportToFileSourceHook(WorkflowCompletionHook):
             True if export was requested and configuration is present.
         """
         invocation = completion.workflow_invocation
-        if invocation.state in PARTIAL_INVOCATION_STATES:
-            log.info("Not exporting invocation %d, it is %s", invocation.id, invocation.state)
-            return False
         # Configuration is embedded in the on_complete action object
         return self._get_export_config(invocation) is not None

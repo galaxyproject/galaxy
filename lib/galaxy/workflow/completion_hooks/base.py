@@ -17,21 +17,7 @@ from typing import (
 from galaxy.structured_app import MinimalManagerApp
 
 if TYPE_CHECKING:
-    from galaxy.model import (
-        User,
-        WorkflowInvocationCompletion,
-    )
-
-
-class WorkflowCompletionHookError(Exception):
-    """A hook did not run. The message is shown with the invocation's completion, so it must suit its users.
-
-    Permanent errors are not retried.
-    """
-
-    def __init__(self, message: str, *, permanent: bool = False):
-        super().__init__(message)
-        self.permanent = permanent
+    from galaxy.model import WorkflowInvocationCompletion
 
 
 class WorkflowCompletionHook(ABC):
@@ -63,8 +49,8 @@ class WorkflowCompletionHook(ABC):
         """
         self.app = app
 
-    def validate_config(self, config: Any, user: "User | None") -> None:
-        """Validate submitted configuration before creating an invocation for ``user``.
+    def validate_config(self, config: Any) -> None:
+        """Validate submitted configuration before creating an invocation.
 
         Hooks may raise RequestParameterInvalidException for invalid configuration.
         The default accepts any configuration for compatibility with existing hooks.
@@ -81,8 +67,7 @@ class WorkflowCompletionHook(ABC):
         operations without blocking the main application.
 
         Should be idempotent - may be called multiple times for the
-        same completion. Raise WorkflowCompletionHookError to report why the
-        hook did not run, and whether trying again could help.
+        same completion.
 
         Args:
             completion: The completion record with invocation details.

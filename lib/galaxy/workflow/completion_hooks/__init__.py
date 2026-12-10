@@ -22,10 +22,7 @@ from typing import (
 import galaxy.workflow.completion_hooks
 from galaxy.structured_app import MinimalManagerApp
 from galaxy.util import plugin_config
-from galaxy.workflow.completion_hooks.base import (
-    WorkflowCompletionHook,
-    WorkflowCompletionHookError,
-)
+from galaxy.workflow.completion_hooks.base import WorkflowCompletionHook
 
 if TYPE_CHECKING:
     from galaxy.model import WorkflowInvocationCompletion
@@ -33,7 +30,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 # Re-export WorkflowCompletionHook for backwards compatibility
-__all__ = ["WorkflowCompletionHook", "WorkflowCompletionHookError", "WorkflowCompletionHookRegistry"]
+__all__ = ["WorkflowCompletionHook", "WorkflowCompletionHookRegistry"]
 
 
 class WorkflowCompletionHookRegistry:
@@ -100,7 +97,7 @@ class WorkflowCompletionHookRegistry:
 
         return None
 
-    def execute_hook(self, name: str, completion: "WorkflowInvocationCompletion") -> None:
+    def execute_hook(self, name: str, completion: "WorkflowInvocationCompletion") -> bool:
         """
         Execute a specific hook.
 
@@ -108,14 +105,14 @@ class WorkflowCompletionHookRegistry:
             name: The name of the hook to execute.
             completion: The completion record.
 
-        Raises:
-            WorkflowCompletionHookError: If the hook did not run. Unexpected errors are logged
-                and reported without their details, which may not suit users.
+        Returns:
+            True if executed successfully (or not applicable),
+            False if hook not found or execution failed.
         """
         hook = self.get_hook(name)
         if not hook:
             log.warning("Hook '%s' not found or not enabled", name)
-            raise WorkflowCompletionHookError(f"Completion action '{name}' is not available", permanent=True)
+            return False
 
         if not hook.is_applicable(completion):
             log.debug(
@@ -123,28 +120,20 @@ class WorkflowCompletionHookRegistry:
                 name,
                 completion.workflow_invocation_id,
             )
-            return  # Not an error, just not applicable
+            return True  # Not an error, just not applicable
 
-        log.info(
-            "Executing hook '%s' for invocation %d",
-            name,
-            completion.workflow_invocation_id,
-        )
         try:
-            hook.execute(completion)
-        except WorkflowCompletionHookError as e:
-            log.warning(
-                "Hook '%s' for invocation %d did not run%s: %s",
+            log.info(
+                "Executing hook '%s' for invocation %d",
                 name,
                 completion.workflow_invocation_id,
-                ", permanently" if e.permanent else "",
-                e,
             )
-            raise
-        except Exception as e:
+            hook.execute(completion)
+            return True
+        except Exception:
             log.exception(
                 "Error executing hook '%s' for invocation %d",
                 name,
                 completion.workflow_invocation_id,
             )
-            raise WorkflowCompletionHookError("Unexpected error, see the Galaxy server log") from e
+            return False

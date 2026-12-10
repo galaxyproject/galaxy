@@ -4,7 +4,6 @@ import type { IconDefinition } from "font-awesome-6";
 import { computed, watch } from "vue";
 
 import type { UserConcreteObjectStoreModel } from "@/api";
-import type { EventTargetTemplateSummary } from "@/api/eventTargets";
 import type { FileSourceTemplateSummary } from "@/api/fileSources";
 import type { ObjectStoreTemplateSummary } from "@/api/objectStores.templates";
 import type { CardAction } from "@/components/Common/GCard.types";
@@ -15,11 +14,7 @@ import GCard from "@/components/Common/GCard.vue";
 import LoadingSpan from "@/components/LoadingSpan.vue";
 import QuotaUsageBar from "@/components/User/DiskUsage/Quota/QuotaUsageBar.vue";
 
-type SourceOption =
-    | FileSourceTemplateSummary
-    | EventTargetTemplateSummary
-    | ObjectStoreTemplateSummary
-    | UserConcreteObjectStoreModel;
+type SourceOption = FileSourceTemplateSummary | ObjectStoreTemplateSummary | UserConcreteObjectStoreModel;
 
 type OptionType = {
     icon: IconDefinition;

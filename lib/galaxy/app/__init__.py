@@ -38,7 +38,6 @@ from galaxy.config import GalaxyAppConfiguration
 from galaxy.config_watchers import ConfigWatchers
 from galaxy.datatypes.registry import Registry
 from galaxy.di import Container
-from galaxy.event_targets.templates import ConfiguredEventTargetTemplates
 from galaxy.exceptions import ConfigurationError
 from galaxy.files import (
     ConfiguredFileSources,
@@ -56,10 +55,6 @@ from galaxy.managers.change_events import ChangeEventPublisher
 from galaxy.managers.citations import CitationsManager
 from galaxy.managers.collections import DatasetCollectionManager
 from galaxy.managers.dbkeys import GenomeBuilds
-from galaxy.managers.event_target_instances import (
-    EventTargetInstancesManager,
-    EventTargetsConfig,
-)
 from galaxy.managers.file_source_instances import (
     FileSourceInstancesManager,
     UserDefinedFileSourcesConfig,
@@ -910,14 +905,6 @@ class GalaxyManagerApplication(MinimalManagerApp, MinimalGalaxyApplication):
         )
         self.file_sources = self._register_singleton(ConfiguredFileSources, file_sources)
         self._register_singleton(FileSourceInstancesManager)
-
-        # User defined event targets
-        event_target_templates = ConfiguredEventTargetTemplates.from_app_config(
-            self.config, vault_configured=vault_configured
-        )
-        self._register_singleton(ConfiguredEventTargetTemplates, event_target_templates)
-        self._register_singleton(EventTargetsConfig, EventTargetsConfig.from_app_config(self.config))
-        self._register_singleton(EventTargetInstancesManager)
 
         # Load security policy.
         self.security_agent = self.model.security_agent

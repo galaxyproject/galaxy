@@ -24,7 +24,6 @@ from galaxy.model import (
     LibraryDataset,
     LibraryDatasetDatasetAssociation,
     WorkflowInvocation,
-    WorkflowInvocationCompletionWatch,
     WorkflowRequestInputParameter,
     WorkflowRequestStepState,
 )
@@ -614,8 +613,6 @@ def workflow_run_config_to_request(
     workflow_invocation.history = run_config.target_history
     workflow_invocation.state = WorkflowInvocation.states.NEW
     workflow_invocation.on_complete = run_config.on_complete
-    if run_config.on_complete:
-        workflow_invocation.completion_watch = WorkflowInvocationCompletionWatch()
     ensure_object_added_to_session(workflow_invocation, object_in_session=run_config.target_history)
 
     def add_parameter(name: str, value: str, type: WorkflowRequestInputParameter.types) -> None:

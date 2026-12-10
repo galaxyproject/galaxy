@@ -163,12 +163,10 @@ class InvokeWorkflowPayload(GetTargetHistoryPayload):
         None,
         title="On Complete Actions",
         description=(
-            "List of actions to execute when the workflow invocation completes, fails or is cancelled, "
-            "once the jobs it created have finished. "
+            "List of actions to execute when the workflow invocation completes. "
             "Each action is an object with the action name as key and configuration as value. "
             "Available actions: 'send_notification' (notify user, no config required), "
-            "'export_to_file_source' (export results, requires target_uri), "
-            "'send_event' (send an event to one of your event targets, requires target, the target's UUID). "
+            "'export_to_file_source' (export results, requires target_uri). "
             "Example: [{'send_notification': {}}, {'export_to_file_source': {"
             "'target_uri': 'gxfiles://my_storage/exports/', 'format': 'rocrate.zip'}}]"
         ),

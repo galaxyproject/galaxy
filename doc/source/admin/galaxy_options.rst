@@ -950,32 +950,6 @@
 :Type: seq
 
 
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-``event_target_templates_config_file``
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-:Description:
-    Configured user event target templates configuration file. Users
-    create event targets from these templates, for Galaxy to send
-    events to, such as the completion of a workflow invocation that
-    asked for the send_event action.
-    The value of this option will be resolved with respect to
-    <config_dir>.
-:Default: ``event_target_templates.yml``
-:Type: str
-
-
-~~~~~~~~~~~~~~~~~~~~~~~~~~
-``event_target_templates``
-~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-:Description:
-    Configured user event target templates embedded into Galaxy's
-    config.
-:Default: ``None``
-:Type: seq
-
-
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 ``user_config_templates_use_saved_configuration``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

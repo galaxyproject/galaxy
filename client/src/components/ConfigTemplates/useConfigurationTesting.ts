@@ -56,11 +56,8 @@ export function useConfigurationTesting() {
     };
 }
 
-type CreateTestUrl =
-    | "/api/object_store_instances/test"
-    | "/api/file_source_instances/test"
-    | "/api/event_target_instances/test";
-type CreateUrl = "/api/object_store_instances" | "/api/file_source_instances" | "/api/event_target_instances";
+type CreateTestUrl = "/api/object_store_instances/test" | "/api/file_source_instances/test";
+type CreateUrl = "/api/object_store_instances" | "/api/file_source_instances";
 
 export function useConfigurationTemplateCreation<T extends TemplateSummary, R>(
     what: string,
@@ -122,10 +119,7 @@ export function useConfigurationTemplateCreation<T extends TemplateSummary, R>(
     };
 }
 
-type TestInstanceUrl =
-    | "/api/file_source_instances/{uuid}/test"
-    | "/api/object_store_instances/{uuid}/test"
-    | "/api/event_target_instances/{uuid}/test";
+type TestInstanceUrl = "/api/file_source_instances/{uuid}/test" | "/api/object_store_instances/{uuid}/test";
 
 export function useInstanceTesting<R extends Instance>(testUrl: TestInstanceUrl) {
     const showTestResults = ref(false);
@@ -161,14 +155,8 @@ export function useInstanceTesting<R extends Instance>(testUrl: TestInstanceUrl)
     };
 }
 
-type TestUpdateUrl =
-    | "/api/object_store_instances/{uuid}/test"
-    | "/api/file_source_instances/{uuid}/test"
-    | "/api/event_target_instances/{uuid}/test";
-type UpdateUrl =
-    | "/api/object_store_instances/{uuid}"
-    | "/api/file_source_instances/{uuid}"
-    | "/api/event_target_instances/{uuid}";
+type TestUpdateUrl = "/api/object_store_instances/{uuid}/test" | "/api/file_source_instances/{uuid}/test";
+type UpdateUrl = "/api/object_store_instances/{uuid}" | "/api/file_source_instances/{uuid}";
 type UpdatePayload = ReturnType<typeof editFormDataToPayload> | ReturnType<typeof upgradeFormDataToPayload>;
 
 /** The test-then-save flow edit and upgrade share, with a force option when the test fails. */

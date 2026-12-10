@@ -841,18 +841,6 @@ galaxy:
   # Configured user file source templates embedded into Galaxy's config.
   #file_source_templates: null
 
-  # Configured user event target templates configuration file. Users
-  # create event targets from these templates, for Galaxy to send events
-  # to, such as the completion of a workflow invocation that asked for
-  # the send_event action.
-  # The value of this option will be resolved with respect to
-  # <config_dir>.
-  #event_target_templates_config_file: event_target_templates.yml
-
-  # Configured user event target templates embedded into Galaxy's
-  # config.
-  #event_target_templates: null
-
   # User defined object stores and file sources are saved in the
   # database with their last valid configuration. It may be the case
   # that the admin changes file source and object store templates over

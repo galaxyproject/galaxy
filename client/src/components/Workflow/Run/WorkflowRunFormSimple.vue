@@ -22,7 +22,6 @@ import { usePanels } from "@/composables/usePanels";
 import { useUserMultiToolCredentials } from "@/composables/userMultiToolCredentials";
 import { useWorkflowInstance } from "@/composables/useWorkflowInstance";
 import { provideScopedWorkflowStores } from "@/composables/workflowStores";
-import { useEventTargetInstancesStore } from "@/stores/eventTargetInstancesStore";
 import { useHistoryStore } from "@/stores/historyStore";
 import { useToolsServiceCredentialsDefinitionsStore } from "@/stores/toolsServiceCredentialsDefinitionsStore";
 import { useUserStore } from "@/stores/userStore";
@@ -107,21 +106,6 @@ const showExportWizard = ref(false);
 const exportOnCompleteConfig = ref<WriteStoreToPayload | null>(null);
 
 const { hasWritable: hasWritableFileSources } = useFileSources({ exclude: ["rdm"] });
-
-const eventTargetInstancesStore = useEventTargetInstancesStore();
-eventTargetInstancesStore.fetchInstances();
-const eventTargetOptions = computed(() =>
-    eventTargetInstancesStore.getInstances
-        .filter((target) => target.active && !target.hidden && !target.purged)
-        .map((target) => ({ value: target.uuid, text: target.name })),
-);
-const eventTargetUuid = ref<string | null>(null);
-const eventTargetEnabled = computed({
-    get: () => eventTargetUuid.value !== null,
-    set: (value: boolean) => {
-        eventTargetUuid.value = value ? (eventTargetOptions.value[0]?.value ?? null) : null;
-    },
-});
 
 const showGraph = computed(() => showRightPanel.value === "graph");
 const showHelp = computed(() => showRightPanel.value === "help");
@@ -485,9 +469,6 @@ async function onExecute() {
     if (exportOnCompleteConfig.value) {
         onCompleteActions.push({ export_to_file_source: exportOnCompleteConfig.value });
     }
-    if (eventTargetUuid.value) {
-        onCompleteActions.push({ send_event: { target: eventTargetUuid.value } });
-    }
 
     const data: Record<string, any> = {
         replacement_dict: replacementParams,
@@ -685,22 +666,6 @@ onBeforeMount(() => {
                                     <span class="fa fa-edit" />
                                 </GButton>
                             </span>
-                        </div>
-                    </div>
-
-                    <!-- Send an event on completion -->
-                    <div v-if="eventTargetOptions.length > 0" class="settings-row">
-                        <GCheckbox v-model="eventTargetEnabled" switch>Send an event when complete</GCheckbox>
-                        <div v-if="eventTargetUuid" class="settings-detail">
-                            <select
-                                v-model="eventTargetUuid"
-                                class="form-control form-control-sm"
-                                aria-label="Event target"
-                                data-test-id="event-target-select">
-                                <option v-for="option in eventTargetOptions" :key="option.value" :value="option.value">
-                                    {{ option.text }}
-                                </option>
-                            </select>
                         </div>
                     </div>
 
