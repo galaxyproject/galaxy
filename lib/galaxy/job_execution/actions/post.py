@@ -110,7 +110,8 @@ class EmailAction(DefaultJobAction):
     @staticmethod
     def _send(app, job, completed):
         history_id_encoded = app.security.encode_id(job.history_id)
-        link = f"{app.config.galaxy_infrastructure_url}/histories/view?id={history_id_encoded}"
+        base_url = (app.config.instance_access_url or app.config.galaxy_infrastructure_url).rstrip("/")
+        link = f"{base_url}/histories/view?id={history_id_encoded}"
         subject = f"Galaxy job completion notification from history '{job.history.name}'"
         body = (
             f"{completed} as of {datetime.datetime.now().strftime('%H:%M')}. "
@@ -122,9 +123,7 @@ class EmailAction(DefaultJobAction):
         # Mapped over jobs reach their invocation step through their implicit collection jobs.
         if invocation_step := job.effective_workflow_invocation_step:
             invocation_id_encoded = app.security.encode_id(invocation_step.workflow_invocation_id)
-            link_invocation = (
-                f"{app.config.galaxy_infrastructure_url}/workflows/invocations/report?id={invocation_id_encoded}"
-            )
+            link_invocation = f"{base_url}/workflows/invocations/report?id={invocation_id_encoded}"
             body += f"\n\nWorkflow Invocation Report:\n{link_invocation}"
         send_mail(app.config.email_from, job.get_user_email(), subject, body, app.config)
 

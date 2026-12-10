@@ -11,6 +11,7 @@ from typing import (
     Any,
     Optional,
 )
+from urllib.parse import urlparse
 
 from markupsafe import escape
 from sqlalchemy import (
@@ -55,7 +56,10 @@ from galaxy.structured_app import (
     BasicSharedApp,
     MinimalManagerApp,
 )
-from galaxy.util import now
+from galaxy.util import (
+    instance_url_for,
+    now,
+)
 from galaxy.util.hash_util import new_secure_hash_v2
 
 log = logging.getLogger(__name__)
@@ -64,13 +68,25 @@ PASSWORD_RESET_TEMPLATE = """
 To reset your Galaxy password for the instance at %s use the following link,
 which will expire %s.
 
-%s%s
+%s
 
 If you did not make this request, no action is necessary on your part, though
 you may want to notify an administrator.
 
 If you're having trouble using the link when clicking it from email client, you
 can also copy and paste it into your browser.
+"""
+PASSWORD_RESET_PATH_TEMPLATE = """
+To reset your Galaxy password for the instance at %s open the following
+address on your Galaxy server, which will expire %s.
+
+%s
+
+Put your Galaxy server's scheme and host name, such as https://galaxy.example.org,
+in front of it.
+
+If you did not make this request, no action is necessary on your part, though
+you may want to notify an administrator.
 """
 TXT_ACTIVATION_EMAIL_TEMPLATE_RELPATH = "mail/activation-email.txt"
 HTML_ACTIVATION_EMAIL_TEMPLATE_RELPATH = "mail/activation-email.html"
@@ -554,17 +570,16 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
         Send the verification email containing the activation link to the user's email.
         """
         activation_token = self.__get_activation_token(trans, email)
-        activation_link = trans.url_builder(
-            "/user/activate",
-            activation_token=activation_token,
-            email=escape(email),
-            qualified=True,
-        )
+        params = {"activation_token": activation_token, "email": escape(email)}
+        # Without instance_access_url send a path: the request host is client-controlled.
+        activation_link = instance_url_for(
+            self._instance_access_url(), "/user/activate", **params
+        ) or trans.url_builder("/user/activate", **params)
         template_context = {
             "name": escape(username),
             "user_email": escape(email),
             "date": now().strftime("%D"),
-            "hostname": trans.request.host,
+            "hostname": self._instance_hostname() or "this Galaxy server",
             "activation_url": activation_link,
             "terms_url": self.app.config.terms_url,
             "contact_email": self.app.config.error_email_to,
@@ -615,11 +630,15 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
         else:
             reset_user, prt = self.get_reset_token(trans, email)
             if prt:
-                reset_url = trans.url_builder("/login/start", token=prt.token)
-                body = PASSWORD_RESET_TEMPLATE % (
-                    trans.app.config.hostname,
+                # Without instance_access_url send a path: the request host is client-controlled.
+                reset_url = instance_url_for(self._instance_access_url(), "/login/start", token=prt.token)
+                template = PASSWORD_RESET_TEMPLATE
+                if reset_url is None:
+                    reset_url = trans.url_builder("/login/start", token=prt.token)
+                    template = PASSWORD_RESET_PATH_TEMPLATE
+                body = template % (
+                    self._instance_hostname() or trans.app.config.hostname,
                     prt.expiration_time.strftime(trans.app.config.pretty_datetime_format),
-                    trans.request.host,
                     reset_url,
                 )
                 subject = "Galaxy Password Reset"
@@ -633,6 +652,15 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
                     return f"Failed to submit email. Please contact the administrator: {util.unicodify(e)}"
         if not reset_user:
             log.warning(f"Failed to produce password reset token. User with email '{email}' not found.")
+        return None
+
+    def _instance_access_url(self) -> Optional[str]:
+        # The Tool Shed shares this manager and has no instance_access_url option.
+        return getattr(self.app.config, "instance_access_url", None)
+
+    def _instance_hostname(self) -> Optional[str]:
+        if instance_access_url := self._instance_access_url():
+            return urlparse(instance_access_url).netloc or None
         return None
 
     def get_reset_token(self, trans, email):

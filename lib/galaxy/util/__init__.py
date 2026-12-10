@@ -1376,6 +1376,16 @@ def compare_urls(url1, url2, compare_scheme=True, compare_hostname=True, compare
     return True
 
 
+def instance_url_for(instance_access_url: Optional[str], path: str, **params) -> Optional[str]:
+    """Return an absolute URL for ``path`` under ``instance_access_url``, or None if it is unset."""
+    if not instance_access_url:
+        return None
+    url = f"{instance_access_url.rstrip('/')}/{path.lstrip('/')}"
+    if params:
+        url = f"{url}?{urlencode(params)}"
+    return url
+
+
 CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
 # RFC 3986 reserved characters plus "%" and "~", the safe set requests.utils.requote_uri uses.
 # Keeping "%" leaves existing escapes, valid or not, exactly as given.

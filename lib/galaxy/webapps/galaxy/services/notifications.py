@@ -40,7 +40,10 @@ from galaxy.schema.notifications import (
     UserNotificationUpdateRequest,
 )
 from galaxy.schema.schema import AsyncTaskResultSummary
-from galaxy.webapps.galaxy.services.base import ServiceBase
+from galaxy.webapps.galaxy.services.base import (
+    public_galaxy_url,
+    ServiceBase,
+)
 
 
 class NotificationService(ServiceBase):
@@ -71,9 +74,7 @@ class NotificationService(ServiceBase):
         """
         self.notification_manager.ensure_notifications_enabled()
         self._ensure_user_can_send_notifications(sender_context)
-        galaxy_url = (
-            str(sender_context.url_builder("/", qualified=True)).rstrip("/") if sender_context.url_builder else None
-        )
+        galaxy_url = public_galaxy_url(sender_context)
         request = NotificationCreateRequest.model_construct(
             notification=payload.notification,
             recipients=payload.recipients,

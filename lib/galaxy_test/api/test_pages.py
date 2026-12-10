@@ -1,3 +1,7 @@
+import os
+import re
+import tempfile
+import zlib
 from typing import (
     Any,
     Optional,
@@ -18,6 +22,21 @@ from galaxy_test.base.populators import (
     skip_without_tool,
     WorkflowPopulator,
 )
+
+ONE_PIXEL_PNG_BASE64 = (
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+)
+
+
+def _inflate_pdf_streams(pdf: bytes) -> bytes:
+    """Return raw PDF bytes plus every Flate-decodable stream, decompressed."""
+    chunks = [pdf]
+    for match in re.finditer(rb"stream\r?\n(.*?)endstream", pdf, re.S):
+        try:
+            chunks.append(zlib.decompress(match.group(1)))
+        except zlib.error:
+            pass
+    return b"\n".join(chunks)
 
 
 class BasePagesApiTestCase(ApiTestCase):
@@ -559,6 +578,35 @@ steps:
         api_asserts.assert_status_code_is(pdf_response, 200)
         assert "application/pdf" in pdf_response.headers["content-type"]
         assert pdf_response.content[0:4] == b"%PDF"
+
+    def test_pdf_only_loads_data_urls(self):
+        configuration = self.dataset_populator.get_configuration()
+        can_produce_markdown = configuration["markdown_to_pdf_available"]
+        if not can_produce_markdown:
+            raise SkipTest("Skipping test because server does not implement markdown conversion to PDF")
+        marker = f"gx-pdf-marker-{uuid4().hex}"
+        with tempfile.TemporaryDirectory() as temp_dir:
+            marker_path = os.path.join(temp_dir, "marker.txt")
+            with open(marker_path, "w") as f:
+                f.write(marker)
+            # Scheme-less path passes the sanitizer; only a file-based base URL would resolve it.
+            content = (
+                "*Page*\n\n"
+                f'<a rel="attachment" href="{marker_path}">local</a>\n\n'
+                f'<img src="{marker_path}">\n\n'
+                f"![pixel](data:image/png;base64,{ONE_PIXEL_PNG_BASE64})\n"
+            )
+            page_request = self._test_page_payload(
+                slug="md-page-to-pdf-data-urls", content_format="markdown", content=content
+            )
+            page_response = self._post("pages", page_request, json=True)
+            self._assert_status_code_is(page_response, 200)
+            page_id = page_response.json()["id"]
+            pdf_response = self._get(f"pages/{page_id}.pdf")
+        api_asserts.assert_status_code_is(pdf_response, 200)
+        pdf_content = _inflate_pdf_streams(pdf_response.content)
+        assert marker.encode() not in pdf_content
+        assert b"/Image" in pdf_content
 
     def test_400_on_download_pdf_when_unsupported_content_format(self):
         page_request = self._test_page_payload(slug="html-page-to-pdf", content_format="html")
