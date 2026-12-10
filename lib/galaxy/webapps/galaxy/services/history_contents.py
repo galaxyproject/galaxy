@@ -1475,7 +1475,12 @@ class HistoryItemOperator:
                 wrapped_task.delay()
 
         elif isinstance(item, HistoryDatasetCollectionAssociation):
-            dataset_instances = item.dataset_instances
+            # Purged elements have no data to change; leave them as they are.
+            dataset_instances = [
+                dataset_instance
+                for dataset_instance in item.dataset_instances
+                if not (dataset_instance.purged or dataset_instance.dataset.purged)
+            ]
             # Check every element first, so a refused element leaves none of the others half-changed.
             for dataset_instance in dataset_instances:
                 self._ensure_can_change_item_datatype(dataset_instance)

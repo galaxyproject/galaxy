@@ -1688,7 +1688,7 @@ class TestHistoryContentsApiBulkOperation(ApiTestCase):
             details = self.dataset_populator.get_history_dataset_details(history_id, content_id=hda["id"])
             assert details["extension"] == "txt"
 
-    def test_bulk_datatype_change_collection_with_purged_element_changes_no_element(self):
+    def test_bulk_datatype_change_collection_skips_purged_element(self):
         with self.dataset_populator.test_history() as history_id:
             collection_id = self._create_collection_in_history(history_id)[0]
             collection = self.dataset_populator.get_history_collection_details(history_id, content_id=collection_id)
@@ -1700,15 +1700,12 @@ class TestHistoryContentsApiBulkOperation(ApiTestCase):
                 "params": {"type": "change_datatype", "datatype": "tabular"},
             }
             bulk_operation_result = self._apply_bulk_operation(history_id, payload)
-            assert bulk_operation_result["success_count"] == 0
-            assert bulk_operation_result["errors"] == [
-                {
-                    "item": {"id": collection_id, "history_content_type": "dataset_collection"},
-                    "error": "Cannot change the datatype of a purged dataset.",
-                }
-            ]
-            forward = self.dataset_populator.get_history_dataset_details(history_id, content_id=forward_id, wait=False)
-            assert (forward["state"], forward["extension"]) == ("ok", "txt")
+            self._assert_bulk_success(bulk_operation_result, expected_success_count=1)
+            self.dataset_populator.wait_for_history(history_id)
+            forward = self.dataset_populator.get_history_dataset_details(history_id, content_id=forward_id)
+            reverse = self.dataset_populator.get_history_dataset_details(history_id, content_id=reverse_id, wait=False)
+            assert (forward["state"], forward["extension"]) == ("ok", "tabular")
+            assert (reverse["state"], reverse["extension"]) == ("ok", "txt")
 
     def test_bulk_datatype_change_auto(self):
         with self.dataset_populator.test_history() as history_id:
