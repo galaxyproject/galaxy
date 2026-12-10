@@ -154,6 +154,10 @@ def change_datatype(
     can_change_datatype = manager.ensure_can_change_datatype(dataset_instance, raiseException=False)
     if not can_change_datatype:
         log.info(f"Changing datatype is not allowed for {model_class} {dataset_instance.id}")
+        if dataset_instance.state == dataset_instance.states.SETTING_METADATA:
+            # The request that queued this task set the state; no metadata job will reset it.
+            dataset_instance.set_metadata_success_state()
+            sa_session.commit()
         return
     if datatype == "auto":
         path = dataset_instance.dataset.get_file_name()
