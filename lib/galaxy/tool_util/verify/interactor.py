@@ -259,14 +259,18 @@ def stage_request_in_history(
     assert request_schema is not None, "Request schema not set"
     input_models = input_models_from_json(request_schema["parameters"])
     required_files = {test_data["fname"]: test_data for test_data in testdef.test_data()}
+    fnames_by_name: dict[str, set[str]] = {}
 
     def staging_value(fname: str) -> dict[str, Any]:
-        return galaxy_interactor.remote_to_input(
+        value = galaxy_interactor.remote_to_input(
             required_files[fname],
             tool_id=testdef.tool_id,
             force_path_paste=force_path_paste,
             tool_version=testdef.tool_version,
         )
+        if name := value.get("name"):
+            fnames_by_name.setdefault(name, set()).add(fname)
+        return value
 
     def adapt_dataset(test_input: JsonTestDatasetDefDict) -> dict[str, Any]:
         # if path is not set it might be a composite file with a path,
@@ -308,14 +312,22 @@ def stage_request_in_history(
         resolve_data=test_data_resolver.get_filename if test_data_resolver else None,
     )
     staging_interface.handle_jobs()
-    galaxy_interactor.uploads = _uploads_by_name(datasets)
+    galaxy_interactor.uploads = _uploads_by_fname(datasets, fnames_by_name)
     return staged_request
 
 
-def _uploads_by_name(datasets: list[dict[str, Any]]) -> dict[str, dict[str, str]]:
+def _uploads_by_fname(datasets: list[dict[str, Any]], fnames_by_name: dict[str, set[str]]) -> dict[str, dict[str, str]]:
+    """Key staged datasets by the test file they came from, like ``stage_data_in_history`` does.
+
+    A dataset is named after the basename of its path or location, so a name
+    shared by several test files keys their datasets by name and id instead.
+    """
     uploads: dict[str, dict[str, str]] = {}
     for dataset in datasets:
         name = dataset.get("name") or dataset["id"]
+        fnames = fnames_by_name.get(name, set())
+        if len(fnames) == 1:
+            name = next(iter(fnames))
         if name in uploads:
             name = f"{name} ({dataset['id']})"
         uploads[name] = {"src": "hda", "id": dataset["id"]}

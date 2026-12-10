@@ -913,7 +913,7 @@ class RunsToolTests(NavigatesGalaxyMixin):
         hids = {(item["history_content_type"], item["id"]): item["hid"] for item in contents}
         hid_map: dict[str, int] = {}
         for filename in required_filenames:
-            reference = galaxy_interactor.uploads.get(os.path.basename(filename))
+            reference = galaxy_interactor.uploads.get(filename)
             if reference is not None:
                 hid_map[filename] = hids[("dataset", reference["id"])]
         collection_hid_map = {
