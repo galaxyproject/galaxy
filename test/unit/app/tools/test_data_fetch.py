@@ -412,6 +412,53 @@ def test_deferred_uri_get(test_http_server):
         assert hda_result["ext"] == "bed"
 
 
+def test_upload_infers_ext_from_file_name_when_content_is_inconclusive():
+    with _execute_context() as execute_context:
+        # Content that no sniffer recognizes, so the name the file is uploaded as decides the type.
+        example_path = os.path.join(execute_context.job_directory, "staged_upload")
+        with open(example_path, "wb") as f:
+            f.write(b"\x00\x01\x02\x03")
+        request = {
+            "targets": [
+                {
+                    "destination": {
+                        "type": "hdas",
+                    },
+                    "elements": [{"src": "path", "path": example_path, "name": "sample.dmnd"}],
+                }
+            ]
+        }
+        execute_context.execute_request(request, datatypes_registry=STOCK_DATATYPES_CONF)
+        hda_result = _unnamed_output(execute_context)["elements"][0]
+        assert hda_result["state"] == "ok"
+        assert hda_result["name"] == "sample.dmnd"
+        assert hda_result["ext"] == "dmnd"
+
+
+def test_upload_of_extension_whose_datatype_has_another_file_ext():
+    # ``tar`` is registered as a datatype whose ``file_ext`` is ``compressed_archive``, so the name
+    # lookup can't be used verbatim -- ``handle_upload`` still has to resolve the extension from the
+    # file name, as it did before names were consulted while sniffing.
+    with _execute_context() as execute_context:
+        example_path = os.path.join(execute_context.job_directory, "staged_upload")
+        with open(example_path, "wb") as f:
+            f.write(b"\x00\x01\x02\x03")
+        request = {
+            "targets": [
+                {
+                    "destination": {
+                        "type": "hdas",
+                    },
+                    "elements": [{"src": "path", "path": example_path, "name": "testdir.tar"}],
+                }
+            ]
+        }
+        execute_context.execute_request(request, datatypes_registry=STOCK_DATATYPES_CONF)
+        hda_result = _unnamed_output(execute_context)["elements"][0]
+        assert hda_result["state"] == "ok"
+        assert hda_result["ext"] == "tar"
+
+
 def test_simple_list_path_get():
     with _execute_context() as execute_context:
         job_directory = execute_context.job_directory

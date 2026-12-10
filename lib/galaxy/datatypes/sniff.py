@@ -54,6 +54,7 @@ import magic  # isort:skip
 
 if TYPE_CHECKING:
     from .data import Data
+    from .registry import Registry
 
 log = logging.getLogger(__name__)
 
@@ -623,6 +624,41 @@ def guess_ext_from_file_name(fname, registry, requested_ext="auto"):
     return registry.get_datatype_from_filename(fname).file_ext
 
 
+def infer_ext_from_file_name(
+    uploaded_file_name: str,
+    datatypes_registry: "Registry",
+    ext: str = "auto",
+    compressed_type: str | None = None,
+    decompressed: bool = False,
+) -> str:
+    """Use the file name to resolve ``ext`` when sniffing could not identify the content.
+
+    The name is looked up in the registry's ``<infer_from>`` suffixes and its registered extensions.
+    ``ext`` is returned unchanged unless it is one of ``UNRESOLVED_EXTENSIONS`` and the name maps to
+    a more specific *registered* extension. When the content was decompressed (``decompressed`` and
+    ``compressed_type``) the compression suffix is dropped from the name first, so decompressed
+    content never gets a compressed datatype.
+    """
+    if ext not in UNRESOLVED_EXTENSIONS:
+        return ext
+    name = os.path.basename(uploaded_file_name)
+    if decompressed and compressed_type:
+        compression_suffix = f".{COMPRESSED_FORMAT_EXTENSIONS.get(compressed_type, compressed_type)}"
+        if name.endswith(compression_suffix):
+            name = name[: -len(compression_suffix)]
+    # ``Registry.get_datatype_from_filename`` is untyped, but ``file_ext`` is a plain extension string.
+    inferred_ext: str = datatypes_registry.get_datatype_from_filename(name).file_ext
+    if inferred_ext in UNRESOLVED_EXTENSIONS:
+        return ext
+    if datatypes_registry.get_datatype_by_extension(inferred_ext) is None:
+        # A datatype's ``file_ext`` is not necessarily a registered extension: the ``tar`` extension
+        # maps to ``CompressedArchive``, whose ``file_ext`` is ``compressed_archive``. Only registered
+        # extensions can be assigned to a dataset, and for this name the caller has better means to
+        # guess the extension (see the unsniffable binary handling in ``handle_upload``).
+        return ext
+    return inferred_ext
+
+
 class FilePrefix:
     contents_header_bytes: bytes
 
@@ -957,10 +993,17 @@ def handle_uploaded_dataset_file_internal(
     in_place: bool = False,
     check_content: bool = True,
     is_binary: bool | None = None,
-    uploaded_file_ext: str | None = None,
+    uploaded_file_name: str | None = None,
     convert_to_posix_lines: bool | None = None,
     convert_spaces_to_tabs: bool | None = None,
 ) -> HandleUploadedDatasetFileInternalResponse:
+    """Sniff the content of an uploaded file and convert it if requested/necessary.
+
+    ``uploaded_file_name`` is only consulted when sniffing cannot identify the content, in which
+    case the file name is used as a fallback (see ``infer_ext_from_file_name``). Pass the name the
+    file was uploaded as, not the (possibly uninformative) local path it was staged to.
+    """
+    auto_detect_ext = ext in AUTO_DETECT_EXTENSIONS
     is_valid, ext, converted_path, compressed_type, is_compressed = handle_compressed_file(
         file_prefix,
         datatypes_registry,
@@ -1004,6 +1047,13 @@ def handle_uploaded_dataset_file_internal(
         else:
             ext = guessed_ext
 
+        if auto_detect_ext and uploaded_file_name:
+            # Nothing recognized the content, so fall back to the suffixes declared with
+            # <infer_from> for the uploaded file name (e.g. '.fa' -> fasta).
+            ext = infer_ext_from_file_name(
+                uploaded_file_name, datatypes_registry, ext, compressed_type, decompressed=not is_compressed
+            )
+
         if not is_binary and check_content and check_html(converted_path):
             raise InappropriateDatasetContentError("The uploaded file contains invalid HTML content")
     except Exception:
@@ -1016,6 +1066,13 @@ def handle_uploaded_dataset_file_internal(
 
 
 AUTO_DETECT_EXTENSIONS = ["auto"]  # should 'data' also cause auto detect?
+
+# Extensions returned by sniffing when nothing recognized the content. Only for these is the file
+# name consulted as a fallback (see infer_ext_from_file_name).
+UNRESOLVED_EXTENSIONS = ("binary", "data")
+
+# File name suffixes of the compression formats reported by FilePrefix.compressed_format.
+COMPRESSED_FORMAT_EXTENSIONS = {"gzip": "gz", "bz2": "bz2", "xz": "xz", "zip": "zip"}
 
 
 DECOMPRESSION_FUNCTIONS: dict[str, Callable] = dict(gzip=gzip.GzipFile, bz2=bz2.BZ2File, zip=zip_single_fileobj)
