@@ -2278,6 +2278,25 @@ class TestNotebookWorkflowExtractionReport(
             }
             assert output_label in output_labels, (output_label, output_labels)
 
+    @skip_without_tool("cat1")
+    def test_report_labels_are_readable(self):
+        """Steps and outputs the user left unlabeled get labels a reader recognizes:
+        the tool's name rather than its id, the dataset name without its extension."""
+        with self.dataset_populator.test_history() as history_id:
+            run = self.dataset_populator.run_cat1(history_id)
+            # cat1 writes txt; the name carries another registered extension, as when a
+            # tabular dataset is named *.tsv.
+            self.dataset_populator.rename_dataset(run.output_id, "significant_genes.tsv")
+            page = self.dataset_populator.new_notebook_referencing(
+                history_id, output_ids=[run.output_id], job_ids=[run.job_id]
+            )
+
+            result = self._extract(job_ids=[run.job_id], from_page_id=page["id"])
+            markdown = self._report_markdown(result["id"])
+
+            assert 'output="significant_genes"' in markdown, markdown
+            assert 'step="Concatenate multiple datasets or collections"' in markdown, markdown
+
     @skip_without_tool("random_lines1")
     def test_report_rewrites_icj_job_directive_to_step(self):
         with self.dataset_populator.test_history() as history_id:
