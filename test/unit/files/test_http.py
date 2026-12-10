@@ -7,6 +7,10 @@ from unittest import mock
 import pytest
 
 from galaxy import exceptions
+from galaxy.files.models import (
+    FilesSourceOptions,
+    PartialFilesSourceProperties,
+)
 from ._util import (
     assert_realizes_as,
     assert_realizes_contains,
@@ -83,6 +87,35 @@ def test_file_source_http_generic():
         assert file_source_pair.file_source.id == "test3"
 
         assert_realizes_as(file_sources, test_url, "hello generic world", user_context=user_context)
+
+
+@pytest.mark.usefixtures("fake_public_dns")
+def test_file_source_http_extra_headers_are_not_templated_or_persisted(tmp_path):
+    test_url = "https://www.elsewhere.org/extra.txt"
+    header_value = "${7 * 7}"
+    seen_headers = []
+
+    def capture_headers(request, **kwargs):
+        seen_headers.append(dict(request.header_items()))
+        response: Any = io.StringIO("hello")
+        response.headers = {}
+        response.geturl = lambda: test_url
+        return response
+
+    with mock.patch.object(urllib.request, "urlopen", new=capture_headers):
+        file_sources = configured_file_sources(FILE_SOURCES_CONF)
+        file_source = file_sources.get_file_source_path(test_url).file_source
+        opts = FilesSourceOptions(
+            extra_props=PartialFilesSourceProperties.model_validate({"http_headers": {"X-Test": header_value}})
+        )
+
+        dest = tmp_path / "out"
+        file_source.realize_to(test_url, str(dest), opts=opts)
+        assert seen_headers[0]["X-test"] == header_value
+
+        # A later request without extra headers must not inherit the earlier caller's headers.
+        file_source.realize_to(test_url, str(dest))
+        assert "X-test" not in seen_headers[1]
 
 
 def test_file_source_http_leaves_reused_fd_open(tmp_path):

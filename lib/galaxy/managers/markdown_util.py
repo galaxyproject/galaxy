@@ -16,8 +16,6 @@ import base64
 import logging
 import os
 import re
-import shutil
-import tempfile
 from datetime import datetime
 from html.parser import HTMLParser
 from re import Match
@@ -1048,26 +1046,50 @@ def to_plain_text(basic_markdown: str) -> str:
     return parser.get_text()
 
 
+def _require_data_url(url: str) -> None:
+    if not url.startswith("data:"):
+        raise ValueError(f"Refusing to fetch non-data URL during PDF export: {url[:100]}")
+
+
+def _data_url_only_fetcher(url, *args, **kwargs):
+    """WeasyPrint url_fetcher that only resolves data: URLs."""
+    _require_data_url(url)
+    return weasyprint.default_url_fetcher(url, *args, **kwargs)
+
+
+if weasyprint is not None and hasattr(weasyprint, "URLFetcher"):
+
+    class _DataUrlOnlyURLFetcher(weasyprint.URLFetcher):
+        """WeasyPrint URLFetcher that only resolves data: URLs."""
+
+        # Check the scheme ourselves: allowed_protocols=["data"] rejects data: URLs on WeasyPrint 68.0.
+        def fetch(self, url, headers=None):
+            _require_data_url(url)
+            return super().fetch(url, headers)
+
+
+def _pdf_url_fetcher():
+    """Return a WeasyPrint url_fetcher that only resolves data: URLs."""
+    # Newer WeasyPrint replaced default_url_fetcher with the URLFetcher class.
+    if hasattr(weasyprint, "URLFetcher"):
+        return _DataUrlOnlyURLFetcher()
+    return _data_url_only_fetcher
+
+
 def to_pdf_raw(basic_markdown: str, css_paths: Optional[list[str]] = None) -> bytes:
     """Convert RAW markdown with specified CSS paths into bytes of a PDF."""
     css_paths = css_paths or []
-    as_html = to_html(basic_markdown)
-    directory = tempfile.mkdtemp("gxmarkdown")
-    index = os.path.join(directory, "index.html")
-    try:
-        output_file = open(index, "w", encoding="utf-8", errors="xmlcharrefreplace")
-        output_file.write(as_html)
-        output_file.close()
-        html = weasyprint.HTML(filename=index)
-        stylesheets = [weasyprint.CSS(string=resource_string(__name__, "markdown_export_base.css"))]
-        for css_path in css_paths:
-            with open(css_path) as f:
-                css_content = f.read()
-            css = weasyprint.CSS(string=css_content)
-            stylesheets.append(css)
-        return html.write_pdf(stylesheets=stylesheets)
-    finally:
-        shutil.rmtree(directory)
+    url_fetcher = _pdf_url_fetcher()
+    # No base_url, so relative URLs never resolve against the local filesystem.
+    html = weasyprint.HTML(string=to_html(basic_markdown), url_fetcher=url_fetcher)
+    stylesheets = [
+        weasyprint.CSS(string=resource_string(__name__, "markdown_export_base.css"), url_fetcher=url_fetcher)
+    ]
+    for css_path in css_paths:
+        with open(css_path) as f:
+            css_content = f.read()
+        stylesheets.append(weasyprint.CSS(string=css_content, url_fetcher=url_fetcher))
+    return html.write_pdf(stylesheets=stylesheets)
 
 
 def weasyprint_available() -> bool:
