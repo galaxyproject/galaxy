@@ -45,7 +45,6 @@ from galaxy.tool_util.deps.mulled.recommend import (
     QUAY_BIOCONTAINERS_PREFIX,
     recommend_container,
 )
-from galaxy.tool_util.lint import lint_user_tool_source
 from galaxy.tool_util_models import (
     CondaPackage,
     format_validation_errors,
@@ -53,6 +52,8 @@ from galaxy.tool_util_models import (
     UserToolSourceAuthoringView,
 )
 from galaxy.tool_util_models.user_tool_check import (
+    format_user_tool_problem,
+    passes_all_checks,
     UserToolCheckResult,
     UserToolProblem,
 )
@@ -420,6 +421,8 @@ class CustomToolAgent(BaseGalaxyAgent):
 
         try:
             attempts = 1
+            # Changes a later stage made that failed the checker, so the tool it had was kept.
+            dropped_changes: list[dict[str, Any]] = []
             produced = await self._produce_tool(query)
             if produced is None:
                 return self._invalid_structured_output_response(query)
@@ -471,6 +474,9 @@ class CustomToolAgent(BaseGalaxyAgent):
             #     producer call, and they can't regress fields the critic didn't name.
             #   - a structural change (``needs_full_refine``) or a patch that fails to
             #     apply/validate falls back to a full producer re-roll.
+            # A re-roll is held to the attempt's gate, so it can trade an allowed image for one the
+            # container stage then leaves alone. Keep the draft to return if that happens.
+            draft = (tool, tool_yaml, result)
             if self._quality_critic_enabled():
                 critique = await self._run_critic(tool_yaml, query)
                 if critique is not None and critique.needs_full_refine:
@@ -479,27 +485,59 @@ class CustomToolAgent(BaseGalaxyAgent):
                         len(critique.clarity_issues),
                         len(critique.idiomaticity_issues),
                     )
-                    tool, tool_yaml, result = await self._full_refine(query, critique, tool, tool_yaml, result)
+                    tool, tool_yaml, result = await self._full_refine(
+                        query, critique, tool, tool_yaml, result, dropped_changes
+                    )
                 elif critique is not None and critique.edits:
                     patched = self._apply_edits(tool, critique.edits)
-                    if patched is not None:
+                    if patched is None:
+                        log.info("CustomTool: critic edits not applicable; falling back to full refine")
+                        tool, tool_yaml, result = await self._full_refine(
+                            query, critique, tool, tool_yaml, result, dropped_changes
+                        )
+                    elif issues := self._attempt_issues(patched[0]):
+                        # No full refine here: that is another model call for a change being dropped.
+                        log.warning(
+                            "CustomTool: critic edits failed the checker (%d issue(s)); keeping the unedited tool",
+                            len(issues),
+                        )
+                        dropped_changes.append({"stage": "critic", "errors": issues})
+                    else:
                         tool, tool_yaml = patched
                         log.info(
                             "CustomTool: applied %d deterministic critic edit(s); no refine call",
                             len(critique.edits),
                         )
-                    else:
-                        log.info("CustomTool: critic edits not applicable; falling back to full refine")
-                        tool, tool_yaml, result = await self._full_refine(query, critique, tool, tool_yaml, result)
 
             # Container resolution (opt-in, critic-independent). The producer's own
             # image choice is a best guess; a dedicated container critic infers
             # the conda packages from the final tool's shell_command/configfiles, the
             # recommender resolves a verified quay.io image, and the deterministic
             # gate applies it. Run last so it sees the post-refine command.
-            tool, tool_yaml = await self._resolve_container(tool, tool_yaml)
+            tool, tool_yaml = await self._resolve_container(tool, tool_yaml, dropped_changes)
 
-            return self._success_response(tool, tool_yaml, result, query, attempts=attempts)
+            # The gates above leave an off-list image to the container stage, which may not replace
+            # it, and none of them looks at a check that did not run.
+            final_check = check_user_tool_source_for_agent(tool, self.deps.container_allowlist)
+            if not passes_all_checks(final_check):
+                messages = [format_user_tool_problem(problem) for problem in final_check.problems]
+                messages.extend(
+                    f"The '{name}' check did not run, so this tool cannot be confirmed." for name in final_check.not_run
+                )
+                draft_check = check_user_tool_source_for_agent(draft[0], self.deps.container_allowlist)
+                if not passes_all_checks(draft_check):
+                    # No version passed.
+                    return self._validation_failed_response(messages, query, attempts=attempts)
+                log.warning(
+                    "CustomTool: refined tool failed the checker (%d issue(s)); returning the draft that passed",
+                    len(messages),
+                )
+                tool, tool_yaml, result = draft
+                dropped_changes.append({"stage": "critic", "errors": messages})
+
+            return self._success_response(
+                tool, tool_yaml, result, query, attempts=attempts, dropped_changes=dropped_changes
+            )
 
         except (OSError, ValueError) as e:
             log.error(f"Tool creation error: {e}")
@@ -543,13 +581,12 @@ class CustomToolAgent(BaseGalaxyAgent):
                 # the canonical model. The view is a strict subset, so this never fails.
                 tool = UserToolSource.model_validate(authored.model_dump(by_alias=True))
                 tool_yaml = self._render_tool_yaml(tool)
-                # Lint + an agent-side check that any script the command runs by name
-                # is actually materialized by a configfile (a common producer miss the
-                # canonical validators don't catch -- e.g. `Rscript boxplot.R` with no
-                # configfile, which would fail at runtime).
-                issues = lint_user_tool_source(tool) + [problem.message for problem in script_invocation_problems(tool)]
+                # Everything save checks (lint, the container allow-list, the templates), so a
+                # tool handed back is one save takes, plus the agent's own check that a script
+                # the command runs by name is materialized by a configfile.
+                issues = self._attempt_issues(tool)
                 if issues:
-                    log.debug("CustomToolAgent lint/script failure: %s", issues)
+                    log.debug("CustomToolAgent check failure: %s", issues)
                     # The tool validated, so we have its rendered YAML -- carry it so a
                     # retry can show the model exactly what to fix in place.
                     return _ProducerFailure(issues, prior_yaml=tool_yaml)
@@ -564,6 +601,21 @@ class CustomToolAgent(BaseGalaxyAgent):
                         prior_yaml=_invalid_attempt_yaml(messages),
                     )
                 raise e
+
+    def _attempt_issues(self, tool: UserToolSource) -> list[str]:
+        """What the checker holds against a draft, as text the retry prompt can carry.
+
+        Checks that did not run are not consulted here; the final check in ``process`` reports those.
+        """
+        result = check_user_tool_source_for_agent(tool, self.deps.container_allowlist)
+        # The container stage owns the image and runs later; counting an off-list one here
+        # would spend the retry on something that stage is about to replace.
+        image_is_pending = self._container_recommendation_enabled()
+        return [
+            format_user_tool_problem(problem)
+            for problem in result.problems
+            if not (image_is_pending and problem.check == "container_allowlist")
+        ]
 
     @staticmethod
     def _build_producer_prompt(
@@ -639,7 +691,13 @@ class CustomToolAgent(BaseGalaxyAgent):
             return None
 
     async def _full_refine(
-        self, query: str, critique: CritiqueReport, tool: UserToolSource, tool_yaml: str, result: Any
+        self,
+        query: str,
+        critique: CritiqueReport,
+        tool: UserToolSource,
+        tool_yaml: str,
+        result: Any,
+        dropped_changes: list[dict[str, Any]],
     ) -> tuple[UserToolSource, str, Any]:
         """Re-roll the whole tool to address ``critique``; keep the prior tool on failure.
 
@@ -654,6 +712,7 @@ class CustomToolAgent(BaseGalaxyAgent):
                 "CustomTool: refinement broke validation (%d issue(s)); keeping pre-refine tool",
                 len(refined.errors),
             )
+            dropped_changes.append({"stage": "critic", "errors": refined.errors})
         return tool, tool_yaml, result
 
     def _apply_edits(self, tool: UserToolSource, edits: list[ToolEdit]) -> tuple[UserToolSource, str] | None:
@@ -703,7 +762,9 @@ class CustomToolAgent(BaseGalaxyAgent):
                 return True
         return False
 
-    async def _resolve_container(self, tool: UserToolSource, tool_yaml: str) -> tuple[UserToolSource, str]:
+    async def _resolve_container(
+        self, tool: UserToolSource, tool_yaml: str, dropped_changes: list[dict[str, Any]]
+    ) -> tuple[UserToolSource, str]:
         """Pick a verified biocontainer for ``tool`` and apply it if warranted.
 
         No-op unless ``container_recommendation_enabled``. Otherwise: the container
@@ -725,7 +786,7 @@ class CustomToolAgent(BaseGalaxyAgent):
             and self._container_differs(tool.container, recommendation.image)
             and await self._should_override_container(tool.container, recommendation.match_quality)
         ):
-            rewritten = self._rewrite_container(tool, recommendation.image)
+            rewritten = self._rewrite_container(tool, recommendation.image, dropped_changes)
             if rewritten is not None:
                 log.info("CustomTool: rewrote container to verified biocontainer %s", recommendation.image)
                 return rewritten
@@ -805,14 +866,20 @@ class CustomToolAgent(BaseGalaxyAgent):
             return False
         return (current or "").strip() != recommended.strip()
 
-    def _rewrite_container(self, tool: UserToolSource, image: str) -> tuple[UserToolSource, str] | None:
-        """Return ``(tool, yaml)`` with the container replaced, or None if that breaks validation."""
+    def _rewrite_container(
+        self, tool: UserToolSource, image: str, dropped_changes: list[dict[str, Any]]
+    ) -> tuple[UserToolSource, str] | None:
+        """Return ``(tool, yaml)`` with the container replaced, or None if the checker refuses the result."""
         updated = tool.model_copy(update={"container": image})
-        if lint_errors := lint_user_tool_source(updated):
+        # A recommended image the server refuses must not displace the one the tool had.
+        if problems := check_user_tool_source_for_agent(updated, self.deps.container_allowlist).problems:
             log.warning(
                 "CustomTool: recommended container %s failed validation (%d issue(s)); keeping original",
                 image,
-                len(lint_errors),
+                len(problems),
+            )
+            dropped_changes.append(
+                {"stage": "container", "errors": [format_user_tool_problem(problem) for problem in problems]}
             )
             return None
         return updated, self._render_tool_yaml(updated)
@@ -890,7 +957,13 @@ class CustomToolAgent(BaseGalaxyAgent):
         )
 
     def _success_response(
-        self, tool: UserToolSource, tool_yaml: str, result: Any, query: str, attempts: int = 1
+        self,
+        tool: UserToolSource,
+        tool_yaml: str,
+        result: Any,
+        query: str,
+        attempts: int = 1,
+        dropped_changes: list[dict[str, Any]] | None = None,
     ) -> AgentResponse:
         response_content = f"""I've created a custom Galaxy tool:
 
@@ -915,6 +988,17 @@ The tool is ready to be saved and used in Galaxy."""
             ),
         ]
 
+        agent_data: dict[str, Any] = {
+            "tool_id": tool.id,
+            "tool_name": tool.name,
+            "tool_yaml": tool_yaml,
+            # 1 = produced on the first attempt, 2 = a validator retry was needed.
+            # Surfaced for offline benchmarking of schema/model quality.
+            "attempts": attempts,
+        }
+        if dropped_changes:
+            # The tool returned is the last version that passed; these are the later changes it lost.
+            agent_data["dropped_changes"] = dropped_changes
         return self._build_response(
             content=response_content,
             confidence=ConfidenceLevel.HIGH,
@@ -922,14 +1006,7 @@ The tool is ready to be saved and used in Galaxy."""
             result=result,
             query=query,
             suggestions=suggestions,
-            agent_data={
-                "tool_id": tool.id,
-                "tool_name": tool.name,
-                "tool_yaml": tool_yaml,
-                # 1 = produced on the first attempt, 2 = a validator retry was needed.
-                # Surfaced for offline benchmarking of schema/model quality.
-                "attempts": attempts,
-            },
+            agent_data=agent_data,
         )
 
     def _handle_model_http_error(self, e: ModelHTTPError, query: str) -> AgentResponse:
