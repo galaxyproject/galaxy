@@ -20,17 +20,6 @@ if TYPE_CHECKING:
     from galaxy.model import WorkflowInvocationCompletion
 
 
-class WorkflowCompletionHookError(Exception):
-    """A hook did not run. The message is shown with the invocation's completion, so it must suit its users.
-
-    Permanent errors are not retried.
-    """
-
-    def __init__(self, message: str, *, permanent: bool = False):
-        super().__init__(message)
-        self.permanent = permanent
-
-
 class WorkflowCompletionHook(ABC):
     """
     Base class for workflow completion hooks.
@@ -78,8 +67,7 @@ class WorkflowCompletionHook(ABC):
         operations without blocking the main application.
 
         Should be idempotent - may be called multiple times for the
-        same completion. Raise WorkflowCompletionHookError to report why the
-        hook did not run, and whether trying again could help.
+        same completion.
 
         Args:
             completion: The completion record with invocation details.

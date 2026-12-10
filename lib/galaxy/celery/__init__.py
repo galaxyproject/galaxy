@@ -23,7 +23,6 @@ from celery import (
     shared_task,
     Task,
 )
-from celery.exceptions import Retry
 from celery.signals import (
     worker_init,
     worker_shutting_down,
@@ -276,9 +275,6 @@ def galaxy_task(
                 message = f"Successfully executed Celery task {desc} {timer}"
                 log.info(message)
                 return rval
-            except Retry:
-                # Not a failure: Celery runs the task again later.
-                raise
             except Exception:
                 log.exception(f"Celery task execution failed for {desc} {timer} {args}, {kwds}")
                 raise
