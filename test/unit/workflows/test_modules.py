@@ -1167,31 +1167,30 @@ class _PersistableFakeTool(_CaptureFakeTool):
     tool_source = bunch.Bunch(to_string=lambda: "<tool/>")
 
 
-def _capture_mapped_conditional_tool(job_states):
-    """Capture a step mapping an hdca (id 7) over ``gx_conditional_boolean_implicit``'s ``input``."""
+def _capture_tool_step(tool_id, mapped_paths, template_inputs, job_states):
+    """Capture a step of the parameter tool ``tool_id``, mapping an hdca (id 7) over each of ``mapped_paths``."""
     tool = _PersistableFakeTool()
-    tool.tool_source = parameter_tool_source("gx_conditional_boolean_implicit")
+    tool.tool_source = parameter_tool_source(tool_id)
     tool.parameters = input_models_for_tool_source(tool.tool_source).parameters
     trans = MockTrans()
     history = model.History(name="target")
     trans.sa_session.add(history)
-    collection_info = bunch.Bunch(collections={"input": bunch.Bunch(id=7)}, subcollection_types={})
+    collection_info = bunch.Bunch(
+        collections={path: bunch.Bunch(id=7) for path in mapped_paths}, subcollection_types={}
+    )
 
     def resolve(iteration_elements):
-        return (
-            bunch.Bunch(
-                inputs={
-                    "input": None,
-                    "conditional_parameter": {"test_parameter": False, "__current_case__": 1},
-                }
-            ),
-            None,
-            None,
-        )
+        return bunch.Bunch(inputs=template_inputs), None, None
 
     return modules._capture_workflow_tool_request_state(
         trans, tool, None, collection_info, history, resolve, job_states
     )
+
+
+def _capture_mapped_conditional_tool(job_states):
+    """Capture a step mapping an hdca (id 7) over ``gx_conditional_boolean_implicit``'s ``input``."""
+    template_inputs = {"input": None, "conditional_parameter": {"test_parameter": False, "__current_case__": 1}}
+    return _capture_tool_step("gx_conditional_boolean_implicit", ["input"], template_inputs, job_states)
 
 
 def test_capture_persists_request_for_implicit_false_branch():
@@ -1233,26 +1232,6 @@ def test_capture_builds_job_internal_model_once_for_all_mapped_jobs(monkeypatch)
     assert combinations is not None
     assert [combination.input_state for combination in combinations] == job_states
     assert model_builds == ["test_tool (job internal model)"]
-
-
-def _capture_tool_step(tool_id, mapped_paths, template_inputs, job_states):
-    """Capture a step of the parameter tool ``tool_id``, mapping an hdca (id 7) over each of ``mapped_paths``."""
-    tool = _PersistableFakeTool()
-    tool.tool_source = parameter_tool_source(tool_id)
-    tool.parameters = input_models_for_tool_source(tool.tool_source).parameters
-    trans = MockTrans()
-    history = model.History(name="target")
-    trans.sa_session.add(history)
-    collection_info = bunch.Bunch(
-        collections={path: bunch.Bunch(id=7) for path in mapped_paths}, subcollection_types={}
-    )
-
-    def resolve(iteration_elements):
-        return bunch.Bunch(inputs=template_inputs), None, None
-
-    return modules._capture_workflow_tool_request_state(
-        trans, tool, None, collection_info, history, resolve, job_states
-    )
 
 
 HDCA_7_BATCH = {"__class__": "Batch", "values": [{"src": "hdca", "id": 7}], "linked": True}
