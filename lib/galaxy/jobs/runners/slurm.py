@@ -8,6 +8,7 @@ from typing import (
 )
 
 from galaxy import model
+from galaxy.jobs.runners import stop_interactive_tool_at_walltime
 from galaxy.jobs.runners.drmaa import DRMAAJobRunner
 from galaxy.jobs.runners.runner_state_definitions import RUNNER_STATE_DEFINITIONS
 from galaxy.jobs.runners.util import runner_states
@@ -82,6 +83,9 @@ class SlurmJobRunner(DRMAAJobRunner):
                     log.info("(%s/%s) Job hit walltime", ajs.job_wrapper.get_id_tag(), ajs.job_id)
                     ajs.fail_message = WALLTIME_MSG
                     ajs.runner_state = ajs.runner_states.WALLTIME_REACHED
+                    if stop_interactive_tool_at_walltime(ajs):
+                        # Finish the session like a user stop, rather than failing or resubmitting it.
+                        return super()._complete_terminal_job(ajs, drmaa_state=drmaa_state)
                 elif slurm_state == "NODE_FAIL":
                     log.warning(
                         "(%s/%s) Job failed due to node failure, attempting resubmission",

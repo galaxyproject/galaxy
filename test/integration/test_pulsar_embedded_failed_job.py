@@ -5,7 +5,13 @@ import shutil
 import stat
 import tempfile
 
+from sqlalchemy import create_engine
+
+from galaxy.jobs.runners import INTERACTIVE_TOOL_WALLTIME_MESSAGE
 from galaxy.jobs.runners.pulsar import MISSING_EXIT_CODE_REMOTE_ERROR
+from galaxy.jobs.runners.runner_state_definitions import RUNNER_STATE_DEFINITIONS
+from galaxy.jobs.runners.util import runner_states
+from galaxy.managers.interactivetool import gxitproxy
 from galaxy_test.base.populators import DatasetPopulator
 from galaxy_test.driver import integration_util
 
@@ -51,10 +57,60 @@ fi
 """
 FAKE_SCANCEL = "#!/bin/sh\n"
 
+FAKE_WALLTIME_SECONDS = 10
+WALLTIME_KILL_MESSAGE = "DUE TO TIME LIMIT"
+# Like Slurm at a job's time limit, kills the batch script's whole process group once it ran for
+# FAKE_WALLTIME_SECONDS, writes slurmstepd's line to the job's stderr, and reports the job as
+# timed out (state TO, JobState=TIMEOUT in scontrol).
+FAKE_WALLTIME_SBATCH = f"""#!/bin/sh
+script="$1"
+out=$(sed -n 's/^#SBATCH -o //p' "$script")
+err=$(sed -n 's/^#SBATCH -e //p' "$script")
+state="$(dirname "$0")/jobs/$$"
+mkdir -p "$state"
+(
+    # In its own process group, so the walltime kill reaches everything the script started.
+    setsid sh -c 'sh "$1"; touch "$2"' sh "$script" "$state/exited" > "$out" 2> "$err" < /dev/null &
+    job=$!
+    seconds=0
+    while [ ! -f "$state/exited" ] && [ $seconds -lt {FAKE_WALLTIME_SECONDS} ]; do
+        sleep 1
+        seconds=$((seconds + 1))
+    done
+    if [ ! -f "$state/exited" ]; then
+        kill -KILL -$job
+        echo "slurmstepd: error: *** JOB $$ ON localhost CANCELLED AT $(date +%FT%T) {WALLTIME_KILL_MESSAGE} ***" >> "$err"
+        echo TO > "$state/state.tmp"
+    else
+        echo CD > "$state/state.tmp"
+    fi
+    mv "$state/state.tmp" "$state/state"
+) < /dev/null > /dev/null 2>&1 &
+echo "Submitted batch job $$"
+"""
+FAKE_WALLTIME_SQUEUE = """#!/bin/sh
+for job_id; do :; done
+state="$(dirname "$0")/jobs/$job_id/state"
+echo "JOBID ST"
+if [ -f "$state" ]; then
+    echo "$job_id $(cat "$state")"
+else
+    echo "$job_id R"
+fi
+"""
+# Pulsar asks scontrol why a job failed.
+FAKE_WALLTIME_SCONTROL = """#!/bin/sh
+for job_id; do :; done
+if [ "$(cat "$(dirname "$0")/jobs/$job_id/state")" = TO ]; then
+    echo "JobId=$job_id JobState=TIMEOUT"
+fi
+"""
+
 
 class EmbeddedPulsarFakeSlurmTestCase(integration_util.IntegrationTestCase):
     framework_tool_and_types = True
     job_config_file: str
+    fake_slurm_commands = {"sbatch": FAKE_SBATCH, "squeue": FAKE_SQUEUE, "scancel": FAKE_SCANCEL}
     dataset_populator: DatasetPopulator
     fake_slurm_directory: str
     original_path: str
@@ -66,7 +122,7 @@ class EmbeddedPulsarFakeSlurmTestCase(integration_util.IntegrationTestCase):
     @classmethod
     def setUpClass(cls):
         cls.fake_slurm_directory = tempfile.mkdtemp()
-        for name, contents in (("sbatch", FAKE_SBATCH), ("squeue", FAKE_SQUEUE), ("scancel", FAKE_SCANCEL)):
+        for name, contents in cls.fake_slurm_commands.items():
             path = os.path.join(cls.fake_slurm_directory, name)
             with open(path, "w") as script:
                 script.write(contents)
@@ -140,3 +196,56 @@ class TestEmbeddedPulsarFailedJobResubmitIntegration(EmbeddedPulsarFakeSlurmTest
             self.dataset_populator.wait_for_dataset(history_id, result["outputs"][0]["id"])
             destination = self._get(f"jobs/{job_id}/destination_params", admin=True).json()
             assert destination["Runner"] == "local"
+
+
+class TestEmbeddedPulsarWalltimeIntegration(EmbeddedPulsarFakeSlurmTestCase):
+    job_config_file = EMBEDDED_PULSAR_FAILED_JOB_CONFIG_FILE
+    fake_slurm_commands = {
+        "sbatch": FAKE_WALLTIME_SBATCH,
+        "squeue": FAKE_WALLTIME_SQUEUE,
+        "scontrol": FAKE_WALLTIME_SCONTROL,
+        "scancel": FAKE_SCANCEL,
+    }
+
+    @classmethod
+    def handle_galaxy_config_kwds(cls, config):
+        super().handle_galaxy_config_kwds(config)
+        interactivetools_map = os.path.join(cls._test_driver.mkdtemp(), "interactivetools_map.sqlite")
+        # A proxy map that a session registered with has this table, but these sessions never start a server.
+        gxitproxy.create(create_engine(f"sqlite:///{interactivetools_map}"))
+        config["interactivetools_enable"] = True
+        config["interactivetools_map"] = interactivetools_map
+
+    def test_interactive_tool_at_walltime_is_stopped(self):
+        with self.dataset_populator.test_history() as history_id:
+            result = self.dataset_populator.run_tool(
+                "interactivetool_output_and_sleep", {"sleep_time": 600}, history_id
+            )
+            job_id = result["jobs"][0]["id"]
+            self.dataset_populator.wait_for_job(job_id, assert_ok=True)
+            job = self.dataset_populator.get_job_details(job_id, full=True).json()
+            assert WALLTIME_KILL_MESSAGE in job["job_stderr"]
+            # The killed job script never recorded the tool's exit code, as when a user stops a session.
+            assert job["exit_code"] == 0
+            # What the session wrote before it was ended is kept, with its metadata set by Galaxy.
+            output = self.dataset_populator.get_history_dataset_details(history_id)
+            assert output["state"] == "ok"
+            assert output["misc_info"] == INTERACTIVE_TOOL_WALLTIME_MESSAGE
+            assert output["metadata_data_lines"] == 1
+            content = self.dataset_populator.get_history_dataset_content(history_id, dataset_id=output["id"])
+            assert content == "session notes\n"
+
+    def test_other_job_at_walltime_is_failed(self):
+        with self.dataset_populator.test_history() as history_id:
+            input_dataset = self.dataset_populator.new_dataset(history_id, content="1 2 3", wait=True)
+            inputs = {"input1": {"src": "hda", "id": input_dataset["id"]}, "sleep_time": 600}
+            result = self.dataset_populator.run_tool("cat_data_and_sleep", inputs, history_id)
+            job_id = result["jobs"][0]["id"]
+            self.dataset_populator.wait_for_job(job_id, assert_ok=False)
+            job = self.dataset_populator.get_job_details(job_id, full=True).json()
+            assert job["state"] == "error"
+            assert WALLTIME_KILL_MESSAGE in job["job_stderr"]
+            output = self.dataset_populator.get_history_dataset_details(
+                history_id, dataset_id=result["outputs"][0]["id"], assert_ok=False
+            )
+            assert RUNNER_STATE_DEFINITIONS[runner_states.WALLTIME_REACHED].fail_message in output["misc_info"]
