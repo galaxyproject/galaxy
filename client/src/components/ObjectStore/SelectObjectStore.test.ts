@@ -1,17 +1,18 @@
-import "tests/jest/mockHelpPopovers";
+import "@tests/vitest/mockHelpPopovers";
 
 import { createTestingPinia } from "@pinia/testing";
-import { getLocalVue } from "@tests/jest/helpers";
+import { getLocalVue } from "@tests/vitest/helpers";
+import { setupMockConfig } from "@tests/vitest/mockConfig";
 import { mount } from "@vue/test-utils";
 import flushPromises from "flush-promises";
-import { setupMockConfig } from "tests/jest/mockConfig";
+import { describe, expect, it, vi } from "vitest";
 
 import { getSelectableObjectStores } from "@/api/objectStores";
 import { ROOT_COMPONENT } from "@/utils/navigation/schema";
 
 import SelectObjectStore from "./SelectObjectStore.vue";
 
-jest.mock("@/api/objectStores");
+vi.mock("@/api/objectStores");
 
 function userObjectStore(uuid: string, hidden: boolean, purged: boolean) {
     return {
@@ -45,9 +46,10 @@ setupMockConfig({});
 
 describe("SelectObjectStore.vue", () => {
     it("offers neither hidden nor purged user object stores", async () => {
-        createTestingPinia();
-        const mockGetObjectStores = getSelectableObjectStores as jest.MockedFunction<typeof getSelectableObjectStores>;
-        mockGetObjectStores.mockResolvedValue(OBJECT_STORES as Awaited<ReturnType<typeof getSelectableObjectStores>>);
+        createTestingPinia({ createSpy: vi.fn });
+        vi.mocked(getSelectableObjectStores).mockResolvedValue(
+            OBJECT_STORES as Awaited<ReturnType<typeof getSelectableObjectStores>>,
+        );
 
         const wrapper = mount(SelectObjectStore as object, {
             propsData: { defaultOptionTitle: "Default", defaultOptionDescription: "Default", forWhat: "outputs" },
