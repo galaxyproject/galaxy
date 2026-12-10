@@ -17,7 +17,7 @@ from jsonschema.exceptions import ValidationError
 from requests import get
 
 from galaxy.tool_util.verify.interactor import ValidToolTestDict
-from galaxy.util import galaxy_root_path
+from galaxy.util import galaxy_directory
 from galaxy_test.base import rules_test_data
 from galaxy_test.base.api_asserts import (
     assert_error_code_is,
@@ -2759,7 +2759,7 @@ class TestToolsApi(ApiTestCase, TestsTools):
     def test_dynamic_tool_from_path(self):
         # Create tool.
         dynamic_tool_path = os.path.join(
-            galaxy_root_path, "lib", "galaxy_test", "base", "data", "minimal_tool_no_id.json"
+            galaxy_directory(), "lib", "galaxy_test", "base", "data", "minimal_tool_no_id.json"
         )
         tool_response = self.dataset_populator.create_tool_from_path(dynamic_tool_path)
         self._assert_has_keys(tool_response, "uuid")

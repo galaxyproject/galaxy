@@ -7,6 +7,7 @@ import binascii
 import codecs
 import collections
 import errno
+import functools
 import importlib
 import itertools
 import json
@@ -1982,9 +1983,7 @@ GALAXY_INCLUDES_ROOT = os.environ.get("GALAXY_INCLUDES_ROOT")
 
 
 GALAXY_ROOT_MARKERS = ("run.sh", "scripts/common_startup.sh")
-# The source tree has lived under ``lib/`` and now moves into the owning
-# workspace packages. Accept either marker so checkout discovery is independent
-# of the source layout.
+# A checkout also has one of the supported source trees.
 GALAXY_SOURCE_MARKERS = ("lib/galaxy", "packages/util/pyproject.toml")
 
 
@@ -2001,22 +2000,31 @@ def is_galaxy_root(path: StrPath) -> bool:
 
 # Editable installs resolve to the owning package's source tree. Locate the
 # checkout by its markers rather than assuming a fixed source directory depth.
-_source_checkout = next((parent for parent in Path(__file__).resolve().parents if is_galaxy_root(parent)), None)
+@functools.cache
+def _source_checkout() -> Path | None:
+    # Keep the unresolved path so symlinked checkouts retain their configured path.
+    source_path = Path(os.path.abspath(__file__))
+    return next((parent for parent in source_path.parents if is_galaxy_root(parent)), None)
 
-#  Don't use this directly, prefer method version that "works" with packaged Galaxy.
-galaxy_root_path = (
-    Path(GALAXY_INCLUDES_ROOT)
-    if GALAXY_INCLUDES_ROOT
-    else (_source_checkout or Path(__file__).parent.parent.parent.parent)
-)
+
+if TYPE_CHECKING:
+    # Kept for compatibility with external users; use galaxy_directory().
+    galaxy_root_path: Path
+
+
+def __getattr__(name: str) -> Any:
+    if name == "galaxy_root_path":
+        return Path(galaxy_directory())
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def galaxy_directory() -> str:
     """Root of the Galaxy checkout backing this install, if there is one."""
     if GALAXY_INCLUDES_ROOT:
         return os.path.abspath(GALAXY_INCLUDES_ROOT)
-    if _source_checkout is not None:
-        return str(_source_checkout)
+    source_checkout = _source_checkout()
+    if source_checkout is not None:
+        return str(source_checkout)
     cwd = Path.cwd()
     for candidate in (cwd, *cwd.parents):
         if is_galaxy_root(candidate):
@@ -2032,13 +2040,14 @@ def in_packages() -> bool:
     return galaxy_lib_path.name != "lib"
 
 
-def config_directories_from_setting(directories_setting, galaxy_root=galaxy_root_path):
+def config_directories_from_setting(directories_setting, galaxy_root: StrPath | None = None) -> list[str]:
     """
     Parse the ``directories_setting`` into a list of relative or absolute
     filesystem paths that will be searched to discover plugins.
 
-    :type   galaxy_root:    string
-    :param  galaxy_root:    the root path of this galaxy installation
+    :type   galaxy_root:    string or Path
+    :param  galaxy_root:    the root path of this galaxy installation, resolved with
+        galaxy_directory() when a relative path needs one
     :type   directories_setting: string (default: None)
     :param  directories_setting: the filesystem path (or paths)
         to search for plugins. Can be CSV string of paths. Will be treated as
@@ -2046,13 +2055,15 @@ def config_directories_from_setting(directories_setting, galaxy_root=galaxy_root
     :rtype:                 list of strings
     :returns:               list of filesystem paths
     """
-    directories = []
+    directories: list[str] = []
     if not directories_setting:
         return directories
 
     for directory in listify(directories_setting):
         directory = directory.strip()
         if not directory.startswith("/"):
+            if galaxy_root is None:
+                galaxy_root = galaxy_directory()
             directory = os.path.join(galaxy_root, directory)
         if not os.path.exists(directory):
             log.warning("directory not found: %s", directory)
