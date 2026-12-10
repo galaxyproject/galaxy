@@ -1710,6 +1710,9 @@ class Job(Base, JobLike, UsesCreateAndUpdateTime, Dictifiable, Serializable):
     terminal_states = [states.OK, states.ERROR, states.DELETED]
     # deleting state should not turn back into any of the non-ready states
     finished_states = terminal_states + [states.DELETING]
+    #: job states in which the job no longer reads its inputs or writes its outputs, so their metadata can be edited.
+    #: A stopped job still collects its outputs and moves on to ok or error.
+    metadata_editable_states = (states.OK, states.ERROR, states.DELETED, states.SKIPPED, states.FAILED)
     #: job states where the job hasn't finished and the model may still change
     non_ready_states = [
         states.NEW,
@@ -5384,7 +5387,7 @@ class DatasetInstance(RepresentById, UsesCreateAndUpdateTime, _HasTable):
     def ok_to_edit_metadata(self):
         """
         Prevent modifying metadata when dataset is queued or running as input/output:
-        return `False` if there exists an associated job with a non-terminal state.
+        return `False` if there exists an associated job that may still read or write it.
         """
 
         def exists_clause(dataset_id_column):
@@ -5392,7 +5395,7 @@ class DatasetInstance(RepresentById, UsesCreateAndUpdateTime, _HasTable):
                 select(dataset_id_column)
                 .join(Job)
                 .where(dataset_id_column == self.id)
-                .where(Job.state.not_in(Job.terminal_states))
+                .where(Job.state.not_in(Job.metadata_editable_states))
                 .exists()
             )
 

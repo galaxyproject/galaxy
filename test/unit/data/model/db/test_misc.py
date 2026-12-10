@@ -341,6 +341,34 @@ def test_ok_to_edit_metadata_ldda_ignores_hda_job_associations(session, make_hda
     assert ldda.ok_to_edit_metadata()
 
 
+@pytest.mark.parametrize("add_association", ["add_input_dataset", "add_output_dataset"])
+@pytest.mark.parametrize(
+    "job_state, editable",
+    [
+        (m.Job.states.OK, True),
+        (m.Job.states.ERROR, True),
+        (m.Job.states.DELETED, True),
+        (m.Job.states.SKIPPED, True),
+        (m.Job.states.FAILED, True),
+        (m.Job.states.NEW, False),
+        (m.Job.states.QUEUED, False),
+        (m.Job.states.RUNNING, False),
+        (m.Job.states.PAUSED, False),
+        (m.Job.states.STOPPING, False),
+        (m.Job.states.STOPPED, False),
+        (m.Job.states.DELETING, False),
+    ],
+)
+def test_ok_to_edit_metadata_depends_on_job_state(session, make_hda, make_job, add_association, job_state, editable):
+    hda = make_hda(create_dataset=True, sa_session=session)
+    job = make_job()
+    job.state = job_state
+    getattr(job, add_association)("dataset", hda)
+    session.commit()
+
+    assert hda.ok_to_edit_metadata() is editable
+
+
 @pytest.mark.parametrize("add_association", ["add_input_library_dataset", "add_output_library_dataset"])
 def test_ok_to_edit_metadata_ldda_in_use(session, make_ldda, make_job, add_association):
     ldda = make_ldda(create_dataset=True, sa_session=session)
