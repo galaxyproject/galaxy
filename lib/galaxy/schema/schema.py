@@ -2079,6 +2079,12 @@ class CreateHistoryPayload(Model):
         title="Name",
         description="The new history name.",
     )
+    annotation: str | None = Field(
+        default=None,
+        max_length=MAX_ANNOTATION_SIZE,
+        title="Annotation",
+        description="The new history annotation.",
+    )
     history_id: DecodedDatabaseIdField | None = Field(
         default=None,
         title="History ID",

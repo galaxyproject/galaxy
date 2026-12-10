@@ -8840,6 +8840,8 @@ export interface components {
              * @default true
              */
             all_datasets: unknown;
+            /** Annotation */
+            annotation?: unknown;
             /** Archive File */
             archive_file?: unknown;
             /** Archive Source */
