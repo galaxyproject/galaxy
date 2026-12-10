@@ -149,6 +149,8 @@ class FetchUploadToolAction(BaseUploadToolAction):
         files = incoming.get("files", [])
         files_iter = iter(files)
         request = json.loads(incoming.get("request_json"))
+        # An admin setting, so it replaces any value a client sent.
+        request["max_parallel_downloads"] = trans.app.config.fetch_url_max_parallel_downloads
 
         def replace_file_srcs(request_part):
             if isinstance(request_part, dict):
