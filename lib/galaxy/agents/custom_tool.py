@@ -31,7 +31,12 @@ from pydantic_ai.exceptions import (
     UnexpectedModelBehavior,
 )
 
+from galaxy.managers.user_tool_check import (
+    check_user_tool_source,
+    validate_user_tool_source,
+)
 from galaxy.schema.agents import ConfidenceLevel
+from galaxy.tool_util.deps.image_references import ContainerAllowlist
 from galaxy.tool_util.deps.mulled.recommend import (
     biocontainer_tag_built,
     ContainerRecommendation,
@@ -46,6 +51,10 @@ from galaxy.tool_util_models import (
     format_validation_errors,
     UserToolSource,
     UserToolSourceAuthoringView,
+)
+from galaxy.tool_util_models.user_tool_check import (
+    UserToolCheckResult,
+    UserToolProblem,
 )
 from .base import (
     ActionSuggestion,
@@ -68,6 +77,70 @@ log = logging.getLogger(__name__)
 _SCRIPT_INVOCATION_RE = re.compile(
     r"\b(?:python3?|Rscript|bash|sh|perl|ruby)\s+['\"]?(?P<script>[\w./-]+\.(?:py|R|r|sh|bash|pl|rb))\b"
 )
+
+
+def script_invocation_problems(tool: UserToolSource) -> list[UserToolProblem]:
+    """Flag scripts the command runs by name that no configfile creates.
+
+    ``shell_command: Rscript boxplot.R`` with no ``configfiles`` entry naming
+    ``boxplot.R`` is a runtime failure (the file never exists) that the schema
+    validators don't catch. Returns one problem per missing script so the retry
+    loop makes the producer add the configfile (or inline the script). Scripts
+    referenced via ``$(inputs...)`` are real inputs, not missing files.
+    """
+    command = tool.shell_command or ""
+    provided = {
+        name.strip().lstrip("./").rsplit("/", 1)[-1]
+        for configfile in (tool.configfiles or [])
+        for name in (configfile.filename, configfile.name)
+        if name
+    }
+    problems: list[UserToolProblem] = []
+    seen: set[str] = set()
+    for match in _SCRIPT_INVOCATION_RE.finditer(command):
+        token = match.group("script")
+        if "$(" in token or "inputs." in token:
+            continue
+        base = token.lstrip("./").rsplit("/", 1)[-1]
+        if base in seen:
+            continue
+        seen.add(base)
+        if base not in provided:
+            problems.append(
+                UserToolProblem(
+                    check="script_invocation",
+                    severity="error",
+                    message=(
+                        f"shell_command runs '{token}' but no configfile creates it. Add a configfiles "
+                        f"entry with filename '{base}' containing the script, or inline the script with an "
+                        "interpreter flag (e.g. `python -c` / `Rscript -e`)."
+                    ),
+                    path=["shell_command"],
+                )
+            )
+    return problems
+
+
+def check_user_tool_source_for_agent(
+    representation: UserToolSource | Any,
+    container_allowlist: ContainerAllowlist | None,
+) -> UserToolCheckResult:
+    """The shared check of a user-defined tool with the agent's script check layered on.
+
+    Saving cannot adopt the script check, because a script the command names may ship inside
+    the container. A tool that fails the schema gets the script check listed as not run.
+    """
+    tool: UserToolSource | None
+    if isinstance(representation, UserToolSource):
+        tool = representation
+    else:
+        tool, _ = validate_user_tool_source(representation)
+    result = check_user_tool_source(representation if tool is None else tool, container_allowlist)
+    if tool is None:
+        result.not_run.append("script_invocation")
+    else:
+        result.problems.extend(script_invocation_problems(tool))
+    return result
 
 
 def _find_validation_error(exc: BaseException) -> ValidationError | None:
@@ -474,7 +547,7 @@ class CustomToolAgent(BaseGalaxyAgent):
                 # is actually materialized by a configfile (a common producer miss the
                 # canonical validators don't catch -- e.g. `Rscript boxplot.R` with no
                 # configfile, which would fail at runtime).
-                issues = lint_user_tool_source(tool) + self._unmaterialized_scripts(tool)
+                issues = lint_user_tool_source(tool) + [problem.message for problem in script_invocation_problems(tool)]
                 if issues:
                     log.debug("CustomToolAgent lint/script failure: %s", issues)
                     # The tool validated, so we have its rendered YAML -- carry it so a
@@ -757,41 +830,6 @@ class CustomToolAgent(BaseGalaxyAgent):
         """
         tool_dict = tool.model_dump(by_alias=True, exclude_none=True, exclude_defaults=True)
         return yaml.dump(tool_dict, default_flow_style=False, sort_keys=False)
-
-    @staticmethod
-    def _unmaterialized_scripts(tool: UserToolSource) -> list[str]:
-        """Flag scripts the command runs by name that no configfile creates.
-
-        ``shell_command: Rscript boxplot.R`` with no ``configfiles`` entry naming
-        ``boxplot.R`` is a runtime failure (the file never exists) that the schema
-        validators don't catch. Returns one issue per missing script so the retry
-        loop makes the producer add the configfile (or inline the script). Scripts
-        referenced via ``$(inputs...)`` are real inputs, not missing files.
-        """
-        command = tool.shell_command or ""
-        provided = {
-            name.strip().lstrip("./").rsplit("/", 1)[-1]
-            for configfile in (tool.configfiles or [])
-            for name in (configfile.filename, configfile.name)
-            if name
-        }
-        errors: list[str] = []
-        seen: set[str] = set()
-        for match in _SCRIPT_INVOCATION_RE.finditer(command):
-            token = match.group("script")
-            if "$(" in token or "inputs." in token:
-                continue
-            base = token.lstrip("./").rsplit("/", 1)[-1]
-            if base in seen:
-                continue
-            seen.add(base)
-            if base not in provided:
-                errors.append(
-                    f"shell_command runs '{token}' but no configfile creates it. Add a configfiles "
-                    f"entry with filename '{base}' containing the script, or inline the script with an "
-                    "interpreter flag (e.g. `python -c` / `Rscript -e`)."
-                )
-        return errors
 
     def _capability_error_response(self, message: str, query: str) -> AgentResponse:
         return self._build_response(

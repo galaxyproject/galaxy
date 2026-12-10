@@ -70,12 +70,15 @@ from galaxy.agents.base import (
     truncate_middle,
 )
 from galaxy.agents.custom_tool import (
+    check_user_tool_source_for_agent,
     CritiqueReport,
+    script_invocation_problems,
     ToolEdit,
 )
 from galaxy.agents.registry import build_default_registry
 from galaxy.agents.tools import SimplifiedToolRecommendationResult
 from galaxy.managers.agents import AgentService
+from galaxy.managers.user_tool_check import check_user_tool_source
 from galaxy.tool_util.deps.image_references import ContainerAllowlist
 from galaxy.tool_util.deps.mulled.recommend import (
     ContainerRecommendation,
@@ -83,6 +86,10 @@ from galaxy.tool_util.deps.mulled.recommend import (
     RecommendationSource,
 )
 from galaxy.tool_util_models import CondaPackage
+from galaxy.tool_util_models.user_tool_check import (
+    passes_all_checks,
+    save_would_accept,
+)
 
 agent_registry = build_default_registry()
 from galaxy.agents import base as agents_base
@@ -3129,6 +3136,9 @@ def _producer_validation_failure() -> UnexpectedModelBehavior:
     return exc
 
 
+BIOCONTAINERS_ONLY = ContainerAllowlist(["quay.io/biocontainers/*"])
+
+
 def _valid_tool(name: str = "Echo Tool") -> UserToolSource:
     return UserToolSource(
         **{
@@ -3777,15 +3787,37 @@ class TestCustomToolAgentReflection:
     def test_unmaterialized_script_detected(self):
         """The script-by-name check flags a command running a script no configfile
         provides, and stays quiet otherwise."""
-        flagged = CustomToolAgent._unmaterialized_scripts(self._script_tool(with_configfile=False))
-        assert len(flagged) == 1 and "boxplot.R" in flagged[0]
+        (problem,) = script_invocation_problems(self._script_tool(with_configfile=False))
+        assert (problem.check, problem.severity, problem.path) == ("script_invocation", "error", ["shell_command"])
+        assert problem.message.startswith("shell_command runs 'boxplot.R' but no configfile creates it.")
 
-        assert CustomToolAgent._unmaterialized_scripts(self._script_tool(with_configfile=True)) == []
+        assert script_invocation_problems(self._script_tool(with_configfile=True)) == []
 
         # Inline interpreter code and commands referencing inputs are not scripts-by-name.
         inline = _valid_tool().model_copy(update={"shell_command": 'python -c "import pandas; print(1)"'})
-        assert CustomToolAgent._unmaterialized_scripts(inline) == []
-        assert CustomToolAgent._unmaterialized_scripts(_valid_tool()) == []  # echo > out.txt
+        assert script_invocation_problems(inline) == []
+        assert script_invocation_problems(_valid_tool()) == []  # echo > out.txt
+
+    def test_agent_check_adds_the_script_check_to_the_shared_result(self):
+        tool = self._script_tool(with_configfile=False)
+        result = check_user_tool_source_for_agent(tool, BIOCONTAINERS_ONLY)
+        assert (result.stage, result.not_run) == ("rest", [])
+        assert [p.check for p in result.problems] == ["container_allowlist", "script_invocation"]
+        assert result.problems[:1] == check_user_tool_source(tool, BIOCONTAINERS_ONLY).problems
+        as_mapping = tool.model_dump(by_alias=True, exclude_none=True)
+        assert check_user_tool_source_for_agent(as_mapping, BIOCONTAINERS_ONLY) == result
+
+    def test_agent_script_problem_does_not_change_what_save_accepts(self):
+        result = check_user_tool_source_for_agent(self._script_tool(with_configfile=False), ContainerAllowlist(["*"]))
+        assert [p.check for p in result.problems] == ["script_invocation"]
+        assert save_would_accept(result) and not passes_all_checks(result)
+
+    def test_agent_check_lists_the_script_check_as_not_run_on_a_schema_failure(self):
+        broken = {"class": "GalaxyUserTool", "shell_command": "Rscript boxplot.R"}
+        result = check_user_tool_source_for_agent(broken, ContainerAllowlist(["*"]))
+        assert result.stage == "schema"
+        assert result.not_run == ["lint", "templates", "container_allowlist", "script_invocation"]
+        assert [p.code for p in result.problems] == ["dynamic_tool.container_required"]
 
     @pytest.mark.asyncio
     async def test_missing_configfile_triggers_validator_retry(self):
