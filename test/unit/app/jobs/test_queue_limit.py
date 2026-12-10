@@ -23,6 +23,9 @@ class MockJobConfig:
     def get_destinations(self, tag):
         return [create_mock_destination()]
 
+    def destination_params_to_persist(self, job_destination):
+        return job_destination.params
+
 
 class GalaxyJobConfigApp(GalaxyDataTestApp):
 
