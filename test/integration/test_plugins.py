@@ -482,7 +482,8 @@ class TestPluginsGovernance(FakeAIProviderTestCase):
     def handle_galaxy_config_kwds(cls, config) -> None:
         config["ai_api_key"] = "ai_api_key"
         config["ai_api_base_url"] = cls.fake_ai_provider.base_url()
-        config["ai_model"] = "ai_model"
+        # The provider prefix is dropped in usage rows and budgets, as for agents.
+        config["ai_model"] = "openai:ai_model"
         config["visualization_plugins_directory"] = TEST_VISUALIZATION_PLUGINS_DIR
         config["inference_services"] = {
             "jupyterlite": {
@@ -527,7 +528,7 @@ class TestPluginsGovernance(FakeAIProviderTestCase):
             self._assert_status_code_is(self._post_payload(_create_chat_payload({"stream": True})), 200)
             with self._app.model.new_session() as session:
                 row = session.scalars(select(InferenceUsage).where(InferenceUsage.user_id == user_id)).one()
-                assert row.scope == "plugin:jupyterlite"
+                assert (row.scope, row.model) == ("plugin:jupyterlite", "ai_model")
                 assert (row.requests, row.output_tokens, row.estimated) == (3, 2 + 2 + len("hello world") // 4, 1)
                 assert row.input_tokens > 22
 

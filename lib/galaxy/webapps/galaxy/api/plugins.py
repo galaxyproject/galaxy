@@ -183,7 +183,7 @@ class FastAPIPlugins:
             plugin_ai_prompt = plugin_specs and plugin_specs.get("ai_prompt")
             if plugin_ai_prompt:
                 await self.inference_governance.admit(
-                    user, PLUGIN, plugin_name, self._get_plugin_config(plugin_name, "model")
+                    user, PLUGIN, plugin_name, self.inference_governance.model_name(plugin_name)
                 )
                 return await self._open_ai_adapter(trans, payload, plugin_ai_prompt, plugin_name)
             else:
@@ -304,7 +304,7 @@ class FastAPIPlugins:
             PLUGIN,
             "session" if trans.galaxy_session else "api_key",
             plugin_name,
-            ai_model,
+            self.inference_governance.model_name(plugin_name),
         )
         client_requested_usage = bool(stream and payload.stream_options and payload.stream_options.get("include_usage"))
 
