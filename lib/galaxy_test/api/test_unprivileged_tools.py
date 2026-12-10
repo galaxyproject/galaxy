@@ -489,6 +489,24 @@ class TestUnprivilegedToolsApi(ApiTestCase, TestsTools):
         assert "\\$(" in response["err_msg"]
         assert "uuid" not in response
 
+    def test_create_unprivileged_reports_every_problem_in_one_response(self):
+        representation = dict(TOOL_WITH_SHELL_COMMAND)
+        representation["container"] = "totally bogus value"
+        representation["shell_command"] = 'n="$(wc -l < "$INPUT)"\ncat out.txt > output.fastq\n'
+        with self.dataset_populator.user_tool_execute_permissions():
+            response = self.dataset_populator.create_unprivileged_tool_raw(UserToolSource(**representation))
+        assert response.status_code == 400, response.text
+        body = response.json()
+        assert body["err_code"] == 400008
+        assert "ContainerImageShape: container 'totally bogus value'" in body["err_msg"]
+        assert "Unterminated expression in tool shell_command at line 1, column 4" in body["err_msg"]
+        assert [(p["check"], p["severity"], p["path"]) for p in body["problems"]] == [
+            ("lint", "warning", None),
+            ("templates", "error", ["shell_command"]),
+        ]
+        assert (body["problems"][1]["line"], body["problems"][1]["column"]) == (1, 4)
+        assert "uuid" not in body
+
     def test_run_use_cached_job_keys_on_tool_revision(self):
         with (
             self.dataset_populator.test_history() as history_id,
