@@ -1,10 +1,12 @@
 """Unit tests for workflow completion detection logic."""
 
+import inspect
 import logging
 from datetime import timedelta
 from typing import cast
 
 import pytest
+from celery.exceptions import Retry
 from sqlalchemy import (
     event,
     select,
@@ -13,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from galaxy import model
 from galaxy.app_unittest_utils.galaxy_mock import MockApp
+from galaxy.celery import tasks
 from galaxy.managers import workflow_completion
 from galaxy.managers.notification import NotificationManager
 from galaxy.managers.workflow_completion import WorkflowCompletionManager
@@ -675,6 +678,32 @@ class ParallelMarkRegistry:
             other.commit()
 
 
+class FakeCeleryTask:
+    def __init__(self, retries: int):
+        self.request = Bunch(retries=retries)
+        self.retried: list[tuple[int, int]] = []
+
+    def retry(self, countdown, max_retries):
+        self.retried.append((countdown, max_retries))
+        return Retry()
+
+
+def patch_failing_hook_task(monkeypatch, retries: int) -> FakeCeleryTask:
+    """Run the hook task as its ``retries``-th retry, with a hook that does not run."""
+    celery_task = FakeCeleryTask(retries)
+    monkeypatch.setattr(tasks, "current_task", celery_task)
+    registry = FakeHookRegistry(WorkflowCompletionHookError("No token"))
+    monkeypatch.setattr(tasks, "WorkflowCompletionHookRegistry", lambda app: registry)
+    return celery_task
+
+
+def run_hook_task(watched: WatchedInvocation, task: dict) -> None:
+    """Run the body of the hook's Celery task, without the wrapper that needs a Galaxy app and worker."""
+    task_body = inspect.unwrap(tasks.execute_workflow_completion_hook.run)
+    task_body(workflow_completion_manager=watched.manager, app=watched.app, **task)
+    watched.session.remove()
+
+
 class TestCompletionWatch:
     @pytest.mark.parametrize("state", [InvocationState.FAILED, InvocationState.CANCELLED])
     def test_terminated_invocation_completes_once_created_jobs_settle(self, monkeypatch, state):
@@ -808,6 +837,26 @@ class TestCompletionWatch:
         completion = watched.completion()
         assert completion.hooks_failed == ["removed_action"]
         assert completion.hook_errors == {"removed_action": "Completion action 'removed_action' is not available"}
+
+    @pytest.mark.parametrize("retries, countdown", [(0, 60), (3, 480), (4, 900)])
+    def test_task_retries_a_hook_that_did_not_run(self, monkeypatch, retries, countdown):
+        watched = WatchedInvocation(monkeypatch, job_state=JobState.OK)
+        watched.step()
+        [task] = watched.queued
+        celery_task = patch_failing_hook_task(monkeypatch, retries)
+        with pytest.raises(Retry):
+            run_hook_task(watched, task)
+        assert celery_task.retried == [(countdown, workflow_completion.MAX_COMPLETION_HOOK_RETRIES)]
+        assert watched.completion().hooks_failed is None
+
+    def test_task_gives_up_after_the_last_retry(self, monkeypatch):
+        watched = WatchedInvocation(monkeypatch, job_state=JobState.OK)
+        watched.step()
+        [task] = watched.queued
+        celery_task = patch_failing_hook_task(monkeypatch, workflow_completion.MAX_COMPLETION_HOOK_RETRIES)
+        run_hook_task(watched, task)
+        assert celery_task.retried == []
+        assert watched.completion().hooks_failed == ["export_to_file_source"]
 
     def test_retry_delays_stay_below_the_rabbitmq_consumer_timeout(self):
         delays = [

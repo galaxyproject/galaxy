@@ -1001,7 +1001,7 @@ def execute_workflow_completion_hook(
     app: MinimalManagerApp,
 ):
     """Execute a workflow completion hook asynchronously, retrying it with backoff while it does not run."""
-    retries = current_task.request.retries if current_task else 0
+    retries = current_task.request.retries
     retry = workflow_completion_manager.execute_hook(
         invocation_id,
         hook_name,
