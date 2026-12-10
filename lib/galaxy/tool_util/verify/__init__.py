@@ -589,7 +589,7 @@ def get_image_metric(
         # Convert to float before subtraction to prevent over-/underflows
         "mae": lambda arr1, arr2: numpy.abs(arr1.astype(float) - arr2.astype(float)).mean(),
         "mse": lambda arr1, arr2: numpy.square(arr1.astype(float) - arr2.astype(float)).mean(),
-        "rms": lambda arr1, arr2: math.sqrt(numpy.square((arr1.astype(float) - arr2.astype(float))).mean()),
+        "rms": lambda arr1, arr2: math.sqrt(numpy.square(arr1.astype(float) - arr2.astype(float)).mean()),
         "fro": lambda arr1, arr2: numpy.linalg.norm((arr1.astype(float) - arr2.astype(float)).reshape(1, -1), "fro"),
         "iou": lambda arr1, arr2: 1 - intersection_over_union(arr1, arr2, pin_labels),
     }
