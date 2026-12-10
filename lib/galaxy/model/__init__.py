@@ -161,11 +161,6 @@ import galaxy.exceptions
 import galaxy.model.metadata
 import galaxy.security.passwords
 import galaxy.util
-from galaxy.event_targets.templates import (
-    EventTargetConfiguration,
-    EventTargetTemplate,
-    template_to_configuration as event_target_template_to_configuration,
-)
 from galaxy.files.templates import (
     FileSourceConfiguration,
     FileSourceTemplate,
@@ -1001,7 +996,6 @@ class User(Base, Dictifiable, RepresentById):
     )
     object_stores: Mapped[list["UserObjectStore"]] = relationship(back_populates="user")
     file_sources: Mapped[list["UserFileSource"]] = relationship(back_populates="user")
-    event_targets: Mapped[list["UserEventTarget"]] = relationship(back_populates="user")
     quotas: Mapped[list["UserQuotaAssociation"]] = relationship(back_populates="user")
     quota_source_usages: Mapped[list["UserQuotaSourceUsage"]] = relationship(back_populates="user")
     social_auth: Mapped[list["UserAuthnzToken"]] = relationship(back_populates="user")
@@ -13466,72 +13460,6 @@ class UserFileSource(Base, HasConfigTemplate):
             raise first_exception
 
         raise ValueError("No template sent to file_source_configuration")
-
-
-class UserEventTarget(Base, HasConfigTemplate):
-    """A target, built from an event target template, that the user has Galaxy send events to."""
-
-    __tablename__ = "user_event_target"
-    secret_config_type = "event_target_config"
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("galaxy_user.id"), index=True)
-    uuid: Mapped[UUID | str] = mapped_column(UUIDType(), index=True, unique=True)
-    create_time: Mapped[datetime] = mapped_column(default=now)
-    update_time: Mapped[datetime] = mapped_column(default=now, onupdate=now, index=True)
-    # user specified name of the instance they've created
-    name: Mapped[str] = mapped_column(String(255), index=True)
-    # user specified description of the instance they've created
-    description: Mapped[str | None] = mapped_column(Text)
-    # active but doesn't appear in user selection
-    hidden: Mapped[bool] = mapped_column(default=False)
-    # set to False to deactivate the target
-    active: Mapped[bool] = mapped_column(default=True)
-    # a purged target cannot be re-activated because its secrets have been purged
-    purged: Mapped[bool] = mapped_column(default=False)
-    # the template id and version (0, 1, ...) in the event target template catalog
-    template_id: Mapped[str] = mapped_column(String(255), index=True)
-    template_version: Mapped[int] = mapped_column(index=True)
-    # The full template from the catalog, as for user file sources.
-    template_definition: Mapped[CONFIGURATION_TEMPLATE_DEFINITION_TYPE | None] = mapped_column(JSONType)
-    # Variable name -> value mapping defined by the user.
-    template_variables: Mapped[CONFIGURATION_TEMPLATE_CONFIGURATION_VARIABLES_TYPE | None] = mapped_column(JSONType)
-    # The names of the secrets stored in the vault for this target.
-    template_secrets: Mapped[CONFIGURATION_TEMPLATE_CONFIGURATION_SECRET_NAMES_TYPE | None] = mapped_column(JSONType)
-
-    user: Mapped["User"] = relationship(back_populates="event_targets")
-
-    @property
-    def template(self) -> EventTargetTemplate:
-        return EventTargetTemplate(**self.template_definition or {})
-
-    def event_target_configuration(
-        self,
-        secrets: SecretsDict,
-        environment: EnvironmentDict,
-        templates: list[EventTargetTemplate] | None = None,
-    ) -> EventTargetConfiguration:
-        """The configuration of the first of ``templates`` (by default its own) the target's values expand."""
-        if templates is None:
-            templates = [self.template]
-        user_details = self.user.config_template_details()
-        variables: CONFIGURATION_TEMPLATE_CONFIGURATION_VARIABLES_TYPE = self.template_variables or {}
-        first_exception = None
-        for template in templates:
-            try:
-                return event_target_template_to_configuration(
-                    template,
-                    variables=dict(variables),
-                    secrets=secrets,
-                    user_details=user_details,
-                    environment=environment,
-                )
-            except Exception as e:
-                if first_exception is None:
-                    first_exception = e
-        if first_exception:
-            raise first_exception
-        raise ValueError("No template sent to event_target_configuration")
 
 
 # TODO: add link from tool_request to this

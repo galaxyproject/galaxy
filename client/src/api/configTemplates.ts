@@ -4,7 +4,6 @@ export type CreateInstancePayload = components["schemas"]["CreateInstancePayload
 
 export type Instance =
     | components["schemas"]["UserFileSourceModel"]
-    | components["schemas"]["UserEventTargetModel"]
     | components["schemas"]["UserConcreteObjectStoreModel"];
 
 export type TemplateVariable =
