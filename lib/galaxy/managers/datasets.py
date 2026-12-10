@@ -42,6 +42,8 @@ from galaxy.util.hash_util import memory_bound_hexdigest
 
 log = logging.getLogger(__name__)
 
+PURGED_DATATYPE_CHANGE_ERROR = "Cannot change the datatype of a purged dataset."
+
 T = TypeVar("T")
 
 
@@ -519,7 +521,7 @@ class DatasetAssociationManager(
         if dataset.purged or dataset.dataset.purged:
             if not raiseException:
                 return False
-            raise exceptions.ItemDeletionException("Cannot change the datatype of a purged dataset.")
+            raise exceptions.ItemDeletionException(PURGED_DATATYPE_CHANGE_ERROR)
         if not dataset.datatype.is_datatype_change_allowed():
             if not raiseException:
                 return False
@@ -874,7 +876,7 @@ class DatasetAssociationDeserializer(base.ModelDeserializer, deletable.PurgableD
 
     def deserialize_datatype(self, item, key, val, **context):
         if item.purged or item.dataset.purged:
-            raise exceptions.ItemDeletionException("Cannot change the datatype of a purged dataset.")
+            raise exceptions.ItemDeletionException(PURGED_DATATYPE_CHANGE_ERROR)
         if not item.datatype.is_datatype_change_allowed():
             raise exceptions.RequestParameterInvalidException("The current datatype does not allow datatype changes.")
         target_datatype = self.app.datatypes_registry.get_datatype_by_extension(val)
