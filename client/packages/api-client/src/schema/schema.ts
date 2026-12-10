@@ -3485,7 +3485,9 @@ export interface paths {
          *
          *     Returns None if the invocation has not completed yet.
          *     Completion occurs when all jobs have reached terminal states
-         *     (ok, error, deleted, skipped, paused, stopped).
+         *     (ok, error, deleted, skipped, paused, stopped). Invocations that
+         *     requested on_complete actions also complete when they fail or are
+         *     cancelled, once the jobs already created have reached terminal states.
          */
         get: operations["show_invocation_completion_api_invocations__invocation_id__completion_get"];
         put?: never;
@@ -18858,7 +18860,7 @@ export interface components {
             no_add_to_history: boolean | null;
             /**
              * On Complete Actions
-             * @description List of actions to execute when the workflow invocation completes. Each action is an object with the action name as key and configuration as value. Available actions: 'send_notification' (notify user, no config required), 'export_to_file_source' (export results, requires target_uri). Example: [{'send_notification': {}}, {'export_to_file_source': {'target_uri': 'gxfiles://my_storage/exports/', 'format': 'rocrate.zip'}}]
+             * @description List of actions to execute when the workflow invocation completes, fails or is cancelled, once the jobs it created have finished. Each action is an object with the action name as key and configuration as value. Available actions: 'send_notification' (notify user, no config required), 'export_to_file_source' (export results, requires target_uri). Example: [{'send_notification': {}}, {'export_to_file_source': {'target_uri': 'gxfiles://my_storage/exports/', 'format': 'rocrate.zip'}}]
              */
             on_complete?:
                 | {
@@ -29741,10 +29743,22 @@ export interface components {
              */
             completion_time: string;
             /**
+             * Hook Errors
+             * @description The last error of each completion hook that has not run, by hook name. Only shown to the invocation's owner and to admins.
+             */
+            hook_errors?: {
+                [key: string]: string;
+            };
+            /**
              * Hooks Executed
              * @description List of completion hook names that have been executed.
              */
             hooks_executed?: string[];
+            /**
+             * Hooks Failed
+             * @description Completion hooks that will not be run again, after an error that retrying cannot fix or after the last attempt.
+             */
+            hooks_failed?: string[];
             /**
              * Job State Summary
              * @description Summary of job states, mapping state names to counts.
