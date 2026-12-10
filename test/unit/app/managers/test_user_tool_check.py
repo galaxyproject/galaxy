@@ -287,6 +287,14 @@ FULL_TOOL = {
     ],
     "citations": [{"type": "doi", "content": "10.1093/bioinformatics/btx123"}],
     "help": {"format": "markdown", "content": "Concatenates."},
+    "tests": [
+        {
+            "inputs": {"input": {"class": "File", "path": "1.txt"}, "n": 2},
+            "outputs": {
+                "parts": {"class": "Collection", "collection_type": "list", "attributes": {"collection_type": "list"}}
+            },
+        }
+    ],
 }
 
 

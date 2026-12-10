@@ -403,6 +403,23 @@ def test_user_tool_source_accepts_mapping_form_inputs():
 
 
 @pytest.mark.parametrize(
+    "with_null, not_set",
+    [
+        ({"collection_type": None}, {}),
+        ({"attributes": {"collection_type": None}}, {"attributes": {}}),
+    ],
+    ids=["collection_type", "attributes.collection_type"],
+)
+def test_user_tool_source_reads_a_null_collection_type_in_a_test_as_not_set(with_null, not_set):
+    # A half-typed "collection_type:" parses to null.
+    def dumped(collection):
+        tests = [{"outputs": {"out": {"class": "Collection", **collection}}}]
+        return UserToolSource.model_validate({**CAT_USER_DEFINED, "tests": tests}).model_dump()
+
+    assert dumped(with_null) == dumped(not_set)
+
+
+@pytest.mark.parametrize(
     "overrides",
     [
         {"requirements": [{"type": "resource", "cores_mni": 8}]},
