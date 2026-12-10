@@ -182,6 +182,22 @@ def test_user_tool_parser_rejects_malformed_requirements_shape(requirements):
     assert [message.linter for message in ctx.error_messages] == ["ToolParse"]
 
 
+NULL_EXPRESSION_LIB = [{"type": "javascript", "expression_lib": None}]
+
+
+def test_user_tool_lint_reports_a_null_expression_lib_instead_of_raising():
+    user_tool = UserToolSource.model_validate(_doc(requirements=NULL_EXPRESSION_LIB))
+    messages = lint_user_tool_source_messages(user_tool)
+    assert [(m.level, m.linter) for m in messages] == [("error", "ToolParse")]
+    assert "must set expression_lib" in messages[0].message
+
+
+def test_stored_user_tool_with_null_expression_lib_still_parses():
+    user_tool = UserToolSource.model_validate(_doc(requirements=NULL_EXPRESSION_LIB))
+    _, _, _, javascript, _ = YamlToolSource(user_tool.model_dump(by_alias=True)).parse_requirements()
+    assert [requirement.expression_lib for requirement in javascript] == [None]
+
+
 @pytest.mark.parametrize("requirement", CONTAINER_REQUIREMENTS)
 def test_regular_yaml_ignores_container_requirements(requirement):
     source = _doc(container=None, requirements=[requirement])
