@@ -234,12 +234,14 @@ if (props.argumentType == "workflow_id") {
             v-else-if="visualizationShow && currentHistoryId !== null"
             :history="currentHistoryId"
             format="id"
+            :library="false"
             @onOk="onVisualization"
             @onCancel="onCancel" />
         <DataDialog
             v-else-if="dataShow && currentHistoryId !== null"
             :history="currentHistoryId"
             format="id"
+            :library="false"
             @onOk="onData"
             @onCancel="onCancel" />
         <DatasetCollectionDialog

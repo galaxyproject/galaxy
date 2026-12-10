@@ -364,3 +364,25 @@ class TestWorkflowCompletionManagerHandlerFiltering:
         pending = completion_manager.poll_pending_completions(handler="handler_a")
         assert len(pending) == 1
         assert inv_scheduled.id in pending
+
+
+class TestMarkHookExecuted:
+    def test_every_executed_hook_is_stored(self):
+        app = MockApp()
+        session = app.model.context
+        invocation = model.WorkflowInvocation()
+        invocation.workflow = model.Workflow()
+        invocation.state = InvocationState.COMPLETED.value
+        completion = model.WorkflowInvocationCompletion(workflow_invocation=invocation, hooks_executed=[])
+        session.add(completion)
+        session.commit()
+        invocation_id = invocation.id
+        manager = WorkflowCompletionManager(cast(MinimalManagerApp, app))
+
+        for hook_name in ("export_to_file_source", "send_notification", "export_to_file_source"):
+            assert manager.mark_hook_executed(invocation_id, hook_name)
+            session.remove()
+
+        assert manager.is_hook_executed(invocation_id, "send_notification")
+        stored = manager.get_completion(invocation_id)
+        assert stored and stored.hooks_executed == ["export_to_file_source", "send_notification"]
