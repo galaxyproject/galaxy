@@ -720,7 +720,10 @@ class WorkflowInvocationCompletionResponse(Model):
     hooks_executed: list[str] = Field(
         default_factory=list,
         title="Hooks Executed",
-        description="List of completion hook names that have been executed.",
+        description=(
+            "Completion hooks that ran, or that did not apply to the invocation, such as an export of a failed "
+            "or cancelled invocation."
+        ),
     )
     hooks_failed: list[str] = Field(
         default_factory=list,

@@ -29753,7 +29753,7 @@ export interface components {
             };
             /**
              * Hooks Executed
-             * @description List of completion hook names that have been executed.
+             * @description Completion hooks that ran, or that did not apply to the invocation, such as an export of a failed or cancelled invocation.
              */
             hooks_executed?: string[];
             /**
