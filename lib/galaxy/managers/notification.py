@@ -36,7 +36,10 @@ from galaxy.exceptions import (
     ConfigDoesNotAllowException,
     ObjectNotFound,
 )
-from galaxy.managers.markdown_util import to_html
+from galaxy.managers.markdown_util import (
+    to_html,
+    to_plain_text,
+)
 from galaxy.model import (
     GroupRoleAssociation,
     Notification,
@@ -69,6 +72,16 @@ log = logging.getLogger(__name__)
 
 
 NOTIFICATION_PREFERENCES_SECTION_NAME = "notifications"
+
+
+def public_galaxy_url(config: GalaxyAppConfiguration) -> str | None:
+    """The URL users reach this Galaxy at, for notifications sent outside a request.
+
+    ``galaxy_infrastructure_url`` is how jobs and containers reach Galaxy, which can be an
+    internal address, so it is only used when ``instance_access_url`` is not set.
+    """
+    url = config.instance_access_url or config.galaxy_infrastructure_url
+    return url.rstrip("/") if url else None
 
 
 class CleanupResultSummary(NamedTuple):
@@ -646,9 +659,9 @@ class NotificationContext(BaseModel):
     user_email: str
     date: str
     hostname: str
-    contact_email: str
+    contact_email: str | None = None
     variant: str
-    notification_settings_url: str
+    notification_settings_url: str | None = None
     content: AnyNotificationContent
     galaxy_url: Optional[str] = None
 
@@ -681,14 +694,9 @@ class EmailNotificationTemplateBuilder(Protocol):
         notification = self.notification
         user = self.user
         notification_date = notification.publication_time if notification.publication_time else notification.create_time
-        hostname = (
-            urlparse(self.notification.galaxy_url).hostname if self.notification.galaxy_url else self.config.server_name
-        )
-        notification_settings_url = (
-            f"{self.notification.galaxy_url}/user/notifications?preferences=true"
-            if self.notification.galaxy_url
-            else None
-        )
+        galaxy_url = self.notification.galaxy_url or public_galaxy_url(self.config)
+        hostname = (urlparse(galaxy_url).hostname if galaxy_url else None) or self.config.server_name
+        notification_settings_url = f"{galaxy_url}/user/notifications?preferences=true" if galaxy_url else None
         contact_email = self.config.error_email_to or None
         return NotificationContext(
             name=user.username,
@@ -699,7 +707,7 @@ class EmailNotificationTemplateBuilder(Protocol):
             notification_settings_url=notification_settings_url,
             variant=notification.variant,
             content=self.get_content(template_format),
-            galaxy_url=self.notification.galaxy_url,
+            galaxy_url=galaxy_url,
         )
 
     def get_body(self, template_format: TemplateFormats) -> str:
@@ -716,7 +724,7 @@ class MessageEmailNotificationTemplateBuilder(EmailNotificationTemplateBuilder):
 
     markdown_to = {
         TemplateFormats.HTML: to_html,
-        TemplateFormats.TXT: lambda x: x,  # TODO: strip markdown?
+        TemplateFormats.TXT: to_plain_text,
     }
 
     def get_content(self, template_format: TemplateFormats) -> AnyNotificationContent:
@@ -725,7 +733,7 @@ class MessageEmailNotificationTemplateBuilder(EmailNotificationTemplateBuilder):
         return content
 
     def get_subject(self) -> str:
-        content = cast(MessageNotificationContent, self.get_content(TemplateFormats.TXT))
+        content = MessageNotificationContent.model_construct(**self.notification.content)  # type: ignore[arg-type]
         return f"[Galaxy] New message: {content.subject}"
 
 
