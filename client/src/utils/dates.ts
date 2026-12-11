@@ -69,3 +69,29 @@ export function shortDateLabel(galaxyTime?: string | null): string | undefined {
         return undefined;
     }
 }
+
+/**
+ * The time a duration ago, e.g. the start of a "Last 24 hours" range.
+ * @param {number} durationMs - How long ago, in milliseconds.
+ * @returns {string} That time as an ISO timestamp.
+ */
+export function isoTimeAgo(durationMs: number): string {
+    return new Date(Date.now() - durationMs).toISOString();
+}
+
+/**
+ * Whether text is an ISO date or time the server can read, e.g. `2026-01-31` or `2026-01-31T12:00`.
+ * @param {string} value - The text to check.
+ * @returns {boolean} Whether it's a valid ISO date or time.
+ */
+export function isIsoDateTime(value: string): boolean {
+    const iso = /^(\d{4})-(\d{2})-(\d{2})([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/;
+    const match = iso.exec(value);
+    if (!match || Number.isNaN(new Date(value).getTime())) {
+        return false;
+    }
+    // `Date` rolls an impossible day over (2026-02-31 becomes 3 March), so check the day exists
+    const [year, month, day] = match.slice(1, 4).map(Number) as [number, number, number];
+    const date = new Date(Date.UTC(year, month - 1, day));
+    return date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
