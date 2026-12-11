@@ -85,6 +85,13 @@ export function isoTimeAgo(durationMs: number): string {
  * @returns {boolean} Whether it's a valid ISO date or time.
  */
 export function isIsoDateTime(value: string): boolean {
-    const iso = /^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/;
-    return iso.test(value) && !Number.isNaN(new Date(value).getTime());
+    const iso = /^(\d{4})-(\d{2})-(\d{2})([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/;
+    const match = iso.exec(value);
+    if (!match || Number.isNaN(new Date(value).getTime())) {
+        return false;
+    }
+    // `Date` rolls an impossible day over (2026-02-31 becomes 3 March), so check the day exists
+    const [year, month, day] = match.slice(1, 4).map(Number) as [number, number, number];
+    const date = new Date(Date.UTC(year, month - 1, day));
+    return date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
 }

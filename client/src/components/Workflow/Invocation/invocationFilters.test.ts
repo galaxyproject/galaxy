@@ -96,12 +96,9 @@ describe("invocationsFiltering", () => {
     };
 
     it("flags values the server or the list can't use as invalid filters", () => {
-        expect(invalidKeys("state:runing status:toString invoked:bogus create_time>yesterday")).toEqual([
-            "state",
-            "status",
-            "invoked",
-            "create_time_gt",
-        ]);
+        expect(
+            invalidKeys("state:runing status:toString invoked:bogus create_time>yesterday create_time<2026-02-31"),
+        ).toEqual(["state", "status", "invoked", "create_time_gt", "create_time_lt"]);
     });
 
     it("accepts the values it offers", () => {
