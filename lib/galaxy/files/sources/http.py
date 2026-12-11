@@ -32,6 +32,10 @@ log = logging.getLogger(__name__)
 # same character set http.client refuses in a request line.
 _DISALLOWED_URL_CHARACTERS = re.compile(r"[\x00-\x20\x7f]")
 
+# Error bodies up to this size (as sent, before decompression) are read, so a reused connection goes back to
+# the pool; a larger body, or one of unknown length, closes the connection instead of being read.
+_MAX_DRAINED_ERROR_BODY = 64 * 1024
+
 
 class HTTPFileSourceTemplateConfiguration(BaseFileSourceTemplateConfiguration):
     # `url_regex` is not templated because it needs to be set at initialization with no RuntimeContext available.
@@ -95,8 +99,7 @@ class HTTPFilesSource(BaseFilesSource[HTTPFileSourceTemplateConfiguration, HTTPF
                     )
                 )
                 if not page.ok:
-                    # Read the (small) error body, so a reused connection goes back to the pool instead of closing.
-                    _ = page.content
+                    _release_connection(page)
                 page.raise_for_status()
                 page.raw.decode_content = True
             # Verify url post-redirects is still allowlisted
@@ -118,6 +121,18 @@ class HTTPFilesSource(BaseFilesSource[HTTPFileSourceTemplateConfiguration, HTTPF
             return match.span()[1]
         else:
             return 0
+
+
+def _release_connection(page: requests.Response) -> None:
+    """Give an error response's connection back to the pool if its body is small, otherwise close it."""
+    # None when the length is unknown: no valid Content-Length, or a chunked body that ignores it.
+    body_length = page.raw.length_remaining
+    if body_length is not None and body_length <= _MAX_DRAINED_ERROR_BODY:
+        # Reads the raw body, without decompressing it, up to that length.
+        page.raw.drain_conn()
+        page.raw.release_conn()
+    else:
+        page.close()
 
 
 __all__ = ("HTTPFilesSource",)
