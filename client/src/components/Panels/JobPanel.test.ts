@@ -207,7 +207,7 @@ describe("JobPanel", () => {
         const wrapper = mountJobPanel();
         useToolStore().saveAllTools([{ id: "cat1", name: "Concatenate datasets" }] as unknown as Tool[]);
         await flushPromises();
-        wrapper.findComponent(FilterMenu).vm.$emit("update:filterText", "concat");
+        wrapper.findComponent(FilterMenu).vm.$emit("update:filter-text", "concat");
         await flushPromises();
         await scrollOnce();
         expect(requests.at(-1)?.get("search")).toBe("tool:concat");
@@ -304,7 +304,7 @@ describe("JobPanel", () => {
 
         const wrapper = mountJobPanel();
         await flushPromises();
-        wrapper.findComponent(FilterMenu).vm.$emit("update:filterText", "state:ok");
+        wrapper.findComponent(FilterMenu).vm.$emit("update:filter-text", "state:ok");
         await flushPromises();
 
         expect(wrapper.findComponent(FilterMenu).props("filterText")).toBe("state:ok");
@@ -362,7 +362,7 @@ describe("JobPanel", () => {
 
         expect(wrapper.findComponent(JobTimeRangeFilter).props("activeRange")).toBeUndefined();
 
-        wrapper.findComponent(FilterMenu).vm.$emit("update:filterText", "update_time>2024-01-01T00:00:00");
+        wrapper.findComponent(FilterMenu).vm.$emit("update:filter-text", "update_time>2024-01-01T00:00:00");
         await flushPromises();
 
         expect(wrapper.findComponent(JobTimeRangeFilter).props("activeRange")).toBe("custom");
@@ -387,7 +387,7 @@ describe("JobPanel", () => {
 
         const wrapper = mountJobPanel();
         await flushPromises();
-        wrapper.findComponent(FilterMenu).vm.$emit("update:filterText", "state:ok");
+        wrapper.findComponent(FilterMenu).vm.$emit("update:filter-text", "state:ok");
         await flushPromises();
         await scrollOnce();
         await flushPromises();
@@ -473,7 +473,7 @@ describe("JobPanel", () => {
 
         const wrapper = mountJobPanel({ showToolNames: true });
         await flushPromises();
-        wrapper.findComponent(FilterMenu).vm.$emit("update:filterText", "concat");
+        wrapper.findComponent(FilterMenu).vm.$emit("update:filter-text", "concat");
         await flushPromises();
         await scrollOnce();
 
@@ -493,7 +493,7 @@ describe("JobPanel", () => {
 
         const wrapper = mountJobPanel();
         await flushPromises();
-        wrapper.findComponent(FilterMenu).vm.$emit("update:filterText", "state:queued");
+        wrapper.findComponent(FilterMenu).vm.$emit("update:filter-text", "state:queued");
         await flushPromises();
         await scrollOnce();
 
@@ -520,7 +520,7 @@ describe("JobPanel", () => {
 
             const wrapper = mountJobPanel();
             await flushPromises();
-            wrapper.findComponent(FilterMenu).vm.$emit("update:filterText", "state:queued");
+            wrapper.findComponent(FilterMenu).vm.$emit("update:filter-text", "state:queued");
             await flushPromises();
             await scrollOnce();
 
@@ -564,7 +564,7 @@ describe("JobPanel", () => {
 
             const wrapper = mountJobPanel();
             await flushPromises();
-            wrapper.findComponent(FilterMenu).vm.$emit("update:filterText", "state:queued");
+            wrapper.findComponent(FilterMenu).vm.$emit("update:filter-text", "state:queued");
             await flushPromises();
             await scrollOnce();
 
@@ -588,7 +588,7 @@ describe("JobPanel", () => {
     it("shows an invalid filter error with a clear-search hint", async () => {
         const wrapper = mountJobPanel();
         await flushPromises();
-        wrapper.findComponent(FilterMenu).vm.$emit("update:filterText", "xx:ss");
+        wrapper.findComponent(FilterMenu).vm.$emit("update:filter-text", "xx:ss");
         await flushPromises();
         await scrollOnce();
 
@@ -603,7 +603,7 @@ describe("JobPanel", () => {
             const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
             const wrapper = mountJobPanel();
             await flushPromises();
-            wrapper.findComponent(FilterMenu).vm.$emit("update:filterText", "xx:ss");
+            wrapper.findComponent(FilterMenu).vm.$emit("update:filter-text", "xx:ss");
             await flushPromises();
             warnSpy.mockClear(); // only care about warnings from the periodic re-check below, not the initial load
 
@@ -638,7 +638,7 @@ describe("JobPanel", () => {
         const wrapper = mountJobPanel();
         await flushPromises();
         loadMore?.();
-        wrapper.findComponent(FilterMenu).vm.$emit("update:filterText", "tool_id:cat1");
+        wrapper.findComponent(FilterMenu).vm.$emit("update:filter-text", "tool_id:cat1");
         await flushPromises();
         await scrollOnce();
         releaseStalePage();
@@ -670,7 +670,7 @@ describe("JobPanel", () => {
         await flushPromises();
         // The initial (soon-to-be-discarded) fetch is now in flight.
 
-        wrapper.findComponent(FilterMenu).vm.$emit("update:filterText", "tool_id:cat1");
+        wrapper.findComponent(FilterMenu).vm.$emit("update:filter-text", "tool_id:cat1");
         await flushPromises();
         loadMore?.(); // now bound to the remounted ScrollList for the new filter
         await flushPromises();
@@ -708,7 +708,7 @@ describe("JobPanel", () => {
 
         expect(wrapper.findComponent(FilterMenu).props("loading")).toBe(true);
 
-        wrapper.findComponent(FilterMenu).vm.$emit("update:filterText", "xx:ss");
+        wrapper.findComponent(FilterMenu).vm.$emit("update:filter-text", "xx:ss");
         await flushPromises();
         loadMore?.(); // now bound to the remounted ScrollList for the invalid filter
         await flushPromises();
