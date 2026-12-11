@@ -202,7 +202,8 @@ export async function stopJobs(
  * @param limit Maximum number of jobs to return
  * @param extraProps Additional query params, e.g. `user_id` or the filters built by `jobsFilterParams`
  * @param orderBy How to sort/paginate the results. Defaults to `update_time`
- * @returns A tuple of the list of jobs and the total number of matching jobs
+ * @returns A tuple of the list of jobs, the total number of matching jobs, and the server's clock
+ * time (ms, from the `Date` header; `undefined` if absent) for building time cursors
  */
 export async function fetchJobs(
     offset = 0,
@@ -225,5 +226,6 @@ export async function fetchJobs(
     }
 
     const totalMatches = parseInt(response.headers.get("total_matches") ?? "0");
-    return [data, totalMatches] as const;
+    const serverTime = Date.parse(response.headers.get("date") ?? "");
+    return [data, totalMatches, Number.isNaN(serverTime) ? undefined : serverTime] as const;
 }

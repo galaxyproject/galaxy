@@ -286,10 +286,11 @@ let newestSeen: string | undefined;
 let hasLoadedOnce = false;
 
 /**
- * Time of the last load/refresh. Backstops `newestSeen` as the refresh cursor's lower bound, since
- * `newestSeen` alone can't advance when nothing currently matches.
+ * Server time (ms) of the last load/refresh. Backstops `newestSeen` as the refresh cursor's lower
+ * bound, since `newestSeen` alone can't advance when nothing currently matches. Taken from the
+ * server, not the browser, so a skewed client clock can't push the cursor past unseen updates.
  */
-let lastCheckedAt: string | undefined;
+let lastCheckedAt: number | undefined;
 
 /** Updates `oldestLoaded`/`newestSeen` from a batch of jobs just fetched. */
 function trackBounds(jobs: JobBaseModel[]) {
@@ -331,17 +332,16 @@ async function refreshChangedJobs() {
 
     // Lower bound is whichever is later: the newest matching job, or the last time we checked at all.
     const newestSeenMs = newestSeen !== undefined ? Date.parse(`${newestSeen}Z`) : -Infinity;
-    const lastCheckedAtMs = lastCheckedAt !== undefined ? Date.parse(lastCheckedAt) : -Infinity;
     const refreshFrom = new Date(
-        Math.max(newestSeenMs, lastCheckedAtMs) - REFRESH_OVERLAP_SECONDS * 1000,
+        Math.max(newestSeenMs, lastCheckedAt ?? -Infinity) - REFRESH_OVERLAP_SECONDS * 1000,
     ).toISOString();
     // Take the tighter (later) of the refresh cursor and any user-entered update_time_gt bound.
     if (!extraProps.date_range_min || Date.parse(refreshFrom) > Date.parse(extraProps.date_range_min)) {
         extraProps.date_range_min = refreshFrom;
     }
 
-    const requestStartedAt = new Date().toISOString();
-    const [data] = await fetchJobs(0, REFRESH_LIMIT, extraProps);
+    const requestStartedAt = Date.now();
+    const [data, , serverTime] = await fetchJobs(0, REFRESH_LIMIT, extraProps);
     if (requestGeneration !== filterGeneration) {
         // Filters changed while this was in flight; belongs to the discarded generation.
         return;
@@ -366,7 +366,8 @@ async function refreshChangedJobs() {
         jobStore.updateJob(item.id, item);
     }
     trackBounds(data);
-    lastCheckedAt = requestStartedAt;
+    // Browser clock only if the response had no Date header.
+    lastCheckedAt = serverTime ?? requestStartedAt;
 }
 
 const refreshWatcher = useResourceWatcher(refreshChangedJobs);
@@ -391,7 +392,8 @@ async function loadJobs(_offset: number, limit: number) {
     loading.value = true;
     let data: JobBaseModel[];
     let totalMatches: number;
-    let requestStartedAt: string;
+    let requestStartedAt: number;
+    let serverTime: number | undefined;
     try {
         if (showToolNamesInJobPanel.value) {
             await loadTools();
@@ -405,8 +407,8 @@ async function loadJobs(_offset: number, limit: number) {
         ) {
             extraProps.date_range_max = oldestLoaded;
         }
-        requestStartedAt = new Date().toISOString();
-        [data, totalMatches] = await fetchJobs(0, limit, extraProps);
+        requestStartedAt = Date.now();
+        [data, totalMatches, serverTime] = await fetchJobs(0, limit, extraProps);
     } finally {
         // A discarded page's own cleanup must not clear the spinner out from under a newer,
         // still-in-flight request for the current filter.
@@ -429,7 +431,7 @@ async function loadJobs(_offset: number, limit: number) {
     if (isFirstPage) {
         totalJobCount.value = totalMatches;
         // Only page 1 checks the top of the list; later pages query older data and shouldn't count.
-        lastCheckedAt = requestStartedAt;
+        lastCheckedAt = serverTime ?? requestStartedAt;
     }
     // A page shorter than requested means nothing older is left to page to.
     if (data.length < limit) {

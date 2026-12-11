@@ -195,6 +195,41 @@ describe("JobPanel", () => {
         }
     });
 
+    it("anchors the refresh cursor to the server's clock, not a skewed browser clock", async () => {
+        vi.useFakeTimers();
+        try {
+            // Browser clock runs a minute ahead of the server's.
+            vi.setSystemTime(new Date("2024-01-01T12:01:00.000Z"));
+            const serverNow = () => Date.now() - 60_000;
+            const naive = (ms: number) => new Date(ms).toISOString().slice(0, -1);
+
+            let job = buildJob({ id: "activeJob", state: "running", update_time: naive(serverNow() - 60_000) });
+            server.use(
+                http.get("/api/jobs", ({ request, response }) => {
+                    // Mimic the server's date_range_min filter against the job's (naive, UTC) update_time.
+                    const min = new URL(request.url).searchParams.get("date_range_min");
+                    const matches = !min || Date.parse(`${job.update_time}Z`) >= Date.parse(min);
+                    return response(200).json(matches ? [job] : [], {
+                        headers: { total_matches: matches ? "1" : "0", date: new Date(serverNow()).toUTCString() },
+                    });
+                }),
+            );
+
+            const wrapper = mountJobPanel();
+            await flushPromises();
+            await scrollOnce();
+            expect(wrapper.find("#g-card-job-activeJob .job-state-badge").text()).toContain("running");
+
+            job = { ...job, state: "ok", update_time: naive(serverNow()) };
+            await vi.advanceTimersByTimeAsync(3000);
+            await flushPromises();
+
+            expect(wrapper.find("#g-card-job-activeJob .job-state-badge").text()).toContain("ok");
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it("refetches in name mode when the name toggle flips with filter text present", async () => {
         const requests: URLSearchParams[] = [];
         server.use(
