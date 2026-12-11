@@ -13,7 +13,7 @@ import type { MarkdownWorkflowComment, WorkflowCommentColor } from "@/stores/wor
 
 import { darkenedColors } from "./colors";
 import { useResizable } from "./useResizable";
-import { selectAllText } from "./utilities";
+import { keepFocusOnButtonPress, selectAllText } from "./utilities";
 
 import ColorSelector from "./ColorSelector.vue";
 import GButton from "@/components/BaseComponents/GButton.vue";
@@ -133,7 +133,8 @@ const position = computed(() => ({ x: props.comment.position[0], y: props.commen
 </script>
 
 <template>
-    <div ref="rootElement" class="markdown-workflow-comment">
+    <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -->
+    <div ref="rootElement" class="markdown-workflow-comment" @mousedown="keepFocusOnButtonPress">
         <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions vuejs-accessibility/click-events-have-key-events -->
         <div
             ref="resizeContainer"
