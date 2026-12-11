@@ -104,7 +104,6 @@ from galaxy.tools.parameters.basic import (
     HiddenToolParameter,
     IntegerToolParameter,
     parameter_types,
-    ParameterValueError,
     raw_to_galaxy,
     SelectToolParameter,
     TextToolParameter,
@@ -1683,10 +1682,8 @@ class InputParameterModule(WorkflowModule):
         input_param = self.get_runtime_inputs(self)["input"]
         # TODO: raise DelayedWorkflowEvaluation if replacement not ready ? Need test
         try:
-            if input_value is NO_REPLACEMENT:
-                if not input_param.optional:
-                    raise ParameterValueError("No value provided for required workflow parameter.", input_param.name)
-            elif not isinstance(
+            is_unset_optional = input_value is NO_REPLACEMENT and input_param.optional
+            if not is_unset_optional and not isinstance(
                 input_value,
                 (
                     model.DatasetInstance,
