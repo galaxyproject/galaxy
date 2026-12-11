@@ -4,6 +4,7 @@ Pydantic schemas for AI agent responses and requests.
 
 from enum import StrEnum
 from typing import (
+    Annotated,
     Any,
     Literal,
 )
@@ -11,10 +12,13 @@ from urllib.parse import urlparse
 
 from pydantic import (
     BaseModel,
+    ConfigDict,
     Field,
     field_validator,
     model_validator,
 )
+
+from galaxy.tool_util_models.user_tool_check import UserToolCheckResult
 
 
 class ConfidenceLevel(StrEnum):
@@ -308,3 +312,204 @@ class TextReplacementFailure(BaseModel):
         default=None,
         description="For overlap, the index of the earlier replacement this one collides with; otherwise null",
     )
+
+
+# Limits on a request to edit a user-defined tool and on the model's answer to it.
+CUSTOM_TOOL_EDIT_MAX_INSTRUCTION_CHARS = 4_000
+# The same number as the cap on tool text the server will read as YAML.
+CUSTOM_TOOL_EDIT_MAX_SOURCE_CHARS = 100_000
+CUSTOM_TOOL_EDIT_MAX_MARKERS = 50
+CUSTOM_TOOL_EDIT_MAX_MARKER_MESSAGE_CHARS = 500
+CUSTOM_TOOL_EDIT_RUN_ERROR_TAIL_CHARS = 8_000
+CUSTOM_TOOL_EDIT_MAX_EDITS = 40
+CUSTOM_TOOL_EDIT_MAX_EDIT_CHARS = 20_000
+CUSTOM_TOOL_EDIT_MAX_SUMMARY_CHARS = 2_000
+CUSTOM_TOOL_EDIT_MAX_MODEL_CALLS = 3
+CUSTOM_TOOL_EDIT_DEADLINE_SECONDS = 180.0
+
+
+class CustomToolEditMarker(BaseModel):
+    """A problem the editor is showing on the tool source."""
+
+    message: str = Field(
+        description=(
+            f"What the editor reports. Only the first {CUSTOM_TOOL_EDIT_MAX_MARKER_MESSAGE_CHARS} characters are kept."
+        )
+    )
+    severity: Literal["error", "warning", "info", "hint"] = Field(default="error", description="How serious it is")
+    start_line: int = Field(ge=1, description="1-based line in the source where the problem starts")
+    start_column: int = Field(default=1, ge=1, description="1-based column where the problem starts")
+    end_line: int | None = Field(default=None, description="1-based line where the problem ends, when known")
+    end_column: int | None = Field(default=None, description="1-based column where the problem ends, when known")
+
+    @field_validator("message")
+    @classmethod
+    def _keep_the_start(cls, message: str) -> str:
+        return message[:CUSTOM_TOOL_EDIT_MAX_MARKER_MESSAGE_CHARS]
+
+
+class CustomToolEditRequest(BaseModel):
+    """A request to change the source of a user-defined tool."""
+
+    instruction: str = Field(
+        min_length=1,
+        max_length=CUSTOM_TOOL_EDIT_MAX_INSTRUCTION_CHARS,
+        description="What to change, in the user's words. It cannot be blank.",
+    )
+    source: str = Field(
+        max_length=CUSTOM_TOOL_EDIT_MAX_SOURCE_CHARS,
+        description="The tool source as text, exactly as it is in the editor. It does not have to be valid.",
+    )
+    markers: list[CustomToolEditMarker] = Field(
+        default_factory=list,
+        description=(
+            "Problems the editor is showing on the source. They are passed to the model as a hint and are "
+            f"not trusted. Only the first {CUSTOM_TOOL_EDIT_MAX_MARKERS} are kept."
+        ),
+    )
+    run_error: str | None = Field(
+        default=None,
+        description=(
+            "Output of a failed run of the tool, when there is one. Only the last "
+            f"{CUSTOM_TOOL_EDIT_RUN_ERROR_TAIL_CHARS} characters are kept."
+        ),
+    )
+
+    @field_validator("instruction")
+    @classmethod
+    def _refuse_a_blank_instruction(cls, instruction: str) -> str:
+        if not instruction.strip():
+            raise ValueError("instruction must not be blank")
+        return instruction
+
+    @field_validator("markers", mode="before")
+    @classmethod
+    def _keep_the_first_markers(cls, markers: Any) -> Any:
+        # Cut before the entries are validated, so a long list costs nothing past the cap.
+        if isinstance(markers, list):
+            return markers[:CUSTOM_TOOL_EDIT_MAX_MARKERS]
+        return markers
+
+    @field_validator("run_error")
+    @classmethod
+    def _keep_the_tail(cls, run_error: str | None) -> str | None:
+        if run_error is None or not run_error.strip():
+            return None
+        # The end of a failed run's output is where the error is.
+        return run_error[-CUSTOM_TOOL_EDIT_RUN_ERROR_TAIL_CHARS:]
+
+
+CustomToolEditChange = Literal["changed", "unchanged", "unknown"]
+
+
+class CustomToolEditChanges(BaseModel):
+    """Whether a proposal touches the parts of a tool that decide what it runs.
+
+    Worked out from the parsed source before and after the edits, never from the model's summary. Every
+    field is ``unknown`` when either of the two could not be read as a mapping.
+    """
+
+    container: CustomToolEditChange = Field(description="Whether the container image differs")
+    shell_command: CustomToolEditChange = Field(description="Whether the shell command differs")
+    scripts: CustomToolEditChange = Field(
+        description="Whether any configfiles entry was added, removed, renamed or given other content"
+    )
+
+
+ContainerVerification = Literal["unchanged", "verified", "not_verified", "unverifiable", "unknown"]
+
+
+# An answer is always sent whole, so its schema lists every field as present. Without this the
+# field that tells the three answers apart is optional in the schema, and no reader of it can rely on it.
+_SENT_WHOLE = ConfigDict(json_schema_serialization_defaults_required=True)
+
+
+class CustomToolEditProposal(BaseModel):
+    """An edited tool source for the user to review, with what the server checked about it."""
+
+    model_config = _SENT_WHOLE
+
+    outcome: Literal["proposal"] = "proposal"
+    proposed_source: str = Field(
+        description=(
+            "The source with the edits applied, with LF line endings. It is the edited text itself and is "
+            "never written out again from a parsed form, so comments and layout outside the edits are kept."
+        )
+    )
+    edits: list[TextReplacement] = Field(description="The replacements that were applied, each with its reason")
+    summary: str = Field(description="The model's own account of what it changed")
+    status: Literal["checked", "has_problems"] = Field(
+        description=(
+            "`checked` when the proposed source passed every check and none was left out. `has_problems` "
+            "otherwise, which is only sent when the source in the request had problems of its own."
+        )
+    )
+    check: UserToolCheckResult = Field(
+        description=(
+            "The problems found in the proposed source and the checks that did not run, including the check "
+            "that every script the command runs by name is created by the tool."
+        )
+    )
+    container_verification: ContainerVerification = Field(
+        description=(
+            "`unchanged`: the edits left the container alone. `verified`: the new image tag was looked up and "
+            "exists. `not_verified`: the image changed and no lookup was made. `unverifiable`: the lookup gave "
+            "no answer. `unknown`: the source could not be read before or after the edits."
+        )
+    )
+    container_note: str | None = Field(default=None, description="More about the container, when there is any")
+    representation: dict[str, Any] | None = Field(
+        description=(
+            "The proposed source as the server read and checked it, or null when it does not hold a mapping. "
+            "If the same text reads differently on the client, the checks reported here are not about what "
+            "the client would save."
+        )
+    )
+    changes: CustomToolEditChanges = Field(description="Which sensitive parts of the tool the edits touch")
+    model_calls: int = Field(
+        ge=1, le=CUSTOM_TOOL_EDIT_MAX_MODEL_CALLS, description="How many requests to the model this answer took"
+    )
+
+
+class CustomToolEditNoChange(BaseModel):
+    """The model proposed nothing, or its edits left the source as it was."""
+
+    model_config = _SENT_WHOLE
+
+    outcome: Literal["no_change"] = "no_change"
+    summary: str = Field(description="The model's own account of why nothing changes")
+    model_calls: int = Field(
+        ge=0, le=CUSTOM_TOOL_EDIT_MAX_MODEL_CALLS, description="How many requests to the model this answer took"
+    )
+
+
+class CustomToolEditFailure(BaseModel):
+    """No proposal could be made. The source in the request is untouched."""
+
+    model_config = _SENT_WHOLE
+
+    outcome: Literal["failure"] = "failure"
+    reason: Literal["apply", "check", "container", "model", "deadline"] = Field(
+        description=(
+            "`apply`: the edits could not be located in the source. `check`: the edited source failed a check "
+            "it had to pass. `container`: the edits moved the tool to a container that is not allowed or does "
+            "not exist. `model`: the model gave no usable answer. `deadline`: the request ran out of time."
+        )
+    )
+    message: str = Field(description="One sentence saying what went wrong")
+    errors: list[str] = Field(default_factory=list, description="The details behind the message, one per entry")
+    apply_failures: list[TextReplacementFailure] = Field(
+        default_factory=list, description="For `apply`, each replacement that could not be applied"
+    )
+    check: UserToolCheckResult | None = Field(
+        default=None, description="What checking the edited source found, when the edits could be applied"
+    )
+    model_calls: int = Field(
+        ge=0, le=CUSTOM_TOOL_EDIT_MAX_MODEL_CALLS, description="How many requests to the model this answer took"
+    )
+
+
+CustomToolEditResponse = Annotated[
+    CustomToolEditProposal | CustomToolEditNoChange | CustomToolEditFailure,
+    Field(discriminator="outcome"),
+]
