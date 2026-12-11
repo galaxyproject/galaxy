@@ -1,7 +1,11 @@
 """Unit tests for editing a user-defined tool with the custom tool agent."""
 
+import asyncio
 import logging
+import os
 import re
+import threading
+import time
 from unittest import mock
 
 import pytest
@@ -27,7 +31,10 @@ from pydantic_ai.models.function import FunctionModel
 from pydantic_ai.models.openai import OpenAIChatModel
 from pydantic_ai.providers.openai import OpenAIProvider
 
-from galaxy.agents import build_default_registry
+from galaxy.agents import (
+    base as agents_base,
+    build_default_registry,
+)
 from galaxy.agents.base import GalaxyAgentDependencies
 from galaxy.agents.custom_tool import (
     build_edit_prompt,
@@ -46,7 +53,9 @@ from galaxy.agents.custom_tool import (
 from galaxy.agents.text_replacements import (
     AppliedTextReplacements,
     apply_text_replacements,
+    normalize_line_endings,
 )
+from galaxy.exceptions import RequestParameterInvalidException
 from galaxy.managers.user_tool_yaml import (
     parse_user_tool_yaml,
     USER_TOOL_YAML_MAX_ALIASES,
@@ -70,6 +79,7 @@ from galaxy.schema.agents import (
     CustomToolEditResponse,
 )
 from galaxy.tool_util.deps.image_references import ContainerAllowlist
+from galaxy.tool_util_models import UserToolSource
 from galaxy.tool_util_models.user_tool_check import (
     format_user_tool_problem,
     passes_all_checks,
@@ -829,3 +839,438 @@ class TestCustomToolEditPrompt(_EditAgentTestCase):
         ):
             with pytest.raises(ValidationError):
                 CustomToolEditBatch.model_validate(over)
+
+
+MODULE = "galaxy.agents.custom_tool"
+DESCRIPTION, NEW_DESCRIPTION = "summarize one column of a table", "mean of one column of a table"
+NEWER_IMAGE = "quay.io/biocontainers/python:3.12"
+
+# Each anchor occurs exactly once in VALID.
+GOOD = _batch((DESCRIPTION, NEW_DESCRIPTION))
+EMPTY = _batch()
+# Two edits that touch and between them write back what was there.
+CANCEL = _batch(("id: column-summary\nname", "id: column-summary"), (": Column summary", "\nname: Column summary"))
+MISSING = _batch(("no such text", "anything"))
+BREAKS = _batch(("$(inputs.column)", "$(inputs.column"))
+MOVES_OFF_LIST = _batch((IMAGE, OTHER_IMAGE))
+MOVES_ON_LIST = _batch((IMAGE, NEWER_IMAGE))
+
+# How the model's answers are named in the table of test_edit_paths.
+ANSWERS = {
+    "OK": GOOD,
+    "E": EMPTY,
+    "Z": CANCEL,
+    "M": UnexpectedModelBehavior("x"),
+    "A": MISSING,
+    "C": BREAKS,
+    "K": MOVES_OFF_LIST,
+}
+ALL_UNCHANGED = {"container": "unchanged", "shell_command": "unchanged", "scripts": "unchanged"}
+ALL_UNKNOWN = {"container": "unknown", "shell_command": "unknown", "scripts": "unknown"}
+
+
+class TestCustomToolAgentEdit(_EditAgentTestCase):
+    async def _edit(self, answers, request=None, agent=None):
+        """Run one edit against a model that gives ``answers`` in order; returns the response and the stub."""
+        agent = agent or CustomToolAgent(self.deps)
+        side_effect = [_answer(answer) if isinstance(answer, CustomToolEditBatch) else answer for answer in answers]
+        with mock.patch.object(agent._get_edit_agent(), "run", side_effect=side_effect) as mock_run:
+            response = await agent.edit(request or _edit_request())
+        return response, mock_run
+
+    @pytest.mark.parametrize(
+        "answers, outcome, reason, model_calls",
+        [
+            ("OK", "proposal", None, 1),
+            ("E", "no_change", None, 1),
+            ("Z", "no_change", None, 1),
+            ("M", "failure", "model", 1),
+            ("A OK", "proposal", None, 2),
+            ("A E", "no_change", None, 2),
+            ("A M", "failure", "model", 2),
+            ("A A", "failure", "apply", 2),
+            ("C OK", "proposal", None, 2),
+            ("C C", "failure", "check", 2),
+            ("K OK", "proposal", None, 2),
+            ("K K", "failure", "container", 2),
+            ("C K", "failure", "container", 2),
+            ("A C OK", "proposal", None, 3),
+            ("C A OK", "proposal", None, 3),
+            ("A C C", "failure", "check", 3),
+            ("A C A", "failure", "apply", 3),
+            ("A C K", "failure", "container", 3),
+            ("C A A", "failure", "apply", 3),
+            ("C A C", "failure", "check", 3),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_edit_paths(self, answers, outcome, reason, model_calls):
+        response, mock_run = await self._edit([ANSWERS[name] for name in answers.split()])
+        assert response.outcome == outcome
+        assert getattr(response, "reason", None) == reason
+        assert response.model_calls == model_calls
+        assert mock_run.call_count == model_calls
+        if outcome == "failure":
+            assert response.message
+
+    @pytest.mark.asyncio
+    async def test_proposal_is_the_edited_text(self):
+        response, _ = await self._edit([GOOD])
+        assert isinstance(response, CustomToolEditProposal)
+        assert response.proposed_source == VALID.replace(DESCRIPTION, NEW_DESCRIPTION)
+        # The text is edited where it stands and never written out again from what was parsed.
+        assert "# pinned on purpose" in response.proposed_source
+        assert response.status == "checked"
+        assert (response.check.stage, response.check.problems, response.check.not_run) == ("rest", [], [])
+        assert response.representation is not None
+        assert response.representation["description"] == NEW_DESCRIPTION
+        assert response.representation == parse_user_tool_yaml(response.proposed_source).value
+        assert [(edit.old_text, edit.new_text) for edit in response.edits] == [(DESCRIPTION, NEW_DESCRIPTION)]
+        assert response.summary == "s"
+        assert response.changes.model_dump() == ALL_UNCHANGED
+        assert (response.container_verification, response.container_note) == ("unchanged", None)
+
+    @pytest.mark.asyncio
+    async def test_crlf_source_is_edited_as_lf(self):
+        request = _edit_request(source=VALID.replace("\n", "\r\n"))
+        # An answer that copied the source's own line endings has to apply as well.
+        crlf_answer = _batch((f"{DESCRIPTION}\r\n# pinned", f"{NEW_DESCRIPTION}\r\n# pinned"))
+        for batch in (GOOD, crlf_answer):
+            response, mock_run = await self._edit([batch], request)
+            assert isinstance(response, CustomToolEditProposal)
+            assert response.proposed_source == VALID.replace(DESCRIPTION, NEW_DESCRIPTION)
+            assert "\r" not in response.proposed_source
+            assert "\r" not in "".join(edit.old_text + edit.new_text for edit in response.edits)
+            assert _block(mock_run.call_args_list[0][0][0], "SOURCE") == VALID
+            assert response.status == "checked"
+
+    @pytest.mark.asyncio
+    async def test_source_is_normalized_once(self):
+        source = VALID + "# end\r\r\n"
+        response, mock_run = await self._edit([GOOD], _edit_request(source=source))
+        assert isinstance(response, CustomToolEditProposal)
+        assert response.proposed_source == normalize_line_endings(source).replace(DESCRIPTION, NEW_DESCRIPTION)
+        # A second pass would have taken this carriage return too, and the edits would then be matched
+        # against a text the model was never shown.
+        assert response.proposed_source.endswith("# end\r\n")
+        assert _block(mock_run.call_args_list[0][0][0], "SOURCE").endswith("# end\r\n")
+
+    @pytest.mark.asyncio
+    async def test_non_mapping_snapshot_still_gets_an_answer(self):
+        response, _ = await self._edit([EMPTY], _edit_request(source=""))
+        assert isinstance(response, CustomToolEditNoChange)
+        assert (response.summary, response.model_calls) == ("s", 1)
+
+        response, _ = await self._edit([_batch(("- b", "- c"))], _edit_request(source="- a\n- b\n"))
+        assert isinstance(response, CustomToolEditProposal)
+        assert (response.proposed_source, response.status) == ("- a\n- c\n", "has_problems")
+        assert response.representation is None
+        assert response.changes.model_dump() == ALL_UNKNOWN
+        assert (response.container_verification, response.container_note) == ("unknown", None)
+
+        response, _ = await self._edit([_batch(("# todo\n", VALID))], _edit_request(source="# todo\n"))
+        assert isinstance(response, CustomToolEditProposal)
+        assert (response.proposed_source, response.status) == (VALID, "checked")
+        assert isinstance(response.representation, dict)
+        assert response.changes.model_dump() == ALL_UNKNOWN
+        # The image is new to the text and nothing looked it up, so the note is owed even though there was
+        # no parsed original to call it changed against.
+        assert response.container_verification == "unknown"
+        assert response.container_note is not None and "not verified" in response.container_note
+
+    @pytest.mark.asyncio
+    async def test_a_source_that_is_not_yaml_can_still_be_edited(self):
+        request = _edit_request(source=UNPARSABLE)
+        # Mending the indent that broke it leaves a tool that passes everything.
+        response, _ = await self._edit([_batch((" - name: column", "  - name: column"))], request)
+        assert isinstance(response, CustomToolEditProposal)
+        assert (response.proposed_source, response.status) == (VALID, "checked")
+        # An edit somewhere else is offered with the text still unreadable, and its check says so.
+        response, mock_run = await self._edit([GOOD], request)
+        assert mock_run.call_count == 1
+        assert isinstance(response, CustomToolEditProposal)
+        assert (response.status, response.check.stage) == ("has_problems", "parse")
+        assert response.representation is None
+
+    @pytest.mark.asyncio
+    async def test_a_proposal_holding_an_escaped_emoji_can_be_sent(self):
+        response, _ = await self._edit([_batch((DESCRIPTION, '"\\uD83D\\uDE03 mean of a column"'))])
+        assert isinstance(response, CustomToolEditProposal)
+        assert response.representation is not None
+        assert response.representation["description"] == "\U0001f603 mean of a column"
+        # Two halves left apart would stop the answer from being written out as JSON.
+        assert "\U0001f603" in response.model_dump_json()
+
+    @pytest.mark.asyncio
+    async def test_invalid_snapshot_gets_has_problems_without_a_retry(self):
+        response, mock_run = await self._edit([GOOD], _edit_request(source=BAD_TYPE))
+        assert mock_run.call_count == 1
+        assert isinstance(response, CustomToolEditProposal)
+        assert (response.status, response.model_calls) == ("has_problems", 1)
+        assert response.check.stage == "schema"
+        assert response.check.problems
+        assert "lint" in response.check.not_run
+        assert response.proposed_source == BAD_TYPE.replace(DESCRIPTION, NEW_DESCRIPTION)
+
+    @pytest.mark.asyncio
+    async def test_a_proposal_reports_the_checks_of_the_edited_text(self):
+        # The original stops at the schema and the edit repairs it, so the two do not check alike.
+        repairs = _batch(("type: intger", "type: integer"))
+        response, _ = await self._edit([repairs], _edit_request(source=BAD_TYPE))
+        assert isinstance(response, CustomToolEditProposal)
+        assert (response.proposed_source, response.status) == (VALID, "checked")
+        assert (response.check.stage, response.check.problems, response.check.not_run) == ("rest", [], [])
+
+    @pytest.mark.asyncio
+    async def test_apply_retry_prompt(self):
+        response, mock_run = await self._edit([MISSING, GOOD])
+        assert response.outcome == "proposal"
+        first, second = (call[0][0] for call in mock_run.call_args_list)
+        assert "REJECTED_EDITS" not in first and "ERRORS" not in first
+        assert '"old_text": "no such text"' in _block(second, "REJECTED_EDITS")
+        assert _block(second, "ERRORS") == NOT_FOUND
+        assert _block(second, "SOURCE") == VALID
+        assert NUMBERING in second
+
+    @pytest.mark.asyncio
+    async def test_check_retry_prompt_is_against_the_snapshot(self):
+        response, mock_run = await self._edit([BREAKS, GOOD])
+        assert isinstance(response, CustomToolEditProposal)
+        # The second answer was applied to the source of the request, not to the first answer's result.
+        assert response.proposed_source == VALID.replace(DESCRIPTION, NEW_DESCRIPTION)
+        second = mock_run.call_args_list[1][0][0]
+        assert _block(second, "SOURCE") == VALID
+        problem = _checked(BAD_TEMPLATE).check.problems[0]
+        assert problem.check == "templates"
+        assert _block(second, "ERRORS") == format_user_tool_problem(problem)
+        assert '"new_text": "$(inputs.column"' in _block(second, "REJECTED_EDITS")
+        assert BAD_TEMPLATE not in second
+
+    @pytest.mark.asyncio
+    async def test_each_model_call_gets_its_own_nonce(self):
+        _, mock_run = await self._edit([MISSING, GOOD])
+        first, second = (call[0][0] for call in mock_run.call_args_list)
+        assert _nonce(first) != _nonce(second)
+
+    @pytest.mark.asyncio
+    async def test_critic_and_container_resolution_never_run(self):
+        self.mock_config.inference_services = {
+            "custom_tool": {"quality_critic_enabled": True, "container_recommendation_enabled": True}
+        }
+        recommender, verifier = mock.Mock(), mock.Mock()
+        agent = CustomToolAgent(self.deps, recommender=recommender, tag_verifier=verifier)
+        response, mock_run = await self._edit([GOOD], agent=agent)
+        assert response.outcome == "proposal"
+        assert mock_run.call_count == 1
+        assert (recommender.call_count, verifier.call_count) == (0, 0)
+        # Both are built on first use.
+        assert agent._critic_agent is None and agent._container_critic_agent is None
+
+    @pytest.mark.asyncio
+    async def test_failure_carries_its_evidence(self):
+        response, _ = await self._edit([MISSING, MISSING])
+        assert isinstance(response, CustomToolEditFailure)
+        assert [(failure.index, failure.kind) for failure in response.apply_failures] == [(0, "not_found")]
+        assert response.errors == [NOT_FOUND]
+        assert response.check is None
+
+        response, _ = await self._edit([BREAKS, BREAKS])
+        assert isinstance(response, CustomToolEditFailure)
+        assert response.check is not None
+        assert [problem.check for problem in response.check.problems] == ["templates"]
+        assert response.errors == [format_user_tool_problem(response.check.problems[0])]
+        assert response.apply_failures == []
+
+        response, _ = await self._edit([MOVES_OFF_LIST, MOVES_OFF_LIST])
+        assert isinstance(response, CustomToolEditFailure)
+        assert "not allowed" in response.errors[0]
+        assert response.check is not None
+        assert [problem.check for problem in response.check.problems] == ["container_allowlist"]
+        assert response.apply_failures == []
+
+    @pytest.mark.asyncio
+    async def test_changed_container_flag_off(self):
+        verifier = mock.Mock()
+        agent = CustomToolAgent(self.deps, tag_verifier=verifier)
+        response, _ = await self._edit([MOVES_ON_LIST], agent=agent)
+        assert isinstance(response, CustomToolEditProposal)
+        assert response.container_verification == "not_verified"
+        assert response.container_note is not None and "not verified" in response.container_note
+        assert response.changes.model_dump() == {**ALL_UNCHANGED, "container": "changed"}
+        assert response.status == "checked"
+        # Nothing leaves the server unless container recommendation is switched on.
+        assert verifier.call_count == 0
+
+    @pytest.mark.parametrize(
+        "lookups, outcome, verification, model_calls",
+        [
+            pytest.param([True], "proposal", "verified", 1, id="tag_exists"),
+            pytest.param([None], "proposal", "unverifiable", 1, id="no_answer"),
+            pytest.param([False, True], "proposal", "verified", 2, id="missing_then_found"),
+            pytest.param([False, False], "failure", None, 2, id="missing_twice"),
+        ],
+    )
+    @pytest.mark.asyncio
+    async def test_changed_container_flag_on(self, lookups, outcome, verification, model_calls):
+        self.mock_config.inference_services = {"custom_tool": {"container_recommendation_enabled": True}}
+        verifier = mock.Mock(side_effect=lookups)
+        agent = CustomToolAgent(self.deps, tag_verifier=verifier)
+        response, mock_run = await self._edit([MOVES_ON_LIST] * len(lookups), agent=agent)
+        assert (response.outcome, response.model_calls) == (outcome, model_calls)
+        assert verifier.call_args_list == [mock.call(NEWER_IMAGE)] * len(lookups)
+        if isinstance(response, CustomToolEditProposal):
+            assert response.container_verification == verification
+            assert (response.container_note is None) is (verification == "verified")
+        else:
+            assert isinstance(response, CustomToolEditFailure)
+            assert response.reason == "container"
+            assert NEWER_IMAGE in response.errors[0]
+            assert response.check is not None and response.check.problems == []
+        if model_calls == 2:
+            assert NEWER_IMAGE in _block(mock_run.call_args_list[1][0][0], "ERRORS")
+
+    @pytest.mark.parametrize("left", ["", "container:\n", "container: [a]\n"])
+    @pytest.mark.asyncio
+    async def test_an_edit_that_leaves_no_image_is_not_called_unchanged(self, left):
+        # Only a source that already fails the schema can be offered without an image.
+        response, _ = await self._edit([_batch((f"container: {IMAGE}\n", left))], _edit_request(source=BAD_TYPE))
+        assert isinstance(response, CustomToolEditProposal)
+        assert response.status == "has_problems"
+        assert response.changes.container == "changed"
+        assert response.container_verification == "not_verified"
+        assert response.container_note is not None and "no longer names an image" in response.container_note
+
+    @pytest.mark.asyncio
+    async def test_unchanged_container_is_never_looked_up(self):
+        self.mock_config.inference_services = {"custom_tool": {"container_recommendation_enabled": True}}
+        verifier = mock.Mock()
+        agent = CustomToolAgent(self.deps, tag_verifier=verifier)
+        response, _ = await self._edit([GOOD], agent=agent)
+        assert isinstance(response, CustomToolEditProposal)
+        assert (response.container_verification, response.container_note) == ("unchanged", None)
+        assert verifier.call_count == 0
+
+    @pytest.mark.asyncio
+    async def test_a_container_refused_by_the_allow_list_is_never_looked_up(self):
+        self.mock_config.inference_services = {"custom_tool": {"container_recommendation_enabled": True}}
+        verifier = mock.Mock()
+        agent = CustomToolAgent(self.deps, tag_verifier=verifier)
+        response, _ = await self._edit([MOVES_OFF_LIST, MOVES_OFF_LIST], agent=agent)
+        assert (response.outcome, response.reason) == ("failure", "container")
+        assert verifier.call_count == 0
+
+    @pytest.mark.asyncio
+    async def test_snapshot_over_caps_is_refused_before_any_model_call(self):
+        source = "a: &x 1\nb: [" + ", ".join(["*x"] * (USER_TOOL_YAML_MAX_ALIASES + 1)) + "]"
+        agent = CustomToolAgent(self.deps)
+        with mock.patch.object(agent._get_edit_agent(), "run") as mock_run:
+            with pytest.raises(RequestParameterInvalidException) as refused:
+                await agent.edit(_edit_request(source=source))
+        assert mock_run.call_count == 0
+        assert "aliases" in str(refused.value)
+
+    @pytest.mark.asyncio
+    async def test_model_without_structured_output_fails_without_a_call(self):
+        self.mock_config.ai_model = "deepseek-r1"
+        self.mock_config.agent_model_capabilities_file = os.path.join(
+            os.path.dirname(agents_base.__file__), "..", "config", "sample", "agent_model_capabilities.yml.sample"
+        )
+        response, mock_run = await self._edit([GOOD])
+        assert isinstance(response, CustomToolEditFailure)
+        assert (response.reason, response.model_calls) == ("model", 0)
+        assert "deepseek-r1" in response.message
+        assert mock_run.call_count == 0
+
+    @pytest.mark.asyncio
+    async def test_deadline(self):
+        async def never_in_time(*args, **kwargs):
+            await asyncio.sleep(1)
+
+        agent = CustomToolAgent(self.deps)
+        started = time.monotonic()
+        with (
+            mock.patch(f"{MODULE}.CUSTOM_TOOL_EDIT_DEADLINE_SECONDS", 0.05),
+            mock.patch.object(agent._get_edit_agent(), "run", never_in_time),
+        ):
+            response = await agent.edit(_edit_request())
+        assert time.monotonic() - started < 0.9
+        assert isinstance(response, CustomToolEditFailure)
+        # The call that ran out of time was started, so it is counted.
+        assert (response.reason, response.model_calls) == ("deadline", 1)
+
+    @pytest.mark.asyncio
+    async def test_a_provider_timeout_is_not_the_deadline(self):
+        response, mock_run = await self._edit([TimeoutError("the provider gave up")])
+        assert (response.outcome, response.reason, response.model_calls) == ("failure", "model", 1)
+        assert mock_run.call_count == 1
+
+    @pytest.mark.asyncio
+    async def test_everything_that_blocks_stays_off_the_event_loop(self):
+        loop_thread = threading.current_thread()
+        on_the_loop: dict[str, list[bool]] = {}
+
+        def watched(name, function):
+            def call(*args, **kwargs):
+                on_the_loop.setdefault(name, []).append(threading.current_thread() is loop_thread)
+                return function(*args, **kwargs)
+
+            return call
+
+        def answer(messages, info):
+            return ModelResponse(parts=[ToolCallPart("final_result", MOVES_ON_LIST.model_dump())])
+
+        self.mock_config.inference_services = {"custom_tool": {"container_recommendation_enabled": True}}
+        agent = CustomToolAgent(self.deps, tag_verifier=watched("tag", lambda image: True))
+        # Watched only once the agent exists: its constructor builds the model that generation uses, here.
+        self.deps.model_factory = watched("model", lambda: FunctionModel(answer))
+        with (
+            mock.patch.object(
+                agent, "_validate_model_capabilities", watched("capabilities", agent._validate_model_capabilities)
+            ),
+            mock.patch.object(agent, "_get_edit_system_prompt", watched("prompt", agent._get_edit_system_prompt)),
+            mock.patch(f"{MODULE}.checked_tool_text", watched("check", checked_tool_text)),
+            mock.patch(f"{MODULE}.apply_text_replacements", watched("apply", apply_text_replacements)),
+        ):
+            # Not through _edit: it builds the edit agent before the request starts, on the loop's thread.
+            response = await agent.edit(_edit_request())
+        assert isinstance(response, CustomToolEditProposal)
+        assert response.container_verification == "verified"
+        # The source and the edited text are each read and checked once; the prompt is read and the
+        # provider's client built once, for the first request, and the registry is asked once.
+        assert on_the_loop == {
+            "capabilities": [False],
+            "check": [False, False],
+            "prompt": [False],
+            "model": [False],
+            "apply": [False],
+            "tag": [False],
+        }
+
+    @pytest.mark.asyncio
+    async def test_nothing_sensitive_is_logged(self, caplog):
+        caplog.set_level(logging.INFO)
+        source = VALID + "# SOURCE-TOKEN\n"
+        request = _edit_request(
+            instruction="INSTRUCTION-TOKEN",
+            source=source,
+            markers=[{"message": "MARKER-TOKEN", "start_line": 1}],
+            run_error="RUN-ERROR-TOKEN",
+        )
+        response, _ = await self._edit([BREAKS, BREAKS], request)
+        assert (response.outcome, response.reason) == ("failure", "check")
+        for token in ("SOURCE-TOKEN", "INSTRUCTION-TOKEN", "MARKER-TOKEN", "RUN-ERROR-TOKEN", "inputs.column"):
+            assert token not in caplog.text
+        # One line says how the request went, in counts.
+        lines = [record.getMessage() for record in caplog.records if record.name == MODULE]
+        assert len(lines) == 1
+        for said in ("failure", "check", "model_calls=2", f"source_chars={len(source)}", "edits=1"):
+            assert said in lines[0]
+
+    @pytest.mark.asyncio
+    async def test_generate_is_untouched(self):
+        agent = CustomToolAgent(self.deps)
+        tool = UserToolSource.model_validate(parse_user_tool_yaml(VALID).value)
+        with mock.patch.object(agent.agent, "run", return_value=mock.Mock(output=tool)):
+            response = await agent.process("Create a tool")
+        assert response.metadata["method"] == "structured"
+        assert agent._edit_agent is None

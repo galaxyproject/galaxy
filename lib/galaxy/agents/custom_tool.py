@@ -39,6 +39,7 @@ from pydantic_ai.messages import (
     ToolCallPart,
 )
 
+from galaxy.exceptions import RequestParameterInvalidException
 from galaxy.managers.user_tool_check import (
     check_user_tool_source,
     validate_user_tool_source,
@@ -50,12 +51,18 @@ from galaxy.managers.user_tool_yaml import (
 )
 from galaxy.schema.agents import (
     ConfidenceLevel,
+    ContainerVerification,
+    CUSTOM_TOOL_EDIT_DEADLINE_SECONDS,
     CUSTOM_TOOL_EDIT_MAX_EDIT_CHARS,
     CUSTOM_TOOL_EDIT_MAX_EDITS,
     CUSTOM_TOOL_EDIT_MAX_SUMMARY_CHARS,
     CustomToolEditChange,
     CustomToolEditChanges,
+    CustomToolEditFailure,
+    CustomToolEditNoChange,
+    CustomToolEditProposal,
     CustomToolEditRequest,
+    CustomToolEditResponse,
     TextReplacement,
 )
 from galaxy.tool_util.deps.image_references import ContainerAllowlist
@@ -89,6 +96,11 @@ from .base import (
     BaseGalaxyAgent,
     extract_structured_output,
     GalaxyAgentDependencies,
+)
+from .text_replacements import (
+    apply_text_replacements,
+    normalize_line_endings,
+    RejectedTextReplacements,
 )
 
 log = logging.getLogger(__name__)
@@ -393,6 +405,36 @@ def build_edit_prompt(
     if retry is not None:
         parts.append(_EDIT_RETRY_NOTE)
     return "\n\n".join(parts)
+
+
+@dataclass(frozen=True)
+class _EditedContainer:
+    """What can be said about the image named by an edit the rules would offer."""
+
+    verification: ContainerVerification
+    note: str | None = None
+    # Set when the registry has no such tag, which refuses the edit after all.
+    missing: str | None = None
+
+
+# One sentence for the user per way an answer is refused; the detail travels beside it.
+_EDIT_REFUSED = {
+    "apply": "The model's edits could not be matched to the tool source.",
+    "check": "The edited tool did not pass the checks it has to pass.",
+    "container": "The edits change the container to an image that is not allowed or does not exist.",
+}
+
+
+def _log_edit(request: CustomToolEditRequest, response: CustomToolEditResponse, edit_count: int) -> None:
+    # Counts only: the source, the instruction and the edits are the user's tool and stay out of the log.
+    log.info(
+        "CustomTool: edit outcome=%s reason=%s model_calls=%d source_chars=%d edits=%d",
+        response.outcome,
+        response.reason if isinstance(response, CustomToolEditFailure) else None,
+        response.model_calls,
+        len(request.source),
+        edit_count,
+    )
 
 
 def _find_validation_error(exc: BaseException) -> ValidationError | None:
@@ -712,6 +754,153 @@ class CustomToolAgent(BaseGalaxyAgent):
         if batch is None:
             raise CustomToolEditModelError(_EDIT_ANSWER_UNUSABLE)
         return batch
+
+    async def edit(self, request: CustomToolEditRequest) -> CustomToolEditResponse:
+        """Change the tool source in ``request`` as its instruction asks.
+
+        The model answers with text replacements, which are applied to the source as it was sent. The
+        source and the edited text are both checked, and the answer is a proposal, no change, or a failure.
+        A batch that does not apply gets one more request to the model, and so does an edited text that
+        is refused, so a request makes at most three. Nothing is stored.
+        """
+        response: CustomToolEditResponse
+        # Reading the capability table, building the provider client, and parsing, checking and editing a
+        # source of up to 100 KB all block, so each runs in a worker thread.
+        capability_error = await asyncio.to_thread(self._validate_model_capabilities)
+        if capability_error:
+            response = CustomToolEditFailure(reason="model", message=capability_error, model_calls=0)
+            _log_edit(request, response, edit_count=0)
+            return response
+
+        allowlist = self.deps.container_allowlist
+        # The only place a line ending is touched here. The pass is not idempotent ("\r\r\n" becomes
+        # "\r\n"), and the apply step makes it too, so that step is handed the source as it was sent.
+        snapshot = await asyncio.to_thread(checked_tool_text, normalize_line_endings(request.source), allowlist)
+        if snapshot.parsed.problem is not None and _past_reading_limits(snapshot.check):
+            raise RequestParameterInvalidException(snapshot.parsed.problem.message)
+        await asyncio.to_thread(self._get_edit_agent)
+
+        model_calls = edit_count = 0
+        apply_retry_left = check_retry_left = True
+        retry: EditRetry | None = None
+        try:
+            async with asyncio.timeout(CUSTOM_TOOL_EDIT_DEADLINE_SECONDS):
+                while True:
+                    # Counted before the call, so one cut short by the deadline is counted too.
+                    model_calls += 1
+                    try:
+                        batch = await self._run_edit_model(build_edit_prompt(request, snapshot.text, retry))
+                    except CustomToolEditModelError as e:
+                        response = CustomToolEditFailure(reason="model", message=str(e), model_calls=model_calls)
+                        break
+                    edit_count = len(batch.edits)
+                    if not batch.edits:
+                        response = CustomToolEditNoChange(summary=batch.summary, model_calls=model_calls)
+                        break
+
+                    applied = await asyncio.to_thread(apply_text_replacements, request.source, batch.edits)
+                    if isinstance(applied, RejectedTextReplacements):
+                        errors = [failure.message for failure in applied.failures]
+                        if apply_retry_left:
+                            apply_retry_left = False
+                            retry = EditRetry(rejected=batch, errors=errors)
+                            continue
+                        response = CustomToolEditFailure(
+                            reason="apply",
+                            message=_EDIT_REFUSED["apply"],
+                            errors=errors,
+                            apply_failures=applied.failures,
+                            model_calls=model_calls,
+                        )
+                        break
+                    if applied.text == applied.source:
+                        response = CustomToolEditNoChange(summary=batch.summary, model_calls=model_calls)
+                        break
+
+                    result = await asyncio.to_thread(checked_tool_text, applied.text, allowlist)
+                    verdict = judge_edit(snapshot, result, allowlist)
+                    container = _EditedContainer(verification="unknown")
+                    if verdict.offer:
+                        container = await self._edited_container(snapshot, result)
+                        if container.missing is not None:
+                            verdict = _refused("container", [container.missing])
+                    if verdict.status is not None:
+                        response = CustomToolEditProposal(
+                            proposed_source=applied.text,
+                            edits=applied.edits,
+                            summary=batch.summary,
+                            status=verdict.status,
+                            check=result.check,
+                            container_verification=container.verification,
+                            container_note=container.note,
+                            representation=result.mapping,
+                            changes=edit_changes(snapshot, result),
+                            model_calls=model_calls,
+                        )
+                        break
+                    # A check the edit fails and a container it may not have share one more try.
+                    if check_retry_left:
+                        check_retry_left = False
+                        retry = EditRetry(rejected=batch, errors=verdict.errors)
+                        continue
+                    reason = verdict.reason or "check"
+                    response = CustomToolEditFailure(
+                        reason=reason,
+                        message=_EDIT_REFUSED[reason],
+                        errors=verdict.errors,
+                        check=result.check,
+                        model_calls=model_calls,
+                    )
+                    break
+        except TimeoutError:
+            # Only the deadline gets here: a timeout of the provider's own is turned into a failed model
+            # call where the call is made.
+            response = CustomToolEditFailure(
+                reason="deadline",
+                message=f"No answer was ready within {CUSTOM_TOOL_EDIT_DEADLINE_SECONDS:g} seconds.",
+                model_calls=model_calls,
+            )
+        _log_edit(request, response, edit_count)
+        return response
+
+    async def _edited_container(self, snapshot: CheckedToolText, result: CheckedToolText) -> _EditedContainer:
+        """Report on the image of an edit the rules would offer, asking the registry when that is allowed."""
+        original, edited = snapshot.mapping, result.mapping
+        both_read = original is not None and edited is not None
+
+        def state(verification: ContainerVerification) -> ContainerVerification:
+            # Without a parsed form on both sides there is no container field to call changed or not.
+            return verification if both_read else "unknown"
+
+        image = changed_container(snapshot, result)
+        if image is None:
+            if original is not None and edited is not None and original.get("container") != edited.get("container"):
+                # The edit took the image away or left something that is not one, so there is no tag to look up.
+                return _EditedContainer(
+                    "not_verified", note="The container was changed and no longer names an image to verify."
+                )
+            return _EditedContainer(state("unchanged"))
+        if not self._container_recommendation_enabled():
+            # The switch that lets generation reach the registry. With it off an edit makes no outbound call.
+            return _EditedContainer(
+                state("not_verified"),
+                note="The container image was changed and its tag was not verified: this server does not look tags up.",
+            )
+        exists = await asyncio.to_thread(self._tag_verifier, image)
+        if exists is False:
+            return _EditedContainer(
+                "unknown",
+                missing=(
+                    f"The container image '{image}' does not exist: its repository has no such tag. "
+                    "Name an image and tag that exist, or leave the container as it was."
+                ),
+            )
+        if exists is None:
+            return _EditedContainer(
+                state("unverifiable"),
+                note="The container image was changed, and whether its tag exists could not be checked.",
+            )
+        return _EditedContainer(state("verified"))
 
     def _validator_retry_enabled(self) -> bool:
         return bool(self._get_agent_config("validator_retry_enabled", True))
