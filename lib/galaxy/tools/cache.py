@@ -11,6 +11,7 @@ from galaxy.util import unicodify
 from galaxy.util.hash_util import md5_hash_file
 
 if TYPE_CHECKING:
+    from galaxy.tool_util.patches import ToolPatchDatabase
     from galaxy.tools import Tool
     from galaxy.util.path import StrPath
 
@@ -39,9 +40,12 @@ class ToolCache:
                 tool_hash.hash  # noqa: B018
             self._hashes_initialized = True
 
-    def cleanup(self) -> list[str]:
+    def cleanup(self, tool_patches: Optional["ToolPatchDatabase"] = None) -> list[str]:
         """
         Remove uninstalled tools from tool cache if they are not on disk anymore or if their content has changed.
+
+        With ``tool_patches``, also remove tools whose patch digest changed, such as after a Tool Shed update
+        that changes a script guarded by ``script_sha256`` or the checked-out changeset but not the tool file.
 
         Returns list of tool_ids that have been removed.
         """
@@ -49,7 +53,9 @@ class ToolCache:
         try:
             with self._lock:
                 paths_to_cleanup = {
-                    (path, tool) for path, tool in self._tools_by_path.items() if self._should_cleanup(path)
+                    (path, tool)
+                    for path, tool in self._tools_by_path.items()
+                    if self._should_cleanup(path) or _patch_is_stale(tool, path, tool_patches)
                 }
                 for config_filename, tool in paths_to_cleanup:
                     del self._hash_by_tool_paths[config_filename]
@@ -139,6 +145,24 @@ class ToolCache:
             self._new_tool_ids = set()
             self._removed_tool_ids = set()
             self._removed_tools_by_path = {}
+
+
+def _patch_is_stale(tool: "Tool", config_filename: str, tool_patches: Optional["ToolPatchDatabase"]) -> bool:
+    """True when the patch digest recorded on ``tool`` differs from the one its files give now.
+
+    Checks the key the tool loaded under, which uses the XML's own version rather than ``tool.version``
+    (1.0.0 when the XML has none). A tool without patch info had no file for its key when it loaded,
+    and the patch database only changes on a restart. A tool whose digest can't be computed counts as
+    stale, so one tool doesn't stop the reload checking the others.
+    """
+    patch = tool.patch
+    if tool_patches is None or patch is None or patch.key is None:
+        return False
+    try:
+        return tool_patches.tool_digest(patch.key, config_filename) != patch.digest
+    except Exception as e:
+        log.warning("Reloading tool %s from %s: can't check its patch digest: %s", tool.id, config_filename, e)
+        return True
 
 
 class ToolHash:

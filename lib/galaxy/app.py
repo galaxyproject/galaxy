@@ -147,6 +147,7 @@ from galaxy.tools.data import ToolDataTableManager
 from galaxy.tools.data_manager.manager import DataManagers
 from galaxy.tools.error_reports import ErrorReports
 from galaxy.tools.evaluation import ToolTemplatingException
+from galaxy.tools.patches import tool_patch_database_from_config
 from galaxy.tools.search import ToolBoxSearch
 from galaxy.tools.special_tools import load_lib_tools
 from galaxy.tours import (
@@ -337,7 +338,11 @@ class MinimalGalaxyApplication(BasicSharedApp, HaltableContainer, SentryClientMi
 
         self.dynamic_tool_manager = DynamicToolManager(self)
         self._toolbox_lock = threading.RLock()
+        # Loaded once: tool patch collection changes need a restart.
+        self.tool_patches = tool_patch_database_from_config(self.config)
         self._toolbox = tools.ToolBox(self.config.tool_configs, self.config.tool_path, self)
+        if self.tool_patches is not None:
+            log.info("%s", self.tool_patches.summary())
         galaxy_root_dir = os.path.abspath(self.config.root)
         file_path = os.path.abspath(self.config.file_path)
         app_info = AppInfo(

@@ -1,0 +1,91 @@
+# Tool Patches
+
+Galaxy can patch installed tools when it loads them. A tool patch is a small declarative edit to a tool's XML for one tool version, such as a changed command line. Galaxy applies it in memory, after macro expansion. The tool's files on disk and its version stay unchanged. Patches come in **collections**, directories of patch files that Galaxy reads at startup.
+
+Tool patching is off until you list a collection. The Galaxy project maintains a public collection at [galaxyproject.github.io/tool-patches](https://galaxyproject.github.io/tool-patches/#/). That site covers what the collection contains, how to install it, and the patch file format. This page covers the Galaxy side: configuring collections, choosing what may apply, and checking what applied.
+
+## Adding a collection
+
+1. Put the collection somewhere every Galaxy process can read, for example by cloning [galaxyproject/tool-patches](https://github.com/galaxyproject/tool-patches) to `/srv/galaxy/tool-patches`.
+2. List it in `galaxy.yml`:
+
+   ```yaml
+   galaxy:
+     tool_patch_paths:
+       - /srv/galaxy/tool-patches
+   ```
+
+3. Restart every Galaxy process: web, job handlers and Celery workers. Galaxy reads collections once per process, so updating a collection (a `git pull`, say) also takes a restart.
+
+On startup each process logs one line per collection it loaded:
+
+```
+tool patches: loaded collection <name> <version> from /srv/galaxy/tool-patches
+```
+
+A directory that isn't a valid collection is logged at error level (`tool patches: skipping collection ...`) and ignored, and Galaxy starts without it. A single invalid patch file is skipped with an error naming the file, and the rest of the collection still loads.
+
+### Several collections
+
+`tool_patch_paths` is ordered. For each tool version, the first listed collection that has a file for that tool supplies its patch, and later collections' patches are ignored for that tool (their [checks](#checks) still run). To override the project's patch for one tool, put your own collection first. Any file for the tool counts, even one that doesn't apply to the installed tool or fails to load, so such a file keeps a later collection's patch off that tool. When the first collection's file gives no patch state at all (it fails to load, say), Galaxy loads the tool unpatched, logs a warning (`tool patches: ... loads unpatched: ... shadows ...`), and the tool API lists each later collection's file for the tool that loads as `shadowed`. Relative paths resolve against Galaxy's `config_dir`, the directory that holds `galaxy.yml` by default. The entry `builtin` names a collection packaged with Galaxy, which holds no patches in this release.
+
+## Release gating
+
+A compatibility (`compat`) change records the first Galaxy release series that needs it, for the whole file or for one change. On an older Galaxy, Galaxy leaves those changes out, and when it leaves out every compat change in a file, the file's `compat` patch state is `skipped`. A server can therefore list the collection ahead of an upgrade. Other kinds of change in the same file, such as security fixes, aren't tied to a release and apply as usual.
+
+## Choosing which patches apply
+
+Two options limit which patches Galaxy applies. A patch over either limit is not applied, and its patch state becomes `advisory` with a code saying why.
+
+| Option | Default | Effect | Advisory code |
+|---|---|---|---|
+| `tool_patch_reproducibility` | `ordinary_inputs` | The highest reproducibility impact allowed, from lowest: `identical`, `rejects_inputs`, `unusual_inputs`, `ordinary_inputs`. Each patch file declares its level. | `reproducibility_above_cap` |
+| `tool_patch_requirement_changes` | `true` | Whether a patch may change a tool's requirements (packages or containers). | `requirement_changes_disabled` |
+
+A patch at `identical` leaves job outputs byte-identical, so every setting allows it. The full descriptions are in [Configuration Options](options.rst).
+
+## Checks
+
+A patch file with security changes can also carry checks: what must be absent from, or present in, the loaded tool once the problem its patch fixes is gone. Unlike patches, checks come from every listed collection with a file for the tool, including shadowed collections and files Galaxy couldn't apply. They run on the tool as Galaxy finally loads it, after patching and macro expansion, whatever fixed it or left it unfixed: that collection's patch, your own collection listed first, an edit of the tool, or an upgrade.
+
+When a collection's check fails, the problem its patch fixes is still present in the loaded tool, and the tool gets the patch state `exposed`, naming that collection, its patch file and the failing checks' reasons. Galaxy still loads the tool and runs its jobs as usual, and each process logs one warning per tool:
+
+```
+tool patches: <owner>/<repo>/<tool_id>/<version> is exposed: <collection> <collection_version> <patch_file> fails "<reason>"
+```
+
+To clear it, get the fix onto the tool: list that collection before the one that shadows it, or fix your own collection's file for the tool; upgrade the tool to a version with the fix; or fix the tool some other way. A `mismatch` whose checks pass means the tool was fixed some other way. How checks are written is part of the [patch file format](https://galaxyproject.github.io/tool-patches/#/docs/format).
+
+## Checking what applied
+
+The outcome for each patched tool is its **patch state**:
+
+| State | Meaning | What to do |
+|---|---|---|
+| `applied` | Galaxy applied the patch. | Nothing. |
+| `already_applied` | The installed tool already contains the fix. | Nothing. |
+| `mismatch` | The installed tool's content differs from what the patch was written for, so it loads unpatched. | Update the repository to its latest installable revision at that version. If it persists, report it to the collection. |
+| `skipped` | Every compat change in the file is for a later Galaxy release (see [Release gating](#release-gating)). | Nothing. |
+| `advisory` | Nothing was applied. Either a policy limit held the patch back, or the collection has an advisory for this tool version instead of a patch. | Follow the advisory's message, which may ask you to raise a limit or upgrade the tool. |
+| `exposed` | A collection's check found the problem its patch fixes still present in the loaded tool (see [Checks](#checks)). The tool loads as usual. | Get that collection's fix onto the tool, upgrade the tool, or fix it otherwise. |
+| `shadowed` | An earlier collection supplies this tool's patch but its file gave no patch state (it fails to load, say), so this later collection's file was not applied (see [Several collections](#several-collections)). | Fix or remove the earlier collection's file, or reorder `tool_patch_paths`. |
+
+Galaxy logs each state as the tool loads: `applied` at info level (as a warning while the patch file's advisory is still open), `mismatch` and `advisory` as warnings, and the others at debug level; an `exposed` tool also gets the warning described in [Checks](#checks). The lines start with `tool patches:` and name the tool (by Tool Shed owner, repository, tool id and version), the collection and the patch file:
+
+```
+tool patches: <owner>/<repo>/<tool_id>/<version> compat patch applied from galaxyproject/tool-patches:patches/<owner>/<repo>/<tool_id>/<version>.yml
+```
+
+Admins also see the states in the tool API. `GET /api/tools/{tool_id}` adds a `patches` list for a patched tool, with one entry per kind of change the patch file makes and one per `exposed` or `shadowed` file, giving `state`, `kind`, the `collection` and patch file `path` the entry comes from, any `advisory`, and any later collections the supplying collection `shadowed`. For a patch file with checks, `checks` is `passed` or `failed` and `failed_checks` lists the failing checks' reasons. Other users never see `patches`.
+
+The patch file named by `path`, inside the collection, says what the patch changes and which jobs it affects.
+
+## Jobs and reproducibility
+
+A patched tool keeps its version, so jobs run before and after a patch show the same tool version. Galaxy does not record on a job whether a patch applied. The job cache treats patched tools like any other tool, and a cached job from before a patch can be reused. Removing a collection from `tool_patch_paths` and restarting returns every tool to its installed content.
+
+## Further reading
+
+- [The tool-patches collection](https://galaxyproject.github.io/tool-patches/#/): what it patches and why, and how to install it.
+- [Patch file format](https://galaxyproject.github.io/tool-patches/#/docs/format): how a patch file is laid out, keyed and evaluated into a patch state.
+- [Configuration Options](options.rst): `tool_patch_paths`, `tool_patch_reproducibility` and `tool_patch_requirement_changes`.

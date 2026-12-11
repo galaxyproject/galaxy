@@ -182,7 +182,7 @@ class BaseToolBoxTestCase(TestCase, UsesTools):
 
 
 def reload_callback(test_case):
-    test_case.app.tool_cache.cleanup()
+    test_case.app.tool_cache.cleanup(test_case.app.tool_patches)
     log.debug("Reload callback called, toolbox contains %s", test_case._toolbox._tool_versions_by_id)
     test_case._toolbox = test_case.app.toolbox = SimplifiedToolBox(test_case)
     log.debug("After callback toolbox contains %s", test_case._toolbox._tool_versions_by_id)
