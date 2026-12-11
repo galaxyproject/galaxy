@@ -26,6 +26,11 @@ const clientDir = path.resolve(__dirname, "..");
 // Check if visualization steps should be skipped
 const SKIP_VIZ = process.env.SKIP_VIZ === "true" || process.env.SKIP_VIZ === "1";
 
+// Visualization plugin installation
+const HASH_FILENAME = "plugin_build_hash.txt";
+const INSTALL_PREFIX = ".install-";
+const OLD_PREFIX = ".old-";
+
 const pluginBaseDir =
     (process.env.GALAXY_PLUGIN_PATH && process.env.GALAXY_PLUGIN_PATH !== "None"
         ? process.env.GALAXY_PLUGIN_PATH
@@ -111,6 +116,14 @@ async function stagePlugins() {
     console.log("Plugin staging completed successfully");
 }
 
+function removeQuietly(dir) {
+    try {
+        fs.removeSync(dir);
+    } catch (err) {
+        console.warn(`Warning: Failed to remove ${dir}:`, err);
+    }
+}
+
 async function installVisualizations(forceReinstall = false) {
     if (SKIP_VIZ) {
         console.log("Skipping visualization installation (SKIP_VIZ is set)");
@@ -119,6 +132,13 @@ async function installVisualizations(forceReinstall = false) {
 
     const visualizationsDir = path.join(pluginBaseDir, "visualizations");
     fs.ensureDirSync(visualizationsDir);
+
+    // Remove what an interrupted run may have left behind (see below)
+    for (const entry of fs.readdirSync(visualizationsDir)) {
+        if (entry.startsWith(INSTALL_PREFIX) || entry.startsWith(OLD_PREFIX)) {
+            removeQuietly(path.join(visualizationsDir, entry));
+        }
+    }
 
     for (const pluginName of Object.keys(VISUALIZATION_PLUGINS)) {
         const pluginConfig = VISUALIZATION_PLUGINS[pluginName];
@@ -133,14 +153,18 @@ async function installVisualizations(forceReinstall = false) {
         const pluginDir = path.join(visualizationsDir, pluginName);
         const staticDir = path.join(pluginDir, "static");
         const xmlPath = path.join(staticDir, `${pluginName}.xml`);
-        const hashFilePath = path.join(staticDir, "plugin_build_hash.txt");
+        const hashFilePath = path.join(staticDir, HASH_FILENAME);
         const currentHash = `${pluginPackage}@${version}`;
         let tempDir = null;
+        let installDir = null;
+        let oldDir = null;
 
         try {
             if (!forceReinstall && fs.existsSync(hashFilePath)) {
                 const storedHash = fs.readFileSync(hashFilePath, "utf8").trim();
-                if (storedHash === currentHash) {
+                // Also check for the XML file, which an install interrupted by an older
+                // version of this script may have removed while keeping the hash file
+                if (storedHash === currentHash && fs.existsSync(xmlPath)) {
                     console.log(`Package ${currentHash} already installed for ${pluginName}, skipping.`);
                     continue;
                 }
@@ -157,15 +181,46 @@ async function installVisualizations(forceReinstall = false) {
             if (!fs.existsSync(pkgDir)) {
                 throw new Error(`Package directory not found: ${pkgDir}`);
             }
-            fs.emptyDirSync(pluginDir);
-            fs.copySync(pkgDir, pluginDir, { overwrite: true });
-            if (!fs.existsSync(xmlPath)) {
-                throw new Error(`Expected XML file not found after install: ${xmlPath}`);
+            // Build the new plugin directory next to the old one and swap it in with renames, so
+            // that a run interrupted at any point never leaves a partial plugin directory with
+            // a hash file, which later runs would skip as already installed. The directory is
+            // dot-prefixed, so neither stagePlugins() nor Galaxy's plugin registry picks it up.
+            // mkdirSync(), unlike mkdtempSync(), creates it with the umask's permissions, which
+            // the plugin directory keeps.
+            const suffix = `${pluginName}-${process.pid}-${Date.now()}`;
+            installDir = path.join(visualizationsDir, `${INSTALL_PREFIX}${suffix}`);
+            fs.mkdirSync(installDir);
+            fs.copySync(pkgDir, installDir);
+            const installedXmlPath = path.join(installDir, "static", `${pluginName}.xml`);
+            if (!fs.existsSync(installedXmlPath)) {
+                throw new Error(`Expected XML file not found after install: ${installedXmlPath}`);
             }
-            fs.writeFileSync(hashFilePath, currentHash);
+            fs.writeFileSync(path.join(installDir, "static", HASH_FILENAME), currentHash);
+            if (fs.existsSync(pluginDir)) {
+                oldDir = path.join(visualizationsDir, `${OLD_PREFIX}${suffix}`);
+                fs.renameSync(pluginDir, oldDir);
+            }
+            fs.renameSync(installDir, pluginDir);
+            installDir = null;
             console.log(`Installed ${currentHash} into ${pluginDir}`);
+            if (oldDir) {
+                removeQuietly(oldDir);
+                oldDir = null;
+            }
         } catch (err) {
             console.error(`Failed to install ${pluginPackage}@${version} for ${pluginName}:`, err);
+            // Put the previous install back if it was moved aside but the new one didn't
+            // take its place
+            if (oldDir && !fs.existsSync(pluginDir)) {
+                try {
+                    fs.renameSync(oldDir, pluginDir);
+                } catch (restoreErr) {
+                    console.warn(`Warning: Failed to restore ${pluginDir} from ${oldDir}:`, restoreErr);
+                }
+            }
+            if (installDir) {
+                removeQuietly(installDir);
+            }
         } finally {
             if (tempDir && fs.existsSync(tempDir)) {
                 try {
