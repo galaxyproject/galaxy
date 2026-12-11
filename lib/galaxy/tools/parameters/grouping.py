@@ -864,8 +864,6 @@ class ConditionalWhen(UsesDictVisibleKeys):
         self.inputs = {}
 
     def to_dict(self, trans: "ProvidesHistoryContext"):
-        if self.inputs is None:
-            raise Exception("Must set 'inputs' attribute to use.")
         when_dict = self._dictify_view_keys()
 
         def input_to_dict(input):
