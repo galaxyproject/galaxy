@@ -219,7 +219,7 @@ types-cachetools==7.0.0.20260713
 types-requests==2.33.0.20261006
 typing-extensions==4.16.0
 typing-inspection==0.4.4
-tzdata==2026.5 ; sys_platform == 'win32'
+tzdata==2026.6 ; sys_platform == 'win32'
 url-normalize==3.0.1
 urllib3==2.8.0
 watchdog==6.0.0
