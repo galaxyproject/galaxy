@@ -180,6 +180,40 @@ class TestWorkflowInvocation(BaseWorkflowInvocationTestCase):
             assert tool_request.request, f"empty ToolRequest.request: {tool_request.request!r}"
             assert tool_request.request.get("input1", {}).get("src") == "hda", tool_request.request
 
+    def test_workflow_tool_step_mapped_inside_section_validates_tool_request(self) -> None:
+        with self.dataset_populator.test_history() as history_id:
+            summary = self.workflow_populator.run_workflow(
+                """
+class: GalaxyWorkflow
+inputs:
+  input_list:
+    type: collection
+    collection_type: list
+steps:
+  section_data:
+    tool_id: gx_section_data
+    in:
+      parameter|data_parameter: input_list
+""",
+                test_data={
+                    "input_list": {
+                        "collection_type": "list",
+                        "elements": [
+                            {"identifier": "a", "content": "a"},
+                            {"identifier": "b", "content": "b"},
+                        ],
+                    }
+                },
+                history_id=history_id,
+            )
+            jobs = self.workflow_populator.get_invocation_jobs(summary.invocation_id)
+            step_jobs = [self.sa_session.get(Job, self._app.security.decode_id(j["id"])) for j in jobs]
+            tool_request = step_jobs[0].tool_request
+            assert tool_request.request_state == "validated"
+            assert tool_request.request["parameter"]["data_parameter"]["__class__"] == "Batch", tool_request.request
+            assert [job.tool_request_id for job in step_jobs] == [tool_request.id, tool_request.id]
+            assert sorted(job.tool_state["parameter"]["data_parameter"]["src"] for job in step_jobs) == ["dce", "dce"]
+
     def test_pick_value_preserves_datatype_and_inheritance_chain(self):
         self.install_repository("iuc", "pick_value", "b19e21af9c52")
         with self.dataset_populator.test_history() as history_id:
