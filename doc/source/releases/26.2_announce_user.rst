@@ -1,0 +1,369 @@
+
+===========================================================
+26.2 Galaxy Release (October 2026)
+===========================================================
+
+.. include:: _header.rst
+
+Please see the full `release notes <https://github.com/galaxyproject/galaxy/releases/tag/v26.2.0>`__ for more details.
+
+Highlights
+===========================================================
+
+Discover some of the exciting new features, enhancements, and improvements in Galaxy 26.2.
+
+Command Palette
+---------------
+
+Press :kbd:`Ctrl+K` (:kbd:`Cmd+K` on macOS) anywhere in Galaxy and start typing.
+
+- **One search box for everything**. Tools, histories, workflows, datasets, invocations, visualizations and reports in one place.
+- **Scopes**. Type ``t:``, ``h:``, ``w:``, ``d:`` or ``i:`` to search only tools, histories, workflows, datasets or invocations. Type ``?`` to list them all.
+- **Actions**. Start with ``>`` to upload data, create a named history, or start a new workflow or report.
+- **Keyboard first**. Arrow keys and Enter open a result, and :kbd:`Ctrl+Enter` opens it in a new tab.
+
+Getting to what you need now takes a few keystrokes instead of a few clicks.
+[`#23472 <https://github.com/galaxyproject/galaxy/pull/23472>`__]
+[`#23473 <https://github.com/galaxyproject/galaxy/pull/23473>`__]
+
+.. VIDEO 01-command-palette.mp4: upload to YouTube and embed here like the 26.1 notes.
+
+Curated Workflows from the IWC
+------------------------------
+
+Find tested, community-reviewed workflows without leaving Galaxy.
+
+- **A curated catalog**. The new **Curated workflows** tab lists more than 130 versioned, DOI-backed workflows from the Intergalactic Workflow Commission (IWC), grouped by field and searchable.
+- **Knows your server**. Each card says whether it is ready to run here or which tools are still missing, and **Ready to run here** narrows the list to what works right now.
+- **Ask for missing tools**. One click sends your administrators a request listing the exact tools, versions and workflow.
+- **No duplicate imports**. Import adds a workflow to My workflows. Afterwards the card offers to run your copy and tells you when a newer IWC release is out.
+
+[`#23669 <https://github.com/galaxyproject/galaxy/pull/23669>`__]
+[`#24089 <https://github.com/galaxyproject/galaxy/pull/24089>`__]
+[`#22259 <https://github.com/galaxyproject/galaxy/pull/22259>`__]
+
+.. VIDEO 02-curated-workflows.mp4
+
+A New Upload Experience
+-----------------------
+
+The Import Data panel, a beta in 26.1, replaces the old upload dialog as the default way to bring data into Galaxy.
+
+- **One place for every import method**. Upload from your computer, paste links or content, and browse remote files, libraries and archives, all in one searchable panel.
+- **Stage, review, then start**. Check names and datatypes before anything is sent, and see which history your data will land in. Galaxy warns you if you switch histories while files are staged, and before you leave the page with uploads pending.
+- **Live progress**. Follow each upload and fetch as it happens, with the source URL of every remote fetch shown.
+- **Cancel any time**. Stop an upload that is still transferring.
+
+[`#22787 <https://github.com/galaxyproject/galaxy/pull/22787>`__]
+[`#23481 <https://github.com/galaxyproject/galaxy/pull/23481>`__]
+[`#23587 <https://github.com/galaxyproject/galaxy/pull/23587>`__]
+[`#23639 <https://github.com/galaxyproject/galaxy/pull/23639>`__]
+[`#23876 <https://github.com/galaxyproject/galaxy/pull/23876>`__]
+
+.. VIDEO 03-upload.mp4
+
+Move Data Between Galaxy Servers with a Link
+--------------------------------------------
+
+Send a dataset or collection from one Galaxy server to another without downloading it first.
+
+- **Export as a link**. Every dataset you own has an **Export to another Galaxy** button, and collections have an **Export** button in their header.
+- **Import anywhere**. On the other server, open Upload, choose **Import from Another Galaxy** and paste the link. The import runs in the background.
+- **Nothing lost in transit**. Datatypes, tags, genome builds and collection structure come across as they were.
+- **No API keys**. The link works without logging in until it expires, after one day by default.
+
+[`#23827 <https://github.com/galaxyproject/galaxy/pull/23827>`__]
+
+.. VIDEO 04-galaxy-to-galaxy.mp4
+
+Get Notified When Your Analysis Finishes
+----------------------------------------
+
+Start an analysis, walk away, and hear back when it is done.
+
+- **Bell beside Run**. Tick **Notify me** in any tool or workflow form. The choice applies to that run only.
+- **A live results page**. After you submit a tool, the new results page follows the job live, with its details, outputs and a **Run again** button.
+- **Just the messages you need**. A paused run sends one heads-up, and a final summary arrives when it finishes. A workflow or a collection mapped over a tool sends a single summary for the whole run, with a link to the results.
+- **Opt into email**. Tick **Send email** in the same menu to also get these messages by email. Galaxy saves the choice for your future tool or workflow runs, and you can change it any time in your notification preferences. On servers with email but without in-app notifications, the bell offers **Email me** for each run.
+
+[`#24874 <https://github.com/galaxyproject/galaxy/pull/24874>`__]
+[`#23463 <https://github.com/galaxyproject/galaxy/pull/23463>`__]
+
+.. VIDEO 05-run-notifications.mp4
+
+From Notebook to Workflow
+-------------------------
+
+Turn the story you wrote about an analysis into a workflow anyone can rerun.
+
+- **One click from the notebook**. Click **Extract Workflow** in the notebook editor, and Galaxy traces the datasets and jobs your notebook mentions back through the history.
+- **Only what matters is selected**. The steps that produced the results you show are pre-selected, and those results are pre-starred as workflow outputs. Unrelated history items stay out.
+- **Name things as you go**. Rename inputs and label steps and outputs right in the extraction form.
+- **The story travels with the workflow**. Your notebook becomes the workflow's report, with dataset references rewritten to workflow labels, so every run comes with the same write-up, filled with its own results.
+
+[`#22860 <https://github.com/galaxyproject/galaxy/pull/22860>`__]
+[`#22762 <https://github.com/galaxyproject/galaxy/pull/22762>`__]
+
+.. VIDEO 06-notebook-to-workflow.mp4
+
+History Graph
+-------------
+
+See how every result in a history was made, at a glance.
+
+- **One interactive map**. Every dataset and tool run in a history becomes a node. Zoom and pan to explore.
+- **Trace any result**. Click a dataset to light up its full lineage, all the way back to the raw inputs.
+- **Exact settings**. Inspect each step's parameters and outputs, or run it again, without leaving the graph.
+
+[`#22752 <https://github.com/galaxyproject/galaxy/pull/22752>`__]
+
+.. VIDEO 07-history-graph.mp4
+
+Connect More Data Repositories
+------------------------------
+
+Galaxy can now browse, import from and in some cases export to many more places:
+GitHub and GitLab repositories, ARC DataHUB, CKAN portals, NOMAD, openBIS, cBioPortal,
+MaveDB, iRODS, XRootD, IPFS and the Common Crawl web archive. Ask your administrator
+which ones are enabled on your Galaxy server.
+[`#23104 <https://github.com/galaxyproject/galaxy/pull/23104>`__]
+[`#23508 <https://github.com/galaxyproject/galaxy/pull/23508>`__]
+[`#23116 <https://github.com/galaxyproject/galaxy/pull/23116>`__]
+[`#23975 <https://github.com/galaxyproject/galaxy/pull/23975>`__]
+[`#23458 <https://github.com/galaxyproject/galaxy/pull/23458>`__]
+[`#22838 <https://github.com/galaxyproject/galaxy/pull/22838>`__]
+[`#22576 <https://github.com/galaxyproject/galaxy/pull/22576>`__]
+[`#22713 <https://github.com/galaxyproject/galaxy/pull/22713>`__]
+[`#23857 <https://github.com/galaxyproject/galaxy/pull/23857>`__]
+[`#23595 <https://github.com/galaxyproject/galaxy/pull/23595>`__]
+[`#23516 <https://github.com/galaxyproject/galaxy/pull/23516>`__]
+
+.. VIDEO 08-remote-data-sources.mp4
+
+More Improvements
+-----------------
+
+- **Copy many datasets at once**. Select datasets in the Datasets list and copy them to any history. [`#23076 <https://github.com/galaxyproject/galaxy/pull/23076>`__]
+- **Clone repeat blocks** in tool forms instead of filling them in again. [`#23196 <https://github.com/galaxyproject/galaxy/pull/23196>`__]
+- **Filter tools by tag** on the Discover Tools page. [`#24222 <https://github.com/galaxyproject/galaxy/pull/24222>`__]
+- **Newer tool version badge** in the tool form when an update is installed. [`#23046 <https://github.com/galaxyproject/galaxy/pull/23046>`__]
+- **Unsaved changes indicator** in the workflow and other editors. [`#23296 <https://github.com/galaxyproject/galaxy/pull/23296>`__]
+- **Runtime of every collection job** in the workflow invocation view. [`#23192 <https://github.com/galaxyproject/galaxy/pull/23192>`__]
+- **Markdown in library readmes**. [`#21064 <https://github.com/galaxyproject/galaxy/pull/21064>`__]
+- **Multiple text workflow parameters**. [`#23992 <https://github.com/galaxyproject/galaxy/pull/23992>`__]
+- **Sample sheet columns in the run form**. Selecting a sample sheet shows its columns and values, so a design formula or reference level can be checked before the run starts. [`#25256 <https://github.com/galaxyproject/galaxy/pull/25256>`__]
+- **Credit the work a workflow is based on**, such as an nf-core pipeline and its authors, separately from the workflow's own creators (schema.org ``isBasedOn``). [`#24839 <https://github.com/galaxyproject/galaxy/pull/24839>`__]
+- **Microscopy datatypes**: CZI, LIF, OBF, ND2 and OIB. [`#25154 <https://github.com/galaxyproject/galaxy/pull/25154>`__]
+- **New visualizations**: SeqViz, Varri, WARC viewer, Embedding Atlas, JSON viewer and the RMSX Flipbook. [`#22854 <https://github.com/galaxyproject/galaxy/pull/22854>`__] [`#23550 <https://github.com/galaxyproject/galaxy/pull/23550>`__] [`#24536 <https://github.com/galaxyproject/galaxy/pull/24536>`__] [`#23007 <https://github.com/galaxyproject/galaxy/pull/23007>`__] [`#23157 <https://github.com/galaxyproject/galaxy/pull/23157>`__] [`#23009 <https://github.com/galaxyproject/galaxy/pull/23009>`__]
+
+----
+
+Visualizations Updates
+===========================================================
+
+.. visualizations
+* Use "Orbit Lite" as the display name for the Olit visualization
+  (thanks to `@guerler <https://github.com/guerler>`__).
+  `Pull Request 25196`_
+* Add embedding atlas visualization
+  (thanks to `@guerler <https://github.com/guerler>`__).
+  `Pull Request 23007`_
+* Add RMSX JSON datatype and Flipbook visualization registration
+  (thanks to `@Finn2400 <https://github.com/Finn2400>`__).
+  `Pull Request 23009`_
+* Add seqviz
+  (thanks to `@guerler <https://github.com/guerler>`__).
+  `Pull Request 22854`_
+* Add jsonviewer plugin
+  (thanks to `@guerler <https://github.com/guerler>`__).
+  `Pull Request 23157`_
+* Update jupyterlite package version to 0.0.31
+  (thanks to `@mertydn <https://github.com/mertydn>`__).
+  `Pull Request 23479`_
+* Add varri visualization
+  (thanks to `@guerler <https://github.com/guerler>`__).
+  `Pull Request 23550`_
+* Fix unsaved visualization warnings
+  (thanks to `@guerler <https://github.com/guerler>`__).
+  `Pull Request 23680`_
+* Update Visualizations: Olit, PDF, Markdown and RustGIS
+  (thanks to `@guerler <https://github.com/guerler>`__).
+  `Pull Request 24500`_
+* Add the WARC visualization
+  (thanks to `@guerler <https://github.com/guerler>`__).
+  `Pull Request 24536`_
+
+Datatypes Updates
+===========================================================
+
+.. datatypes
+* Add sdrf datatype
+  (thanks to `@bernt-matthias <https://github.com/bernt-matthias>`__).
+  `Pull Request 25148`_
+* Add CZI, LIF, OBF, ND2 and OIB microscopy datatypes
+  (thanks to `@rmassei <https://github.com/rmassei>`__).
+  `Pull Request 25154`_
+* Add rmd filetype
+  (thanks to `@jdavcs <https://github.com/jdavcs>`__).
+  `Pull Request 22746`_
+* MSP data type sniffer update and add the spectra counter in the history
+  (thanks to `@fairytalesbykcc <https://github.com/fairytalesbykcc>`__).
+  `Pull Request 22797`_
+* Add RMSX JSON datatype and Flipbook visualization registration
+  (thanks to `@Finn2400 <https://github.com/Finn2400>`__).
+  `Pull Request 23009`_
+* Add new datatype (mzlite) to galaxy
+  (thanks to `@paulineHans <https://github.com/paulineHans>`__).
+  `Pull Request 23353`_
+* Migrate obfs datatype from basic to auto_primary_file composite type
+  (thanks to `@bgruening <https://github.com/bgruening>`__).
+  `Pull Request 23366`_
+* Populate AnnData spec version metadata
+  (thanks to `@Rajioba1 <https://github.com/Rajioba1>`__).
+  `Pull Request 23245`_
+* Distinguish ppm, pgm and pbm image types when sniffing
+  (thanks to `@bernt-matthias <https://github.com/bernt-matthias>`__).
+  `Pull Request 23469`_
+* Add mzSpecLib datatype support (JSON and text formats) for proteomics spectral libraries
+  (thanks to `@fairytalesbykcc <https://github.com/fairytalesbykcc>`__).
+  `Pull Request 22888`_
+* Accept a directory as a fetch src=path target
+  (thanks to `@afgane <https://github.com/afgane>`__).
+  `Pull Request 23506`_
+* Add TensorBoardEvents datatype and sample file for tfevents
+  (thanks to `@IvoLeist <https://github.com/IvoLeist>`__).
+  `Pull Request 23553`_
+* Add auto_compressed_types to pdb datatype
+  (thanks to `@bgruening <https://github.com/bgruening>`__).
+  `Pull Request 23215`_
+* Add netcdf4 datatype
+  (thanks to `@PaulineSGN <https://github.com/PaulineSGN>`__).
+  `Pull Request 23575`_
+* Update h5ad datatype
+  (thanks to `@pavanvidem <https://github.com/pavanvidem>`__).
+  `Pull Request 17574`_
+* Don't apply newline conversion to binary deferred datasets
+  (thanks to `@mvdbeek <https://github.com/mvdbeek>`__).
+  `Pull Request 23693`_
+* Containerized set metadata
+  (thanks to `@mvdbeek <https://github.com/mvdbeek>`__).
+  `Pull Request 17164`_
+* Add \`warc.gz\` datatype with WARC-aware upload content checks
+  (thanks to `@davelopez <https://github.com/davelopez>`__).
+  `Pull Request 23653`_
+* Add interactivetool tensorboard
+  (thanks to `@IvoLeist <https://github.com/IvoLeist>`__).
+  `Pull Request 23577`_
+* Add Vamas abd nxxps datatype for XPS data
+  (thanks to `@bgruening <https://github.com/bgruening>`__).
+  `Pull Request 23273`_
+* Fix MP3 fallback misclassifying UTF-16 uploads
+  (thanks to `@mvdbeek <https://github.com/mvdbeek>`__).
+  `Pull Request 23899`_
+* Add Montreal Forced Aligner datatypes
+  (thanks to `@IvoLeist <https://github.com/IvoLeist>`__).
+  `Pull Request 23893`_
+* Add atlas visualization plugin tag to parquet datatype
+  (thanks to `@mertydn <https://github.com/mertydn>`__).
+  `Pull Request 23828`_
+* Distinguish ppm, pgm and pbm image types when sniffing
+  (thanks to `@bernt-matthias <https://github.com/bernt-matthias>`__).
+  `Pull Request 23759`_
+* Add datatypes sniffer: alto/page/abbyy XML and hOCR (HTML)
+  (thanks to `@IvoLeist <https://github.com/IvoLeist>`__).
+  `Pull Request 23916`_
+* Keep directory dataset content at the root of extra files and expose it to YAML tools
+  (thanks to `@davelopez <https://github.com/davelopez>`__).
+  `Pull Request 24005`_
+* Fix implicit conversion with job resource conditionals
+  (thanks to `@afgane <https://github.com/afgane>`__).
+  `Pull Request 24196`_
+* Enhance Parquet Datatype with Bidirectional Tabular Conversion Support
+  (thanks to `@mvdbeek <https://github.com/mvdbeek>`__).
+  `Pull Request 24085`_
+* Add \`$input.path\` for directory datatypes, shared with the YAML runtime
+  (thanks to `@davelopez <https://github.com/davelopez>`__).
+  `Pull Request 23956`_
+* Fix serving and downloading of directory-backed datasets (Zarr, OME-Zarr, Directory subclasses)
+  (thanks to `@mvdbeek <https://github.com/mvdbeek>`__).
+  `Pull Request 23953`_
+* add embl.gz as auto compress embl
+  (thanks to `@bernt-matthias <https://github.com/bernt-matthias>`__).
+  `Pull Request 24403`_
+* Use VTK dataset type specific extensions for downloads of vtkxml files
+  (thanks to `@bernt-matthias <https://github.com/bernt-matthias>`__).
+  `Pull Request 24356`_
+* Store comment_lines metadata as an integer
+  (thanks to `@davelopez <https://github.com/davelopez>`__).
+  `Pull Request 24357`_
+* Restore Chopin2 metadata and BayeScan output compatibility in 26.2
+  (thanks to `@mvdbeek <https://github.com/mvdbeek>`__).
+  `Pull Request 24535`_
+* Add HISAT2 and Bowtie2 index datatypes for history reuse
+  (thanks to `@ishinder <https://github.com/ishinder>`__).
+  `Pull Request 24768`_
+* Update datatypes_conf with visualization tags already supported
+  (thanks to `@mertydn <https://github.com/mertydn>`__).
+  `Pull Request 23869`_
+* Sniff BigTIFF files as tiff
+  (thanks to `@mvdbeek <https://github.com/mvdbeek>`__).
+  `Pull Request 24998`_
+* mothur datatypes hardening for empty datasets
+  (thanks to `@bernt-matthias <https://github.com/bernt-matthias>`__).
+  `Pull Request 24840`_
+* Label tabular columns with a column index row
+  (thanks to `@mvdbeek <https://github.com/mvdbeek>`__).
+  `Pull Request 25111`_
+
+Builtin Tool Updates
+===========================================================
+
+.. tools
+* Various stock tool linting fixes
+  (thanks to `@jmchilton <https://github.com/jmchilton>`__).
+  `Pull Request 25235`_
+* Show newer available tool version badge in tool form and empty-parameter state more clearly
+  (thanks to `@itisAliRH <https://github.com/itisAliRH>`__).
+  `Pull Request 23046`_
+* Restore tool submission error alert
+  (thanks to `@jmchilton <https://github.com/jmchilton>`__).
+  `Pull Request 23319`_
+* Improve \`Compare two Datasets\`
+  (thanks to `@bernt-matthias <https://github.com/bernt-matthias>`__).
+  `Pull Request 23331`_
+* Make Workflow Preview and Tool Source modal content fill the modal height
+  (thanks to `@itisAliRH <https://github.com/itisAliRH>`__).
+  `Pull Request 23518`_
+* Add openBIS file source
+  (thanks to `@PlushZ <https://github.com/PlushZ>`__).
+  `Pull Request 23458`_
+* Fix Extract Genomic DNA custom-sequence branch under Python 3
+  (thanks to `@afgane <https://github.com/afgane>`__).
+  `Pull Request 23411`_
+* Export tool : add space sanitizing
+  (thanks to `@Delphine-L <https://github.com/Delphine-L>`__).
+  `Pull Request 18455`_
+* Add interactivetool tensorboard
+  (thanks to `@IvoLeist <https://github.com/IvoLeist>`__).
+  `Pull Request 23577`_
+* Update TensorBoard tool XML to use biocontainers and improve help texts
+  (thanks to `@IvoLeist <https://github.com/IvoLeist>`__).
+  `Pull Request 23929`_
+* Collapse duplicate tool versions in tool panel search results
+  (thanks to `@itisAliRH <https://github.com/itisAliRH>`__).
+  `Pull Request 23155`_
+* Strip unresolved $tool_directory volume when it is listed first
+  (thanks to `@jdavcs <https://github.com/jdavcs>`__).
+  `Pull Request 24610`_
+* Allow tool panel search from 2 characters
+  (thanks to `@ahmedhamidawan <https://github.com/ahmedhamidawan>`__).
+  `Pull Request 24674`_
+
+Please see the full `release notes <https://github.com/galaxyproject/galaxy/releases/tag/v26.2.0>`__ for more details.
+The admin-facing release notes are available :doc:`here <26.2_announce>`.
+
+.. include:: 26.2_prs.rst
+
+----
+
+.. include:: _thanks.rst
