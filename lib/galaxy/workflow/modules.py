@@ -148,6 +148,7 @@ from galaxy.tools.parameters.basic import (
 from galaxy.tools.parameters.grouping import (
     Conditional,
     ConditionalWhen,
+    DroppedCaseValuesT,
     Repeat,
 )
 from galaxy.tools.parameters.meta import to_decoded_json
@@ -541,6 +542,8 @@ class WorkflowModule:
         self.state = DefaultToolState()
         # parameters the step gave no value for that got their default; set by check_and_update_state
         self.filled_defaults: dict[str, Any] = {}
+        # Conditionals whose stored values recovering the state dropped; they are saved as stored until corrected.
+        self.dropped_case_values: DroppedCaseValuesT = {}
 
     # ---- Creating modules from various representations ---------------------
 
@@ -593,7 +596,9 @@ class WorkflowModule:
         """
         if inputs := self.get_inputs():
             try:
-                return self.state.encode(Bunch(inputs=inputs), self.trans.app, nested=nested)
+                return self.state.encode(
+                    Bunch(inputs=inputs), self.trans.app, nested=nested, dropped_case_values=self.dropped_case_values
+                )
             except ValueError:
                 log.warning("Tool state invalid for workflow module", exc_info=True)
                 # Always preferable to save unmodified and continue, I think ... we're explicit about alterations when retrieving any workflow,
@@ -630,7 +635,8 @@ class WorkflowModule:
 
         self.state = DefaultToolState()
         if inputs := self.get_inputs():
-            self.state.decode(state, Bunch(inputs=inputs), self.trans.app)
+            self.dropped_case_values = {}
+            self.state.decode(state, Bunch(inputs=inputs), self.trans.app, self.dropped_case_values)
         else:
             inputs = safe_loads(state) or {}
             self.validate_state(inputs)
@@ -3158,12 +3164,18 @@ class ToolModule(WorkflowModule):
             # Parameters that only lacked a value get their default and are not upgrade problems, unless the tool
             # version changed: then they may be new or renamed parameters, so they stay upgrade messages.
             self.filled_defaults = {}
-            return self.tool.check_and_update_param_values(
+            messages = self.tool.check_and_update_param_values(
                 self.state.inputs,
                 self.trans,
                 workflow_building_mode=True,
                 filled_defaults=None if self.version_changes else self.filled_defaults,
             )
+            for selector, dropped in self.dropped_case_values.items():
+                keys = ", ".join(f"'{name}'" for name in dropped.names)
+                message = f"Stored values for {keys} were dropped when the case was selected."
+                messages[selector] = f"{messages.get(selector, '')} {message}".strip()
+                self.filled_defaults.pop(selector, None)
+            return messages
 
     def add_dummy_datasets(self, connections: Iterable[InputConnection] | None = None, steps=None):
         if self.tool:
