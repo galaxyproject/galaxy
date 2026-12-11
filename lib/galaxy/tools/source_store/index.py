@@ -1,7 +1,10 @@
 """Index metadata used by cached tool APIs and search."""
 
 import json
-from collections.abc import Iterator
+from collections.abc import (
+    Iterable,
+    Iterator,
+)
 from datetime import datetime
 from typing import (
     Any,
@@ -489,10 +492,94 @@ def _preferred_default(entry: ToolIndexEntry, other: ToolIndexEntry, replace_equ
     return bool(new_v >= old_v if replace_equal else new_v > old_v)
 
 
-# md5 of the ToolIndex JSON schema and semantic revision (the pattern
-# tool_shed.managers.model_cache.hash_model uses — not imported from there,
-# galaxy cannot depend on tool_shed). Persisted index blobs are stamped with
-# this and discarded on mismatch, so a model or projection-ownership change
-# triggers a clean rebuild instead of retaining stale panel placements.
+# A persisted index (a store's index blob, a published bundle) is readable when it
+# has this revision and every capability in ``INDEX_CAPABILITIES``.
+#
+# Bump the revision for a change that a Galaxy of the current revision would
+# misread: a field removed, renamed or retyped, a new required field, or a
+# changed meaning or projection ownership. A bump discards every persisted
+# index, so Galaxy servers that load published bundles refuse to start until
+# bundles built by this revision are published; never bump it on a release
+# branch. test_index_schema.py fails on a model change that needs a bump.
 INDEX_SCHEMA_REVISION = 1
+
+# The data a persisted index holds. Add a capability when readers rely on data
+# an index built by earlier code lacks: a new optional field, or an existing
+# field the populator now fills differently (more or corrected values). A
+# reader then rejects an index built without it (and the populator re-parses
+# every tool, which an incremental build otherwise skips for unchanged tool
+# files) instead of serving stale data, while an older Galaxy of the same
+# revision keeps reading the index, ignoring a field it does not know.
+INDEX_CAPABILITIES = (
+    "tool-index.entries-by-version",
+    "tool-index.help-text",
+    "tool-index.panel-items",
+    "tool-index.panel-views",
+)
+
+# md5 of the ToolIndex JSON schema and revision (the pattern
+# tool_shed.managers.model_cache.hash_model uses — not imported from there,
+# galaxy cannot depend on tool_shed). It changes with any model edit, field
+# descriptions included, so it is stamped for diagnostics and for the Galaxy
+# releases that matched indexes on it, and is not a compatibility check.
 INDEX_SCHEMA_HASH = md5_hash_str(f"{INDEX_SCHEMA_REVISION}:{json.dumps(ToolIndex.model_json_schema())}")
+
+# Capabilities of revision 1 indexes stamped only with INDEX_SCHEMA_HASH, by
+# Galaxy releases that required an exact hash match. Their manifests list fewer
+# capabilities and their index blobs none, and any other hash is a model that
+# never shipped in a release or is no longer readable. The dev entries let a
+# release_26.2 server read a bundle built by dev, ignoring its data inputs.
+_SCHEMA_HASH_CAPABILITIES = {
+    # release_26.2
+    "c90ca5455dfe48a0179a2e1ea5ae7fe8": (
+        "tool-index.entries-by-version",
+        "tool-index.help-text",
+        "tool-index.panel-items",
+        "tool-index.panel-views",
+    ),
+    # dev, once ToolDataInput listed collection inputs (28109de0e19), and
+    # after a description edit (957d4bdbf8a)
+    "cd2d9b6a584d1ec7486abf805741b087": (
+        "tool-index.data-inputs",
+        "tool-index.entries-by-version",
+        "tool-index.help-text",
+        "tool-index.panel-items",
+        "tool-index.panel-views",
+    ),
+    "eb1929cb8fb4afed1be9f7f5f927abae": (
+        "tool-index.data-inputs",
+        "tool-index.entries-by-version",
+        "tool-index.help-text",
+        "tool-index.panel-items",
+        "tool-index.panel-views",
+    ),
+}
+
+
+def index_stamp() -> dict[str, Any]:
+    """The compatibility stamp written beside a persisted index."""
+    return {
+        "schema_revision": INDEX_SCHEMA_REVISION,
+        "capabilities": sorted(INDEX_CAPABILITIES),
+        "schema_hash": INDEX_SCHEMA_HASH,
+    }
+
+
+def missing_index_capabilities(capabilities: Iterable[str], schema_hash: str | None) -> list[str]:
+    """The capabilities this Galaxy reads that an index with these stamps lacks."""
+    provided = set(capabilities) | set(_SCHEMA_HASH_CAPABILITIES.get(schema_hash or "", ()))
+    return sorted(set(INDEX_CAPABILITIES) - provided)
+
+
+def index_stamp_errors(stamp: dict[str, Any]) -> list[str]:
+    """Explain why this Galaxy cannot read an index persisted with ``stamp`` (see ``index_stamp``)."""
+    schema_hash = stamp.get("schema_hash")
+    revision = stamp.get("schema_revision")
+    if revision is None and schema_hash in _SCHEMA_HASH_CAPABILITIES:
+        revision = 1
+    errors = []
+    if revision != INDEX_SCHEMA_REVISION:
+        errors.append(f"index schema revision {revision!r} != {INDEX_SCHEMA_REVISION}")
+    if missing := missing_index_capabilities(stamp.get("capabilities") or (), schema_hash):
+        errors.append(f"missing capabilities {missing!r}")
+    return errors

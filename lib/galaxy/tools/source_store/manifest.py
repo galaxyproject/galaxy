@@ -19,8 +19,10 @@ from sqlalchemy.engine import make_url
 from galaxy.util import RW_R__R__
 from galaxy.version import VERSION
 from .index import (
+    INDEX_CAPABILITIES,
     INDEX_SCHEMA_HASH,
     INDEX_SCHEMA_REVISION,
+    missing_index_capabilities,
     ToolIndex,
 )
 
@@ -29,13 +31,6 @@ TOOL_SOURCE_STORE_COHORT = "v1"
 DATABASE_FORMAT_VERSION = "1.0"
 TOOL_SOURCE_FORMAT_VERSION = "1.0"
 TOOL_INDEX_FORMAT_VERSION = f"{INDEX_SCHEMA_REVISION}.0"
-
-TOOL_SOURCE_STORE_CAPABILITIES = (
-    "tool-index.entries-by-version",
-    "tool-index.help-text",
-    "tool-index.panel-items",
-    "tool-index.panel-views",
-)
 
 
 @dataclass(frozen=True)
@@ -97,11 +92,11 @@ def manifest_compatibility_errors(manifest: ToolSourceStoreManifest, store_name:
     )
     if manifest.formats != expected_formats:
         errors.append(f"formats {manifest.formats.model_dump()} != {expected_formats.model_dump()}")
-    if manifest.tool_index_schema_hash != INDEX_SCHEMA_HASH:
-        errors.append(f"index schema {manifest.tool_index_schema_hash!r} != {INDEX_SCHEMA_HASH!r}")
-    missing_capabilities = set(TOOL_SOURCE_STORE_CAPABILITIES) - set(manifest.capabilities)
+    # The index schema revision is ``formats.tool_index``. The schema hash is
+    # not compared: it changes with any edit to the index model.
+    missing_capabilities = missing_index_capabilities(manifest.capabilities, manifest.tool_index_schema_hash)
     if missing_capabilities:
-        errors.append(f"missing capabilities {sorted(missing_capabilities)!r}")
+        errors.append(f"missing capabilities {missing_capabilities!r}")
     return errors
 
 
@@ -113,7 +108,9 @@ def resolve_compatible_store(
     Sidecars are discovered one directory below ``cohort_directory`` using
     the standalone populator's ``<database>.manifest.json`` convention.
     Invalid and incompatible candidates are reported to the caller and never
-    opened as stores.
+    opened as stores. A database built with this Galaxy's index model (the
+    same schema hash) wins over one built by another Galaxy of the same
+    index revision, e.g. a publisher's bundle for a newer Galaxy version.
     """
     diagnostics: list[str] = []
     compatible: list[ResolvedToolSourceStore] = []
@@ -144,7 +141,13 @@ def resolve_compatible_store(
         if not diagnostics:
             diagnostics.append(f"no manifests found under {cohort_directory}")
         return None, diagnostics
-    compatible.sort(key=lambda candidate: (candidate.manifest.built_at.isoformat(), str(candidate.manifest_path)))
+    compatible.sort(
+        key=lambda candidate: (
+            candidate.manifest.tool_index_schema_hash == INDEX_SCHEMA_HASH,
+            candidate.manifest.built_at.isoformat(),
+            str(candidate.manifest_path),
+        )
+    )
     return compatible[-1], diagnostics
 
 
@@ -214,7 +217,7 @@ def build_manifest(store_name: str, index: ToolIndex, *, built_at: datetime | No
             tool_index=TOOL_INDEX_FORMAT_VERSION,
         ),
         tool_index_schema_hash=INDEX_SCHEMA_HASH,
-        capabilities=sorted(TOOL_SOURCE_STORE_CAPABILITIES),
+        capabilities=sorted(INDEX_CAPABILITIES),
         built_at=built_at or datetime.now(UTC),
         tool_snapshot=tool_snapshot(index),
     )
