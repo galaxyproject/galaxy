@@ -11,8 +11,10 @@ from galaxy.celery.tasks import (
 from galaxy.model import HistoryDatasetAssociation
 from galaxy.model.scoped_session import galaxy_scoped_session
 from galaxy.schema import PdfDocumentType
-from galaxy.schema.schema import CreatePagePayload
-from galaxy.schema.tasks import GeneratePdfDownload
+from galaxy.schema.tasks import (
+    GeneratePdfDownload,
+    PurgeDatasetsTaskRequest,
+)
 from galaxy.short_term_storage import ShortTermStorageAllocator
 from galaxy_test.base.populators import (
     DatasetPopulator,
@@ -27,9 +29,9 @@ def mul(x, y):
 
 
 @galaxy_task
-def process_page(request: CreatePagePayload):
-    # an example task that consumes a pydantic model
-    return f"content_format is {request.content_format} with annotation {request.annotation}"
+def describe_purge_request(request: PurgeDatasetsTaskRequest):
+    # an example task that consumes a pydantic model; the worker only rebuilds task payload models
+    return f"purging datasets {request.dataset_ids}"
 
 
 @galaxy_task
@@ -57,16 +59,8 @@ class TestCeleryTasksIntegration(IntegrationTestCase):
         assert mul.delay(4, 4).get(timeout=10) == 16
 
     def test_task_with_pydantic_argument(self):
-        request = CreatePagePayload(
-            content_format="markdown",
-            title="my cool title",
-            slug="my-cool-title",
-            annotation="my cool annotation",
-        )
-        assert (
-            process_page.delay(request).get(timeout=10)
-            == "content_format is markdown with annotation my cool annotation"
-        )
+        request = PurgeDatasetsTaskRequest(dataset_ids=[1, 2])
+        assert describe_purge_request.delay(request).get(timeout=10) == "purging datasets [1, 2]"
 
     def test_galaxy_task(self):
         history_id = self.dataset_populator.new_history()
