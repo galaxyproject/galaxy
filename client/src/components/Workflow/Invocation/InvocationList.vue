@@ -154,8 +154,16 @@ const errorMessage = ref("");
 const initDataLoading = ref(true);
 const resultsLoading = ref(false);
 
-/** The expanded invocations, kept for the browser tab's session so they show expanded again on coming back */
-const expandedIds = useSessionStorage<string[]>("invocation-list-expanded-ids", []);
+/** Each user's expanded invocations, kept for the browser tab's session so they show expanded again on coming back */
+const storedExpandedIds = useSessionStorage<Record<string, string[]>>("invocation-list-expanded-ids", {});
+const expandedIds = computed<string[]>({
+    get: () => (isRegisteredUser(currentUser.value) && storedExpandedIds.value[currentUser.value.id]) || [],
+    set: (ids) => {
+        if (isRegisteredUser(currentUser.value)) {
+            storedExpandedIds.value = { ...storedExpandedIds.value, [currentUser.value.id]: ids };
+        }
+    },
+});
 
 const filterText = ref("");
 const showAdvanced = ref(false);
