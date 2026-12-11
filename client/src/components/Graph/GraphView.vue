@@ -221,8 +221,10 @@ function revealSelectedNode() {
     }
 }
 
-watch([elementBounding.width, elementBounding.height], () => {
-    if (!fitted) {
+watch([elementBounding.width, elementBounding.height], ([width, height]) => {
+    // A 0x0 canvas is hidden (e.g. behind a v-show tab), not resized: there is
+    // no view to fit or reveal the selection in, so keep the transform as is.
+    if (!fitted || width === 0 || height === 0) {
         return;
     }
     if (!userMovedView) {

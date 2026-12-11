@@ -186,6 +186,23 @@ describe("GraphView", () => {
             expect(x + (b.x + b.width / 2) * k).toBeCloseTo(200);
             expect(y + (b.y + b.height / 2) * k).toBeCloseTo(150);
         });
+
+        it("keeps the view while the canvas is hidden", async () => {
+            const wrapper = await mountGraph();
+            await selectNode(wrapper, 0);
+            await dragOnBackground(wrapper, [
+                [10, 10],
+                [40, 10],
+            ]);
+            const panned = viewTransform(wrapper);
+
+            // Switching to another tab hides the graph behind v-show: 0x0.
+            resizeCanvas(0, 0);
+            await flushPromises();
+            resizeCanvas(400, 300);
+            await flushPromises();
+            expect(viewTransform(wrapper)).toEqual(panned);
+        });
     });
 
     describe("clearing the selection", () => {
