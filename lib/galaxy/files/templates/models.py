@@ -67,6 +67,7 @@ FileSourceTemplateType = Literal[
     "arc",
     "nomad",
     "dspace",
+    "figshare",
 ]
 
 FileSourceTemplateAlertVariant = Literal[
@@ -713,6 +714,20 @@ class DSpaceFileSourceConfiguration(StrictModel):
     token: str | None = None
 
 
+class FigshareFileSourceTemplateConfiguration(StrictModel):
+    type: Literal["figshare"]
+    api_url: str | TemplateExpansion
+    token: str | TemplateExpansion | None = None
+    template_start: str | None = None
+    template_end: str | None = None
+
+
+class FigshareFileSourceConfiguration(StrictModel):
+    type: Literal["figshare"]
+    api_url: str
+    token: str | None = None
+
+
 FileSourceTemplateConfiguration = Annotated[
     PosixFileSourceTemplateConfiguration
     | S3FSFileSourceTemplateConfiguration
@@ -746,7 +761,8 @@ FileSourceTemplateConfiguration = Annotated[
     | GitLabFileSourceTemplateConfiguration
     | ARCFileSourceTemplateConfiguration
     | NomadFileSourceTemplateConfiguration
-    | DSpaceFileSourceTemplateConfiguration,
+    | DSpaceFileSourceTemplateConfiguration
+    | FigshareFileSourceTemplateConfiguration,
     Field(discriminator="type"),
 ]
 
@@ -783,7 +799,8 @@ FileSourceConfiguration = Annotated[
     | GitLabFileSourceConfiguration
     | ARCFileSourceConfiguration
     | NomadFileSourceConfiguration
-    | DSpaceFileSourceConfiguration,
+    | DSpaceFileSourceConfiguration
+    | FigshareFileSourceConfiguration,
     Field(discriminator="type"),
 ]
 
@@ -881,6 +898,7 @@ TypesToConfigurationClasses: dict[FileSourceTemplateType, type[FileSourceConfigu
     "arc": ARCFileSourceConfiguration,
     "nomad": NomadFileSourceConfiguration,
     "dspace": DSpaceFileSourceConfiguration,
+    "figshare": FigshareFileSourceConfiguration,
 }
 
 

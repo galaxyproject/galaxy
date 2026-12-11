@@ -157,6 +157,10 @@ export const templateTypes: FileSourceTypesDetail = {
         icon: faBuildingColumns,
         message: "This is a read-only file repository plugin that connects with a DSpace repository.",
     },
+    figshare: {
+        icon: faBuildingColumns,
+        message: "This is a read-only file repository plugin that connects with figshare.",
+    },
 };
 
 export const FileSourcesValidFilters = {
