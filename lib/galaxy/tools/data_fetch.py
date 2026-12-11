@@ -849,15 +849,13 @@ def _can_download_in_advance(upload_config: "UploadConfig", item: dict[str, Any]
         return False
     if upload_config.get_option(item, "deferred"):
         return False
-    _, link_data_only_explicit = _item_link_data_only(upload_config, item)
     try:
         file_source, _ = ensure_file_sources(upload_config.file_sources).get_file_source_path(item["url"])
     except Exception:
         # Left to the sequential resolution, which reports the error for this item.
         return False
-    if file_source is None or file_source.plugin_type != "http":
-        return False
-    return link_data_only_explicit or not file_source.prefer_links()
+    # The http source never prefers links, so its URLs are always downloaded.
+    return file_source is not None and file_source.plugin_type == "http"
 
 
 def _handle_hash_validation(hash_function: HashFunctionNameEnum, hash_value: str, path: str):

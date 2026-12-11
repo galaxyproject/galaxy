@@ -1481,6 +1481,33 @@ def test_parallel_downloads_skip_deferred_urls(tmp_path):
     assert server.requested_paths == ["/fetched.txt"]
 
 
+def test_parallel_downloads_leave_other_file_sources_sequential(tmp_path, caplog):
+    caplog.set_level(logging.INFO, logger="galaxy.tools.data_fetch")
+    base64_url = f"base64://{b64encode(b'inline content').decode()}"
+    with _serve_concurrently(tmp_path, {"/a.txt": b"content a\n", "/b.txt": b"content b\n"}) as server:
+        with _execute_context(allow_localhost=True) as execute_context:
+            execute_context.execute_request(
+                {
+                    "max_parallel_downloads": 4,
+                    "targets": [
+                        {
+                            "destination": {"type": "hdas"},
+                            "elements": [
+                                {"src": "url", "url": server.url("/a.txt")},
+                                {"src": "url", "url": base64_url},
+                                {"src": "url", "url": server.url("/b.txt")},
+                                {"src": "url", "url": base64_url},
+                            ],
+                        }
+                    ],
+                }
+            )
+            states = [element.get("state") for element in _unnamed_output(execute_context)["elements"]]
+
+    assert states == ["ok"] * 4
+    assert _progress_messages(caplog)[0] == "Downloading 2 URLs, up to 2 at a time"
+
+
 def test_job_reports_progress_without_query_strings(tmp_path, caplog):
     files = {"/a.txt": b"content a\n", "/b.txt": b"content b\n"}
     caplog.set_level(logging.INFO, logger="galaxy.tools.data_fetch")
