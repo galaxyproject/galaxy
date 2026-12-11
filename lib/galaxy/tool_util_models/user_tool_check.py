@@ -13,12 +13,14 @@ from pydantic import (
 
 from ._models import _navigable_path
 
-UserToolCheckName = Literal["schema", "lint", "templates", "container_allowlist", "script_invocation"]
-UserToolCheckStage = Literal["schema", "rest"]
+UserToolCheckName = Literal["yaml_parse", "schema", "lint", "templates", "container_allowlist", "script_invocation"]
+UserToolCheckStage = Literal["parse", "schema", "rest"]
 UserToolProblemSeverity = Literal["error", "warning"]
 
 # Saving never runs the script check: a script the command names can ship inside the container.
-SAVE_CHECKS: frozenset[UserToolCheckName] = frozenset({"schema", "lint", "templates", "container_allowlist"})
+SAVE_CHECKS: frozenset[UserToolCheckName] = frozenset(
+    {"yaml_parse", "schema", "lint", "templates", "container_allowlist"}
+)
 
 
 class UserToolProblem(BaseModel):
