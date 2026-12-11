@@ -1,19 +1,16 @@
 """A Pulsar status update arriving after PostgreSQL closed Galaxy's connections, as it does when it restarts."""
 
-import os
 from types import SimpleNamespace
 from typing import (
     Any,
     cast,
 )
-from uuid import uuid4
 
 import pytest
 from sqlalchemy import (
     create_engine,
     text,
 )
-from sqlalchemy.engine import make_url
 from sqlalchemy.pool import (
     NullPool,
     QueuePool,
@@ -23,8 +20,14 @@ from galaxy import model
 from galaxy.app_unittest_utils.galaxy_mock import MockApp
 from galaxy.jobs.handler import JobHandlerQueue
 from galaxy.jobs.runners.pulsar import PulsarMQJobRunner
-from galaxy.model.database_utils import DbUrl
-from galaxy.model.unittest_utils.model_testing_utils import create_and_drop_database
+from galaxy.model.unittest_utils.model_testing_utils import (
+    create_and_drop_database,
+    POSTGRES_MARKS,
+    unique_postgres_url,
+)
+
+# The server closes Galaxy's connections
+pytestmark = POSTGRES_MARKS
 
 
 class _JobQueue(JobHandlerQueue):
@@ -37,13 +40,9 @@ class _JobQueue(JobHandlerQueue):
 
 @pytest.fixture
 def database_connection():
-    connection = os.environ.get("GALAXY_TEST_DBURI") or os.environ.get("GALAXY_TEST_CONNECT_POSTGRES_URI")
-    if not connection or make_url(connection).get_backend_name() != "postgresql":
-        pytest.skip("Set GALAXY_TEST_DBURI to a PostgreSQL URL, so that the server can close Galaxy's connections")
-    url = make_url(connection).set(database=f"galaxytest_pulsar_{uuid4().hex}")
-    connection = url.render_as_string(hide_password=False)
-    with create_and_drop_database(DbUrl(connection)):
-        yield connection
+    url = unique_postgres_url()
+    with create_and_drop_database(url):
+        yield url
 
 
 def _close_galaxy_connections(database_connection: str) -> None:
