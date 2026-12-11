@@ -153,8 +153,16 @@ class TestInvocationGridSelenium(SeleniumTestCase, TestsGalaxyPagers):
     def test_filter_by_status(self):
         history_id = self.dataset_populator.new_history()
         self.workflow_populator.run_workflow(WORKFLOW_RENAME_ON_INPUT, history_id=history_id, wait=True)
-        cancelled = self.workflow_populator.run_workflow(WORKFLOW_RENAME_ON_INPUT, history_id=history_id, wait=False)
+        # waits at its pause step, so it can't finish before the cancel happens
+        cancelled = self.workflow_populator.run_workflow(
+            WORKFLOW_RUNTIME_PARAMETER_AFTER_PAUSE,
+            history_id=history_id,
+            test_data={"input1": "1 2 3"},
+            wait=False,
+        )
         self.workflow_populator.cancel_invocation(cancelled.invocation_id)
+        state = self.workflow_populator.wait_for_invocation(None, cancelled.invocation_id, assert_ok=False)
+        assert state == "cancelled", state
         self.navigate_to_invocations_grid()
         invocations = self.components.invocations
         self._assert_showing_n_invocations(2)
