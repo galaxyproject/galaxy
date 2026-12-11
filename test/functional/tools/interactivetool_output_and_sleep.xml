@@ -1,0 +1,17 @@
+<tool id="interactivetool_output_and_sleep" name="interactivetool_output_and_sleep" tool_type="interactive" version="0.1">
+    <entry_points>
+        <entry_point name="Sleeping IT">
+            <port>7000</port>
+        </entry_point>
+    </entry_points>
+    <command><![CDATA[
+        echo 'session notes' > '$notebook';
+        sleep '$sleep_time'
+    ]]></command>
+    <inputs>
+        <param name="sleep_time" type="integer" value="0" />
+    </inputs>
+    <outputs>
+        <data name="notebook" format="txt" />
+    </outputs>
+</tool>

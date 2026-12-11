@@ -99,6 +99,7 @@ JOB_RUNNER_PARAMETER_MAP_PROBLEM_MESSAGE = (
     "Job runner parameter '%s' value '%s' could not be converted to the correct type"
 )
 JOB_RUNNER_PARAMETER_VALIDATION_FAILED_MESSAGE = "Job runner parameter %s failed validation"
+INTERACTIVE_TOOL_WALLTIME_MESSAGE = "This interactive tool session reached its time limit and was ended."
 
 GALAXY_LIB_ADJUST_TEMPLATE = """GALAXY_LIB="%s"; if [ "$GALAXY_LIB" != "None" ]; then if [ -n "$PYTHONPATH" ]; then PYTHONPATH="$GALAXY_LIB:$PYTHONPATH"; else PYTHONPATH="$GALAXY_LIB"; fi; export PYTHONPATH; fi;"""
 GALAXY_VENV_TEMPLATE = """GALAXY_VIRTUAL_ENV="%s"; if [ "$GALAXY_VIRTUAL_ENV" != "None" -a -z "$VIRTUAL_ENV" -a -f "$GALAXY_VIRTUAL_ENV/bin/activate" ]; then . "$GALAXY_VIRTUAL_ENV/bin/activate"; fi;"""
@@ -995,6 +996,29 @@ class JobState:
                 else:
                     prefix = f"({self.job_wrapper.get_id_tag()}/{self.job_id})"
                 log.debug(f"{prefix} Unable to cleanup {file}: {unicodify(e)}")
+
+
+def stop_interactive_tool_at_walltime(job_state: JobState) -> bool:
+    """Mark an interactive tool session the cluster ended at its walltime as stopped, returns whether it did.
+
+    Most sessions end at the walltime rather than by their user stopping them, so they are finished
+    like a user stop instead of being failed or resubmitted.
+    """
+    job_wrapper = job_state.job_wrapper
+    tool = job_wrapper.tool
+    if job_state.runner_state != runner_states.WALLTIME_REACHED or not (tool and tool.produces_entry_points):
+        return False
+    if job_wrapper.get_state() in model.Job.finished_states:
+        return False
+    job = job_wrapper.get_job()
+    # Users see why a job ended in its outputs' info, which finishing the job keeps.
+    for output in job.output_datasets + job.output_library_datasets:
+        output.dataset.info = INTERACTIVE_TOOL_WALLTIME_MESSAGE
+    # Like a user stop, leave the outputs' states alone until the job is finished.
+    job_wrapper.change_state(
+        model.Job.states.STOPPED, info=INTERACTIVE_TOOL_WALLTIME_MESSAGE, job=job, update_output_states=False
+    )
+    return True
 
 
 class AsynchronousJobState(JobState):
