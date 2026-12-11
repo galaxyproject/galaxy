@@ -53,12 +53,17 @@ from galaxy.agents.custom_tool import (
     judge_edit,
     script_check_binds,
 )
+from galaxy.agents.static_backend import StaticAgentRegistry
 from galaxy.agents.text_replacements import (
     AppliedTextReplacements,
     apply_text_replacements,
     normalize_line_endings,
 )
-from galaxy.exceptions import RequestParameterInvalidException
+from galaxy.exceptions import (
+    ConfigDoesNotAllowException,
+    RequestParameterInvalidException,
+)
+from galaxy.managers.agents import AgentService
 from galaxy.managers.user_tool_yaml import (
     parse_user_tool_yaml,
     USER_TOOL_YAML_MAX_ALIASES,
@@ -1312,6 +1317,63 @@ class TestCustomToolAgentEdit(_EditAgentTestCase):
         response, mock_run = await self._edit([_batch(("total = 0.0", "total = 0"))], _edit_request(source=source))
         assert mock_run.call_count == 1
         assert isinstance(response, CustomToolEditProposal)
+
+
+STATIC_CUSTOM_TOOL_RULES = """\
+rules:
+  - match:
+      agent_type: custom_tool
+    response:
+      content: static
+"""
+
+
+class TestCustomToolEditService(_EditAgentTestCase):
+    def _service(self, registry) -> AgentService:
+        return AgentService(config=self.mock_config, job_manager=mock.Mock(), registry=registry)
+
+    async def _edit(self, registry, request=None):
+        return await self._service(registry).edit_custom_tool(
+            request or _edit_request(), self.mock_trans, self.mock_user
+        )
+
+    @pytest.mark.asyncio
+    async def test_service_refuses_a_disabled_agent(self):
+        self.mock_config.inference_services = {"custom_tool": {"enabled": False}}
+        with pytest.raises(ConfigDoesNotAllowException) as refused:
+            await self._edit(build_default_registry(self.mock_config))
+        assert "not available" in str(refused.value)
+
+    @pytest.mark.asyncio
+    async def test_service_refuses_the_static_backend(self, tmp_path):
+        rules = tmp_path / "static_agents.yml"
+        rules.write_text(STATIC_CUSTOM_TOOL_RULES)
+        registry = StaticAgentRegistry(str(rules))
+        # The agent is registered there, so it is the kind of agent it hands out that refuses.
+        assert registry.is_registered("custom_tool")
+        with pytest.raises(ConfigDoesNotAllowException) as refused:
+            await self._edit(registry)
+        assert "not available" in str(refused.value)
+
+    @pytest.mark.asyncio
+    async def test_service_runs_the_edit(self, caplog):
+        caplog.set_level(logging.DEBUG)
+        answer = CustomToolEditNoChange(summary="Nothing to change.", model_calls=1)
+        request = _edit_request(instruction="INSTRUCTION-TOKEN", source=VALID + "# SOURCE-TOKEN\n")
+        with mock.patch.object(CustomToolAgent, "edit", mock.AsyncMock(return_value=answer)) as mock_edit:
+            response = await self._edit(agent_registry, request)
+        assert response is answer
+        mock_edit.assert_awaited_once_with(request)
+        for token in ("INSTRUCTION-TOKEN", "SOURCE-TOKEN"):
+            assert token not in caplog.text
+
+    @pytest.mark.asyncio
+    async def test_service_does_not_call_a_misconfigured_agent_unavailable(self):
+        # Building the agent raises ValueError for a bad model setting too, and that is the server's fault.
+        registry = build_default_registry()
+        with mock.patch.object(registry, "get_agent", side_effect=ValueError("no such provider")):
+            with pytest.raises(ValueError, match="no such provider"):
+                await self._edit(registry)
 
 
 SCRIPTED = """class: GalaxyUserTool

@@ -12,6 +12,8 @@ Assertions adapt based on llm_registry_type: strong for "static", weak for "defa
         --external_user_key YOUR_API_KEY
 """
 
+import unittest
+
 from galaxy_test.base.populators import (
     DatasetPopulator,
     skip_without_agents,
@@ -31,6 +33,13 @@ class TestAgentsApi(ApiTestCase):
     @property
     def _is_static(self) -> bool:
         return self._registry_type == "static"
+
+    def _edit_custom_tool(self):
+        return self._post(
+            "ai/agents/custom-tool/edit",
+            data={"instruction": "Rename the tool", "source": "class: GalaxyUserTool\n"},
+            json=True,
+        )
 
     def _query_agent(self, query: str, agent_type: str = "auto") -> dict:
         response = self._post(
@@ -131,3 +140,21 @@ class TestAgentsApi(ApiTestCase):
         assert len(content) > 0
         if self._is_static:
             assert "error" in content.lower() or "configuration" in content.lower()
+
+    @skip_without_agents
+    def test_custom_tool_edit_requires_the_role(self):
+        """POST /api/ai/agents/custom-tool/edit is refused without the tool-execute role."""
+        response = self._edit_custom_tool()
+        self._assert_status_code_is(response, 403)
+        if self._is_static:
+            assert response.json()["err_msg"] == "User is not allowed to run unprivileged tools"
+
+    @skip_without_agents
+    def test_custom_tool_edit_not_available_on_static_backend(self):
+        """The static backend has no agent that can edit a tool, and says so."""
+        if not self._is_static:
+            raise unittest.SkipTest("Only the static backend has no agent that can edit a tool")
+        with self.dataset_populator.user_tool_execute_permissions():
+            response = self._edit_custom_tool()
+        self._assert_status_code_is(response, 403)
+        assert "not available" in response.json()["err_msg"]

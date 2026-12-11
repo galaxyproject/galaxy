@@ -45,6 +45,31 @@ from galaxy_test.driver.integration_util import (
 
 log = logging.getLogger(__name__)
 
+EDIT_SOURCE = """\
+class: GalaxyUserTool
+id: basecommand
+# keep this comment
+name: Base command tool
+container: busybox
+version: 1.0.0
+shell_command: cat '$(inputs.input.path)' > output.fastq
+inputs:
+  - type: data
+    name: input
+    format: txt
+outputs:
+  - type: data
+    from_work_dir: output.fastq
+    name: output
+"""
+EDIT_REQUEST = {"instruction": "Rename the tool", "source": EDIT_SOURCE}
+RENAME_EDITS = {
+    "edits": [
+        {"old_text": "name: Base command tool", "new_text": "name: Base command tool (edited)", "reason": "rename"}
+    ],
+    "summary": "Renamed the tool.",
+}
+
 
 class AgentIntegrationTestCase(IntegrationTestCase):
     dataset_populator: DatasetPopulator
@@ -108,6 +133,8 @@ class TestAgentsApiWithoutLLM(AgentIntegrationTestCase):
             ("ai/agents/query", {"query": "Hello!"}),
             ("ai/agents/error-analysis", {"query": "My job failed"}),
             ("ai/agents/custom-tool", {"query": "Create a tool that counts lines"}),
+            # A body the route would accept: one that fails validation answers 400 before the handler runs.
+            ("ai/agents/custom-tool/edit", {"instruction": "Rename the tool", "source": "class: GalaxyUserTool\n"}),
         ]:
             response = self._post(path, data=data, json=True)
             self._assert_status_code_is(response, 403)
@@ -271,6 +298,88 @@ class TestAgentsApiFakeProvider(UsesFakeAIProvider, AgentIntegrationTestCase):
         assert self.fake_ai_provider.last_request().headers["Authorization"] == "Bearer fake_api_key"
         assert any("exit code 137" in str(message.get("content")) for message in sent["messages"])
         assert [tool["function"]["name"] for tool in sent["tools"]] == ["final_result"]
+
+    def _chat_history(self) -> list:
+        response = self._get("chat/history")
+        self._assert_status_code_is_ok(response)
+        return response.json()
+
+    def test_custom_tool_edit_endpoint(self):
+        self.fake_ai_provider.respond_tool_call("final_result", RENAME_EDITS)
+        chats_before = self._chat_history()
+        with self.dataset_populator.user_tool_execute_permissions():
+            response = self._post("ai/agents/custom-tool/edit", data=EDIT_REQUEST, json=True)
+        self._assert_status_code_is_ok(response)
+        data = response.json()
+        assert data["outcome"] == "proposal"
+        assert data["status"] == "checked"
+        # The edited text itself, comment and key order included, not a rendering of the parsed tool.
+        assert data["proposed_source"] == EDIT_SOURCE.replace(
+            "name: Base command tool", "name: Base command tool (edited)"
+        )
+        assert data["representation"]["name"] == "Base command tool (edited)"
+        assert data["changes"] == {"container": "unchanged", "shell_command": "unchanged", "scripts": "unchanged"}
+        assert data["container_verification"] == "unchanged"
+        assert data["model_calls"] == 1
+
+        assert len(self.fake_ai_provider.requests) == 1
+        sent = self.fake_ai_provider.last_body()
+        assert [tool["function"]["name"] for tool in sent["tools"]] == ["final_result"]
+        assert any("# keep this comment" in str(message.get("content")) for message in sent["messages"])
+        # An edit is not a chat: nothing is saved for it.
+        assert len(self._chat_history()) == len(chats_before)
+
+    def test_custom_tool_edit_takes_a_source_that_is_not_yaml(self):
+        self.fake_ai_provider.respond_tool_call("final_result", RENAME_EDITS)
+        broken = EDIT_SOURCE.replace("  - type: data\n    name: input", " - type: data\n    name: input")
+        assert broken != EDIT_SOURCE
+        with self.dataset_populator.user_tool_execute_permissions():
+            response = self._post(
+                "ai/agents/custom-tool/edit", data={"instruction": "Rename the tool", "source": broken}, json=True
+            )
+        self._assert_status_code_is_ok(response)
+        data = response.json()
+        # The edit is offered with the text still unreadable, for the user to mend or ask again.
+        assert (data["outcome"], data["status"]) == ("proposal", "has_problems")
+        assert data["check"]["stage"] == "parse"
+        assert data["representation"] is None
+
+    def test_custom_tool_edit_requires_the_role(self):
+        self.fake_ai_provider.respond_tool_call("final_result", RENAME_EDITS)
+        response = self._post("ai/agents/custom-tool/edit", data=EDIT_REQUEST, json=True)
+        self._assert_status_code_is(response, 403)
+        assert response.json()["err_msg"] == "User is not allowed to run unprivileged tools"
+        assert self.fake_ai_provider.requests == []
+
+    def test_custom_tool_edit_rejects_a_bad_request(self):
+        self.fake_ai_provider.respond_tool_call("final_result", RENAME_EDITS)
+        too_many_aliases = "a: &x 1\nb: [" + ", ".join(["*x"] * 51) + "]"
+        with self.dataset_populator.user_tool_execute_permissions():
+            for data in [
+                {"instruction": "", "source": EDIT_SOURCE},
+                {"instruction": "Rename the tool", "source": too_many_aliases},
+            ]:
+                response = self._post("ai/agents/custom-tool/edit", data=data, json=True)
+                self._assert_status_code_is(response, 400)
+        assert self.fake_ai_provider.requests == []
+
+
+class TestCustomToolEditWithoutBetaToolFormats(UsesFakeAIProvider, AgentIntegrationTestCase):
+    """Editing a tool needs beta tool formats, as saving one does."""
+
+    @classmethod
+    def handle_galaxy_config_kwds(cls, config):
+        cls._configure_fake_ai_provider(config)
+        # The test driver turns it on for every test server.
+        config["enable_beta_tool_formats"] = False
+
+    def test_custom_tool_edit_needs_beta_tool_formats(self):
+        self.fake_ai_provider.respond_tool_call("final_result", RENAME_EDITS)
+        with self.dataset_populator.user_tool_execute_permissions():
+            response = self._post("ai/agents/custom-tool/edit", data=EDIT_REQUEST, json=True)
+        self._assert_status_code_is(response, 403)
+        assert response.json()["err_msg"] == "Set 'enable_beta_tool_formats' in Galaxy config to create dynamic tools."
+        assert self.fake_ai_provider.requests == []
 
 
 # ============================================================================

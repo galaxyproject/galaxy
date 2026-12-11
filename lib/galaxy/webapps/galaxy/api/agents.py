@@ -17,6 +17,7 @@ from galaxy.managers.chat import ChatManager
 from galaxy.managers.configuration import ensure_llm_api_configured
 from galaxy.managers.context import ProvidesUserContext
 from galaxy.managers.jobs import JobManager
+from galaxy.managers.tools import DynamicToolManager
 from galaxy.model import User
 from galaxy.schema.agents import (
     AgentListResponse,
@@ -24,6 +25,8 @@ from galaxy.schema.agents import (
     AgentQueryResponse,
     AgentResponse,
     AvailableAgent,
+    CustomToolEditRequest,
+    CustomToolEditResponse,
 )
 from galaxy.schema.fields import DecodedDatabaseIdField
 from galaxy.webapps.galaxy.api import (
@@ -51,6 +54,7 @@ class AgentAPI:
     agent_service: AgentService = depends(AgentService)
     chat_manager: ChatManager = depends(ChatManager)
     job_manager: JobManager = depends(JobManager)
+    dynamic_tools_manager: DynamicToolManager = depends(DynamicToolManager)
 
     @router.get("/api/ai/agents", unstable=True)
     def list_agents(
@@ -219,6 +223,28 @@ class AgentAPI:
         except Exception as e:
             log.exception(f"Error in custom tool creation: {e}")
             raise ConfigurationError(f"Custom tool creation failed: {str(e)}")
+
+    @router.post("/api/ai/agents/custom-tool/edit", unstable=True, dependencies=[LongRequest])
+    async def edit_custom_tool(
+        self,
+        request: CustomToolEditRequest,
+        trans: SessionRequestContext = DependsOnTrans,
+        user: User = DependsOnUser,
+    ) -> CustomToolEditResponse:
+        """Edit the source of a custom tool as an instruction asks.
+
+        Takes the tool source as text, valid or not, and answers with a proposal (the edited text, the
+        exact replacements that made it, and what the server checked), with no change, or with a failure
+        and its errors. Nothing is stored and no chat exchange is saved.
+
+        Needs what saving a custom tool needs: beta tool formats enabled and the tool-execute role.
+        """
+        # No try around these: the 400 and 403 answers below must reach the caller as they are.
+        ensure_llm_api_configured(self.config)
+        self.dynamic_tools_manager.ensure_beta_tool_formats_enabled()
+        # Reads the user's roles from the database.
+        await anyio.to_thread.run_sync(partial(self.dynamic_tools_manager.ensure_can_use_unprivileged_tool, user))
+        return await self.agent_service.edit_custom_tool(request, trans, user)
 
     @router.post("/api/ai/agents/history-summary", unstable=True, dependencies=[LongRequest])
     async def history_summary(
