@@ -1,17 +1,18 @@
 import { faFile } from "@fortawesome/free-solid-svg-icons";
 import { getLocalVue } from "@tests/vitest/helpers";
-import { mount } from "@vue/test-utils";
+import { mount, type VueWrapper } from "@vue/test-utils";
 import flushPromises from "flush-promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ref } from "vue";
 
+import type { Rectangle } from "@/utils/geometry";
+
 import type { GraphLayout, GraphNode } from "./types";
 
+import GraphMinimap from "./GraphMinimap.vue";
 import GraphNodeComponent from "./GraphNode.vue";
 import GraphView from "./GraphView.vue";
 
-// The canvas size, as the browser would report it. Tests resize the canvas by
-// changing it; both `useElementBounding` and d3-zoom's extent read it.
 const canvasSize = { width: 400, height: 300 };
 const bounding = {
     width: ref(canvasSize.width),
@@ -30,7 +31,6 @@ vi.mock("@vueuse/core", async (importOriginal) => ({
     useElementBounding: () => bounding,
 }));
 
-// A 1000 x 200 graph: two nodes side by side.
 const LAYOUT: GraphLayout = {
     nodes: [
         { id: "a", x: 0, y: 0, width: 200, height: 200, label: "a", icon: faFile },
@@ -47,35 +47,44 @@ vi.mock("./layoutGraph", () => ({
 
 const localVue = getLocalVue();
 
-function resizeCanvas(width: number, height: number) {
+type Wrapper = Awaited<ReturnType<typeof mountGraph>>;
+
+async function nextFrame() {
+    await flushPromises();
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    await flushPromises();
+}
+
+async function resizeCanvas(width: number, height: number) {
     canvasSize.width = width;
     canvasSize.height = height;
     bounding.width.value = width;
     bounding.height.value = height;
     bounding.right.value = width;
     bounding.bottom.value = height;
+    await nextFrame();
 }
 
-async function mountGraph() {
+const mounted: VueWrapper[] = [];
+
+async function mountGraph(props: Record<string, unknown> = {}) {
     const nodes: GraphNode[] = LAYOUT.nodes.map((node) => ({ ...node, x: 0, y: 0 }));
     const wrapper = mount(GraphView as object, {
-        props: { nodes, edges: [], showMinimap: false },
+        props: { nodes, edges: [], showMinimap: false, ...props },
         global: localVue,
         attachTo: document.body,
     });
-    // Report each node's rendered size, as GraphNode's ResizeObserver would.
+    mounted.push(wrapper);
     for (const node of wrapper.findAllComponents(GraphNodeComponent)) {
         const { id, width, height } = node.props("node") as GraphNode;
         node.vm.$emit("resize", id, { width, height });
     }
-    // Layout runs on a timeout once all sizes are in.
     await vi.waitUntil(() => !wrapper.find(".graph-node-area.measuring").exists());
-    await flushPromises();
+    await nextFrame();
     return wrapper;
 }
 
-/** The current pan/zoom, read back from the rendered CSS transform. */
-function viewTransform(wrapper: Awaited<ReturnType<typeof mountGraph>>) {
+function viewTransform(wrapper: Wrapper) {
     const style = wrapper.get(".graph-node-area").attributes("style") ?? "";
     const match = /translate\(([-\d.e]+)px, ([-\d.e]+)px\) scale\(([-\d.e]+)\)/.exec(style);
     if (!match) {
@@ -84,66 +93,101 @@ function viewTransform(wrapper: Awaited<ReturnType<typeof mountGraph>>) {
     return { x: Number(match[1]), y: Number(match[2]), k: Number(match[3]) };
 }
 
-/** The graph's centre must sit at the centre of the canvas, at the fitted zoom. */
-function expectFitted(wrapper: Awaited<ReturnType<typeof mountGraph>>, width: number, height: number) {
+function screenRect(wrapper: Wrapper, rect: Rectangle) {
     const { x, y, k } = viewTransform(wrapper);
-    expect(k).toBeCloseTo(Math.min(1, (width - 40) / LAYOUT.width, (height - 40) / LAYOUT.height));
-    expect(x + (LAYOUT.width / 2) * k).toBeCloseTo(width / 2);
-    expect(y + (LAYOUT.height / 2) * k).toBeCloseTo(height / 2);
+    return {
+        x: x + rect.x * k,
+        y: y + rect.y * k,
+        endX: x + (rect.x + rect.width) * k,
+        endY: y + (rect.y + rect.height) * k,
+    };
 }
 
-function pointer(type: string, clientX: number, clientY: number) {
+function isInView(wrapper: Wrapper, rect: Rectangle) {
+    const node = screenRect(wrapper, rect);
+    return node.x >= 0 && node.y >= 0 && node.endX <= canvasSize.width && node.endY <= canvasSize.height;
+}
+
+function overlapsMinimap(wrapper: Wrapper, rect: Rectangle) {
+    const size = (wrapper.findComponent(GraphMinimap).vm as unknown as { outerSize: number }).outerSize;
+    const node = screenRect(wrapper, rect);
+    return node.endX > canvasSize.width - size && node.endY > canvasSize.height - size;
+}
+
+function fittedZoom(width: number, height: number) {
+    return Math.min(1, (width - 40) / LAYOUT.width, (height - 40) / LAYOUT.height);
+}
+
+function expectCentered(wrapper: Wrapper, rect: { x: number; y: number; width: number; height: number }) {
+    const { x, y, k } = viewTransform(wrapper);
+    expect(x + (rect.x + rect.width / 2) * k).toBeCloseTo(canvasSize.width / 2);
+    expect(y + (rect.y + rect.height / 2) * k).toBeCloseTo(canvasSize.height / 2);
+}
+
+function expectFitted(wrapper: Wrapper) {
+    expect(viewTransform(wrapper).k).toBeCloseTo(fittedZoom(canvasSize.width, canvasSize.height));
+    expectCentered(wrapper, { x: 0, y: 0, width: LAYOUT.width, height: LAYOUT.height });
+}
+
+function pointerEvent(type: string, clientX: number, clientY: number) {
     return new PointerEvent(type, { bubbles: true, clientX, clientY, button: 0, isPrimary: true, pointerId: 1 });
 }
 
-/** Press on the canvas background, move along `path`, release at the last point. */
-async function dragOnBackground(wrapper: Awaited<ReturnType<typeof mountGraph>>, path: [number, number][]) {
+function mouseEvent(type: string, clientX: number, clientY: number) {
+    return new MouseEvent(type, { bubbles: true, cancelable: true, clientX, clientY, button: 0, view: window });
+}
+
+async function dragOnBackground(wrapper: Wrapper, path: [number, number][]) {
     const canvas = wrapper.get(".canvas-container").element;
     const [startX, startY] = path[0]!;
-    canvas.dispatchEvent(pointer("pointerdown", startX, startY));
+    canvas.dispatchEvent(pointerEvent("pointerdown", startX, startY));
+    canvas.dispatchEvent(mouseEvent("mousedown", startX, startY));
     for (const [x, y] of path.slice(1)) {
-        canvas.dispatchEvent(pointer("pointermove", x, y));
+        canvas.dispatchEvent(pointerEvent("pointermove", x, y));
+        canvas.dispatchEvent(mouseEvent("mousemove", x, y));
     }
     const [endX, endY] = path[path.length - 1]!;
-    canvas.dispatchEvent(pointer("pointerup", endX, endY));
+    canvas.dispatchEvent(pointerEvent("pointerup", endX, endY));
+    canvas.dispatchEvent(mouseEvent("mouseup", endX, endY));
+    await new Promise((resolve) => setTimeout(resolve));
     await flushPromises();
 }
 
-async function selectNode(wrapper: Awaited<ReturnType<typeof mountGraph>>, index: number) {
+async function selectNode(wrapper: Wrapper, index: number) {
     await wrapper.findAll(".graph-node").at(index)!.trigger("click");
 }
 
-function selectedNodeIds(wrapper: Awaited<ReturnType<typeof mountGraph>>) {
+function selectedNodeIds(wrapper: Wrapper) {
     return wrapper.findAll(".graph-node.node-highlight").map((node) => node.text());
 }
 
 describe("GraphView", () => {
-    beforeEach(() => {
-        resizeCanvas(400, 300);
-        // d3-zoom takes its viewport extent from the element's client size.
+    beforeEach(async () => {
+        await resizeCanvas(400, 300);
         vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(() => canvasSize.width);
         vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(() => canvasSize.height);
+        const context = new Proxy(
+            {},
+            { get: (_target, name) => (name === "canvas" ? { width: 0, height: 0 } : () => {}) },
+        );
+        vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(context as CanvasRenderingContext2D);
     });
 
     afterEach(() => {
+        mounted.splice(0).forEach((wrapper) => wrapper.unmount());
         vi.restoreAllMocks();
-        document.body.innerHTML = "";
     });
 
     describe("fit to view", () => {
         it("refits the graph when the canvas is resized", async () => {
             const wrapper = await mountGraph();
-            expectFitted(wrapper, 400, 300);
+            expectFitted(wrapper);
 
-            // Side panels collapsed: the canvas gets wider.
-            resizeCanvas(1200, 300);
-            await flushPromises();
-            expectFitted(wrapper, 1200, 300);
+            await resizeCanvas(1200, 300);
+            expectFitted(wrapper);
 
-            // Details pane opened: the canvas gets shorter.
-            resizeCanvas(1200, 120);
-            await flushPromises();
-            expectFitted(wrapper, 1200, 120);
+            await resizeCanvas(1200, 120);
+            expectFitted(wrapper);
         });
 
         it("keeps the user's zoom and pan after a resize", async () => {
@@ -152,39 +196,105 @@ describe("GraphView", () => {
             const zoomed = viewTransform(wrapper);
             expect(zoomed.k).toBe(1);
 
-            resizeCanvas(1200, 300);
-            await flushPromises();
+            await resizeCanvas(1200, 300);
             expect(viewTransform(wrapper)).toEqual(zoomed);
         });
 
         it("stops refitting once the user has dragged the canvas", async () => {
             const wrapper = await mountGraph();
+            const fitted = viewTransform(wrapper);
             await dragOnBackground(wrapper, [
                 [10, 10],
                 [40, 10],
             ]);
             const before = viewTransform(wrapper);
+            expect(before.x).toBeCloseTo(fitted.x + 30);
 
-            resizeCanvas(1200, 300);
-            await flushPromises();
+            await resizeCanvas(1200, 300);
             expect(viewTransform(wrapper)).toEqual(before);
         });
 
-        it("pans a selected node that a resize cut off back into view", async () => {
+        it("stops refitting after a drag that returns to its start", async () => {
             const wrapper = await mountGraph();
-            // Zoom to 100%: node "b" (x 800..1000) is off to the right of a 400px canvas
-            // until we select it and widen the canvas, then shrink it again.
-            await wrapper.get(".zoom-reset").trigger("click");
-            resizeCanvas(1200, 300);
-            await flushPromises();
+            await dragOnBackground(wrapper, [
+                [10, 10],
+                [70, 10],
+                [10, 10],
+            ]);
+            const before = viewTransform(wrapper);
+
+            await resizeCanvas(1200, 300);
+            expect(viewTransform(wrapper)).toEqual(before);
+        });
+
+        it("keeps refitting after a click with a little jitter", async () => {
+            const wrapper = await mountGraph();
+            await dragOnBackground(wrapper, [
+                [10, 10],
+                [12, 11],
+            ]);
+
+            await resizeCanvas(1200, 300);
+            expectFitted(wrapper);
+        });
+
+        it("recentres the focus node on resize", async () => {
+            const wrapper = await mountGraph({ focusNodeId: "b" });
+            expectCentered(wrapper, LAYOUT.nodes[1]!);
+
+            await resizeCanvas(1200, 300);
+            expectCentered(wrapper, LAYOUT.nodes[1]!);
+        });
+    });
+
+    describe("revealing the selected node", () => {
+        it("pans a node that a resize cut off into view without changing the zoom", async () => {
+            const wrapper = await mountGraph();
+            const { k } = viewTransform(wrapper);
             await selectNode(wrapper, 1);
 
-            resizeCanvas(400, 300);
-            await flushPromises();
-            const { x, y, k } = viewTransform(wrapper);
-            const b = LAYOUT.nodes[1]!;
-            expect(x + (b.x + b.width / 2) * k).toBeCloseTo(200);
-            expect(y + (b.y + b.height / 2) * k).toBeCloseTo(150);
+            await resizeCanvas(400, 120);
+            expect(viewTransform(wrapper).k).toBeCloseTo(k);
+            expectCentered(wrapper, LAYOUT.nodes[1]!);
+        });
+
+        it("returns to the fitted view once the selection is cleared", async () => {
+            const wrapper = await mountGraph();
+            await selectNode(wrapper, 1);
+            await resizeCanvas(400, 120);
+
+            await dragOnBackground(wrapper, [
+                [10, 10],
+                [10, 10],
+            ]);
+            await resizeCanvas(400, 300);
+            expect(selectedNodeIds(wrapper)).toEqual([]);
+            expectFitted(wrapper);
+        });
+
+        it("pans a node out from under the minimap", async () => {
+            const wrapper = await mountGraph({ showMinimap: true });
+            const nodeB = LAYOUT.nodes[1]!;
+            expect(overlapsMinimap(wrapper, nodeB)).toBe(true);
+            await selectNode(wrapper, 1);
+
+            await resizeCanvas(400, 299);
+            expect(overlapsMinimap(wrapper, nodeB)).toBe(false);
+            expect(isInView(wrapper, nodeB)).toBe(true);
+        });
+
+        it("still reveals the selected node after the user moved the view", async () => {
+            const wrapper = await mountGraph();
+            await dragOnBackground(wrapper, [
+                [10, 10],
+                [40, 10],
+            ]);
+            const { k } = viewTransform(wrapper);
+            await selectNode(wrapper, 1);
+
+            await resizeCanvas(400, 120);
+            expect(viewTransform(wrapper).k).toBeCloseTo(k);
+            expectCentered(wrapper, LAYOUT.nodes[1]!);
         });
 
         it("keeps the view while the canvas is hidden", async () => {
@@ -197,11 +307,37 @@ describe("GraphView", () => {
             const panned = viewTransform(wrapper);
 
             // Switching to another tab hides the graph behind v-show: 0x0.
-            resizeCanvas(0, 0);
-            await flushPromises();
-            resizeCanvas(400, 300);
-            await flushPromises();
+            await resizeCanvas(0, 0);
+            await resizeCanvas(400, 300);
             expect(viewTransform(wrapper)).toEqual(panned);
+        });
+
+        it("keeps a selected node panned out of view after the canvas is shown again", async () => {
+            const wrapper = await mountGraph();
+            await selectNode(wrapper, 0);
+            await dragOnBackground(wrapper, [
+                [300, 10],
+                [200, 10],
+            ]);
+            const panned = viewTransform(wrapper);
+            expect(isInView(wrapper, LAYOUT.nodes[0]!)).toBe(false);
+
+            await resizeCanvas(0, 0);
+            await resizeCanvas(400, 300);
+            expect(viewTransform(wrapper)).toEqual(panned);
+        });
+
+        it("reveals the selected node when the canvas was resized while hidden", async () => {
+            const wrapper = await mountGraph();
+            await selectNode(wrapper, 0);
+            await dragOnBackground(wrapper, [
+                [300, 10],
+                [200, 10],
+            ]);
+
+            await resizeCanvas(0, 0);
+            await resizeCanvas(400, 120);
+            expectCentered(wrapper, LAYOUT.nodes[0]!);
         });
     });
 
