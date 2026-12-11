@@ -10,6 +10,7 @@ __all__ = ("SendNotificationHook",)
 
 from typing import TYPE_CHECKING
 
+from galaxy.managers.notification import public_galaxy_url
 from galaxy.schema.notifications import (
     MessageNotificationContent,
     NotificationCreateData,
@@ -80,7 +81,6 @@ class SendNotificationHook(WorkflowCompletionHook):
         request = NotificationCreateRequest(
             recipients=recipients,
             notification=notification_data,
-            galaxy_url=self.app.config.galaxy_infrastructure_url,
         )
 
         # Send the notification
@@ -147,9 +147,9 @@ class SendNotificationHook(WorkflowCompletionHook):
         # Add link to invocation if possible
         try:
             encoded_id = self.app.security.encode_id(invocation.id)
-            infrastructure_url = self.app.config.galaxy_infrastructure_url
-            if infrastructure_url:
-                invocation_url = f"{infrastructure_url}/workflows/invocations/{encoded_id}"
+            galaxy_url = public_galaxy_url(self.app.config)
+            if galaxy_url:
+                invocation_url = f"{galaxy_url}/workflows/invocations/{encoded_id}"
                 lines.extend(["", f"[View Invocation Details]({invocation_url})"])
         except Exception:
             # Don't fail if we can't generate the link
