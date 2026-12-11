@@ -913,6 +913,8 @@ def _registry_box():
     box._lineage_map = CachedLineageMap(box, versions_for=box._index_versions_for)
     box._tool_to_dict_cache = {}
     box._tool_to_dict_cache_admin = {}
+    box._tool_list_fragment_cache = {}
+    box._versions_newest_first = None
     box._curated_tool_tags = None
     box._tool_edam_operations = None
     box._tool_edam_topics = None

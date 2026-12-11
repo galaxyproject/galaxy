@@ -76,6 +76,7 @@ from galaxy.tool_util.parameters.data_inputs import ToolDataInput
 from galaxy.tool_util.toolbox.base import (
     MaterializationReasonName,
     ToolLike,
+    ToolListResponse,
 )
 from galaxy.tool_util_models.parameters import (
     CollectionElementCollectionRequestUri,
@@ -811,6 +812,7 @@ class ToolsService(ServiceBase):
         in_panel: bool,
         tool_help: bool,
         view: str | None,
+        latest_only: bool = False,
     ) -> list[dict[str, Any]]:
         """List tools in the panel or as a flat list."""
         # Both modes go through ``AbstractToolBox.to_dict``: the flat listing
@@ -819,7 +821,17 @@ class ToolsService(ServiceBase):
         # serves ``CachedTool`` stubs from the index without materialising —
         # so cached-toolbox mode stays O(1) parses while honoring the same filters as
         # the eager toolbox.
-        return trans.app.toolbox.to_dict(trans, in_panel=in_panel, tool_help=tool_help, view=view)
+        return trans.app.toolbox.to_dict(
+            trans, in_panel=in_panel, tool_help=tool_help, view=view, latest_only=latest_only
+        )
+
+    def tool_list_response(self, trans: "PanelViewTrans", latest_only: bool) -> ToolListResponse:
+        """The flat tool listing as pre-serialized JSON and an ETag, see :meth:`list_tools`."""
+        return trans.app.toolbox.tool_list_response(trans, latest_only=latest_only)
+
+    def list_tools_by_id(self, trans: ProvidesHistoryContext, tool_ids: list[str]) -> list[dict[str, Any]]:
+        """Flat listing entries for exactly ``tool_ids``, see :meth:`AbstractToolBox.list_tools_by_id`."""
+        return trans.app.toolbox.list_tools_by_id(trans, tool_ids)
 
     def search_tools(
         self,

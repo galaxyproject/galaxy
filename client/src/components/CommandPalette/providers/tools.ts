@@ -110,7 +110,7 @@ export const toolsProvider: CommandPaletteProvider = {
     title: "Tools",
     // the backend ranks tool search results, so a local score would misjudge them
     rootScore: BACKEND_RANKED_SCORE,
-    /** Recently used tools; only those already hydrated in the tool store */
+    /** Recently used tools already in the tool store; looking up the others loads them for the next open */
     emptyQueryItems() {
         return recentToolItems();
     },
@@ -129,6 +129,12 @@ export const toolsProvider: CommandPaletteProvider = {
      */
     async searchScoped(_scope: ScopeDefinition, query: string): Promise<ScopedSection[]> {
         await ensureHydrated();
+        // the bulk list holds only the newest version of each tool
+        const userStore = useUserStore();
+        await useToolStore().fetchMissingTools([
+            ...(userStore.currentFavorites.tools ?? []),
+            ...(userStore.recentTools ?? []),
+        ]);
 
         const favorites = rankPaletteItems(favoriteToolItems(), query).slice(0, PALETTE_LIMITS.section);
         const favoriteIds = new Set(favorites.map((item) => item.id));

@@ -2,6 +2,7 @@ import axios from "axios";
 import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { useServerMock } from "@/api/client/__mocks__";
 import { type Tool, useToolStore } from "@/stores/toolStore";
 import { useUserStore } from "@/stores/userStore";
 
@@ -36,6 +37,11 @@ const BOWTIE = {
 };
 
 const ALL_TOOLS = [FASTQC, BOWTIE];
+
+/** A version the bulk list (newest versions only) leaves out */
+const OLDER_FASTQC = { ...FASTQC, id: "fastqc_id/0.1" };
+
+const { server, http } = useServerMock();
 
 const TOOLS_SCOPE = PALETTE_SCOPES.find((scope) => scope.key === "t")!;
 
@@ -143,9 +149,42 @@ describe("toolsProvider", () => {
         expect(items.map((i) => i.id)).toEqual(["tools:fastqc_id"]);
     });
 
+    it("loads a recent tool version the bulk list leaves out for the next empty query", async () => {
+        mockToolsApi();
+        server.use(http.get("/api/tools/entries", ({ response }) => response(200).json([{ ...OLDER_FASTQC }])));
+        await hydrateToolStore();
+        useUserStore().recentTools = [OLDER_FASTQC.id];
+
+        expect(toolsProvider.emptyQueryItems?.(makeCtx())).toEqual([]);
+        await vi.waitFor(() =>
+            expect(toolsProvider.emptyQueryItems?.(makeCtx()).map((i) => i.id)).toEqual(["tools:fastqc_id/0.1"]),
+        );
+    });
+
     describe("searchScoped", () => {
         beforeEach(() => {
             mockToolsApi();
+        });
+
+        it("shows favorite and recent tool versions the bulk list leaves out", async () => {
+            const older = { ...BOWTIE, id: "bowtie_id/0.1" };
+            server.use(
+                http.get("/api/tools/entries", ({ request, response }) => {
+                    const toolIds = new URL(request.url).searchParams.getAll("tool_ids");
+                    return response(200).json(
+                        [OLDER_FASTQC, older].filter((tool) => toolIds.includes(tool.id)).map((tool) => ({ ...tool })),
+                    );
+                }),
+            );
+            const userStore = useUserStore();
+            userStore.currentPreferences = { favorites: { tools: [OLDER_FASTQC.id] } };
+            userStore.recentTools = [older.id];
+
+            const sections = (await toolsProvider.searchScoped?.(TOOLS_SCOPE, "", makeCtx())) ?? [];
+
+            expect(sections.map((s) => s.id)).toEqual(["favorites", "recent"]);
+            expect(sections[0]?.items.map((i) => i.id)).toEqual(["tools:fastqc_id/0.1"]);
+            expect(sections[1]?.items.map((i) => i.id)).toEqual(["tools:bowtie_id/0.1"]);
         });
 
         it("shows favorites and recent tools only for an empty query", async () => {
