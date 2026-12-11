@@ -1600,16 +1600,28 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
                 galaxy_job_id = remote_job_id
             job_queue = self.app.job_manager.job_handler.job_queue
             assert isinstance(job_queue, JobHandlerQueue)
-            job = self.sa_session.get(model.Job, galaxy_job_id)
+            # This thread's session may still hold the job as it was at an earlier update,
+            # while the thread that finishes jobs has its own session.
+            job = self.sa_session.get(model.Job, galaxy_job_id, populate_existing=True)
             assert job is not None
             # Decide before building the JobWrapper, which recreates the job's working directory,
             # and before claiming the job: pulsar-relay delivers every message to every handler.
             if self._ignores_update_for(job):
                 return
-            if full_status["status"] in ("complete", "cancelled") and job.state == model.Job.states.OK:
+            if full_status["status"] in ("complete", "cancelled") and job.state in (
+                model.Job.states.OK,
+                model.Job.states.ERROR,
+            ):
                 # Pulsar publishes a status update again until Galaxy acknowledges it, so a job can be
-                # finished already. Finishing it again would collect its outputs a second time.
-                log.debug("(%s) Ignoring repeated '%s' status update for finished job", job.id, full_status["status"])
+                # finished already. Finishing it again would collect the outputs of an ok job a second
+                # time, and report the error of a failed one again and possibly replace its message.
+                # A deleted job is finished to clean up after it, its first update arrives in that state.
+                log.debug(
+                    "(%s) Ignoring repeated '%s' status update for job in state '%s'",
+                    job.id,
+                    full_status["status"],
+                    job.state,
+                )
                 return
             if full_status["status"] in ("complete", "cancelled") and job.handler != self.app.config.server_name:
                 # Claim the job: startup recovery only picks up jobs whose handler is this
