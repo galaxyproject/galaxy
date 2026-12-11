@@ -2,6 +2,7 @@
 import { computed } from "vue";
 
 import type { JobBaseModel } from "@/api/jobs";
+import { useJobDetails } from "@/composables/jobDetails";
 
 import Heading from "../Common/Heading.vue";
 import CodeRow from "./CodeRow.vue";
@@ -19,6 +20,10 @@ const props = defineProps<{
 
 const id = computed(() => props.job?.id || props.jobId);
 
+// Shares `JobInformation`'s poll; parameters and metrics mount only once the job loads, so an error fetches nothing else
+const { job: fetchedJob } = useJobDetails(id);
+const job = computed(() => fetchedJob.value || props.job || null);
+
 // `traceback`, `info` and `remote_host` aren't on `JobBaseModel`: they're only present on the
 // `admin_job_list` job objects passed in by the admin jobs table. `JobInformation` can't show the
 // traceback itself since the `/api/jobs/{job_id}` response model doesn't include it.
@@ -29,7 +34,7 @@ const remoteHost = computed(() => (props.job && "remote_host" in props.job ? (pr
 
 <template>
     <div v-if="id">
-        <JobHeader v-if="props.showHeader" :job-id="id" />
+        <JobHeader v-if="props.showHeader" :job-id="id" :job="job" />
         <JobInformation :job-id="id" include-times :invocation-id="invocationId">
             <template v-slot:extra-code-rows>
                 <!-- only needed for admin job component -->
@@ -38,12 +43,14 @@ const remoteHost = computed(() => (props.job && "remote_host" in props.job ? (pr
                 <CodeRow v-if="remoteHost" :code-label="'Remote Host'" :code-item="remoteHost" />
             </template>
         </JobInformation>
-        <br />
-        <Heading id="job-parameters-heading" h1 separator inline size="md"> Job Parameters </Heading>
-        <JobParameters :job-id="id" :include-title="false" />
-        <br />
-        <Heading id="job-metrics-heading" h1 separator inline size="md"> Job Metrics </Heading>
-        <JobMetrics :job-id="id" :include-title="false" />
+        <template v-if="job">
+            <br />
+            <Heading id="job-parameters-heading" h1 separator inline size="md"> Job Parameters </Heading>
+            <JobParameters :job-id="id" :include-title="false" />
+            <br />
+            <Heading id="job-metrics-heading" h1 separator inline size="md"> Job Metrics </Heading>
+            <JobMetrics :job-id="id" :include-title="false" />
+        </template>
     </div>
 </template>
 
