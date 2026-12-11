@@ -274,3 +274,22 @@ describe("GTable row actions", () => {
         ).toEqual(["a", "|", "c"]);
     });
 });
+
+describe("GTable row details", () => {
+    it("shows details for the rows `rowDetailsShown` picks, following the item rather than its index", async () => {
+        const wrapper = mount(GTable as object, {
+            props: {
+                items,
+                fields: [{ key: "name" }],
+                rowDetailsShown: (item: (typeof items)[number]) => item.id === 2,
+            },
+            slots: { "row-details": `<template #row-details="{ item }">details of {{ item.name }}</template>` },
+        });
+        const details = () => wrapper.findAll(".g-table-details-row").map((row) => row.text());
+
+        expect(details()).toEqual(["details of second"]);
+        await wrapper.setProps({ items: [...items].reverse() } as object);
+        expect(details()).toEqual(["details of second"]);
+        expect(wrapper.findAll("tbody tr")[1]!.classes()).toContain("g-table-details-row");
+    });
+});
