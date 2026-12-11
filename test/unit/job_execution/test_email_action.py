@@ -67,6 +67,19 @@ def run_email_actions(app, *jobs):
     ActionBox.execute_after_commit(app, app.model.session, jobs)
 
 
+def test_links_prefer_instance_access_url(app, history, email_dir):
+    app.config.instance_access_url = "https://public.example.org/"
+    job = make_job(app, history, model.Job.states.OK)
+    app.model.session.commit()
+
+    run_email_actions(app, job)
+    sent_emails = read_mock_emails(email_dir)
+
+    assert len(sent_emails) == 1
+    assert "https://public.example.org/histories/view?id=" in sent_emails[0]["body"]
+    assert "galaxy.example.org" not in sent_emails[0]["body"]
+
+
 def test_paused_job_not_mapped_over_sends_nothing(app, history, email_dir):
     job = make_job(app, history, model.Job.states.PAUSED)
     app.model.session.commit()

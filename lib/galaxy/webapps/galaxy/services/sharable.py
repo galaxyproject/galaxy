@@ -34,6 +34,7 @@ from galaxy.schema.schema import (
     UserEmail,
     UserIdentifier,
 )
+from galaxy.webapps.galaxy.services.base import public_galaxy_url
 from galaxy.webapps.galaxy.services.notifications import NotificationService
 
 log = logging.getLogger(__name__)
@@ -114,7 +115,7 @@ class ShareableService:
         # dicts that model_construct won't re-validate back to UserEmail.
         status = self.share_with_status_cls.model_construct(**dict(base_status), extra=extra)
         status.errors.extend(errors)
-        galaxy_url = str(trans.url_builder("/", qualified=True)).rstrip("/") if trans.url_builder else None
+        galaxy_url = public_galaxy_url(trans)
         self._send_notification_to_users(users_to_notify, item, status, galaxy_url)
         return status
 
