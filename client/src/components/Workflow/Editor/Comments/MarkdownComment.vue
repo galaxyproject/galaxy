@@ -2,10 +2,11 @@
 import { faTrashAlt } from "@fortawesome/free-regular-svg-icons";
 import { faPalette } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
-import { type Position, type UseElementBoundingReturn, useFocusWithin } from "@vueuse/core";
+import type { Position, UseElementBoundingReturn } from "@vueuse/core";
 import { computed, onMounted, reactive, ref, watch } from "vue";
 
 import { useMarkdown } from "@/composables/markdown";
+import { useFocusWithin } from "@/composables/useActiveElement";
 import { useUid } from "@/composables/utils/uid";
 import { useWorkflowStores } from "@/composables/workflowStores";
 import type { MarkdownWorkflowComment, WorkflowCommentColor } from "@/stores/workflowEditorCommentStore";
