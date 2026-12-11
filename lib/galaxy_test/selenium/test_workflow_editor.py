@@ -26,6 +26,7 @@ from galaxy_test.base.workflow_fixtures import (
     WORKFLOW_OPTIONAL_TRUE_INPUT_COLLECTION,
     WORKFLOW_RENAME_ON_REPLACEMENT_PARAM,
     WORKFLOW_SELECT_FROM_OPTIONAL_DATASET,
+    WORKFLOW_SIMPLE_CAT_AND_RANDOM_LINES,
     WORKFLOW_SIMPLE_CAT_TWICE,
     WORKFLOW_SIMPLE_MAPPING,
     WORKFLOW_WHEN_NOT_CONNECTED,
@@ -2597,6 +2598,89 @@ steps:
         self.sleep_for(self.wait_types.UX_RENDER)
 
         assert editor.tool_bar.selection_count.wait_for_visible().text.find("1 comment") != -1
+
+    @selenium_test
+    def test_selection_to_workflow(self):
+        self.open_in_workflow_editor(WORKFLOW_SIMPLE_CAT_AND_RANDOM_LINES)
+        self.assert_workflow_has_changes_and_save()
+
+        # select two nodes
+        editor = self.components.workflow_editor
+        cat_node_1 = editor.node._(label="first_cat").wait_for_present()
+        cat_node_2 = editor.node._(label="second_cat").wait_for_present()
+
+        self.shift_click(cat_node_1)
+        self.shift_click(cat_node_2)
+
+        # make new workflow
+        new_workflow_name = "Copied from selection"
+
+        editor.tool_bar.selection_to_workflow.wait_for_and_click()
+        editor.tool_bar.selection_to_workflow_name.wait_for_and_click()
+        editor.tool_bar.selection_to_workflow_name.wait_for_and_send_keys(Keys.BACKSPACE * 20)
+        editor.tool_bar.selection_to_workflow_name.wait_for_and_send_keys(new_workflow_name)
+        editor.tool_bar.selection_to_workflow_copy.wait_for_and_click()
+        editor.tool_bar.selection_to_workflow_confirm.wait_for_and_click()
+
+        # the copy opens in a new tab
+        with self.visit_new_window():
+            self.workflow_editor_assert_connected("first_cat#out_file1", "second_cat#input1")
+            # the workflow input feeding the selection is copied in, label included
+            self.workflow_editor_assert_connected("the_input#output", "first_cat#input1")
+            # checked once the workflow has loaded, so an empty canvas can't pass it
+            editor.node._(label="random_line_label").assert_absent()
+
+    @selenium_test
+    def test_selection_to_subworkflow(self):
+        # second_cat's output is also a labelled workflow output, which the parent must keep after the move
+        self.open_in_workflow_editor(
+            WORKFLOW_SIMPLE_CAT_AND_RANDOM_LINES + "outputs:\n  cat_result:\n    outputSource: second_cat/out_file1\n"
+        )
+        self.assert_workflow_has_changes_and_save()
+
+        # select the middle step, which has an input and an output connection outside the selection
+        editor = self.components.workflow_editor
+        second_cat = editor.node._(label="second_cat").wait_for_present()
+        self.shift_click(second_cat)
+
+        subworkflow_name = "Moved from selection"
+
+        editor.tool_bar.selection_to_workflow.wait_for_and_click()
+        editor.tool_bar.selection_to_workflow_name.wait_for_and_click()
+        editor.tool_bar.selection_to_workflow_name.wait_for_and_send_keys(Keys.BACKSPACE * 40)
+        editor.tool_bar.selection_to_workflow_name.wait_for_and_send_keys(subworkflow_name)
+        editor.tool_bar.selection_to_workflow_move.wait_for_and_click()
+        editor.tool_bar.selection_to_workflow_confirm.wait_for_and_click()
+        editor.tool_bar.selection_to_workflow_review_confirm.wait_for_and_click()
+
+        # the selection is replaced by a subworkflow step, reconnected on both sides
+        editor.node._(label=subworkflow_name).wait_for_present()
+        editor.node._(label="second_cat").wait_for_absent()
+        self.workflow_editor_assert_connected("first_cat#out_file1", f"{subworkflow_name}#Input Dataset 1")
+        # a labelled output keeps its label as the sub-workflow output name
+        self.workflow_editor_assert_connected(f"{subworkflow_name}#cat_result", "random_line_label#input")
+
+        # the saved parent holds one sub-workflow step, wired the same way
+        self.workflow_editor_click_save()
+        saved_steps = self._download_current_workflow()["steps"].values()
+
+        def connections_of(step):
+            return {
+                name: [(link["id"], link["output_name"]) for link in (links if isinstance(links, list) else [links])]
+                for name, links in step["input_connections"].items()
+            }
+
+        subworkflow_steps = [step for step in saved_steps if step["type"] == "subworkflow"]
+        assert len(subworkflow_steps) == 1
+        subworkflow_step = subworkflow_steps[0]
+        first_cat = next(step for step in saved_steps if step["label"] == "first_cat")
+        random_lines = next(step for step in saved_steps if step["label"] == "random_line_label")
+        assert not [step for step in saved_steps if step["label"] == "second_cat"]
+
+        assert connections_of(subworkflow_step)["Input Dataset 1"] == [(first_cat["id"], "out_file1")]
+        assert connections_of(random_lines)["input"] == [(subworkflow_step["id"], "cat_result")]
+        workflow_outputs = [(output["output_name"], output["label"]) for output in subworkflow_step["workflow_outputs"]]
+        assert workflow_outputs == [("cat_result", "cat_result")]
 
     def create_and_wait_for_new_workflow_in_editor(self, annotation: str | None = None) -> str:
         editor = self.components.workflow_editor

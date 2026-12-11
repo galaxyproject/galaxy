@@ -1,12 +1,24 @@
 import { computed, inject, type Ref, unref } from "vue";
 
+import type {
+    InputReconnectionMap,
+    OutputReconnectionMap,
+} from "@/components/Workflow/Editor/modules/convertOpenConnections";
+import { buildPartialWorkflow, type PartialWorkflow } from "@/components/Workflow/Editor/modules/extractSubworkflow";
+import { getModule } from "@/components/Workflow/Editor/modules/services";
+import { Services } from "@/components/Workflow/services";
 import { useWorkflowStores } from "@/composables/workflowStores";
 
-import { DeleteSelectionAction, DuplicateSelectionAction } from "../Actions/workflowActions";
+import {
+    DeleteSelectionAction,
+    DuplicateSelectionAction,
+    ExtractSubworkflowAction,
+    type SelectionIds,
+} from "../Actions/workflowActions";
 import { useMultiSelect } from "../composables/multiSelect";
 
 export function useSelectionOperations() {
-    const { undoRedoStore } = useWorkflowStores();
+    const { undoRedoStore, stateStore, commentStore } = useWorkflowStores();
     const { anySelected, selectedCommentsCount, selectedStepsCount, deselectAll } = useMultiSelect();
 
     const selectedCountText = computed(() => {
@@ -40,11 +52,59 @@ export function useSelectionOperations() {
         undoRedoStore.applyAction(new DuplicateSelectionAction(id));
     }
 
+    const services = new Services();
+
+    async function copySelectionToNewWorkflow(name: string) {
+        const selection = {
+            steps: [...stateStore.multiSelectedStepIds],
+            comments: [...commentStore.multiSelectedCommentIds],
+        };
+
+        // incoming connections become input steps; the copy is standalone, so outgoing ones are just dropped
+        const { partialWorkflow } = await buildPartialWorkflow(id, selection, name, { convertOutputs: false });
+        // the partial workflow shares the editor's id, so frames are not resolved against its comment store
+        const newWf = await services.createWorkflow(partialWorkflow, { resolveFrames: false });
+
+        return newWf;
+    }
+
+    async function moveSelectionToSubworkflow(
+        partialWorkflow: PartialWorkflow,
+        inputReconnectionMap: InputReconnectionMap,
+        outputReconnectionMap: OutputReconnectionMap,
+        movedIds: SelectionIds,
+    ) {
+        // the server work comes first, so a failure leaves the editor untouched
+        const workflow = await services.createWorkflow(partialWorkflow, { resolveFrames: false });
+
+        let module;
+        try {
+            module = await getModule(
+                { name: workflow.name, type: "subworkflow", content_id: workflow.latest_workflow_id },
+                undefined,
+                () => {},
+            );
+        } catch (error) {
+            // best effort; the workflow is useless without its step in the parent
+            services.deleteWorkflow(workflow.id).catch(() => {});
+            throw error;
+        }
+
+        undoRedoStore.applyAction(
+            new ExtractSubworkflowAction(partialWorkflow, inputReconnectionMap, outputReconnectionMap, movedIds, {
+                workflow,
+                module,
+            }),
+        );
+    }
+
     return {
         anySelected,
         deselectAll,
         selectedCountText,
         deleteSelection,
         duplicateSelection,
+        copySelectionToNewWorkflow,
+        moveSelectionToSubworkflow,
     };
 }

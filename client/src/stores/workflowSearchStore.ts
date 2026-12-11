@@ -66,7 +66,9 @@ export type SearchResult = {
     weightedScore: number;
 };
 
-export const useWorkflowSearchStore = defineScopedStore("WorkflowSearchStore", (workflowId) => {
+export type WorkflowSearchStore = ReturnType<typeof useWorkflowSearchStore>;
+
+export const useWorkflowSearchStore = defineScopedStore("workflowSearchStore", (workflowId) => {
     const stateStore = useWorkflowStateStore(workflowId);
     const stepStore = useWorkflowStepStore(workflowId);
     const commentStore = useWorkflowCommentStore(workflowId);
