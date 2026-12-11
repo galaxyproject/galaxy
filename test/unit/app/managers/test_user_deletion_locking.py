@@ -1,6 +1,5 @@
 """Stopping the jobs of a deleted or purged user, while a job handler or Celery task changes one of these jobs."""
 
-import os
 import threading
 import time
 from collections.abc import (
@@ -11,21 +10,19 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import text
-from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
 from galaxy import model
 from galaxy.app_unittest_utils.galaxy_mock import MockApp
 from galaxy.managers.users import UserManager
-from galaxy.model.database_utils import DbUrl
-from galaxy.model.unittest_utils.model_testing_utils import create_and_drop_database
-
-# GALAXY_TEST_DBURI='postgresql://postgres:postgres@localhost:5432/postgres'
-DB_URI = os.environ.get("GALAXY_TEST_DBURI", "")
-
-pytestmark = pytest.mark.skipif(
-    not DB_URI.startswith("postgres"), reason="needs concurrent transactions, set GALAXY_TEST_DBURI to a postgres URL"
+from galaxy.model.unittest_utils.model_testing_utils import (
+    create_and_drop_database,
+    POSTGRES_MARKS,
+    unique_postgres_url,
 )
+
+# Needs concurrent transactions
+pytestmark = POSTGRES_MARKS
 
 STATES = model.Job.states
 
@@ -34,8 +31,8 @@ DeleteUser = Callable[[MockApp, int], None]
 
 @pytest.fixture(scope="module")
 def app() -> Iterator[MockApp]:
-    url = make_url(DB_URI).set(database=f"galaxytest_user_deletion_{uuid4().hex}").render_as_string(hide_password=False)
-    with create_and_drop_database(DbUrl(url)):
+    url = unique_postgres_url()
+    with create_and_drop_database(url):
         app = MockApp(database_connection=url, allow_user_deletion=True)
         app.config.track_jobs_in_database = True
         try:

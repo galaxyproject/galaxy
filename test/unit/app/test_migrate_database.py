@@ -1,6 +1,5 @@
 import pytest
 
-from galaxy.model.database_utils import is_postgres
 from galaxy.model.migrations import AlembicManager
 from galaxy.model.unittest_utils.migration_scripts_testing_utils import (  # noqa: F401 - contains fixtures we have to import explicitly
     run_command,
@@ -9,19 +8,18 @@ from galaxy.model.unittest_utils.migration_scripts_testing_utils import (  # noq
 from galaxy.model.unittest_utils.model_testing_utils import (  # noqa: F401 - url_factory is a fixture we have to import explicitly
     create_and_drop_database,
     disposing_engine,
+    POSTGRES_MARKS,
     sqlite_url_factory,
     url_factory,
 )
 
 
-@pytest.fixture(params=["sqlite", "postgres"])
+@pytest.fixture(params=["sqlite", pytest.param("postgres", marks=POSTGRES_MARKS)])
 def dburl(request, url_factory, sqlite_url_factory):  # noqa: F811
     if request.param == "sqlite":
         return sqlite_url_factory()
     else:
-        dburl = url_factory()
-        if is_postgres(dburl):
-            return dburl
+        return url_factory()
 
 
 def test_migrations(dburl, monkeypatch):
@@ -39,10 +37,6 @@ def test_migrations(dburl, monkeypatch):
     Otherwise, the test will run once against a sqlite database.
     The database is created and destroyed within the scope of this test function.
     """
-    if not dburl:
-        # If a postgresql url is not available, dburl will be None on the second run of the test.
-        return
-
     command = "manage_db.sh"
     monkeypatch.setenv("GALAXY_CONFIG_OVERRIDE_DATABASE_CONNECTION", dburl)
     monkeypatch.setenv("GALAXY_INSTALL_CONFIG_OVERRIDE_INSTALL_DATABASE_CONNECTION", dburl)

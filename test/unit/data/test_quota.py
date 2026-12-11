@@ -5,6 +5,7 @@ from typing import cast
 from sqlalchemy import update
 
 from galaxy import model
+from galaxy.model.unittest_utils.model_testing_utils import requires_postgres
 from galaxy.model.unittest_utils.utils import random_email
 from galaxy.model.user_quota_updates import (
     send_user_quota_updates_on_commit,
@@ -25,7 +26,6 @@ from .test_galaxy_mapping import (
     BaseModelTestCase,
     create_postgres_test_database,
     MockObjectStore,
-    skip_if_not_postgres_base,
 )
 
 
@@ -596,7 +596,7 @@ class TestCalculateUsage(BaseModelTestCase):
                     assert int(uqbu.total_disk_usage) == int(usage)
 
 
-@skip_if_not_postgres_base
+@requires_postgres
 class TestCalculateUsagePostgres(TestCalculateUsage):
     @classmethod
     def _db_uri(cls):

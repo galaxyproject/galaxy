@@ -13,12 +13,12 @@ from galaxy.model.unittest_utils.model_testing_utils import (
     disposing_engine,
     drop_database,
     replace_database_in_url,
+    requires_postgres,
     skip_if_not_mysql_uri,
-    skip_if_not_postgres_uri,
 )
 
 
-@skip_if_not_postgres_uri
+@requires_postgres
 def test_create_exists_postgres_database(database_name, postgres_url):
     assert not database_exists(postgres_url, database_name)
     create_database(postgres_url, database_name)
@@ -27,7 +27,7 @@ def test_create_exists_postgres_database(database_name, postgres_url):
     assert not database_exists(postgres_url, database_name)
 
 
-@skip_if_not_postgres_uri
+@requires_postgres
 def test_create_exists_postgres_database__pass_as_url(database_name, postgres_url):
     # the database in the url is the one to create/check
     url = replace_database_in_url(postgres_url, database_name)
@@ -82,7 +82,7 @@ def test_supports_returning_sqlite(database_name):
             assert_supports_returning(engine)
 
 
-@skip_if_not_postgres_uri
+@requires_postgres
 def test_supports_returning_postgres(database_name, postgres_url):
     url = replace_database_in_url(postgres_url, database_name)
     create_database(url)
