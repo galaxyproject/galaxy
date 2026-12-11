@@ -400,11 +400,8 @@ async function loadJobs(_offset: number, limit: number) {
         }
         // Only the first page needs the count; it doesn't change page to page under the same filters.
         const extraProps = buildFetchExtraProps(userId, isFirstPage);
-        // Take the tighter (earlier) of the paging cursor and any user-entered update_time_lt bound.
-        if (
-            oldestLoaded !== undefined &&
-            (!extraProps.date_range_max || Date.parse(oldestLoaded) < Date.parse(extraProps.date_range_max))
-        ) {
+        // Page back from the oldest job loaded so far (always within the user's own date filter)
+        if (oldestLoaded !== undefined) {
             extraProps.date_range_max = oldestLoaded;
         }
         requestStartedAt = Date.now();
