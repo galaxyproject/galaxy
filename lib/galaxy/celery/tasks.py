@@ -49,7 +49,11 @@ from galaxy.managers.model_stores import ModelStoreManager
 from galaxy.managers.notification import NotificationManager
 from galaxy.managers.queue_metrics import emit_queue_metrics
 from galaxy.managers.tool_data import ToolDataImportManager
-from galaxy.managers.workflow_completion import WorkflowCompletionManager
+from galaxy.managers.workflow_completion import (
+    completion_hook_retry_delay,
+    MAX_COMPLETION_HOOK_RETRIES,
+    WorkflowCompletionManager,
+)
 from galaxy.metadata.set_metadata import set_metadata_portable
 from galaxy.model import (
     DatasetStorageOperationRun,
@@ -996,28 +1000,18 @@ def execute_workflow_completion_hook(
     workflow_completion_manager: WorkflowCompletionManager,
     app: MinimalManagerApp,
 ):
-    """Execute a workflow completion hook asynchronously."""
-    # Get the completion record
-    completion = workflow_completion_manager.get_completion(invocation_id)
-    if not completion:
-        log.warning(f"No completion record found for invocation {invocation_id}")
-        return
-
-    # Check if hook already executed (idempotency)
-    if workflow_completion_manager.is_hook_executed(invocation_id, hook_name):
-        log.debug(f"Hook '{hook_name}' already executed for invocation {invocation_id}")
-        return
-
-    # Get the hook registry and execute the hook
-    hook_registry = WorkflowCompletionHookRegistry(app)
-    success = hook_registry.execute_hook(hook_name, completion)
-
-    if success:
-        # Mark the hook as executed
-        workflow_completion_manager.mark_hook_executed(invocation_id, hook_name)
-        log.info(f"Successfully executed hook '{hook_name}' for invocation {invocation_id}")
-    else:
-        log.error(f"Failed to execute hook '{hook_name}' for invocation {invocation_id}")
+    """Execute a workflow completion hook asynchronously, retrying it with backoff while it does not run."""
+    retries = current_task.request.retries
+    retry = workflow_completion_manager.execute_hook(
+        invocation_id,
+        hook_name,
+        WorkflowCompletionHookRegistry(app),
+        last_attempt=retries >= MAX_COMPLETION_HOOK_RETRIES,
+    )
+    if retry:
+        raise current_task.retry(
+            countdown=completion_hook_retry_delay(retries), max_retries=MAX_COMPLETION_HOOK_RETRIES
+        )
 
 
 @galaxy_task(action="clean up stale concurrency tracking rows")

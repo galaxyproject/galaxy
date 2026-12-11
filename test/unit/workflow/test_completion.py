@@ -1,15 +1,22 @@
 """Unit tests for workflow completion detection logic."""
 
+import inspect
+import logging
+from datetime import timedelta
 from typing import cast
 
 import pytest
+from celery.exceptions import Retry
 from sqlalchemy import (
     event,
     select,
 )
+from sqlalchemy.orm import Session
 
 from galaxy import model
 from galaxy.app_unittest_utils.galaxy_mock import MockApp
+from galaxy.celery import tasks
+from galaxy.managers import workflow_completion
 from galaxy.managers.notification import NotificationManager
 from galaxy.managers.workflow_completion import WorkflowCompletionManager
 from galaxy.model.scoped_session import galaxy_scoped_session
@@ -19,7 +26,13 @@ from galaxy.schema.states import (
     JobState,
 )
 from galaxy.structured_app import MinimalManagerApp
-from galaxy.workflow.completion_hooks import WorkflowCompletionHookRegistry
+from galaxy.util.bunch import Bunch
+from galaxy.workflow import completion_monitor
+from galaxy.workflow.completion_hooks import (
+    WorkflowCompletionHookError,
+    WorkflowCompletionHookRegistry,
+)
+from galaxy.workflow.completion_hooks.export import ExportToFileSourceHook
 from galaxy.workflow.completion_monitor import WorkflowCompletionMonitor
 
 
@@ -553,3 +566,364 @@ class TestMarkHookExecuted:
         assert manager.is_hook_executed(invocation_id, "send_notification")
         stored = manager.get_completion(invocation_id)
         assert stored and stored.hooks_executed == ["export_to_file_source", "send_notification"]
+
+
+class WatchedInvocation:
+    def __init__(self, monkeypatch, state=InvocationState.SCHEDULED, job_state=JobState.RUNNING, watch=True):
+        self.app = app = MockApp(workflow_completion_monitor_sleep=5)
+        app.config.server_name = "handler_a"
+        app.config.enable_notification_system = False
+        app.config.smtp_server = False
+        self.session = session = app.model.context
+        workflow = model.Workflow()
+        workflow_step = model.WorkflowStep()
+        workflow_step.type = "tool"
+        workflow_step.order_index = 0
+        workflow.steps.append(workflow_step)
+        invocation = model.WorkflowInvocation()
+        invocation.workflow = workflow
+        invocation.handler = "handler_a"
+        invocation.state = state.value
+        invocation.history = model.History(user=model.User(email="watch@example.org", password="password"))
+        invocation.on_complete = [{"export_to_file_source": {"target_uri": "gxfiles://test/"}}]
+        if watch:
+            invocation.completion_watch = model.WorkflowInvocationCompletionWatch()
+        step = model.WorkflowInvocationStep()
+        step.workflow_step = workflow_step
+        step.state = InvocationStepState.SCHEDULED.value
+        step.job = model.Job()
+        step.job.state = job_state.value
+        invocation.steps.append(step)
+        session.add(invocation)
+        session.commit()
+        self.invocation_id = invocation.id
+        self.job_id = step.job.id
+        self.queued: list[dict] = []
+        monkeypatch.setattr(completion_monitor, "execute_workflow_completion_hook", Bunch(delay=self._queue))
+        self.manager = WorkflowCompletionManager(cast(MinimalManagerApp, app))
+        self.monitor = WorkflowCompletionMonitor(
+            cast(MinimalManagerApp, app), self.manager, WorkflowCompletionHookRegistry(cast(MinimalManagerApp, app))
+        )
+
+    def _queue(self, **kwds):
+        self.queued.append(kwds)
+
+    def step(self):
+        # The monitor removes the scoped session after each step, so objects are loaded again afterwards.
+        self.monitor._monitor_step()
+
+    @property
+    def invocation(self) -> model.WorkflowInvocation:
+        invocation = self.session.get(model.WorkflowInvocation, self.invocation_id)
+        assert invocation
+        return invocation
+
+    @property
+    def job(self) -> model.Job:
+        job = self.session.get(model.Job, self.job_id)
+        assert job
+        return job
+
+    def completion(self) -> model.WorkflowInvocationCompletion:
+        completion = self.invocation.completion
+        assert completion
+        return completion
+
+    def finished(self) -> bool:
+        return self.invocation.completion_watch is None
+
+    def run_queued(self, registry=None, last_attempt=False) -> list[bool]:
+        """Run the queued hook tasks, with hooks that succeed unless ``registry`` says otherwise.
+
+        Returns whether each task asked to be retried.
+        """
+        queued, self.queued = self.queued, []
+        retries = []
+        for task in queued:
+            retries.append(self.run(task, registry, last_attempt=last_attempt))
+        return retries
+
+    def run(self, task, registry=None, last_attempt=False) -> bool:
+        retry = self.manager.execute_hook(
+            hook_registry=cast(WorkflowCompletionHookRegistry, registry or FakeHookRegistry()),
+            last_attempt=last_attempt,
+            **task,
+        )
+        self.session.remove()
+        return retry
+
+
+class FakeHookRegistry:
+    def __init__(self, error: WorkflowCompletionHookError | None = None):
+        self.error = error
+        self.executed: list[str] = []
+
+    def execute_hook(self, name, completion):
+        if self.error:
+            raise self.error
+        self.executed.append(name)
+
+
+class ParallelMarkRegistry:
+    """Does not apply its hook, while a parallel task marks another hook of the invocation as executed."""
+
+    def __init__(self, bind):
+        self.bind = bind
+
+    def execute_hook(self, name, completion):
+        with Session(bind=self.bind) as other:
+            parallel = other.get(model.WorkflowInvocationCompletion, completion.id)
+            assert parallel
+            parallel.hooks_executed = [*(parallel.hooks_executed or []), "send_notification"]
+            other.commit()
+
+
+class FakeCeleryTask:
+    def __init__(self, retries: int):
+        self.request = Bunch(retries=retries)
+        self.retried: list[tuple[int, int]] = []
+
+    def retry(self, countdown, max_retries):
+        self.retried.append((countdown, max_retries))
+        return Retry()
+
+
+def patch_failing_hook_task(monkeypatch, retries: int) -> FakeCeleryTask:
+    """Run the hook task as its ``retries``-th retry, with a hook that does not run."""
+    celery_task = FakeCeleryTask(retries)
+    monkeypatch.setattr(tasks, "current_task", celery_task)
+    registry = FakeHookRegistry(WorkflowCompletionHookError("No token"))
+    monkeypatch.setattr(tasks, "WorkflowCompletionHookRegistry", lambda app: registry)
+    return celery_task
+
+
+def run_hook_task(watched: WatchedInvocation, task: dict) -> None:
+    """Run the body of the hook's Celery task, without the wrapper that needs a Galaxy app and worker."""
+    task_body = inspect.unwrap(tasks.execute_workflow_completion_hook.run)
+    task_body(workflow_completion_manager=watched.manager, app=watched.app, **task)
+    watched.session.remove()
+
+
+class TestCompletionWatch:
+    @pytest.mark.parametrize("state", [InvocationState.FAILED, InvocationState.CANCELLED])
+    def test_terminated_invocation_completes_once_created_jobs_settle(self, monkeypatch, state):
+        watched = WatchedInvocation(monkeypatch, state=state)
+        watched.step()
+        assert watched.invocation.completion is None
+        assert watched.queued == []
+        assert not watched.finished()
+
+        watched.job.state = JobState.ERROR.value
+        watched.session.commit()
+        watched.step()
+        invocation = watched.invocation
+        completion = invocation.completion
+        assert completion is not None
+        assert completion.job_state_summary == {"error": 1}
+        assert invocation.state == state.value
+        assert watched.queued == [{"invocation_id": invocation.id, "hook_name": "export_to_file_source"}]
+        assert watched.finished()
+        watched.step()
+        assert len(watched.queued) == 1
+
+    def test_unwatched_terminated_invocation_is_not_touched(self, monkeypatch):
+        watched = WatchedInvocation(monkeypatch, state=InvocationState.FAILED, job_state=JobState.OK, watch=False)
+        assert watched.manager.poll_terminated_watches(handler="handler_a") == []
+        watched.step()
+        assert watched.invocation.completion is None
+        assert watched.queued == []
+
+    def test_watched_invocation_of_other_handler_is_not_polled(self, monkeypatch):
+        watched = WatchedInvocation(monkeypatch, state=InvocationState.FAILED, job_state=JobState.OK)
+        assert watched.manager.poll_terminated_watches(handler="handler_b") == []
+
+    def test_completed_invocation_queues_hooks_once(self, monkeypatch):
+        watched = WatchedInvocation(monkeypatch, job_state=JobState.OK)
+        watched.step()
+        invocation = watched.invocation
+        assert invocation.completion is not None
+        assert invocation.state == InvocationState.COMPLETED.value
+        assert watched.queued == [{"invocation_id": invocation.id, "hook_name": "export_to_file_source"}]
+        assert watched.finished()
+        watched.step()
+        assert len(watched.queued) == 1
+
+    def test_every_hook_that_ran_counts(self, monkeypatch):
+        watched = WatchedInvocation(monkeypatch, job_state=JobState.OK)
+        invocation = watched.invocation
+        invocation.on_complete = [
+            {"export_to_file_source": {"target_uri": "gxfiles://test/"}},
+            {"send_notification": {}},
+        ]
+        watched.session.commit()
+        watched.session.remove()
+        watched.step()
+        assert [task["hook_name"] for task in watched.queued] == ["export_to_file_source", "send_notification"]
+        registry = FakeHookRegistry()
+        assert watched.run_queued(registry) == [False, False]
+        assert registry.executed == ["export_to_file_source", "send_notification"]
+        assert watched.completion().hooks_executed == ["export_to_file_source", "send_notification"]
+
+    def test_permanent_error_is_not_retried(self, monkeypatch):
+        watched = WatchedInvocation(monkeypatch, job_state=JobState.OK)
+        watched.step()
+        [task] = watched.queued
+        error = WorkflowCompletionHookError("Repository not found", permanent=True)
+        assert watched.run_queued(FakeHookRegistry(error)) == [False]
+        completion = watched.completion()
+        assert completion.hooks_failed == ["export_to_file_source"]
+        assert completion.hook_errors == {"export_to_file_source": "Repository not found"}
+        # A failed hook is not run again, by a duplicate task for example.
+        registry = FakeHookRegistry()
+        assert not watched.run(task, registry)
+        assert registry.executed == []
+
+    def test_error_is_recorded_until_the_hook_runs(self, monkeypatch):
+        watched = WatchedInvocation(monkeypatch, job_state=JobState.OK)
+        watched.step()
+        [task] = watched.queued
+        assert watched.run_queued(FakeHookRegistry(WorkflowCompletionHookError("No token"))) == [True]
+        completion = watched.completion()
+        assert completion.hooks_failed is None
+        assert completion.hook_errors == {"export_to_file_source": "No token"}
+        assert not watched.run(task)
+        completion = watched.completion()
+        assert completion.hooks_executed == ["export_to_file_source"]
+        assert completion.hook_errors == {}
+
+    def test_last_attempt_gives_up(self, monkeypatch, caplog):
+        watched = WatchedInvocation(monkeypatch, job_state=JobState.OK)
+        watched.step()
+        with caplog.at_level(logging.ERROR):
+            retries = watched.run_queued(FakeHookRegistry(WorkflowCompletionHookError("No token")), last_attempt=True)
+        assert retries == [False]
+        completion = watched.completion()
+        assert completion.hooks_failed == ["export_to_file_source"]
+        assert completion.hook_errors == {"export_to_file_source": "No token"}
+        assert "Giving up on hook 'export_to_file_source'" in caplog.text
+
+    def test_hook_that_does_not_apply_keeps_a_parallel_mark(self, monkeypatch):
+        watched = WatchedInvocation(monkeypatch, job_state=JobState.OK)
+        watched.step()
+        [task] = watched.queued
+        assert not watched.run(task, ParallelMarkRegistry(watched.session.get_bind()))
+        assert sorted(watched.completion().hooks_executed or []) == ["export_to_file_source", "send_notification"]
+
+    def test_hook_error_keeps_a_parallel_error(self, monkeypatch):
+        watched = WatchedInvocation(monkeypatch, job_state=JobState.OK)
+        watched.step()
+        # The completion is loaded before another task records its hook's error.
+        completion = watched.completion()
+        with Session(bind=watched.session.get_bind()) as other:
+            parallel = other.get(model.WorkflowInvocationCompletion, completion.id)
+            assert parallel
+            parallel.hook_errors = {"send_notification": "No SMTP server"}
+            other.commit()
+        watched.manager.record_hook_error(watched.invocation_id, "export_to_file_source", "No token", permanent=False)
+        watched.session.remove()
+        assert watched.completion().hook_errors == {
+            "send_notification": "No SMTP server",
+            "export_to_file_source": "No token",
+        }
+
+    def test_action_no_longer_offered_is_recorded_as_failed(self, monkeypatch):
+        watched = WatchedInvocation(monkeypatch, job_state=JobState.OK)
+        watched.invocation.on_complete = [{"removed_action": {}}]
+        watched.session.commit()
+        watched.session.remove()
+        watched.step()
+        assert [task["hook_name"] for task in watched.queued] == ["removed_action"]
+        assert watched.run_queued(WorkflowCompletionHookRegistry(cast(MinimalManagerApp, watched.app))) == [False]
+        completion = watched.completion()
+        assert completion.hooks_failed == ["removed_action"]
+        assert completion.hook_errors == {"removed_action": "Completion action 'removed_action' is not available"}
+
+    @pytest.mark.parametrize("retries, countdown", [(0, 60), (3, 480), (4, 900)])
+    def test_task_retries_a_hook_that_did_not_run(self, monkeypatch, retries, countdown):
+        watched = WatchedInvocation(monkeypatch, job_state=JobState.OK)
+        watched.step()
+        [task] = watched.queued
+        celery_task = patch_failing_hook_task(monkeypatch, retries)
+        with pytest.raises(Retry):
+            run_hook_task(watched, task)
+        assert celery_task.retried == [(countdown, workflow_completion.MAX_COMPLETION_HOOK_RETRIES)]
+        assert watched.completion().hooks_failed is None
+
+    def test_task_gives_up_after_the_last_retry(self, monkeypatch):
+        watched = WatchedInvocation(monkeypatch, job_state=JobState.OK)
+        watched.step()
+        [task] = watched.queued
+        celery_task = patch_failing_hook_task(monkeypatch, workflow_completion.MAX_COMPLETION_HOOK_RETRIES)
+        run_hook_task(watched, task)
+        assert celery_task.retried == []
+        assert watched.completion().hooks_failed == ["export_to_file_source"]
+
+    def test_retry_delays_stay_below_the_rabbitmq_consumer_timeout(self):
+        delays = [
+            workflow_completion.completion_hook_retry_delay(retries)
+            for retries in range(workflow_completion.MAX_COMPLETION_HOOK_RETRIES)
+        ]
+        assert max(delays) < timedelta(minutes=30).total_seconds()
+
+    def test_terminated_parent_does_not_wait_for_subworkflow_invocation(self, monkeypatch):
+        watched = WatchedInvocation(monkeypatch, state=InvocationState.CANCELLED, job_state=JobState.DELETED)
+        parent = watched.invocation
+        child = model.WorkflowInvocation()
+        child.workflow = model.Workflow()
+        child.history = parent.history
+        child.state = InvocationState.CANCELLING.value
+        workflow_step = model.WorkflowStep()
+        workflow_step.type = "subworkflow"
+        workflow_step.order_index = 1
+        workflow_step.subworkflow = child.workflow
+        parent.workflow.steps.append(workflow_step)
+        step = model.WorkflowInvocationStep()
+        step.workflow_step = workflow_step
+        step.state = InvocationStepState.SCHEDULED.value
+        parent.steps.append(step)
+        association = model.WorkflowInvocationToSubworkflowInvocationAssociation()
+        association.workflow_step = workflow_step
+        association.subworkflow_invocation = child
+        parent.subworkflow_invocations.append(association)
+        child_step = model.WorkflowInvocationStep()
+        child_step.workflow_step = model.WorkflowStep()
+        child_step.workflow_step.type = "tool"
+        child_step.workflow_step.order_index = 0
+        child.workflow.steps.append(child_step.workflow_step)
+        child_step.job = model.Job()
+        child_step.job.state = JobState.RUNNING.value
+        child.steps.append(child_step)
+        watched.session.commit()
+        child_id, child_job_id = child.id, child_step.job.id
+
+        watched.step()
+        assert watched.invocation.completion is None
+        child_job = watched.session.get(model.Job, child_job_id)
+        assert child_job
+        child_job.state = JobState.DELETED.value
+        watched.session.commit()
+        watched.step()
+        completion = watched.completion()
+        assert completion.job_state_summary == {"deleted": 2}
+        reloaded_child = watched.session.get(model.WorkflowInvocation, child_id)
+        assert reloaded_child and reloaded_child.state == InvocationState.CANCELLING.value
+
+    def test_export_is_not_applicable_to_failed_invocations(self, monkeypatch):
+        watched = WatchedInvocation(monkeypatch, state=InvocationState.FAILED, job_state=JobState.OK)
+        watched.step()
+        hook = ExportToFileSourceHook(cast(MinimalManagerApp, watched.app))
+        assert not hook.is_applicable(watched.completion())
+
+    def test_failed_invocation_registers_requested_notification(self, monkeypatch):
+        watched = WatchedInvocation(monkeypatch, state=InvocationState.FAILED, job_state=JobState.ERROR)
+        watched.app.config.smtp_server = True
+        watched.invocation.on_complete = [{"send_notification": {}}]
+        watched.session.commit()
+        watched.session.remove()
+        watched.step()
+        completion = watched.completion()
+        assert completion.hooks_executed == ["send_notification"]
+        assert watched.invocation.notification_request is not None
+        assert watched.queued == []
+        watched.step()
+        assert watched.finished()

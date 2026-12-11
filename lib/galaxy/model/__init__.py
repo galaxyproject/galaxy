@@ -10487,6 +10487,9 @@ class WorkflowInvocation(Base, UsesCreateAndUpdateTime, Dictifiable, Serializabl
         back_populates="workflow_invocation",
         uselist=False,
     )
+    completion_watch: Mapped[Optional["WorkflowInvocationCompletionWatch"]] = relationship(
+        back_populates="workflow_invocation", uselist=False
+    )
 
     dict_collection_visible_keys = [
         "id",
@@ -11257,8 +11260,28 @@ class WorkflowInvocationCompletion(Base, RepresentById):
     job_state_summary: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     # Hooks that have been executed (for idempotency)
     hooks_executed: Mapped[list[str] | None] = mapped_column(JSON)
+    # Hooks that will not be run again, after a permanent error or too many attempts.
+    hooks_failed: Mapped[list[str] | None] = mapped_column(JSON)
+    # The last error of each hook that has not run, by hook name.
+    hook_errors: Mapped[dict[str, str] | None] = mapped_column(JSON)
 
     workflow_invocation: Mapped["WorkflowInvocation"] = relationship(back_populates="completion")
+
+
+class WorkflowInvocationCompletionWatch(Base, RepresentById):
+    """Marks an invocation that requested on_complete actions until its completion is recorded.
+
+    Created with the invocation, so the completion monitor records the completion of failed and cancelled
+    invocations that asked for actions, and of no others. Deleted when the completion is recorded.
+    """
+
+    __tablename__ = "workflow_invocation_completion_watch"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    workflow_invocation_id: Mapped[int] = mapped_column(
+        ForeignKey("workflow_invocation.id", ondelete="CASCADE"), unique=True
+    )
+    workflow_invocation: Mapped["WorkflowInvocation"] = relationship(back_populates="completion_watch")
 
 
 class EffectiveOutput(TypedDict):
