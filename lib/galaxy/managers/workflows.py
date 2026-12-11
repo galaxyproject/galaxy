@@ -1538,14 +1538,13 @@ class WorkflowContentsManager(UsesAnnotations):
                         input_dict, input.test_param, group_values[input.test_param.name], other_values, prefix, step
                     )
                     current_case = input.find_current_case_from_state(group_values)
-                    if current_case is None:
-                        continue
-                    try:
-                        input_dict["inputs"] = do_inputs(
-                            input.cases[current_case].inputs, group_values, new_prefix, step, other_values
-                        )
-                    except KeyError:
-                        continue
+                    if current_case is not None:
+                        try:
+                            input_dict["inputs"] = do_inputs(
+                                input.cases[current_case].inputs, group_values, new_prefix, step, other_values
+                            )
+                        except KeyError:
+                            continue
                 elif input.type == "section":
                     new_prefix = f"{prefix + input.name}|"
                     group_values = values[input.name]
