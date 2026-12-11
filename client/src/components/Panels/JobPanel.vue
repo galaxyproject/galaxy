@@ -18,9 +18,11 @@ import {
     setActiveTimeRange as applyTimeRangeFilter,
 } from "@/components/Jobs/JobsFilters";
 import { useResourceWatcher } from "@/composables/resourceWatcher";
+import { useToast } from "@/composables/toast";
 import { useJobStore } from "@/stores/jobStore";
 import { useToolStore } from "@/stores/toolStore";
 import { useUserStore } from "@/stores/userStore";
+import { errorMessageAsString } from "@/utils/simple-error";
 
 import GCheckbox from "@/components/BaseComponents/GCheckbox.vue";
 import FilterMenu from "@/components/Common/FilterMenu.vue";
@@ -52,6 +54,7 @@ const jobStore = useJobStore();
 const { storedJobs } = storeToRefs(jobStore);
 
 const toolStore = useToolStore();
+const Toast = useToast();
 
 const filterText = ref("");
 const showAdvanced = ref(false);
@@ -348,7 +351,12 @@ async function refreshChangedJobs() {
         newestSeen = undefined;
         hasLoadedOnce = false;
         lastCheckedAt = undefined;
-        await loadJobs(0, FETCH_LIMIT);
+        try {
+            await loadJobs(0, FETCH_LIMIT);
+        } catch (e) {
+            // This reload isn't a ScrollList load, so nothing else would show the error
+            Toast.error(errorMessageAsString(e), "Failed to reload jobs");
+        }
         return;
     }
     for (const item of data) {
