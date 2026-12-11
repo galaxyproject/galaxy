@@ -53,16 +53,6 @@ const { storedJobs } = storeToRefs(jobStore);
 
 const toolStore = useToolStore();
 
-/** Name mode resolves names through the tool store, which nothing else may have loaded yet. */
-let toolsRequest: Promise<void> | undefined;
-function loadTools() {
-    toolsRequest ??= toolStore.fetchTools().catch((error) => {
-        toolsRequest = undefined;
-        throw error;
-    });
-    return toolsRequest;
-}
-
 const filterText = ref("");
 const showAdvanced = ref(false);
 const loading = ref(false);
@@ -174,7 +164,7 @@ watch(
     (showToolNames) => {
         if (showToolNames) {
             // Titles fall back to tool ids on failure; `loadJobs` reports errors for name searches.
-            loadTools().catch(() => {});
+            toolStore.fetchTools().catch(() => {});
         }
     },
     { immediate: true },
@@ -386,7 +376,7 @@ async function loadJobs(_offset: number, limit: number) {
     const userId = currentUser.value.id;
     const isFirstPage = !hasLoadedOnce;
 
-    // Set before anything that can throw (loadTools, buildFetchExtraProps), so a failure here
+    // Set before anything that can throw (fetching tools, buildFetchExtraProps), so a failure here
     // still goes through the same generation-aware clearing below instead of leaving a stale
     // in-flight request from an earlier generation as the only thing that could have cleared it.
     loading.value = true;
@@ -396,7 +386,7 @@ async function loadJobs(_offset: number, limit: number) {
     let serverTime: number | undefined;
     try {
         if (showToolNamesInJobPanel.value) {
-            await loadTools();
+            await toolStore.fetchTools();
         }
         // Only the first page needs the count; it doesn't change page to page under the same filters.
         const extraProps = buildFetchExtraProps(userId, isFirstPage);
