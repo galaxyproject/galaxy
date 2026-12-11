@@ -4,6 +4,7 @@ import asyncio
 import logging
 import os
 import re
+import shutil
 import threading
 import time
 from unittest import mock
@@ -13,6 +14,7 @@ import pytest
 # Skip entire module if pydantic_ai is not installed
 pydantic_ai = pytest.importorskip("pydantic_ai")
 import httpx2
+from cwl_utils.expression import interpolate
 from pydantic import (
     TypeAdapter,
     ValidationError,
@@ -34,6 +36,7 @@ from pydantic_ai.providers.openai import OpenAIProvider
 from galaxy.agents import (
     base as agents_base,
     build_default_registry,
+    custom_tool,
 )
 from galaxy.agents.base import GalaxyAgentDependencies
 from galaxy.agents.custom_tool import (
@@ -854,6 +857,9 @@ MISSING = _batch(("no such text", "anything"))
 BREAKS = _batch(("$(inputs.column)", "$(inputs.column"))
 MOVES_OFF_LIST = _batch((IMAGE, OTHER_IMAGE))
 MOVES_ON_LIST = _batch((IMAGE, NEWER_IMAGE))
+SIGNATURE, BROKEN_SIGNATURE = "def main(path, column):", "def main(path, column:"
+# Leaves summarize.py unable to parse, which none of the tool's own checks notices.
+BREAKS_SCRIPT = _batch((SIGNATURE, BROKEN_SIGNATURE))
 
 # How the model's answers are named in the table of test_edit_paths.
 ANSWERS = {
@@ -1274,3 +1280,169 @@ class TestCustomToolAgentEdit(_EditAgentTestCase):
             response = await agent.process("Create a tool")
         assert response.metadata["method"] == "structured"
         assert agent._edit_agent is None
+
+    @pytest.mark.asyncio
+    async def test_a_broken_script_goes_back_to_the_model_once(self):
+        response, mock_run = await self._edit([BREAKS_SCRIPT, GOOD])
+        assert isinstance(response, CustomToolEditProposal)
+        assert (response.status, response.model_calls) == ("checked", 2)
+        errors = _block(mock_run.call_args_list[1][0][0], "ERRORS")
+        assert "'summarize.py'" in errors and "parsed before" in errors
+
+    @pytest.mark.asyncio
+    async def test_a_script_broken_twice_is_refused_by_name(self):
+        response, mock_run = await self._edit([BREAKS_SCRIPT, BREAKS_SCRIPT])
+        assert mock_run.call_count == 2
+        assert isinstance(response, CustomToolEditFailure)
+        assert (response.reason, response.message) == ("check", "The edit left a script that no longer parses.")
+        assert len(response.errors) == 1 and "'summarize.py'" in response.errors[0]
+        # The tool's own checks never read the script, so they have nothing to list for it.
+        assert response.check is not None and passes_all_checks(response.check)
+
+    @pytest.mark.asyncio
+    async def test_a_script_in_a_language_with_no_parser_here_is_offered(self):
+        source = VALID.replace("python summarize.py", "Rscript summarize.R").replace("summarize.py", "summarize.R")
+        response, mock_run = await self._edit([BREAKS_SCRIPT], _edit_request(source=source))
+        assert mock_run.call_count == 1
+        assert isinstance(response, CustomToolEditProposal)
+
+    @pytest.mark.asyncio
+    async def test_a_script_that_did_not_parse_before_the_edit_is_offered(self):
+        source = _swap(VALID, SIGNATURE, BROKEN_SIGNATURE)
+        response, mock_run = await self._edit([_batch(("total = 0.0", "total = 0"))], _edit_request(source=source))
+        assert mock_run.call_count == 1
+        assert isinstance(response, CustomToolEditProposal)
+
+
+SCRIPTED = """class: GalaxyUserTool
+id: scripted
+name: Scripted
+version: "0.1"
+container: quay.io/biocontainers/python:3.12
+shell_command: python count.py && bash count.sh
+configfiles:
+  - filename: count.py
+    content: |
+      def count(lines):
+          return len(lines)
+  - filename: count.sh
+    content: |
+      case "$1" in
+        *.tsv)
+          sep="\\t"
+          ;;
+      esac
+  - filename: template.py
+    content: |
+      path = $(inputs.data.path)
+outputs: {}
+"""
+
+
+def _unlisted(text: str) -> CheckedToolText:
+    return checked_tool_text(text, None)
+
+
+@pytest.mark.parametrize(
+    "old,new,filename",
+    [
+        ("    return len(lines)", "  return len(lines", "count.py"),
+        ("    return len(lines)", "return len(lines)", "count.py"),
+        # These parse, and Python still refuses to run a line of the script.
+        ("def count(lines):\n          return", "if True:\n          return", "count.py"),
+        ("    return len(lines)", "    continue", "count.py"),
+        ('sep="\\t"', 'sep="\\t', "count.sh"),
+    ],
+)
+def test_an_edit_that_breaks_a_script_is_named(old, new, filename):
+    assert old in SCRIPTED
+    lines = custom_tool.broken_scripts(_unlisted(SCRIPTED), _unlisted(SCRIPTED.replace(old, new)))
+    assert len(lines) == 1
+    assert f"'{filename}'" in lines[0]
+
+
+def test_scripts_that_still_parse_or_never_did_are_left_alone():
+    edited = SCRIPTED.replace("return len(lines)", "return len(lines) + 0").replace(
+        "$(inputs.data.path)", "$(inputs.data.path"
+    )
+    assert custom_tool.broken_scripts(_unlisted(SCRIPTED), _unlisted(edited)) == []
+
+
+def test_a_script_that_could_not_be_judged_before_the_edit_is_left_alone():
+    # The original has an expression the scanner cannot read and a bracket that never closes. Mending
+    # the expression lets the script be read, and what it then shows was there before the edit.
+    original = SCRIPTED.replace("return len(lines)", 'return len(lines) + len(("$(inputs.label")')
+    edited = original.replace("$(inputs.label", "$(inputs.label)")
+    assert custom_tool.broken_scripts(_unlisted(original), _unlisted(edited)) == []
+
+
+def test_a_python_script_nested_too_deep_to_read_is_not_judged():
+    # More minus signs in a row than the parser will follow; it gives up with an error that is not a syntax error.
+    nested = SCRIPTED.replace("return len(lines)", "return " + "-" * 20_000 + "len(lines)")
+    assert len(nested) < USER_TOOL_YAML_MAX_CHARS
+    assert custom_tool.broken_scripts(_unlisted(SCRIPTED), _unlisted(nested)) == []
+
+
+def test_a_server_without_bash_does_not_judge_a_bash_script():
+    edited = SCRIPTED.replace('sep="\\t"', 'sep="\\t')
+    with mock.patch(f"{MODULE}.shutil.which", return_value=None):
+        assert custom_tool.broken_scripts(_unlisted(SCRIPTED), _unlisted(edited)) == []
+    # Once bash is back it has nothing to hold the script to, since the original was never read.
+    which = shutil.which
+    with mock.patch(f"{MODULE}.shutil.which", side_effect=[None, which("bash")]):
+        assert custom_tool.broken_scripts(_unlisted(SCRIPTED), _unlisted(edited)) == []
+
+
+def test_a_bash_script_is_read_and_never_run(tmp_path):
+    ran = tmp_path / "ran"
+    touches = SCRIPTED.replace('case "$1" in', f"touch '{ran}'\n      case \"$1\" in")
+    assert custom_tool.broken_scripts(_unlisted(SCRIPTED), _unlisted(touches)) == []
+    # Nor when the script is one it refuses: bash handed the text to run would get as far as the touch.
+    unclosed = touches.replace('sep="\\t"', 'sep="\\t')
+    assert len(custom_tool.broken_scripts(_unlisted(SCRIPTED), _unlisted(unclosed))) == 1
+    assert not ran.exists()
+
+
+def test_a_script_the_edit_adds_is_left_alone():
+    added = "  - filename: extra.py\n    content: |\n      def broken(:\noutputs: {}\n"
+    assert custom_tool.broken_scripts(_unlisted(SCRIPTED), _unlisted(SCRIPTED.replace("outputs: {}\n", added))) == []
+
+
+@pytest.mark.parametrize("expression", ["$(inputs.offset)", '"$(inputs.label)"', "${return inputs.offset;}"])
+def test_a_template_expression_does_not_break_a_script(expression):
+    # Galaxy fills the expression in before the script runs, so the script is read with a value in its place.
+    edited = SCRIPTED.replace("return len(lines)", f"return len(lines) + {expression}")
+    assert custom_tool.broken_scripts(_unlisted(SCRIPTED), _unlisted(edited)) == []
+
+
+@pytest.mark.parametrize("opener", ['"$(inputs.label)', '"\\$(date)'])
+def test_a_script_with_expressions_is_still_judged(opener):
+    templated = SCRIPTED.replace("return len(lines)", 'return len(lines) + len("$(inputs.label)")')
+    assert custom_tool.broken_scripts(_unlisted(SCRIPTED), _unlisted(templated)) == []
+    # The closing quote and bracket are gone, with an expression or an escaped opener in the string.
+    edited = SCRIPTED.replace("return len(lines)", f"return len(lines) + len({opener}")
+    assert len(custom_tool.broken_scripts(_unlisted(templated), _unlisted(edited))) == 1
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        pytest.param('print("$(inputs.label)", $(inputs.offset))', id="expressions"),
+        pytest.param('x = ${return inputs.offset;} + len("a)b")', id="expression_body"),
+        pytest.param('print("@$(date) $(inputs.label)")', id="escaped_opener"),
+        pytest.param('print("@@$(inputs.label)")', id="backslash_then_expression"),
+        pytest.param('print("a@@b@tc", $(inputs.offset))', id="backslashes"),
+        pytest.param("  print($(inputs.offset))@n", id="outer_whitespace"),
+        pytest.param('print("a@@b")', id="no_expression"),
+    ],
+)
+def test_a_script_is_read_the_way_galaxy_writes_it(content):
+    content = content.replace("@", "\\")
+    # Galaxy fills a script in with interpolate(); here every expression evaluates to 0.
+    with mock.patch("cwl_utils.expression.evaluator", return_value=0):
+        written = interpolate(content, {}, js_engine=mock.Mock(), escaping_behavior=2) if "$" in content else content
+    assert custom_tool.script_as_written(content) == written
+
+
+def test_a_script_whose_template_does_not_scan_is_not_read():
+    assert custom_tool.script_as_written('print("$(inputs.label")') is None

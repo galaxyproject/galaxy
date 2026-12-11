@@ -2,10 +2,13 @@
 Custom tool creation agent for Galaxy.
 """
 
+import ast
 import asyncio
 import logging
 import re
 import secrets
+import shutil
+import subprocess
 from collections.abc import (
     Callable,
     Sequence,
@@ -18,6 +21,11 @@ from typing import (
 )
 
 import yaml
+from cwl_utils.errors import SubstitutionError
+from cwl_utils.expression import (
+    needs_parsing,
+    scanner,
+)
 from pydantic import (
     BaseModel,
     Field,
@@ -265,6 +273,8 @@ class EditVerdict:
     status: Literal["checked", "has_problems"] | None
     # Why the edit was refused, in words fit for the model and the user alike; empty when it is offered.
     errors: list[str]
+    # The sentence the user gets for a refusal that is not one of the reason's own checks.
+    message: str | None = None
 
 
 def judge_edit(
@@ -296,8 +306,125 @@ def judge_edit(
     return EditVerdict(offer=True, reason=None, status=status, errors=[])
 
 
-def _refused(reason: Literal["check", "container"], errors: list[str]) -> EditVerdict:
-    return EditVerdict(offer=False, reason=reason, status=None, errors=errors)
+def _refused(reason: Literal["check", "container"], errors: list[str], message: str | None = None) -> EditVerdict:
+    return EditVerdict(offer=False, reason=reason, status=None, errors=errors, message=message)
+
+
+_SCRIPT_SYNTAX_SECONDS = 5
+# The tool's own checks never read a script, so their result lists nothing for this refusal.
+_EDIT_BROKE_SCRIPT = "The edit left a script that no longer parses."
+
+
+@dataclass(frozen=True)
+class _ScriptSyntax:
+    """What the server can tell about a script in the language its filename names."""
+
+    # False when there is nothing here to ask or no answer came: an extension that is not Python or bash,
+    # a template the expression scanner cannot read, a server with no bash, a check that ran out of time.
+    judged: bool
+    # What keeps the script from parsing. None when it parses, and when it was not judged.
+    error: str | None = None
+
+
+_NOT_JUDGED = _ScriptSyntax(judged=False)
+_PARSES = _ScriptSyntax(judged=True)
+
+
+def _script_syntax(filename: str, content: str) -> _ScriptSyntax:
+    written = script_as_written(content)
+    if written is None:
+        return _NOT_JUDGED
+    if filename.endswith(".py"):
+        try:
+            # Compiling runs none of it, and catches what parsing alone lets through: a return or a
+            # continue left outside the block it belongs to.
+            compile(ast.parse(written), filename, "exec", dont_inherit=True)
+        except (SyntaxError, ValueError) as e:
+            line = f" at line {e.lineno}" if isinstance(e, SyntaxError) and e.lineno else ""
+            return _ScriptSyntax(judged=True, error=f"{getattr(e, 'msg', None) or e}{line}")
+        except (MemoryError, RecursionError):
+            # Nested deeper than this interpreter will follow, which says nothing about the tool's own.
+            return _NOT_JUDGED
+        return _PARSES
+    if filename.endswith((".sh", ".bash")):
+        bash = shutil.which("bash")
+        if bash is None:
+            return _NOT_JUDGED
+        try:
+            # -n reads the script without running any of it.
+            checked = subprocess.run(
+                [bash, "-n"], input=written, capture_output=True, text=True, timeout=_SCRIPT_SYNTAX_SECONDS
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return _NOT_JUDGED
+        if checked.returncode != 0:
+            return _ScriptSyntax(judged=True, error=(checked.stderr.strip().splitlines() or ["syntax error"])[-1])
+        return _PARSES
+    return _NOT_JUDGED
+
+
+def script_as_written(content: str) -> str | None:
+    """A configfile's content as Galaxy writes it to disk, with a 0 where each template expression's value goes.
+
+    None when the template does not scan. A 0 reads as a value inside a string and outside one. The rest
+    follows ``cwl_utils.expression.interpolate``, which leaves content with no expression opener alone.
+    """
+    if not needs_parsing(content):
+        return content
+    parts = []
+    scan = content.strip()
+    try:
+        while (window := scanner(scan)) is not None:
+            start, end = window
+            parts.append(scan[:start])
+            if scan[start] == "$":
+                parts.append("0")
+            elif scan[start : end + 1] in ("\\$(", "\\${"):
+                end += 1
+                parts.append(scan[start + 1 : end])
+            elif scan[start:end] == "\\\\":
+                parts.append("\\")
+            else:
+                parts.append(scan[start:end])
+            scan = scan[end:]
+    except SubstitutionError:
+        return None
+    parts.append(scan)
+    return "".join(parts)
+
+
+def _scripts(tool: dict[str, Any] | None) -> dict[str, str]:
+    scripts = {}
+    configfiles = (tool or {}).get("configfiles")
+    for configfile in configfiles if isinstance(configfiles, list) else []:
+        if isinstance(configfile, dict):
+            filename, content = configfile.get("filename"), configfile.get("content")
+            if isinstance(filename, str) and isinstance(content, str):
+                scripts[filename] = content
+    return scripts
+
+
+def broken_scripts(snapshot: CheckedToolText, result: CheckedToolText) -> list[str]:
+    """One line for each script that parsed in its language before the edit and does not after it.
+
+    The checks of a tool never read a script, so without this an edit that drops a quote or an
+    indent comes back as passing everything. A script that did not parse to begin with is left
+    alone, since it may be written for an interpreter this one is not. So is one the server could
+    not judge before the edit, and one the edit adds, which has no earlier form to hold it to.
+    """
+    before = _scripts(snapshot.mapping)
+    lines = []
+    for filename, content in _scripts(result.mapping).items():
+        original = before.get(filename)
+        if original is None or original == content or _script_syntax(filename, original) != _PARSES:
+            continue
+        error = _script_syntax(filename, content).error
+        if error is not None:
+            lines.append(
+                f"The edit breaks the script '{filename}': it parsed before and now does not ({error}). "
+                "Check the quotes, brackets, line breaks and indentation of what you add."
+            )
+    return lines
 
 
 def _past_reading_limits(check: UserToolCheckResult) -> bool:
@@ -824,6 +951,10 @@ class CustomToolAgent(BaseGalaxyAgent):
                         container = await self._edited_container(snapshot, result)
                         if container.missing is not None:
                             verdict = _refused("container", [container.missing])
+                    if verdict.offer:
+                        broken = await asyncio.to_thread(broken_scripts, snapshot, result)
+                        if broken:
+                            verdict = _refused("check", broken, _EDIT_BROKE_SCRIPT)
                     if verdict.status is not None:
                         response = CustomToolEditProposal(
                             proposed_source=applied.text,
@@ -846,7 +977,7 @@ class CustomToolAgent(BaseGalaxyAgent):
                     reason = verdict.reason or "check"
                     response = CustomToolEditFailure(
                         reason=reason,
-                        message=_EDIT_REFUSED[reason],
+                        message=verdict.message or _EDIT_REFUSED[reason],
                         errors=verdict.errors,
                         check=result.check,
                         model_calls=model_calls,
