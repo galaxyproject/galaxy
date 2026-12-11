@@ -7,7 +7,10 @@ import logging
 import random
 import string
 import time
-from collections.abc import Callable
+from collections.abc import (
+    Callable,
+    Sequence,
+)
 from typing import (
     Any,
     Protocol,
@@ -306,11 +309,25 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
         for job in active_jobs:
             job.mark_deleted(self.app.config.track_jobs_in_database)
 
-    def _get_all_active_jobs_from_user(self, user: User) -> list[Job]:
-        """Get all jobs that are not ready yet and belong to the given user."""
-        stmt = select(Job).where(and_(Job.user_id == user.id, Job.state.in_(Job.non_ready_states)))
-        jobs = self.session().scalars(stmt)
-        return jobs  # type: ignore[return-value]
+    def _get_all_active_jobs_from_user(self, user: User) -> Sequence[Job]:
+        """
+        Lock and get all jobs that are not ready yet and belong to the given user.
+
+        To not deadlock with the transactions of these jobs, this locks rows in the order that they do: first the
+        user, whose disk usage grows when a job finishes, then the jobs, then everything else. So call this before
+        flushing any other change.
+        """
+        session = self.session()
+        # A job transaction also locks the user for foreign key checks, at any point. This lock doesn't block those,
+        # but the one taken by changing the email or username does, so the jobs have to be locked before that.
+        session.execute(select(User.id).where(User.id == user.id).with_for_update(key_share=True))
+        stmt = (
+            select(Job)
+            .where(and_(Job.user_id == user.id, Job.state.in_(Job.non_ready_states)))
+            .order_by(Job.id)
+            .with_for_update(key_share=True)
+        )
+        return session.scalars(stmt).all()
 
     def undelete(self, user, flush=True):
         """Remove the deleted flag for the given user."""
@@ -333,8 +350,9 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
             raise exceptions.InconsistentDatabase(
                 f"User {user.email} private role is missing while attempting to purge user."
             )
-        # A user who is not deleted yet is deleted by super().purge() below, which also
-        # stops their active jobs, and the whole purge is saved in one commit.
+        # Also stops the user's active jobs. This locks them, so it comes before all other changes.
+        # The whole purge is saved in one commit.
+        self.delete(user, flush=False)
         # Delete History
         for active_history in user.active_histories:
             self.session().refresh(active_history)
@@ -409,7 +427,7 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
                 self.session().add(addr)
         self._purge_activity(user)
         # Purge the user
-        super().purge(user, flush=flush)
+        self._session_setattr(user, "purged", True, flush=flush)
 
     def _purge_activity(self, user: User) -> None:
         """Drop the client details of the user's sessions, their AI chats, API keys and password reset tokens."""

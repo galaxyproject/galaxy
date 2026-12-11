@@ -69,6 +69,9 @@ jobs:
       - name: Run job handler ready window tests
         run: ./run_tests.sh -unit test/unit/app/jobs/test_handler.py
         working-directory: 'galaxy root'
+      - name: Run user deletion locking tests
+        run: ./run_tests.sh -unit test/unit/app/managers/test_user_deletion_locking.py
+        working-directory: 'galaxy root'
       - name: Run concurrent HDA copy_from tests
         run: ./run_tests.sh -unit test/unit/data/test_hda_copy_from.py
         working-directory: 'galaxy root'
