@@ -7,7 +7,10 @@ from typing import (
 )
 
 import pytest
-from sqlalchemy import update
+from sqlalchemy import (
+    select,
+    update,
+)
 
 from galaxy import model
 from galaxy.app_unittest_utils.galaxy_mock import MockApp
@@ -52,16 +55,18 @@ def _deliver(
     updates: list[str] = []
     cast(Any, runner)._job_state = lambda job, job_wrapper: job_wrapper
     cast(Any, runner)._update_job_state_for_status = lambda job_state, status, full_status=None: updates.append(status)
+    job_id = job.id
     deliver = runner._PulsarJobRunner__async_update  # type: ignore[attr-defined]
-    full_status = {"job_id": str(job.id), "status": "complete"}
+    full_status = {"job_id": str(job_id), "status": "complete"}
     deliver(full_status)
     if finish_as:
         app.model.session.execute(
-            update(model.Job).where(model.Job.id == job.id).values(state=finish_as),
+            update(model.Job).where(model.Job.id == job_id).values(state=finish_as),
             execution_options={"synchronize_session": False},
         )
         deliver(full_status)
-    return updates, queue.wrapped, job.handler
+    # The update releases the session, which detaches ``job``.
+    return updates, queue.wrapped, app.model.session.scalar(select(model.Job.handler).where(model.Job.id == job_id))
 
 
 def test_relay_update_is_left_to_the_owning_handler():

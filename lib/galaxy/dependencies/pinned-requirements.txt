@@ -10,7 +10,7 @@ aiohttp==3.14.4
 aioitertools==0.13.0
 aiosignal==1.4.0
 alembic==1.20.0
-amqp==5.4.1
+amqp==5.4.2
 annotated-doc==0.0.5
 annotated-types==0.8.0
 anthropic==1.12.1
@@ -127,7 +127,7 @@ jsonschema==4.26.0
 jsonschema-path==0.5.0
 jsonschema-specifications==2025.9.1
 keyring==25.7.0
-kombu==5.6.2
+kombu==5.7.0
 lagom==2.7.7
 legacy-cgi==2.6.4 ; python_full_version >= '3.13'
 limits==5.8.0
@@ -270,7 +270,7 @@ tuspy==1.1.0
 tuspyserver==4.4.2
 typing-extensions==4.16.0
 typing-inspection==0.4.4
-tzdata==2026.5
+tzdata==2026.6
 tzlocal==5.4.4
 ubiquerg==0.9.3
 uncalled-for==0.4.0

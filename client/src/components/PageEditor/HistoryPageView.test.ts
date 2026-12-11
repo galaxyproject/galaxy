@@ -57,6 +57,12 @@ vi.mock("@/stores/historyStore", () => ({
     })),
 }));
 
+vi.mock("@/stores/userStore.js", () => ({
+    useUserStore: vi.fn(() => ({
+        matchesCurrentUsername: vi.fn((username: string) => username === "test-owner"),
+    })),
+}));
+
 const mockGalaxyInstance = { frame: { active: false } };
 vi.mock("@/app", () => ({
     getGalaxyInstance: vi.fn(() => mockGalaxyInstance),
@@ -70,15 +76,20 @@ const PAGE_ID = "page-1";
 const SELECTORS = {
     INFO_ALERT: "g-alert-stub[variant='info']",
     ERROR_ALERT: "g-alert-stub[variant='danger']",
+    EXTRACT_WORKFLOW_BUTTON: "[data-description='page extract workflow button']",
 } as const;
 
 let pinia: Pinia;
 
-function mountComponent(propsData: { historyId: string; pageId?: string; displayOnly?: boolean }) {
+function mountComponent(
+    propsData: { historyId: string; pageId?: string; displayOnly?: boolean },
+    stubs: Record<string, boolean> = {},
+) {
     return shallowMount(HistoryPageView as object, {
         localVue,
         propsData,
         pinia,
+        stubs,
     });
 }
 
@@ -226,6 +237,7 @@ describe("HistoryPageView", () => {
                 title: "My Page",
                 content: "# Hello",
                 update_time: "2024-01-01T00:00:00",
+                username: "test-owner",
             } as any;
             store.currentContent = "# Hello";
             store.currentTitle = "My Page";
@@ -278,6 +290,42 @@ describe("HistoryPageView", () => {
             wrapper.unmount();
             expect(store.$reset).not.toHaveBeenCalled();
             expect(store.clearCurrentPage).not.toHaveBeenCalled();
+        });
+
+        /** Render the preview toolbar itself, so its extra actions are in the DOM. */
+        async function mountPreview() {
+            const wrapper = mountComponent(
+                { historyId: HISTORY_ID, pageId: PAGE_ID, displayOnly: true },
+                { PageDisplayOnly: false, PageDisplayToolbar: false, GButton: false },
+            );
+            await flushPromises();
+            expect(wrapper.find("[data-description='page display toolbar']").exists()).toBe(true);
+            return wrapper;
+        }
+
+        it("Extract Workflow button in the preview opens the page-seeded extraction", async () => {
+            setupLoadedPage();
+            const wrapper = await mountPreview();
+
+            await wrapper.get(SELECTORS.EXTRACT_WORKFLOW_BUTTON).trigger("click");
+
+            expect(mockPush).toHaveBeenCalledWith(`/histories/${HISTORY_ID}/extract_workflow?from_page=${PAGE_ID}`);
+        });
+
+        it("hides Extract Workflow button when previewing someone else's notebook", async () => {
+            const store = setupLoadedPage();
+            store.currentPage = { ...store.currentPage!, username: "someone-else" };
+            const wrapper = await mountPreview();
+
+            expect(wrapper.find(SELECTORS.EXTRACT_WORKFLOW_BUTTON).exists()).toBe(false);
+        });
+
+        it("hides Extract Workflow button when previewing a deleted notebook", async () => {
+            const store = setupLoadedPage();
+            store.currentPage = { ...store.currentPage!, deleted: true };
+            const wrapper = await mountPreview();
+
+            expect(wrapper.find(SELECTORS.EXTRACT_WORKFLOW_BUTTON).exists()).toBe(false);
         });
     });
 

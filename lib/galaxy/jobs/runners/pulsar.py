@@ -45,6 +45,7 @@ from pulsar.client.staging.models import (
 from pulsar.client.staging.up import submit_job as pulsar_submit_job
 from pulsar.managers.stateful import ACTIVE_STATUS_DIRECTORIES
 from sqlalchemy import select
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import scoped_session
 
 from galaxy import model
@@ -66,7 +67,6 @@ from galaxy.jobs.runners import (
     JobState,
 )
 from galaxy.jobs.runners.runner_state_definitions import RUNNER_STATE_DEFINITIONS
-from galaxy.model.base import check_database_connection
 from galaxy.model.store.discover import safe_path_from_directory
 from galaxy.tool_util.deps import dependencies
 from galaxy.tool_util.deps.container_classes import (
@@ -1590,20 +1590,11 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
         galaxy_job_id = None
         remote_job_id = None
         try:
-            check_database_connection(self.sa_session)
             remote_job_id = full_status["job_id"]
-            if len(remote_job_id) == 32:
-                # It is a UUID - assign_ids = uuid in destination params...
-                stmt = select(model.Job.id).filter(model.Job.job_runner_external_id == remote_job_id)
-                galaxy_job_id = self.app.model.session.execute(stmt).scalar_one()
-            else:
-                galaxy_job_id = remote_job_id
+            job = self.__job_for_update(remote_job_id)
+            galaxy_job_id = job.id
             job_queue = self.app.job_manager.job_handler.job_queue
             assert isinstance(job_queue, JobHandlerQueue)
-            # This thread's session may still hold the job as it was at an earlier update,
-            # while the thread that finishes jobs has its own session.
-            job = self.sa_session.get(model.Job, galaxy_job_id, populate_existing=True)
-            assert job is not None
             # Decide before building the JobWrapper, which recreates the job's working directory,
             # and before claiming the job: pulsar-relay delivers every message to every handler.
             if self._ignores_update_for(job):
@@ -1636,6 +1627,34 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
             log.exception(f"Failed to update Pulsar job status for job_id ({galaxy_job_id}/{remote_job_id})")
             raise
             # Nothing else to do? - Attempt to fail the job?
+        finally:
+            # Status updates can be hours apart. Release the connection, which the database
+            # may close in the meantime, rather than keep it in an open transaction.
+            self.sa_session.remove()
+
+    def __job_for_update(self, remote_job_id: str) -> model.Job:
+        try:
+            return self.__load_job(remote_job_id)
+        except DBAPIError as e:
+            if not e.connection_invalidated:
+                raise
+            # The database closed the connection, e.g. when it restarted. SQLAlchemy has invalidated the
+            # pool's other connections too, so the job can be loaded on a new one. Nothing was done yet.
+            log.warning("Database connection lost while handling a Pulsar status update, retrying: %s", e)
+            self.sa_session.remove()
+            return self.__load_job(remote_job_id)
+
+    def __load_job(self, remote_job_id: str) -> model.Job:
+        galaxy_job_id: int | str
+        if len(remote_job_id) == 32:
+            # It is a UUID - assign_ids = uuid in destination params...
+            stmt = select(model.Job.id).filter(model.Job.job_runner_external_id == remote_job_id)
+            galaxy_job_id = self.app.model.session.execute(stmt).scalar_one()
+        else:
+            galaxy_job_id = remote_job_id
+        job = self.sa_session.get(model.Job, galaxy_job_id)
+        assert job is not None
+        return job
 
     def _ignores_update_for(self, job: model.Job) -> bool:
         """Whether this handler leaves a status update to the handler that owns the job.
