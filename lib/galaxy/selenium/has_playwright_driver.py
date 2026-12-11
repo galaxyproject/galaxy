@@ -1118,14 +1118,17 @@ class HasPlaywrightDriver(TimeoutMessageMixin, WaitMethodsMixin, Generic[WaitTyp
         """
         self.page.screenshot(path=path)
 
-    def get_screenshot_as_png(self) -> bytes:
+    def get_screenshot_as_png(self, timeout: Optional[float] = None) -> bytes:
         """
         Capture a screenshot and return it as PNG bytes.
+
+        Args:
+            timeout: Seconds to wait for the screenshot, defaults to Playwright's own timeout.
 
         Returns:
             PNG image data as bytes
         """
-        return self.page.screenshot()
+        return self.page.screenshot(timeout=None if timeout is None else timeout * 1000)
 
     def close(self) -> None:
         """Cleanup the current browser tab/page."""

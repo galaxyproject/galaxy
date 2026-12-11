@@ -25,8 +25,12 @@ from gxformat2 import (
     convert_and_import_workflow,
 )
 from gxformat2.interface import ImporterGalaxyInterface
+from playwright.sync_api import Error as PlaywrightError
 from requests.models import Response
-from selenium.common.exceptions import StaleElementReferenceException
+from selenium.common.exceptions import (
+    StaleElementReferenceException,
+    WebDriverException,
+)
 
 from galaxy.selenium import driver_factory
 from galaxy.selenium.axe_results import assert_baseline_accessible
@@ -357,11 +361,20 @@ retry_assertion_during_transitions = partial(
 )
 
 
+# A snapshot is only a debugging aid, so don't wait for Playwright's default of 30 seconds if the browser hangs.
+SNAPSHOT_SCREENSHOT_TIMEOUT = 5
+
+
 class TestSnapshot:
     __test__ = False  # Prevent pytest from discovering this class (issue #12071)
 
     def __init__(self, has_driver: HasDriverProtocol, index: int, description: str):
-        self.screenshot_binary = has_driver.get_screenshot_as_png()
+        self.screenshot_binary: Optional[bytes] = None
+        try:
+            self.screenshot_binary = has_driver.get_screenshot_as_png(timeout=SNAPSHOT_SCREENSHOT_TIMEOUT)
+        except (PlaywrightError, WebDriverException):
+            # Must not fail a test that otherwise passes.
+            logger.warning("Failed to take screenshot for debug snapshot [%s]", description, exc_info=True)
         self.description = description
         self.index = index
         self.exc = traceback.format_exc()
@@ -369,7 +382,8 @@ class TestSnapshot:
 
     def write_to_error_directory(self, write_file_func):
         prefix = f"{self.index}-{self.description}"
-        write_file_func(f"{prefix}-screenshot.png", self.screenshot_binary, raw=True)
+        if self.screenshot_binary is not None:
+            write_file_func(f"{prefix}-screenshot.png", self.screenshot_binary, raw=True)
         write_file_func(f"{prefix}-traceback.txt", self.exc)
         write_file_func(f"{prefix}-stack.txt", str(self.stack))
 

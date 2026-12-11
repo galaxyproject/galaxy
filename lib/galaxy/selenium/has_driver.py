@@ -602,9 +602,12 @@ class HasDriver(TimeoutMessageMixin, WaitMethodsMixin, Generic[WaitTypeT]):
         """
         self.driver.save_screenshot(path)
 
-    def get_screenshot_as_png(self) -> bytes:
+    def get_screenshot_as_png(self, timeout: Optional[float] = None) -> bytes:
         """
         Capture a screenshot and return it as PNG bytes.
+
+        Args:
+            timeout: Ignored, Selenium cannot limit the duration of a single command.
 
         Returns:
             PNG image data as bytes

@@ -1051,6 +1051,15 @@ class TestScreenshots:
         # PNG magic bytes: 89 50 4E 47 0D 0A 1A 0A
         assert screenshot_bytes[:8] == b"\x89PNG\r\n\x1a\n"
 
+    def test_playwright_screenshot_timeout(self, playwright_resources):
+        """Test that a screenshot of a page that hangs gives up after the timeout, and that the page stays usable."""
+        page = playwright_resources.page
+        has_driver_instance = TestHasPlaywrightDriverImpl(playwright_resources)
+        page.evaluate("() => { setTimeout(() => { const end = Date.now() + 3000; while (Date.now() < end); }, 0); }")
+        with pytest.raises(PlaywrightTimeoutException, match="Timeout 500ms exceeded"):
+            has_driver_instance.get_screenshot_as_png(timeout=0.5)
+        assert page.evaluate("1 + 1") == 2
+
 
 class TestAccessibility:
     """Tests for axe_eval accessibility testing."""
