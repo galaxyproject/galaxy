@@ -5,6 +5,7 @@ Custom tool creation agent for Galaxy.
 import asyncio
 import logging
 import re
+import secrets
 from collections.abc import (
     Callable,
     Sequence,
@@ -20,6 +21,7 @@ import yaml
 from pydantic import (
     BaseModel,
     Field,
+    field_validator,
     ValidationError,
 )
 from pydantic_ai import (
@@ -27,9 +29,14 @@ from pydantic_ai import (
     capture_run_messages,
 )
 from pydantic_ai.exceptions import (
+    AgentRunError,
     ModelAPIError,
     ModelHTTPError,
     UnexpectedModelBehavior,
+)
+from pydantic_ai.messages import (
+    ModelResponse,
+    ToolCallPart,
 )
 
 from galaxy.managers.user_tool_check import (
@@ -43,8 +50,13 @@ from galaxy.managers.user_tool_yaml import (
 )
 from galaxy.schema.agents import (
     ConfidenceLevel,
+    CUSTOM_TOOL_EDIT_MAX_EDIT_CHARS,
+    CUSTOM_TOOL_EDIT_MAX_EDITS,
+    CUSTOM_TOOL_EDIT_MAX_SUMMARY_CHARS,
     CustomToolEditChange,
     CustomToolEditChanges,
+    CustomToolEditRequest,
+    TextReplacement,
 )
 from galaxy.tool_util.deps.image_references import ContainerAllowlist
 from galaxy.tool_util.deps.mulled.recommend import (
@@ -290,6 +302,99 @@ def _problem_lines(check: UserToolCheckResult) -> list[str]:
     return lines
 
 
+class CustomToolEditBatch(BaseModel):
+    """The changes to make to a tool's source, as exact text replacements.
+
+    Return only the replacements, never the whole tool.
+    """
+
+    edits: list[TextReplacement] = Field(
+        max_length=CUSTOM_TOOL_EDIT_MAX_EDITS,
+        description=(
+            "The replacements to make in the source. Leave it empty when the source already does what "
+            "was asked or the request cannot be done."
+        ),
+    )
+    summary: str = Field(
+        max_length=CUSTOM_TOOL_EDIT_MAX_SUMMARY_CHARS,
+        description="One or two sentences for the user: what the replacements change, or why there are none.",
+    )
+
+    @field_validator("edits")
+    @classmethod
+    def _refuse_an_oversized_edit(cls, edits: list[TextReplacement]) -> list[TextReplacement]:
+        for index, edit in enumerate(edits):
+            if max(len(edit.old_text), len(edit.new_text)) > CUSTOM_TOOL_EDIT_MAX_EDIT_CHARS:
+                raise ValueError(
+                    f"edits[{index}] has an old_text or new_text longer than "
+                    f"{CUSTOM_TOOL_EDIT_MAX_EDIT_CHARS} characters"
+                )
+        return edits
+
+
+@dataclass(frozen=True)
+class EditRetry:
+    """An answer that was refused, and why, for the prompt that asks the model to try again."""
+
+    rejected: CustomToolEditBatch
+    errors: list[str]
+
+
+class CustomToolEditModelError(Exception):
+    """A call to the model gave no usable batch of edits."""
+
+
+# What the user is told about such a call: fixed sentences, with nothing the provider or the model said.
+_EDIT_REQUEST_FAILED = "The request to the model failed."
+_EDIT_ANSWER_UNUSABLE = "The model did not answer with a usable list of edits."
+
+
+_EDIT_RETRY_NOTE = (
+    'In ERRORS, edits[N] is entry N of "edits" in REJECTED_EDITS, counting from 0. '
+    "None of those edits was applied: return a complete new set of edits against SOURCE."
+)
+
+
+def build_edit_prompt(
+    request: CustomToolEditRequest, snapshot: str, retry: EditRetry | None = None, *, nonce: str | None = None
+) -> str:
+    """The user prompt for one edit call: the request as delimited blocks of data.
+
+    ``snapshot`` is the source as the edits will be matched against it. Every block opens and closes
+    with a line that carries ``nonce``, which must not occur in any block; one is drawn when none is given.
+    """
+    blocks = [("INSTRUCTION", request.instruction), ("SOURCE", snapshot)]
+    if request.markers:
+        markers = (
+            f"line {marker.start_line}, column {marker.start_column} [{marker.severity}]: {marker.message}"
+            for marker in request.markers
+        )
+        blocks.append(("MARKERS", "\n".join(markers)))
+    if request.run_error is not None:
+        blocks.append(("RUN_ERROR", request.run_error))
+    if retry is not None:
+        blocks.append(("REJECTED_EDITS", retry.rejected.model_dump_json(indent=2)))
+        blocks.append(("ERRORS", "\n".join(retry.errors)))
+
+    def in_a_block(candidate: str) -> bool:
+        return any(candidate in text for _, text in blocks)
+
+    if nonce is None:
+        # Drawn for every prompt, never kept for a request: the model has seen the marker of an earlier
+        # call, and a source that carries instructions could have it echoed into the batch a retry quotes.
+        nonce = secrets.token_hex(8)
+        while in_a_block(nonce):
+            nonce = secrets.token_hex(8)
+    elif in_a_block(nonce):
+        raise ValueError("The nonce occurs in the text it has to delimit.")
+
+    # The text goes in as it is, with nothing stripped: the edits are matched against it character for character.
+    parts = [f"<<<{label} {nonce}\n{text}\n{label} {nonce}>>>" for label, text in blocks]
+    if retry is not None:
+        parts.append(_EDIT_RETRY_NOTE)
+    return "\n\n".join(parts)
+
+
 def _find_validation_error(exc: BaseException) -> ValidationError | None:
     """Walk the exception cause chain looking for a pydantic ValidationError.
 
@@ -456,6 +561,7 @@ class CustomToolAgent(BaseGalaxyAgent):
         super().__init__(deps)
         self._critic_agent: Agent[GalaxyAgentDependencies, CritiqueReport] | None = None
         self._container_critic_agent: Agent[GalaxyAgentDependencies, InferredDependencies] | None = None
+        self._edit_agent: Agent[GalaxyAgentDependencies, CustomToolEditBatch] | None = None
         # Injected so tests can supply fakes instead of patching the module globals
         # (and to keep unit tests off the network).
         self._recommender = recommender
@@ -540,6 +646,72 @@ class CustomToolAgent(BaseGalaxyAgent):
                 retries=self._get_retries(),
             )
         return self._container_critic_agent
+
+    def _get_edit_system_prompt(self) -> str:
+        prompt_path = Path(__file__).parent / "prompts" / "custom_tool_edit.md"
+        return prompt_path.read_text()
+
+    def _get_edit_agent(self) -> Agent[GalaxyAgentDependencies, CustomToolEditBatch]:
+        """Lazily build the agent that answers an edit request with text replacements. No tools."""
+        if self._edit_agent is None:
+            self._edit_agent = Agent(
+                self._get_model(),
+                deps_type=GalaxyAgentDependencies,
+                output_type=CustomToolEditBatch,
+                system_prompt=self._get_edit_system_prompt(),
+                # Not configurable: the caller counts requests to the model and holds them to a ceiling,
+                # and a retry inside a run would be a request it never sees.
+                retries=0,
+            )
+        return self._edit_agent
+
+    async def _run_edit_model(self, prompt: str) -> CustomToolEditBatch:
+        """Make one request to the model for a batch of edits.
+
+        Raises ``CustomToolEditModelError`` when the request fails or its answer is not a usable batch.
+        """
+        agent = self._get_edit_agent()
+        try:
+            with capture_run_messages() as messages:
+                result = await agent.run(
+                    prompt,
+                    deps=self.deps,
+                    model_settings={
+                        "temperature": self._get_temperature(),
+                        "max_tokens": self._get_max_tokens(),
+                        # The provider's own client sends a request that failed twice more unless told
+                        # not to, and those are requests the caller could not count either.
+                        "max_retries": 0,
+                    },
+                )
+        except (AgentRunError, OSError, ValueError) as e:
+            # Only the kind of failure and an HTTP status are logged. A provider's error body and a
+            # validation error can both quote the prompt or the answer, which hold the user's tool.
+            kind = type(e).__name__
+            if isinstance(e, ModelHTTPError):
+                log.warning("CustomTool: edit model call failed (%s, status %d)", kind, e.status_code)
+            elif isinstance(e, UnexpectedModelBehavior):
+                # The request went through and what came back was no batch: prose, too many edits, no summary.
+                log.warning("CustomTool: edit model answer was not usable (%s)", kind)
+                raise CustomToolEditModelError(_EDIT_ANSWER_UNUSABLE) from e
+            else:
+                log.warning("CustomTool: edit model call failed (%s)", kind)
+            raise CustomToolEditModelError(_EDIT_REQUEST_FAILED) from e
+        answers = sum(
+            isinstance(part, ToolCallPart)
+            for message in messages
+            if isinstance(message, ModelResponse)
+            for part in message.parts
+        )
+        if answers > 1:
+            # The run keeps the first answer and drops the rest without a word, so the batch it hands
+            # back may be part of what the model meant, and its summary would not say so.
+            log.warning("CustomTool: edit model answer was not usable (%d answers in one response)", answers)
+            raise CustomToolEditModelError(_EDIT_ANSWER_UNUSABLE)
+        batch = extract_structured_output(result, CustomToolEditBatch, log)
+        if batch is None:
+            raise CustomToolEditModelError(_EDIT_ANSWER_UNUSABLE)
+        return batch
 
     def _validator_retry_enabled(self) -> bool:
         return bool(self._get_agent_config("validator_retry_enabled", True))
