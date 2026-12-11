@@ -87,6 +87,12 @@ const { getCanvasTransform, recomputeTransform, minimapSize } = useMinimapIntera
     defaultSize: MINIMAP_SIZE,
 });
 
+const outerSize = computed(
+    () => Math.min(Math.max(minimapSize.value, MINIMAP_MIN), MINIMAP_MAX) + MINIMAP_PADDING + MINIMAP_BORDER,
+);
+
+defineExpose({ outerSize });
+
 onMounted(() => {
     if (canvas.value) {
         const style = getComputedStyle(canvas.value);
@@ -199,10 +205,7 @@ function renderMinimap() {
 </script>
 
 <template>
-    <div
-        ref="minimap"
-        class="graph-overview"
-        :style="{ '--graph-overview-size': `${minimapSize + MINIMAP_PADDING + MINIMAP_BORDER}px` }">
+    <div ref="minimap" class="graph-overview" :style="{ '--graph-overview-size': `${outerSize}px` }">
         <canvas ref="canvas" class="graph-overview-body" :width="MINIMAP_MAX" :height="MINIMAP_MAX" />
     </div>
 </template>
