@@ -1350,8 +1350,10 @@ def test_url_downloads_run_concurrently_up_to_the_limit(tmp_path, max_parallel_d
             if max_parallel_downloads is not None:
                 request["max_parallel_downloads"] = max_parallel_downloads
             execute_context.execute_request(request)
+            states = [element.get("state") for element in _unnamed_output(execute_context)["elements"]]
 
     assert server.peak_in_flight == expected_peak
+    assert states == ["ok"] * url_count
 
 
 def test_parallel_downloads_keep_request_order_and_content(tmp_path):
