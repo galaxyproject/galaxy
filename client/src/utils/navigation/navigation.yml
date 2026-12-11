@@ -1286,6 +1286,9 @@ workflow_editor:
       freehand_comment: ".freehand-workflow-comment"
       freehand_path: ".freehand-workflow-comment path"
       delete: "button[title='Delete comment']"
+      color_button: ".workflow-editor-comment button[title='Color']"
+      color: ".workflow-editor-comment .color-selector [data-color='${color}']"
+      color_selected: ".workflow-editor-comment .color-selector [data-color='${color}'].selected"
   inputs:
     selectors:
       activity_button: "#activity-workflow-editor-inputs"
