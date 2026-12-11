@@ -2,6 +2,7 @@ import type { IDisposable, IPosition, MonacoEditor } from "monaco-types";
 import { configureMonacoYaml } from "monaco-yaml";
 
 import { extractEmbeddedJs } from "./extractEmbeddedJs";
+import { type OwnedModels, ownedModels, whenModelCreated } from "./monacoModels";
 import { monarchConfig } from "./MonarchYamlJs";
 import { fetchAndConvertSchemaToInterface } from "./runTimeModel";
 import { TOOL_SOURCE_SCHEMA_URI, withMarkdownDescriptions } from "./schemaMarkdown";
@@ -9,10 +10,14 @@ import TOOL_SOURCE_SCHEMA from "./ToolSourceSchema.json";
 import { buildProviderFunctions } from "./yaml";
 
 const LANG = "yaml-with-js";
+// The path the page gives its editor, which names the tool's model.
+export const TOOL_MODEL_PATH = "tool.yml";
 const EDITOR_TOOL_SOURCE_SCHEMA = withMarkdownDescriptions(TOOL_SOURCE_SCHEMA);
 
 // Lazy-initialized monaco reference - set when setupMonaco is called
 let monacoInstance: MonacoEditor | null = null;
+// The models this module created, so that only those are disposed with the editor.
+let models: OwnedModels | null = null;
 
 function getEmbeddedModelUri() {
     if (!monacoInstance) {
@@ -31,6 +36,8 @@ function getDefModelUri() {
 export async function setupMonaco(monaco: MonacoEditor) {
     // Store the monaco instance for use by other functions in this module
     monacoInstance = monaco;
+    const editorModels = ownedModels(monaco);
+    models = editorModels;
 
     // Define the custom YAML language with embedded JavaScript
     monaco.languages.register({ id: LANG });
@@ -85,7 +92,7 @@ export async function setupMonaco(monaco: MonacoEditor) {
         schemas: [
             {
                 // If YAML file is opened matching this glob
-                fileMatch: ["tool.yml"],
+                fileMatch: [TOOL_MODEL_PATH],
                 // The following schema will be applied
                 schema: EDITOR_TOOL_SOURCE_SCHEMA,
                 // And the URI will be linked to as the source.
@@ -98,7 +105,7 @@ export async function setupMonaco(monaco: MonacoEditor) {
         schemas: [
             {
                 // If YAML file is opened matching this glob
-                fileMatch: ["tool.yml"],
+                fileMatch: [TOOL_MODEL_PATH],
                 // The following schema will be applied
                 schema: EDITOR_TOOL_SOURCE_SCHEMA,
                 // And the URI will be linked to as the source.
@@ -110,7 +117,7 @@ export async function setupMonaco(monaco: MonacoEditor) {
     const moreDisposeables = await setupEditor(providerFunctions);
     function disposeEditor() {
         dispose();
-        monaco.editor.getModels().map((model) => model.dispose());
+        editorModels.dispose();
         [...disposables, ...moreDisposeables].map((disposable) => disposable.dispose());
     }
     return disposeEditor;
@@ -120,10 +127,7 @@ export async function setupEditor(providerFunctions: any) {
     const disposables = [];
     // Virtual model for JavaScript
     const embeddedModelUri = getEmbeddedModelUri();
-    const yamlModel = monacoInstance!.editor.getModels().find((item) => item.getLanguageId() == LANG)!;
-    const embeddedModel =
-        monacoInstance!.editor.getModel(embeddedModelUri) ||
-        monacoInstance!.editor.createModel("", "typescript", embeddedModelUri);
+    const embeddedModel = models!.getOrCreate(embeddedModelUri, "typescript");
     mixJsYamlProviders(providerFunctions);
     disposables.push(monacoInstance!.languages.registerHoverProvider(LANG, providerFunctions));
     disposables.push(
@@ -141,7 +145,11 @@ export async function setupEditor(providerFunctions: any) {
     disposables.push(monacoInstance!.languages.registerOnTypeFormattingEditProvider(LANG, providerFunctions));
     disposables.push(monacoInstance!.languages.registerSelectionRangeProvider(LANG, providerFunctions));
 
-    attachDiagnosticsProvider(yamlModel, embeddedModel, providerFunctions.provideMarkerData);
+    disposables.push(
+        whenModelCreated(monacoInstance!, monacoInstance!.Uri.parse(TOOL_MODEL_PATH), (model) =>
+            attachDiagnosticsProvider(model, embeddedModel, providerFunctions.provideMarkerData),
+        ),
+    );
     return disposables;
 }
 
@@ -179,10 +187,7 @@ async function addExtraLibs(yamlContent?: string): Promise<RuntimeModelError | u
         return error as RuntimeModelError;
     }
     const runtimeFragment = `${schemaInterface}\n${fragment}`;
-    const defModelUri = getDefModelUri();
-    const runtimeModel =
-        monacoInstance!.editor.getModel(defModelUri) ||
-        monacoInstance!.editor.createModel("", "typescript", defModelUri);
+    const runtimeModel = models!.getOrCreate(getDefModelUri(), "typescript");
     if (runtimeModel.getValue() != runtimeFragment) {
         runtimeModel.setValue(runtimeFragment);
     }
@@ -306,8 +311,7 @@ async function allModels(model: any) {
 
 function getOrCreateFragmentModel(index: number, value: string) {
     const modelUri = monacoInstance!.Uri.parse(`file://temp-fragment-${index}`);
-    const fragmentModel =
-        monacoInstance!.editor.getModel(modelUri) || monacoInstance!.editor.createModel(value, "typescript", modelUri);
+    const fragmentModel = models!.getOrCreate(modelUri, "typescript", value);
     fragmentModel.setValue(value);
     return fragmentModel;
 }
@@ -371,10 +375,10 @@ async function provideCompletionItems(model: any, position: IPosition) {
     return { suggestions: [] };
 }
 
-function attachDiagnosticsProvider(yamlModel: any, embeddedModel: any, provideMarkerData: any) {
+function attachDiagnosticsProvider(yamlModel: any, embeddedModel: any, provideMarkerData: any): IDisposable {
     monacoInstance!.editor.setModelMarkers(yamlModel, "owner", []); // Clear existing markers.
 
-    yamlModel.onDidChangeContent(async () => {
+    const subscription: IDisposable = yamlModel.onDidChangeContent(async () => {
         const yamlContent = yamlModel.getValue();
         const embeddedJavaScript = extractExpressionLibJavaScript(yamlContent);
         // contentSync makes API call, we could consider updating the marker
@@ -409,6 +413,15 @@ function attachDiagnosticsProvider(yamlModel: any, embeddedModel: any, provideMa
         await Promise.all(promises);
         monacoInstance!.editor.setModelMarkers(yamlModel, "owner", markers);
     });
+
+    function dispose() {
+        subscription.dispose();
+        if (!yamlModel.isDisposed()) {
+            monacoInstance!.editor.setModelMarkers(yamlModel, "owner", []);
+        }
+    }
+
+    return { dispose };
 }
 
 function quickInfoToMarkdown(quickInfo: any, position: IPosition) {
