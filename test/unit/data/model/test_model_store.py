@@ -22,7 +22,10 @@ from rocrate_validator import (
     models,
     services,
 )
-from sqlalchemy import select
+from sqlalchemy import (
+    event,
+    select,
+)
 
 from galaxy import model
 from galaxy.exceptions import MalformedContents
@@ -802,6 +805,38 @@ def test_export_history_with_missing_hid(tmp_path):
 
     with store.DirectoryModelExportStore(tmp_path, app=app, export_files="copy") as export_store:
         export_store.export_history(history)
+
+
+def _export_history_statement_count(tmp_path, n):
+    app = _mock_app()
+    u = model.User(email="export@example.com", password="password")
+    history = model.History(name="Test History", user=u)
+    datasets = _create_datasets(app.model.context, history, n)
+    for dataset in datasets:
+        dataset.state = model.Dataset.states.OK
+    app.add_and_commit(history, *datasets)
+    for dataset in datasets:
+        app.write_primary_file(dataset, "hello world")
+    app.model.session.expire_all()
+
+    statements = []
+
+    def count_statement(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    event.listen(app.model.engine, "before_cursor_execute", count_statement)
+    try:
+        with store.DirectoryModelExportStore(tmp_path, app=app, export_files="copy") as export_store:
+            export_store.export_history(history)
+    finally:
+        event.remove(app.model.engine, "before_cursor_execute", count_statement)
+    return len(statements)
+
+
+def test_export_history_statement_count_does_not_grow_with_datasets(tmp_path):
+    # Relationships read for every exported dataset are loaded with the datasets,
+    # not lazily one dataset at a time: https://github.com/galaxyproject/galaxy/issues/23038
+    assert _export_history_statement_count(tmp_path / "3", 3) == _export_history_statement_count(tmp_path / "30", 30)
 
 
 def test_export_history_missing_file_fails(tmp_path):
