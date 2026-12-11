@@ -1187,7 +1187,9 @@ def check_from_url_host_is_static(from_url: str, depends_on: list[str]) -> None:
     if not roots:
         return
     alternation = "|".join(re.escape(root) for root in roots)
-    pattern = re.compile(rf"\$\{{?\s*({alternation})\b")
+    # Cheetah placeholders: $name, ${name}, $(name) or $[name], where "!" (silent) and
+    # "*" or "*<interval>*" (cached) may follow the "$".
+    pattern = re.compile(rf"\$!?(?:\*(?:[\d.]+[smhdw]?\*)?)?[{{(\[]?\s*({alternation})\b")
     if match := pattern.search(from_url):
         prefix = from_url[: match.start()]
         after_scheme = prefix.split("://", 1)[-1]
