@@ -36,7 +36,16 @@ from galaxy.managers.user_tool_check import (
     check_user_tool_source,
     validate_user_tool_source,
 )
-from galaxy.schema.agents import ConfidenceLevel
+from galaxy.managers.user_tool_yaml import (
+    parse_user_tool_yaml,
+    ParsedUserToolYaml,
+    user_tool_yaml_parse_failure,
+)
+from galaxy.schema.agents import (
+    ConfidenceLevel,
+    CustomToolEditChange,
+    CustomToolEditChanges,
+)
 from galaxy.tool_util.deps.image_references import ContainerAllowlist
 from galaxy.tool_util.deps.mulled.recommend import (
     biocontainer_tag_built,
@@ -55,6 +64,8 @@ from galaxy.tool_util_models import (
 from galaxy.tool_util_models.user_tool_check import (
     format_user_tool_problem,
     passes_all_checks,
+    save_would_accept,
+    stage_index,
     UserToolCheckResult,
     UserToolProblem,
 )
@@ -149,6 +160,134 @@ def _only_the_image_is_off_list(result: UserToolCheckResult) -> bool:
         and not result.not_run
         and all(problem.check == "container_allowlist" for problem in result.problems)
     )
+
+
+def check_user_tool_text_for_agent(
+    text: str, container_allowlist: ContainerAllowlist | None
+) -> tuple[UserToolCheckResult, ParsedUserToolYaml]:
+    """Read tool text as the editor does and run the agent's check on what it holds."""
+    parsed = parse_user_tool_yaml(text)
+    if parsed.problem is not None:
+        result = user_tool_yaml_parse_failure(parsed.problem)
+        result.not_run.append("script_invocation")
+        return result, parsed
+    return check_user_tool_source_for_agent(parsed.value, container_allowlist), parsed
+
+
+@dataclass(frozen=True)
+class CheckedToolText:
+    """One version of a tool's text with what reading and checking it gave."""
+
+    text: str
+    parsed: ParsedUserToolYaml
+    check: UserToolCheckResult
+
+    @property
+    def mapping(self) -> dict[str, Any] | None:
+        """The parsed text when it holds a mapping, which is the only shape a tool can have."""
+        value = self.parsed.value
+        return value if isinstance(value, dict) else None
+
+
+def checked_tool_text(text: str, container_allowlist: ContainerAllowlist | None) -> CheckedToolText:
+    check, parsed = check_user_tool_text_for_agent(text, container_allowlist)
+    return CheckedToolText(text=text, parsed=parsed, check=check)
+
+
+def script_check_binds(snapshot: UserToolCheckResult) -> bool:
+    """Whether an edit of this source has to pass the script check."""
+    # A script the command names may ship inside the container, which is why saving skips this check. A
+    # source that already fails it may be such a tool, so its edits are held to what saving accepts.
+    return not any(problem.check == "script_invocation" for problem in snapshot.problems)
+
+
+def changed_container(snapshot: CheckedToolText, result: CheckedToolText) -> str | None:
+    """The image the edited text names, when the edit is what put it there."""
+    edited = result.mapping
+    if edited is None:
+        return None
+    container = edited.get("container")
+    if not isinstance(container, str):
+        return None
+    original = snapshot.mapping
+    if original is None:
+        # With no parsed original to compare against, an image the original text never names counts as new.
+        return container if container not in snapshot.text else None
+    return container if original.get("container") != container else None
+
+
+def edit_changes(snapshot: CheckedToolText, result: CheckedToolText) -> CustomToolEditChanges:
+    """Which of the parts that decide what a tool runs differ between the two texts."""
+    original, edited = snapshot.mapping, result.mapping
+
+    def change(key: str) -> CustomToolEditChange:
+        if original is None or edited is None:
+            return "unknown"
+        return "changed" if original.get(key) != edited.get(key) else "unchanged"
+
+    return CustomToolEditChanges(
+        container=change("container"), shell_command=change("shell_command"), scripts=change("configfiles")
+    )
+
+
+@dataclass(frozen=True)
+class EditVerdict:
+    """Whether an edited tool may be offered to the user."""
+
+    offer: bool
+    # Set when the edit is refused.
+    reason: Literal["check", "container"] | None
+    # Set when the edit is offered.
+    status: Literal["checked", "has_problems"] | None
+    # Why the edit was refused, in words fit for the model and the user alike; empty when it is offered.
+    errors: list[str]
+
+
+def judge_edit(
+    snapshot: CheckedToolText, result: CheckedToolText, container_allowlist: ContainerAllowlist | None
+) -> EditVerdict:
+    """Decide whether ``result`` may be offered as an edit of ``snapshot``.
+
+    An edit never stops at an earlier check stage than its source, never moves the container off the
+    allow-list, and passes everything when its source would have saved. A source that was already broken
+    can still get an offer, marked as having problems.
+    """
+    if _past_reading_limits(result.check):
+        return _refused("check", _problem_lines(result.check))
+    reached, original_reached = result.check.stage, snapshot.check.stage
+    if stage_index(reached) < stage_index(original_reached):
+        stopped_earlier = f"The edited tool stops at the {reached} stage; the original reached {original_reached}."
+        return _refused("check", [stopped_earlier, *_problem_lines(result.check)])
+    image = changed_container(snapshot, result)
+    if image is not None and container_allowlist is not None:
+        # Asked directly, because the checker never gets to the allow-list for a tool that fails the schema.
+        rejection = container_allowlist.rejection(image)
+        if rejection is not None:
+            return _refused("container", [rejection])
+    if save_would_accept(snapshot.check):
+        required = passes_all_checks if script_check_binds(snapshot.check) else save_would_accept
+        if not required(result.check):
+            return _refused("check", _problem_lines(result.check))
+    status: Literal["checked", "has_problems"] = "checked" if passes_all_checks(result.check) else "has_problems"
+    return EditVerdict(offer=True, reason=None, status=status, errors=[])
+
+
+def _refused(reason: Literal["check", "container"], errors: list[str]) -> EditVerdict:
+    return EditVerdict(offer=False, reason=reason, status=None, errors=errors)
+
+
+def _past_reading_limits(check: UserToolCheckResult) -> bool:
+    return any(
+        problem.check == "yaml_parse" and problem.code in ("too_large", "too_many_aliases")
+        for problem in check.problems
+    )
+
+
+def _problem_lines(check: UserToolCheckResult) -> list[str]:
+    lines = [format_user_tool_problem(problem) for problem in check.problems]
+    if check.not_run:
+        lines.append(f"These checks did not run: {', '.join(check.not_run)}.")
+    return lines
 
 
 def _find_validation_error(exc: BaseException) -> ValidationError | None:
