@@ -156,8 +156,8 @@ export const JobsFiltersByName = new Filtering(validFiltersByName, undefined, tr
  */
 export type JobMatcher = (job: JobBaseModel) => boolean;
 
-/** A job's `update_time` has no timezone suffix, but is always UTC; `Date.parse` would otherwise
- * read it as local time, same as any other timezone-less ISO string. */
+/** Reads a time with no timezone as UTC, like the server does (job `update_time`s, typed dates).
+ * `Date.parse` alone would read it as local time. */
 function parseJobTimeMs(updateTime: string): number {
     return Date.parse(/[Zz]$|[+-]\d\d:?\d\d$/.test(updateTime) ? updateTime : `${updateTime}Z`);
 }
@@ -234,14 +234,14 @@ export function jobsFilterParams(
     const updatedAfter = JobsFilters.getFilterValue(filterText, "update_time_gt") as string | undefined;
     if (updatedAfter) {
         params.date_range_min = updatedAfter;
-        const afterMs = Date.parse(updatedAfter);
+        const afterMs = parseJobTimeMs(updatedAfter);
         matchers.push((job) => parseJobTimeMs(job.update_time) >= afterMs);
     }
 
     const updatedBefore = JobsFilters.getFilterValue(filterText, "update_time_lt") as string | undefined;
     if (updatedBefore) {
         params.date_range_max = updatedBefore;
-        const beforeMs = Date.parse(updatedBefore);
+        const beforeMs = parseJobTimeMs(updatedBefore);
         matchers.push((job) => parseJobTimeMs(job.update_time) <= beforeMs);
     }
 
