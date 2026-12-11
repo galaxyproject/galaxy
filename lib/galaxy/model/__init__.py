@@ -5388,12 +5388,11 @@ class DatasetInstance(RepresentById, UsesCreateAndUpdateTime, _HasTable):
 
     def ok_to_edit_metadata(self):
         """
-        Prevent modifying metadata when dataset is queued or running as input/output:
-        return `False` if there exists an associated job that may still read or write it.
+        Return `False` while a job that hasn't finished may still read or write this dataset.
 
-        Copies of a running job's outputs are locked too: when the job finishes, it sets its results
-        on every instance of the output datasets. So is a dataset whose implicit conversion a job
-        reads: editing the dataset clears its conversions, and the job would lose its input.
+        Besides jobs reading or writing this instance, that covers the job creating a copy of it
+        (when the job finishes, it sets its results on every instance of its outputs) and jobs reading
+        one of its implicit conversions (editing the dataset clears them, so the job would lose its input).
         """
 
         def locked_by_job(query, editable_states=Job.metadata_editable_states):
@@ -5411,18 +5410,18 @@ class DatasetInstance(RepresentById, UsesCreateAndUpdateTime, _HasTable):
                     Job.metadata_editable_input_states,
                 ),
                 locked_by_job(select(output_dataset_id).join(Job).where(output_dataset_id == self.id)),
-                # Jobs record the dataset they create on it, so copies are found without scanning them.
+                # The job creating this dataset's file, found through `Dataset.job_id` so copies don't need a scan.
                 locked_by_job(
                     select(Job.id).join(Dataset, Dataset.job_id == Job.id).where(Dataset.id == self.dataset_id)
                 ),
-                # Jobs writing library datasets don't record it, so their outputs are matched through the copies.
+                # Jobs writing library datasets don't set `Dataset.job_id`, so match them through the library copies.
                 locked_by_job(
                     select(Job.id)
                     .join(JobToOutputLibraryDatasetAssociation)
                     .join(LibraryDatasetDatasetAssociation)
                     .where(LibraryDatasetDatasetAssociation.dataset_id == self.dataset_id)
                 ),
-                # A paused job counts too: it can't start once its converted input is cleared.
+                # Jobs reading an implicit conversion; paused ones count, as they can't start once it is cleared.
                 locked_by_job(
                     select(Job.id)
                     .join(JobToInputDatasetAssociation)
