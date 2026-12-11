@@ -512,11 +512,12 @@ sections:
         external services are skipped so that authoring does not depend on
         third-party availability.
 
-      Two endpoints check a draft without saving it:
+      Three endpoints check a draft without saving it:
       `POST /api/unprivileged_tools/build` renders the tool form, which is the
-      quickest way to confirm the input interface is what you intended, and
+      quickest way to confirm the input interface is what you intended,
       `POST /api/unprivileged_tools/runtime_model` returns an OpenAPI model of
-      the tool's inputs.
+      the tool's inputs, and `POST /api/unprivileged_tools/validate` runs the
+      checks that saving runs and returns every problem it finds.
 
       None of this checks that the tool produces *correct results*. A tool that
       validates, lints and runs to completion can still be wrong: a misquoted
@@ -573,6 +574,7 @@ sections:
       | `DELETE /api/unprivileged_tools/{uuid}` | Deactivate a tool. |
       | `POST /api/unprivileged_tools/build?history_id=...` | Render the tool form without saving the tool. |
       | `POST /api/unprivileged_tools/runtime_model` | Return an OpenAPI model of the tool's inputs. |
+      | `POST /api/unprivileged_tools/validate` | Check a tool without saving it; returns every problem found. |
 
       The create payload wraps the YAML document, converted to JSON, in a
       `representation` key. Keeping it in a file avoids complex shell quoting

@@ -1121,6 +1121,15 @@ class BaseDatasetPopulator(BasePopulator):
             f"unprivileged_tools/build?history_id={history_id}", representation, active, hidden, uuid
         )
 
+    def validate_unprivileged_tool(self, representation: Any, assert_ok: bool = True) -> dict[str, Any]:
+        response = self.validate_unprivileged_tool_raw(representation)
+        if assert_ok:
+            assert response.status_code == 200, response.text
+        return response.json()
+
+    def validate_unprivileged_tool_raw(self, representation: Any) -> Response:
+        return self._unprivileged_tool_request("unprivileged_tools/validate", representation)
+
     def build_runtime_model_for_tool(
         self,
         representation: UserToolSource | dict[str, Any],
