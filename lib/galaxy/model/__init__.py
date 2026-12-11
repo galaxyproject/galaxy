@@ -2129,17 +2129,13 @@ class Job(Base, JobLike, UsesCreateAndUpdateTime, Dictifiable, Serializable):
         inp_data.update([(da.name, da.dataset) for da in self.input_library_datasets])
         out_data.update([(da.name, da.dataset) for da in self.output_library_datasets])
 
-        out_collections: dict[str, DatasetCollectionInstance | DatasetCollection]
-        if not exclude_implicit_outputs:
-            out_collections = {
-                obj.name: obj.dataset_collection_instance for obj in self.output_dataset_collection_instances
-            }
-        else:
-            out_collections = {}
-            for obj in self.output_dataset_collection_instances:
-                if obj.name not in out_data:
-                    out_collections[obj.name] = obj.dataset_collection_instance
-                # else this is a mapped over output
+        # A map-over links each of its jobs to its implicit collections, whose elements are the other
+        # jobs' outputs. A job's own part of an implicit collection is in output_dataset_collections.
+        out_collections: dict[str, DatasetCollectionInstance | DatasetCollection] = {
+            obj.name: obj.dataset_collection_instance
+            for obj in self.output_dataset_collection_instances
+            if not obj.dataset_collection_instance.implicit_output_name
+        }
         if exclude_implicit_outputs:
             # Include implicit output dataset collections only when they represent
             # a tool's collection output (name not in out_data). Exclude shared DCs
@@ -9294,6 +9290,11 @@ class DatasetCollectionElement(Base, Dictifiable, Serializable):
         )
         serialization_options.attach_identifier(id_encoder, self, rval)
         element_obj = self.element_object
+        if element_obj is None:
+            raise galaxy.exceptions.InconsistentDatabase(
+                f"Collection element [{self.element_identifier}] has neither a dataset nor a collection, "
+                "rerun the step that created its collection."
+            )
         if isinstance(element_obj, HistoryDatasetAssociation):
             rval["hda"] = element_obj.serialize(id_encoder, serialization_options, for_link=True)
         else:
