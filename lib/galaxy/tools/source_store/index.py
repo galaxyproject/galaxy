@@ -521,14 +521,13 @@ INDEX_CAPABILITIES = (
 # tool_shed.managers.model_cache.hash_model uses — not imported from there,
 # galaxy cannot depend on tool_shed). It changes with any model edit, field
 # descriptions included, so it is stamped for diagnostics and for the Galaxy
-# releases that matched indexes on it, and is not a compatibility check.
+# versions that matched indexes on it, and is not a compatibility check.
 INDEX_SCHEMA_HASH = md5_hash_str(f"{INDEX_SCHEMA_REVISION}:{json.dumps(ToolIndex.model_json_schema())}")
 
 # Capabilities of revision 1 indexes stamped only with INDEX_SCHEMA_HASH, by
-# Galaxy releases that required an exact hash match. Their manifests list fewer
-# capabilities and their index blobs none, and any other hash is a model that
-# never shipped in a release or is no longer readable. The dev entries let a
-# release_26.2 server read a bundle built by dev, ignoring its data inputs.
+# Galaxy versions that required an exact hash match. Their index blobs carry no
+# other stamp. The dev entry lets this Galaxy read a bundle built by dev,
+# ignoring its data inputs.
 _SCHEMA_HASH_CAPABILITIES = {
     # release_26.2
     "c90ca5455dfe48a0179a2e1ea5ae7fe8": (
@@ -537,15 +536,7 @@ _SCHEMA_HASH_CAPABILITIES = {
         "tool-index.panel-items",
         "tool-index.panel-views",
     ),
-    # dev, once ToolDataInput listed collection inputs (28109de0e19), and
-    # after a description edit (957d4bdbf8a)
-    "cd2d9b6a584d1ec7486abf805741b087": (
-        "tool-index.data-inputs",
-        "tool-index.entries-by-version",
-        "tool-index.help-text",
-        "tool-index.panel-items",
-        "tool-index.panel-views",
-    ),
+    # dev
     "eb1929cb8fb4afed1be9f7f5f927abae": (
         "tool-index.data-inputs",
         "tool-index.entries-by-version",
