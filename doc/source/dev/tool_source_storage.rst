@@ -69,15 +69,14 @@ Compatibility changes follow these rules:
   requires every capability it knows, so it rejects an index built without
   the data (and the populator re-parses every tool, which an incremental
   build otherwise skips for unchanged files) rather than serving stale data.
-  ``test_index_schema.py`` pins the schema hash so that every model change
-  prompts this decision.
+  ``test_index_schema_hash_is_pinned`` fails on any model change to prompt
+  this decision. It cannot see a change in how the populator fills a field.
 - Required index fields, removals or renames, type changes and changed
   projection semantics are major index changes: bump
   ``INDEX_SCHEMA_REVISION``, the major part of the ``tool_index`` format.
   SQLite table changes and incompatible stored-source changes increment the
   cohort. Either way, publish a parallel bundle, and never make a major change
-  on a release branch. ``test_index_schema.py`` compares the model with a
-  snapshot of its revision's schema and fails on a change that needs a bump.
+  on a release branch.
 - The exact index schema hash is a diagnostic fingerprint and is not
   compared: it changes with any model edit, field descriptions included.
   Indexes stamped only with a hash, by Galaxy releases that matched bundles

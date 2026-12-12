@@ -9,7 +9,10 @@ app) so they're cheap and pinpoint regressions. Behaviours pinned:
 - pydantic serialization round-trips ``entries_by_version``
 """
 
-from galaxy.tools.source_store.index import ToolIndex
+from galaxy.tools.source_store.index import (
+    INDEX_SCHEMA_HASH,
+    ToolIndex,
+)
 
 
 def test_add_entry_default_picks_highest_packaging_version(index_entry, tool_index):
@@ -146,6 +149,15 @@ def test_iter_entries_yields_each_entry_once(index_entry, tool_index):
 
     assert sorted(entry.version for entry in index.iter_entries()) == ["0.1", "0.2"]
     assert [entry.id for entry in legacy.iter_entries()] == ["old"]
+
+
+def test_index_schema_hash_is_pinned():
+    assert INDEX_SCHEMA_HASH == "c90ca5455dfe48a0179a2e1ea5ae7fe8", (
+        "The ToolIndex model changed. Check whether INDEX_SCHEMA_REVISION or INDEX_CAPABILITIES in "
+        "galaxy/tools/source_store/index.py must change too, then update this hash."
+    )
+    # The hash covers the fields that are read; an excluded field would not be written.
+    assert ToolIndex.model_json_schema(mode="serialization") == ToolIndex.model_json_schema()
 
 
 def test_configured_entry_stays_default_over_newer_storage_only_version(index_entry, tool_index):

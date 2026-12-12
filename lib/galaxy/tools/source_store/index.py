@@ -500,7 +500,7 @@ def _preferred_default(entry: ToolIndexEntry, other: ToolIndexEntry, replace_equ
 # changed meaning or projection ownership. A bump discards every persisted
 # index, so Galaxy servers that load published bundles refuse to start until
 # bundles built by this revision are published; never bump it on a release
-# branch. test_index_schema.py fails on a model change that needs a bump.
+# branch. test_index_schema_hash_is_pinned fails on any model change.
 INDEX_SCHEMA_REVISION = 1
 
 # The data a persisted index holds. Add a capability when readers rely on data
