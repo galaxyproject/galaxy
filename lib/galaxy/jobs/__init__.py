@@ -1256,6 +1256,28 @@ class MinimalJobWrapper(HasResourceParameters):
             if library_attrs["model_class"] == "LibraryFolder" and library_attrs.get("id"):
                 self.app.library_folder_manager.get_for_adding(work_request, library_attrs["id"])
 
+    def _set_new_library_item_permissions(
+        self,
+        work_request: WorkRequestContext,
+        folder: model.LibraryFolder,
+        item: model.LibraryFolder | model.LibraryDataset,
+    ) -> None:
+        # The import creates library items without permissions. Give them the permissions of their folder and the
+        # user's default dataset permissions, as JobContext does for items a job adds to a library in the web session.
+        security_agent = self.app.security_agent
+        security_agent.copy_library_permissions(work_request, folder, item)
+        if isinstance(item, model.LibraryFolder):
+            for sub_folder in item.folders:
+                self._set_new_library_item_permissions(work_request, item, sub_folder)
+            for library_dataset in item.datasets:
+                self._set_new_library_item_permissions(work_request, item, library_dataset)
+        else:
+            ldda = item.library_dataset_dataset_association
+            security_agent.copy_library_permissions(work_request, item, ldda)
+            security_agent.set_all_dataset_permissions(
+                ldda.dataset, security_agent.user_get_default_permissions(work_request.user), new=True
+            )
+
     @property
     def job_io(self) -> JobIO:
         if self._job_io is None:
@@ -2529,6 +2551,10 @@ class MinimalJobWrapper(HasResourceParameters):
                 )
                 self._check_can_add_to_library_folders(job, import_model_store)
                 object_import_tracker = import_model_store.perform_import(history=job.history, job=job)
+                if object_import_tracker.library_items_added_to_existing_folders:
+                    work_request = WorkRequestContext(self.app, user=job.user, galaxy_session=job.galaxy_session)
+                    for folder, item in object_import_tracker.library_items_added_to_existing_folders:
+                        self._set_new_library_item_permissions(work_request, folder, item)
                 # Datasets discovered by the job are created by the import, without permissions.
                 # Precreated outputs (hdas_by_id) got their permissions when the job was created.
                 # Load the new HDAs and their dataset permissions in one go.

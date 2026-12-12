@@ -79,6 +79,7 @@ class GalaxyDataTestConfig(Bunch):
         self.new_file_path = os.path.join(self.data_dir, "tmp")
         self.file_path = os.path.join(self.data_dir, "files")
         self.server_name = "main"
+        self.instance_access_url = kwd.get("instance_access_url")
         self.enable_quotas = False
         self.user_library_import_symlink_allowlist = []
         self.fetch_url_allowlist_ips = []

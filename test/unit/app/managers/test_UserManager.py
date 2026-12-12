@@ -333,10 +333,7 @@ class TestUserManager(BaseTestCase):
             assert subject == "Galaxy Account Activation"
             assert "custom_activation_email_message" in body
             assert "Hello nopassword" in body
-            assert (
-                "{'activation_token': 'activation_token', 'email': Markup('user@nopassword.com'), 'qualified': True}"
-                in body
-            )
+            assert "{'activation_token': 'activation_token', 'email': Markup('user@nopassword.com')}" in body
 
         with patch("galaxy.util.send_mail", side_effect=validate_send_email) as mock_send_mail:
             with patch("galaxy.util.hash_util.new_secure_hash_v2", return_value="activation_token") as mock_hash_util:
@@ -478,7 +475,8 @@ class TestUserManager(BaseTestCase):
             assert to == "user@nopassword.com"
             assert subject == "Galaxy Password Reset"
             assert "reset your Galaxy password" in body
-            assert "{'token': 'reset_token', 'qualified': True}" in body
+            # Without instance_access_url the email carries only the link's path.
+            assert "(fake url): ('/login/start',), {'token': 'reset_token'}" in body
 
         with patch("galaxy.util.send_mail", side_effect=validate_send_email) as mock_send_mail:
             with patch("galaxy.model.secrets.token_hex", return_value="reset_token") as mock_token_hex:
@@ -559,6 +557,54 @@ class TestUserManager(BaseTestCase):
         self.user_manager.update_display_name(user3, "Ada Lovelace")
         assert_user_display_name_is(user2, "Ada Lovelace")
         assert_user_display_name_is(user3, "Ada Lovelace")
+
+    def _reset_email_body(self):
+        self.mock_trans.request.host = "evil.example.net"
+        self.user_manager.create(email="user@nopassword.com", username="nopassword")
+        with patch("galaxy.util.send_mail") as mock_send_mail:
+            with patch("galaxy.model.secrets.token_hex", return_value="reset_token"):
+                assert (
+                    self.user_manager.send_reset_email(
+                        cast("GalaxyWebTransaction", self.trans), {"email": "user@nopassword.com"}
+                    )
+                    is None
+                )
+        return mock_send_mail.call_args.args[3]
+
+    def test_reset_email_uses_instance_access_url(self):
+        self.app.config.instance_access_url = "https://galaxy.example.org/"
+        body = self._reset_email_body()
+        assert "https://galaxy.example.org/login/start?token=reset_token" in body
+        assert "evil.example.net" not in body
+
+    def test_reset_email_without_instance_access_url_sends_path(self):
+        body = self._reset_email_body()
+        assert "(fake url): ('/login/start',), {'token': 'reset_token'}" in body
+        assert "evil.example.net" not in body
+
+    def _activation_email(self):
+        self.mock_trans.request.host = "evil.example.net"
+        self.user_manager.create(email="user@nopassword.com", username="nopassword")
+        with patch("galaxy.util.send_mail") as mock_send_mail:
+            with patch("galaxy.util.hash_util.new_secure_hash_v2", return_value="activation_token"):
+                assert self.user_manager.send_activation_email(self.trans, "user@nopassword.com", "nopassword")
+        return mock_send_mail.call_args.args[3], mock_send_mail.call_args.kwargs["html"]
+
+    def test_activation_email_uses_instance_access_url(self):
+        self.app.config.instance_access_url = "https://galaxy.example.org"
+        body, html = self._activation_email()
+        link = "https://galaxy.example.org/user/activate?activation_token=activation_token&email=user%40nopassword.com"
+        assert link in body
+        assert "at galaxy.example.org)" in body
+        assert 'href="https://galaxy.example.org/user/activate?activation_token=activation_token' in html
+        assert "evil.example.net" not in body + html
+
+    def test_activation_email_without_instance_access_url_sends_path(self):
+        body, html = self._activation_email()
+        assert "(fake url): ('/user/activate',)" in body
+        assert "qualified" not in body + html
+        assert "at this Galaxy server)" in body
+        assert "evil.example.net" not in body + html
 
     def test_get_user_by_identity(self):
         # return None if username/email not found

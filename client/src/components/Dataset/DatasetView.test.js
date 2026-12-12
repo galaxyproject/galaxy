@@ -63,6 +63,9 @@ const failedMetadataDataset = { ...mockDataset, state: "failed_metadata" };
 const uploadingDataset = { ...mockDataset, state: "upload" };
 const runningDataset = { ...mockDataset, state: "running" };
 const pausedDataset = { ...mockDataset, state: "paused" };
+// Detailed datasets (with a peek) are used as stored instead of being fetched again.
+const detailedDataset = { ...mockDataset, peek: "line 1" };
+const purgedDataset = { ...detailedDataset, deleted: true, purged: true };
 // Dataset with preferred visualization
 const h5Dataset = { ...mockDataset, file_ext: "h5" };
 
@@ -392,6 +395,27 @@ describe("DatasetView", () => {
             mockConfig.value = { interactivetools_enable: true };
             const wrapper = await mountDatasetView("explore");
             expect(wrapper.find(".tab-content-panel").text()).not.toContain(EXPLORE_UNAVAILABLE);
+        });
+    });
+
+    describe("Purged datasets", () => {
+        it("disables the edit tab and explains why", async () => {
+            const wrapper = await mountDatasetView("preview", { dataset: purgedDataset });
+
+            const editTab = wrapper.find(".dataset-edit-tab");
+            expect(editTab.attributes("title")).toBe("This dataset has been purged and cannot be edited");
+            // BLink is stubbed, so the disabled prop shows as an attribute rather than as bootstrap's class.
+            expect(editTab.find(".nav-link").attributes("disabled")).toBe("true");
+            expect(wrapper.find("[data-label='Database/Build']").element.tagName).toBe("SPAN");
+        });
+
+        it("keeps the edit tab available for datasets that are not purged", async () => {
+            const wrapper = await mountDatasetView("preview", { dataset: detailedDataset });
+
+            const editTab = wrapper.find(".dataset-edit-tab");
+            expect(editTab.attributes("title")).toBe("Edit dataset attributes and metadata");
+            expect(editTab.find(".nav-link").attributes("disabled")).not.toBe("true");
+            expect(wrapper.find("[data-label='Database/Build']").element.tagName).toBe("A");
         });
     });
 
