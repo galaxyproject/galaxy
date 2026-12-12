@@ -557,10 +557,11 @@ def index_stamp() -> dict[str, Any]:
     }
 
 
-def missing_index_capabilities(capabilities: Iterable[str], schema_hash: str | None) -> list[str]:
-    """The capabilities this Galaxy reads that an index with these stamps lacks."""
+def index_capability_errors(capabilities: Iterable[str], schema_hash: str | None) -> list[str]:
+    """Name the capabilities this Galaxy reads that an index with these stamps lacks."""
     provided = set(capabilities) | set(_SCHEMA_HASH_CAPABILITIES.get(schema_hash or "", ()))
-    return sorted(set(INDEX_CAPABILITIES) - provided)
+    missing = sorted(set(INDEX_CAPABILITIES) - provided)
+    return [f"missing capabilities {missing!r}"] if missing else []
 
 
 def index_stamp_errors(stamp: dict[str, Any]) -> list[str]:
@@ -572,6 +573,5 @@ def index_stamp_errors(stamp: dict[str, Any]) -> list[str]:
     errors = []
     if revision != INDEX_SCHEMA_REVISION:
         errors.append(f"index schema revision {revision!r} != {INDEX_SCHEMA_REVISION}")
-    if missing := missing_index_capabilities(stamp.get("capabilities") or (), schema_hash):
-        errors.append(f"missing capabilities {missing!r}")
+    errors.extend(index_capability_errors(stamp.get("capabilities") or (), schema_hash))
     return errors

@@ -20,9 +20,9 @@ from galaxy.util import RW_R__R__
 from galaxy.version import VERSION
 from .index import (
     INDEX_CAPABILITIES,
+    index_capability_errors,
     INDEX_SCHEMA_HASH,
     INDEX_SCHEMA_REVISION,
-    missing_index_capabilities,
     ToolIndex,
 )
 
@@ -92,9 +92,7 @@ def manifest_compatibility_errors(manifest: ToolSourceStoreManifest, store_name:
     )
     if manifest.formats != expected_formats:
         errors.append(f"formats {manifest.formats.model_dump()} != {expected_formats.model_dump()}")
-    missing_capabilities = missing_index_capabilities(manifest.capabilities, manifest.tool_index_schema_hash)
-    if missing_capabilities:
-        errors.append(f"missing capabilities {missing_capabilities!r}")
+    errors.extend(index_capability_errors(manifest.capabilities, manifest.tool_index_schema_hash))
     return errors
 
 
