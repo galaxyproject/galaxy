@@ -22,6 +22,7 @@ from galaxy.files.models import (
 from galaxy.util import (
     stream_to_open_named_file,
     unicodify,
+    url_without_userinfo,
 )
 from galaxy.util.config_parsers import IpAllowedListEntryT
 
@@ -101,7 +102,7 @@ def split_port(parsed_url: str, url: str) -> tuple[str, int]:
         parsed_url = parsed_url[:idx]
         return (parsed_url, port)
     except Exception:
-        raise RequestParameterInvalidException(f"Could not verify url '{url}'.")
+        raise RequestParameterInvalidException(f"Could not verify url '{url_without_userinfo(url)}'.")
 
 
 def validate_non_local(uri: str, ip_allowlist: list[IpAllowedListEntryT]) -> str:
@@ -114,7 +115,7 @@ def validate_non_local(uri: str, ip_allowlist: list[IpAllowedListEntryT]) -> str
     # Extract hostname component
     parsed_url = urlparse(url).netloc
     if not parsed_url:
-        raise RequestParameterInvalidException(f"Could not verify url '{url}'.")
+        raise RequestParameterInvalidException(f"Could not verify url '{url_without_userinfo(url)}'.")
     # If credentials are in this URL, we need to strip those.
     if parsed_url.count("@") > 0:
         # credentials.
@@ -151,8 +152,8 @@ def validate_non_local(uri: str, ip_allowlist: list[IpAllowedListEntryT]) -> str
     except (socket.gaierror, UnicodeError) as e:
         # UnicodeError covers idna codec failures (e.g. empty DNS labels in hosts like '...' or '..example.com')
         # which are not wrapped as socket.gaierror.
-        log.debug("Could not resolve url '%s': '%s'", url, e)
-        raise RequestParameterInvalidException(f"Could not verify url '{url}'.")
+        log.debug("Could not resolve url '%s': '%s'", url_without_userinfo(url), e)
+        raise RequestParameterInvalidException(f"Could not verify url '{url_without_userinfo(url)}'.")
     # Get the IP addresses that this entry resolves to (uniquely)
     # We drop:
     #   AF_* family: It will resolve to AF_INET or AF_INET6, getaddrinfo(3) doesn't even mention AF_UNIX,

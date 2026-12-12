@@ -31,9 +31,11 @@ from galaxy.files.uris import (
 )
 from galaxy.util import (
     in_directory,
+    mask_userinfo_fragments,
     safe_contains,
     safe_makedirs,
     safe_relpath,
+    url_without_userinfo,
 )
 from galaxy.util.bunch import Bunch
 from galaxy.util.compression_utils import CompressedFile
@@ -598,8 +600,12 @@ def _has_src_to_path(
                 metadata_out=source_metadata,
             )
         except Exception as e:
+            shown_url = url_without_userinfo(url)
+            # The http file source quotes the URL, userinfo included, when it has unencoded characters.
+            # Other errors can quote part of the userinfo, e.g. urllib's "nonnumeric port: 'secret@host'".
+            reason = mask_userinfo_fragments(str(e).replace(url, shown_url), url)
             # Reason before URL: the HDA info column keeps only the first 255 characters.
-            raise Exception(f"Failed to fetch url: {str(e)} ({url})") from e
+            raise Exception(f"Failed to fetch url: {reason} ({shown_url})") from e
 
         if not is_dataset:
             # Actual target dataset will validate and put results in dict
