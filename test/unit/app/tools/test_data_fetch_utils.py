@@ -1,4 +1,5 @@
 import json
+from dataclasses import dataclass
 from datetime import (
     datetime,
     timedelta,
@@ -8,6 +9,8 @@ from typing import (
     Any,
     cast,
 )
+
+import pytest
 
 from galaxy.model import User
 from galaxy.tools.actions.upload import FetchUploadToolAction
@@ -105,3 +108,43 @@ def test_fetch_upload_action_reports_referenced_file_source_uris():
     assert list(action.iter_referenced_file_source_uris({"request_json": json.dumps(request)})) == [
         "gxfiles://source/input"
     ]
+
+
+@pytest.mark.parametrize(
+    "client_request",
+    [
+        pytest.param({"targets": []}, id="client-sends-no-value"),
+        pytest.param({"targets": [], "max_parallel_downloads": 7}, id="client-value-is-replaced"),
+    ],
+)
+def test_fetch_upload_action_sets_max_parallel_downloads_from_config(client_request):
+    action = FetchActionRecordingJobRequest()
+    trans = FakeTrans(app=FakeApp(config=FakeConfig(fetch_url_max_parallel_downloads=3)))
+
+    action._setup_job(None, cast(Any, trans), {"request_json": json.dumps(client_request)}, [], None, None)
+
+    assert action.job_request == {"targets": [], "max_parallel_downloads": 3}
+
+
+@dataclass
+class FakeConfig:
+    fetch_url_max_parallel_downloads: int
+
+
+@dataclass
+class FakeApp:
+    config: FakeConfig
+
+
+@dataclass
+class FakeTrans:
+    app: FakeApp
+
+
+class FetchActionRecordingJobRequest(ConcreteFetchUploadToolAction):
+    """Records the request the job would get instead of creating the job."""
+
+    job_request: dict[str, Any] | None = None
+
+    def _create_job(self, trans, incoming, *args, **kwargs):
+        self.job_request = json.loads(incoming["request_json"])

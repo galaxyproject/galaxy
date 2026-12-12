@@ -4341,6 +4341,29 @@
 :Type: str
 
 
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+``fetch_url_max_parallel_downloads``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+:Description:
+    Maximum number of http(s) and ftp URLs of one fetch request target
+    (for example the elements of a collection uploaded from URLs) that
+    a data fetch job downloads at the same time. URLs uploaded as
+    separate datasets from the upload dialog each get their own job,
+    which this option does not affect. The default of 1 downloads them
+    one after another. Values above 8 are treated as 8; 2 to 4 is a
+    reasonable choice for larger servers. Parallel downloads shorten
+    the wait when the remote host is not the bottleneck. All users of
+    a server share its IP address, so against a host that throttles
+    per IP address they only give one job a larger share. Each fetch
+    job opens up to this many connections, so the total is this value
+    multiplied by the number of fetch jobs running at once; limit
+    those with job concurrency limits for the __DATA_FETCH__ tool or,
+    when fetches run in Celery, with celery_user_concurrency_limit.
+:Default: ``1``
+:Type: int
+
+
 ~~~~~~~~~~~~~~~~~~~~
 ``enable_beta_gdpr``
 ~~~~~~~~~~~~~~~~~~~~
