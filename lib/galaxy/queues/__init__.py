@@ -102,9 +102,7 @@ def connection_from_url(url: str) -> Connection:
     ``sqlalchemy+`` URLs use Galaxy's SQLAlchemy transport, which ends failed
     transactions instead of holding their locks and pooled connections.
     """
-    if url.startswith(sqlalchemy_transport.URL_PREFIX):
-        return Connection(url[len(sqlalchemy_transport.URL_PREFIX) :], transport=sqlalchemy_transport.Transport)
-    return Connection(url)
+    return Connection(sqlalchemy_transport.kombu_url(url))
 
 
 def connection_from_config(config) -> Connection | None:

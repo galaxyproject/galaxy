@@ -22,7 +22,10 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
 
-from kombu.transport import sqlalchemy as kombu_sqlalchemy
+from kombu.transport import (
+    sqlalchemy as kombu_sqlalchemy,
+    TRANSPORT_ALIASES,
+)
 from sqlalchemy import event
 from sqlalchemy.engine import Engine
 from sqlalchemy.engine.interfaces import DBAPIConnection
@@ -36,6 +39,12 @@ from sqlalchemy.pool import ConnectionPoolEntry
 log = logging.getLogger(__name__)
 
 URL_PREFIX = "sqlalchemy+"
+# kombu takes the transport name from a URL up to its first "+", and
+# ``Connection.clone()`` keeps that prefix. A Galaxy URL starting with
+# ``sqlalchemy+`` therefore gets this alias instead. Passing the class as
+# ``transport=`` does not work: kombu would split a database URL such as
+# ``postgresql+psycopg://`` again and look for a ``postgresql`` transport.
+TRANSPORT_ALIAS = "galaxy_sqlalchemy"
 
 
 def _rollback_on_checkin(dbapi_connection: DBAPIConnection | None, connection_record: ConnectionPoolEntry) -> None:
@@ -104,3 +113,13 @@ class Channel(kombu_sqlalchemy.Channel):  # type: ignore[misc,unused-ignore]  # 
 
 class Transport(kombu_sqlalchemy.Transport):  # type: ignore[misc,unused-ignore]  # kombu < 5.7 is untyped
     Channel = Channel
+
+
+TRANSPORT_ALIASES.setdefault(TRANSPORT_ALIAS, f"{__name__}:Transport")
+
+
+def kombu_url(url: str) -> str:
+    """Return ``url`` with a ``sqlalchemy+`` prefix changed to select this transport."""
+    if url.startswith(URL_PREFIX):
+        return f"{TRANSPORT_ALIAS}+{url[len(URL_PREFIX) :]}"
+    return url
