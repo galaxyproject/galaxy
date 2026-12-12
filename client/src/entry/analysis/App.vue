@@ -146,6 +146,15 @@ function isInIframe(): boolean {
 const inIframe = isInIframe();
 const embeddedQuery = useRouteQueryBool("embed");
 const embedded = computed(() => embeddedQuery.value || inIframe);
+watch(
+    () => embedded.value && chatStore.chatPlugin,
+    (plugin) => {
+        if (plugin) {
+            chatStore.agentSilent();
+        }
+    },
+    { immediate: true },
+);
 const historyStore = useHistoryStore();
 if (!embedded.value) {
     historyStore.startWatchingHistory();

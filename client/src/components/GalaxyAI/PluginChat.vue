@@ -82,9 +82,9 @@ function dockTo(location: "right" | "bottom") {
             </Heading>
             <ChatActions :source="props.source" @dock-to="dockTo" />
         </div>
-        <GAlert v-if="agentState === 'failed'" class="m-2" variant="danger" show>
-            The AI chat did not start. Reload the page to try again. If it still does not start, ask your administrator
-            to check the chat plugin.
+        <GAlert v-if="agentState === 'failed'" class="plugin-chat-alert" variant="danger" show>
+            The AI chat did not start. Reload Galaxy in its own tab to try again. If it still does not start, ask your
+            administrator to check the chat plugin.
         </GAlert>
         <div ref="body" class="plugin-chat-body" />
     </div>
@@ -122,6 +122,10 @@ function dockTo(location: "right" | "bottom") {
 
 .plugin-chat-docked .plugin-chat-header {
     padding: 0.5rem 0.75rem;
+}
+
+.plugin-chat-alert {
+    margin: 0.5rem;
 }
 
 .plugin-chat-body {
