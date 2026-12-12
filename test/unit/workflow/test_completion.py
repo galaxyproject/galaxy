@@ -1,18 +1,27 @@
 """Unit tests for workflow completion detection logic."""
 
+import re
 from typing import cast
 
 import pytest
+from sqlalchemy import select
 
 from galaxy import model
 from galaxy.app_unittest_utils.galaxy_mock import MockApp
+from galaxy.managers.notification import (
+    MessageEmailNotificationTemplateBuilder,
+    NotificationManager,
+    TemplateFormats,
+)
 from galaxy.managers.workflow_completion import WorkflowCompletionManager
+from galaxy.model.scoped_session import galaxy_scoped_session
 from galaxy.schema.invocation import (
     InvocationState,
     InvocationStepState,
 )
 from galaxy.schema.schema import JobState
 from galaxy.structured_app import MinimalManagerApp
+from galaxy.workflow.completion_hooks.notification import SendNotificationHook
 
 
 class TestWorkflowInvocationStepIsComplete:
@@ -372,3 +381,35 @@ class TestMarkHookExecuted:
         assert manager.is_hook_executed(invocation_id, "send_notification")
         stored = manager.get_completion(invocation_id)
         assert stored and stored.hooks_executed == ["export_to_file_source", "send_notification"]
+
+
+class TestSendNotificationHook:
+    @pytest.mark.parametrize(
+        "instance_access_url, expected_url",
+        [
+            ("https://galaxy.example.org/", "https://galaxy.example.org"),
+            (None, "http://galaxy-internal:8080"),
+        ],
+    )
+    def test_email_links(self, instance_access_url, expected_url):
+        app = cast(MinimalManagerApp, MockApp())
+        app.config.instance_access_url = instance_access_url
+        app.config.galaxy_infrastructure_url = "http://galaxy-internal:8080"
+        session = app.model.context
+        app.notification_manager = NotificationManager(cast(galaxy_scoped_session, session), app.config)
+        user = model.User(email="user@example.org", username="user", password="password")
+        invocation = model.WorkflowInvocation()
+        invocation.history = model.History(user=user)
+        invocation.workflow = model.Workflow()
+        invocation.state = InvocationState.COMPLETED.value
+        completion = model.WorkflowInvocationCompletion(workflow_invocation=invocation, job_state_summary={"ok": 1})
+        session.add_all([invocation, completion])
+        session.commit()
+
+        SendNotificationHook(app).execute(completion)
+
+        notification = session.scalars(select(model.Notification)).one()
+        email = MessageEmailNotificationTemplateBuilder(app.config, notification, user).get_body(TemplateFormats.TXT)
+        assert set(re.findall(r"https?://[^/\s]+", email)) == {expected_url}
+        assert f"{expected_url}/workflows/invocations/{app.security.encode_id(invocation.id)}" in email
+        assert f"{expected_url}/user/notifications" in email
