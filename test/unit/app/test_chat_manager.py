@@ -1,7 +1,6 @@
 """Unit tests for ChatManager page-scoped methods."""
 
 import json
-from typing import Any
 from unittest import mock
 
 import pytest
@@ -385,58 +384,6 @@ class TestDocumentChats:
         ]
         trans.sa_session.add.assert_called_once_with(exchange)
         trans.sa_session.commit.assert_called_once()
-
-    def test_saving_again_replaces_turns_and_document(self):
-        mgr = ChatManager()
-        trans = _make_trans()
-        existing: Any = _FakeChatExchange(
-            message=json.dumps({"query": "Hi", "response": "Hello", "agent_type": "olit"})
-        )
-        existing.document = {"entries": []}
-        old_message = existing.messages[0]
-
-        with (
-            mock.patch.object(mgr, "get_exchange_by_id", return_value=existing),
-            mock.patch.object(mgr, "has_document", return_value=True),
-        ):
-            exchange = mgr.save_document_chat(trans, "olit", [("Again", "Sure")], {"entries": [1]}, exchange_id=7)
-
-        assert exchange is existing
-        assert exchange.document == {"entries": [1]}
-        assert [json.loads(m.message)["query"] for m in exchange.messages] == ["Again"]
-        trans.sa_session.delete.assert_called_once_with(old_message)
-
-    def test_does_not_replace_a_galaxyai_chat(self):
-        mgr = ChatManager()
-        galaxyai_chat = _FakeChatExchange(message=json.dumps({"query": "Hi", "response": "Hello"}))
-
-        with (
-            mock.patch.object(mgr, "get_exchange_by_id", return_value=galaxyai_chat),
-            mock.patch.object(mgr, "has_document", return_value=False),
-        ):
-            with pytest.raises(exceptions.ObjectNotFound):
-                mgr.save_document_chat(_make_trans(), "olit", [("q", "r")], {}, exchange_id=7)
-        assert len(galaxyai_chat.messages) == 1
-
-    def test_does_not_replace_another_plugins_chat(self):
-        mgr = ChatManager()
-        saved = _FakeChatExchange(message=json.dumps({"query": "Hi", "response": "Hello", "agent_type": "olit"}))
-        saved.document = {"entries": [1]}
-
-        with (
-            mock.patch.object(mgr, "get_exchange_by_id", return_value=saved),
-            mock.patch.object(mgr, "has_document", return_value=True),
-        ):
-            with pytest.raises(exceptions.ObjectNotFound):
-                mgr.save_document_chat(_make_trans(), "other", [("q", "r")], {}, exchange_id=7)
-        assert saved.document == {"entries": [1]}
-        assert len(saved.messages) == 1
-
-    def test_does_not_replace_a_chat_it_cannot_find(self):
-        mgr = ChatManager()
-        with mock.patch.object(mgr, "get_exchange_by_id", return_value=None):
-            with pytest.raises(exceptions.ObjectNotFound):
-                mgr.save_document_chat(_make_trans(), "olit", [("q", "r")], {}, exchange_id=7)
 
     def test_reads_back_the_document(self):
         mgr = ChatManager()

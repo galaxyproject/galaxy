@@ -15,7 +15,9 @@ from pydantic_ai.messages import (
 )
 from sqlalchemy import (
     and_,
+    delete,
     select,
+    update,
 )
 from sqlalchemy.exc import (
     MultipleResultsFound,
@@ -245,21 +247,31 @@ class ChatManager:
             )
         if exchange_id is None:
             chat_exchange = ChatExchange(user=trans.user)
+            chat_exchange.document = document
             trans.sa_session.add(chat_exchange)
         else:
+            first = trans.sa_session.scalar(
+                select(ChatExchangeMessage.message)
+                .where(ChatExchangeMessage.chat_exchange_id == exchange_id)
+                .order_by(ChatExchangeMessage.id)
+                .limit(1)
+            )
+            if (
+                not self.has_document(trans, exchange_id)
+                or self.responder_agent_type(json.loads(first) if first else {}) != agent_type
+            ):
+                raise exceptions.ObjectNotFound("This chat was not saved by this chat plugin.")
             trans.sa_session.execute(
-                select(ChatExchange.id)
-                .where(and_(ChatExchange.id == exchange_id, ChatExchange.user_id == trans.user.id))
-                .with_for_update()
+                update(ChatExchange)
+                .where(ChatExchange.id == exchange_id)
+                .values(document=document)
+                .execution_options(synchronize_session=False)
+            )
+            trans.sa_session.execute(
+                delete(ChatExchangeMessage).where(ChatExchangeMessage.chat_exchange_id == exchange_id)
             )
             chat_exchange = self.get_document_chat(trans, exchange_id)
-            first = json.loads(chat_exchange.messages[0].message) if chat_exchange.messages else {}
-            if not self.has_document(trans, exchange_id) or self.responder_agent_type(first) != agent_type:
-                raise exceptions.ObjectNotFound("This chat was not saved by this chat plugin.")
-            for message in list(chat_exchange.messages):
-                trans.sa_session.delete(message)
-            chat_exchange.messages = []
-        chat_exchange.document = document
+            trans.sa_session.expire(chat_exchange, ["messages"])
         for query, response in turns:
             content = json.dumps({"query": query, "response": response, "agent_type": agent_type})
             chat_exchange.messages.append(ChatExchangeMessage(message=content))

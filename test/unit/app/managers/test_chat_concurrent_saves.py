@@ -17,7 +17,6 @@ from galaxy.managers.context import ProvidesUserContext
 from galaxy.model.unittest_utils.model_testing_utils import (  # noqa: F401 - url is a fixture we have to import explicitly
     create_and_drop_database,
     disposing_engine,
-    requires_postgres,
     url,
 )
 
@@ -49,6 +48,9 @@ def _trans(session: Session, user_id: int) -> ProvidesUserContext:
 
 
 def _wait_until_blocked(engine: Engine, thread: threading.Thread) -> None:
+    if engine.dialect.name == "sqlite":
+        time.sleep(1)
+        return
     deadline = time.monotonic() + 30
     with engine.connect() as conn:
         while time.monotonic() < deadline:
@@ -78,7 +80,6 @@ def _run_in_thread(target) -> tuple[threading.Thread, list[Exception]]:
     return thread, errors
 
 
-@requires_postgres
 @pytest.mark.filterwarnings("ignore:DELETE statement on table:sqlalchemy.exc.SAWarning")
 def test_concurrent_saves_keep_document_and_messages_together(engine):
     with Session(engine, autoflush=False) as session:
