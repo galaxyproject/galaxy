@@ -2283,6 +2283,32 @@ steps:
         editor.comment.freehand_comment.wait_for_absent()
 
     @selenium_test
+    def test_editor_comment_color_selector(self):
+        editor = self.components.workflow_editor
+
+        self.workflow_create_new(annotation="simple workflow")
+        self.sleep_for(self.wait_types.UX_RENDER)
+
+        canvas = editor.canvas_body.wait_for_visible()
+
+        for tool, comment in (
+            ("text_comment", editor.comment.text_comment),
+            ("markdown_comment", editor.comment.markdown_comment),
+            ("frame_comment", editor.comment.frame_comment),
+        ):
+            editor.tool_bar.tool(tool=tool).wait_for_and_click()
+            self.mouse_drag(from_element=canvas, from_offset=(-100, -100), to_offset=(300, 200))
+            self.send_keys_to_page("Hello World")
+
+            # pick a color from the comment's own selector, not the toolbar's
+            editor.comment.color_button.wait_for_and_click()
+            editor.comment.color(color="pink").wait_for_and_click()
+            editor.comment.color_selected(color="pink").wait_for_visible()
+
+            editor.comment.delete.wait_for_and_click()
+            comment.wait_for_absent()
+
+    @selenium_test
     def test_editor_snapping(self):
         editor = self.components.workflow_editor
         self.workflow_create_new(annotation="simple workflow")
