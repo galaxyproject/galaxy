@@ -493,6 +493,8 @@ storage_dashboard:
     refresh_disk_usage: '#refresh-disk-usage'
     explore_usage_link: '[data-description="explore-storage card"] button'
     source_label: '.storage-source-label'
+    ai_usage_heading: '#ai-usage-heading'
+    ai_usage_daily_table: '[data-test-id="inference-daily-table"]'
 
   # Free up disk space; review_link/no_items take a cleanup id (e.g. deleted_datasets), the rest are the shared dialogs
   cleanup:
@@ -1823,10 +1825,18 @@ admin:
       toolshed: '#admin-link-toolshed'
       users: '#admin-link-users'
       quotas: '#admin-link-quotas'
+      inference_usage: '#admin-link-inference-usage'
       groups: '#admin-link-groups'
       roles: '#admin-link-roles'
       impersonate: '#admin-link-impersonate'
       allowlist: '#admin-link-allowlist'
+
+  inference_usage:
+    selectors:
+      table: '[data-test-id="admin-inference-usage-table"]'
+      row_for_email:
+        type: xpath
+        selector: "//div[@data-test-id='admin-inference-usage-table']//tr[td[contains(., '${email}')]]"
 
   selectors:
     activity: '#activity-admin'

@@ -22,8 +22,10 @@ from pydantic import Field
 from galaxy.config import GalaxyAppConfiguration
 from galaxy.exceptions import (
     ConfigurationError,
+    InsufficientPermissionsException,
     MessageException,
     ObjectNotFound,
+    TooManyRequestsException,
 )
 from galaxy.managers.agents import AgentService
 from galaxy.managers.chat import ChatManager
@@ -31,6 +33,7 @@ from galaxy.managers.configuration import ensure_llm_api_configured
 from galaxy.managers.context import (
     ProvidesUserContext,
 )
+from galaxy.managers.inference import AGENT
 from galaxy.managers.jobs import JobManager
 from galaxy.managers.markdown_util import ready_galaxy_markdown_for_export
 from galaxy.managers.workflows import WorkflowsManager
@@ -72,28 +75,15 @@ except ImportError:
     WorkflowReportAgent = None  # type: ignore[assignment,misc,unused-ignore]
 
 # Import pydantic-ai components (required dependency)
-from pydantic_ai import Agent
 from pydantic_ai.exceptions import (
     ModelHTTPError,
     UnexpectedModelBehavior,
 )
 
-# Keep OpenAI as a fallback option
-try:
-    import openai
-    from openai import AsyncOpenAI
-except ImportError:
-    openai = None  # type: ignore[assignment]
-    AsyncOpenAI = None  # type: ignore[assignment,misc]
-
 log = logging.getLogger(__name__)
 
 
 router = Router(tags=["chat"])
-
-DEFAULT_PROMPT = """
-Please only say that something went wrong when configuring the ai prompt in your response.
-"""
 
 JobIdQueryParam = Annotated[
     DecodedDatabaseIdField | None,
@@ -251,10 +241,7 @@ class ChatAPI:
                 result["response"] = agent_response.content
                 result["agent_response"] = agent_response
             else:
-                self._ensure_ai_configured()
-                context_type = query_context.get("context_type") if isinstance(query_context, dict) else None
-                answer = await self._get_ai_response(query_text, trans, context_type)
-                result["response"] = answer
+                raise ConfigurationError("AI agent system is not available.")
 
             if job:
                 exchange = await anyio.to_thread.run_sync(
@@ -304,6 +291,8 @@ class ChatAPI:
 
             result["processing_time"] = time.time() - start_time
 
+        except (InsufficientPermissionsException, TooManyRequestsException):
+            raise
         except Exception as e:
             log.error(f"Error getting AI response: {e}")
             result["response"] = "Sorry, there was an error processing your query. Please try again later."
@@ -421,6 +410,7 @@ class ChatAPI:
         if not HAS_AGENTS:
             raise ConfigurationError("AI agent system is not available.")
         assert WorkflowReportAgent is not None
+        await self.agent_service.inference_governance.admit(user, AGENT, WorkflowReportAgent.agent_type)
 
         stored = self.workflow_manager.get_stored_accessible_workflow(trans, workflow_id, by_stored_id=not instance)
         if not stored:
@@ -438,6 +428,8 @@ class ChatAPI:
             raise MessageException(f"AI model error ({e.status_code}): {body_msg}")
         except UnexpectedModelBehavior as e:
             raise MessageException(f"AI model returned an unexpected response: {e}")
+        except TooManyRequestsException:
+            raise
         except Exception as e:
             raise MessageException(f"Failed to generate workflow report: {e}")
 
@@ -502,67 +494,6 @@ class ChatAPI:
             except (json.JSONDecodeError, AttributeError):
                 log.debug("Skipping malformed chat exchange %s", exchange.id)
         return history
-
-    def _ensure_ai_configured(self):
-        """Ensure AI is configured"""
-        if self.config.ai_api_key is None:
-            raise ConfigurationError("AI API key is not configured for this instance.")
-
-    async def _get_ai_response(self, query: str, trans: ProvidesUserContext, context_type: str | None = None) -> str:
-        """Get response from AI using pydantic-ai Agent"""
-        system_prompt = self._get_system_prompt()
-        username = trans.user.username if trans.user else "Anonymous User"
-
-        try:
-            # Use pydantic-ai Agent for the response
-            model_name = f"openai:{self.config.ai_model}"
-            full_system_prompt = f"{system_prompt}\n\nYou will address the user as {username}"
-            agent: Agent[None, str] = Agent(model_name, system_prompt=full_system_prompt)
-
-            # Get response from the agent (async)
-            result = await agent.run(query)
-            return result.output
-        except UnexpectedModelBehavior as e:
-            log.error(f"Unexpected model behavior: {e}")
-            return "Sorry, there was an unexpected response from the AI model. Please try again."
-        except Exception as e:
-            log.error(f"Error using pydantic-ai Agent: {e}")
-            # Try fallback to direct OpenAI if available
-            if openai is not None:
-                return await self._call_openai_directly(query, system_prompt, username)
-            raise
-
-    async def _call_openai_directly(self, query: str, system_prompt: str, username: str) -> str:
-        """Direct OpenAI API call as fallback"""
-        try:
-            messages: list[dict[str, str]] = [
-                {"role": "system", "content": system_prompt},
-                {
-                    "role": "system",
-                    "content": f"You will address the user as {username}",
-                },
-                {"role": "user", "content": query},
-            ]
-            client = AsyncOpenAI()
-            response = await client.chat.completions.create(
-                model=self.config.ai_model,
-                messages=messages,  # type: ignore[arg-type]
-            )
-            return response.choices[0].message.content or ""
-        except openai.APIConnectionError:
-            log.exception("OpenAI API Connection Error")
-            raise ConfigurationError("An error occurred while connecting to OpenAI.")
-        except openai.RateLimitError as e:
-            # Rate limit exceeded
-            log.exception(f"A 429 status code was received; OpenAI rate limit exceeded.: {e}")
-            raise
-        except Exception as e:
-            log.error(f"Error calling OpenAI: {e}")
-            raise ConfigurationError("An error occurred while communicating with the AI service.")
-
-    def _get_system_prompt(self) -> str:
-        """Get the system prompt for the AI"""
-        return self.config.chat_prompts.get("tool_error", DEFAULT_PROMPT)
 
     async def _get_agent_response(
         self,

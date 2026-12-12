@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { BProgress, BProgressBar } from "bootstrap-vue";
-import { computed, ref } from "vue";
+import { computed } from "vue";
 
 import { useQuotaSourceNames } from "@/composables/quotaSourceNames";
 import localize from "@/utils/localization";
@@ -13,18 +13,36 @@ interface QuotaUsageBarProps {
     compact?: boolean;
     /** Name the default source too, as when it is shown among others */
     showDefaultSourceName?: boolean;
+    /** Heading level for the source label when not embedded (usage uses the next level) */
+    headingLevel?: 2 | 3 | 4 | 5;
+    /** Localized text after the percentage value, e.g. "% of daily budget used" */
+    percentUsedText?: string;
+    /** Localized suffix after the source name in the progress bar aria-label */
+    progressBarLabel?: string;
+    resolveSourceName?: (sourceLabel: string | null) => string;
 }
 
 const props = withDefaults(defineProps<QuotaUsageBarProps>(), {
     embedded: false,
     compact: false,
     showDefaultSourceName: false,
+    headingLevel: 2,
+    percentUsedText: undefined,
+    progressBarLabel: undefined,
+    resolveSourceName: undefined,
 });
 
 const { quotaSourceName } = useQuotaSourceNames();
-const sourceName = computed(() => quotaSourceName(props.quotaUsage.rawSourceLabel));
+const sourceName = computed(() =>
+    props.resolveSourceName
+        ? props.resolveSourceName(props.quotaUsage.rawSourceLabel)
+        : quotaSourceName(props.quotaUsage.rawSourceLabel),
+);
 
-const percentOfDiskQuotaUsedText = ref(localize("% of disk quota used"));
+const percentOfQuotaUsedText = computed(() => props.percentUsedText ?? localize("% of disk quota used"));
+const progressAriaLabel = computed(
+    () => `${sourceName.value} ${props.progressBarLabel ?? localize("disk quota used")}`,
+);
 
 const isDefaultQuota = computed(() => {
     return props.quotaUsage.rawSourceLabel === null;
@@ -48,11 +66,11 @@ const progressVariant = computed(() => {
 });
 
 const sourceTag = computed(() => {
-    return props.embedded ? "div" : "h2";
+    return props.embedded ? "div" : `h${props.headingLevel}`;
 });
 
 const usageTag = computed(() => {
-    return props.embedded ? "div" : "h3";
+    return props.embedded ? "div" : `h${Math.min(props.headingLevel + 1, 6)}`;
 });
 
 defineExpose({
@@ -83,13 +101,10 @@ defineExpose({
             <span v-if="quotaHasLimit"> of {{ quotaUsage.niceQuota }}</span> used
         </component>
         <span v-if="quotaHasLimit && !compact" class="quota-percent-text" :data-quota-percent="quotaUsage.quotaPercent">
-            {{ quotaUsage.quotaPercent }}{{ percentOfDiskQuotaUsedText }}
+            {{ quotaUsage.quotaPercent }}{{ percentOfQuotaUsedText }}
         </span>
         <BProgress v-if="quotaHasLimit || !(embedded || compact)" max="100">
-            <BProgressBar
-                :value="quotaUsage.quotaPercent"
-                :variant="progressVariant"
-                :aria-label="`${sourceName} disk quota used`" />
+            <BProgressBar :value="quotaUsage.quotaPercent" :variant="progressVariant" :aria-label="progressAriaLabel" />
         </BProgress>
     </div>
 </template>

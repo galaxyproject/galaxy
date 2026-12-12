@@ -48,6 +48,7 @@ from galaxy.config import GalaxyAppConfiguration
 from galaxy.exceptions import ObjectNotFound
 from galaxy.managers.agents import AgentService
 from galaxy.managers.chat import ChatManager
+from galaxy.managers.inference import InferenceGovernance
 from galaxy.model.base import ModelMapping
 from galaxy.schema.agents import AgentResponse
 from galaxy.schema.fields import Security
@@ -175,6 +176,7 @@ def galaxy_api(app, routers: list[APIRouter], services: dict[type, object] | Non
             anonymous=False,
             user=USER,
             user_is_admin=False,
+            galaxy_session=None,
             sa_session=app.model.session,
             app=SimpleNamespace(config=SimpleNamespace(fetch_url_allowlist_ips=parse_allowlist_ips(["127.0.0.1"]))),
         )
@@ -599,6 +601,13 @@ async def test_proxy_gives_its_slot_up_while_it_waits_for_the_upstream(gx_app, t
 
 
 async def test_plugin_chat_gives_its_slot_up_while_it_waits_for_the_model(gx_app, thread_limit):
+    async def admit(user, kind, service, model=None):
+        pass
+
+    async def record(*args, **kwargs):
+        pass
+
+    governance = SimpleNamespace(admit=admit, record=record, model_name=lambda service: "model")
     app = gx_app(pool_size=3)  # a single slot
     app.visualizations_registry = SimpleNamespace(
         get_plugin=lambda name: SimpleNamespace(config={"specs": {"ai_prompt": "Help with notebooks."}})
@@ -613,7 +622,7 @@ async def test_plugin_chat_gives_its_slot_up_while_it_waits_for_the_model(gx_app
 
     async with slow_upstream(json.dumps(completion).encode(), "application/json") as (url, asked, answer):
         config = SimpleNamespace(inference_services=None, ai_model="model", ai_api_key="key", ai_api_base_url=url)
-        api = galaxy_api(app, [plugins.router], {GalaxyAppConfiguration: config})
+        api = galaxy_api(app, [plugins.router], {GalaxyAppConfiguration: config, InferenceGovernance: governance})
         api.state.limiter = limiter
         async with client(api) as http:
             reply, response = await asyncio.gather(

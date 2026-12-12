@@ -19,9 +19,11 @@ and emits comparison reports.
     export GALAXY_TEST_ENABLE_LIVE_LLM=1
 """
 
+import asyncio
 import json
 import os
 import re
+from functools import partial
 from types import SimpleNamespace
 from typing import (
     Any,
@@ -68,6 +70,7 @@ from galaxy.agents import (
 from galaxy.agents.base import (
     truncate_message_history,
     truncate_middle,
+    UsageRecordingModel,
 )
 from galaxy.agents.custom_tool import (
     CritiqueReport,
@@ -76,6 +79,7 @@ from galaxy.agents.custom_tool import (
 from galaxy.agents.registry import build_default_registry
 from galaxy.agents.tools import SimplifiedToolRecommendationResult
 from galaxy.managers.agents import AgentService
+from galaxy.managers.inference import InferenceGovernance
 from galaxy.tool_util.deps.mulled.recommend import (
     ContainerRecommendation,
     MatchQuality,
@@ -102,7 +106,10 @@ from galaxy.agents.page_assistant import (
     FullReplacementEdit,
     SectionPatchEdit,
 )
-from galaxy.exceptions import ConfigurationError
+from galaxy.exceptions import (
+    ConfigurationError,
+    TooManyRequestsException,
+)
 from galaxy.gtn.search import (
     FAQResult,
     SearchResult,
@@ -204,6 +211,8 @@ class TestAgentUnitMocked:
         self.mock_config.ai_api_key = "test-key"
         self.mock_config.ai_model = "llama-4-scout"
         self.mock_config.ai_api_base_url = "http://localhost:4000/v1/"
+        self.mock_config.ai_user_daily_token_budget = 0
+        self.mock_config.ai_group_daily_token_budgets = None
         # Point at the shipped capability sample so _supports_structured_output
         # exercises the real table rather than the built-in fallback.
         self.mock_config.agent_model_capabilities_file = os.path.join(
@@ -266,6 +275,71 @@ class TestAgentUnitMocked:
         # Test custom default value
         assert router_agent._get_agent_config("temperature", 0.5) == 0.5
         assert router_agent._get_agent_config("max_tokens", 1500) == 1500
+
+    def test_user_attribution(self):
+        self.mock_trans.security.encode_id.return_value = "encoded_user_id"
+        self.mock_config.inference_services = None
+        assert QueryRouterAgent(self.deps)._get_model().settings is None
+        self.mock_config.inference_services = {"default": {"user_attribution_enabled": True}}
+        assert QueryRouterAgent(self.deps)._get_model().settings == {"openai_user": "encoded_user_id"}
+        self.mock_trans.security.encode_id.assert_called_with(1)
+
+    def test_usage_recording_model(self):
+        recorded = []
+
+        async def record_usage(*args):
+            recorded.append(args)
+
+        self.deps.record_usage = record_usage
+        model = QueryRouterAgent(self.deps)._get_model()
+        assert isinstance(model, UsageRecordingModel)
+
+        def fail(messages, info):
+            raise RuntimeError("model unavailable")
+
+        working = UsageRecordingModel(TestModel(custom_output_text="hi"), partial(record_usage, "router"))
+        result = asyncio.run(Agent(working).run("hello"))
+        failing = UsageRecordingModel(FunctionModel(fail), partial(record_usage, "router"))
+        with pytest.raises(RuntimeError):
+            asyncio.run(Agent(failing).run("hello"))
+        assert recorded == [
+            ("router", "test", result.usage.input_tokens, result.usage.output_tokens),
+            ("router", failing.model_name, 0, 0),
+        ]
+
+    def test_usage_recording_model_checks_budget_first(self):
+        recorded = []
+        calls = []
+        checked = []
+
+        async def record_usage(*args):
+            recorded.append(args)
+
+        async def over_budget(model_name):
+            checked.append(model_name)
+            raise TooManyRequestsException("Daily inference token budget for e-infra exhausted.")
+
+        def answer(messages, info):
+            calls.append(messages)
+            return ModelResponse(parts=[TextPart("hi")])
+
+        model = UsageRecordingModel(FunctionModel(answer), partial(record_usage, "router"), over_budget)
+        with pytest.raises(TooManyRequestsException):
+            asyncio.run(Agent(model).run("hello"))
+        assert calls == [] and recorded == [] and checked == [model.model_name]
+
+    @pytest.mark.asyncio
+    async def test_router_handoff_refused_over_budget(self):
+        router = QueryRouterAgent(self.deps)
+        refused_agent = AsyncMock()
+        refused_agent.process.side_effect = TooManyRequestsException(
+            "Daily inference token budget for e-infra exhausted."
+        )
+        self.deps.get_agent = MagicMock(return_value=refused_agent)
+
+        response = await router._create_history_handoff()(SimpleNamespace(deps=self.deps), "Summarize")
+
+        assert "cannot run now" in response and "e-infra" in response
 
     def test_get_retries_resolution(self):
         # Unset -> builtin default (bumped above pydantic-ai's default of 1).
@@ -473,7 +547,12 @@ class TestAgentUnitMocked:
         Guards against the silent default-None seam: if the wiring is dropped, deps fall
         back to no capability lookups and the router renders an empty list with no error.
         """
-        service = AgentService(config=self.mock_config, job_manager=self.mock_job_manager, registry=agent_registry)
+        service = AgentService(
+            config=self.mock_config,
+            job_manager=self.mock_job_manager,
+            registry=agent_registry,
+            inference_governance=InferenceGovernance(self.mock_config, mock.Mock()),
+        )
         deps = service.create_dependencies(self.mock_trans, self.mock_user)
         assert deps.get_capability_blurb is not None
         assert deps.get_capability_blurb("history") == HistoryAgent.capability_blurb
@@ -1607,6 +1686,14 @@ class TestAgentUnitMocked:
             assert response.agent_type == "orchestrator"
             assert response.metadata.get("agents_used") == ["error_analysis"]
             assert "memory limits" in response.content
+
+    @pytest.mark.asyncio
+    async def test_workflow_orchestrator_passes_budget_refusal_on(self):
+        agent = WorkflowOrchestratorAgent(self.deps)
+        refusal = TooManyRequestsException("Daily inference token budget for e-infra exhausted.")
+        with patch.object(agent, "_get_agent_plan", side_effect=refusal):
+            with pytest.raises(TooManyRequestsException):
+                await agent.process("Why did my job fail?")
 
     @pytest.mark.asyncio
     async def test_workflow_orchestrator_sequential_execution(self):
@@ -2744,6 +2831,7 @@ class TestAgentUnitMocked:
             config=self.mock_config,
             job_manager=self.mock_job_manager,
             registry=build_default_registry(),
+            inference_governance=InferenceGovernance(self.mock_config, mock.Mock()),
         )
 
         sentinel = object()
@@ -2773,6 +2861,7 @@ class TestAgentUnitMocked:
             config=self.mock_config,
             job_manager=self.mock_job_manager,
             registry=build_default_registry(),
+            inference_governance=InferenceGovernance(self.mock_config, mock.Mock()),
         )
 
         with mock.patch.object(service, "execute_agent", new_callable=AsyncMock) as mock_exec:

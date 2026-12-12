@@ -190,6 +190,29 @@ At runtime, each agent resolves its configuration through a four-level cascade. 
 
 This means you can set a cheap model as the global default and override only the agents that need a more capable (and more expensive) model.
 
+## Governing Inference Use
+
+These settings apply to AI agents and to browser plugins using Galaxy's chat completions endpoint (`/api/plugins/<plugin>/chat/completions`).
+
+| Setting | Where | Default | Effect |
+| ------- | ----- | ------- | ------ |
+| `enabled` | `inference_services` | `true` | Turns a plugin's or agent's inference on or off |
+| `rate_limit` | `inference_services` | plugins `30/minute`, agents none | Requests per user |
+| `user_attribution_enabled` | `inference_services` | `false` | Sends the encoded user id as the OpenAI `user` field |
+| `source` | `inference_services` | host of `api_base_url` | Names the backend in usage records |
+| `daily_token_budget` | `inference_services` | none | Tokens per user and UTC day on the service's source |
+| `model_daily_token_budget` | `inference_services` | none | Tokens per user and UTC day on the service's model on its source |
+| `ai_user_daily_token_budget` | top level | `0` (none) | Tokens per user and UTC day, all sources together |
+| `ai_group_daily_token_budgets` | top level | none | Replaces `ai_user_daily_token_budget` for members of the named Galaxy groups |
+
+Rate limits are counted per web worker process. Token budgets are soft limits: they are checked before each plugin request and when an agent job starts, and a job that has started finishes. So the request or job that crosses a budget goes past it, and the next one is refused; concurrent requests can go further past. Inside a job, an agent's first call to another source, such as a router handing off to an agent on another server, is checked against that source's budget. A `daily_token_budget` caps the user's tokens on the service's source, for every service that sends there; when several services on one source set one, the lowest applies. Renaming a source starts its count again. A user in several groups of `ai_group_daily_token_budgets` gets the highest of their budgets. There `unlimited` means no limit and `0` means no AI for the group's members, unlike `ai_user_daily_token_budget`, where `0` means no limit; listing a group with less than `ai_user_daily_token_budget` lowers its members' budget. Groups are matched by name, and a deleted group stops counting. Source budgets apply to everyone. So do model budgets: a `model_daily_token_budget` next to a service's `model` caps that model on the service's source, for every service using it there, and the lowest such budget applies. Other models on the source only count toward the source's budget. It is not inherited from `default`, since another block may name another model; `default` sets it for its own model. An alias and the model behind it count separately. Users see source names, so give internal servers a `source` name rather than letting their host name show. A service takes `source` and `daily_token_budget` from the `default` block only when it sends to the same server (host and port) as `default`.
+
+Users read their usage at `/api/users/current/inference_usage` (today, with budgets) and `/api/users/current/inference_usage/daily`; admins get every user's usage at `/api/inference_usage`.
+
+Galaxy records requests and tokens per user, UTC day, plugin or agent, model and source in the `inference_usage` table and keeps them for 90 days.
+
+A gateway in front of the model can enforce its own per-user limits from the `user` field instead.
+
 ## Available Agents
 
 Galaxy registers the following agent types:

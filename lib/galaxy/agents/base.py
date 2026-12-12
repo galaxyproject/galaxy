@@ -12,9 +12,12 @@ from abc import (
     abstractmethod,
 )
 from collections.abc import (
+    AsyncGenerator,
+    Awaitable,
     Callable,
     Sequence,
 )
+from contextlib import asynccontextmanager
 from dataclasses import (
     dataclass,
     field,
@@ -30,7 +33,11 @@ from typing import (
 import anyio
 import yaml
 
-from galaxy.exceptions import ConfigurationError
+from galaxy.exceptions import (
+    ConfigurationError,
+    TooManyRequestsException,
+)
+from galaxy.managers.inference import split_model_spec
 from galaxy.model import User
 from galaxy.schema.agents import (
     ActionSuggestion,
@@ -48,7 +55,10 @@ if TYPE_CHECKING:
     from galaxy.tools import ToolBox
     from galaxy.tools.cache import ToolCache
 
-from pydantic_ai import Agent
+from pydantic_ai import (
+    Agent,
+    RunContext,
+)
 from pydantic_ai.exceptions import UnexpectedModelBehavior
 from pydantic_ai.messages import (
     ModelMessage,
@@ -58,7 +68,16 @@ from pydantic_ai.messages import (
     TextPart,
     UserPromptPart,
 )
-from pydantic_ai.models.openai import OpenAIChatModel
+from pydantic_ai.models import (
+    Model,
+    ModelRequestParameters,
+    StreamedResponse,
+)
+from pydantic_ai.models.openai import (
+    OpenAIChatModel,
+    OpenAIChatModelSettings,
+)
+from pydantic_ai.models.wrapper import WrapperModel
 from pydantic_ai.providers.openai import OpenAIProvider
 from pydantic_ai.settings import ModelSettings
 
@@ -431,6 +450,60 @@ class GalaxyAgentDependencies:
     tool_cache: Optional["ToolCache"] = None
     toolbox: Optional["ToolBox"] = None
     model_factory: Callable[[], Any] | None = None
+    # Records a model call's usage: agent type, model name, input tokens, output tokens.
+    record_usage: Callable[[str, str, int, int], Awaitable[None]] | None = None
+    # Raises a 429 when the user's token budget for an agent type's source, or for the model, is used up.
+    check_budget: Callable[[str, str], Awaitable[None]] | None = None
+
+
+class UsageRecordingModel(WrapperModel):
+    """Checks the budget before each model call and passes its token usage to ``record_usage``.
+
+    A failed call counts with no tokens.
+    """
+
+    def __init__(
+        self,
+        wrapped: Model,
+        record_usage: Callable[[str, int, int], Awaitable[None]],
+        check_budget: Callable[[str], Awaitable[None]] | None = None,
+    ):
+        super().__init__(wrapped)
+        self._record_usage = record_usage
+        self._check_budget = check_budget
+
+    async def request(
+        self,
+        messages: list[ModelMessage],
+        model_settings: ModelSettings | None,
+        model_request_parameters: ModelRequestParameters,
+    ) -> ModelResponse:
+        if self._check_budget:
+            await self._check_budget(self.model_name)
+        try:
+            response = await super().request(messages, model_settings, model_request_parameters)
+        except Exception:
+            await self._record_usage(self.model_name, 0, 0)
+            raise
+        await self._record_usage(self.model_name, response.usage.input_tokens, response.usage.output_tokens)
+        return response
+
+    @asynccontextmanager
+    async def request_stream(
+        self,
+        messages: list[ModelMessage],
+        model_settings: ModelSettings | None,
+        model_request_parameters: ModelRequestParameters,
+        run_context: RunContext[Any] | None = None,
+    ) -> AsyncGenerator[StreamedResponse]:
+        if self._check_budget:
+            await self._check_budget(self.model_name)
+        async with super().request_stream(messages, model_settings, model_request_parameters, run_context) as stream:
+            try:
+                yield stream
+            finally:
+                usage = stream.usage
+                await self._record_usage(self.model_name, usage.input_tokens, usage.output_tokens)
 
 
 class BaseGalaxyAgent(ABC):
@@ -613,6 +686,8 @@ class BaseGalaxyAgent(ABC):
                     message_history=message_history,
                 )
 
+            except TooManyRequestsException:
+                raise
             except Exception as e:
                 last_exception = e
                 error_msg = str(e).lower()
@@ -941,6 +1016,14 @@ class BaseGalaxyAgent(ABC):
         return self._get_agent_config("model", "gpt-4o-mini")
 
     def _get_model(self):
+        """Get the configured model, recording the usage of each model call when configured."""
+        model = self._build_model()
+        if self.deps.record_usage:
+            check_budget = partial(self.deps.check_budget, self.agent_type) if self.deps.check_budget else None
+            model = UsageRecordingModel(model, partial(self.deps.record_usage, self.agent_type), check_budget)
+        return model
+
+    def _build_model(self):
         """Get the configured model with explicit provider setup.
 
         Supported prefixes: 'anthropic:', 'google:', 'openai:' (or no prefix for OpenAI-compatible).
@@ -953,27 +1036,24 @@ class BaseGalaxyAgent(ABC):
         api_key = self._get_agent_config("api_key")
         base_url = self._get_agent_config("api_base_url")
 
-        if model_spec.startswith("anthropic:"):
+        provider, model_name = split_model_spec(model_spec)
+        if provider == "anthropic":
             if not HAS_ANTHROPIC:
                 raise ImportError("Anthropic support requires pydantic-ai[anthropic] to be installed")
-            model_name = model_spec[10:]
             anthropic_provider = AnthropicProvider(api_key=api_key)
             return AnthropicModel(model_name, provider=anthropic_provider)
 
-        if model_spec.startswith("google:"):
+        if provider == "google":
             if not HAS_GOOGLE:
                 raise ImportError("Google support requires pydantic-ai[google] to be installed")
-            model_name = model_spec[7:]
             google_provider = GoogleProvider(api_key=api_key)
             return GoogleModel(model_name, provider=google_provider)
 
-        if model_spec.startswith("openai:"):
-            model_name = model_spec[7:]
-        else:
-            model_name = model_spec
-
         openai_provider = OpenAIProvider(api_key=api_key, base_url=base_url)
-        return OpenAIChatModel(model_name, provider=openai_provider)
+        settings: OpenAIChatModelSettings | None = None
+        if self._get_agent_config("user_attribution_enabled", False) and self.deps.user:
+            settings = OpenAIChatModelSettings(openai_user=self.deps.trans.security.encode_id(self.deps.user.id))
+        return OpenAIChatModel(model_name, provider=openai_provider, settings=settings)
 
     def _get_temperature(self) -> float:
         return self._get_agent_config("temperature", 0.7)

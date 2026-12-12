@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import { useServerMock } from "@/api/client/__mocks__";
 
-import { type QuotaUsage, toQuotaUsage } from "./model";
+import { type QuotaUsage, toQuotaUsage, toTokenUsage } from "./model";
 
 import QuotaUsageBar from "./QuotaUsageBar.vue";
 
@@ -79,5 +79,38 @@ describe("QuotaUsageBar.vue", () => {
         // TODO: explicit any because the type of the vm is not correctly inferred, remove when fixed
         expect((wrapper.vm as any).quotaHasLimit).toBe(false);
         expect(percentText.exists()).toBe(false);
+    });
+});
+
+describe("QuotaUsageBar.vue token mode", () => {
+    it("displays formatted token counts, localized budget labels, nested headings, and custom source name without object_stores lookup", () => {
+        const tokenUsage = toTokenUsage({
+            source: null,
+            requests: 2,
+            input_tokens: 2000,
+            output_tokens: 500,
+            estimated: 0,
+            total_tokens: 2500,
+            daily_token_budget: 10000,
+            remaining_tokens: 7500,
+            budget_percent: 25,
+        });
+        const wrapper = mount(QuotaUsageBar as object, {
+            props: {
+                quotaUsage: tokenUsage,
+                showDefaultSourceName: true,
+                headingLevel: 3,
+                percentUsedText: "% of daily budget used",
+                progressBarLabel: "daily budget used",
+                resolveSourceName: (source: string | null) => source ?? "All sources",
+            },
+            localVue,
+        });
+
+        expect(wrapper.get("h3.quota-storage-source .storage-source-label").text()).toBe("All sources");
+        expect(wrapper.get("h4.quota-usage").text()).toContain(`${(2500).toLocaleString()} tokens`);
+        expect(wrapper.get("h4.quota-usage").text()).toContain(`${(10000).toLocaleString()} tokens`);
+        expect(wrapper.find(".quota-percent-text").text()).toBe("25% of daily budget used");
+        expect(wrapper.get('[role="progressbar"]').attributes("aria-label")).toBe("All sources daily budget used");
     });
 });

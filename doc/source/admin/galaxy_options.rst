@@ -6045,6 +6045,40 @@
 :Type: str
 
 
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+``ai_user_daily_token_budget``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+:Description:
+    Maximum number of input and output tokens per user and UTC day
+    across all AI agents and browser plugins. Checked when a request
+    or agent job starts, and a started one finishes, so the one that
+    crosses the budget and concurrent ones can exceed it. Set to 0 for
+    no limit.
+:Default: ``0``
+:Type: int
+
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+``ai_group_daily_token_budgets``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+:Description:
+    Daily token budgets for members of Galaxy groups, by group name,
+    e.g. ai_group_daily_token_budgets: { trainers: unlimited,
+    students: 20000, guests: 0 }. For a member of a listed group this
+    replaces ai_user_daily_token_budget. A user in several listed
+    groups gets the highest of their budgets: unlimited means no
+    limit, and 0 means no AI, unlike ai_user_daily_token_budget, where
+    0 means no limit. Users in no listed group keep
+    ai_user_daily_token_budget. Listing a group with less than that
+    lowers its members' budget. Groups are matched by name, and a
+    deleted group stops counting. The daily_token_budget of each
+    source in inference_services still applies.
+:Default: ``None``
+:Type: map
+
+
 ~~~~~~~~~~~~~~~~~~~~~~
 ``inference_services``
 ~~~~~~~~~~~~~~~~~~~~~~
@@ -6060,22 +6094,34 @@
     enabled by default. Example: inference_services: { default: {
     model: gpt-4o-mini, temperature: 0.7 }, custom_tool: { enabled:
     false }, jupyterlite: { model: gpt-4o } } Plugins also accept
-    top_p and timeout, and use max_tokens as an upper limit. Set
-    static_responses to a YAML file path to replace all LLM calls with
-    deterministic responses for testing: inference_services: {
-    static_responses: test/integration/static_agents.yml } Per-agent
-    or default-block ``structured_output_override: true|false`` beats
-    the model capability table -- see
-    ``agent_model_capabilities_file`` for the table's location and
-    contents. Per-agent or default-block ``retries`` sets the
-    pydantic-ai retry budget (tool calls and output validation); it
-    defaults to 3. Raise it if a model intermittently fails to produce
-    conforming output ("Exceeded maximum output retries").
-    custom_tool's producer keeps a budget of 0 because it runs its own
-    reflection loop; a shared ``default`` block does not change that
-    -- set ``custom_tool.retries`` explicitly to override it.
-    custom_tool also accepts ``quality_critic_enabled`` (default
-    false) to turn on the LLM clarity/idiomaticity critic, and
+    top_p and timeout, and use max_tokens as an upper limit. Plugins
+    and agents accept rate_limit, requests per user and web worker
+    process (e.g. 30/minute, the plugin default; null disables it).
+    Plugins and agents accept user_attribution_enabled, which sends
+    the encoded user id as the OpenAI user field. Plugins and agents
+    accept source, the name of their backend in usage records
+    (default: the host of api_base_url). Plugins and agents accept
+    daily_token_budget, tokens per user and UTC day on their source;
+    the lowest budget on a source caps every service sending to it.
+    Plugins and agents accept model_daily_token_budget, tokens per
+    user and UTC day on their own model on their source; it caps that
+    model there for every service using it, and the lowest such budget
+    applies. Set static_responses to a YAML file path to replace all
+    LLM calls with deterministic responses for testing:
+    inference_services: { static_responses:
+    test/integration/static_agents.yml } Per-agent or default-block
+    ``structured_output_override: true|false`` beats the model
+    capability table -- see ``agent_model_capabilities_file`` for the
+    table's location and contents. Per-agent or default-block
+    ``retries`` sets the pydantic-ai retry budget (tool calls and
+    output validation); it defaults to 3. Raise it if a model
+    intermittently fails to produce conforming output ("Exceeded
+    maximum output retries"). custom_tool's producer keeps a budget of
+    0 because it runs its own reflection loop; a shared ``default``
+    block does not change that -- set ``custom_tool.retries``
+    explicitly to override it. custom_tool also accepts
+    ``quality_critic_enabled`` (default false) to turn on the LLM
+    clarity/idiomaticity critic, and
     ``container_recommendation_enabled`` (default false) to resolve
     the produced tool's container to a verified quay.io biocontainer.
     Container recommendation runs a dedicated container critic that

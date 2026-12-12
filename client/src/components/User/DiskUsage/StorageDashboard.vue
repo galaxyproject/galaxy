@@ -2,14 +2,17 @@
 import { BCard, BCardGroup } from "bootstrap-vue";
 import { useRouter } from "vue-router";
 
+import { useConfig } from "@/composables/config";
 import localize from "@/utils/localization";
 
 import DiskUsageSummary from "./DiskUsageSummary.vue";
+import InferenceUsageSection from "./InferenceUsageSection.vue";
 import GButton from "@/components/BaseComponents/GButton.vue";
 import BreadcrumbHeading from "@/components/Common/BreadcrumbHeading.vue";
 import Heading from "@/components/Common/Heading.vue";
 
 const router = useRouter();
+const { config, isConfigLoaded } = useConfig();
 
 const title = localize("Storage Dashboard");
 const breadcrumbItems = [{ title }];
@@ -70,5 +73,7 @@ const cards = [
                 </div>
             </BCard>
         </BCardGroup>
+
+        <InferenceUsageSection v-if="isConfigLoaded && config.llm_api_configured" class="mx-3 mt-4" />
     </div>
 </template>

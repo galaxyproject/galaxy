@@ -3400,6 +3400,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/inference_usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Return each user's inference usage per model and source over a range of days, the most tokens first.
+         * @description **Warning**: This API is unstable and may change without notice.
+         */
+        get: operations["usage_by_user_api_inference_usage_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/invocations": {
         parameters: {
             query?: never;
@@ -6615,6 +6635,46 @@ export interface paths {
         get: operations["get_user_groups_api_users__user_id__groups_get"];
         /** Replace the groups this user is a member of. */
         put: operations["set_user_groups_api_users__user_id__groups_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/users/{user_id}/inference_usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Return the user's inference usage today, on all sources together and per source, with the budgets.
+         * @description **Warning**: This API is unstable and may change without notice.
+         */
+        get: operations["usage_today_api_users__user_id__inference_usage_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/users/{user_id}/inference_usage/daily": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Return the user's inference usage per day, plugin or agent, model and source.
+         * @description **Warning**: This API is unstable and may change without notice.
+         */
+        get: operations["daily_usage_api_users__user_id__inference_usage_daily_get"];
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -17726,6 +17786,142 @@ export interface components {
              * @enum {string}
              */
             type: "data";
+        };
+        /**
+         * InferenceSourceUsage
+         * @description A user's inference usage today on all sources together, on one source, or on one model of a source.
+         */
+        InferenceSourceUsage: {
+            /**
+             * Budget Percent
+             * @description Percent of the budget used today. Null: no budget.
+             */
+            budget_percent?: number | null;
+            /**
+             * Daily Token Budget
+             * @description Tokens allowed per UTC day: for all sources the user's own budget (0 when AI is blocked for them), for a source the lowest budget a service on it sets, for a model its budget on the source. Null: none.
+             */
+            daily_token_budget?: number | null;
+            /**
+             * Estimated
+             * @description Model calls whose tokens were estimated because the backend sent none.
+             * @default 0
+             */
+            estimated: number;
+            /**
+             * Input Tokens
+             * @description Input (prompt) tokens.
+             */
+            input_tokens: number;
+            /**
+             * Model
+             * @description The model on the source, for a model with its own budget; null for the whole source.
+             */
+            model?: string | null;
+            /**
+             * Output Tokens
+             * @description Output (completion) tokens, reasoning tokens included.
+             */
+            output_tokens: number;
+            /**
+             * Remaining Tokens
+             * @description Tokens left today under the budget. Null: no budget.
+             */
+            remaining_tokens?: number | null;
+            /**
+             * Requests
+             * @description Model calls counted.
+             */
+            requests: number;
+            /**
+             * Source
+             * @description The backend the tokens were spent on; null for all sources together.
+             */
+            source: string | null;
+            /**
+             * Total Tokens
+             * @description Input and output tokens, as the budgets count them.
+             */
+            total_tokens: number;
+        };
+        /**
+         * InferenceUsageRecord
+         * @description A user's usage on one UTC day by one plugin or agent, model and source.
+         */
+        InferenceUsageRecord: {
+            /**
+             * Day
+             * Format: date
+             */
+            day: string;
+            /**
+             * Estimated
+             * @description Model calls whose tokens were estimated because the backend sent none.
+             * @default 0
+             */
+            estimated: number;
+            /**
+             * Input Tokens
+             * @description Input (prompt) tokens.
+             */
+            input_tokens: number;
+            /** Model */
+            model: string;
+            /**
+             * Output Tokens
+             * @description Output (completion) tokens, reasoning tokens included.
+             */
+            output_tokens: number;
+            /**
+             * Requests
+             * @description Model calls counted.
+             */
+            requests: number;
+            /**
+             * Scope
+             * @description The plugin or agent, e.g. plugin:jupyterlite or agent:router.
+             */
+            scope: string;
+            /** Source */
+            source: string;
+        };
+        /**
+         * InferenceUserUsage
+         * @description One user's usage of one model on one source over a range of days.
+         */
+        InferenceUserUsage: {
+            /**
+             * Estimated
+             * @description Model calls whose tokens were estimated because the backend sent none.
+             * @default 0
+             */
+            estimated: number;
+            /**
+             * Input Tokens
+             * @description Input (prompt) tokens.
+             */
+            input_tokens: number;
+            /** Model */
+            model: string;
+            /**
+             * Output Tokens
+             * @description Output (completion) tokens, reasoning tokens included.
+             */
+            output_tokens: number;
+            /**
+             * Requests
+             * @description Model calls counted.
+             */
+            requests: number;
+            /** Source */
+            source: string;
+            /** User Email */
+            user_email: string;
+            /**
+             * User Id
+             * @example 0123456789ABCDEF
+             */
+            user_id: string;
         };
         /** InferredCollectionTypeLogEntry */
         InferredCollectionTypeLogEntry: {
@@ -45436,6 +45632,54 @@ export interface operations {
             };
         };
     };
+    usage_by_user_api_inference_usage_get: {
+        parameters: {
+            query?: {
+                /** @description First UTC day, default 29 days before end_date. */
+                start_date?: string | null;
+                /** @description Last UTC day, default today. */
+                end_date?: string | null;
+                limit?: number;
+                offset?: number;
+            };
+            header?: {
+                /** @description The user ID that will be used to effectively make this API call. Only admins and designated users can make API calls on behalf of other users. */
+                "run-as"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InferenceUserUsage"][];
+                };
+            };
+            /** @description Request Error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExceptionModel"];
+                };
+            };
+            /** @description Server Error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExceptionModel"];
+                };
+            };
+        };
+    };
     index_invocations_api_invocations_get: {
         parameters: {
             query?: {
@@ -55456,6 +55700,99 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GroupModelListResponse"];
+                };
+            };
+            /** @description Request Error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExceptionModel"];
+                };
+            };
+            /** @description Server Error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExceptionModel"];
+                };
+            };
+        };
+    };
+    usage_today_api_users__user_id__inference_usage_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The user ID that will be used to effectively make this API call. Only admins and designated users can make API calls on behalf of other users. */
+                "run-as"?: string | null;
+            };
+            path: {
+                /** @description The ID of the user to get or 'current'. */
+                user_id: string | "current";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InferenceSourceUsage"][];
+                };
+            };
+            /** @description Request Error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExceptionModel"];
+                };
+            };
+            /** @description Server Error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExceptionModel"];
+                };
+            };
+        };
+    };
+    daily_usage_api_users__user_id__inference_usage_daily_get: {
+        parameters: {
+            query?: {
+                /** @description First UTC day, default 29 days before end_date. */
+                start_date?: string | null;
+                /** @description Last UTC day, default today. */
+                end_date?: string | null;
+            };
+            header?: {
+                /** @description The user ID that will be used to effectively make this API call. Only admins and designated users can make API calls on behalf of other users. */
+                "run-as"?: string | null;
+            };
+            path: {
+                /** @description The ID of the user to get or 'current'. */
+                user_id: string | "current";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InferenceUsageRecord"][];
                 };
             };
             /** @description Request Error */

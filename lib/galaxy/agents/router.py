@@ -34,7 +34,10 @@ from pydantic_ai import (
 )
 
 from galaxy.agents.operations import AgentOperationsManager
-from galaxy.exceptions import MalformedId
+from galaxy.exceptions import (
+    MalformedId,
+    TooManyRequestsException,
+)
 from galaxy.schema.agents import ConfidenceLevel
 from .base import (
     AgentResponse,
@@ -376,6 +379,9 @@ class QueryRouterAgent(BaseGalaxyAgent):
                 f"The '{handoff_target}' agent is not available in this Galaxy configuration. "
                 "Please try a different request or contact your administrator."
             )
+        except TooManyRequestsException as e:
+            log.info(f"{handoff_target} handoff refused: {e}")
+            return f"The '{handoff_target}' agent cannot run now: {e}"
         except OSError as e:
             log.error(f"{handoff_target} handoff failed: {e}")
             return f"I encountered an issue ({type(e).__name__}). Please try again or contact support."

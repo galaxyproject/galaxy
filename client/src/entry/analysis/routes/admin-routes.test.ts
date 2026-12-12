@@ -31,6 +31,11 @@ describe("admin routes", () => {
         expect(route.meta.requiresAdmin).toBe(true);
     });
 
+    it("routes inference usage under admin", async () => {
+        const route = await routeTo("/admin/inference_usage");
+        expect(route.meta.requiresAdmin).toBe(true);
+    });
+
     it("passes the query message to admin grids", async () => {
         const route = await routeTo("/admin/users?message=Saved");
         expect(resolveProps(route)).toMatchObject({ gridMessage: "Saved" });

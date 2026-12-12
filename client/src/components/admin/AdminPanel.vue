@@ -34,6 +34,7 @@ const adminProperties = computed(() => {
     return {
         enableQuotas: config.value.enable_quotas,
         isToolshedInstalled: config.value.tool_shed_urls?.length > 0,
+        llmApiConfigured: config.value.llm_api_configured,
         versionMajor: config.value.version_major,
     };
 });
@@ -81,6 +82,12 @@ const sections = computed<PanelSection[]>(() => {
                     id: "admin-link-invocations",
                     title: "Workflow Invocations",
                     route: "/admin/invocations",
+                },
+                {
+                    id: "admin-link-inference-usage",
+                    title: "AI Usage",
+                    route: "/admin/inference_usage",
+                    disabled: !adminProperties.value.llmApiConfigured,
                 },
                 {
                     id: "admin-link-local-data",
