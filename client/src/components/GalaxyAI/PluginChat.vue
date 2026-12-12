@@ -39,11 +39,19 @@ const activePath = () => (activeChatId.value ? `/galaxyai/${activeChatId.value}`
 if (props.source === "center") {
     watch(
         [() => props.exchangeId, () => props.initialQuestion],
-        ([exchangeId, question]) => {
+        ([exchangeId, question], previous) => {
             if (question) {
                 const asked = chatStore.askChat(question);
                 router.replace(asked ? { path: route.path, query: {} } : activePath());
-            } else if (exchangeId && exchangeId !== "new" && !chatStore.openChat(exchangeId)) {
+            } else if (exchangeId === "new") {
+                if (previous?.[0] !== "new" && !chatStore.newChat()) {
+                    router.replace(activePath());
+                }
+            } else if (exchangeId) {
+                if (!chatStore.openChat(exchangeId)) {
+                    router.replace(activePath());
+                }
+            } else if (activeChatId.value) {
                 router.replace(activePath());
             }
         },

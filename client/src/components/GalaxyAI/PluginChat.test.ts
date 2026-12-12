@@ -65,6 +65,41 @@ describe("PluginChat in the center", () => {
         expect(mockReplace).toHaveBeenCalledWith({ path: "/galaxyai/new", query: {} });
     });
 
+    it("starts a fresh chat for a new chat when the plugin shows one", () => {
+        const store = mountPlace({ source: "center", exchangeId: "new" }, (store) => {
+            store.agentState = "ready";
+            store.pluginShows("a1");
+            store.chatCommands.push({ type: "open", exchange_id: "b2" });
+        });
+        expect(store.chatCommands).toEqual([]);
+        expect(store.activeChatId).toBeNull();
+        expect(store.agentState).toBe("loading");
+        expect(store.chatRestarts).toBe(1);
+    });
+
+    it("keeps the plugin's chat for a new chat when it shows none", () => {
+        const store = mountPlace({ source: "center", exchangeId: "new" });
+        expect(store.chatRestarts).toBe(0);
+    });
+
+    it("keeps an unsaved chat for a new chat when the user declines", () => {
+        vi.stubGlobal(
+            "confirm",
+            vi.fn(() => false),
+        );
+        const store = mountPlace({ source: "center", exchangeId: "new" }, (store) => {
+            store.pluginShows("a1");
+            store.unsaved = true;
+        });
+        expect(store.chatRestarts).toBe(0);
+        expect(mockReplace).toHaveBeenLastCalledWith("/galaxyai/a1");
+    });
+
+    it("puts the chat the plugin shows back into an address that names none", () => {
+        mountPlace({ source: "center" }, (store) => store.pluginShows("a1"));
+        expect(mockReplace).toHaveBeenLastCalledWith("/galaxyai/a1");
+    });
+
     it("sends the address back to the chat shown when the user keeps its unsaved changes", () => {
         const confirm = vi.fn(() => false);
         vi.stubGlobal("confirm", confirm);

@@ -184,6 +184,15 @@ export const useChatStore = defineStore("chatStore", () => {
         return accepted;
     }
 
+    function newChat() {
+        const accepted = mayReplace();
+        if (accepted && (reportedChatId.value || unsaved.value || chatCommands.value.length > 0)) {
+            chatCommands.value = [];
+            restartChat();
+        }
+        return accepted;
+    }
+
     function mayReplace() {
         return !unsaved.value || window.confirm("This chat has unsaved changes, which may be lost. Continue?");
     }
@@ -257,6 +266,7 @@ export const useChatStore = defineStore("chatStore", () => {
         agentSilent,
         agentState,
         askChat,
+        newChat,
         chatCommands,
         chatPlugin,
         chatRestarts,
