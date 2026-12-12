@@ -16,11 +16,13 @@ from fastapi import (
     Body,
     Path,
     Query,
+    Request,
 )
 from pydantic import Field
 
 from galaxy.config import GalaxyAppConfiguration
 from galaxy.exceptions import (
+    ConfigDoesNotAllowException,
     ConfigurationError,
     MessageException,
     ObjectNotFound,
@@ -58,6 +60,7 @@ from galaxy.webapps.galaxy.api import (
     LongRequest,
     Router,
 )
+from galaxy.webapps.galaxy.fast_app import limiter
 from galaxy.work.context import SessionRequestContext
 
 # Import agent system
@@ -94,6 +97,8 @@ log = logging.getLogger(__name__)
 
 
 router = Router(tags=["chat"])
+
+PLUGIN_CHAT_SAVE_RATE_LIMIT = "30/minute"
 
 DEFAULT_PROMPT = """
 Please only say that something went wrong when configuring the ai prompt in your response.
@@ -483,27 +488,33 @@ class ChatAPI:
         return self.chat_manager.get_exchange_messages(trans, exchange_id)
 
     @router.post("/api/chat/exchange", unstable=True)
+    @limiter.limit(PLUGIN_CHAT_SAVE_RATE_LIMIT)
     def create_document_exchange(
         self,
+        request: Request,
         payload: ChatExchangeSavePayload,
         trans: ProvidesUserContext = DependsOnTrans,
         user: User = DependsOnUser,
     ) -> ChatExchangeSaveResponse:
         """Save a chat plugin's conversation."""
+        self._check_chat_plugin()
         exchange = self.chat_manager.save_document_chat(
             trans, payload.agent_type, [(turn.query, turn.response) for turn in payload.messages], payload.document
         )
         return ChatExchangeSaveResponse(id=exchange.id)
 
     @router.put("/api/chat/exchange/{exchange_id}", unstable=True)
+    @limiter.limit(PLUGIN_CHAT_SAVE_RATE_LIMIT)
     def update_document_exchange(
         self,
+        request: Request,
         exchange_id: DecodedDatabaseIdField,
         payload: ChatExchangeSavePayload,
         trans: ProvidesUserContext = DependsOnTrans,
         user: User = DependsOnUser,
     ) -> ChatExchangeSaveResponse:
         """Replace a chat plugin's conversation."""
+        self._check_chat_plugin()
         exchange = self.chat_manager.save_document_chat(
             trans,
             payload.agent_type,
@@ -523,6 +534,10 @@ class ChatAPI:
         """Get a chat's plugin document."""
         exchange = self.chat_manager.get_document_chat(trans, exchange_id)
         return ChatExchangeDocumentResponse(id=exchange.id, document=exchange.document)
+
+    def _check_chat_plugin(self) -> None:
+        if not self.config.ai_chat_plugin:
+            raise ConfigDoesNotAllowException("This Galaxy has no chat plugin to save chats for.")
 
     def _format_exchange_history(self, exchanges) -> list[ChatHistoryItemResponse]:
         """Convert a list of ChatExchange ORM objects into API response models."""

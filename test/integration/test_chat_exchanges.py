@@ -1,4 +1,4 @@
-from ._framework import ApiTestCase
+from galaxy_test.driver.integration_util import IntegrationTestCase
 
 MAX_PLUGIN_CHAT_SIZE = 16 * 1024 * 1024
 
@@ -13,7 +13,12 @@ def _document(text: str = "") -> dict:
     }
 
 
-class TestChatExchangesApi(ApiTestCase):
+class ChatExchangesIntegrationBase(IntegrationTestCase):
+    @classmethod
+    def handle_galaxy_config_kwds(cls, config):
+        super().handle_galaxy_config_kwds(config)
+        config["ai_chat_plugin"] = "olit"
+
     def _save(self, document: dict, turns=None, exchange_id=None, agent_type="olit"):
         payload = {"agent_type": agent_type, "messages": TURNS if turns is None else turns, "document": document}
         if exchange_id is None:
@@ -25,6 +30,8 @@ class TestChatExchangesApi(ApiTestCase):
         self._assert_status_code_is_ok(response)
         return response.json()["id"]
 
+
+class TestChatExchangesIntegration(ChatExchangesIntegrationBase):
     def test_document_round_trip(self):
         document = _document("x" * 100000)
         exchange_id = self._create(document)
@@ -43,7 +50,7 @@ class TestChatExchangesApi(ApiTestCase):
         messages = self._get(f"chat/exchange/{exchange_id}/messages").json()
         assert [message["content"] for message in messages] == ["Count my reads", "There are 42.", "Plot them", "Done."]
 
-    def test_update_leaves_another_plugins_chat_as_it_was(self):
+    def test_another_plugin_cannot_replace_a_chat(self):
         document = _document("mine")
         exchange_id = self._create(document)
         self._assert_status_code_is(self._save(_document("theirs"), exchange_id=exchange_id, agent_type="other"), 404)
@@ -87,3 +94,19 @@ class TestChatExchangesApi(ApiTestCase):
         response = self._save({"text": "x" * MAX_PLUGIN_CHAT_SIZE})
         self._assert_status_code_is(response, 400)
         assert "too large" in response.json()["err_msg"]
+
+
+class TestChatExchangesRateLimitIntegration(ChatExchangesIntegrationBase):
+    def test_saves_are_rate_limited_per_user(self):
+        statuses = [self._save(_document()).status_code for _ in range(31)]
+        assert statuses == [200] * 30 + [429], statuses
+        with self._different_user("chat_rate_limit_other@galaxy.test"):
+            self._assert_status_code_is_ok(self._save(_document()))
+
+
+class TestChatExchangesWithoutPluginIntegration(IntegrationTestCase):
+    def test_refuses_saves(self):
+        payload = {"agent_type": "olit", "messages": TURNS, "document": _document()}
+        response = self._post("chat/exchange", data=payload, json=True)
+        self._assert_status_code_is(response, 403)
+        assert "no chat plugin" in response.json()["err_msg"]

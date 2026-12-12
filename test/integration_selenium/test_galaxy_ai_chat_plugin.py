@@ -2,7 +2,13 @@ import json
 import os
 import shutil
 import time
+from typing import Any
 
+from galaxy.model import (
+    ChatExchange,
+    ChatExchangeMessage,
+    User,
+)
 from galaxy.util import galaxy_directory
 from .framework import (
     selenium_test,
@@ -12,7 +18,7 @@ from .framework import (
 FIXTURE = "chat_fixture"
 FIXTURE_DIRECTORY = os.path.join(os.path.dirname(__file__), "galaxy_ai_chat", FIXTURE)
 STAGED_FIXTURE = os.path.join(galaxy_directory(), "static", "plugins", "visualizations", FIXTURE)
-CHAT = {
+CHAT: dict[str, Any] = {
     "agent_type": FIXTURE,
     "messages": [{"query": "Which aligner?", "response": "HISAT2."}],
     "document": {"turns": 1},
@@ -29,6 +35,18 @@ def _create_chat(test):
         json.dumps(CHAT),
     )
     return json.loads(raw)["id"]
+
+
+def _store_chat(test):
+    session = test._app.model.context
+    user = session.get(User, test._decode_id(test.api_get("users/current")["id"]))
+    chat = ChatExchange(user=user)
+    chat.document = CHAT["document"]
+    for message in CHAT["messages"]:
+        chat.messages.append(ChatExchangeMessage(message=json.dumps({**message, "agent_type": FIXTURE})))
+    session.add(chat)
+    session.commit()
+    return test._app.security.encode_id(chat.id)
 
 
 def _stage_fixture():
@@ -133,7 +151,7 @@ class TestGalaxyAIWithoutPlugin(SeleniumIntegrationTestCase):
     @selenium_test
     def test_native_chat_shows_a_plugin_chat_and_explains_it_continues_there(self):
         self.home()
-        chat_id = _create_chat(self)
+        chat_id = _store_chat(self)
         self.get(f"galaxyai/{chat_id}")
         self.wait_for_selector_visible(".galaxyai-container")
         self.wait_for_xpath_visible("//*[contains(@class, 'galaxyai-container')]//*[contains(text(), 'HISAT2.')]")
