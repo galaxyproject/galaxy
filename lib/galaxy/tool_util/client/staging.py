@@ -2,16 +2,25 @@
 
 Implement as a connector to serve a bridge between galactic_job_json
 utility and a Galaxy API library.
+
+``StagingInterface.stage`` picks how to stage each value from its shape, which
+is what CWL job objects need. ``StagingInterface.stage_inputs`` stages the
+values that parameter models declare as data or collection inputs and leaves
+all other values as given.
 """
 
 import abc
 import json
 import logging
 import os
-from collections.abc import Callable
+from collections.abc import (
+    Callable,
+    Mapping,
+)
 from typing import (
     Any,
     BinaryIO,
+    get_args,
     Literal,
     TYPE_CHECKING,
 )
@@ -23,9 +32,25 @@ from galaxy.tool_util.cwl.util import (
     FileLiteralTarget,
     FileUploadTarget,
     galactic_job_json,
+    JobStager,
     ObjectUploadTarget,
     path_or_uri_to_uri,
     UploadTarget,
+)
+from galaxy.tool_util.parameters.state import RequestToolState
+from galaxy.tool_util.parameters.visitor import (
+    visit_input_values,
+    VISITOR_NO_REPLACEMENT,
+)
+from galaxy.tool_util_models.parameters import (
+    CwlParameterT,
+    DataCollectionParameterModel,
+    DataParameterModel,
+    simple_input_models,
+    TextParameterModel,
+    ToolParameterBundle,
+    ToolParameterBundleModel,
+    ToolParameterT,
 )
 
 if TYPE_CHECKING:
@@ -39,6 +64,18 @@ DEFAULT_USE_FETCH_API = True
 DEFAULT_FILE_TYPE = "auto"
 DEFAULT_DBKEY = "?"
 DEFAULT_DECOMPRESS = False
+
+WorkflowInputKind = Literal["data", "collection", "parameter"]
+WORKFLOW_STEP_TYPE_TO_INPUT_KIND: dict[str, WorkflowInputKind] = {
+    "data_input": "data",
+    "data_collection_input": "collection",
+    "parameter_input": "parameter",
+}
+STAGED_VALUE_CLASSES = ("File", "Directory", "Collection")
+CWL_PARAMETER_MODELS = get_args(CwlParameterT)
+
+UploadFunc = Callable[[UploadTarget], dict[str, Any]]
+CreateCollectionFunc = Callable[..., dict[str, Any]]
 
 
 class StagingInterface(metaclass=abc.ABCMeta):
@@ -83,6 +120,89 @@ class StagingInterface(metaclass=abc.ABCMeta):
         job_dir: str = ".",
         resolve_data: Callable[[str], str | None] | None = None,
     ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        """Stage every value of a job by its shape, as CWL job objects need.
+
+        A list becomes a list collection, a dictionary without ``class`` a
+        record collection and, for workflows, a scalar an uploaded dataset.
+        """
+        if job_path is not None:
+            assert job is None
+            with open(job_path) as f:
+                job = yaml.safe_load(f)
+            job_dir = os.path.dirname(os.path.abspath(job_path))
+        else:
+            assert job is not None
+
+        return self._stage_by_shape(
+            tool_or_workflow, history_id, job, job_dir, use_path_paste, to_posix_lines, resolve_data
+        )
+
+    def _stage_by_shape(
+        self,
+        tool_or_workflow: Literal["tool", "workflow"],
+        history_id: str,
+        job: dict[str, Any],
+        job_dir: str,
+        use_path_paste: bool,
+        to_posix_lines: bool,
+        resolve_data: Callable[[str], str | None] | None,
+    ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        upload, create_collection_func = self._staging_funcs(history_id, use_path_paste, to_posix_lines)
+        return galactic_job_json(
+            job,
+            job_dir,
+            upload,
+            create_collection_func,
+            tool_or_workflow,
+            resolve_data=resolve_data,
+        )
+
+    def stage_inputs(
+        self,
+        history_id: str,
+        job: dict[str, Any],
+        input_models: ToolParameterBundle | None,
+        job_dir: str = ".",
+        tool_or_workflow: Literal["tool", "workflow"] = "workflow",
+        use_path_paste: bool = LOAD_TOOLS_FROM_PATH,
+        to_posix_lines: bool = True,
+        resolve_data: Callable[[str], str | None] | None = None,
+    ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        """Stage the values of a job that ``input_models`` declare as data or collections.
+
+        ``job`` is nested tool state, or the inputs of a workflow keyed by label
+        with the models from :func:`workflow_input_models`. The values of all
+        other parameters are returned as given, whatever their shape. ``job``
+        itself is left unchanged. Raises before anything is uploaded if ``job``
+        has a key without a model or gives a ``class: File``, ``Directory`` or
+        ``Collection`` value to a parameter that is neither data nor collection.
+
+        Without models (``None``), or with models of a CWL tool, the job is
+        staged by shape as :meth:`stage` does.
+        """
+        if input_models is None or _has_cwl_models(input_models):
+            return self._stage_by_shape(
+                tool_or_workflow, history_id, dict(job), job_dir, use_path_paste, to_posix_lines, resolve_data
+            )
+
+        tool_state = RequestToolState(job)
+        visit_input_values(input_models, tool_state, _validate_value_for_parameter, allow_unknown_keys=False)
+
+        upload, create_collection_func = self._staging_funcs(history_id, use_path_paste, to_posix_lines)
+        stager = JobStager(job_dir, upload, create_collection_func, tool_or_workflow, resolve_data=resolve_data)
+
+        def stage_callback(parameter: ToolParameterT, value: Any):
+            if not isinstance(parameter, (DataParameterModel, DataCollectionParameterModel)):
+                return VISITOR_NO_REPLACEMENT
+            if isinstance(parameter, DataParameterModel) and parameter.multiple and isinstance(value, list):
+                return [_stage_value(stager, item) for item in value]
+            return _stage_value(stager, value)
+
+        return visit_input_values(input_models, tool_state, stage_callback), stager.datasets
+
+    def _staging_funcs(
+        self, history_id: str, use_path_paste: bool, to_posix_lines: bool
+    ) -> tuple[UploadFunc, CreateCollectionFunc]:
         def upload_func_fetch(upload_target: UploadTarget) -> dict[str, Any]:
             def _attach_file(upload_payload: dict[str, Any], uri: str, index: int = 0) -> dict[str, str | bool]:
                 uri = path_or_uri_to_uri(uri)
@@ -253,39 +373,23 @@ class StagingInterface(metaclass=abc.ABCMeta):
             collection_type: str,
             rows: dict[str, Any] | None = None,
             name: str | None = None,
+            fields: list[dict[str, Any]] | None = None,
         ) -> dict[str, Any]:
+            payload_fields: list[dict[str, Any]] | str | None = fields
+            if payload_fields is None and collection_type == "record":
+                payload_fields = "auto"
             payload = {
                 "name": name or "dataset collection",
                 "instance_type": "history",
                 "history_id": history_id,
                 "element_identifiers": element_identifiers,
                 "collection_type": collection_type,
-                "fields": None if collection_type != "record" else "auto",
+                "fields": payload_fields,
                 "rows": rows,
             }
             return self._post("dataset_collections", payload)
 
-        if job_path is not None:
-            assert job is None
-            with open(job_path) as f:
-                job = yaml.safe_load(f)
-            job_dir = os.path.dirname(os.path.abspath(job_path))
-        else:
-            assert job is not None
-
-        if self.use_fetch_api:
-            upload = upload_func_fetch
-        else:
-            upload = upload_func
-
-        return galactic_job_json(
-            job,
-            job_dir,
-            upload,
-            create_collection_func,
-            tool_or_workflow,
-            resolve_data=resolve_data,
-        )
+        return (upload_func_fetch if self.use_fetch_api else upload_func), create_collection_func
 
     # extension point for planemo to override logging
     def _log(self, message):
@@ -312,9 +416,18 @@ class InteractorStaging(StagingInterface):
     def stage(self, *args, **kwds) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         self._job_ids = []
         result = super().stage(*args, **kwds)
+        self._wait_for_jobs()
+        return result
+
+    def stage_inputs(self, *args, **kwds) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        self._job_ids = []
+        result = super().stage_inputs(*args, **kwds)
+        self._wait_for_jobs()
+        return result
+
+    def _wait_for_jobs(self) -> None:
         for job_id in self._job_ids:
             self.galaxy_interactor.wait_for_job(job_id)
-        return result
 
     def _post(self, api_path: str, payload: dict[str, Any]) -> dict[str, Any]:
         response = self.galaxy_interactor._post(api_path, payload, json=True)
@@ -327,6 +440,108 @@ class InteractorStaging(StagingInterface):
     @property
     def use_fetch_api(self):
         return self._use_fetch_api
+
+
+def workflow_input_kinds(workflow: Mapping[str, Any]) -> dict[str, WorkflowInputKind]:
+    """Map the input labels of a native (``.ga``) workflow to what kind of input each is."""
+    input_kinds: dict[str, WorkflowInputKind] = {}
+    for step in workflow["steps"].values():
+        kind = WORKFLOW_STEP_TYPE_TO_INPUT_KIND.get(step.get("type"))
+        if kind is None:
+            continue
+        # An input step without a label is addressed by the name of its input.
+        label = step.get("label") or next((i.get("name") for i in step.get("inputs") or []), None)
+        if label:
+            input_kinds[label] = kind
+    return input_kinds
+
+
+def workflow_input_models(input_kinds: Mapping[str, WorkflowInputKind]) -> ToolParameterBundleModel:
+    """Describe the inputs of a workflow as a flat bundle for :meth:`StagingInterface.stage_inputs`.
+
+    The bundle only tells data, collection and parameter inputs apart. Every
+    parameter input is an optional text parameter, the default type of a
+    workflow parameter input, whatever its declared type and ``multiple``
+    setting, so the bundle can't validate parameter values.
+    """
+    parameters: list[ToolParameterT] = []
+    for label, kind in input_kinds.items():
+        if kind == "data":
+            parameters.append(DataParameterModel(name=label, type="data"))
+        elif kind == "collection":
+            parameters.append(
+                DataCollectionParameterModel(name=label, type="data_collection", collection_type=None, value=None)
+            )
+        elif kind == "parameter":
+            parameters.append(TextParameterModel(name=label, type="text", optional=True))
+        else:
+            raise ValueError(f"Unknown kind '{kind}' for workflow input '{label}'")
+    return ToolParameterBundleModel(parameters=parameters)
+
+
+def _has_cwl_models(input_models: ToolParameterBundle) -> bool:
+    return any(isinstance(model, CWL_PARAMETER_MODELS) for model in simple_input_models(input_models.parameters))
+
+
+def _staged_value_class(value: Any) -> str | None:
+    if isinstance(value, dict) and value.get("class") in STAGED_VALUE_CLASSES:
+        return value["class"]
+    items = value.values() if isinstance(value, dict) else value if isinstance(value, list) else []
+    for item in items:
+        if (value_class := _staged_value_class(item)) is not None:
+            return value_class
+    return None
+
+
+def _validate_value_for_parameter(parameter: ToolParameterT, value: Any):
+    if not isinstance(parameter, (DataParameterModel, DataCollectionParameterModel)):
+        if (value_class := _staged_value_class(value)) is not None:
+            raise ValueError(
+                f"Input '{parameter.name}' is not a data or collection input and can't take a {value_class} value"
+            )
+    elif isinstance(parameter, DataParameterModel):
+        for item in _data_values(value):
+            if isinstance(item, dict) and "class" not in item and "src" not in item:
+                raise ValueError(
+                    f"Input '{parameter.name}' is a data parameter and needs a 'class: File' value "
+                    f"or a reference with 'src' and 'id', got a dictionary with the keys: {', '.join(sorted(item))}"
+                )
+    return VISITOR_NO_REPLACEMENT
+
+
+def _data_values(value: Any) -> list[Any]:
+    """The single values in the list and ``Batch`` forms of a data parameter value."""
+    if isinstance(value, list):
+        return [single_value for item in value for single_value in _data_values(item)]
+    if isinstance(value, dict) and value.get("__class__") == "Batch":
+        return _data_values(value.get("values", []))
+    return [value]
+
+
+def _stage_value(stager: JobStager, value: Any) -> Any:
+    if value is None:
+        return value
+    if isinstance(value, dict):
+        if value.get("__class__") == "Batch":
+            return {**value, "values": [_stage_value(stager, item) for item in value.get("values", [])]}
+        if "src" in value:
+            # A reference to an existing dataset or collection is complete as given.
+            return value
+    if isinstance(value, list):
+        return _stage_list(stager, value)
+    return stager.stage(value)
+
+
+def _stage_list(stager: JobStager, value: list[Any]) -> dict[str, str]:
+    """Create a list collection; references to existing datasets become its elements as given."""
+    element_identifiers = []
+    for i, item in enumerate(value):
+        is_reference = isinstance(item, dict) and "src" in item
+        element = item if is_reference else stager.stage(item, force_to_file=True)
+        element_identifiers.append({**element, "name": str(i)})
+    collection = stager.collection_create_func(element_identifiers, "list")
+    stager.dataset_collections.append(collection)
+    return {"src": "hdca", "id": collection["id"]}
 
 
 def _file_path_to_name(file_path: str | None) -> str:

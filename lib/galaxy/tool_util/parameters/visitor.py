@@ -25,6 +25,14 @@ class VisitorUndefined:
     pass
 
 
+class UnknownStateKeyError(ValueError):
+    """Tool state holds keys that no parameter model describes."""
+
+    def __init__(self, state_paths: list[str]) -> None:
+        self.state_paths = state_paths
+        super().__init__(f"No parameter is defined for: {', '.join(state_paths)}")
+
+
 VISITOR_NO_REPLACEMENT = VisitorNoReplacement()
 VISITOR_UNDEFINED = VisitorUndefined()
 
@@ -44,12 +52,21 @@ def visit_input_values(
     tool_state: ToolState,
     callback: Callback,
     no_replacement_value=VISITOR_NO_REPLACEMENT,
+    allow_unknown_keys: bool = True,
 ) -> dict[str, Any]:
+    """Rebuild ``tool_state`` with the values ``callback`` replaces.
+
+    State keys that no parameter model describes are left out of the result,
+    or raise ``UnknownStateKeyError`` if ``allow_unknown_keys`` is false. In
+    that mode a repeat, section or conditional value of the wrong shape raises
+    ``ValueError``.
+    """
     return visit_input_values_with_path(
         input_models,
         tool_state,
         lambda parameter, value, path: callback(parameter, value),
         no_replacement_value=no_replacement_value,
+        allow_unknown_keys=allow_unknown_keys,
     )
 
 
@@ -58,6 +75,7 @@ def visit_input_values_with_path(
     tool_state: ToolState,
     callback: PathCallback,
     no_replacement_value=VISITOR_NO_REPLACEMENT,
+    allow_unknown_keys: bool = True,
 ) -> dict[str, Any]:
     """Like :func:`visit_input_values`, but also pass the callback each parameter's flat path.
 
@@ -69,6 +87,7 @@ def visit_input_values_with_path(
         tool_state.input_state,
         callback=callback,
         no_replacement_value=no_replacement_value,
+        allow_unknown_keys=allow_unknown_keys,
     )
 
 
@@ -77,8 +96,17 @@ def _visit_input_values(
     input_values: dict[str, Any],
     callback: PathCallback,
     no_replacement_value=VISITOR_NO_REPLACEMENT,
+    allow_unknown_keys: bool = True,
     prefix: str | None = None,
+    conditional_test_name: str | None = None,
 ) -> dict[str, Any]:
+    input_models = list(input_models)
+    if not allow_unknown_keys:
+        known_keys = {model.name for model in input_models}
+        if conditional_test_name is not None:
+            known_keys.add(conditional_test_name)
+        if unknown_keys := sorted(set(input_values) - known_keys):
+            raise UnknownStateKeyError([flat_state_path(key, prefix) for key in unknown_keys])
 
     def _callback(name: str, old_values: dict[str, Any], new_values: dict[str, Any], path: str):
         input_value = old_values.get(name, VISITOR_UNDEFINED)
@@ -99,6 +127,8 @@ def _visit_input_values(
         path = flat_state_path(name, prefix)
         if model.parameter_type == "gx_repeat":
             repeat_parameters = model.parameters
+            if not allow_unknown_keys:
+                _check_repeat_shape(input_value, path)
             repeat_values = cast(list, input_value)
             new_repeat_values = []
             for index, repeat_instance_values in enumerate(repeat_values):
@@ -108,25 +138,41 @@ def _visit_input_values(
                         repeat_instance_values,
                         callback,
                         no_replacement_value=no_replacement_value,
+                        allow_unknown_keys=allow_unknown_keys,
                         prefix=f"{path}_{index}",
                     )
                 )
             new_input_values[name] = new_repeat_values
         elif model.parameter_type == "gx_section":
             section_parameters = model.parameters
+            if not allow_unknown_keys:
+                _check_dict_shape(input_value, "section", path)
             section_values = cast(dict, input_value)
             new_section_values = _visit_input_values(
-                section_parameters, section_values, callback, no_replacement_value=no_replacement_value, prefix=path
+                section_parameters,
+                section_values,
+                callback,
+                no_replacement_value=no_replacement_value,
+                allow_unknown_keys=allow_unknown_keys,
+                prefix=path,
             )
             new_input_values[name] = new_section_values
         elif model.parameter_type == "gx_conditional":
             test_parameter = model.test_parameter
             test_parameter_name = test_parameter.name
 
+            if not allow_unknown_keys:
+                _check_dict_shape(input_value, "conditional", path)
             conditional_values = cast(dict, input_value)
             when: ConditionalWhen = _select_which_when(model, conditional_values)
             new_conditional_values = _visit_input_values(
-                when.parameters, conditional_values, callback, no_replacement_value=no_replacement_value, prefix=path
+                when.parameters,
+                conditional_values,
+                callback,
+                no_replacement_value=no_replacement_value,
+                allow_unknown_keys=allow_unknown_keys,
+                prefix=path,
+                conditional_test_name=test_parameter_name,
             )
             if test_parameter_name in conditional_values:
                 _callback(
@@ -139,6 +185,16 @@ def _visit_input_values(
         else:
             _callback(name, input_values, new_input_values, path)
     return new_input_values
+
+
+def _check_dict_shape(value: Any, kind: str, state_path: str) -> None:
+    if not isinstance(value, dict):
+        raise ValueError(f"The value of {kind} '{state_path}' must be a dictionary, got: {value!r}")
+
+
+def _check_repeat_shape(value: Any, state_path: str) -> None:
+    if not isinstance(value, list) or not all(isinstance(instance, dict) for instance in value):
+        raise ValueError(f"The value of repeat '{state_path}' must be a list of dictionaries, got: {value!r}")
 
 
 def _select_which_when(conditional: ConditionalParameterModel, state: dict) -> ConditionalWhen:

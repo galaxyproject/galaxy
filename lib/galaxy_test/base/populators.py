@@ -95,7 +95,11 @@ from galaxy.schema.schema import (
     ToolLandingRequest,
     WorkflowLandingRequest,
 )
-from galaxy.tool_util.client.staging import InteractorStaging
+from galaxy.tool_util.client.staging import (
+    InteractorStaging,
+    workflow_input_kinds,
+    workflow_input_models,
+)
 from galaxy.tool_util.cwl.util import (
     download_output,
     GalaxyOutput,
@@ -112,6 +116,7 @@ from galaxy.tool_util.verify.wait import (
 )
 from galaxy.tool_util_models import UserToolSource
 from galaxy.tool_util_models.dynamic_tool_models import DynamicUnprivilegedToolCreatePayload
+from galaxy.tool_util_models.parameters import ToolParameterBundle
 from galaxy.tool_util_models.sample_sheet import SampleSheetColumnDefinitions
 from galaxy.util import (
     DEFAULT_SOCKET_TIMEOUT,
@@ -3183,12 +3188,13 @@ steps: []
         """High-level wrapper around workflow API, etc. to invoke format 2 workflows.
 
         ``test_data_format="cwl_style"`` opts in to strict CWL-style semantics:
-        bare scalars in the ``job:`` dict are routed as literal params (int/text/
-        bool/select values for workflow inputs), and staging goes through
-        :func:`stage_inputs` unconditionally. Legacy ``type: File``/``raw``/
+        staging goes through :func:`stage_inputs` unconditionally. It stages the
+        values of the workflow's data and collection inputs and sends the values
+        of its parameter inputs as given. Legacy ``type: File``/``raw``/
         ``Directory`` dict forms are rejected at this layer so callers migrate
         fixtures to ``class: File`` + ``path``/``location``/``contents``.
-        Default ``None`` preserves today's behavior for all existing callers.
+        With the default ``None`` a job that has a ``class:`` value or a list is
+        staged the same way, and any other job goes through :func:`load_data_dict`.
         """
         workflow_populator = self
         if client_convert is None:
@@ -3222,7 +3228,6 @@ steps: []
             history_id = self.dataset_populator.new_history()
         use_stage_inputs = test_data_format == "cwl_style" or _uses_class_syntax(test_data_dict)
         if use_stage_inputs:
-            # Copy because galactic_job_json() mutates the dict in-place
             job_copy = dict(test_data_dict)
             raw_params = {}
             for k, v in list(job_copy.items()):
@@ -3239,22 +3244,16 @@ steps: []
                         f"Legacy 'type: {v['type']}' form in job input '{k}' is not allowed with "
                         "test_data_format='cwl_style'. Use 'class: File' + path/location/contents."
                     )
-                elif test_data_format == "cwl_style" and not isinstance(v, (dict, list)):
-                    raw_params[k] = v
-                    del job_copy[k]
-                elif (
-                    test_data_format == "cwl_style"
-                    and isinstance(v, list)
-                    and not any(isinstance(x, (dict, list)) for x in v)
-                ):
-                    raw_params[k] = v
-                    del job_copy[k]
+            # The workflow declares which inputs take datasets or collections; the values of
+            # parameter inputs are sent as given.
+            input_models = workflow_input_models(workflow_input_kinds(self.download_workflow(workflow_id)))
             staged_job, datasets = stage_inputs(
                 self.dataset_populator.galaxy_interactor,
                 history_id,
                 job_copy,
                 use_path_paste=False,
                 job_dir=job_dir,
+                input_models=input_models,
             )
             if datasets:
                 self.dataset_populator.wait_for_history(history_id, assert_ok=True)
@@ -3810,6 +3809,7 @@ class CwlPopulator:
             use_fetch_api=False,
             tool_or_workflow=tool_or_workflow,
             job_dir=test_data_directory,
+            by_shape=True,
         )
         if datasets:
             self.dataset_populator.wait_for_history(history_id=history_id, assert_ok=True)
@@ -4721,8 +4721,17 @@ def stage_inputs(
     to_posix_lines: bool = True,
     tool_or_workflow: Literal["tool", "workflow"] = "workflow",
     job_dir: str | None = None,
+    input_models: ToolParameterBundle | None = None,
+    by_shape: bool = False,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """Alternative to load_data_dict that uses production-style workflow inputs."""
+    """Alternative to load_data_dict that uses production-style workflow inputs.
+
+    With ``input_models`` only the values of data and collection inputs are
+    staged. ``by_shape=True`` stages every value by its shape instead, for the
+    upload tools, which have no parameter models, and for CWL jobs.
+    """
+    if (input_models is None) != by_shape:
+        raise ValueError("Pass either input_models or by_shape=True to stage_inputs")
     test_data_resolver = TestDataResolver()
 
     def resolve_data(filename):
@@ -4737,10 +4746,11 @@ def stage_inputs(
     kwds = {}
     if job_dir is not None:
         kwds["job_dir"] = job_dir
-    return InteractorStaging(galaxy_interactor, use_fetch_api=use_fetch_api).stage(
-        tool_or_workflow,
-        history_id=history_id,
-        job=job,
+    return InteractorStaging(galaxy_interactor, use_fetch_api=use_fetch_api).stage_inputs(
+        history_id,
+        job,
+        input_models,
+        tool_or_workflow=tool_or_workflow,
         use_path_paste=use_path_paste,
         to_posix_lines=to_posix_lines,
         resolve_data=resolve_data,
@@ -4755,7 +4765,7 @@ def stage_rules_example(
     input_dict = example["test_data"].copy()
     input_dict["collection_type"] = input_dict.pop("type")
     input_dict["class"] = "Collection"
-    inputs, _ = stage_inputs(galaxy_interactor, history_id=history_id, job={"input": input_dict})
+    inputs, _ = stage_inputs(galaxy_interactor, history_id=history_id, job={"input": input_dict}, by_shape=True)
     return inputs
 
 
@@ -5127,6 +5137,7 @@ class DescribeToolExecution:
     _input_format: INPUT_FORMAT_T | None = None
     _inputs: dict[str, Any]
     _tool_request_id: str | None = None  # if input_format == "request" request ID
+    _job: dict[str, Any] | None = None
 
     def __init__(
         self,
@@ -5168,6 +5179,18 @@ class DescribeToolExecution:
         self._input_format = "request"
         return self
 
+    def with_job(self, job: dict[str, Any]) -> Self:
+        """Submit ``job`` as a tool request after uploading its files and collections.
+
+        ``job`` is nested tool state whose data and collection inputs may be
+        ``class: File`` and ``class: Collection`` values; the tool's parameter
+        models decide which values those are.
+        """
+        assert self._tool_id, "staging a job needs the tool's parameter models, which are looked up by tool ID"
+        self._job = job
+        self._input_format = "request"
+        return self
+
     def _execute(self):
         kwds: dict[str, Any] = {}
         if self.use_cached_job:
@@ -5178,6 +5201,8 @@ class DescribeToolExecution:
         if self._tool_uuid is not None:
             kwds["tool_uuid"] = self._tool_uuid
         history_id = self._ensure_history_id
+        if self._job is not None:
+            self._inputs = self._stage_job(history_id)
         if self._input_format == "request":
             execute_response = self._dataset_populator.tool_request_raw(
                 self._tool_id, self._inputs, history_id, strict=False, tool_uuid=self._tool_uuid
@@ -5191,6 +5216,21 @@ class DescribeToolExecution:
             self._execute_response = self._dataset_populator.run_tool_raw(
                 self._tool_id, self._inputs, history_id, assert_ok=False, **kwds
             )
+
+    def _stage_job(self, history_id: str) -> dict[str, Any]:
+        assert self._job is not None and self._tool_id
+        galaxy_interactor = self._dataset_populator.galaxy_interactor
+        staged_job, datasets = stage_inputs(
+            galaxy_interactor,
+            history_id,
+            self._job,
+            use_path_paste=False,
+            tool_or_workflow="tool",
+            input_models=galaxy_interactor.get_tool_inputs(self._tool_id),
+        )
+        if datasets:
+            self._dataset_populator.wait_for_history(history_id, assert_ok=True)
+        return staged_job
 
     @property
     def _ensure_history_id(self) -> str:

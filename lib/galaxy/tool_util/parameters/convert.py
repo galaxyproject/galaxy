@@ -445,6 +445,29 @@ def encode_test(
     adapt_datasets: AdaptDatasets,
     adapt_collections: AdaptCollections,
 ) -> RequestToolState:
+    request_state_dict = job_from_test_case_state(
+        test_case_state,
+        input_models,
+        lambda test_dataset: adapt_datasets(test_dataset).model_dump(),
+        lambda test_collection: adapt_collections(test_collection).model_dump(),
+    )
+    request_state = RequestToolState(request_state_dict)
+    request_state.validate(input_models)
+    return request_state
+
+
+def job_from_test_case_state(
+    test_case_state: TestCaseToolState,
+    input_models: ToolParameterBundle,
+    adapt_dataset: Callable[[JsonTestDatasetDefDict], Any],
+    adapt_collection: Callable[[JsonTestCollectionDefDict], Any],
+) -> dict[str, Any]:
+    """Convert a test case to job state, without validating it.
+
+    Each dataset and collection definition is replaced with what its adapter
+    returns, and comma-separated values of multiple-value select, drill-down
+    and data column parameters become lists.
+    """
 
     def encode_callback(parameter: ToolParameterT, value: Any):
         if isinstance(parameter, DataParameterModel):
@@ -452,18 +475,18 @@ def encode_test(
                 if parameter.multiple:
                     assert isinstance(value, list), str(value)
                     test_datasets = cast(list[JsonTestDatasetDefDict], value)
-                    return [d.model_dump() for d in map(adapt_datasets, test_datasets)]
+                    return [adapt_dataset(d) for d in test_datasets]
                 else:
                     assert isinstance(value, dict), str(value)
                     test_dataset = cast(JsonTestDatasetDefDict, value)
-                    return adapt_datasets(test_dataset).model_dump()
+                    return adapt_dataset(test_dataset)
             elif parameter.url_default:
                 return _deferred_url_default_request(parameter.url_default)
         elif isinstance(parameter, DataCollectionParameterModel):
             if value is not None:
                 assert isinstance(value, dict), str(value)
                 test_collection = cast(JsonTestCollectionDefDict, value)
-                return adapt_collections(test_collection).model_dump()
+                return adapt_collection(test_collection)
         elif isinstance(parameter, SelectParameterModel):
             if parameter.multiple and value is not None and isinstance(value, (str,)):
                 return [v.strip() for v in value.split(",")]
@@ -482,14 +505,11 @@ def encode_test(
 
         return VISITOR_NO_REPLACEMENT
 
-    request_state_dict = visit_input_values(
+    return visit_input_values(
         input_models,
         test_case_state,
         encode_callback,
     )
-    request_state = RequestToolState(request_state_dict)
-    request_state.validate(input_models)
-    return request_state
 
 
 def fill_static_defaults(

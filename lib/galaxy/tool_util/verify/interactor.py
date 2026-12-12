@@ -38,11 +38,10 @@ from galaxy import util
 from galaxy.exceptions import RequestParameterInvalidException
 from galaxy.tool_util.client.staging import StagingInterface
 from galaxy.tool_util.parameters import (
-    DataCollectionRequest,
-    DataRequestHda,
     DataRequestUri,
-    encode_test,
     input_models_from_json,
+    job_from_test_case_state,
+    RequestToolState,
     TestCaseToolState,
     ToolParameterBundle,
 )
@@ -61,7 +60,10 @@ from galaxy.tool_util_models.testing_types import (
     DirectCredential,
 )
 from galaxy.tool_util_models.tool_source import (
+    JsonTestCollectionDefCollectionElementDict,
+    JsonTestCollectionDefDatasetElementDict,
     JsonTestCollectionDefDict,
+    JsonTestCollectionDefElementDict,
     JsonTestDatasetDefDict,
 )
 from galaxy.util import requests
@@ -236,6 +238,112 @@ def stage_data_in_history(
     staging_interface.handle_jobs()
     galaxy_interactor.uploads = job
     return
+
+
+def stage_request_in_history(
+    galaxy_interactor: "GalaxyInteractorApi",
+    testdef: "ToolTestDescription",
+    history: str,
+    force_path_paste: bool = False,
+    maxseconds: int | None = DEFAULT_TOOL_TEST_WAIT,
+    test_data_resolver: TestDataResolver | None = None,
+) -> dict[str, Any]:
+    """Stage the datasets and collections of a test's request by the tool's parameter models.
+
+    Returns the request with dataset and collection references in place of
+    the test's dataset and collection definitions, not yet validated.
+    """
+    request = testdef.request
+    request_schema = testdef.request_schema
+    assert request is not None, "Request not set"
+    assert request_schema is not None, "Request schema not set"
+    input_models = input_models_from_json(request_schema["parameters"])
+    required_files = {test_data["fname"]: test_data for test_data in testdef.test_data()}
+    fnames_by_name: dict[str, set[str]] = {}
+
+    def staging_value(fname: str) -> dict[str, Any]:
+        value = galaxy_interactor.remote_to_input(
+            required_files[fname],
+            tool_id=testdef.tool_id,
+            force_path_paste=force_path_paste,
+            tool_version=testdef.tool_version,
+        )
+        if name := value.get("name"):
+            fnames_by_name.setdefault(name, set()).add(fname)
+        return value
+
+    def adapt_dataset(test_input: JsonTestDatasetDefDict) -> dict[str, Any]:
+        # if path is not set it might be a composite file with a path,
+        # e.g. composite_shapefile
+        test_input_path = test_input.get("path", "")
+        if test_input_path not in required_files and (location := test_input.get("location")):
+            return DataRequestUri(url=location, ext=test_input.get("filetype") or "auto").model_dump()
+        return staging_value(cast(str, test_input_path))
+
+    def adapt_element(element: JsonTestCollectionDefElementDict) -> dict[str, Any]:
+        if element.get("class") == "Collection":
+            collection_element = cast(JsonTestCollectionDefCollectionElementDict, element)
+            return {
+                "class": "Collection",
+                "identifier": collection_element["identifier"],
+                "collection_type": collection_element["collection_type"],
+                "elements": [adapt_element(e) for e in collection_element.get("elements") or []],
+            }
+        dataset_element = cast(JsonTestCollectionDefDatasetElementDict, element)
+        return {**staging_value(cast(str, dataset_element["path"])), "identifier": dataset_element["identifier"]}
+
+    def adapt_collection(test_collection: JsonTestCollectionDefDict) -> dict[str, Any]:
+        return {
+            "class": "Collection",
+            "collection_type": test_collection["collection_type"],
+            "name": test_collection.get("name") or "Unnamed Collection",
+            "fields": test_collection.get("fields"),
+            "elements": [adapt_element(e) for e in test_collection.get("elements") or []],
+        }
+
+    job = job_from_test_case_state(
+        TestCaseToolState(input_state=request), input_models, adapt_dataset, adapt_collection
+    )
+    staging_interface = InteractorStagingInterface(galaxy_interactor, maxseconds=maxseconds, upload_async=UPLOAD_ASYNC)
+    staged_request, datasets = staging_interface.stage_inputs(
+        history,
+        job,
+        input_models,
+        tool_or_workflow="tool",
+        use_path_paste=force_path_paste,
+        resolve_data=test_data_resolver.get_filename if test_data_resolver else None,
+    )
+    staging_interface.handle_jobs()
+    galaxy_interactor.uploads = _uploads_by_fname(datasets, fnames_by_name)
+    return staged_request
+
+
+def _uploads_by_fname(datasets: list[dict[str, Any]], fnames_by_name: dict[str, set[str]]) -> dict[str, dict[str, str]]:
+    """Key staged datasets by the test file they came from, like ``stage_data_in_history`` does.
+
+    A dataset is named after the basename of its path or location, so a name
+    shared by several test files keys their datasets by name and id instead.
+    """
+    uploads: dict[str, dict[str, str]] = {}
+    for dataset in datasets:
+        name = dataset.get("name") or dataset["id"]
+        fnames = fnames_by_name.get(name, set())
+        if len(fnames) == 1:
+            name = next(iter(fnames))
+        if name in uploads:
+            name = f"{name} ({dataset['id']})"
+        uploads[name] = {"src": "hda", "id": dataset["id"]}
+    return uploads
+
+
+def _submit_with_legacy_api(testdef: "ToolTestDescription", use_legacy_api: "UseLegacyApiT") -> bool:
+    if testdef.credentials:
+        # Force legacy API for credential-bearing tests since /api/tools already supports credentials_context.
+        return True
+    if testdef.value_state_representation == "test_case_json":
+        # Don't submit user / YAML tools to the old endpoint.
+        return False
+    return use_legacy_api == "always"
 
 
 class RunToolResponse(NamedTuple):
@@ -943,19 +1051,18 @@ class GalaxyInteractorApi:
         history_id: str,
         resource_parameters: dict[str, Any] | None = None,
         use_legacy_api: UseLegacyApiT = DEFAULT_USE_LEGACY_API,
+        request_inputs: dict[str, Any] | None = None,
     ) -> "ToolSubmissionResponse":
+        """Submit a test's tool request.
+
+        ``request_inputs`` is the request :func:`stage_request_in_history` staged;
+        without it the request is staged here.
+        """
         # We need to handle the case where we've uploaded a valid compressed file since the upload
         # tool will have uncompressed it on the fly.
         resource_parameters = resource_parameters or {}
         request = testdef.request
-        request_schema = testdef.request_schema
-        submit_with_legacy_api = use_legacy_api == "always"
-        if testdef.value_state_representation == "test_case_json":
-            # Don't submit user / YAML tools to the old endpoint.
-            submit_with_legacy_api = False
-        if testdef.credentials:
-            # Force legacy API for credential-bearing tests since /api/tools already supports credentials_context.
-            submit_with_legacy_api = True
+        submit_with_legacy_api = _submit_with_legacy_api(testdef, use_legacy_api)
         if submit_with_legacy_api:
             inputs_tree = testdef.inputs.copy()
             for key, value in inputs_tree.items():
@@ -988,29 +1095,12 @@ class GalaxyInteractorApi:
                     reasons.append("unknown reason - possibly a bug in test parsing")
                 error_msg = f"Request not available for tool {testdef.tool_id} test {testdef.test_index}. Reasons: {'; '.join(reasons)}"
                 raise AssertionError(error_msg)
-            assert request_schema is not None, "Request schema not set"
-            parameters = request_schema["parameters"]
-
-            def adapt_datasets(test_input: JsonTestDatasetDefDict) -> DataRequestHda | DataRequestUri:
-                # if path is not set it might be a composite file with a path,
-                # e.g. composite_shapefile
-                test_input_path = test_input.get("path", "")
-                if test_input_path in self.uploads:
-                    return DataRequestHda(**self.uploads[test_input_path])
-                if location := test_input.get("location"):
-                    ext = test_input.get("filetype") or "auto"
-                    return DataRequestUri(url=location, ext=ext)
-                return DataRequestHda(**self.uploads[test_input_path])
-
-            def adapt_collections(test_input: JsonTestCollectionDefDict) -> DataCollectionRequest:
-                test_collection_def = TestCollectionDef.from_dict(test_input)
-                hdca_id = self._create_collection(history_id, test_collection_def)
-                return DataCollectionRequest(src="hdca", id=hdca_id)
-
-            test_case_state = TestCaseToolState(input_state=request)
-            inputs_tree = encode_test(
-                test_case_state, input_models_from_json(parameters), adapt_datasets, adapt_collections
-            ).input_state
+            assert testdef.request_schema is not None, "Request schema not set"
+            if request_inputs is None:
+                request_inputs = stage_request_in_history(self, testdef, history_id)
+            request_state = RequestToolState(request_inputs)
+            request_state.validate(input_models_from_json(testdef.request_schema["parameters"]))
+            inputs_tree = request_state.input_state
 
         if resource_parameters:
             inputs_tree["__job_resource|__job_resource__select"] = "yes"
@@ -1985,23 +2075,38 @@ def verify_tool(
     credential_cleanup: Callable[[], None] | None = None
     begin_time = time.time()
     try:
+        request_inputs = None
         try:
-            stage_data_in_history(
-                galaxy_interactor,
-                tool_id,
-                testdef.test_data(),
-                history=test_history,
-                force_path_paste=force_path_paste,
-                maxseconds=maxseconds,
-                tool_version=tool_version,
-                test_data_resolver=test_data_resolver,
-            )
+            if _submit_with_legacy_api(testdef, use_legacy_api) or testdef.request is None:
+                stage_data_in_history(
+                    galaxy_interactor,
+                    tool_id,
+                    testdef.test_data(),
+                    history=test_history,
+                    force_path_paste=force_path_paste,
+                    maxseconds=maxseconds,
+                    tool_version=tool_version,
+                    test_data_resolver=test_data_resolver,
+                )
+            else:
+                request_inputs = stage_request_in_history(
+                    galaxy_interactor,
+                    testdef,
+                    history=test_history,
+                    force_path_paste=force_path_paste,
+                    maxseconds=maxseconds,
+                    test_data_resolver=test_data_resolver,
+                )
         except Exception:
             input_staging_exc_info = sys.exc_info()
             raise
         try:
             submission = galaxy_interactor.run_tool(
-                testdef, test_history, resource_parameters=resource_parameters, use_legacy_api=use_legacy_api
+                testdef,
+                test_history,
+                resource_parameters=resource_parameters,
+                use_legacy_api=use_legacy_api,
+                request_inputs=request_inputs,
             )
             tool_inputs = submission.inputs
             credential_cleanup = submission.cleanup
