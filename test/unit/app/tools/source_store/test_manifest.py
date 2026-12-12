@@ -191,60 +191,49 @@ def test_manifest_compatibility_of_bundles_matched_on_schema_hash(schema_hash, r
     assert errors == ([] if readable else ["missing capabilities ['tool-index.help-text']"])
 
 
-def test_resolve_compatible_store_selects_newest_compatible_candidate(tmp_path):
-    older_time = datetime(2026, 7, 15, tzinfo=UTC)
-    newer_time = datetime(2026, 7, 16, tzinfo=UTC)
-    for cohort, built_at in (("old", older_time), ("new", newer_time)):
-        database_path = tmp_path / cohort / "sources.sqlite"
-        database_path.parent.mkdir()
-        database_path.touch()
-        write_manifest(f"sqlite:///{database_path}", build_manifest("cvmfs_main", _index(), built_at=built_at))
+def _write_bundle(directory, built_at=None, **overrides):
+    directory.mkdir()
+    database_path = directory / "sources.sqlite"
+    database_path.touch()
+    manifest = build_manifest("cvmfs_main", _index(), built_at=built_at).model_copy(update=overrides)
+    write_manifest(f"sqlite:///{database_path}", manifest)
+    return database_path
 
-    rejected_database = tmp_path / "wrong" / "sources.sqlite"
-    rejected_database.parent.mkdir()
-    rejected_database.touch()
-    rejected = build_manifest("cvmfs_main", _index()).model_copy(update={"cohort": "v2"})
-    write_manifest(f"sqlite:///{rejected_database}", rejected)
+
+def test_resolve_compatible_store_selects_newest_compatible_candidate(tmp_path):
+    _write_bundle(tmp_path / "old", built_at=datetime(2026, 7, 15, tzinfo=UTC))
+    newer = _write_bundle(tmp_path / "new", built_at=datetime(2026, 7, 16, tzinfo=UTC))
+    _write_bundle(tmp_path / "wrong", cohort="v2")
 
     resolved, diagnostics = resolve_compatible_store(tmp_path, "cvmfs_main")
 
     assert resolved is not None
-    assert resolved.database_path == tmp_path / "new" / "sources.sqlite"
+    assert resolved.database_path == newer
     assert any("cohort" in diagnostic for diagnostic in diagnostics)
 
 
 def test_resolve_compatible_store_prefers_bundle_built_with_this_index_model(tmp_path):
     # A publisher builds one bundle per Galaxy version; the newer Galaxy's
     # bundle is compatible, but this Galaxy's own one wins while it exists.
-    bundles = (
-        ("own", INDEX_SCHEMA_HASH, datetime(2026, 7, 15, tzinfo=UTC)),
-        ("newer-galaxy", "another-model", datetime(2026, 7, 16, tzinfo=UTC)),
+    own = _write_bundle(tmp_path / "own", built_at=datetime(2026, 7, 15, tzinfo=UTC))
+    newer_galaxy = _write_bundle(
+        tmp_path / "newer-galaxy",
+        built_at=datetime(2026, 7, 16, tzinfo=UTC),
+        tool_index_schema_hash="another-model",
     )
-    for name, schema_hash, built_at in bundles:
-        database_path = tmp_path / name / "sources.sqlite"
-        database_path.parent.mkdir()
-        database_path.touch()
-        manifest = build_manifest("cvmfs_main", _index(), built_at=built_at)
-        write_manifest(
-            f"sqlite:///{database_path}", manifest.model_copy(update={"tool_index_schema_hash": schema_hash})
-        )
 
     resolved, _ = resolve_compatible_store(tmp_path, "cvmfs_main")
     assert resolved is not None
-    assert resolved.database_path == tmp_path / "own" / "sources.sqlite"
+    assert resolved.database_path == own
 
-    (tmp_path / "own" / "sources.sqlite").unlink()
+    own.unlink()
     resolved, _ = resolve_compatible_store(tmp_path, "cvmfs_main")
     assert resolved is not None
-    assert resolved.database_path == tmp_path / "newer-galaxy" / "sources.sqlite"
+    assert resolved.database_path == newer_galaxy
 
 
 def test_resolve_compatible_store_returns_diagnostics_instead_of_an_incompatible_database(tmp_path):
-    database_path = tmp_path / "v2" / "sources.sqlite"
-    database_path.parent.mkdir()
-    database_path.touch()
-    incompatible = build_manifest("cvmfs_main", _index()).model_copy(update={"cohort": "v2"})
-    write_manifest(f"sqlite:///{database_path}", incompatible)
+    _write_bundle(tmp_path / "v2", cohort="v2")
 
     resolved, diagnostics = resolve_compatible_store(tmp_path, "cvmfs_main")
 
