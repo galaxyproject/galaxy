@@ -762,7 +762,7 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
             target_card.find_element(By.CSS_SELECTOR, '[id^="g-card-extra-actions-history-"]').click()
             action_element = target_card.find_element(By.CSS_SELECTOR, action_selector)
             self._wait_on(
-                lambda *_: action_element.is_displayed(),
+                lambda *_: True if action_element.is_displayed() else None,
                 f"history card action [{action_selector}] to be displayed",
                 wait_type=self.wait_types.UX_TRANSITION,
             )
