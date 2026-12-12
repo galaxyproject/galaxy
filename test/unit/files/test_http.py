@@ -10,6 +10,10 @@ import requests
 import responses
 
 from galaxy import exceptions
+from galaxy.files.models import (
+    FilesSourceOptions,
+    PartialFilesSourceProperties,
+)
 from ._util import (
     assert_realizes_as,
     assert_realizes_contains,
@@ -111,6 +115,33 @@ def test_file_source_http_decodes_content_encoding():
     file_sources = configured_file_sources(FILE_SOURCES_CONF)
 
     assert_realizes_as(file_sources, test_url, content.decode(), user_context=user_context)
+
+
+@pytest.mark.usefixtures("fake_public_dns")
+@responses.activate
+def test_file_source_http_extra_headers_are_not_templated_or_persisted(tmp_path):
+    test_url = "https://www.elsewhere.org/extra.txt"
+    header_value = "${7 * 7}"
+    seen_headers = []
+
+    def capture_headers(request):
+        seen_headers.append(request.headers)
+        return 200, {}, "hello"
+
+    responses.add_callback(responses.GET, test_url, callback=capture_headers)
+    file_sources = configured_file_sources(FILE_SOURCES_CONF)
+    file_source = file_sources.get_file_source_path(test_url).file_source
+    opts = FilesSourceOptions(
+        extra_props=PartialFilesSourceProperties.model_validate({"http_headers": {"X-Test": header_value}})
+    )
+
+    dest = tmp_path / "out"
+    file_source.realize_to(test_url, str(dest), opts=opts)
+    assert seen_headers[0]["X-Test"] == header_value
+
+    # A later request without extra headers must not inherit the earlier caller's headers.
+    file_source.realize_to(test_url, str(dest))
+    assert "X-Test" not in seen_headers[1]
 
 
 @pytest.mark.usefixtures("fake_public_dns")

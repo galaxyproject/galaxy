@@ -7,12 +7,12 @@ in an encrypted vault instead of the database. Vault keys are generally stored a
 
 ## Vault backends
 
-There are currently 3 supported backends.
+There are currently 2 supported backends.
 
 | Backend     | Description                                                                                                                                                                                                                                                                                                                                   |
 |-------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | hashicorp   | Hashicorp Vault is a secrets and encryption management system. https://www.vaultproject.io/                                                                                                                                                                                                                                                   |
-| database    | The database backend stores secrets in an encrypted table in the Galaxy database itself. It is a convenient way to get started with a vault, and while it supports basic key rotation, we recommend using one of the other options in production.                                                                                           |
+| database    | The database backend stores secrets in an encrypted table in the Galaxy database itself. It is a convenient way to get started with a vault, and while it supports basic key rotation, we recommend using Hashicorp Vault in production.                                                                                                      |
 
 ## Configuring Galaxy
 
@@ -35,7 +35,7 @@ path_prefix: /galaxy  # optional
 ...
 ```
 
-The `type` must be a valid backend type: `hashicorp`, or `database`. At present, only a single vault backend
+The `type` must be a valid backend type: `hashicorp` or `database`. At present, only a single vault backend
 is supported. The `path_prefix` property indicates  the root path under which to store all vault keys. If multiple
 Galaxy instances are using the same vault, a prefix can  be used to uniquely identify the Galaxy instance.
 If no path_prefix is provided, the prefix defaults to `/galaxy`.
@@ -171,16 +171,6 @@ The tool credentials system allows tool developers to declaratively specify cred
 3. **Secure Storage**: All secrets are automatically stored encrypted in the vault (configured via `vault_config_file`).
 4. **Automatic Injection**: When the tool runs, Galaxy injects the credentials as environment variables into the tool's execution environment.
 
-### Vault Configuration Requirements
-
-The tool credentials system requires a properly configured vault. Any of the supported vault backends (hashicorp, custos, or database) can be used. Ensure you have:
-
-1. Set up your vault configuration as described in the sections above
-2. Configured the `vault_config_file` setting in `galaxy.yml`
-3. Tested that the vault is working properly
-
-The tool credentials system will automatically use the configured vault to store all tool secrets.
-
 ### Admin Considerations
 
 - **No additional configuration needed**: Unlike the older user preferences approach, the tool credentials system requires no admin configuration in `user_preferences_extra_conf.yml`. Tools can define their own credential requirements.
@@ -195,4 +185,4 @@ The tool credentials system provides a REST API at `/api/users/{user_id}/credent
 - Building custom credential management interfaces
 - Integrating with external identity management systems
 
-For more information on the tool credentials system from a developer perspective, see the [Tool XML Schema documentation](https://docs.galaxyproject.org/en/master/dev/schema.html#tool-requirements-credentials).
+For more information on the tool credentials system from a developer perspective, see the [Tool XML Schema documentation](../../dev/schema.md#tool-requirements-credentials).

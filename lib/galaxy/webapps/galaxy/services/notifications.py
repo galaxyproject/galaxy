@@ -38,7 +38,10 @@ from galaxy.schema.notifications import (
     UserNotificationUpdateRequest,
 )
 from galaxy.schema.schema import AsyncTaskResultSummary
-from galaxy.webapps.galaxy.services.base import ServiceBase
+from galaxy.webapps.galaxy.services.base import (
+    public_galaxy_url,
+    ServiceBase,
+)
 from galaxy.work.context import SessionRequestContext
 
 log = logging.getLogger(__name__)
@@ -82,9 +85,7 @@ class NotificationService(ServiceBase):
         subject to per-category feature-flag checks; their recipients are overridden server-side.
         """
         self.notification_manager.ensure_notifications_enabled()
-        galaxy_url = (
-            str(sender_context.url_builder("/", qualified=True)).rstrip("/") if sender_context.url_builder else None
-        )
+        galaxy_url = public_galaxy_url(sender_context)
         requests = self.notification_request_manager.build_user_sender_requests(sender_context, payload, galaxy_url)
         # Send each built request. The first (primary) is the admin-facing
         # notification, so the API response describes the request the admin will

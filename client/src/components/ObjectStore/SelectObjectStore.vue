@@ -32,7 +32,7 @@ const selectableAndVisibleObjectStores = computed(() => {
     const allSelectableObjectStores = selectableObjectStores.value;
     if (allSelectableObjectStores != null) {
         return allSelectableObjectStores.filter((item: UserConcreteObjectStoreModel) => {
-            return "hidden" in item ? !item.hidden : true;
+            return !("hidden" in item && item.hidden) && !("purged" in item && item.purged);
         });
     } else {
         return [];

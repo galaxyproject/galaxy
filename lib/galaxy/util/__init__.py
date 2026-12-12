@@ -53,6 +53,7 @@ from typing import (
 from urllib.parse import (
     quote,
     SplitResult,
+    unquote,
     urlencode,
     urlparse,
     urlsplit,
@@ -867,6 +868,49 @@ def url_without_userinfo(url: str) -> str:
     return URL_USERINFO_RE.sub(r"\1", url, count=1)
 
 
+# Userinfo may hold quotes, brackets, "," and ";", so only whitespace and "/" end a fragment.
+USERINFO_FRAGMENT_BOUNDARY_RE = re.compile(r"([\s/]+)")
+MASKED_TEXT_MAX_LENGTH = 4096
+
+
+def mask_userinfo_fragments(text: str, url: str) -> str:
+    """
+    Mask what can be userinfo in ``text`` (anything up to an ``@``), for error messages that may quote part of ``url``.
+
+    The userinfo of ``url`` is masked first: whole, from after its first ``:`` and from after its last ``:``, each
+    also percent-decoded, as errors can quote it so. Then, in each fragment ended by whitespace or ``/``, the text
+    before the last ``@`` is masked, so an e-mail address is masked too. Text longer than
+    ``MASKED_TEXT_MAX_LENGTH`` is cut after masking.
+
+    >>> mask_userinfo_fragments("nonnumeric port: 'sec ret@example.org'", 'https://user:sec%20ret@example.org/a')
+    "nonnumeric port: '***@example.org'"
+    >>> mask_userinfo_fragments('HTTP Error 404: Not Found', 'https://user:secret@example.org/a')
+    'HTTP Error 404: Not Found'
+    >>> mask_userinfo_fragments('no mail for a@b.org', 'https://example.org/a')
+    'no mail for ***@b.org'
+    """
+    match = URL_USERINFO_RE.match(url)
+    if match:
+        userinfo = match.group(0)[len(match.group(1)) : -1]
+        fragments: set[str] = set()
+        for form in (userinfo, unquote(userinfo)):
+            fragments.update((form, form.partition(":")[2], form.rpartition(":")[2]))
+        for fragment in sorted(fragments, key=len, reverse=True):
+            if fragment:
+                text = text.replace(f"{fragment}@", "***@")
+    # Even items are fragments, odd items the whitespace and "/" between them.
+    parts = USERINFO_FRAGMENT_BOUNDARY_RE.split(text)
+    for i in range(0, len(parts), 2):
+        head, at, tail = parts[i].rpartition("@")
+        quote = head[:1] if head[:1] in ("'", '"') else ""
+        if at and len(head) > len(quote):
+            parts[i] = f"{quote}***@{tail}"
+    text = "".join(parts)
+    if len(text) > MASKED_TEXT_MAX_LENGTH:
+        text = f"{text[:MASKED_TEXT_MAX_LENGTH]} [truncated]"
+    return text
+
+
 def ready_name_for_url(raw_name: str) -> str:
     """General method to convert a string (i.e. object name) to a URL-ready
     slug.
@@ -1424,6 +1468,16 @@ def compare_urls(url1, url2, compare_scheme=True, compare_hostname=True, compare
     if compare_path and url1.path and url2.path and url1.path != url2.path:
         return False
     return True
+
+
+def instance_url_for(instance_access_url: str | None, path: str, **params) -> str | None:
+    """Return an absolute URL for ``path`` under ``instance_access_url``, or None if it is unset."""
+    if not instance_access_url:
+        return None
+    url = f"{instance_access_url.rstrip('/')}/{path.lstrip('/')}"
+    if params:
+        url = f"{url}?{urlencode(params)}"
+    return url
 
 
 CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")

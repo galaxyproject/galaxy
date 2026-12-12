@@ -33,6 +33,7 @@ from galaxy.files.uris import (
 )
 from galaxy.util import (
     in_directory,
+    mask_userinfo_fragments,
     safe_contains,
     safe_makedirs,
     safe_relpath,
@@ -714,8 +715,9 @@ def _has_src_to_path(
             )
         except Exception as e:
             shown_url = url_without_userinfo(url)
-            # HTTP errors from requests quote the URL they requested, userinfo included.
-            reason = str(e).replace(url, shown_url)
+            # The http file source quotes the URL, userinfo included, when it has unencoded characters.
+            # Other errors can quote part of the userinfo, e.g. urllib's "nonnumeric port: 'secret@host'".
+            reason = mask_userinfo_fragments(str(e).replace(url, shown_url), url)
             # Reason before URL: the HDA info column keeps only the first 255 characters.
             raise Exception(f"Failed to fetch url: {reason} ({shown_url})") from e
 

@@ -60,6 +60,11 @@ const isLoading = computed(() => {
     return datasetStore.isLoadingDataset(props.datasetId) || isDatatypeLoading.value || datatypesMapperStore.loading;
 });
 
+const isPurged = computed(() => Boolean(dataset.value?.purged));
+const editTabTitle = computed(() =>
+    isPurged.value ? "This dataset has been purged and cannot be edited" : "Edit dataset attributes and metadata",
+);
+
 // Match datatype variant
 const isAutoDownloadType = computed(
     () => dataset.value && datatypeStore.isDatatypeAutoDownload(dataset.value.file_ext),
@@ -164,7 +169,11 @@ watch(
                     </span>
                     <span v-if="dataset.genome_build" class="dbkey">
                         <span v-localize class="prompt">database</span>
+                        <span v-if="isPurged" class="value font-weight-bold" data-label="Database/Build">
+                            {{ dataset.genome_build }}
+                        </span>
                         <BLink
+                            v-else
                             class="value font-weight-bold"
                             data-label="Database/Build"
                             :to="`/datasets/${datasetId}/edit`">
@@ -214,7 +223,9 @@ watch(
                 <FontAwesomeIcon :icon="faInfoCircle" class="mr-1" /> Details
             </BNavItem>
             <BNavItem
-                title="Edit dataset attributes and metadata"
+                class="dataset-edit-tab"
+                :title="editTabTitle"
+                :disabled="isPurged"
                 :active="tab === 'edit'"
                 :to="`/datasets/${datasetId}/edit`">
                 <FontAwesomeIcon :icon="faPen" class="mr-1" /> Edit
