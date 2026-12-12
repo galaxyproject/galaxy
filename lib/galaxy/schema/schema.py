@@ -4446,12 +4446,12 @@ class ChatHistoryItemResponse(BaseModel):
     query: str = Field(
         ...,
         title="Query",
-        description="The user's query that started or continued this exchange.",
+        description="The start of the user's query that started this exchange.",
     )
     response: str = Field(
         ...,
         title="Response",
-        description="The assistant's response to the query.",
+        description="The start of the assistant's response to the query.",
     )
     agent_type: str = Field(
         ...,

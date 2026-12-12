@@ -99,6 +99,8 @@ log = logging.getLogger(__name__)
 router = Router(tags=["chat"])
 
 PLUGIN_CHAT_SAVE_RATE_LIMIT = "30/minute"
+MAX_CHAT_HISTORY = 100
+CHAT_PREVIEW_LENGTH = 500
 
 DEFAULT_PROMPT = """
 Please only say that something went wrong when configuring the ai prompt in your response.
@@ -328,7 +330,7 @@ class ChatAPI:
     @router.get("/api/chat/history", unstable=True)
     def get_chat_history(
         self,
-        limit: int = Query(default=50, description="Maximum number of chats to return"),
+        limit: int = Query(default=50, ge=1, le=MAX_CHAT_HISTORY, description="Maximum number of chats to return"),
         trans: ProvidesUserContext = DependsOnTrans,
         user: User = DependsOnUser,
     ) -> list[ChatHistoryItemResponse]:
@@ -340,7 +342,7 @@ class ChatAPI:
     def get_page_chat_history(
         self,
         page_id: DecodedDatabaseIdField,
-        limit: int = Query(default=50, description="Maximum number of chats to return"),
+        limit: int = Query(default=50, ge=1, le=MAX_CHAT_HISTORY, description="Maximum number of chats to return"),
         trans: ProvidesUserContext = DependsOnTrans,
         user: User = DependsOnUser,
     ) -> list[ChatHistoryItemResponse]:
@@ -553,8 +555,8 @@ class ChatAPI:
                 history.append(
                     ChatHistoryItemResponse(
                         id=exchange.id,
-                        query=data.get("query", ""),
-                        response=data.get("response", ""),
+                        query=data.get("query", "")[:CHAT_PREVIEW_LENGTH],
+                        response=data.get("response", "")[:CHAT_PREVIEW_LENGTH],
                         agent_type=self.chat_manager.responder_agent_type(data),
                         agent_response=agent_response,
                         timestamp=message.create_time.isoformat() if message.create_time else None,

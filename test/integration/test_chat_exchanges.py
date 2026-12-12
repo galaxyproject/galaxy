@@ -26,7 +26,10 @@ class ChatExchangesIntegrationBase(IntegrationTestCase):
         return self._put(f"chat/exchange/{exchange_id}", data=payload, json=True)
 
     def _create(self, document: dict) -> str:
-        response = self._save(document)
+        return self._create_with(TURNS, document)
+
+    def _create_with(self, turns, document=None) -> str:
+        response = self._save(_document() if document is None else document, turns=turns)
         self._assert_status_code_is_ok(response)
         return response.json()["id"]
 
@@ -69,6 +72,15 @@ class TestChatExchangesIntegration(ChatExchangesIntegrationBase):
         assert len(listed) == 1
         assert listed[0]["agent_type"] == "olit"
         assert listed[0]["query"] == "Count my reads"
+
+    def test_history_lists_a_short_preview_of_a_bounded_number_of_chats(self):
+        long = {"query": "q" * 10000, "response": "r" * 100000}
+        exchange_id = self._create_with([long])
+        listed = [item for item in self._get("chat/history").json() if item["id"] == exchange_id][0]
+        assert listed["query"] == "q" * 500
+        assert listed["response"] == "r" * 500
+        assert "document" not in listed
+        self._assert_status_code_is(self._get("chat/history?limit=101"), 400)
 
     def test_other_users_cannot_read_replace_or_delete(self):
         exchange_id = self._create(_document("mine"))

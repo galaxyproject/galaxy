@@ -9547,12 +9547,12 @@ export interface components {
             message_count: number;
             /**
              * Query
-             * @description The user's query that started or continued this exchange.
+             * @description The start of the user's query that started this exchange.
              */
             query: string;
             /**
              * Response
-             * @description The assistant's response to the query.
+             * @description The start of the assistant's response to the query.
              */
             response: string;
             /**
