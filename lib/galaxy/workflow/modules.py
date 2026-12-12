@@ -144,6 +144,7 @@ from galaxy.util import (
     unicodify,
 )
 from galaxy.util.bunch import Bunch
+from galaxy.util.expressions import ExpressionContext
 from galaxy.util.json import safe_loads
 from galaxy.util.rules_dsl import RuleSet
 from galaxy.util.tool_shed.common_util import get_tool_shed_url_from_tool_shed_registry
@@ -2871,6 +2872,10 @@ class ToolModule(WorkflowModule):
             self.compute_runtime_state(self.trans, step=None, step_updates=None)
             self.augment_tool_state_for_input_connections(**kwds)
             self.tool.check_and_update_param_values(self.state.inputs, self.trans, workflow_building_mode=True)
+        elif self.tool and kwds.get("input_connections"):
+            # Without the repeat instance a connection targets, the connection is dropped at runtime
+            # with no error - so this cannot depend on fill_defaults.
+            self.augment_tool_state_for_input_connections(**kwds)
 
     def augment_tool_state_for_input_connections(self, **kwds):
         """Update tool state to accommodate specified input connections.
@@ -2891,16 +2896,17 @@ class ToolModule(WorkflowModule):
         case that exercises this code.
         """
 
+        if self.tool is None:
+            raise ToolMissingException(
+                f"Tool {self.tool_id} missing. Cannot augment tool state for input connections.",
+                tool_id=self.tool_id,
+            )
+
         # Ensure any repeats defined only by input_connections are populated.
         input_connections = kwds.get("input_connections", {})
         expected_replacement_keys = input_connections.keys()
 
-        def augment(expected_replacement_key, inputs_states):
-            if self.tool is None:
-                raise ToolMissingException(
-                    f"Tool {self.tool_id} missing. Cannot augment tool state for input connections.",
-                    tool_id=self.tool_id,
-                )
+        def augment(expected_replacement_key, inputs_states, tool_inputs):
             if "|" not in expected_replacement_key:
                 return
 
@@ -2913,26 +2919,29 @@ class ToolModule(WorkflowModule):
                 return
 
             index = int(index)
-            repeat = self.tool.inputs[repeat_name]
-            if repeat.type != "repeat":
+            repeat = tool_inputs.get(repeat_name)
+            if not isinstance(repeat, Repeat):
                 return
 
             if repeat_name not in inputs_states:
                 inputs_states[repeat_name] = []
 
             repeat_values = inputs_states[repeat_name]
-            repeat_instance_state = None
             while index >= len(repeat_values):
-                repeat_instance_state = {"__index__": len(repeat_values)}
+                if kwds.get("fill_defaults", False):
+                    repeat_instance_state = {"__index__": len(repeat_values)}
+                else:
+                    # Nothing else fills a new instance without fill_defaults.
+                    repeat_instance_state = repeat.get_initial_instance(
+                        self.trans, ExpressionContext(inputs_states), len(repeat_values)
+                    )
                 repeat_values.append(repeat_instance_state)
 
-            if repeat_instance_state:
-                # TODO: untest branch - no test case for nested repeats yet...
-                augment(rest, repeat_instance_state)
+            # The instance may already exist from an earlier key, e.g. outer_0|inner_1|x after outer_0|inner_0|x.
+            augment(rest, repeat_values[index], repeat.inputs)
 
         for expected_replacement_key in expected_replacement_keys:
-            inputs_states = self.state.inputs
-            augment(expected_replacement_key, inputs_states)
+            augment(expected_replacement_key, self.state.inputs, self.tool.inputs)
 
     def get_runtime_state(self):
         state = DefaultToolState()
