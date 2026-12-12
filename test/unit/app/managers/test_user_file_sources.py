@@ -9,7 +9,9 @@ from uuid import (
 
 import pytest
 import responses
+from pydantic import ValidationError
 from requests.exceptions import HTTPError
+from sqlalchemy import select
 from yaml import safe_load
 
 from galaxy.exceptions import (
@@ -48,6 +50,10 @@ from galaxy.model import (
     UserFileSource,
 )
 from galaxy.schema.schema import OAuth2State
+from galaxy.security.vault import (
+    NullVault,
+    Vault,
+)
 from galaxy.util import config_templates
 from galaxy.util.config_templates import (
     RawTemplateConfig,
@@ -720,6 +726,107 @@ class TestFileSourcesTestCase(BaseTestCase):
         self.manager.purge_instance(self.trans, user_file_source.uuid)
         self._assert_secret_absent(user_file_source, "sec1")
 
+    def test_purge_removes_oauth2_refresh_token(self, tmp_path, monkeypatch):
+        self._init_dropbox_env(tmp_path, monkeypatch)
+        uuid = uuid4().hex
+        self._create_dropbox_oauth_source(uuid)
+        refresh_token_key = UserFileSource.vault_key_from_uuid(uuid, "_oauth2_refresh_token", None)
+        assert self.trans.user_vault.read_secret(refresh_token_key)
+        self.manager.purge_instance(self.trans, UUID(uuid))
+        assert self.trans.user_vault.read_secret(refresh_token_key) is None
+
+    def test_purge_removes_oauth2_refresh_token_after_type_change(self, tmp_path):
+        # An upgrade from an OAuth2 template to another type keeps the UUID, and so the refresh token.
+        user_file_source = self._init_and_create_simple(tmp_path)
+        refresh_token_key = UserFileSource.vault_key_from_uuid(user_file_source.uuid, "_oauth2_refresh_token", None)
+        self.trans.user_vault.write_secret(refresh_token_key, "test_refresh_token")
+        self.manager.purge_instance(self.trans, user_file_source.uuid)
+        assert self.trans.user_vault.read_secret(refresh_token_key) is None
+
+    def test_purge_user_instances_removes_oauth2_refresh_token_of_purged(self, tmp_path, monkeypatch):
+        self._init_dropbox_env(tmp_path, monkeypatch)
+        uuid = uuid4().hex
+        self._create_dropbox_oauth_source(uuid)
+        # Purged the way it used to be, which left the refresh token in the vault.
+        session = self.app.model.session
+        persisted_file_source = session.scalars(select(UserFileSource).filter_by(user_id=self.trans.user.id)).one()
+        persisted_file_source.active = False
+        persisted_file_source.purged = True
+        session.commit()
+        refresh_token_key = UserFileSource.vault_key_from_uuid(uuid, "_oauth2_refresh_token", None)
+        assert self.trans.user_vault.read_secret(refresh_token_key)
+
+        self.manager.purge_user_instances(self.trans.user)
+
+        assert self.trans.user_vault.read_secret(refresh_token_key) is None
+
+    def test_purge_user_instances_without_vault(self, tmp_path):
+        # A file source with a secret, and then the vault was disabled.
+        self._init_managers(tmp_path, simple_vault_template(tmp_path))
+        user_file_source = self._create_instance(SIMPLE_VAULT_CREATE_PAYLOAD)
+        manager = FileSourceInstancesManager(
+            self.app[ConfiguredFileSourceTemplates],
+            self.app.model.session,
+            NullVault(),
+            self.app[UserDefinedFileSourcesConfig],
+            self.file_sources,
+        )
+        manager.purge_user_instances(self.trans.user)
+        assert self.manager.show(self.trans, user_file_source.uuid).purged
+
+    def test_purge_user_instances_when_vault_refuses_refresh_token(self, tmp_path):
+        # A vault policy may only cover the secrets Galaxy wrote, and a file source of a type without
+        # OAuth2 has no refresh token unless an upgrade changed its type.
+        self._init_managers(tmp_path, simple_vault_template(tmp_path))
+        user_file_source = self._create_instance(SIMPLE_VAULT_CREATE_PAYLOAD)
+        manager = FileSourceInstancesManager(
+            self.app[ConfiguredFileSourceTemplates],
+            self.app.model.session,
+            RefusingRefreshTokenVault(self.app.vault),
+            self.app[UserDefinedFileSourcesConfig],
+            self.file_sources,
+        )
+        manager.purge_user_instances(self.trans.user)
+        assert self.manager.show(self.trans, user_file_source.uuid).purged
+        self._assert_secret_absent(user_file_source, "sec1")
+
+    def test_purge_user_instances_with_outdated_template_definition(self, tmp_path):
+        self._init_managers(tmp_path, simple_vault_template(tmp_path))
+        user_file_source = self._create_instance(SIMPLE_VAULT_CREATE_PAYLOAD)
+        # Saved by an earlier Galaxy, with a field the template model no longer has.
+        session = self.app.model.session
+        persisted_file_source = session.scalars(select(UserFileSource).filter_by(user_id=self.trans.user.id)).one()
+        persisted_file_source.template_definition = {**persisted_file_source.template_definition, "form_alerts": None}
+        session.commit()
+        with pytest.raises(ValidationError):
+            _ = persisted_file_source.template
+
+        self.manager.purge_user_instances(self.trans.user)
+
+        session.refresh(persisted_file_source)
+        assert persisted_file_source.purged
+        self._assert_secret_absent(user_file_source, "sec1")
+
+    def test_purge_user_instances(self, tmp_path):
+        self._init_managers(tmp_path, simple_vault_template(tmp_path))
+        user = self.trans.user
+        user_file_sources = [self._create_instance(SIMPLE_VAULT_CREATE_PAYLOAD) for _ in range(2)]
+        other_user = self.user_manager.create(email="other@user.email", username="other", password="password")
+        self.trans.set_user(other_user)
+        other_file_source = self._create_instance(SIMPLE_VAULT_CREATE_PAYLOAD)
+
+        # As another user, like an admin purging the user.
+        self.manager.purge_user_instances(user)
+
+        self._assert_secret_is(other_file_source, "sec1", "foosec")
+        assert not self.manager.show(self.trans, other_file_source.uuid).purged
+        self.trans.set_user(user)
+        for user_file_source in user_file_sources:
+            self._assert_secret_absent(user_file_source, "sec1")
+            user_file_source_showed = self.manager.show(self.trans, user_file_source.uuid)
+            assert user_file_source_showed.purged
+            assert not user_file_source_showed.active
+
     def test_create_multiline_secret(self, tmp_path):
         self._init_managers(tmp_path, simple_vault_template(tmp_path))
         multiline_secret = "line1\nline2\nline3"
@@ -1324,3 +1431,29 @@ def test_referenced_user_file_source_ids_handles_no_match():
 def test_referenced_user_file_source_ids_rejects_invalid_user_source_uri(uri):
     with pytest.raises(RequestParameterInvalidException, match="Invalid user file source URI"):
         referenced_user_file_source_ids({uri})
+
+
+class RefusingRefreshTokenVault(Vault):
+    """Refuses access to OAuth2 refresh tokens, like a HashiCorp Vault policy that doesn't cover them."""
+
+    def __init__(self, vault: Vault):
+        self.vault = vault
+
+    def _check(self, key: str) -> None:
+        if key.endswith("/_oauth2_refresh_token"):
+            raise PermissionError(key)
+
+    def read_secret(self, key: str) -> str | None:
+        self._check(key)
+        return self.vault.read_secret(key)
+
+    def write_secret(self, key: str, value: str) -> None:
+        self._check(key)
+        self.vault.write_secret(key, value)
+
+    def delete_secret(self, key: str) -> None:
+        self._check(key)
+        self.vault.delete_secret(key)
+
+    def list_secrets(self, key: str) -> list[str]:
+        raise NotImplementedError()

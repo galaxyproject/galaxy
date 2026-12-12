@@ -13,6 +13,7 @@ from pydantic import (
     UUID4,
     ValidationError,
 )
+from sqlalchemy import select
 
 from galaxy.exceptions import (
     Conflict,
@@ -53,6 +54,7 @@ from galaxy.files.templates.capabilities import (
     capability_for,
     TemplateFormMessage,
 )
+from galaxy.files.templates.models import OAUTH2_CONFIGURED_SOURCES
 from galaxy.managers.context import ProvidesUserContext
 from galaxy.model import (
     get_uuid,
@@ -61,7 +63,11 @@ from galaxy.model import (
 )
 from galaxy.model.scoped_session import galaxy_scoped_session
 from galaxy.schema.schema import OAuth2State
-from galaxy.security.vault import Vault
+from galaxy.security.vault import (
+    is_vault_configured,
+    UserVaultWrapper,
+    Vault,
+)
 from galaxy.util import config_templates  # defer acess to a couple methods to allow monkeypatching in testing
 from galaxy.util.config_templates import (
     connection_exception_to_status,
@@ -309,7 +315,43 @@ class FileSourceInstancesManager:
 
     def purge_instance(self, trans: ProvidesUserContext, uuid: UUID4) -> None:
         persisted_file_source = self._get(trans, uuid)
-        purge_template_instance(trans, persisted_file_source, self._app_config)
+        self._purge(trans.user_vault, persisted_file_source)
+
+    def purge_user_instances(self, user: User) -> None:
+        """Purge every file source of ``user`` and delete their secrets from the vault."""
+        user_vault = UserVaultWrapper(self._app_vault, user)
+        # Purged ones too: purging a file source used to leave its OAuth2 refresh token in the vault.
+        stmt = select(UserFileSource).where(UserFileSource.user_id == user.id)
+        for persisted_file_source in self._sa_session.scalars(stmt).all():
+            self._purge(user_vault, persisted_file_source)
+
+    def _purge(self, user_vault: Vault, persisted_file_source: UserFileSource) -> None:
+        if not is_vault_configured(self._app_vault):
+            # Without a vault, for example after it was disabled, its secrets cannot be deleted.
+            purge_template_instance(None, self._sa_session, persisted_file_source, self._app_config)
+            return
+        refresh_token = "_oauth2_refresh_token"
+        # The type alone rather than the whole template: one saved by an earlier Galaxy may no longer validate.
+        configuration = (persisted_file_source.template_definition or {}).get("configuration") or {}
+        uses_oauth2 = configuration.get("type") in OAUTH2_CONFIGURED_SOURCES
+        purge_template_instance(
+            user_vault,
+            self._sa_session,
+            persisted_file_source,
+            self._app_config,
+            implicit_secrets=[refresh_token] if uses_oauth2 else [],
+        )
+        if not uses_oauth2:
+            # An upgrade keeps the UUID but may change the type, so an earlier OAuth2 template may have
+            # left a refresh token. The vault may not allow access there if there is none, so go on.
+            try:
+                user_vault.delete_secret(persisted_file_source.vault_key(refresh_token, self._app_config))
+            except Exception:
+                log.warning(
+                    "Could not delete a possible OAuth2 refresh token of file source %s",
+                    persisted_file_source.uuid,
+                    exc_info=True,
+                )
 
     def modify_instance(
         self, trans: ProvidesUserContext, id: UUID4, payload: ModifyInstancePayload

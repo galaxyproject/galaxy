@@ -125,7 +125,7 @@ class ObjectStoreInstancesManager:
 
     def purge_instance(self, trans: ProvidesUserContext, id: UUID4) -> None:
         persisted_object_store = self._get(trans, id)
-        purge_template_instance(trans, persisted_object_store, self._app_config)
+        purge_template_instance(trans.user_vault, trans.sa_session, persisted_object_store, self._app_config)
 
     def _upgrade_instance(
         self, trans: ProvidesUserContext, id: UUID4, payload: UpgradeInstancePayload
