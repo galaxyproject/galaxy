@@ -188,6 +188,5 @@ If GA4GH settings are not explicitly configured:
 
 ## Related Documentation
 
-- [Galaxy Workflow Guide](../learn/workflow.rst)
 - [API Authentication](./authentication.md)
 - [GA4GH Organization](https://www.ga4gh.org/)

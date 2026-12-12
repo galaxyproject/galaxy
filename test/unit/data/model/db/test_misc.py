@@ -357,6 +357,127 @@ def test_ok_to_edit_metadata_ldda_ignores_hda_job_associations(session, make_hda
     assert ldda.ok_to_edit_metadata()
 
 
+@pytest.mark.parametrize("add_association", ["add_input_dataset", "add_output_dataset"])
+@pytest.mark.parametrize(
+    "job_state, editable",
+    [
+        (m.Job.states.OK, True),
+        (m.Job.states.ERROR, True),
+        (m.Job.states.DELETED, True),
+        (m.Job.states.SKIPPED, True),
+        (m.Job.states.FAILED, True),
+        (m.Job.states.NEW, False),
+        (m.Job.states.QUEUED, False),
+        (m.Job.states.RUNNING, False),
+        (m.Job.states.FINISHING, False),
+        (m.Job.states.STOPPING, False),
+        (m.Job.states.DELETING, False),
+    ],
+)
+def test_ok_to_edit_metadata_depends_on_job_state(session, make_hda, make_job, add_association, job_state, editable):
+    hda = make_hda(create_dataset=True, sa_session=session)
+    job = make_job()
+    job.state = job_state
+    getattr(job, add_association)("dataset", hda)
+    session.commit()
+
+    assert hda.ok_to_edit_metadata() is editable
+
+
+@pytest.mark.parametrize("add_association", ["add_input_dataset", "add_output_dataset"])
+@pytest.mark.parametrize("external_id, editable", [("4242", False), (None, True)])
+def test_ok_to_edit_metadata_stopped_job_locks_only_once_submitted(
+    session, make_hda, make_job, add_association, external_id, editable
+):
+    hda = make_hda(create_dataset=True, sa_session=session)
+    job = make_job()
+    job.state = m.Job.states.STOPPED
+    job.job_runner_external_id = external_id
+    getattr(job, add_association)("dataset", hda)
+    session.commit()
+
+    assert hda.ok_to_edit_metadata() is editable
+
+
+@pytest.mark.parametrize("add_association, editable", [("add_input_dataset", True), ("add_output_dataset", False)])
+def test_ok_to_edit_metadata_paused_job_locks_only_outputs(session, make_hda, make_job, add_association, editable):
+    hda = make_hda(create_dataset=True, sa_session=session)
+    job = make_job()
+    job.state = m.Job.states.PAUSED
+    getattr(job, add_association)("dataset", hda)
+    session.commit()
+
+    assert hda.ok_to_edit_metadata() is editable
+
+
+@pytest.mark.parametrize("output_type", ["hda", "ldda"])
+@pytest.mark.parametrize("copy_type", ["hda", "ldda"])
+def test_ok_to_edit_metadata_copy_of_running_output_is_locked(
+    session, make_hda, make_ldda, make_job, output_type, copy_type
+):
+    make_instance = {"hda": make_hda, "ldda": make_ldda}
+    add_output = {"hda": "add_output_dataset", "ldda": "add_output_library_dataset"}
+    output = make_instance[output_type](create_dataset=True, sa_session=session)
+    copy = make_instance[copy_type](dataset=output.dataset)
+    job = make_job()
+    job.state = m.Job.states.RUNNING
+    getattr(job, add_output[output_type])("output", output)
+    session.commit()
+
+    assert not copy.ok_to_edit_metadata()
+
+    job.state = m.Job.states.OK
+    session.commit()
+
+    assert copy.ok_to_edit_metadata()
+
+
+def test_ok_to_edit_metadata_copy_of_running_input_is_editable(session, make_hda, make_job):
+    hda = make_hda(create_dataset=True, sa_session=session)
+    copy = make_hda(dataset=hda.dataset)
+    job = make_job()
+    job.state = m.Job.states.RUNNING
+    job.add_input_dataset("input", hda)
+    session.commit()
+
+    assert not hda.ok_to_edit_metadata()
+    assert copy.ok_to_edit_metadata()
+
+
+@pytest.mark.parametrize("parent_type", ["hda", "ldda"])
+@pytest.mark.parametrize(
+    "job_state, editable",
+    [(m.Job.states.RUNNING, False), (m.Job.states.PAUSED, False), (m.Job.states.OK, True)],
+)
+def test_ok_to_edit_metadata_conversion_read_by_job(
+    session, make_hda, make_ldda, make_job, parent_type, job_state, editable
+):
+    make_parent = {"hda": make_hda, "ldda": make_ldda}[parent_type]
+    parent = make_parent(create_dataset=True, sa_session=session)
+    converted = make_hda(create_dataset=True, sa_session=session)
+    session.add(m.ImplicitlyConvertedDatasetAssociation(parent=parent, dataset=converted, file_type="tabular"))
+    job = make_job()
+    job.state = job_state
+    job.add_input_dataset("input", converted)
+    session.commit()
+
+    assert parent.ok_to_edit_metadata() is editable
+
+
+def test_ok_to_edit_metadata_ignores_cleared_conversion(session, make_hda, make_job):
+    parent = make_hda(create_dataset=True, sa_session=session)
+    converted = make_hda(create_dataset=True, sa_session=session)
+    session.add(
+        m.ImplicitlyConvertedDatasetAssociation(parent=parent, dataset=converted, file_type="tabular", deleted=True)
+    )
+    job = make_job()
+    job.state = m.Job.states.PAUSED
+    job.add_input_dataset("input", converted)
+    session.commit()
+
+    assert parent.ok_to_edit_metadata()
+
+
 @pytest.mark.parametrize("add_association", ["add_input_library_dataset", "add_output_library_dataset"])
 def test_ok_to_edit_metadata_ldda_in_use(session, make_ldda, make_job, add_association):
     ldda = make_ldda(create_dataset=True, sa_session=session)

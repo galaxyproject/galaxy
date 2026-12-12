@@ -11,7 +11,10 @@ from galaxy.util import (
     galaxy_directory,
     unicodify,
 )
-from galaxy_test.base.populators import DatasetPopulator
+from galaxy_test.base.populators import (
+    DatasetPopulator,
+    LibraryPopulator,
+)
 from galaxy_test.driver import integration_util
 
 
@@ -103,6 +106,23 @@ class TestScriptsIntegration(BaseScriptsIntegrationTestCase):
         history_response = self.dataset_populator._get(f"histories/{history_id}")
         assert history_response.status_code == 200
         assert history_response.json()["purged"] is True, history_response.json()
+
+    def test_cleanup_purged_folder_dataset_cannot_be_undeleted(self):
+        script = "cleanup_datasets/cleanup_datasets.py"
+        library_populator = LibraryPopulator(self.galaxy_interactor)
+        library, folder_id = library_populator.new_folder_with_item_permissions("CleanupPurgedFolder")
+        item = {"src": "pasted", "paste_content": "1 2 3", "ext": "txt", "name": "a.txt"}
+        library_populator.fetch_to_folder(folder_id, [item])
+        library_dataset = library_populator.get_library_contents_with_path(library["id"], "/New Folder/a.txt")
+        delete_response = self.dataset_populator._delete(f"folders/{folder_id}")
+        assert delete_response.status_code == 200
+        config_file = self.write_config_file()
+        for option in ("--purge_folders", "--purge_datasets"):
+            self._scripts_check_output(script, ["-c", config_file, "--days", "0", "-r", option])
+
+        undelete_response = self.dataset_populator._delete(f"libraries/datasets/{library_dataset['id']}?undelete=true")
+        assert undelete_response.status_code == 400, undelete_response.text
+        assert "permanently deleted" in undelete_response.json()["err_msg"]
 
     def test_admin_cleanup_datasets(self):
         script = "cleanup_datasets/admin_cleanup_datasets.py"
