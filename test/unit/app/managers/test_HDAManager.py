@@ -8,6 +8,7 @@ from galaxy import (
     model,
 )
 from galaxy.app_unittest_utils.galaxy_mock import mock_url_builder
+from galaxy.celery.tasks import change_datatype
 from galaxy.managers import hdas
 from galaxy.managers.datasets import DatasetManager
 from galaxy.managers.histories import HistoryManager
@@ -603,6 +604,23 @@ class TestHDADeserializer(HDATestCase):
         self.log("should be deserializable from empty string")
         self.hda_deserializer.deserialize(hda, {"info": ""})
         assert hda.info == ""
+
+
+# =============================================================================
+class TestChangeDatatypeTask(HDATestCase):
+    def test_refused_change_of_purged_hda_clears_setting_metadata_state(self):
+        hda = self._create_vanilla_hda()
+        original_extension = hda.extension
+        hda.dataset.purged = True
+        hda.state = hda.states.SETTING_METADATA
+        self.trans.sa_session.commit()
+
+        change_datatype(dataset_id=hda.id, datatype="tabular")
+
+        hda = self.hda_manager.by_id(hda.id)
+        # The HDA no longer overrides its dataset's state, and its datatype is unchanged.
+        assert hda.state == hda.dataset.state
+        assert hda.extension == original_extension
 
 
 # =============================================================================

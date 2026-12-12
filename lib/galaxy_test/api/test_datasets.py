@@ -749,11 +749,17 @@ class TestDatasetsApi(ApiTestCase):
             history_id,
         )
         queued_id = run_response.json()["outputs"][0]["id"]
+        copy_payload = {"content": queued_id, "source": "hda", "type": "dataset"}
+        copied_id = self._post(f"histories/{history_id}/contents", data=copy_payload, json=True).json()["id"]
 
         update_while_incomplete_response = self._put(  # try updating datatype while used as output of a running job
             f"histories/{history_id}/contents/{queued_id}", data={"datatype": "tabular"}, json=True
         )
         self._assert_status_code_is(update_while_incomplete_response, 400)
+        update_copy_while_incomplete_response = self._put(  # the copy shares the file the job is writing
+            f"histories/{history_id}/contents/{copied_id}", data={"datatype": "tabular"}, json=True
+        )
+        self._assert_status_code_is(update_copy_while_incomplete_response, 400)
 
         self.dataset_populator.wait_for_history_jobs(history_id)  # now wait for upload to complete
 

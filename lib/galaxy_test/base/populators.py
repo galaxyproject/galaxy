@@ -3838,6 +3838,39 @@ class LibraryPopulator:
         }
         self._set_permissions(library_id, permissions)
 
+    def set_item_permissions(self, library_id, role_id):
+        """Grant add, manage and modify permissions and leave the library accessible to everyone."""
+        permissions = {
+            "action": "set_permissions",
+            "add_ids[]": role_id,
+            "manage_ids[]": role_id,
+            "modify_ids[]": role_id,
+        }
+        self._set_permissions(library_id, permissions)
+
+    def new_folder_with_item_permissions(self, library_name: str) -> tuple[dict[str, Any], str]:
+        """Create a library the user may add to, manage and modify, and a folder in it as the user."""
+        library = self.new_library(library_name)
+        self.set_item_permissions(library["id"], self.user_private_role_id())
+        create_data = dict(folder_id=library["root_folder_id"], create_type="folder", name="New Folder")
+        response = self.galaxy_interactor.post(f"libraries/{library['id']}/contents", data=create_data, json=True)
+        api_asserts.assert_status_code_is(response, 200)
+        return library, response.json()[0]["id"]
+
+    def fetch_to_folder(self, folder_id: str, items: list[dict[str, Any]]) -> None:
+        history_id = self.dataset_populator.new_history()
+        destination = {"type": "library_folder", "library_folder_id": folder_id[1:]}
+        self.dataset_populator.fetch(
+            {"history_id": history_id, "targets": [{"destination": destination, "items": items}]}
+        )
+
+    def get_library_dataset_role_ids(self, library_dataset_id: str) -> dict[str, list[str]]:
+        response = self.galaxy_interactor.get(
+            f"libraries/datasets/{library_dataset_id}/permissions?scope=current", admin=True
+        )
+        api_asserts.assert_status_code_is(response, 200)
+        return {permission: [role[1] for role in roles] for permission, roles in response.json().items()}
+
     def set_access_permission(self, library_id, role_id, action=None):
         self._set_single_permission(library_id, role_id, permission="access_ids[]", action=action)
 
