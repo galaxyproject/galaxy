@@ -14,6 +14,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from pydantic.json_schema import JsonSchemaMode
+
 from galaxy.tools.source_store.index import (
     INDEX_CAPABILITIES,
     INDEX_SCHEMA_HASH,
@@ -29,7 +31,7 @@ SNAPSHOT = Path(__file__).parent / f"tool_index_schema_revision_{INDEX_SCHEMA_RE
 NEW_FIELD_CAPABILITIES: dict[str, str | None] = {}
 
 ANNOTATIONS = {"title", "description", "default", "examples"}
-MODES = ("validation", "serialization")
+MODES: tuple[JsonSchemaMode, ...] = ("validation", "serialization")
 
 
 def _structure(schema: Any) -> Any:
