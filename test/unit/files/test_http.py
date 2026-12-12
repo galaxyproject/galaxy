@@ -6,6 +6,7 @@ from typing import Any
 from unittest import mock
 
 import pytest
+import requests
 import responses
 
 from galaxy import exceptions
@@ -13,6 +14,7 @@ from ._util import (
     assert_realizes_as,
     assert_realizes_contains,
     configured_file_sources,
+    realize_to_temp_file,
     user_context_fixture,
 )
 
@@ -268,3 +270,37 @@ def test_file_source_http_percent_encodes_unsafe_query_characters(tmp_path):
 def test_file_source_http_keeps_encoded_url_unchanged(tmp_path):
     test_url = "https://www.elsewhere.org/a%20b%2Fc.txt?q=%22x%22&t=00%3A00"
     assert _realize_capturing_request_url(test_url, tmp_path) == test_url
+
+
+class _CountingBody(io.BytesIO):
+    """A response body that counts the bytes read from it."""
+
+    bytes_read = 0
+
+    def readinto(self, buffer) -> int:
+        count = super().readinto(buffer)
+        self.bytes_read += count
+        return count
+
+
+@pytest.mark.parametrize(
+    ("body_size", "headers", "expected_bytes_read"),
+    (
+        pytest.param(10, {"Content-Length": "10"}, 10, id="small"),
+        pytest.param(2**20, {"Content-Length": str(2**20)}, 0, id="large"),
+        pytest.param(10, {}, 0, id="unknown-length"),
+        pytest.param(10, {"Content-Length": "10", "Transfer-Encoding": "chunked"}, 0, id="chunked-ignores-length"),
+    ),
+)
+@pytest.mark.usefixtures("fake_public_dns")
+@responses.activate
+def test_file_source_http_reads_only_small_error_bodies(body_size, headers, expected_bytes_read):
+    test_url = "https://www.elsewhere.org/unavailable.txt"
+    body = _CountingBody(b"x" * body_size)
+    responses.add(responses.GET, test_url, status=503, body=io.BufferedReader(body), headers=headers)
+    file_sources = configured_file_sources(FILE_SOURCES_CONF)
+
+    with pytest.raises(requests.HTTPError, match="503 Server Error"):
+        realize_to_temp_file(file_sources, test_url, user_context=user_context_fixture())
+
+    assert body.bytes_read == expected_bytes_read

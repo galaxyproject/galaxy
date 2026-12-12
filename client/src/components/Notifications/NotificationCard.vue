@@ -15,16 +15,20 @@ import { formatDistanceToNow, parseISO } from "date-fns";
 import { computed } from "vue";
 import { useRouter } from "vue-router";
 
-import type { RequestedTool, UserNotification } from "@/api/notifications";
+import { isRegisteredUser } from "@/api";
+import type { UserNotification } from "@/api/notifications";
 import type { CardAction, TitleIcon } from "@/components/Common/GCard.types";
+import { toolRequestTitle } from "@/components/Notifications/toolInstallationRequest";
 import { useMarkdown } from "@/composables/markdown";
 import { getAppRoot } from "@/onload/loadConfig";
 import { useNotificationsStore } from "@/stores/notificationsStore";
+import { useUserStore } from "@/stores/userStore";
 import { absPath } from "@/utils/redirect";
 import { capitalizeFirstLetter } from "@/utils/strings";
 
 import GLink from "@/components/BaseComponents/GLink.vue";
 import GCard from "@/components/Common/GCard.vue";
+import ToolInstallationRequestDetails from "@/components/Notifications/ToolInstallationRequestDetails.vue";
 
 const props = defineProps<{
     selected?: boolean;
@@ -36,47 +40,10 @@ const props = defineProps<{
 const emit = defineEmits(["select"]);
 
 const notificationsStore = useNotificationsStore();
+const userStore = useUserStore();
 const router = useRouter();
 
 const { renderMarkdown } = useMarkdown({ openLinksInNewPage: false });
-
-/** Display label for a requested tool: name, else shed id, else URL, else a placeholder. */
-function toolLabel(tool: RequestedTool | undefined): string {
-    return tool?.name || tool?.tool_shed_id || tool?.tool_url || "(unspecified)";
-}
-
-interface ToolDetailRow {
-    label: string;
-    value: string;
-    /** Break long unbroken values (ids, URLs). */
-    breakText?: boolean;
-    /** Preserve the line structure of multiline values. */
-    multiline?: boolean;
-}
-
-/** The detail rows shown for a requested tool; values already used as the tool's label are skipped. */
-function toolDetailRows(tool: RequestedTool | undefined): ToolDetailRow[] {
-    if (!tool) {
-        return [];
-    }
-    const rows: ToolDetailRow[] = [];
-    if (tool.tool_shed_id && tool.name) {
-        rows.push({ label: "Tool shed ID", value: tool.tool_shed_id, breakText: true });
-    }
-    if (tool.tool_url && (tool.name || tool.tool_shed_id)) {
-        rows.push({ label: "URL", value: tool.tool_url, breakText: true });
-    }
-    if (tool.description) {
-        rows.push({ label: "Description", value: tool.description, multiline: true });
-    }
-    if (tool.scientific_domain) {
-        rows.push({ label: "Scientific domain", value: tool.scientific_domain });
-    }
-    if (tool.requested_version) {
-        rows.push({ label: "Version", value: tool.requested_version });
-    }
-    return rows;
-}
 
 /**
  * Categories whose message Galaxy writes itself, linking only to its own pages. Notifications sent
@@ -131,10 +98,8 @@ const title = computed(() => {
     } else if (props.notification.category === "storage_operation") {
         return props.notification.content.subject;
     } else if (props.notification.category === "tool_installation_request") {
-        const tools = props.notification.content.tools;
-        return tools.length === 1 && tools[0]
-            ? `Tool Installation Request: ${toolLabel(tools[0])}`
-            : `Tool Installation Request: ${tools.length} tools`;
+        const currentUser = userStore.currentUser;
+        return toolRequestTitle(props.notification.content, isRegisteredUser(currentUser) ? currentUser.email : null);
     } else {
         return props.notification.content.subject;
     }
@@ -151,15 +116,6 @@ const titleIcon = computed<TitleIcon>(() => {
         class: `text-${notificationVariant.value}`,
     };
 });
-
-/** The single requested tool, when a tool installation request contains exactly one. */
-const singleRequestedTool = computed(() =>
-    props.notification.category === "tool_installation_request" && props.notification.content.tools.length === 1
-        ? props.notification.content.tools[0]
-        : undefined,
-);
-
-const singleToolDetailRows = computed(() => toolDetailRows(singleRequestedTool.value));
 
 const sharedItemType = computed(() => {
     if (props.notification.category === "new_shared_item" && props.notification.content?.item_type) {
@@ -267,68 +223,7 @@ function markNotificationAsSeen() {
                     >{{ " " }}<span> with you.</span>
                 </template>
                 <template v-else-if="props.notification.category === 'tool_installation_request'">
-                    <dl class="mb-0">
-                        <template v-if="props.notification.content.tools.length > 1">
-                            <dt>Tools</dt>
-                            <dd>
-                                <ul class="mb-0 pl-3">
-                                    <li v-for="(tool, index) in props.notification.content.tools" :key="index">
-                                        {{ toolLabel(tool) }}
-                                        <!-- Per-tool details nested under the tool so it is clear
-                                             which tool each detail belongs to. -->
-                                        <ul v-if="toolDetailRows(tool).length" class="mb-0 pl-3 list-unstyled">
-                                            <li v-for="row in toolDetailRows(tool)" :key="row.label">
-                                                <strong>{{ row.label }}:</strong>
-                                                <span
-                                                    :class="{
-                                                        'text-break': row.breakText,
-                                                        'preserve-lines': row.multiline,
-                                                    }"
-                                                    >{{ row.value }}</span
-                                                >
-                                            </li>
-                                        </ul>
-                                    </li>
-                                </ul>
-                            </dd>
-                        </template>
-                        <template v-else>
-                            <dt>Tool</dt>
-                            <dd>{{ toolLabel(singleRequestedTool) }}</dd>
-                        </template>
-                        <template v-for="row in singleToolDetailRows" :key="row.label">
-                            <dt>{{ row.label }}</dt>
-                            <dd>
-                                <span
-                                    :class="{
-                                        'text-break': row.breakText,
-                                        'preserve-lines': row.multiline,
-                                    }"
-                                    >{{ row.value }}</span
-                                >
-                            </dd>
-                        </template>
-                        <template v-if="props.notification.content.workflow_id">
-                            <dt>Workflow</dt>
-                            <dd>
-                                <RouterLink :to="`/workflows/run?id=${props.notification.content.workflow_id}`">
-                                    {{ props.notification.content.workflow_id }}
-                                </RouterLink>
-                            </dd>
-                        </template>
-                        <template v-if="props.notification.content.additional_remarks">
-                            <dt>Additional remarks</dt>
-                            <dd class="preserve-lines">{{ props.notification.content.additional_remarks }}</dd>
-                        </template>
-                        <template v-if="props.notification.content.requester_email">
-                            <dt>Requested by</dt>
-                            <dd>
-                                <GLink :href="`mailto:${props.notification.content.requester_email}`">
-                                    {{ props.notification.content.requester_email }}
-                                </GLink>
-                            </dd>
-                        </template>
-                    </dl>
+                    <ToolInstallationRequestDetails :content="props.notification.content" />
                 </template>
                 <template v-else-if="props.notification.category === 'storage_operation'">
                     <p>

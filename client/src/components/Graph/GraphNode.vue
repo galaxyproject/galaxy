@@ -32,6 +32,11 @@ function measure() {
     if (!el) {
         return;
     }
+    // A node behind a hidden tab (v-show) measures 0x0. Keep the last real size,
+    // or the graph would be laid out again with every node collapsed.
+    if (el.offsetWidth === 0 && el.offsetHeight === 0) {
+        return;
+    }
     // The merged connectors anchor to the first body row. offsetTop is measured
     // from the node's padding edge (inside the border), so clientTop — the top
     // border width — is added to make connectorY relative to the node's outer

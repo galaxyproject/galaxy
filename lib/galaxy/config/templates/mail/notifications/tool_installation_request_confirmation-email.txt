@@ -4,7 +4,7 @@ when they submit a tool installation request.
 Template begins here>>>>>>
 Hello {{ name }},
 
-Your request to install the following tool(s) on {{ hostname }} has been submitted to the administrators:
+Your request to install the following tool(s){% if workflow_name %} for the workflow {{ workflow_name }}{% endif %} on {{ hostname }} has been submitted to the administrators:
 
 {% include "mail/notifications/_tool_installation_request_fields.txt" %}
 ---
