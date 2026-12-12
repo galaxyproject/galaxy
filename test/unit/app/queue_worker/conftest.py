@@ -43,6 +43,23 @@ def sqlite_app(sqlite_connection):
 
 
 @pytest.fixture()
+def sqlite_control_db_app(sqlite_connection, tmp_path):
+    """App whose control queue is a sqlite file of its own, set up like Galaxy's default.
+
+    The 0.5 s busy timeout, down from sqlite3's 5 s, makes lock waits fail fast.
+    """
+    control_db = tmp_path / "control.sqlite"
+    amqp_connection = f"sqlalchemy+sqlite:///{control_db}?isolation_level=IMMEDIATE&timeout=0.5"
+
+    def create_app():
+        app = create_base_test(sqlite_connection, amqp_type="sqlite_control_db", amqp_connection=amqp_connection)
+        app.control_db = control_db
+        return app
+
+    return create_app
+
+
+@pytest.fixture()
 def postgres_app(postgresql_proc):
     connection = f"postgresql+psycopg://{postgresql_proc.user}@{postgresql_proc.host}:{postgresql_proc.port}/"
 
