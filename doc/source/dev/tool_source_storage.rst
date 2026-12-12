@@ -62,15 +62,13 @@ selection contract for named stores configured with
 
 Compatibility changes follow these rules:
 
-- Adding optional/defaultable index data is a minor change. Older readers must
-  ignore unknown fields; newer readers must tolerate absence or use an
-  advertised capability to choose a correct fallback.
-- Required fields, removals or renames, type changes, changed projection
-  semantics, SQLite table changes, and incompatible stored-source changes are
-  major changes. Increment the cohort and publish a parallel bundle.
-- Keep the exact schema hash as a diagnostic fingerprint. It is deliberately
-  stricter than the future major/minor contract and protects current readers
-  from silently accepting stale projections.
+- Index changes follow the comments on ``INDEX_SCHEMA_REVISION`` (major) and
+  ``INDEX_CAPABILITIES`` (minor) in ``tools/source_store/index.py``.
+  ``test_index_schema_hash_is_pinned`` fails on any model change to prompt
+  this decision. It cannot see a change in how the populator fills a field.
+- SQLite table changes and incompatible stored-source changes are major too, and
+  increment the cohort.
+- A major change needs a parallel bundle. Never make one on a release branch.
 
 For every supported cohort, CI should exercise both an older producer with a
 newer consumer and a newer producer with an older consumer. Cover index-backed
@@ -87,13 +85,16 @@ file and atomic rename; an incomplete sidecar is a population failure.
 
 At application startup, the named-store factory scans sidecars one directory
 below a configured ``external_store_directory``. A candidate is eligible only when its
-manifest version, cohort, stable store alias, database/source/index formats,
-exact index schema hash, and required capabilities match the running Galaxy.
-The newest eligible ``built_at`` wins, with path ordering as a deterministic
-tie-breaker. No-match and malformed-manifest cases produce an unavailable
-read-only member: index/source lookups miss and normal eager parsing remains
-correct. Do not relax this gate without also teaching the relevant readers to
-handle the newly accepted format.
+manifest version, cohort, stable store alias and database/source/index formats
+match the running Galaxy, and it advertises every capability the running Galaxy
+requires. A bundle built by another Galaxy of the same index revision, older
+or newer, is eligible. Bundles built with the running Galaxy's index schema
+hash win; among those, or among the others when none has that hash, the newest
+eligible ``built_at`` wins, with path ordering as a deterministic tie-breaker.
+No-match and malformed-manifest cases produce an unavailable read-only member,
+and the cached toolbox refuses to load (Galaxy does not start). Do not relax
+this gate without also teaching the relevant readers to handle the newly
+accepted format.
 
 Backend Abstraction
 -------------------
