@@ -78,6 +78,10 @@ from galaxy.managers.job_object_staging import (
     input_url,
     INPUT_URL_LIFETIME_SECONDS,
 )
+from galaxy.managers.job_output_staging import (
+    output_targets_url,
+    OUTPUT_TARGETS_URL_LIFETIME_SECONDS,
+)
 from galaxy.model.store.discover import safe_path_from_directory
 from galaxy.tool_util.deps import dependencies
 from galaxy.tool_util.deps.container_classes import (
@@ -118,6 +122,7 @@ MINIMUM_PULSAR_VERSIONS = {
     "remote_container_handling": Version("0.9.1.dev0"),  # probably 0.10 ultimately?
     "dataset_collector_descriptions": Version("0.15.13.dev0"),  # Support for directory-aware pattern matching
     "object_store_staging_redirect": Version("0.15.16"),  # curl transport follows redirects
+    "object_store_staging_outputs": Version("0.16.5.dev1"),  # uploads outputs to targets Galaxy issues
 }
 OBJECT_STORE_STAGING_MODES = ("stream", "redirect")
 # File actions that fetch an input from its URL rather than its path on Galaxy.
@@ -137,6 +142,7 @@ MISSING_EXIT_CODE_REMOTE_ERROR = (
 JOB_METRICS_FILE_PATTERN = f"{re.escape(INSTRUMENT_FILE_PREFIX)}_.*"
 
 UPGRADE_PULSAR_ERROR = "Galaxy is misconfigured, please contact administrator. The target Pulsar server is unsupported, this version of Galaxy requires Pulsar version %s or newer."
+OUTDATED_PULSAR_REMOTE_ERROR = "Galaxy is misconfigured, please contact administrator. The Pulsar server that ran this job could not return its outputs, this requires Pulsar version %s or newer."
 
 
 def _job_metrics_directory(job_wrapper: "MinimalJobWrapper") -> str:
@@ -599,11 +605,16 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
         # Runs a query on each access.
         remote_command_line = job_wrapper.remote_command_line
         pulsar_version = PulsarJobRunner.pulsar_version(remote_job_config)
+        required_version = None
+        if compute_environment and compute_environment.output_targets_url:
+            # The outputs are lost if the server ignores their upload targets, finishing checks it didn't.
+            required_version = str(MINIMUM_PULSAR_VERSIONS["object_store_staging_outputs"])
         PulsarPlugin.write_version_target(
             _job_metrics_directory(job_wrapper),
             client_version=pulsar.__version__,
             target_version=str(pulsar_version),
             source=remote_job_config.get("pulsar_version_source", "unreported"),
+            required_version=required_version,
         )
 
         try:
@@ -665,6 +676,10 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
                 tool_directory_required_files = RequiredFiles.from_dict(
                     {"includes": [{"path": "", "path_type": "prefix"}]}
                 )
+            # Passed only for a job that uploads its outputs, which needs a Pulsar client that can.
+            output_targets = {}
+            if compute_environment and compute_environment.output_targets_url:
+                output_targets["output_targets_url"] = compute_environment.output_targets_url
             client_job_description = ClientJobDescription(
                 command_line=command_line,
                 input_files=input_files,
@@ -684,6 +699,7 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
                 container=None if not remote_container else remote_container.container_id,
                 guest_ports=job_wrapper.guest_ports,
                 tool_directory_required_files=tool_directory_required_files,
+                **output_targets,
             )
             external_job_id = pulsar_submit_job(client, client_job_description, remote_job_config)
             log.info(f"Pulsar job submitted with job_id {external_job_id}")
@@ -786,6 +802,10 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
                 remote_job_config,
                 compute_environment=compute_environment,
             )
+            output_staging = self._output_staging(job_wrapper, compute_environment, remote_job_config, remote_metadata)
+            if output_staging is not None:
+                assert compute_environment is not None
+                metadata_kwds["object_store_staging_directory"], compute_environment.output_targets_url = output_staging
             remote_working_directory = remote_job_config["working_directory"]
             remote_job_directory = remote_job_config["job_directory"]
             remote_tool_directory = remote_job_config["tools_directory"]
@@ -948,6 +968,33 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
         external_id = job_wrapper.get_job().get_job_runner_external_id()
         return self.get_client(job_destination_params, job_id, external_id=external_id)
 
+    def _output_staging(
+        self, job_wrapper, compute_environment, remote_job_config, remote_metadata
+    ) -> tuple[str, str] | None:
+        """Where a job's metadata step stages its outputs, and the URL Pulsar asks for their upload targets at.
+
+        With ``object_store_staging`` and extended metadata set remotely, the job's outputs reach the object
+        store through upload targets Galaxy issues for them rather than through storage credentials in the
+        job directory; otherwise outputs come back as before. A Pulsar that cannot upload outputs is refused.
+        """
+        if (
+            compute_environment is None
+            or compute_environment.object_store_staging is None
+            or not remote_metadata
+            or not job_wrapper.external_output_metadata.write_object_store_conf
+        ):
+            return None
+        staging_directory = remote_job_config.get("object_store_staging_directory")
+        minimum_version = MINIMUM_PULSAR_VERSIONS["object_store_staging_outputs"]
+        if staging_directory is None or self.pulsar_version(remote_job_config) < minimum_version:
+            raise ConfigurationError(
+                f"object_store_staging with remote extended metadata needs Pulsar {minimum_version} or later."
+            )
+        if not _stores_outputs_by_uuid(self.app.object_store, job_wrapper.get_job()):
+            raise ConfigurationError("object_store_staging with remote extended metadata needs outputs stored by uuid.")
+        expires = int(time()) + OUTPUT_TARGETS_URL_LIFETIME_SECONDS
+        return staging_directory, output_targets_url(self.app.security, self.galaxy_url, job_wrapper.job_id, expires)
+
     def _client_inputs(
         self, job_wrapper, compute_environment, remote_job_config, remote_command_line: bool = False
     ) -> ClientInputs:
@@ -1082,6 +1129,7 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
             # Use Pulsar client code to transfer/copy files back
             # and cleanup job if needed.
             completed_normally = state not in [model.Job.states.ERROR, model.Job.states.DELETED]
+            job_metrics_directory = _job_metrics_directory(job_wrapper)
             if completed_normally and state == model.Job.states.STOPPED:
                 # Discard pulsar exit code (probably -9), we know the user stopped the job
                 log.debug(f"Setting exit code for stopped job {job_wrapper.job_id} to 0 (was {exit_code})")
@@ -1095,8 +1143,22 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
                 job_state.runner_state = JobState.runner_states.UNKNOWN_ERROR
                 self._queue_staged_failure(job_state, MISSING_EXIT_CODE_REMOTE_ERROR, run_results)
                 return
+            elif (
+                completed_normally
+                and state not in (model.Job.states.DELETING, model.Job.states.STOPPING)
+                and (required_version := _unmet_required_version(job_metrics_directory, run_results))
+            ):
+                log.warning(
+                    "(%s) Pulsar %s finished a job whose outputs need Pulsar %s or newer, failing it. Upgrade the "
+                    "server, or declare its version with remote_pulsar_version on the destination.",
+                    job_state.job_id,
+                    run_results["pulsar_version"],
+                    required_version,
+                )
+                job_state.runner_state = JobState.runner_states.JOB_OUTPUT_NOT_RETURNED_FROM_CLUSTER
+                self._queue_staged_failure(job_state, OUTDATED_PULSAR_REMOTE_ERROR % required_version, run_results)
+                return
             cleanup_job = job_wrapper.cleanup_job
-            job_metrics_directory = _job_metrics_directory(job_wrapper)
             # Describe outputs as at submission - the remote collected them that way.
             submitted_pulsar_version = PulsarJobRunner.submitted_pulsar_version(job_metrics_directory, run_results)
             client_outputs = self.__client_outputs(client, job_wrapper, submitted_pulsar_version)
@@ -1741,6 +1803,20 @@ def _lacks_exit_code(full_status: dict[str, Any]) -> bool:
     return (full_status.get("system_properties") or {}).get("separator") != "\\"
 
 
+def _unmet_required_version(job_metrics_directory: str, full_status: dict[str, Any]) -> str | None:
+    """The Pulsar version a finished job's outputs needed, if the server reported an older one.
+
+    Galaxy can only assume its own client's version for a server it reaches over a message queue,
+    the server's own version first arrives in the final status. A status the client built from what
+    Kubernetes, TES or GCP Batch report has no version.
+    """
+    required_version = PulsarPlugin.read_required_version(job_metrics_directory)
+    server_version = full_status.get("pulsar_version")
+    if required_version and server_version and Version(server_version) < Version(required_version):
+        return required_version
+    return None
+
+
 def _reports_job_files(full_status: dict[str, Any] | None) -> TypeGuard[dict[str, Any]]:
     """Whether the Pulsar server listed the job's files, which it does not if it could not read its job directory."""
     return full_status is not None and full_status.get("metadata_directory_contents") is not None
@@ -1880,6 +1956,23 @@ class PulsarEmbeddedMQJobRunner(PulsarMQJobRunner):
     default_build_pulsar_app = True
 
 
+def _stores_outputs_by_uuid(object_store, job: model.Job) -> bool:
+    """Whether every store the job's outputs, declared or new, may be kept in lays objects out by uuid."""
+    outputs = [
+        *(association.dataset.dataset for association in job.output_datasets if association.dataset),
+        *(association.dataset.dataset for association in job.output_library_datasets if association.dataset),
+    ]
+    store_ids = {job.object_store_id, *(job.object_store_id_overrides or {}).values()} - {None}
+    backends = (
+        [object_store.get_concrete_store_by_object_store_id(store_id) for store_id in store_ids]
+        if store_ids
+        else object_store.get_concrete_store_backends()
+    )
+    return all(object_store.get_store_by(dataset) == "uuid" for dataset in outputs if dataset) and all(
+        backend.store_by == "uuid" for backend in backends if backend is not None
+    )
+
+
 class PulsarComputeEnvironment(ComputeEnvironment):
     def __init__(self, pulsar_client, job_wrapper, remote_job_config):
         self.pulsar_client = pulsar_client
@@ -1894,6 +1987,8 @@ class PulsarComputeEnvironment(ComputeEnvironment):
         self.object_store_staging = pulsar_client.destination_params.get("object_store_staging")
         self.input_metadata_file_ids: dict[str, int] = {}
         self.input_extra_files: dict[str, tuple[int, list[str]]] = {}
+        # Set when outputs are uploaded to targets Galaxy issues (see PulsarJobRunner._output_staging).
+        self.output_targets_url: str | None = None
 
         # job_wrapper.prepare is going to expunge the job backing the following
         # computations, so precalculate these paths.

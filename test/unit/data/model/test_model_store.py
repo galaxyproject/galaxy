@@ -1883,6 +1883,58 @@ def test_user_defined_tool_import_accepts_new_dataset_in_job_object_store(tmp_pa
     assert [hda.dataset.object_store_id for hda in new_datasets] == [object_store_id]
 
 
+# The import gives a new dataset the uuid in any of these.
+NEW_DATASET_UUID_FIELDS = ["dataset.uuid", "uuid", "dataset_uuid"]
+
+
+def _export_new_dataset_with_uuid(directory, cat_job, field, uuid):
+    """A new dataset under ``uuid``. Given in ``uuid`` or ``dataset_uuid``, the dataset brings a file, which the
+    import writes to the object store as it reads the dataset."""
+    _export_for_edit(directory, cat_job, cat_job.output)
+    _rewrite_export_as_new_datasets(directory)
+    if field == "dataset.uuid":
+        _edit_dataset_attrs(directory, dataset={"uuid": uuid})
+    else:
+        (directory / "new_dataset.txt").write_text("written by the job\n")
+        _edit_dataset_attrs(directory, file_name="new_dataset.txt", **{field: uuid})
+
+
+@pytest.mark.parametrize("field", NEW_DATASET_UUID_FIELDS)
+def test_import_gives_a_new_dataset_an_unused_uuid(tmp_path, cat_job, field):
+    uuid = str(uuid4())
+    _export_new_dataset_with_uuid(tmp_path, cat_job, field, uuid)
+    _import_job_outputs(tmp_path, cat_job)
+    new_datasets = [hda for hda in cat_job.history.datasets if hda.id not in (cat_job.input.id, cat_job.output.id)]
+    assert [str(hda.dataset.uuid) for hda in new_datasets] == [uuid]
+
+
+@pytest.mark.parametrize("field", NEW_DATASET_UUID_FIELDS)
+def test_import_refuses_new_dataset_the_uuid_of_another_dataset(tmp_path, cat_job, field):
+    # The database refuses a second dataset with a uuid only when the import flushes. By then the import has
+    # written the new dataset's file, which with datasets stored by uuid is the other dataset's.
+    other = cat_job.input.dataset
+    object_store = cat_job.app.object_store
+    object_store.update_from_file(other, file_name=TEST_PATH_1, create=True)
+    other_content = object_store.get_data(other)
+    _export_new_dataset_with_uuid(tmp_path, cat_job, field, str(other.uuid))
+    with pytest.raises(MalformedContents, match="may not give a new dataset the uuid of another dataset"):
+        _import_job_outputs(tmp_path, cat_job)
+    assert object_store.get_data(other) == other_content
+
+
+def test_import_refuses_changing_an_outputs_uuid_for_any_tool(tmp_path, cat_job):
+    # Galaxy issues an output's upload targets under its uuid, so this holds for tools that may edit dataset files.
+    _forge_uuid_change(tmp_path, cat_job)
+    with pytest.raises(MalformedContents, match="may not change the uuid of an existing dataset"):
+        _import_job_outputs(tmp_path, cat_job)
+
+
+def test_import_refuses_an_invalid_uuid(tmp_path, cat_job):
+    _export_new_dataset_with_uuid(tmp_path, cat_job, "dataset.uuid", "not-a-uuid")
+    with pytest.raises(MalformedContents, match="Invalid uuid"):
+        _import_job_outputs(tmp_path, cat_job)
+
+
 def _setup_simple_export(export_kwds):
     app = _mock_app()
 

@@ -62,6 +62,7 @@ from galaxy.jobs.runners.pulsar import (  # type: ignore[attr-defined]
     FAILED_REMOTE_ERROR,
     LOST_REMOTE_ERROR,
     MISSING_EXIT_CODE_REMOTE_ERROR,
+    OUTDATED_PULSAR_REMOTE_ERROR,
     PulsarComputeEnvironment,
     PulsarFinishJobResult,
     PulsarJobRunner,
@@ -850,6 +851,54 @@ def test_complete_job_without_exit_code_is_failed_as_unknown_error(tmp_path, mon
     assert kwargs["job_stderr"] == JOB_WITHOUT_EXIT_CODE_FULL_STATUS["job_stderr"]
 
 
+def _record_submission(tmp_path, required_version):
+    # Over a message queue Galaxy can only assume the server runs its own client's version.
+    PulsarPlugin.write_version_target(
+        str(tmp_path / "metadata"),
+        client_version="0.16.5.dev1",
+        target_version="0.16.5.dev1",
+        source="client",
+        required_version=required_version,
+    )
+
+
+def test_job_finished_by_a_pulsar_too_old_for_its_outputs_is_failed(tmp_path, monkeypatch):
+    # The server ignored the job's upload targets, so its outputs never reached the object store.
+    _record_submission(tmp_path, required_version="0.16.5.dev1")
+    full_status = {**COMPLETE_JOB_FULL_STATUS, "pulsar_version": "0.16.4"}
+    runner, job_state = _finish_job(tmp_path, monkeypatch, full_status)
+    runner._complete_staged_job.assert_not_called()
+    assert job_state.runner_state == JobState.runner_states.JOB_OUTPUT_NOT_RETURNED_FROM_CLUSTER
+    _run_queued(runner)
+    args, kwargs = job_state.job_wrapper.fail.call_args
+    # Server versions are for admins, users are only told what is needed.
+    assert args == (OUTDATED_PULSAR_REMOTE_ERROR % "0.16.5.dev1",)
+    assert kwargs["tool_stdout"] == full_status["stdout"]
+
+
+@pytest.mark.parametrize(
+    "required_version,full_status",
+    [
+        pytest.param(
+            "0.16.5.dev1", {**COMPLETE_JOB_FULL_STATUS, "pulsar_version": "0.16.5.dev1"}, id="server_new_enough"
+        ),
+        pytest.param(
+            "0.16.5.dev1", {**COMPLETE_JOB_FULL_STATUS, "pulsar_version": "0.16.5.dev1+0865bf3"}, id="local_build"
+        ),
+        pytest.param("0.16.5.dev1", {"status": "complete", "complete": "true"}, id="status_from_container_platform"),
+        pytest.param(None, {**COMPLETE_JOB_FULL_STATUS, "pulsar_version": "0.16.4"}, id="nothing_required"),
+    ],
+)
+def test_job_finished_by_a_pulsar_able_to_return_its_outputs_completes(
+    tmp_path, monkeypatch, required_version, full_status
+):
+    _record_submission(tmp_path, required_version=required_version)
+    runner, job_state = _finish_job(tmp_path, monkeypatch, full_status)
+    runner._complete_staged_job.assert_called_once()
+    assert runner.work_queue.empty()
+    job_state.job_wrapper.fail.assert_not_called()
+
+
 @pytest.mark.parametrize(
     "full_status,expected",
     [
@@ -1202,3 +1251,89 @@ def test_input_extra_files_rewrite_fails_for_a_store_that_cannot_list_them(tmp_p
     with mock.patch.object(app.object_store, "list_files", side_effect=cannot_list):
         with pytest.raises(NotImplementedError, match="IRODSObjectStore cannot list"):
             compute_environment.input_extra_files_rewrite(hda)
+
+
+OUTPUT_STAGING_DIRECTORY = "/pulsar/staging/7/object_store_staging"
+OUTPUT_STAGING_JOB_CONFIG = {"object_store_staging_directory": OUTPUT_STAGING_DIRECTORY, "pulsar_version": "0.16.5"}
+
+
+def _output_staging_runner(app):
+    runner = _staging_runner()
+    runner.app.object_store = app.object_store
+    return runner
+
+
+def _output_staging_job_wrapper(app, extended_metadata=True):
+    output = HistoryDatasetAssociation(create_dataset=True, sa_session=app.model.session)
+    job = model.Job()
+    job.add_output_dataset("output", output)
+    app.model.session.add_all([output, job])
+    app.model.session.commit()
+    return SimpleNamespace(
+        job_id=7,
+        get_job=lambda: job,
+        external_output_metadata=SimpleNamespace(write_object_store_conf=extended_metadata),
+    )
+
+
+def test_outputs_go_to_upload_targets_with_remote_extended_metadata():
+    app = GalaxyDataTestApp()
+    runner = _output_staging_runner(app)
+
+    staging_directory, targets_url = runner._output_staging(
+        _output_staging_job_wrapper(app), _staging_compute_environment("stream"), OUTPUT_STAGING_JOB_CONFIG, True
+    )
+
+    assert staging_directory == OUTPUT_STAGING_DIRECTORY
+    parsed = urlparse(targets_url)
+    assert parsed.path == f"/api/jobs/{runner.app.security.encode_id(7)}/staging/outputs/targets"
+    query = parse_qs(parsed.query)
+    assert StagingUrlSigner(STAGING_SECRET).verify(7, "output_targets", 7, "", int(query["exp"][0]), query["sig"][0])
+
+
+@pytest.mark.parametrize(
+    "staging, remote_metadata, extended_metadata",
+    [(None, True, True), ("stream", False, True), ("stream", True, False)],
+)
+def test_outputs_go_back_as_before_unless_staged_with_remote_extended_metadata(
+    staging, remote_metadata, extended_metadata
+):
+    # Outputs then reach Galaxy through the job files API, or metadata is set where credentials already are.
+    app = GalaxyDataTestApp()
+    output_staging = _output_staging_runner(app)._output_staging(
+        _output_staging_job_wrapper(app, extended_metadata),
+        _staging_compute_environment(staging),
+        OUTPUT_STAGING_JOB_CONFIG,
+        remote_metadata,
+    )
+    assert output_staging is None
+
+
+@pytest.mark.parametrize(
+    "remote_job_config",
+    [
+        {"pulsar_version": "0.16.5"},
+        # 0.16.4 stages inputs from URLs but cannot upload outputs.
+        {"object_store_staging_directory": OUTPUT_STAGING_DIRECTORY, "pulsar_version": "0.16.4"},
+        # Pulsar's development version before it could upload outputs.
+        {"object_store_staging_directory": OUTPUT_STAGING_DIRECTORY, "pulsar_version": "0.16.5.dev0"},
+    ],
+)
+def test_pulsar_that_cannot_upload_outputs_is_refused(remote_job_config):
+    # Rather than giving the job the store's credentials.
+    app = GalaxyDataTestApp()
+    with pytest.raises(ConfigurationError):
+        _output_staging_runner(app)._output_staging(
+            _output_staging_job_wrapper(app), _staging_compute_environment("stream"), remote_job_config, True
+        )
+
+
+def test_outputs_stored_by_id_are_refused():
+    # Galaxy places staged files by uuid; a dataset stored by id has no path before Galaxy imports it.
+    app = GalaxyDataTestApp()
+    job_wrapper = _output_staging_job_wrapper(app)
+    app.object_store.store_by = "id"
+    with pytest.raises(ConfigurationError):
+        _output_staging_runner(app)._output_staging(
+            job_wrapper, _staging_compute_environment("stream"), OUTPUT_STAGING_JOB_CONFIG, True
+        )

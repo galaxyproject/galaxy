@@ -22,7 +22,9 @@ from typing import (
     Any,
     Literal,
     NamedTuple,
+    NotRequired,
     TYPE_CHECKING,
+    TypedDict,
 )
 from uuid import uuid4
 
@@ -101,6 +103,42 @@ class DataStream(Protocol):
 class ObjectStoreAuth:
     user: User | None = None
     token: str | None = None
+
+
+class UploadPart(TypedDict):
+    """A byte range of a multipart upload, the URL to PUT it to, and any headers the PUT must send."""
+
+    part_number: int
+    url: str
+    offset: int
+    size: int
+    headers: NotRequired[dict[str, str]]
+
+
+class CompletedPart(TypedDict):
+    """An uploaded part: its number and the ETag the store answered its PUT with, if it answered with one."""
+
+    part_number: int
+    etag: str | None
+
+
+@dataclass(frozen=True)
+class MultipartUploadTarget:
+    """PUT each part's byte range to its URL, up to ``max_concurrency`` parts at once, then ``complete_upload``
+    with the parts as uploaded.
+
+    Even a small file is a multipart upload, of one part: a presigned URL works until it expires, and
+    completing the upload is what stops its part URLs from writing the object.
+    """
+
+    upload_id: str
+    parts: list[UploadPart]
+    # As many as the store uploads at once itself (its upload_max_concurrency).
+    max_concurrency: int
+
+
+# Upload URLs must outlive the whole upload: a large file's parts are uploaded a few at a time.
+DEFAULT_DIRECT_UPLOAD_EXPIRES_IN = 24 * 60 * 60
 
 
 def is_user_object_store(object_store_id: str | None) -> bool:
@@ -472,6 +510,37 @@ class ObjectStore(metaclass=abc.ABCMeta):
         with the same ``extra_dir``. Lists what the backing store holds without pulling anything into
         the cache; a missing directory has no files. Stores that cannot list a directory raise
         NotImplementedError.
+        """
+        raise NotImplementedError()
+
+    @abc.abstractmethod
+    def get_upload_target(
+        self, obj, size: int, extra_dir=None, extra_dir_at_root=False, alt_name=None
+    ) -> MultipartUploadTarget | None:
+        """Return how a client can upload a file of ``size`` bytes for `obj` straight to the backing store.
+
+        Returns None unless the concrete store supports direct uploads *and* the admin has opted in via
+        the ``enable_direct_upload`` configuration flag; the caller then uploads through Galaxy instead.
+        ``extra_dir``, ``extra_dir_at_root`` and ``alt_name`` address a file stored with `obj` as in
+        ``update_from_file``. A multipart target must be finished with ``complete_upload``.
+        """
+        raise NotImplementedError()
+
+    @abc.abstractmethod
+    def complete_upload(
+        self,
+        obj,
+        upload_id: str,
+        parts: list[CompletedPart],
+        size: int,
+        extra_dir=None,
+        extra_dir_at_root=False,
+        alt_name=None,
+    ) -> None:
+        """Finish a multipart upload ``get_upload_target`` issued for `obj` of ``size`` bytes, from the parts as uploaded.
+
+        Raises ``RequestParameterInvalidException`` when the store doesn't hold the parts as reported, or holds
+        parts that don't add up to ``size``.
         """
         raise NotImplementedError()
 
@@ -896,6 +965,42 @@ class BaseObjectStore(ObjectStore):
     def _list_files(self, obj, extra_dir: str, **kwargs) -> list[str]:
         raise NotImplementedError(f"{type(self).__name__} cannot list the files in a directory")
 
+    def get_upload_target(
+        self, obj, size: int, extra_dir=None, extra_dir_at_root=False, alt_name=None
+    ) -> MultipartUploadTarget | None:
+        return self._invoke(
+            "get_upload_target",
+            obj,
+            size=size,
+            extra_dir=extra_dir,
+            extra_dir_at_root=extra_dir_at_root,
+            alt_name=alt_name,
+        )
+
+    def complete_upload(
+        self,
+        obj,
+        upload_id: str,
+        parts: list[CompletedPart],
+        size: int,
+        extra_dir=None,
+        extra_dir_at_root=False,
+        alt_name=None,
+    ) -> None:
+        self._invoke(
+            "complete_upload",
+            obj,
+            upload_id=upload_id,
+            parts=parts,
+            size=size,
+            extra_dir=extra_dir,
+            extra_dir_at_root=extra_dir_at_root,
+            alt_name=alt_name,
+        )
+
+    def _complete_upload(self, obj, upload_id: str, parts: list[CompletedPart], size: int, **kwargs) -> None:
+        raise NotImplementedError(f"{type(self).__name__} issues no multipart uploads to complete.")
+
     def get_concrete_store_backends(self) -> list[ConcreteObjectStore]:
         return self._invoke("get_concrete_store_backends")
 
@@ -945,6 +1050,16 @@ class BaseObjectStore(ObjectStore):
             "enable_direct_download": clazz.parse_enable_direct_download_from_config_xml(config_xml),
             "direct_download_expires_in": expires_in,
         }
+
+    @classmethod
+    def parse_direct_upload_from_config_xml(clazz, config_xml) -> dict[str, Any]:
+        direct_upload: dict[str, Any] = {}
+        if config_xml is not None:
+            direct_upload["enable_direct_upload"] = asbool(config_xml.attrib.get("enable_direct_upload", False))
+            expires_in = config_xml.attrib.get("direct_upload_expires_in")
+            if expires_in is not None:
+                direct_upload["direct_upload_expires_in"] = int(expires_in)
+        return direct_upload
 
     @classmethod
     def parse_badges_from_config_xml(clazz, badges_xml):
@@ -1027,6 +1142,12 @@ class ConcreteObjectStore(BaseObjectStore):
         self.direct_download_expires_in = _parse_direct_download_expires_in(
             config_dict.get("direct_download_expires_in", DEFAULT_DIRECT_DOWNLOAD_EXPIRES_IN)
         )
+        # Allow jobs to upload their outputs straight to the backing store (e.g. to presigned URLs)
+        # instead of through Galaxy. Opt-in; only meaningful for stores implementing _upload_target.
+        self.enable_direct_upload = asbool(config_dict.get("enable_direct_upload", False))
+        self.direct_upload_expires_in = int(
+            config_dict.get("direct_upload_expires_in", DEFAULT_DIRECT_UPLOAD_EXPIRES_IN)
+        )
         self.badges = read_badges(config_dict)
 
     def get_concrete_store_backends(self):
@@ -1049,6 +1170,8 @@ class ConcreteObjectStore(BaseObjectStore):
         rval["device"] = self.device_id
         rval["enable_direct_download"] = self.enable_direct_download
         rval["direct_download_expires_in"] = self.direct_download_expires_in
+        rval["enable_direct_upload"] = self.enable_direct_upload
+        rval["direct_upload_expires_in"] = self.direct_upload_expires_in
         rval["object_expires_after_days"] = self.object_expires_after_days
         return rval
 
@@ -1078,6 +1201,15 @@ class ConcreteObjectStore(BaseObjectStore):
         return self._get_object_url(  # type: ignore[attr-defined]
             obj, content_disposition=content_disposition, content_type=content_type, expires_in=expires_in, **kwargs
         )
+
+    def _get_upload_target(self, obj, size: int, **kwargs) -> MultipartUploadTarget | None:
+        if not self.enable_direct_upload:
+            return None
+        return self._upload_target(obj, size, **kwargs)
+
+    def _upload_target(self, obj, size: int, **kwargs) -> MultipartUploadTarget | None:
+        # Stores whose backend takes no direct uploads get this no-op default.
+        return None
 
     def _get_concrete_store_badges(self, obj) -> list[BadgeDict]:
         return serialize_badges(
@@ -1564,6 +1696,15 @@ class NestedObjectStore(BaseObjectStore):
     def _get_object_url(self, obj, **kwargs):
         """For the first backend that has this `obj`, get its URL."""
         return self._call_method("_get_object_url", obj, None, False, **kwargs)
+
+    def _get_upload_target(self, obj, size: int, **kwargs) -> MultipartUploadTarget | None:
+        """Get an upload target from the backend that holds, or is to hold, this `obj`."""
+        return self._call_method("_get_upload_target", obj, None, False, size=size, **kwargs)
+
+    def _complete_upload(self, obj, upload_id: str, parts: list[CompletedPart], size: int, **kwargs) -> None:
+        self._call_method(
+            "_complete_upload", obj, ObjectNotFound, True, upload_id=upload_id, parts=parts, size=size, **kwargs
+        )
 
     def _get_direct_download_url(self, obj, content_disposition=None, content_type=None, **kwargs) -> str | None:
         """For the first backend that has this `obj`, get its direct download URL."""
@@ -2169,6 +2310,10 @@ def type_to_object_store_class(
     objectstore_constructor_kwds: dict[str, Any] = {}
     if store == "disk":
         objectstore_class = DiskObjectStore
+    elif store == "job_local":
+        from .job_local import JobLocalObjectStore
+
+        objectstore_class = JobLocalObjectStore
     elif store == "boto3":
         from .s3_boto3 import S3ObjectStore as Boto3ObjectStore
 

@@ -76,7 +76,8 @@ dependencies = [
     "pillow",
     "pkg-resources-backport",  # needed by fs https://github.com/PyFilesystem/pyfilesystem2/issues/577
     "psutil",
-    "pulsar-galaxy-lib>=0.16.4",
+    # Temporary galaxyproject/pulsar#572 source pin; replace with a Pulsar release before merging.
+    "pulsar-galaxy-lib @ git+https://github.com/nuwang/pulsar@011795603ec786ffe7782e5cd9fbc5a232418e2c",
     "pycryptodome",
     "pydantic[email]>=2.7.4",  # https://github.com/pydantic/pydantic/pull/9639
     "pydantic-ai>=1.56.0",  # https://github.com/pydantic/pydantic-ai/security/advisories/GHSA-2jrp-274c-jhv3
@@ -132,7 +133,7 @@ test = [
     "ase>=3.18.1",
     "axe-selenium-python",
     "boto3",
-    "cloudbridge>=4.4.2",
+    "cloudbridge>=4.6.1",
     "cwltest>=2.5.20240906231108",  # Python 3.13 support
     "fluent-logger",
     "gcsfs",
@@ -348,3 +349,10 @@ members = [
   "packages/web_client",
   "packages/meta",
 ]
+
+# Build the temporary Pulsar source dependency as the Galaxy library.
+[tool.uv.extra-build-variables]
+pulsar-galaxy-lib = { PULSAR_GALAXY_LIB = "1" }
+
+[tool.uv.pip.extra-build-variables]
+pulsar-galaxy-lib = { PULSAR_GALAXY_LIB = "1" }
