@@ -1266,6 +1266,8 @@ def test_outputs_go_back_as_before_unless_staged_with_remote_extended_metadata(
         {"pulsar_version": "0.16.5"},
         # 0.16.4 stages inputs from URLs but cannot upload outputs.
         {"object_store_staging_directory": OUTPUT_STAGING_DIRECTORY, "pulsar_version": "0.16.4"},
+        # Pulsar's development version before it could upload outputs.
+        {"object_store_staging_directory": OUTPUT_STAGING_DIRECTORY, "pulsar_version": "0.16.5.dev0"},
     ],
 )
 def test_pulsar_that_cannot_upload_outputs_is_refused(remote_job_config):

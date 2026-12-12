@@ -2739,7 +2739,7 @@ requires-dist = [
     { name = "paramiko", specifier = "!=2.9.0,!=2.9.1" },
     { name = "pebble", specifier = "!=5.2.1,!=5.2.2" },
     { name = "pkce", marker = "extra == 'test'" },
-    { name = "pulsar-galaxy-lib", git = "https://github.com/nuwang/pulsar?rev=0865bf33beb6333d545da48cef2fc6c675a4b5a1" },
+    { name = "pulsar-galaxy-lib", git = "https://github.com/nuwang/pulsar?rev=011795603ec786ffe7782e5cd9fbc5a232418e2c" },
     { name = "pydantic", specifier = ">=2.7.4" },
     { name = "pydantic-ai", specifier = ">=1.99.0" },
     { name = "pyjwt" },
@@ -4089,7 +4089,7 @@ requires-dist = [
     { name = "pillow" },
     { name = "pkg-resources-backport" },
     { name = "psutil" },
-    { name = "pulsar-galaxy-lib", git = "https://github.com/nuwang/pulsar?rev=0865bf33beb6333d545da48cef2fc6c675a4b5a1" },
+    { name = "pulsar-galaxy-lib", git = "https://github.com/nuwang/pulsar?rev=011795603ec786ffe7782e5cd9fbc5a232418e2c" },
     { name = "pycryptodome" },
     { name = "pydantic", extras = ["email"], specifier = ">=2.7.4" },
     { name = "pydantic-ai", specifier = ">=1.56.0" },
@@ -7912,8 +7912,8 @@ wheels = [
 
 [[package]]
 name = "pulsar-galaxy-lib"
-version = "0.16.5.dev0"
-source = { git = "https://github.com/nuwang/pulsar?rev=0865bf33beb6333d545da48cef2fc6c675a4b5a1#0865bf33beb6333d545da48cef2fc6c675a4b5a1" }
+version = "0.16.5.dev1"
+source = { git = "https://github.com/nuwang/pulsar?rev=011795603ec786ffe7782e5cd9fbc5a232418e2c#011795603ec786ffe7782e5cd9fbc5a232418e2c" }
 dependencies = [
     { name = "google-cloud-batch" },
     { name = "paramiko" },

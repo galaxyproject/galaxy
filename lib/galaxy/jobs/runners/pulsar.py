@@ -122,7 +122,7 @@ MINIMUM_PULSAR_VERSIONS = {
     "remote_container_handling": Version("0.9.1.dev0"),  # probably 0.10 ultimately?
     "dataset_collector_descriptions": Version("0.15.13.dev0"),  # Support for directory-aware pattern matching
     "object_store_staging_redirect": Version("0.15.16"),  # curl transport follows redirects
-    "object_store_staging_outputs": Version("0.16.5.dev0"),  # uploads outputs to targets Galaxy issues
+    "object_store_staging_outputs": Version("0.16.5.dev1"),  # uploads outputs to targets Galaxy issues
 }
 OBJECT_STORE_STAGING_MODES = ("stream", "redirect")
 # File actions that fetch an input from its URL rather than its path on Galaxy.
