@@ -238,6 +238,8 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
         user.email = new_email
         session = self.session()
         session.add_all([user, private_role])
+        # Reset links were mailed to the previous address and must not work for the new one.
+        self.expire_reset_tokens(trans, user)
         if trans.app.config.user_activation_on:
             user.active = False
             # A token mailed to the previous address must not verify this one.
@@ -605,6 +607,10 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
             message = self.__set_password(trans, user, password, confirm)
             if message:
                 return None, message
+            if self.app_type == "galaxy" and not user.active:
+                # email ownership proved by token redemption
+                user.activation_token = None
+                self.activate(user)
             log.info("Password reset token redeemed for user %s.", user.id)
             return user, "Password has been changed. Token has been invalidated."
         else:
