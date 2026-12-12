@@ -435,8 +435,7 @@ Example JSON input to tool
         "sequence_id":"",
         "reference_source":{
           "reference_source_selector":"ncbi",
-          "requested_identifier":"sacCer2",
-          "__current_case__":"1"
+          "requested_identifier":"sacCer2"
         },
         "__new_file_path__":"/Users/dan/galaxy-central/database/tmp",
         "__user_id__":"1",

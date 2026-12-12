@@ -1479,6 +1479,7 @@ class MinimalJobWrapper(HasResourceParameters):
                 param_dump=json_internal,
                 require_name_match=False,
                 element_identifiers=element_identifiers,
+                tool_inputs=self.tool.inputs,
             )
             if job_to_copy and isinstance(job_to_copy, Job):
                 job.copy_from_job(job_to_copy, copy_outputs=True)
