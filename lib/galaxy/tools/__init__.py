@@ -2416,7 +2416,6 @@ class Tool(AbstractTool, UsesDictVisibleKeys, MaybeToolParameterBundle):
                     param=param,
                     param_dump=param_dump,
                     require_name_match=require_name_match,
-                    tool_inputs=self.inputs,
                 )
             else:
                 completed_jobs[i] = None

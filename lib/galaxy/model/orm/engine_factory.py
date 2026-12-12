@@ -1,6 +1,7 @@
 import inspect
 import logging
 import os
+import re
 import sys
 import threading
 import time
@@ -122,6 +123,8 @@ def build_engine(
     @event.listens_for(engine, "connect")
     def connect(dbapi_connection, connection_record):
         connection_record.info["pid"] = os.getpid()
+        if url.startswith("sqlite://"):
+            dbapi_connection.create_function("regexp_replace", 4, sqlite_regexp_replace, deterministic=True)
 
     @event.listens_for(engine, "checkout")
     def checkout(dbapi_connection, connection_record, connection_proxy):
@@ -133,6 +136,13 @@ def build_engine(
             )
 
     return engine
+
+
+def sqlite_regexp_replace(string: str | None, pattern: str, replacement: str, flags: str) -> str | None:
+    """PostgreSQL's ``regexp_replace(string, pattern, replacement, flags)`` for SQLite, with the ``g`` flag only."""
+    if string is None:
+        return None
+    return re.sub(pattern, replacement, string, count=0 if "g" in flags else 1)
 
 
 def set_sqlite_connect_args(engine_options: dict, url: str) -> None:

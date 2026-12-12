@@ -1,51 +1,59 @@
-from galaxy.app_unittest_utils.galaxy_mock import MockApp
-from galaxy.managers.jobs import _legacy_conditional_values
-from galaxy.tool_util.parser import get_tool_source
-from galaxy.tools import create_tool_from_source
-from galaxy.tools.parameters import params_to_strings
+import pytest
+from sqlalchemy import select
+from sqlalchemy.orm import aliased
 
-CONDITIONAL = """
-<conditional name="cond">
-    <param name="mode" type="select">
-        <option value="a">A</option>
-        <option value="b">B</option>
-    </param>
-    <when value="a"/>
-    <when value="b">
-        <param name="text" type="text"/>
-    </when>
-</conditional>
-"""
-TOOL = f"""
-<tool id="nested_conditionals" name="nested_conditionals" version="1.0">
-    <command>echo</command>
-    <inputs>
-        <repeat name="rep" title="Repeat">{CONDITIONAL}</repeat>
-        <section name="sec" title="Section">{CONDITIONAL}</section>
-        <param name="plain" type="text"/>
-    </inputs>
-    <outputs/>
-</tool>
-"""
+from galaxy.managers.jobs import _value_matches
+from galaxy.model import (
+    Job,
+    JobParameter,
+)
+from galaxy.model.mapping import init
 
 
-def test_legacy_values_of_conditionals_in_repeat_and_section():
-    app = MockApp()
-    tool = create_tool_from_source(app, get_tool_source(tool_source_class="XmlToolSource", raw_tool_source=TOOL))
-    params = {
-        "rep": [
-            {"__index__": 0, "cond": {"mode": "a"}},
-            {"__index__": 1, "cond": {"mode": "b", "text": "x"}},
-        ],
-        "sec": {"cond": {"mode": "b", "text": "y"}},
-        "plain": "z",
-    }
-    param_dump = params_to_strings(tool.inputs, params, app, nested=True)
+@pytest.fixture(scope="module")
+def session():
+    return init("/tmp", "sqlite:///:memory:", create_tables=True).session
 
-    assert _legacy_conditional_values(tool.inputs, param_dump) == {
-        "rep": [
-            {"__index__": 0, "cond": {"mode": "a", "__current_case__": 0}},
-            {"__index__": 1, "cond": {"mode": "b", "text": "x", "__current_case__": 1}},
-        ],
-        "sec": {"cond": {"mode": "b", "text": "y", "__current_case__": 1}},
-    }
+
+def _matches(session, galaxy_version, saved, value_dump) -> bool:
+    job = Job()
+    job.galaxy_version = galaxy_version
+    job.add_parameter("p", saved)
+    session.add(job)
+    session.flush()
+    a = aliased(JobParameter)
+    stmt = (
+        select(Job.id).join(a, a.job_id == Job.id).where(Job.id == job.id, a.name == "p", _value_matches(a, value_dump))
+    )
+    return session.scalar(stmt) is not None
+
+
+@pytest.mark.parametrize("galaxy_version", [None, "19.09", "26.1", "26.2"])
+@pytest.mark.parametrize(
+    "saved, value_dump",
+    [
+        ('{"__current_case__": 1, "mode": "b", "text": "x"}', '{"mode": "b", "text": "x"}'),
+        ('{"A": 1, "__current_case__": 0, "mode": "a"}', '{"A": 1, "mode": "a"}'),
+        ('[{"__index__": 0, "cond": {"A": 1, "__current_case__": -1}}]', '[{"__index__": 0, "cond": {"A": 1}}]'),
+        (
+            '{"__current_case__": 0, "input": {"values": [{"id": 5, "src": "hda"}]}, "mode": "a"}',
+            '{"input": {"values": [{"id": "__id_wildcard__", "src": "hda"}]}, "mode": "a"}',
+        ),
+        ('{"__current_case__": 0, "mode": "a\\\\b_%"}', '{"mode": "a\\\\b_%"}'),
+        ('"plain"', '"plain"'),
+    ],
+)
+def test_matches_values_saved_with_current_case(session, galaxy_version, saved, value_dump):
+    assert _matches(session, galaxy_version, saved, value_dump)
+
+
+@pytest.mark.parametrize(
+    "galaxy_version, saved, value_dump",
+    [
+        ("27.0", '{"__current_case__": 1, "mode": "b"}', '{"mode": "b"}'),
+        ("26.1", '{"__current_case__": 1, "mode": "b"}', '{"mode": "c"}'),
+        ("26.1", '{"text": "\\"__current_case__\\": 1, "}', '{"text": ""}'),
+    ],
+)
+def test_does_not_match_other_values(session, galaxy_version, saved, value_dump):
+    assert not _matches(session, galaxy_version, saved, value_dump)

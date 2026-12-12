@@ -125,12 +125,6 @@ from galaxy.tools.job_parameters import (
     element_identifier_parameter,
     is_element_identifier_parameter,
 )
-from galaxy.tools.parameters import ToolInputsT
-from galaxy.tools.parameters.grouping import (
-    Conditional,
-    Repeat,
-    Section,
-)
 from galaxy.util import (
     defaultdict,
     ExecutionTimer,
@@ -454,53 +448,43 @@ class JobManager:
             return False
 
 
-def _legacy_conditional_values(params: ToolInputsT, param_dump: dict[str, Any]) -> dict[str, Any]:
+# Jobs saved by Galaxy 26.2 and older can hold the selected case of each conditional under ``__current_case__``.
+CURRENT_CASE_PATTERN = r'"__current_case__": -?\d+, |, "__current_case__": -?\d+'
+ID_WILDCARD = '"id": "__id_wildcard__"'
+
+
+def _like_pattern_allowing_current_case(value_dump: str) -> str:
+    """Return a LIKE pattern, escaped with backslashes, for ``value_dump`` with ``__current_case__`` keys anywhere.
+
+    Dataset ids given as ``__id_wildcard__`` match any id.
     """
-    Return the top-level values of ``param_dump`` in the form older Galaxy releases saved them, which
-    recorded each conditional's selected case under ``__current_case__``.
+    pattern = value_dump.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    pattern = pattern.replace(ID_WILDCARD.replace("_", "\\_"), '"id": %')
+    return pattern.replace("{", "{%").replace("}", "%}").replace(", ", "%, ")
 
-    ``param_dump`` holds values as ``params_to_strings(..., nested=True)`` returns them. Only values
-    containing a conditional are returned; values whose selected case can't be found are left out.
+
+def _value_matches(parameter: type[JobParameter], value_dump: str | None) -> "ColumnElement[bool]":
+    """Match a saved parameter value against ``value_dump``, where dataset ids may be ``__id_wildcard__``.
+
+    Values of jobs saved by Galaxy 26.2 and older also match without their ``__current_case__`` keys.
     """
-    legacy = {}
-    for name, value in param_dump.items():
-        input = params.get(name)
-        if input is None:
-            continue
-        try:
-            legacy_value = _with_current_cases({name: input}, {name: value})[name]
-        except (KeyError, ValueError):
-            continue
-        if legacy_value != value:
-            legacy[name] = legacy_value
-    return legacy
+    if value_dump is None:
+        return parameter.value.is_(None)
+    wildcard_value = value_dump.replace(ID_WILDCARD, '"id": %')
 
+    def matches(value) -> "ColumnElement[bool]":
+        # Without a wildcard, use an exact match.
+        return value == value_dump if value_dump == wildcard_value else value.like(wildcard_value)
 
-def _with_current_cases(inputs: ToolInputsT, values: dict[str, Any]) -> dict[str, Any]:
-    """Return a copy of ``values`` with ``__current_case__`` added to every conditional, at any depth."""
-    rval = dict(values)
-    for name, input in inputs.items():
-        value = values.get(name)
-        if isinstance(input, Repeat) and isinstance(value, list):
-            rval[name] = [_with_current_cases(input.inputs, item) for item in value]
-        elif isinstance(input, Section) and isinstance(value, dict):
-            rval[name] = _with_current_cases(input.inputs, value)
-        elif isinstance(input, Conditional) and isinstance(value, dict):
-            current_case = input.get_current_case_from_state(value)
-            rval[name] = {
-                **_with_current_cases(input.cases[current_case].inputs, value),
-                "__current_case__": current_case,
-            }
-    return rval
-
-
-def _value_matches(column, value_dump: str | None) -> "ColumnElement[bool]":
-    """Match a saved parameter value against ``value_dump``, where dataset ids may be ``__id_wildcard__``."""
-    wildcard_value = value_dump.replace('"id": "__id_wildcard__"', '"id": %') if value_dump else None
-    if value_dump == wildcard_value:
-        # No wildcard needed, use exact match
-        return column == value_dump
-    return column.like(wildcard_value)
+    return or_(
+        matches(parameter.value),
+        and_(
+            or_(Job.galaxy_version.is_(None), Job.galaxy_version <= "26.2"),
+            # Rules out most values before the more expensive regexp_replace.
+            parameter.value.like(_like_pattern_allowing_current_case(value_dump), escape="\\"),
+            matches(func.regexp_replace(parameter.value, CURRENT_CASE_PATTERN, "", "g")),
+        ),
+    )
 
 
 class JobSearch:
@@ -551,16 +535,12 @@ class JobSearch:
         history_id: int | None = None,
         require_name_match: bool = True,
         element_identifiers: dict[str, str] | None = None,
-        tool_inputs: ToolInputsT | None = None,
     ) -> Job | None:
         """Search for jobs producing same results using the 'inputs' part of a tool POST.
 
         ``element_identifiers`` maps input names to the element identifiers the request saw, for inputs
         that ``param`` holds as plain datasets. When given, the job must have seen the same identifiers,
         even if ``require_name_match`` is False.
-
-        With ``tool_inputs``, jobs whose conditional values were saved with ``__current_case__`` (by
-        older Galaxy releases) match too.
         """
         input_data: dict[Any, list[dict[str, Any]]] = defaultdict(list)
 
@@ -608,7 +588,6 @@ class JobSearch:
             history_id=history_id,
             require_name_match=require_name_match,
             require_identifier_match=require_name_match or element_identifiers is not None,
-            tool_inputs=tool_inputs,
         )
 
     def __search(
@@ -623,12 +602,8 @@ class JobSearch:
         history_id: int | None = None,
         require_name_match: bool = True,
         require_identifier_match: bool = True,
-        tool_inputs: ToolInputsT | None = None,
     ) -> Job | None:
         search_timer = ExecutionTimer()
-
-        def legacy_values(param_dump) -> dict[str, Any]:
-            return _legacy_conditional_values(tool_inputs, param_dump) if tool_inputs else {}
 
         def replace_dataset_ids(path, key, value):
             """Exchanges dataset_ids (HDA, LDA, HDCA, not Dataset) in param_dump with dataset ids used in job."""
@@ -692,16 +667,7 @@ class JobSearch:
                     return None
 
         stmt = stmt.where(*data_conditions).group_by(model.Job.id, *used_ids)
-        stmt = self._filter_jobs(
-            stmt,
-            tool_id,
-            user.id,
-            tool_version,
-            job_state,
-            wildcard_param_dump,
-            history_id,
-            legacy_values(wildcard_param_dump),
-        )
+        stmt = self._filter_jobs(stmt, tool_id, user.id, tool_version, job_state, wildcard_param_dump, history_id)
         stmt = self._exclude_jobs_with_deleted_outputs(stmt)
 
         for job in self.sa_session.execute(stmt):
@@ -720,7 +686,6 @@ class JobSearch:
                     else:
                         job_input_ids[src][requested_id] = used_id
                 new_param_dump = remap(param_dump, visit=replace_dataset_ids)
-                legacy_param_dump = legacy_values(new_param_dump)
                 # new_param_dump has its dataset ids remapped to those used by the job.
                 # We now ask if the remapped job parameters match the current job.
                 for k, v in new_param_dump.items():
@@ -735,16 +700,11 @@ class JobSearch:
                     elif k in self.IGNORED_NON_JOB_PARAMETERS:
                         continue
                     a = aliased(model.JobParameter)
-                    value_condition = a.value == (None if v is None else json.dumps(v, sort_keys=True))
-                    if k in legacy_param_dump:
-                        value_condition = or_(
-                            value_condition, a.value == json.dumps(legacy_param_dump[k], sort_keys=True)
-                        )
                     job_parameter_conditions.append(
                         and_(
                             model.Job.id == a.job_id,
                             a.name == k,
-                            value_condition,
+                            _value_matches(a, None if v is None else json.dumps(v, sort_keys=True)),
                         )
                     )
             else:
@@ -783,12 +743,8 @@ class JobSearch:
         job_state: JobStatesT | None,
         wildcard_param_dump,
         history_id: int | None,
-        legacy_wildcard_param_dump: dict[str, Any],
     ) -> "Select[tuple[int]]":
-        """Build subquery that selects a job with correct job parameters.
-
-        Values in ``legacy_wildcard_param_dump`` are accepted as alternatives to those in ``wildcard_param_dump``.
-        """
+        """Build subquery that selects a job with correct job parameters."""
         # Apply job-level filters BEFORE the CTE so they are included in the
         # materialized result.  This lets PostgreSQL use selective indexes
         # (e.g. on tool_id) inside the CTE instead of scanning the entire job
@@ -847,14 +803,11 @@ class JobSearch:
                 # TODO: really need to separate this.
                 continue
             a = aliased(JobParameter)
-            value_dumps = [None if v is None else json.dumps(v, sort_keys=True)]
-            if k in legacy_wildcard_param_dump:
-                value_dumps.append(json.dumps(legacy_wildcard_param_dump[k], sort_keys=True))
             stmt = stmt.join(a).where(
                 and_(
                     Job.id == a.job_id,
                     a.name == k,
-                    or_(*(_value_matches(a.value, value_dump) for value_dump in value_dumps)),
+                    _value_matches(a, None if v is None else json.dumps(v, sort_keys=True)),
                 )
             )
 
