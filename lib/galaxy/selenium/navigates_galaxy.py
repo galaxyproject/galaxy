@@ -44,7 +44,10 @@ from galaxy.util import (
     DEFAULT_SOCKET_TIMEOUT,
     requests,
 )
-from galaxy.util.wait import wait_on
+from galaxy.util.wait import (
+    TimeoutAssertionError,
+    wait_on,
+)
 from .has_driver import (
     exception_indicates_click_intercepted,
     exception_indicates_not_clickable,
@@ -608,17 +611,16 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
                 raise Exception(f"Expected list of contents, got {type(contents)} for {contents}")
             return [d["hid"] for d in contents]
 
+        # Return None, not False, while the hid is missing: the Playwright backend polls
+        # until the condition is not None, so a False would end the wait on the first poll.
         def history_has_hid(driver=None):
-            hids = get_hids()
-            return any(h == hid for h in hids)
+            return True if hid in get_hids() else None
 
-        timeout = self.wait_length(wait_type=WAIT_TYPES.JOB_COMPLETION)
         try:
-            if self.backend_type == "playwright":
-                wait_on(history_has_hid, f"history {history_id} to have hid {hid}", timeout)
-            else:
-                self.wait(timeout).until(history_has_hid)
-        except SeleniumTimeoutException as e:
+            self._wait_on_custom(
+                history_has_hid, f"history {history_id} to have hid {hid}", wait_type=WAIT_TYPES.JOB_COMPLETION
+            )
+        except (SeleniumTimeoutException, TimeoutAssertionError) as e:
             hids = get_hids()
             message = f"Timeout waiting for history {history_id} to have hid {hid} - have hids {hids}"
             raise self.prepend_timeout_message(e, message)
