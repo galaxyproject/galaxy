@@ -1,6 +1,5 @@
 import { getLocalVue } from "@tests/vitest/helpers";
 import { shallowMount } from "@vue/test-utils";
-import { createPinia, setActivePinia } from "pinia";
 import { describe, expect, it, vi } from "vitest";
 
 import { useConfigStore } from "@/stores/configurationStore";
@@ -12,20 +11,17 @@ import GalaxyAI from "@/components/GalaxyAI.vue";
 
 vi.mock("@/api/client", () => ({ GalaxyApi: () => ({ GET: vi.fn(() => new Promise(() => {})) }) }));
 
-const localVue = getLocalVue();
-
 function mountChat(
     config: Record<string, unknown> | null,
-    propsData: Record<string, unknown>,
+    props: Record<string, unknown>,
     user: object | null = { id: "u1", email: "u1@example.org" },
 ) {
-    const pinia = createPinia();
-    setActivePinia(pinia);
+    const global = getLocalVue();
     if (config) {
         useConfigStore().setConfiguration(config);
     }
     useUserStore().currentUser = user as never;
-    return shallowMount(GalaxyAIChat as object, { localVue, pinia, propsData });
+    return shallowMount(GalaxyAIChat as object, { global, props });
 }
 
 describe("GalaxyAIChat", () => {

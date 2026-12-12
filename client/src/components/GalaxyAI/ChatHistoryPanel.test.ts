@@ -1,6 +1,5 @@
 import { getLocalVue } from "@tests/vitest/helpers";
 import { flushPromises, mount } from "@vue/test-utils";
-import { createPinia, setActivePinia } from "pinia";
 import { describe, expect, it, vi } from "vitest";
 import { defineComponent, h } from "vue";
 
@@ -34,37 +33,35 @@ const CHATS = [
     },
 ];
 
-const localVue = getLocalVue();
-
 function mountPanel(plugin: string | null) {
-    const pinia = createPinia();
-    setActivePinia(pinia);
+    const global = getLocalVue();
     useConfigStore().setConfiguration({ ai_chat_plugin: plugin, llm_api_configured: true });
     useUserStore().currentUser = { id: "u1", email: "u1@example.org" } as never;
     const store = useChatStore();
     store.setLocation("right");
     const wrapper = mount(ChatHistoryPanel as object, {
-        localVue,
-        pinia,
-        stubs: {
-            ActivityPanel: defineComponent({
-                setup(_, { slots }) {
-                    return () => h("div", [slots["header-buttons"]?.(), slots.default?.()]);
-                },
-            }),
-            ScrollList: defineComponent({
-                props: { propItems: { type: Array, default: () => [] } },
-                setup(props, { slots }) {
-                    return () =>
-                        h(
-                            "div",
-                            props.propItems.map((item, index) => slots.item?.({ item, index })),
-                        );
-                },
-            }),
-            ChatModeSelector: true,
-            UtcDate: true,
-            FontAwesomeIcon: true,
+        global: {
+            ...global,
+            stubs: {
+                ActivityPanel: defineComponent({
+                    setup(_, { slots }) {
+                        return () => h("div", [slots["header-buttons"]?.(), slots.default?.()]);
+                    },
+                }),
+                ScrollList: defineComponent({
+                    props: { propItems: { type: Array, default: () => [] } },
+                    setup(props, { slots }) {
+                        return () =>
+                            h(
+                                "div",
+                                props.propItems.map((item, index) => slots.item?.({ item, index })),
+                            );
+                    },
+                }),
+                ChatModeSelector: true,
+                UtcDate: true,
+                FontAwesomeIcon: true,
+            },
         },
     });
     return { wrapper, store };

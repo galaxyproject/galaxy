@@ -131,5 +131,11 @@ function dockTo(location: "right" | "bottom") {
 .plugin-chat-body {
     flex: 1;
     min-height: 0;
+
+    > :deep(*) {
+        display: block;
+        height: 100%;
+        width: 100%;
+    }
 }
 </style>

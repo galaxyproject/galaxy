@@ -56,7 +56,6 @@ async function start() {
     }
     if (!ended) {
         const created = document.createElement(tag);
-        created.className = "d-block h-100 w-100";
         created.setAttribute(
             "data-incoming",
             JSON.stringify({
@@ -108,5 +107,11 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-    <div ref="parking" class="d-none" />
+    <div ref="parking" class="chat-parking" />
 </template>
+
+<style scoped>
+.chat-parking {
+    display: none;
+}
+</style>

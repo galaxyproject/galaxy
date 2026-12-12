@@ -188,7 +188,7 @@ describe("the chat plugin's host", () => {
         place.value = "";
         await flushPromises();
         expect(shown.isConnected).toBe(true);
-        expect(shown.closest(".d-none")).not.toBeNull();
+        expect(shown.closest(".chat-parking")).not.toBeNull();
         place.value = "bottom";
         await flushPromises();
         expect(shown.closest(".bottom")).not.toBeNull();

@@ -1,7 +1,6 @@
 import { getLocalVue } from "@tests/vitest/helpers";
 import { shallowMount, type VueWrapper } from "@vue/test-utils";
 import flushPromises from "flush-promises";
-import { createPinia, setActivePinia } from "pinia";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { useChatStore } from "@/stores/chatStore";
@@ -24,8 +23,6 @@ vi.mock("@/api/client", () => ({
     }),
 }));
 
-const localVue = getLocalVue();
-
 let mounted: VueWrapper[] = [];
 afterEach(() => {
     mounted.forEach((wrapper) => wrapper.unmount());
@@ -35,16 +32,15 @@ afterEach(() => {
 });
 
 function mountPlace(
-    propsData: Record<string, unknown>,
+    props: Record<string, unknown>,
     before: (store: ReturnType<typeof useChatStore>) => void = () => {},
 ) {
-    const pinia = createPinia();
-    setActivePinia(pinia);
+    const global = getLocalVue();
     useConfigStore().setConfiguration({ ai_chat_plugin: "fixture" });
     useUserStore().currentUser = { id: "u1", email: "u1@example.org" } as never;
     const store = useChatStore();
     before(store);
-    mounted.push(shallowMount(PluginChat as object, { localVue, pinia, propsData }));
+    mounted.push(shallowMount(PluginChat as object, { global, props }));
     return store;
 }
 
@@ -135,7 +131,7 @@ describe("PluginChat in a dock", () => {
         const store = mountPlace({ source: "panel" });
         const first = mounted[0]!.find(".plugin-chat-body").element;
         expect(store.chatSlot).toBe(first);
-        const second = shallowMount(PluginChat as object, { localVue, propsData: { source: "docked" } });
+        const second = shallowMount(PluginChat as object, { props: { source: "docked" } });
         expect(store.chatSlot).toBe(second.find(".plugin-chat-body").element);
         mounted[0]!.unmount();
         mounted = [];
@@ -147,7 +143,7 @@ describe("PluginChat in a dock", () => {
     it("goes back to the place still mounted when the newer place goes", () => {
         const store = mountPlace({ source: "center" });
         const center = mounted[0]!.find(".plugin-chat-body").element;
-        const docked = shallowMount(PluginChat as object, { localVue, propsData: { source: "docked" } });
+        const docked = shallowMount(PluginChat as object, { props: { source: "docked" } });
         expect(store.chatSlot).toBe(docked.find(".plugin-chat-body").element);
         docked.unmount();
         expect(store.chatSlot).toBe(center);
