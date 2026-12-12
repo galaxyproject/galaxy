@@ -142,6 +142,7 @@ MISSING_EXIT_CODE_REMOTE_ERROR = (
 JOB_METRICS_FILE_PATTERN = f"{re.escape(INSTRUMENT_FILE_PREFIX)}_.*"
 
 UPGRADE_PULSAR_ERROR = "Galaxy is misconfigured, please contact administrator. The target Pulsar server is unsupported, this version of Galaxy requires Pulsar version %s or newer."
+OUTDATED_PULSAR_REMOTE_ERROR = "Galaxy is misconfigured, please contact administrator. The Pulsar server that ran this job could not return its outputs, this requires Pulsar version %s or newer."
 
 
 def _job_metrics_directory(job_wrapper: "MinimalJobWrapper") -> str:
@@ -604,11 +605,16 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
         # Runs a query on each access.
         remote_command_line = job_wrapper.remote_command_line
         pulsar_version = PulsarJobRunner.pulsar_version(remote_job_config)
+        required_version = None
+        if compute_environment and compute_environment.output_targets_url:
+            # The outputs are lost if the server ignores their upload targets, finishing checks it didn't.
+            required_version = str(MINIMUM_PULSAR_VERSIONS["object_store_staging_outputs"])
         PulsarPlugin.write_version_target(
             _job_metrics_directory(job_wrapper),
             client_version=pulsar.__version__,
             target_version=str(pulsar_version),
             source=remote_job_config.get("pulsar_version_source", "unreported"),
+            required_version=required_version,
         )
 
         try:
@@ -1123,6 +1129,7 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
             # Use Pulsar client code to transfer/copy files back
             # and cleanup job if needed.
             completed_normally = state not in [model.Job.states.ERROR, model.Job.states.DELETED]
+            job_metrics_directory = _job_metrics_directory(job_wrapper)
             if completed_normally and state == model.Job.states.STOPPED:
                 # Discard pulsar exit code (probably -9), we know the user stopped the job
                 log.debug(f"Setting exit code for stopped job {job_wrapper.job_id} to 0 (was {exit_code})")
@@ -1136,8 +1143,22 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
                 job_state.runner_state = JobState.runner_states.UNKNOWN_ERROR
                 self._queue_staged_failure(job_state, MISSING_EXIT_CODE_REMOTE_ERROR, run_results)
                 return
+            elif (
+                completed_normally
+                and state not in (model.Job.states.DELETING, model.Job.states.STOPPING)
+                and (required_version := _unmet_required_version(job_metrics_directory, run_results))
+            ):
+                log.warning(
+                    "(%s) Pulsar %s finished a job whose outputs need Pulsar %s or newer, failing it. Upgrade the "
+                    "server, or declare its version with remote_pulsar_version on the destination.",
+                    job_state.job_id,
+                    run_results["pulsar_version"],
+                    required_version,
+                )
+                job_state.runner_state = JobState.runner_states.JOB_OUTPUT_NOT_RETURNED_FROM_CLUSTER
+                self._queue_staged_failure(job_state, OUTDATED_PULSAR_REMOTE_ERROR % required_version, run_results)
+                return
             cleanup_job = job_wrapper.cleanup_job
-            job_metrics_directory = _job_metrics_directory(job_wrapper)
             # Describe outputs as at submission - the remote collected them that way.
             submitted_pulsar_version = PulsarJobRunner.submitted_pulsar_version(job_metrics_directory, run_results)
             client_outputs = self.__client_outputs(client, job_wrapper, submitted_pulsar_version)
@@ -1780,6 +1801,20 @@ def _lacks_exit_code(full_status: dict[str, Any]) -> bool:
     if "returncode" not in full_status or full_status["returncode"] is not None:
         return False
     return (full_status.get("system_properties") or {}).get("separator") != "\\"
+
+
+def _unmet_required_version(job_metrics_directory: str, full_status: dict[str, Any]) -> str | None:
+    """The Pulsar version a finished job's outputs needed, if the server reported an older one.
+
+    Galaxy can only assume its own client's version for a server it reaches over a message queue,
+    the server's own version first arrives in the final status. A status the client built from what
+    Kubernetes, TES or GCP Batch report has no version.
+    """
+    required_version = PulsarPlugin.read_required_version(job_metrics_directory)
+    server_version = full_status.get("pulsar_version")
+    if required_version and server_version and Version(server_version) < Version(required_version):
+        return required_version
+    return None
 
 
 def _reports_job_files(full_status: dict[str, Any] | None) -> TypeGuard[dict[str, Any]]:

@@ -7,7 +7,12 @@ URL, and Galaxy writes it to the store.
 
 import json
 import os
+from unittest import mock
 
+from galaxy.jobs.runners.pulsar import (
+    MINIMUM_PULSAR_VERSIONS,
+    OUTDATED_PULSAR_REMOTE_ERROR,
+)
 from galaxy_test.base.populators import DatasetPopulator
 from galaxy_test.driver import integration_util
 from .objectstore._purged_handling import purge_while_job_running
@@ -69,3 +74,20 @@ class TestPulsarOutputTargetsThroughGalaxy(integration_util.IntegrationTestCase)
         assert self.dataset_populator.get_job_details(run["jobs"][0]["id"]).json()["state"] == "error"
         content = self.dataset_populator.get_history_dataset_content(history_id, dataset=other, wait=False)
         assert content == OTHER_CONTENT
+
+    def test_job_finished_by_a_pulsar_too_old_to_upload_outputs_fails(self, history_id):
+        # Over a message queue, Galaxy issues upload targets assuming the server runs its own client's
+        # version, and the server's version first arrives with the job's final status.
+        hda = self.dataset_populator.new_dataset(history_id, content="staged output\n", wait=True)
+        with mock.patch("pulsar.manager_endpoint_util.pulsar_version", "0.16.4"):
+            run = self.dataset_populator.run_tool("cat1", {"input1": {"src": "hda", "id": hda["id"]}}, history_id)
+            self.dataset_populator.wait_for_job(run["jobs"][0]["id"], assert_ok=False)
+
+        output = self.dataset_populator.get_history_dataset_details(
+            history_id, dataset_id=run["outputs"][0]["id"], assert_ok=False
+        )
+        assert output["state"] == "error"
+        assert (
+            output["misc_info"]
+            == OUTDATED_PULSAR_REMOTE_ERROR % MINIMUM_PULSAR_VERSIONS["object_store_staging_outputs"]
+        )
