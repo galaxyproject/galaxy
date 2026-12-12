@@ -2,6 +2,7 @@ import { getLocalVue } from "@tests/vitest/helpers";
 import { shallowMount } from "@vue/test-utils";
 import { describe, expect, it, vi } from "vitest";
 
+import { useChatStore } from "@/stores/chatStore";
 import { useConfigStore } from "@/stores/configurationStore";
 import { useUserStore } from "@/stores/userStore";
 
@@ -38,6 +39,15 @@ describe("GalaxyAIChat", () => {
                 initialQuestion: "Hi",
             });
         }
+    });
+
+    it("shows Galaxy's own assistant in a notebook, also with a plugin", () => {
+        const wrapper = mountChat({ ai_chat_plugin: "fixture", llm_api_configured: true }, { source: "docked" });
+        useChatStore().notebookOpen = true;
+        return wrapper.vm.$nextTick().then(() => {
+            expect(wrapper.findComponent(PluginChat).exists()).toBe(false);
+            expect(wrapper.findComponent(GalaxyAI).props()).toMatchObject({ docked: true });
+        });
     });
 
     it("shows Galaxy's own chat without a plugin", () => {

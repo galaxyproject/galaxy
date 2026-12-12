@@ -141,6 +141,28 @@ describe("the chat store with a chat plugin", () => {
     });
 });
 
+describe("the chat store with a chat plugin in a notebook", () => {
+    it("keeps Galaxy's own assistant there, and leaves the plugin running", () => {
+        const store = storeOf({ ai_chat_plugin: "fixture", llm_api_configured: true });
+        store.pluginShows("a1");
+        store.notebookOpen = true;
+        expect(store.chatPlugin).toBe("fixture");
+        expect(store.shownPlugin).toBeNull();
+        expect(store.activeChatId).toBe("native-chat");
+        expect(store.openChat("b2")).toBe(true);
+        expect(store.activeChatId).toBe("b2");
+        expect(store.chatCommands).toEqual([]);
+        store.notebookOpen = false;
+        expect(store.activeChatId).toBe("a1");
+    });
+
+    it("shows the plugin there when Galaxy has no assistant of its own", () => {
+        const store = storeWith("fixture");
+        store.notebookOpen = true;
+        expect(store.shownPlugin).toBe("fixture");
+    });
+});
+
 describe("the chat store without a chat plugin", () => {
     it("keeps Galaxy's own chat state", () => {
         const store = storeWith(null);

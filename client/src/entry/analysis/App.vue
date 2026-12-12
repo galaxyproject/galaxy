@@ -67,6 +67,7 @@ import { setConfirmDialogComponentRef } from "@/composables/confirmDialog";
 import { useOtherQuotaSourcesUsage } from "@/composables/otherQuotaSources";
 import { useRouteQueryBool } from "@/composables/route";
 import { useHasStagedUploads } from "@/composables/upload/useUploadStaging";
+import { useActiveContext } from "@/composables/useActiveContext";
 import { useCommandPalette } from "@/composables/useCommandPalette";
 import { getAppRoot } from "@/onload";
 import { useChatStore } from "@/stores/chatStore";
@@ -114,6 +115,14 @@ watch(confirmDialogRef, (instance) => setConfirmDialogComponentRef(instance));
 
 const windowManagerStore = useWindowManagerStore();
 const chatStore = useChatStore();
+const { activeContext } = useActiveContext();
+watch(
+    () => activeContext.value?.contextType === "notebook",
+    (open) => {
+        chatStore.notebookOpen = open;
+    },
+    { immediate: true },
+);
 const hasStagedUploads = useHasStagedUploads();
 
 // Unmounting the palette takes its ctrl/cmd+k listener with it, so an

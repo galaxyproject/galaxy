@@ -37,7 +37,7 @@ const notebookPageId = computed(() => {
 
 const newChat = useStartNewChat();
 
-const { chatHistory, chatPlugin, loading } = storeToRefs(chatStore);
+const { chatHistory, shownPlugin, loading } = storeToRefs(chatStore);
 
 const {
     selectionMode,
@@ -122,7 +122,7 @@ async function deleteSelected() {
 <template>
     <ActivityPanel title="GalaxyAI">
         <template v-slot:header-buttons>
-            <GButton v-if="!chatPlugin" color="blue" transparent size="small" title="New Chat" @click="startNewChat">
+            <GButton v-if="!shownPlugin" color="blue" transparent size="small" title="New Chat" @click="startNewChat">
                 <FontAwesomeIcon :icon="faPlus" fixed-width />
             </GButton>
             <GButton

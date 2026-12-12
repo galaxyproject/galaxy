@@ -95,7 +95,7 @@ function onDockTo(location: "right" | "bottom") {
             </span>
         </GButton>
         <GButton
-            v-if="!chatStore.chatPlugin"
+            v-if="!chatStore.shownPlugin"
             data-description="new chat button"
             size="small"
             transparent
@@ -105,7 +105,9 @@ function onDockTo(location: "right" | "bottom") {
             <span class="btn-label">New</span>
         </GButton>
         <GButton
-            v-if="!chatStore.chatPlugin && (props.source === 'center' || props.source === 'docked') && !props.collapsed"
+            v-if="
+                !chatStore.shownPlugin && (props.source === 'center' || props.source === 'docked') && !props.collapsed
+            "
             data-description="delete chat button"
             :disabled="!props.enableDelete"
             size="small"
@@ -138,7 +140,7 @@ function onDockTo(location: "right" | "bottom") {
             @click="onDockTo('bottom')">
             <FontAwesomeIcon :icon="faAngleDoubleDown" fixed-width />
         </GButton>
-        <GButton v-if="!chatStore.chatPlugin" size="small" transparent title="Open in floating window" @click="popOut">
+        <GButton v-if="!chatStore.shownPlugin" size="small" transparent title="Open in floating window" @click="popOut">
             <FontAwesomeIcon :icon="faExternalLinkAlt" fixed-width />
         </GButton>
         <GButton

@@ -36,6 +36,11 @@ export const useChatStore = defineStore("chatStore", () => {
         }
         return plugin;
     });
+    const notebookOpen = ref(false);
+    /** The plugin chat surfaces show; notebooks keep Galaxy's own assistant where it is configured */
+    const shownPlugin = computed(() =>
+        notebookOpen.value && config.value?.llm_api_configured ? null : chatPlugin.value,
+    );
     const chatSlots = shallowRef<HTMLElement[]>([]);
     const chatSlot = computed(() => chatSlots.value[chatSlots.value.length - 1] ?? null);
     const reportedChatId = ref<string | null>(null);
@@ -49,9 +54,9 @@ export const useChatStore = defineStore("chatStore", () => {
     const isCenterMode = computed(() => chatLocation.value === "center");
 
     const activeChatId = computed({
-        get: () => (chatPlugin.value ? reportedChatId.value : cachedActiveChatId.value || null),
+        get: () => (shownPlugin.value ? reportedChatId.value : cachedActiveChatId.value || null),
         set: (id: string | null) => {
-            if (!chatPlugin.value) {
+            if (!shownPlugin.value) {
                 cachedActiveChatId.value = id || "";
             }
         },
@@ -63,7 +68,7 @@ export const useChatStore = defineStore("chatStore", () => {
         // leave the UI pointing at a conversation that no longer exists.
         if (activeChatId.value && ids.has(activeChatId.value)) {
             activeChatId.value = null;
-            if (chatPlugin.value) {
+            if (shownPlugin.value) {
                 restartChat();
             }
         }
@@ -116,7 +121,7 @@ export const useChatStore = defineStore("chatStore", () => {
         loading.value = true;
 
         const { data, error } =
-            pageId && !chatPlugin.value
+            pageId && !shownPlugin.value
                 ? await GalaxyApi().GET("/api/chat/page/{page_id}/history", {
                       params: { path: { page_id: pageId }, query: { limit: 50 } },
                   })
@@ -164,7 +169,7 @@ export const useChatStore = defineStore("chatStore", () => {
 
     function openChat(id: string) {
         let accepted = true;
-        if (chatPlugin.value) {
+        if (shownPlugin.value) {
             const replacing = reportedChatId.value !== id || chatCommands.value.length > 0;
             accepted = !replacing || mayReplace();
             if (replacing && accepted) {
@@ -269,6 +274,8 @@ export const useChatStore = defineStore("chatStore", () => {
         newChat,
         chatCommands,
         chatPlugin,
+        notebookOpen,
+        shownPlugin,
         chatRestarts,
         chatSlot,
         openChat,

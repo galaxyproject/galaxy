@@ -13,17 +13,17 @@ const props = defineProps<{
     compact?: boolean;
 }>();
 
-const { chatPlugin } = storeToRefs(useChatStore());
+const { shownPlugin } = storeToRefs(useChatStore());
 </script>
 
 <template>
     <PluginChat
-        v-if="chatPlugin"
+        v-if="shownPlugin"
         :source="props.source"
         :exchange-id="props.exchangeId"
         :initial-question="props.initialQuestion" />
     <GalaxyAI
-        v-else-if="chatPlugin === null"
+        v-else-if="shownPlugin === null"
         :exchange-id="props.exchangeId"
         :initial-question="props.initialQuestion"
         :compact="props.compact"
