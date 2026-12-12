@@ -334,6 +334,7 @@ class TestBuildToolSourceStore:
         )
 
         assert isinstance(store, UnavailableToolSourceStore)
+        assert "no manifests found" in store.reason
         assert store.load_index() is None
         assert store.get_by_source_path("/cvmfs/tool.xml") is None
 
