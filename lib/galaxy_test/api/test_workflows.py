@@ -4472,6 +4472,141 @@ test_data:
                 assert_ok=True,
             )
 
+    @skip_without_tool("param_text_option")
+    def test_optional_parameter_validators_unset(self):
+        # gxformat2 0.21 drops validators on inputs, so attach them in native tool_state.
+        workflow = self._download_workflow(
+            self._upload_yaml_workflow(
+                """
+class: GalaxyWorkflow
+inputs:
+  model_coef:
+    type: text
+    optional: true
+  bounded_int:
+    type: integer
+    optional: true
+steps:
+  echo_param:
+    tool_id: param_text_option
+    in:
+      text_param: model_coef
+"""
+            )
+        )
+        text_step = workflow["steps"]["0"]
+        text_step["tool_state"] = json.dumps(
+            {
+                **json.loads(text_step["tool_state"]),
+                "validators": [
+                    {
+                        "type": "regex",
+                        "negate": False,
+                        "message": "Invalid model coefficient",
+                        "expression": r"^\s*([a-zA-Z.][a-zA-Z0-9_.]*)?\s*$",
+                    }
+                ],
+            }
+        )
+        int_step = workflow["steps"]["1"]
+        int_step["tool_state"] = json.dumps(
+            {
+                **json.loads(int_step["tool_state"]),
+                "validators": [{"type": "in_range", "min": 1, "max": 10, "negate": False}],
+            }
+        )
+        workflow_id = self.workflow_populator.create_workflow(workflow)
+        with self.dataset_populator.test_history() as history_id:
+            # Leaving both optional parameters unset schedules cleanly and preserves the tool default ("foo 1")
+            unset_invocation_id = self.workflow_populator.invoke_workflow_and_assert_ok(
+                workflow_id, history_id=history_id, inputs={}
+            )
+            self.workflow_populator.wait_for_invocation_and_jobs(history_id, workflow_id, unset_invocation_id)
+            assert self.dataset_populator.get_history_dataset_content(history_id).strip() == "foo 1"
+
+        with self.dataset_populator.test_history() as history_id:
+            # Valid values schedule cleanly and pass through to the downstream tool
+            ok_invocation_id = self.workflow_populator.invoke_workflow_and_assert_ok(
+                workflow_id, history_id=history_id, inputs={"0": "coef_1", "1": 5}
+            )
+            self.workflow_populator.wait_for_invocation_and_jobs(history_id, workflow_id, ok_invocation_id)
+            assert self.dataset_populator.get_history_dataset_content(history_id).strip() == "coef_1"
+
+            # Invalid text and out-of-range integer are rejected at invocation creation
+            invalid_text = self.workflow_populator.invoke_workflow(
+                workflow_id, history_id=history_id, inputs={"0": "1invalid!"}
+            )
+            self._assert_status_code_is(invalid_text, 400)
+            assert "Invalid model coefficient" in invalid_text.json()["err_msg"]
+
+            invalid_int = self.workflow_populator.invoke_workflow(workflow_id, history_id=history_id, inputs={"1": 100})
+            self._assert_status_code_is(invalid_int, 400)
+
+    def test_subworkflow_parameter_validator_unset(self):
+        # gxformat2 0.21 drops validators on inputs, so attach them in native tool_state.
+        workflow = self._download_workflow(
+            self._upload_yaml_workflow(
+                """
+class: GalaxyWorkflow
+inputs:
+  outer_text:
+    type: text
+    optional: true
+steps:
+  nested:
+    run:
+      class: GalaxyWorkflow
+      inputs:
+        inner_text:
+          type: text
+          optional: true
+      steps: {}
+    in:
+      inner_text: outer_text
+"""
+            )
+        )
+        inner_step = workflow["steps"]["1"]["subworkflow"]["steps"]["0"]
+        inner_step["tool_state"] = json.dumps(
+            {
+                **json.loads(inner_step["tool_state"]),
+                "validators": [
+                    {
+                        "type": "regex",
+                        "negate": False,
+                        "message": "Invalid model coefficient",
+                        "expression": r"^\s*([a-zA-Z.][a-zA-Z0-9_.]*)?\s*$",
+                    }
+                ],
+            }
+        )
+        workflow_id = self.workflow_populator.create_workflow(workflow)
+        with self.dataset_populator.test_history() as history_id:
+            # Unset schedules cleanly
+            unset_ok_id = self.workflow_populator.invoke_workflow_and_assert_ok(
+                workflow_id, history_id=history_id, inputs={}
+            )
+            self.workflow_populator.wait_for_invocation(workflow_id, unset_ok_id, assert_ok=False)
+            unset_ok = self.workflow_populator.get_invocation(unset_ok_id)
+            assert unset_ok["state"] == "scheduled", unset_ok
+
+            # Matching value schedules cleanly
+            match_id = self.workflow_populator.invoke_workflow_and_assert_ok(
+                workflow_id, history_id=history_id, inputs={"0": "coef_1"}
+            )
+            self.workflow_populator.wait_for_invocation(workflow_id, match_id)
+            assert self.workflow_populator.get_invocation(match_id)["state"] == "scheduled"
+
+            # Non-matching value fails scheduling with workflow_parameter_invalid
+            bad_id = self.workflow_populator.invoke_workflow_and_assert_ok(
+                workflow_id, history_id=history_id, inputs={"0": "1invalid!"}
+            )
+            self.workflow_populator.wait_for_invocation(workflow_id, bad_id, assert_ok=False)
+            bad = self.workflow_populator.get_invocation(bad_id)
+            assert bad["state"] == "failed", bad
+            assert len(bad["messages"]) == 1
+            assert bad["messages"][0]["reason"] == "workflow_parameter_invalid"
+
     def test_workflow_request(self):
         workflow = self.workflow_populator.load_workflow(name="test_for_queue")
         workflow_request, history_id, workflow_id = self._setup_workflow_run(workflow)
