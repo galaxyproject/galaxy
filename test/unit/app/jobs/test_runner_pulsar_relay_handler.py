@@ -1,4 +1,4 @@
-"""Only the owning handler acts on a status update that pulsar-relay delivers to every handler."""
+"""Which handler acts on a Pulsar status update, and which updates it ignores."""
 
 from types import SimpleNamespace
 from typing import (
@@ -6,7 +6,11 @@ from typing import (
     cast,
 )
 
-from sqlalchemy import select
+import pytest
+from sqlalchemy import (
+    select,
+    update,
+)
 
 from galaxy import model
 from galaxy.app_unittest_utils.galaxy_mock import MockApp
@@ -26,15 +30,23 @@ class _JobQueue(JobHandlerQueue):
         return cast(Any, SimpleNamespace(job=job, job_destination=None))
 
 
-def _deliver(server_name: str, job_handler: str, **runner_params: str) -> tuple[list[str], list[int], str | None]:
-    """Deliver a ``complete`` status for a job owned by ``job_handler`` to a handler named ``server_name``.
+def _deliver(
+    server_name: str,
+    job_handler: str,
+    state: str = model.Job.states.RUNNING,
+    finish_as: str | None = None,
+    **runner_params: str,
+) -> tuple[list[str], list[int], str | None]:
+    """Deliver a ``complete`` status for a job in ``state`` owned by ``job_handler`` to a handler named ``server_name``.
 
+    With ``finish_as``, put the job in that state like another session would, and deliver the status again.
     Returns the status updates acted on, the ids of the jobs wrapped, and the job's handler afterwards.
     """
     app = MockApp()
     app.config.server_name = server_name
     job = model.Job()
     job.handler = job_handler
+    job.state = state
     app.model.session.add(job)
     app.model.session.commit()
     queue = _JobQueue(app.model.session)
@@ -44,7 +56,15 @@ def _deliver(server_name: str, job_handler: str, **runner_params: str) -> tuple[
     cast(Any, runner)._job_state = lambda job, job_wrapper: job_wrapper
     cast(Any, runner)._update_job_state_for_status = lambda job_state, status, full_status=None: updates.append(status)
     job_id = job.id
-    runner._PulsarJobRunner__async_update({"job_id": str(job_id), "status": "complete"})  # type: ignore[attr-defined]
+    deliver = runner._PulsarJobRunner__async_update  # type: ignore[attr-defined]
+    full_status = {"job_id": str(job_id), "status": "complete"}
+    deliver(full_status)
+    if finish_as:
+        app.model.session.execute(
+            update(model.Job).where(model.Job.id == job_id).values(state=finish_as),
+            execution_options={"synchronize_session": False},
+        )
+        deliver(full_status)
     # The update releases the session, which detaches ``job``.
     return updates, queue.wrapped, app.model.session.scalar(select(model.Job.handler).where(model.Job.id == job_id))
 
@@ -70,3 +90,30 @@ def test_amqp_update_is_handled_by_whichever_handler_receives_it():
     assert len(wrapped) == 1
     # The terminal message reached this handler only, so it claims the job for startup recovery.
     assert handler == "handler_1"
+
+
+@pytest.mark.parametrize("state", [model.Job.states.OK, model.Job.states.ERROR])
+def test_repeated_complete_update_for_finished_job_is_ignored(state):
+    # Pulsar publishes the update again when Galaxy did not acknowledge it, possibly after handling it.
+    updates, wrapped, handler = _deliver(
+        "handler_1", "handler_0", state=state, amqp_url="amqp://guest:guest@localhost:5672//"
+    )
+    assert updates == []
+    assert wrapped == []
+    assert handler == "handler_0"
+
+
+@pytest.mark.parametrize("state", [model.Job.states.OK, model.Job.states.ERROR])
+def test_repeated_complete_update_is_ignored_once_another_session_finished_the_job(state):
+    updates, wrapped, _ = _deliver(
+        "handler_0", "handler_0", finish_as=state, amqp_url="amqp://guest:guest@localhost:5672//"
+    )
+    assert updates == ["complete"]
+    assert len(wrapped) == 1
+
+
+def test_complete_update_for_deleted_job_is_handled():
+    updates, _, _ = _deliver(
+        "handler_0", "handler_0", state=model.Job.states.DELETED, amqp_url="amqp://guest:guest@localhost:5672//"
+    )
+    assert updates == ["complete"]

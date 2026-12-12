@@ -1599,6 +1599,21 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
             # and before claiming the job: pulsar-relay delivers every message to every handler.
             if self._ignores_update_for(job):
                 return
+            if full_status["status"] in ("complete", "cancelled") and job.state in (
+                model.Job.states.OK,
+                model.Job.states.ERROR,
+            ):
+                # Pulsar publishes a status update again until Galaxy acknowledges it, so a job can be
+                # finished already. Finishing it again would collect the outputs of an ok job a second
+                # time, and report the error of a failed one again and possibly replace its message.
+                # A deleted job is finished to clean up after it, its first update arrives in that state.
+                log.debug(
+                    "(%s) Ignoring repeated '%s' status update for job in state '%s'",
+                    job.id,
+                    full_status["status"],
+                    job.state,
+                )
+                return
             if full_status["status"] in ("complete", "cancelled") and job.handler != self.app.config.server_name:
                 # Claim the job: startup recovery only picks up jobs whose handler is this
                 # server, and the terminal message arrived here rather than at the old owner.
