@@ -445,7 +445,7 @@ def encode_test(
     adapt_datasets: AdaptDatasets,
     adapt_collections: AdaptCollections,
 ) -> RequestToolState:
-    request_state_dict = test_case_state_to_job(
+    request_state_dict = job_from_test_case_state(
         test_case_state,
         input_models,
         lambda test_dataset: adapt_datasets(test_dataset).model_dump(),
@@ -456,7 +456,7 @@ def encode_test(
     return request_state
 
 
-def test_case_state_to_job(
+def job_from_test_case_state(
     test_case_state: TestCaseToolState,
     input_models: ToolParameterBundle,
     adapt_dataset: Callable[[JsonTestDatasetDefDict], Any],

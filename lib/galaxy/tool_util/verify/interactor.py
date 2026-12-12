@@ -40,8 +40,8 @@ from galaxy.tool_util.client.staging import StagingInterface
 from galaxy.tool_util.parameters import (
     DataRequestUri,
     input_models_from_json,
+    job_from_test_case_state,
     RequestToolState,
-    test_case_state_to_job,
     TestCaseToolState,
     ToolParameterBundle,
 )
@@ -301,7 +301,9 @@ def stage_request_in_history(
             "elements": [adapt_element(e) for e in test_collection.get("elements") or []],
         }
 
-    job = test_case_state_to_job(TestCaseToolState(input_state=request), input_models, adapt_dataset, adapt_collection)
+    job = job_from_test_case_state(
+        TestCaseToolState(input_state=request), input_models, adapt_dataset, adapt_collection
+    )
     staging_interface = InteractorStagingInterface(galaxy_interactor, maxseconds=maxseconds, upload_async=UPLOAD_ASYNC)
     staged_request, datasets = staging_interface.stage_inputs(
         history,
