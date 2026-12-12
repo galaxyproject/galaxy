@@ -67,6 +67,10 @@ function getKey(item: unknown, index: number) {
 }
 
 const internalItems = ref<any>([]);
+let renderedQueryKey: string | undefined;
+
+// About one collapsed row: a user scrolled less than this is still watching the top of the list.
+const NEAR_TOP_PX = 40;
 
 async function forceItemsRefresh() {
     internalItems.value = [];
@@ -77,10 +81,25 @@ async function forceItemsRefresh() {
 watch(
     () => props.items,
     async () => {
-        // This is needed to ensure that the IntersectionObserver is updated with the new items
-        // when we change the items faster than the IntersectionObserver can observe them, like when
-        // drilling down a collection fast. Otherwise, the offset might not be updated correctly,
-        // leading to incorrect fetching ranges of items.
+        if (props.queryKey === renderedQueryKey) {
+            // New or changed items of the listing on screen, e.g. from polling: patch the rows in
+            // place. Recreating them would drop the row the browser anchors the scroll position
+            // to, and the rows the user is reading would jump down whenever new items arrive.
+            const firstKey = internalItems.value.length ? getKey(internalItems.value[0], 0) : undefined;
+            const nearTop = (root.value?.scrollTop ?? 0) < NEAR_TOP_PX;
+            internalItems.value = props.items;
+            if (nearTop && props.items.length && getKey(props.items[0], 0) !== firstKey) {
+                // Keeping the rows in view in place would hide new items at the top from a user
+                // who scrolled only a few pixels down, so show them instead.
+                await nextTick();
+                root.value?.scrollTo({ top: 0 });
+            }
+            return;
+        }
+        renderedQueryKey = props.queryKey;
+        // A different listing, e.g. another history, filter or drilled-down collection: recreate
+        // all rows so the IntersectionObserver reports the new items. Otherwise a stale offset
+        // from the previous listing can survive and the wrong range of items gets fetched.
         await forceItemsRefresh();
     },
     { immediate: true },
