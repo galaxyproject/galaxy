@@ -1794,6 +1794,11 @@ class Job(Base, JobLike, UsesCreateAndUpdateTime, Dictifiable, Serializable):
     finished_states = terminal_states + [states.DELETING]
     # States a job won't leave without outside action, such as the user resuming a paused job.
     settled_states = (states.OK, states.ERROR, states.DELETED, states.SKIPPED, states.PAUSED, states.STOPPED)
+    #: job states in which the job no longer reads its inputs or writes its outputs, so their metadata can be edited.
+    #: A stopped job that a runner submitted still collects its outputs and moves on to ok or error.
+    metadata_editable_states = (*terminal_states, states.SKIPPED, states.FAILED)
+    #: a paused job reads its inputs only once resumed, so they can be fixed (e.g. failed metadata) while it waits.
+    metadata_editable_input_states = (*metadata_editable_states, states.PAUSED)
     #: job states where the job hasn't finished and the model may still change
     non_ready_states = [
         states.NEW,
@@ -5525,30 +5530,59 @@ class DatasetInstance(RepresentById, UsesCreateAndUpdateTime, _HasTable):
 
     def ok_to_edit_metadata(self):
         """
-        Prevent modifying metadata when dataset is queued or running as input/output:
-        return `False` if there exists an associated job with a non-terminal state.
+        Return `False` while a job that hasn't finished may still read or write this dataset.
+
+        Besides jobs reading or writing this instance, that covers the job creating a copy of it
+        (when the job finishes, it sets its results on every instance of its outputs) and jobs reading
+        one of its implicit conversions (editing the dataset clears them, so the job would lose its input).
         """
 
-        def exists_clause(dataset_id_column):
-            return (
-                select(dataset_id_column)
-                .join(Job)
-                .where(dataset_id_column == self.id)
-                .where(Job.state.not_in(Job.terminal_states))
-                .exists()
-            )
+        def locked_by_job(query, editable_states=Job.metadata_editable_states):
+            return query.where(
+                Job.state.not_in(editable_states),
+                # A job stopped before a runner submitted it never runs, so it reads and writes nothing.
+                or_(Job.state != Job.states.STOPPED, Job.job_runner_external_id.is_not(None)),
+            ).exists()
 
         input_dataset_id, output_dataset_id = self._job_association_dataset_id_columns()
         stmt = select(
             or_(
-                exists_clause(input_dataset_id),
-                exists_clause(output_dataset_id),
+                locked_by_job(
+                    select(input_dataset_id).join(Job).where(input_dataset_id == self.id),
+                    Job.metadata_editable_input_states,
+                ),
+                locked_by_job(select(output_dataset_id).join(Job).where(output_dataset_id == self.id)),
+                # The job creating this dataset's file, found through `Dataset.job_id` so copies don't need a scan.
+                locked_by_job(
+                    select(Job.id).join(Dataset, Dataset.job_id == Job.id).where(Dataset.id == self.dataset_id)
+                ),
+                # Jobs writing library datasets don't set `Dataset.job_id`, so match them through the library copies.
+                locked_by_job(
+                    select(Job.id)
+                    .join(JobToOutputLibraryDatasetAssociation)
+                    .join(LibraryDatasetDatasetAssociation)
+                    .where(LibraryDatasetDatasetAssociation.dataset_id == self.dataset_id)
+                ),
+                # Jobs reading an implicit conversion; paused ones count, as they can't start once it is cleared.
+                locked_by_job(
+                    select(Job.id)
+                    .join(JobToInputDatasetAssociation)
+                    .join(
+                        ImplicitlyConvertedDatasetAssociation,
+                        ImplicitlyConvertedDatasetAssociation.hda_id == JobToInputDatasetAssociation.dataset_id,
+                    )
+                    .where(self._implicit_conversion_parent_id_column() == self.id)
+                    .where(ImplicitlyConvertedDatasetAssociation.deleted.is_not(true()))
+                ),
             )
         )
         return not required_object_session(self).scalar(stmt)
 
     def _job_association_dataset_id_columns(self):
         return JobToInputDatasetAssociation.dataset_id, JobToOutputDatasetAssociation.dataset_id
+
+    def _implicit_conversion_parent_id_column(self):
+        return ImplicitlyConvertedDatasetAssociation.hda_parent_id
 
     def change_datatype(self, new_ext):
         self.clear_associated_files()
@@ -6834,6 +6868,9 @@ class LibraryDatasetDatasetAssociation(DatasetInstance, HasName, Serializable):
 
     def _job_association_dataset_id_columns(self):
         return JobToInputLibraryDatasetAssociation.ldda_id, JobToOutputLibraryDatasetAssociation.ldda_id
+
+    def _implicit_conversion_parent_id_column(self):
+        return ImplicitlyConvertedDatasetAssociation.ldda_parent_id
 
     def to_history_dataset_association(
         self, target_history, parent_id=None, add_to_history=False, visible=None, commit=True

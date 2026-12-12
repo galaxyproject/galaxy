@@ -225,6 +225,27 @@ class LibraryDatasetsManager(ModelManager[LibraryDataset]):
         else:
             return ld
 
+    def check_deletable(self, trans: ProvidesUserContext, ld: LibraryDataset) -> LibraryDataset:
+        """
+        Check whether the current user may delete or undelete the library dataset, which may be deleted already.
+
+        Users who may manage a folder may delete it with everything in it, so they may also delete the datasets in
+        it one by one.
+
+        :raises:    ObjectNotFound, InsufficientPermissionsException
+        """
+        if trans.user_is_admin:
+            return ld
+        current_user_roles = trans.get_current_user_roles()
+        security_agent = self.app.security_agent
+        if not security_agent.can_access_library_item(current_user_roles, ld, trans.user):
+            raise ObjectNotFound("Library dataset with the id provided was not found.")
+        if security_agent.can_modify_library_item(current_user_roles, ld) or security_agent.can_manage_library_item(
+            current_user_roles, ld.folder
+        ):
+            return ld
+        raise InsufficientPermissionsException("You do not have proper permissions to delete this dataset.")
+
     def serialize(self, trans, ld: LibraryDataset) -> dict[str, Any]:
         """Serialize the library dataset into a dictionary."""
         current_user_roles = trans.get_current_user_roles()

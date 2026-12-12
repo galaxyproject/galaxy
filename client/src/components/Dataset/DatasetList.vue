@@ -72,8 +72,10 @@ async function load(concat = false) {
         const { data, error } = await GalaxyApi().GET("/api/datasets", {
             params: {
                 query: {
-                    q: ["name-contains"],
-                    qv: [query.value],
+                    // Datasets of purged histories are purged too. The list has no
+                    // filter to show deleted or purged datasets, so leave them out.
+                    q: ["name-contains", "deleted", "purged"],
+                    qv: [query.value, "false", "false"],
                     limit: limit.value,
                     offset: offset.value,
                     order: `${sortBy.value}${sortDesc.value ? "-dsc" : "-asc"}`,
