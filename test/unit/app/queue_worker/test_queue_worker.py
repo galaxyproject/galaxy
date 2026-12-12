@@ -1,4 +1,5 @@
 import datetime
+import sqlite3
 import time
 from dataclasses import (
     dataclass,
@@ -9,6 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
+from sqlalchemy.exc import TimeoutError as PoolTimeoutError
 
 from galaxy.model.database_heartbeat import DatabaseHeartbeat
 from galaxy.queue_worker import (
@@ -144,6 +146,56 @@ def test_send_control_task_noop_self(queue_worker_factory):
     assert response == "NO_OP"
     assert app.some_var == "foo"
     assert len(app.tasks_executed) == 0
+
+
+def test_consumer_recovers_after_control_database_was_locked(request, sqlite_control_db_app, caplog):
+    app = setup_queue_worker_test(sqlite_control_db_app())
+    request.addfinalizer(app.queue_worker.shutdown)
+    request.addfinalizer(app.database_heartbeat.shutdown)
+    send_local_control_task(app=app, task="echo")
+    wait_for(lambda: len(app.tasks_executed) == 1, "the first echo task")
+
+    # Keep a read transaction open for longer than the busy timeout, so that a
+    # COMMIT of the polling consumer fails with ``database is locked``, as it
+    # did in CI when the embedded test server started.
+    reader = sqlite3.connect(app.control_db, isolation_level=None)
+    try:
+        reader.execute("BEGIN")
+        reader.execute("SELECT count(*) FROM kombu_message").fetchall()
+        wait_for(lambda: "Connection to broker lost" in caplog.text, "the consumer to fail on the lock")
+    finally:
+        reader.execute("COMMIT")
+        reader.close()
+
+    # The failed transaction must not keep the database locked, or leak its
+    # pooled connection, once the reader is gone.
+    send_local_control_task(app=app, task="echo")
+    wait_for(lambda: len(app.tasks_executed) == 2, "an echo task sent after the lock was released")
+    assert app.queue_worker.is_alive()
+
+
+def test_consumer_restarts_after_unexpected_error(request, sqlite_app, monkeypatch):
+    consumer_setups = []
+    get_consumers = GalaxyQueueWorker.get_consumers
+
+    def get_consumers_failing_once(self, Consumer, channel):
+        consumer_setups.append(True)
+        if len(consumer_setups) == 1:
+            # The error that killed the consumer thread in CI. kombu does not
+            # count it as a connection error, so it does not reconnect.
+            raise PoolTimeoutError("QueuePool limit of size 5 overflow 10 reached")
+        return get_consumers(self, Consumer, channel)
+
+    monkeypatch.setattr(GalaxyQueueWorker, "get_consumers", get_consumers_failing_once)
+    monkeypatch.setattr(GalaxyQueueWorker, "restart_interval", 0.1)
+    app = setup_queue_worker_test(sqlite_app())
+    request.addfinalizer(app.queue_worker.shutdown)
+    request.addfinalizer(app.database_heartbeat.shutdown)
+
+    send_local_control_task(app=app, task="echo")
+    wait_for_var(app, "some_var", "bar")
+    assert len(consumer_setups) == 2
+    assert app.queue_worker.is_alive()
 
 
 def wait_for(condition, description, timeout=20, sleep=0.25):
