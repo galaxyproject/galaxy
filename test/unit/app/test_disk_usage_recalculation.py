@@ -1,5 +1,3 @@
-import os
-import uuid
 from collections.abc import Iterator
 from decimal import Decimal
 from typing import cast
@@ -20,17 +18,18 @@ from galaxy.celery.tasks import (
     recalculate_disk_usage_deduplicated,
 )
 from galaxy.model import mapping
-from galaxy.model.database_utils import DbUrl
-from galaxy.model.unittest_utils.model_testing_utils import create_and_drop_database
+from galaxy.model.unittest_utils.model_testing_utils import (
+    create_and_drop_database,
+    POSTGRES_MARKS,
+    unique_postgres_url,
+)
 from galaxy.model.unittest_utils.utils import random_email
 from galaxy.objectstore import (
     BaseObjectStore,
     QuotaSourceMap,
 )
 
-# GALAXY_TEST_UNIT_MAPPING_URI_POSTGRES_BASE='postgresql+psycopg://galaxy@localhost:5432/' pytest test/unit/app/test_disk_usage_recalculation.py
-POSTGRES_BASE = os.environ.get("GALAXY_TEST_UNIT_MAPPING_URI_POSTGRES_BASE")
-pytestmark = pytest.mark.skipif(not POSTGRES_BASE, reason="GALAXY_TEST_UNIT_MAPPING_URI_POSTGRES_BASE not set")
+pytestmark = POSTGRES_MARKS
 
 
 class UnlabeledObjectStore:
@@ -43,7 +42,7 @@ OBJECT_STORE = cast(BaseObjectStore, UnlabeledObjectStore())
 
 @pytest.fixture(scope="module")
 def model_mapping(tmp_path_factory) -> Iterator[mapping.GalaxyModelMapping]:
-    url = DbUrl(f"{POSTGRES_BASE}gxtest{uuid.uuid4()}")
+    url = unique_postgres_url()
     with create_and_drop_database(url):
         model_mapping = mapping.init(str(tmp_path_factory.mktemp("files")), url, create_tables=True)
         try:

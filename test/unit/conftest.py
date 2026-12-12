@@ -1,6 +1,18 @@
+import os
 import unittest
 
 import pytest
+
+from galaxy.model.database_utils import (
+    DbUrl,
+    is_postgres,
+)
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    # Without this, all tests would be skipped or run with SQLite
+    if config.option.markexpr == "postgres" and not is_postgres(DbUrl(os.environ.get("GALAXY_TEST_DBURI", ""))):
+        raise pytest.UsageError("-m postgres needs a PostgreSQL URL in GALAXY_TEST_DBURI")
 
 
 @pytest.hookimpl(wrapper=True)
