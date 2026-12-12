@@ -11,6 +11,9 @@ from more_itertools import consecutive_groups
 
 log = logging.getLogger(__name__)
 
+# Datatypes of datasets whose upload has not determined their datatype yet.
+UNRESOLVED_EXTENSIONS = ("auto", "_sniff_")
+
 
 class ToolExecutionCache:
     """An object meant to cache calculation caused by repeatedly evaluting
