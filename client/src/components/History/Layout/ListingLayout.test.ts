@@ -16,13 +16,23 @@ function rowElement(wrapper: ReturnType<typeof mount>, hid: number) {
         .at(0).element;
 }
 
+function mountListing(items: object[]) {
+    return mount(ListingLayout as object, {
+        localVue,
+        propsData: { items, queryKey: "history-a", dataKey: "hid" },
+        scopedSlots: { item: "<span>{{ props.item.hid }}</span>" },
+    });
+}
+
+async function updateItemsScrolledTo(wrapper: ReturnType<typeof mount>, scrollTop: number, items: object[]) {
+    Object.defineProperty(wrapper.element, "scrollTop", { value: scrollTop, configurable: true });
+    await wrapper.setProps({ items });
+    await flushPromises();
+}
+
 describe("ListingLayout", () => {
     it("keeps the rendered rows when items of the same listing change", async () => {
-        const wrapper = mount(ListingLayout as object, {
-            localVue,
-            propsData: { items: [{ hid: 2 }, { hid: 1 }], queryKey: "history-a", dataKey: "hid" },
-            scopedSlots: { item: "<span>{{ props.item.hid }}</span>" },
-        });
+        const wrapper = mountListing([{ hid: 2 }, { hid: 1 }]);
         await flushPromises();
         const row = rowElement(wrapper, 1);
 
@@ -38,5 +48,23 @@ describe("ListingLayout", () => {
         await flushPromises();
         expect(wrapper.findAll(".listing-layout-item").length).toBe(2);
         expect(rowElement(wrapper, 1)).not.toBe(row);
+    });
+
+    it("shows new items at the top to a user scrolled only a few pixels down", async () => {
+        const wrapper = mountListing([{ hid: 2 }, { hid: 1 }]);
+        await flushPromises();
+        const scrollTo = jest.spyOn(wrapper.element, "scrollTo");
+
+        await updateItemsScrolledTo(wrapper, 20, [{ hid: 3 }, { hid: 2 }, { hid: 1 }]);
+        expect(scrollTo).toHaveBeenCalledWith({ top: 0 });
+
+        // Only the state of an item changed, nothing new to show.
+        scrollTo.mockClear();
+        await updateItemsScrolledTo(wrapper, 20, [{ hid: 3, state: "ok" }, { hid: 2 }, { hid: 1 }]);
+        expect(scrollTo).not.toHaveBeenCalled();
+
+        // Further down the user keeps reading the rows in view.
+        await updateItemsScrolledTo(wrapper, 300, [{ hid: 4 }, { hid: 3 }, { hid: 2 }, { hid: 1 }]);
+        expect(scrollTo).not.toHaveBeenCalled();
     });
 });
