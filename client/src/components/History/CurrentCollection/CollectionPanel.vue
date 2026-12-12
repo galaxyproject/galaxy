@@ -68,6 +68,8 @@ watch(offset, () => {
 
 const collectionElements = computed(() => collectionElementsStore.getCollectionElements(dsc.value) ?? []);
 const loading = computed(() => collectionElementsStore.isLoadingCollectionElements(dsc.value));
+// Identifies the listed collection level for ListingLayout, so drilling up or down starts a new listing.
+const collectionPath = computed(() => props.selectedCollections.map((collection) => collection.id).join("/"));
 const error = computed(() => collectionElementsStore.getLoadingCollectionElementsError(dsc.value));
 const populatedStateMsg = computed(() =>
     "populated_state_message" in dsc.value ? dsc.value.populated_state_message : undefined,
@@ -168,6 +170,7 @@ watch(rootCollectionStates, refreshCollectionElements);
                         v-else
                         data-key="element_index"
                         :items="collectionElements"
+                        :query-key="collectionPath"
                         :loading="loading"
                         @scroll="onScroll">
                         <template v-slot:item="{ item }">
