@@ -108,6 +108,7 @@ from galaxy.tool_util.parameters import (
     JobInternalToolState,
     RequestInternalDereferencedToolState,
     UnmodelableToolInputs,
+    validate_against_model,
 )
 from galaxy.tool_util.parameters.data_inputs import (
     data_inputs_for_parameters,
@@ -2326,6 +2327,10 @@ class Tool(AbstractTool, UsesDictVisibleKeys, MaybeToolParameterBundle):
         if self.parameters is None:
             raise RequestParameterInvalidException(f"Tool {self.id} has no parameters defined")
         parameter_bundle = ToolParameterBundleModel(parameters=self.parameters)
+        # The model depends only on the tool and can take a second to build, so build it once for all jobs.
+        job_internal_model = JobInternalToolState.lazy_parameter_model_for(
+            parameter_bundle, name=f"{self.id} (job internal model)"
+        )
         for expanded_incoming, job_tool_state in islice(zip(expanded_incomings, job_tool_states), limit):
             expanded_incoming = fill_static_defaults(
                 expanded_incoming, parameter_bundle, self.profile, yaml_origin=self.yaml_origin
@@ -2338,7 +2343,7 @@ class Tool(AbstractTool, UsesDictVisibleKeys, MaybeToolParameterBundle):
             # so we can use that backfill job_tool_state
             fill_dynamic_defaults(request_context, self.inputs, job_tool_state, params)
             internal_tool_state = JobInternalToolState(job_tool_state)
-            internal_tool_state.validate(parameter_bundle, f"{self.id} (job internal model)")
+            validate_against_model(job_internal_model(), internal_tool_state.input_state)
 
             internal_states.append(internal_tool_state)
             all_errors.append(errors)

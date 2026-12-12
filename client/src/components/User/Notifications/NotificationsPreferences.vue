@@ -181,11 +181,15 @@ function onChannelChange(category: NotificationCategory, channel: NotificationCh
         margin-bottom: 1rem;
     }
 
-    // At most three columns, fewer when a card would get narrower than 15rem.
+    // At most three columns, fewer when a card would get narrower than 15rem,
+    // and never wider than the container, which is narrower than 15rem on a phone.
     .notifications-preferences-body {
         --columns-gap: 1rem;
         display: grid;
-        grid-template-columns: repeat(auto-fill, minmax(max(15rem, calc((100% - 2 * var(--columns-gap)) / 3)), 1fr));
+        grid-template-columns: repeat(
+            auto-fill,
+            minmax(min(100%, max(15rem, calc((100% - 2 * var(--columns-gap)) / 3))), 1fr)
+        );
         gap: var(--columns-gap);
         margin-bottom: 1rem;
 

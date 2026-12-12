@@ -488,6 +488,37 @@ def test_each_thread_gets_its_own_session():
     assert interactor._session() is interactor._session()
 
 
+def test_each_thread_sees_only_its_own_staged_uploads():
+    """Staging on one worker must not change the inputs another submits with."""
+    interactor = GalaxyInteractorApi(galaxy_url=GALAXY_URL, master_api_key="key", api_key="key")
+    # Force the interleaving that raced: first stages, second stages, first reads.
+    first_staged = threading.Barrier(2, timeout=5)
+    second_staged = threading.Barrier(2, timeout=5)
+    seen = {}
+
+    def first_test_case():
+        interactor.uploads = {"tx2gene.tab": {"src": "hda", "id": "first"}}
+        first_staged.wait()
+        second_staged.wait()
+        seen["first"] = interactor.uploads
+
+    def second_test_case():
+        first_staged.wait()
+        interactor.uploads = {"sample_sheet.tab": {"src": "hda", "id": "second"}}
+        second_staged.wait()
+        seen["second"] = interactor.uploads
+
+    threads = [threading.Thread(target=first_test_case), threading.Thread(target=second_test_case)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert seen["first"] == {"tx2gene.tab": {"src": "hda", "id": "first"}}
+    assert seen["second"] == {"sample_sheet.tab": {"src": "hda", "id": "second"}}
+    assert interactor.uploads == {}
+
+
 def test_session_factory_is_injectable():
     sentinel = requests.Session()
     interactor = GalaxyInteractorApi(

@@ -34,12 +34,36 @@ class Callback(Protocol):
         pass
 
 
+class PathCallback(Protocol):
+    def __call__(self, parameter: ToolParameterT, value: Any, path: str):
+        pass
+
+
 def visit_input_values(
     input_models: ToolParameterBundle,
     tool_state: ToolState,
     callback: Callback,
     no_replacement_value=VISITOR_NO_REPLACEMENT,
 ) -> dict[str, Any]:
+    return visit_input_values_with_path(
+        input_models,
+        tool_state,
+        lambda parameter, value, path: callback(parameter, value),
+        no_replacement_value=no_replacement_value,
+    )
+
+
+def visit_input_values_with_path(
+    input_models: ToolParameterBundle,
+    tool_state: ToolState,
+    callback: PathCallback,
+    no_replacement_value=VISITOR_NO_REPLACEMENT,
+) -> dict[str, Any]:
+    """Like :func:`visit_input_values`, but also pass the callback each parameter's flat path.
+
+    The path is the name Galaxy gives an input when matching collections for a map-over, e.g.
+    ``cond|input1`` or ``repeat_0|input1``.
+    """
     return _visit_input_values(
         simple_input_models(input_models.parameters),
         tool_state.input_state,
@@ -51,15 +75,16 @@ def visit_input_values(
 def _visit_input_values(
     input_models: Iterable[ToolParameterT],
     input_values: dict[str, Any],
-    callback: Callback,
+    callback: PathCallback,
     no_replacement_value=VISITOR_NO_REPLACEMENT,
+    prefix: str | None = None,
 ) -> dict[str, Any]:
 
-    def _callback(name: str, old_values: dict[str, Any], new_values: dict[str, Any]):
+    def _callback(name: str, old_values: dict[str, Any], new_values: dict[str, Any], path: str):
         input_value = old_values.get(name, VISITOR_UNDEFINED)
         if input_value is VISITOR_UNDEFINED:
             return
-        if (replacement := callback(model, input_value)) != no_replacement_value:
+        if (replacement := callback(model, input_value, path)) != no_replacement_value:
             new_values[name] = replacement
         else:
             new_values[name] = input_value
@@ -71,14 +96,19 @@ def _visit_input_values(
         if input_value is VISITOR_UNDEFINED:
             continue
 
+        path = flat_state_path(name, prefix)
         if model.parameter_type == "gx_repeat":
             repeat_parameters = model.parameters
             repeat_values = cast(list, input_value)
             new_repeat_values = []
-            for repeat_instance_values in repeat_values:
+            for index, repeat_instance_values in enumerate(repeat_values):
                 new_repeat_values.append(
                     _visit_input_values(
-                        repeat_parameters, repeat_instance_values, callback, no_replacement_value=no_replacement_value
+                        repeat_parameters,
+                        repeat_instance_values,
+                        callback,
+                        no_replacement_value=no_replacement_value,
+                        prefix=f"{path}_{index}",
                     )
                 )
             new_input_values[name] = new_repeat_values
@@ -86,7 +116,7 @@ def _visit_input_values(
             section_parameters = model.parameters
             section_values = cast(dict, input_value)
             new_section_values = _visit_input_values(
-                section_parameters, section_values, callback, no_replacement_value=no_replacement_value
+                section_parameters, section_values, callback, no_replacement_value=no_replacement_value, prefix=path
             )
             new_input_values[name] = new_section_values
         elif model.parameter_type == "gx_conditional":
@@ -96,13 +126,18 @@ def _visit_input_values(
             conditional_values = cast(dict, input_value)
             when: ConditionalWhen = _select_which_when(model, conditional_values)
             new_conditional_values = _visit_input_values(
-                when.parameters, conditional_values, callback, no_replacement_value=no_replacement_value
+                when.parameters, conditional_values, callback, no_replacement_value=no_replacement_value, prefix=path
             )
             if test_parameter_name in conditional_values:
-                _callback(test_parameter_name, conditional_values, new_conditional_values)
+                _callback(
+                    test_parameter_name,
+                    conditional_values,
+                    new_conditional_values,
+                    flat_state_path(test_parameter_name, path),
+                )
             new_input_values[name] = new_conditional_values
         else:
-            _callback(name, input_values, new_input_values)
+            _callback(name, input_values, new_input_values, path)
     return new_input_values
 
 

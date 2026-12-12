@@ -14,7 +14,7 @@ Template begins here >>>>>>
     <p style="font-size: 12pt;">
       Hello {{ name }},<br><br>
 
-      Your request to install the following tool(s) on <b>{{ hostname }}</b> has been submitted to the administrators:
+      Your request to install the following tool(s){% if workflow_name %} for the workflow <b>{{ workflow_name }}</b>{% endif %} on <b>{{ hostname }}</b> has been submitted to the administrators:
     </p>
 
     {% include "mail/notifications/_tool_installation_request_fields.html" %}
