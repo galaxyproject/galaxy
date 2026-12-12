@@ -46,7 +46,7 @@ def _mock_upload_func(upload_target: UploadTarget):
     return {"outputs": [{"id": dataset_id}]}
 
 
-def _mock_collection_create_func(element_identifiers, collection_type, rows=None, name=None):
+def _mock_collection_create_func(element_identifiers, collection_type, rows=None, name=None, fields=None):
     return {"id": f"collection_{collection_type}"}
 
 
@@ -167,7 +167,7 @@ def test_galactic_job_json_sample_sheet_collection_without_rows():
     """sample_sheet collection works without rows metadata."""
     created_collections = []
 
-    def collection_create_func(element_identifiers, collection_type, rows=None, name=None):
+    def collection_create_func(element_identifiers, collection_type, rows=None, name=None, fields=None):
         created_collections.append(
             {"element_identifiers": element_identifiers, "collection_type": collection_type, "rows": rows, "name": name}
         )
@@ -199,7 +199,7 @@ def test_galactic_job_json_sample_sheet_collection_with_rows():
     """sample_sheet collection passes rows metadata through."""
     created_collections = []
 
-    def collection_create_func(element_identifiers, collection_type, rows=None, name=None):
+    def collection_create_func(element_identifiers, collection_type, rows=None, name=None, fields=None):
         created_collections.append(
             {"element_identifiers": element_identifiers, "collection_type": collection_type, "rows": rows, "name": name}
         )
@@ -229,7 +229,7 @@ def test_galactic_job_json_sample_sheet_paired_collection():
     """sample_sheet:paired creates nested collection with paired sub-elements."""
     created_collections = []
 
-    def collection_create_func(element_identifiers, collection_type, rows=None, name=None):
+    def collection_create_func(element_identifiers, collection_type, rows=None, name=None, fields=None):
         created_collections.append(
             {"element_identifiers": element_identifiers, "collection_type": collection_type, "rows": rows, "name": name}
         )

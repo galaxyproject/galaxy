@@ -138,10 +138,11 @@ class CollectionCreateFunc(Protocol):
         collection_type: str,
         rows: dict[str, Any] | None = None,
         name: str | None = None,
+        fields: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         """Create a collection from these identifiers.
 
-        Called with ``fields`` as well for a ``Collection`` value that has them.
+        ``fields`` is passed for a ``Collection`` value that declares them.
         """
 
 
