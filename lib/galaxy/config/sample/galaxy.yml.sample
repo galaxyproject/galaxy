@@ -1322,10 +1322,12 @@ galaxy:
   #instance_resource_url: null
 
   # URL used to access this Galaxy server. Used outside of web contexts
-  # such as in Galaxy markdown report generation and in the links of
-  # notifications sent by email for finished tool, workflow and storage
-  # operation runs. If unset, those emails link to
-  # galaxy_infrastructure_url.
+  # such as in Galaxy markdown report generation and as the base of
+  # links in emails. If unset, notifications sent by email for finished
+  # tool, workflow and storage operation runs link to
+  # galaxy_infrastructure_url, and, if smtp_server is set, password
+  # reset and account activation emails contain only the path of the
+  # link.
   # Example value 'https://usegalaxy.org'
   #instance_access_url: null
 

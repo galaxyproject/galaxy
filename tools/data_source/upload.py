@@ -23,8 +23,10 @@ from galaxy.datatypes.upload_util import (
 from galaxy.util import (
     bunch,
     is_url,
+    mask_userinfo_fragments,
     safe_makedirs,
     unicodify,
+    url_without_userinfo,
 )
 from galaxy.util.compression_utils import CompressedFile
 
@@ -50,6 +52,13 @@ def get_file_sources():
             ConfiguredFileSources.from_dict([])
         _file_sources = file_sources
     return _file_sources
+
+
+def fetch_problem(url: str, e: Exception) -> UploadProblemException:
+    shown_url = url_without_userinfo(url)
+    # Fetch errors can quote the URL, userinfo included, or only part of the userinfo (as in the data fetch tool).
+    reason = mask_userinfo_fragments(unicodify(e).replace(url, shown_url), url)
+    return UploadProblemException(f"Unable to fetch {shown_url}\n{reason}")
 
 
 def file_err(msg, dataset):
@@ -126,7 +135,7 @@ def add_file(dataset, registry, output_path: str) -> dict[str, str]:
         try:
             dataset.path = sniff.stream_url_to_file(dataset.path, file_sources=get_file_sources())
         except Exception as e:
-            raise UploadProblemException(f"Unable to fetch {dataset.path}\n{unicodify(e)}")
+            raise fetch_problem(dataset.path, e)
 
     # See if we have an empty file
     if not os.path.exists(dataset.path):
@@ -199,7 +208,7 @@ def add_composite_file(dataset, registry, output_path, files_path):
             try:
                 temp_name = sniff.stream_url_to_file(path_or_url, file_sources=file_sources)
             except Exception as e:
-                raise UploadProblemException(f"Unable to fetch {path_or_url}\n{unicodify(e)}")
+                raise fetch_problem(path_or_url, e)
 
             return temp_name, isa_url
 

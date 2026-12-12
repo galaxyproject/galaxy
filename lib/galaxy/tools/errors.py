@@ -159,11 +159,16 @@ class ErrorReporter:
     def create_report(self, user, email="", message="", redact_user_details_in_bugreport=False, **kwd):
         hda = self.hda
         job = self.job
-        host = self.app.url_for("/", qualified=True)
+        instance_access_url = self.app.config.instance_access_url
+        host = util.instance_url_for(instance_access_url, "/") or self.app.url_for("/", qualified=True)
         history_id_encoded = self.app.security.encode_id(hda.history_id)
-        history_view_link = self.app.url_for("/histories/view", id=history_id_encoded, qualified=True)
+        history_view_link = util.instance_url_for(
+            instance_access_url, "/histories/view", id=history_id_encoded
+        ) or self.app.url_for("/histories/view", id=history_id_encoded, qualified=True)
         hda_id_encoded = self.app.security.encode_id(hda.id)
-        hda_show_params_link = self.app.url_for(f"/datasets/{hda_id_encoded}/details", qualified=True)
+        hda_show_params_link = util.instance_url_for(
+            instance_access_url, f"/datasets/{hda_id_encoded}/details"
+        ) or self.app.url_for(f"/datasets/{hda_id_encoded}/details", qualified=True)
         # Build the email message
         if redact_user_details_in_bugreport:
             # This is sub-optimal but it is hard to solve fully. This affects
