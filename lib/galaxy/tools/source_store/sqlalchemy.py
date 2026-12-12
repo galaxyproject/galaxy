@@ -582,7 +582,7 @@ class SqlAlchemyToolSourceStore(ToolSourceStore):
             # Trust by construction: a read-only store is published together
             # with the tools it indexes (the CVMFS model), so a schema-valid
             # index is authoritative — ``load_index`` already discards an
-            # index of another revision or without a required capability. Comparing a stamped repository revision
+            # unreadable one. Comparing a stamped repository revision
             # instead would be unsound: the publisher populates *inside* the
             # publish transaction at revision N, clients then see N+1, so
             # the stamp could never match. The probe, if configured, serves

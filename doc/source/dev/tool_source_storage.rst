@@ -62,25 +62,13 @@ selection contract for named stores configured with
 
 Compatibility changes follow these rules:
 
-- Adding optional/defaultable index data is a minor change. Older readers
-  ignore unknown fields. When readers rely on the new data, or the populator
-  now fills an existing field differently, add a capability to
-  ``INDEX_CAPABILITIES`` in ``tools/source_store/index.py``: a reader
-  requires every capability it knows, so it rejects an index built without
-  the data (and the populator re-parses every tool, which an incremental
-  build otherwise skips for unchanged files) rather than serving stale data.
+- Index changes follow the comments on ``INDEX_SCHEMA_REVISION`` (major) and
+  ``INDEX_CAPABILITIES`` (minor) in ``tools/source_store/index.py``.
   ``test_index_schema_hash_is_pinned`` fails on any model change to prompt
   this decision. It cannot see a change in how the populator fills a field.
-- Required index fields, removals or renames, type changes and changed
-  projection semantics are major index changes: bump
-  ``INDEX_SCHEMA_REVISION``, the major part of the ``tool_index`` format.
-  SQLite table changes and incompatible stored-source changes increment the
-  cohort. Either way, publish a parallel bundle, and never make a major change
-  on a release branch.
-- The exact index schema hash is a diagnostic fingerprint and is not
-  compared: it changes with any model edit, field descriptions included.
-  Indexes stamped only with a hash, by Galaxy releases that matched bundles
-  on it, are read when the hash is one of a released revision 1 model.
+- SQLite table changes and incompatible stored-source changes are major too, and
+  increment the cohort.
+- A major change needs a parallel bundle. Never make one on a release branch.
 
 For every supported cohort, CI should exercise both an older producer with a
 newer consumer and a newer producer with an older consumer. Cover index-backed

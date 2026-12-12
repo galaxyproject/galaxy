@@ -520,8 +520,9 @@ INDEX_CAPABILITIES = (
 # md5 of the ToolIndex JSON schema and revision (the pattern
 # tool_shed.managers.model_cache.hash_model uses — not imported from there,
 # galaxy cannot depend on tool_shed). It changes with any model edit, field
-# descriptions included, so it is stamped for diagnostics and for the Galaxy
-# versions that matched indexes on it, and is not a compatibility check.
+# descriptions included, so it does not decide whether an index is readable: it
+# is stamped for Galaxy versions that match indexes on it, and makes a
+# bundle with the running Galaxy's hash the preferred one.
 INDEX_SCHEMA_HASH = md5_hash_str(f"{INDEX_SCHEMA_REVISION}:{json.dumps(ToolIndex.model_json_schema())}")
 
 # Capabilities of revision 1 indexes stamped only with INDEX_SCHEMA_HASH, by

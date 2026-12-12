@@ -92,8 +92,6 @@ def manifest_compatibility_errors(manifest: ToolSourceStoreManifest, store_name:
     )
     if manifest.formats != expected_formats:
         errors.append(f"formats {manifest.formats.model_dump()} != {expected_formats.model_dump()}")
-    # The index schema revision is ``formats.tool_index``. The schema hash is
-    # not compared: it changes with any edit to the index model.
     missing_capabilities = missing_index_capabilities(manifest.capabilities, manifest.tool_index_schema_hash)
     if missing_capabilities:
         errors.append(f"missing capabilities {missing_capabilities!r}")
@@ -108,9 +106,8 @@ def resolve_compatible_store(
     Sidecars are discovered one directory below ``cohort_directory`` using
     the standalone populator's ``<database>.manifest.json`` convention.
     Invalid and incompatible candidates are reported to the caller and never
-    opened as stores. A database built with this Galaxy's index model (the
-    same schema hash) wins over one built by another Galaxy of the same
-    index revision, e.g. a publisher's bundle for a newer Galaxy version.
+    opened as stores. A database with this Galaxy's schema hash wins, then
+    the newest.
     """
     diagnostics: list[str] = []
     compatible: list[ResolvedToolSourceStore] = []
