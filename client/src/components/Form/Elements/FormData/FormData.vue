@@ -32,11 +32,12 @@ import { matchCollectionType } from "./collectionMatch";
 import type { DataOption, ExtendedCollectionType } from "./types";
 import {
     containsDataOption,
+    dataOptionFinder,
     DEFAULT_OPTIONS_PAGE_SIZE,
     findDataOption,
     isDataOption,
-    isSameItem,
     itemUniqueKey,
+    sameItemKey,
 } from "./types";
 import { BATCH, isBatchSelection, SOURCE, VARIANTS } from "./variants";
 
@@ -301,33 +302,53 @@ const formattedOptions = computed(() => {
                 });
             }
         }
-        // Populate keep-options from cache
+        // Populate keep-options from cache. A batch selection can carry many
+        // keep-options, so look options up by key instead of scanning the list.
+        // New keep-options go in front, the latest first.
+        const prepended: Array<SelectOption> = [];
+        const prependedIndex = new Map<string, number>();
+        const resultIndex = new Map<string, number>();
+        const listedItems = new Set<string>();
+        result.forEach((v, index) => {
+            if (v.value) {
+                const key = itemUniqueKey(v.value);
+                if (!resultIndex.has(key)) {
+                    resultIndex.set(key, index);
+                }
+                listedItems.add(sameItemKey(v.value));
+            }
+        });
         Object.values(keepOptions).forEach((option) => {
             const keepValue = option.value;
             if (keepValue && getSourceType(keepValue) === currentSource.value) {
-                // check if the same option is already in result, if yes replace it with keepOption
+                // check if the same option is already listed, if yes replace it with keepOption
                 const key = itemUniqueKey(keepValue);
-                const existingOptionIndex = result.findIndex((v) => v.value && itemUniqueKey(v.value) === key);
-                if (existingOptionIndex >= 0) {
-                    const existingOption = result[existingOptionIndex];
+                const prependedAt = prependedIndex.get(key);
+                const target = prependedAt !== undefined ? prepended : result;
+                const existingOptionIndex = prependedAt ?? resultIndex.get(key);
+                if (existingOptionIndex !== undefined) {
+                    const existingOption = target[existingOptionIndex];
                     if (existingOption?.value && shouldPreferCanonicalOption(existingOption.value, keepValue)) {
                         return;
                     }
-                    result[existingOptionIndex] = option;
-                } else if (!result.some((v) => v.value && isSameItem(v.value, keepValue))) {
+                    target[existingOptionIndex] = option;
+                } else if (!listedItems.has(sameItemKey(keepValue))) {
                     // the server's entry for the same item knows how it maps over, so it stands in for this one
-                    result.unshift(option);
+                    prependedIndex.set(key, prepended.length);
+                    prepended.push(option);
+                    listedItems.add(sameItemKey(keepValue));
                 }
             }
         });
+        const merged = prepended.reverse().concat(result);
         // Add optional entry
         if (!currentVariant.value?.multiple && props.optional) {
-            result.unshift({
+            merged.unshift({
                 label: "Nothing selected",
                 value: null,
             });
         }
-        return result;
+        return merged;
     } else {
         return [];
     }
@@ -1094,11 +1115,21 @@ function onDrop(e: DragEvent) {
 const matchedValues = computed(() => {
     const values: Array<DataOption> = [];
     if (props.value && props.value.values.length > 0) {
+        // Index options per source once; a batch selection can hold many
+        // values. Page options win over pinned ones.
+        const findersBySrc = new Map<string, ReturnType<typeof dataOptionFinder>>();
+        const optionsFor = (src: string) => {
+            let finder = findersBySrc.get(src);
+            if (!finder) {
+                const pinnedOptions = (props.pinned && props.pinned[src]) || [];
+                finder = dataOptionFinder([...(props.options[src] || []), ...pinnedOptions]);
+                findersBySrc.set(src, finder);
+            }
+            return finder;
+        };
         props.value.values.forEach((entry) => {
             if ("src" in entry && entry.src) {
-                const pageOptions = props.options[entry.src] || [];
-                const pinnedOptions = (props.pinned && props.pinned[entry.src]) || [];
-                const option = findDataOption([...pageOptions, ...pinnedOptions], entry, (v) => v);
+                const option = optionsFor(entry.src)(entry);
                 if (option) {
                     const accepted = !props.tag || option.tags?.includes(props.tag);
                     if (accepted) {
