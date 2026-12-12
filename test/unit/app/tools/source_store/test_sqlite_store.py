@@ -21,7 +21,8 @@ from galaxy.tools.source_store import (
     StoredToolSource,
 )
 from galaxy.tools.source_store.index import (
-    INDEX_CAPABILITIES,
+    INDEX_SCHEMA_REVISION,
+    index_stamp,
     ToolIndex,
     ToolIndexEntry,
 )
@@ -132,18 +133,19 @@ def _store_index_payload(sqlite_path, stamp, entry):
         session.commit()
 
 
-CURRENT_CAPABILITIES = sorted(INDEX_CAPABILITIES)
+# Its hash differs from this Galaxy's, so the hash cannot stand in for a missing revision or capability.
+OTHER_GALAXY_STAMP = {**index_stamp(), "schema_hash": "another-galaxy"}
 
 
 @pytest.mark.parametrize(
     "stamp,readable",
     [
-        # A newer Galaxy of this revision, with a field this one does not know
-        ({"schema_revision": 1, "capabilities": [*CURRENT_CAPABILITIES, "tool-index.next"], "schema_hash": "x"}, True),
+        # Another Galaxy of this revision, with a field this one does not know
+        (OTHER_GALAXY_STAMP, True),
         # A Galaxy that changed the index incompatibly
-        ({"schema_revision": 2, "capabilities": CURRENT_CAPABILITIES, "schema_hash": "x"}, False),
+        ({**OTHER_GALAXY_STAMP, "schema_revision": INDEX_SCHEMA_REVISION + 1}, False),
         # An older Galaxy whose index lacks data this one reads
-        ({"schema_revision": 1, "capabilities": ["tool-index.help-text"], "schema_hash": "x"}, False),
+        ({**OTHER_GALAXY_STAMP, "capabilities": ["tool-index.help-text"]}, False),
         # Stamped only with a schema hash, by a Galaxy that matched on it
         ({"schema_hash": "c90ca5455dfe48a0179a2e1ea5ae7fe8"}, True),
         ({"schema_hash": "eb1929cb8fb4afed1be9f7f5f927abae"}, True),
