@@ -372,6 +372,10 @@ IMPLICITLY_REQUIRED_TOOL_FILES: dict[str, dict] = {
     # minimum example:
     # "foobar": {"required": REQUIRE_FULL_DIRECTORY}
     # if no version is specified, all versions without explicit RequiredFiles will be selected
+    # For tools whose declared <required_files> is incomplete, set "extend_declared": True to add
+    # "required" to the declared includes. Such an entry must set "version", so that fixed
+    # wrappers use their own list. Write +galaxyN bounds as "+galaxy.N", the form
+    # Tool.version_object compares against.
     # charts.r sources the module script named by -m from the -w tool directory
     "charts": {"required": {"includes": [{"path": "*.r", "path_type": "glob"}]}},
     "circos": {"required": REQUIRE_FULL_DIRECTORY},
@@ -379,6 +383,12 @@ IMPLICITLY_REQUIRED_TOOL_FILES: dict[str, dict] = {
     # the script path sits in \'...\' inside a $'...' parallel argument
     "docking": {"required": {"includes": [{"path": "*.py", "path_type": "glob"}]}},
     "enumerate_charges": {"required": REQUIRE_FULL_DIRECTORY},
+    # <required_files> lists extract_genomic_dna_utils.py but not the extract_genomic_dna.py it runs
+    "Extract genomic DNA 1": {
+        "version": parse_version("3.0.3+galaxy.5"),
+        "extend_declared": True,
+        "required": {"includes": [{"path": "extract_genomic_dna.py", "path_type": "literal"}]},
+    },
     "fasta_compute_length": {"required": REQUIRE_PY_SCRIPTS_AND_UTILS},
     "fasta_concatenate0": {"required": REQUIRE_PY_SCRIPTS_AND_UTILS},
     "filter_tabular": {"required": {"includes": [{"path": "*.py", "path_type": "glob"}]}},
@@ -388,6 +398,8 @@ IMPLICITLY_REQUIRED_TOOL_FILES: dict[str, dict] = {
     "maxquant": {"required": {"includes": [{"path": "*.py", "path_type": "glob"}]}},
     "maxquant_mqpar": {"required": {"includes": [{"path": "*.py", "path_type": "glob"}]}},
     "query_tabular": {"required": {"includes": [{"path": "*.py", "path_type": "glob"}]}},
+    # ruvseq.R sources get_deseq_dataset.R from its own directory
+    "ruvseq": {"required": {"includes": [{"path": "*.R", "path_type": "glob"}]}},
     # the script path sits in \"...\" inside an Rscript -e argument
     "seurat": {"required": {"includes": [{"path": "*.R", "path_type": "glob"}]}},
     "shasta": {"required": {"includes": [{"path": "configs/*", "path_type": "glob"}]}},
@@ -397,6 +409,27 @@ IMPLICITLY_REQUIRED_TOOL_FILES: dict[str, dict] = {
     "Transformation": {"required": {"includes": [{"path": "*.R", "path_type": "glob"}]}},
     "translate_bed": {"required": {"includes": [{"path": "*.py", "path_type": "glob"}]}},
 }
+
+
+def implicitly_required_files(
+    old_id: Optional[str], version: Union[LegacyVersion, Version], declared: Optional[RequiredFiles]
+) -> Optional[RequiredFiles]:
+    """Apply the IMPLICITLY_REQUIRED_TOOL_FILES backfill to a tool's declared required files."""
+    lineage_requirement = IMPLICITLY_REQUIRED_TOOL_FILES.get(old_id) if old_id else None
+    if lineage_requirement is None:
+        return declared
+    lineage_requirement_until = lineage_requirement.get("version")
+    if declared is None:
+        if lineage_requirement_until is None or version < lineage_requirement_until:
+            return RequiredFiles.from_dict(lineage_requirement["required"])
+        return declared
+    if lineage_requirement.get("extend_declared") and lineage_requirement_until is not None:
+        if version < lineage_requirement_until:
+            backfill = RequiredFiles.from_dict(lineage_requirement["required"])
+            return RequiredFiles(
+                declared.includes + backfill.includes, declared.excludes, declared.extend_default_excludes
+            )
+    return declared
 
 
 class safe_update(NamedTuple):
@@ -1516,15 +1549,9 @@ class Tool(UsesDictVisibleKeys, ToolParameterBundle):
                 for variable in credential.variables:
                     self.docker_env_pass_through.append(variable.inject_as_env)
 
-        required_files = tool_source.parse_required_files()
-        if required_files is None:
-            old_id = self.old_id
-            if old_id in IMPLICITLY_REQUIRED_TOOL_FILES:
-                lineage_requirement = IMPLICITLY_REQUIRED_TOOL_FILES[old_id]
-                lineage_requirement_until = lineage_requirement.get("version")
-                if lineage_requirement_until is None or self.version_object < lineage_requirement_until:
-                    required_files = RequiredFiles.from_dict(lineage_requirement["required"])
-        self.required_files = required_files
+        self.required_files = implicitly_required_files(
+            self.old_id, self.version_object, tool_source.parse_required_files()
+        )
 
         self.citations = self._parse_citations(tool_source)
         biotools_metadata_source = getattr(self.app, "biotools_metadata_source", None)

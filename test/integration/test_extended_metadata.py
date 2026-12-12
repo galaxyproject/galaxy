@@ -317,6 +317,29 @@ class TestExtendedMetadataIntegration(integration_util.IntegrationTestCase):
                 "reverse",
             }, f"Expected forward/reverse but got {identifiers} for '{element.element_identifier}'"
 
+    def test_fetch_to_library_folder_gets_folder_and_default_permissions(self):
+        library, folder_id = self.library_populator.new_folder_with_item_permissions("ExtendedMetadataPermissions")
+        item = {"src": "pasted", "paste_content": "1 2 3", "ext": "txt", "name": "a.txt"}
+        nested = {"name": "Nested", "description": "Nested folder", "elements": [dict(item, name="b.txt")]}
+        self.library_populator.fetch_to_folder(folder_id, [item, nested])
+        role_id = self.library_populator.user_private_role_id()
+        for path in ("/New Folder/a.txt", "/New Folder/Nested/b.txt"):
+            library_dataset = self.library_populator.get_library_contents_with_path(library["id"], path)
+            role_ids = self.library_populator.get_library_dataset_role_ids(library_dataset["id"])
+            assert role_ids == {
+                "access_dataset_roles": [role_id],
+                "manage_dataset_roles": [role_id],
+                "modify_item_roles": [role_id],
+            }
+        nested_folder = self.library_populator.get_library_contents_with_path(library["id"], "/New Folder/Nested")
+        permissions_response = self._get(f"folders/{nested_folder['id']}/permissions?scope=current", admin=True)
+        self._assert_status_code_is(permissions_response, 200)
+        for roles in permissions_response.json().values():
+            assert [role[1] for role in roles] == [role_id]
+
+        delete_response = self._delete(f"libraries/datasets/{library_dataset['id']}")
+        self._assert_status_code_is(delete_response, 200)
+
     def test_purge_while_job_running(self):
         # pass extra_sleep, since templating the command line will fail if the output
         # is deleted before remote_tool_eval runs.
