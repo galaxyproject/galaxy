@@ -7,6 +7,10 @@ from urllib.parse import (
 )
 
 import paste.httpexceptions
+from sqlalchemy import (
+    func,
+    select,
+)
 
 from galaxy import (
     util,
@@ -31,6 +35,9 @@ from galaxy.managers.histories import HistoryManager
 from galaxy.model import (
     Dataset,
     HistoryDatasetAssociation,
+    Job,
+    JobToInputDatasetAssociation,
+    JobToOutputDatasetAssociation,
 )
 from galaxy.model.db.role import get_private_role_user_emails_dict
 from galaxy.model.item_attrs import (
@@ -38,6 +45,7 @@ from galaxy.model.item_attrs import (
     UsesItemRatings,
 )
 from galaxy.structured_app import StructuredApp
+from galaxy.tools import DataSourceTool
 from galaxy.util import sanitize_text
 from galaxy.util.sanitize_html import sanitize_html
 from galaxy.util.zipstream import ZipstreamWrapper
@@ -51,6 +59,10 @@ from galaxy.webapps.galaxy.services.datasets import DatasetsService
 from ..api import depends
 
 log = logging.getLogger(__name__)
+
+# A paused job still runs once resumed.
+UNFINISHED_JOB_STATES = (*Job.non_ready_states, Job.states.PAUSED)
+UNFINISHED_DATASET_STATES = (*Dataset.non_ready_states, Dataset.states.PAUSED)
 
 comptypes = []
 
@@ -157,10 +169,10 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
             return message
 
         if self._can_access_dataset(trans, data):
-            if data.state == Dataset.states.UPLOAD:
-                raise MessageException(
-                    "Please wait until this dataset finishes uploading before attempting to edit its metadata."
-                )
+            # Only permissions can be edited while the dataset is being uploaded.
+            uploading = self._is_being_uploaded(trans, data)
+            # Name, info and annotation can always be edited; the rest waits for jobs using the dataset to finish.
+            in_use = uploading or self._is_in_use(data)
             # let's not overwrite the imported datatypes module with the variable datatypes?
             # the built-in 'id' is overwritten in lots of places as well
             ldatatypes = [
@@ -187,7 +199,7 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
                 },
             ]
             for name, spec in data_metadata:
-                if spec.visible:
+                if spec.visible and not in_use:
                     attributes = data.metadata.get_metadata_parameter(name, trans=trans)
                     if type(attributes) is form_builder.SelectField:
                         attribute_inputs.append(
@@ -211,7 +223,7 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
                                 "readonly": spec.get("readonly"),
                             }
                         )
-            if data.missing_meta():
+            if not in_use and data.missing_meta():
                 message = 'Required metadata values are missing. Some of these values may not be editable by the user. Selecting "Auto-detect" will attempt to fix these values.'
                 status = "warning"
             metadata_disable = data.state not in [
@@ -317,6 +329,9 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
                 "message": message,
                 "status": status,
                 "dataset_id": dataset_id,
+                "in_use": in_use,
+                "job_output_ids": self._outputs_of_jobs_reading(trans, data) if in_use else [],
+                "uploading": uploading,
                 "metadata_disable": metadata_disable,
                 "attribute_inputs": attribute_inputs,
                 "conversion_inputs": conversion_inputs,
@@ -341,25 +356,38 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
         if message:
             return message
 
+        if operation in ("datatype", "datatype_detect", "autodetect") and self._is_in_use(data):
+            # Checked here because copies of a running job's outputs pass the managers' in-use checks.
+            raise MessageException(
+                "This dataset is currently being used as input or output. You cannot change its datatype or metadata until the jobs have completed or you have canceled them."
+            )
         if operation == "attributes":
             # The user clicked the Save button on the 'Edit Attributes' form
+            if self._is_being_uploaded(trans, data):
+                raise MessageException(
+                    "Please wait until this dataset finishes uploading before attempting to edit it."
+                )
             data.name = payload.get("name")
             data.info = payload.get("info")
-            if data.ok_to_edit_metadata():
-                # The following for loop will save all metadata_spec items
-                for name, spec in data.datatype.metadata_spec.items():
-                    if not spec.get("readonly"):
-                        setattr(data.metadata, name, spec.unwrap(payload.get(name) or None))
+            if annotation := payload.get("annotation"):
+                self.add_item_annotation(trans.sa_session, trans.get_user(), data, sanitize_html(annotation))
+            elif "annotation" in payload:
+                self.delete_item_annotation(trans.sa_session, trans.get_user(), data)
+            # A form loaded while a job used the dataset has no metadata fields, so only save the fields it sent.
+            editable_metadata = [
+                (name, spec)
+                for name, spec in data.datatype.metadata_spec.items()
+                if not spec.get("readonly") and name in payload
+            ]
+            message = "Attributes updated."
+            if not self._is_in_use(data):
+                for name, spec in editable_metadata:
+                    setattr(data.metadata, name, spec.unwrap(payload.get(name) or None))
                 data.datatype.after_setting_metadata(data)
-                # Sanitize annotation before adding it.
-                if payload.get("annotation"):
-                    annotation = sanitize_html(payload.get("annotation"))
-                    self.add_item_annotation(trans.sa_session, trans.get_user(), data, annotation)
                 # if setting metadata previously failed and all required elements have now been set, clear the failed state.
                 if data.state == Dataset.states.FAILED_METADATA and not data.missing_meta():
                     data.set_metadata_success_state()
-                message = f"Attributes updated. {message}" if message else "Attributes updated."
-            else:
+            elif editable_metadata:
                 message = "Attributes updated, but metadata could not be changed because this dataset is currently being used as input or output. You must cancel or wait for these jobs to complete before changing metadata."
                 status = "warning"
             trans.sa_session.commit()
@@ -371,25 +399,19 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
         elif operation == "datatype_detect":
             # The user clicked the 'Detect datatype' button on the 'Change data type' form
             if data.datatype.is_datatype_change_allowed():
-                # prevent modifying datatype when dataset is queued or running as input/output
-                if not data.ok_to_edit_metadata():
-                    raise MessageException(
-                        "This dataset is currently being used as input or output.  You cannot change datatype until the jobs have completed or you have canceled them."
-                    )
-                else:
-                    # we can't detect datatype if the dataset is not on disk
-                    self.hda_manager.ensure_dataset_on_disk(trans, data)
-                    path = data.dataset.get_file_name()
-                    datatype = guess_ext(path, trans.app.datatypes_registry.sniff_order)
-                    trans.app.datatypes_registry.change_datatype(data, datatype)
-                    trans.sa_session.commit()
-                    job, *_ = trans.app.datatypes_registry.set_external_metadata_tool.tool_action.execute(
-                        trans.app.datatypes_registry.set_external_metadata_tool,
-                        trans,
-                        incoming={"input1": data},
-                    )
-                    trans.app.job_manager.enqueue(job, tool=trans.app.datatypes_registry.set_external_metadata_tool)
-                    message = f"Detection was finished and changed the datatype to {datatype}."
+                # we can't detect datatype if the dataset is not on disk
+                self.hda_manager.ensure_dataset_on_disk(trans, data)
+                path = data.dataset.get_file_name()
+                datatype = guess_ext(path, trans.app.datatypes_registry.sniff_order)
+                trans.app.datatypes_registry.change_datatype(data, datatype)
+                trans.sa_session.commit()
+                job, *_ = trans.app.datatypes_registry.set_external_metadata_tool.tool_action.execute(
+                    trans.app.datatypes_registry.set_external_metadata_tool,
+                    trans,
+                    incoming={"input1": data},
+                )
+                trans.app.job_manager.enqueue(job, tool=trans.app.datatypes_registry.set_external_metadata_tool)
+                message = f"Detection was finished and changed the datatype to {datatype}."
             else:
                 raise MessageException(f'Changing datatype "{data.extension}" is not allowed.')
         elif operation == "autodetect":
@@ -421,6 +443,41 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
         else:
             raise MessageException(f"Invalid operation identifier ({operation}).")
         return {"status": status, "message": sanitize_text(message)}
+
+    def _is_being_uploaded(self, trans: GalaxyWebTransaction, data: HistoryDatasetAssociation) -> bool:
+        # Upload jobs set the name and info of their outputs when they finish, and data source tools set them
+        # when their job starts, overwriting any edit.
+        if data.state == Dataset.states.UPLOAD:
+            return True
+        job = data.dataset.job if data.dataset else None
+        # An upload that failed or was stopped never finishes.
+        if not job or job.state not in UNFINISHED_JOB_STATES:
+            return False
+        if job.tool_id in ("__DATA_FETCH__", "upload1"):
+            return True
+        tool = trans.app.toolbox.get_tool(job.tool_id, tool_version=job.tool_version)
+        return isinstance(tool, DataSourceTool)
+
+    @staticmethod
+    def _is_in_use(data: HistoryDatasetAssociation) -> bool:
+        # Copies of a job's outputs have no job association of their own, so their state is checked too.
+        return data.state in UNFINISHED_DATASET_STATES or not data.ok_to_edit_metadata()
+
+    @staticmethod
+    def _outputs_of_jobs_reading(trans: GalaxyWebTransaction, data: HistoryDatasetAssociation) -> list[str]:
+        """Return one output of each unfinished job that reads the dataset, so the form can tell when they finish."""
+        stmt = (
+            select(func.min(JobToOutputDatasetAssociation.dataset_id))
+            .join(
+                JobToInputDatasetAssociation,
+                JobToInputDatasetAssociation.job_id == JobToOutputDatasetAssociation.job_id,
+            )
+            .join(Job, Job.id == JobToOutputDatasetAssociation.job_id)
+            .where(JobToInputDatasetAssociation.dataset_id == data.id)
+            .where(Job.state.not_in(Job.terminal_states))
+            .group_by(JobToOutputDatasetAssociation.job_id)
+        )
+        return [trans.security.encode_id(output_id) for output_id in trans.sa_session.scalars(stmt)]
 
     def _get_dataset_for_edit(self, trans: GalaxyWebTransaction, dataset_id):
         if dataset_id is not None:

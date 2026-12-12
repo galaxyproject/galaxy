@@ -141,7 +141,10 @@ from sqlalchemy.orm import (
     scoped_session,
     validates,
 )
-from sqlalchemy.orm.attributes import flag_modified
+from sqlalchemy.orm.attributes import (
+    flag_modified,
+    set_committed_value,
+)
 from sqlalchemy.orm.collections import attribute_keyed_dict
 from sqlalchemy.orm.session import (
     Session,
@@ -388,6 +391,22 @@ if TYPE_CHECKING:
 
 else:
     _HasTable = object
+
+
+def _with_job_message(info: str | None, message: str) -> str:
+    """Return ``info`` with a job's message on a line after it."""
+    return f"{info.rstrip()}\n{message}" if info and info.strip() else message
+
+
+def _without_job_message(info: str | None, message: str | None) -> str | None:
+    """Return ``info`` without a job's message that :func:`_with_job_message` added at its end."""
+    if not message or not info:
+        return info
+    if info == message:
+        return None
+    if info.endswith(f"\n{message}"):
+        return info[: -len(message) - 1]
+    return info
 
 
 def get_uuid(uuid: UUID | str | None = None) -> UUID:
@@ -2510,6 +2529,12 @@ class Job(Base, JobLike, UsesCreateAndUpdateTime, Dictifiable, Serializable):
             self.set_state(self.states.NEW)
             session = required_object_session(self)
             session.add(self)
+            if self.info:
+                self.clear_info()
+            else:
+                # A job paused without info has the pause message only on its outputs.
+                for instance in self._output_instances():
+                    instance.info = None
             jobs_to_resume = set()
             for jtod in self.output_datasets:
                 jobs_to_resume.update(jtod.dataset.unpause_dependent_jobs(jobs_to_resume))
@@ -2739,8 +2764,46 @@ class Job(Base, JobLike, UsesCreateAndUpdateTime, Dictifiable, Serializable):
         for dataset_assoc in self.output_datasets:
             return dataset_assoc.dataset.tool_version
 
+    def show_info(self, info: str) -> None:
+        """Set the job's info, e.g. why it was paused, and show it after the info of its outputs and their copies.
+
+        It replaces the job's previous info there; info the user gave the outputs is kept.
+        """
+        for instance in self._output_instances():
+            instance.info = _with_job_message(_without_job_message(instance.info, self.info), info)
+        self.info = info
+
+    def clear_info(self) -> None:
+        """Remove the job's info from the job and from the info of its outputs and their copies."""
+        for instance in self._output_instances():
+            instance.info = _without_job_message(instance.info, self.info)
+        self.info = None
+
+    def _output_instances(self) -> list["DatasetInstance"]:
+        """Return the outputs and their copies, with their info as stored, so edits made meanwhile are kept."""
+        outputs: list[DatasetInstance] = [
+            *(assoc.dataset for assoc in self.output_datasets),
+            *(assoc.dataset for assoc in self.output_library_datasets),
+        ]
+        instances = {id(output): output for output in outputs}
+        session = object_session(self)
+        dataset_ids = {output.dataset_id for output in outputs if output.dataset_id}
+        if session is None or not dataset_ids:
+            return outputs
+        # One query per kind of instance, so pausing or resuming many jobs stays cheap.
+        for instance_class in (HistoryDatasetAssociation, LibraryDatasetDatasetAssociation):
+            columns = instance_class.table.c
+            stmt = select(instance_class, columns.info).where(columns.dataset_id.in_(dataset_ids))
+            for instance, stored_info in session.execute(stmt):
+                instances.setdefault(id(instance), instance)
+                if "info" in inspect(instance).unmodified:
+                    set_committed_value(instance, "info", stored_info)
+        return list(instances.values())
+
     def update_output_states(self, supports_skip_locked):
         # TODO: migrate to where-in subqueries?
+        # The job's info reaches its outputs through show_info(), so info the user set while the job waited or ran
+        # is kept here.
         statements = [
             text("""
             UPDATE dataset
@@ -2753,7 +2816,6 @@ class Job(Base, JobLike, UsesCreateAndUpdateTime, Dictifiable, Serializable):
             text("""
             UPDATE history_dataset_association
             SET
-                info = :info,
                 update_time = :update_time
             FROM dataset
             WHERE
@@ -2763,7 +2825,6 @@ class Job(Base, JobLike, UsesCreateAndUpdateTime, Dictifiable, Serializable):
             text("""
             UPDATE library_dataset_dataset_association
             SET
-                info = :info,
                 update_time = :update_time
             FROM dataset
             WHERE
@@ -2781,7 +2842,7 @@ class Job(Base, JobLike, UsesCreateAndUpdateTime, Dictifiable, Serializable):
         )
         self.touch_output_collections_update_time(supports_skip_locked=supports_skip_locked)
 
-        params = {"job_id": self.id, "state": self.state, "info": self.info, "update_time": update_time}
+        params = {"job_id": self.id, "state": self.state, "update_time": update_time}
         for statement in statements:
             sa_session.execute(statement, params)
 
@@ -7036,7 +7097,6 @@ class HistoryDatasetAssociation(DatasetInstance, HasTags, UsesAnnotations, HasNa
     def unpause_dependent_jobs(self, jobs=None):
         if self.state == self.states.PAUSED:
             self.state = self.states.NEW
-            self.info = None
         jobs_to_unpause = jobs or set()
         for jtida in self.dependent_jobs:
             if jtida.job not in jobs_to_unpause:

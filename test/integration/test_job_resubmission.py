@@ -135,6 +135,11 @@ class TestJobResubmissionIntegration(_BaseResubmissionIntegrationTestCase):
                 history_id=history_id,
             )
             self._assert_resubmission_count(history_id, 1)
+            output = self.dataset_populator.get_history_dataset_details(history_id)
+            # The tool's stdout follows the resubmission message.
+            assert output["misc_info"] == (
+                "This job was resubmitted to the queue because it reached the walltime on its compute resource.\n20"
+            )
 
     def test_memory_resubmission(self):
         self._assert_job_passes(

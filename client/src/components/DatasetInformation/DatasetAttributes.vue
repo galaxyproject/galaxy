@@ -2,10 +2,11 @@
 import { faBars, faCog, faDatabase, faExchangeAlt, faRedo, faSave, faUser } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
 import type { AxiosError } from "axios";
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 
-import { fetchDatasetAttributes } from "@/api/datasets";
+import { fetchDatasetAttributes, NON_TERMINAL_DATASET_STATES } from "@/api/datasets";
 import { setAttributes } from "@/components/DatasetInformation/services";
+import { useDatasetStore } from "@/stores/datasetStore";
 import { useHistoryStore } from "@/stores/historyStore";
 import localize from "@/utils/localization";
 import { errorMessageAsString } from "@/utils/simple-error";
@@ -24,6 +25,7 @@ interface Props {
 
 const props = defineProps<Props>();
 
+const datasetStore = useDatasetStore();
 const historyStore = useHistoryStore();
 
 const loading = ref(false);
@@ -32,6 +34,44 @@ const messageText = ref<string>();
 const messageVariant = ref("danger");
 const formData = ref<Record<string, any>>({});
 const datasetAttributes = ref<Record<string, any>>({});
+
+const UPLOADING_MESSAGE =
+    "This dataset is still being uploaded. Its attributes and datatype can be edited once the upload finishes.";
+
+const IN_USE_MESSAGE =
+    "This dataset is used by a job that has not finished yet. These options will be available once the job finishes.";
+
+const IN_USE_DATATYPE_MESSAGE =
+    "This dataset is used by a job that has not finished yet. Its datatype can be changed once the job finishes; you can already convert it to a new dataset.";
+
+const IN_USE_METADATA_MESSAGE =
+    "This dataset is used by a job that has not finished yet. You can change its name, info and annotation now; its metadata can be edited once the job finishes.";
+
+const uploading = computed(() => Boolean(datasetAttributes.value["uploading"]));
+const inUse = computed(() => Boolean(datasetAttributes.value["in_use"]));
+const metadataDisabled = computed(() => Boolean(datasetAttributes.value["metadata_disable"]));
+const showAutodetect = computed(() => !metadataDisabled.value || inUse.value);
+const attributesInUseMessage = computed(() =>
+    uploading.value ? localize(UPLOADING_MESSAGE) : localize(IN_USE_METADATA_MESSAGE),
+);
+// Buttons only show these titles while they are disabled.
+const uploadingTitle = localize(UPLOADING_MESSAGE);
+const inUseTitle = localize(IN_USE_MESSAGE);
+const showDatatypesTab = computed(
+    () =>
+        (!datasetAttributes.value["conversion_disable"] || !datasetAttributes.value["datatype_disable"]) &&
+        showAutodetect.value,
+);
+const datatypesInUseMessage = computed(() => {
+    // With no datatype change offered, a dataset that is ready can still be converted,
+    // so nothing in this tab waits for the job.
+    if (!inUse.value || (!metadataDisabled.value && datasetAttributes.value["datatype_disable"])) {
+        return undefined;
+    }
+    return metadataDisabled.value || datasetAttributes.value["conversion_disable"]
+        ? localize(IN_USE_MESSAGE)
+        : localize(IN_USE_DATATYPE_MESSAGE);
+});
 
 function onAttribute(data: object) {
     formData.value["attribute"] = data;
@@ -85,6 +125,57 @@ async function loadDatasetAttributes() {
     loading.value = false;
 }
 
+// Forms keep their own copy of the inputs, so they are rebuilt to show inputs added by a reload.
+const formsKey = ref(0);
+
+/** Fetch the forms again, keeping the attributes the user changed but hasn't saved. */
+async function reloadKeepingAttributeEdits() {
+    // The form reports all its values; the ones still as loaded take the new values, e.g. info with the job's output.
+    const values: Record<string, unknown> = { ...formData.value["attribute"] };
+    const loadedInputs: { name: string; value?: unknown }[] = datasetAttributes.value["attribute_inputs"] ?? [];
+    const edits = new Map(
+        loadedInputs
+            .filter((input) => input.name in values && (values[input.name] ?? "") !== (input.value ?? ""))
+            .map((input) => [input.name, values[input.name]]),
+    );
+    if (await fetchForms()) {
+        for (const input of datasetAttributes.value["attribute_inputs"] ?? []) {
+            if (edits.has(input.name)) {
+                input.value = edits.get(input.name);
+            }
+        }
+        formsKey.value++;
+    }
+}
+
+const JOB_UNFINISHED_STATES = [...NON_TERMINAL_DATASET_STATES, "paused"];
+
+function isJobFinished(datasetState?: string) {
+    return datasetState !== undefined && !JOB_UNFINISHED_STATES.includes(datasetState);
+}
+
+// The history keeps the dataset's state up to date; once its job finishes, the options waiting for it are offered.
+const datasetState = computed(() => datasetStore.storedDatasets[props.datasetId]?.state);
+
+watch(datasetState, (state, previousState) => {
+    if (inUse.value && previousState && isJobFinished(state)) {
+        reloadKeepingAttributeEdits();
+    }
+});
+
+// Jobs reading the dataset are followed through one of their outputs, as the history only updates datasets.
+// Outputs in another history aren't updated, so the form then waits for a page reload.
+const jobsReadingDatasetFinished = computed(() => {
+    const outputIds: string[] = datasetAttributes.value["job_output_ids"] ?? [];
+    return outputIds.length > 0 && outputIds.every((id) => isJobFinished(datasetStore.storedDatasets[id]?.state));
+});
+
+watch(jobsReadingDatasetFinished, (finished) => {
+    if (finished) {
+        reloadKeepingAttributeEdits();
+    }
+});
+
 onMounted(async () => {
     await loadDatasetAttributes();
 });
@@ -111,8 +202,13 @@ onMounted(async () => {
                         {{ localize("Attributes") }}
                     </template>
 
+                    <GAlert v-if="inUse" class="dataset-attributes-in-use" variant="info" show>
+                        {{ attributesInUseMessage }}
+                    </GAlert>
+
                     <FormDisplay
                         v-if="datasetAttributes['attribute_inputs']"
+                        :key="formsKey"
                         :inputs="datasetAttributes['attribute_inputs']"
                         @onChange="onAttribute" />
 
@@ -121,14 +217,18 @@ onMounted(async () => {
                             id="dataset-attributes-default-save"
                             color="blue"
                             class="mr-1"
+                            :disabled="uploading"
+                            :disabled-title="uploadingTitle"
                             @click="submit('attribute', 'attributes')">
                             <FontAwesomeIcon :icon="faSave" class="mr-1" />
                             {{ localize("Save") }}
                         </GButton>
 
                         <GButton
-                            v-if="!datasetAttributes['metadata_disable']"
+                            v-if="showAutodetect"
                             id="dataset-attributes-autodetect-metadata"
+                            :disabled="inUse"
+                            :disabled-title="inUseTitle"
                             @click="submit('attribute', 'autodetect')">
                             <FontAwesomeIcon :icon="faRedo" class="mr-1" />
                             {{ localize("Auto-detect") }}
@@ -136,16 +236,15 @@ onMounted(async () => {
                     </div>
                 </GTab>
 
-                <GTab
-                    v-if="
-                        (!datasetAttributes['conversion_disable'] || !datasetAttributes['datatype_disable']) &&
-                        !datasetAttributes['metadata_disable']
-                    "
-                    title-link-class="dataset-edit-datatype-tab">
+                <GTab v-if="showDatatypesTab" title-link-class="dataset-edit-datatype-tab">
                     <template v-slot:title>
                         <FontAwesomeIcon :icon="faDatabase" class="mr-1" />
                         {{ localize("Datatypes") }}
                     </template>
+
+                    <GAlert v-if="datatypesInUseMessage" class="dataset-attributes-in-use" variant="info" show>
+                        {{ datatypesInUseMessage }}
+                    </GAlert>
 
                     <div v-if="!datasetAttributes['datatype_disable']" class="ui-portlet-section">
                         <div class="portlet-header">
@@ -162,17 +261,25 @@ onMounted(async () => {
                         <div class="portlet-content">
                             <FormDisplay
                                 v-if="datasetAttributes['datatype_inputs']"
+                                :key="formsKey"
                                 :inputs="datasetAttributes['datatype_inputs']"
                                 @onChange="onDatatype" />
 
                             <div class="mt-2">
-                                <GButton color="blue" class="mr-1" @click="submit('datatype', 'datatype')">
+                                <GButton
+                                    color="blue"
+                                    class="mr-1"
+                                    :disabled="inUse"
+                                    :disabled-title="inUseTitle"
+                                    @click="submit('datatype', 'datatype')">
                                     <FontAwesomeIcon :icon="faSave" class="mr-1" />
                                     {{ localize("Save") }}
                                 </GButton>
 
                                 <GButton
                                     id="dataset-attributes-autodetect-datatype"
+                                    :disabled="inUse"
+                                    :disabled-title="inUseTitle"
                                     @click="submit('datatype', 'datatype_detect')">
                                     <FontAwesomeIcon :icon="faRedo" class="mr-1" />
                                     {{ localize("Auto-detect") }}
@@ -196,11 +303,16 @@ onMounted(async () => {
                         <div class="portlet-content">
                             <FormDisplay
                                 v-if="datasetAttributes['conversion_inputs']"
+                                :key="formsKey"
                                 :inputs="datasetAttributes['conversion_inputs']"
                                 @onChange="onConversion" />
 
                             <div class="mt-2">
-                                <GButton color="blue" @click="submit('conversion', 'conversion')">
+                                <GButton
+                                    color="blue"
+                                    :disabled="metadataDisabled"
+                                    :disabled-title="inUseTitle"
+                                    @click="submit('conversion', 'conversion')">
                                     <FontAwesomeIcon :icon="faExchangeAlt" class="mr-1" />
                                     {{ localize("Create Dataset") }}
                                 </GButton>
