@@ -127,6 +127,7 @@ def make_deps(
         return _default_service
 
     trans.app.__getitem__.side_effect = _app_getitem
+    trans.security.encode_id.return_value = "f2db41e1fa331b3e"
     return GalaxyAgentDependencies(
         trans=trans,
         user=MagicMock(),

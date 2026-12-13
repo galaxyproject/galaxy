@@ -269,6 +269,7 @@ class TestAgentsApiFakeProvider(UsesFakeAIProvider, AgentIntegrationTestCase):
         sent = self.fake_ai_provider.last_body()
         assert sent["model"] == "fake_model"
         assert self.fake_ai_provider.last_request().headers["Authorization"] == "Bearer fake_api_key"
+        assert sent["user"] == self._get("users/current").json()["id"]
         assert any("exit code 137" in str(message.get("content")) for message in sent["messages"])
         assert [tool["function"]["name"] for tool in sent["tools"]] == ["final_result"]
 
