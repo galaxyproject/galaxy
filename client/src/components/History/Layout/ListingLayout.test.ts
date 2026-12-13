@@ -1,26 +1,27 @@
-import { getLocalVue } from "@tests/jest/helpers";
+import { getLocalVue } from "@tests/vitest/helpers";
 import { mount } from "@vue/test-utils";
 import flushPromises from "flush-promises";
+import { describe, expect, it, vi } from "vitest";
 
 import ListingLayout from "./ListingLayout.vue";
 
 const localVue = getLocalVue();
 
 // jsdom does not implement scrolling.
-Element.prototype.scrollTo = jest.fn();
+Element.prototype.scrollTo = vi.fn();
 
 function rowElement(wrapper: ReturnType<typeof mount>, hid: number) {
     return wrapper
         .findAll(".listing-layout-item")
         .filter((row) => row.text() === `${hid}`)
-        .at(0).element;
+        .at(0)!.element;
 }
 
 function mountListing(items: object[]) {
     return mount(ListingLayout as object, {
-        localVue,
-        propsData: { items, queryKey: "history-a", dataKey: "hid" },
-        scopedSlots: { item: "<span>{{ props.item.hid }}</span>" },
+        global: localVue,
+        props: { items, queryKey: "history-a", dataKey: "hid" },
+        slots: { item: `<template #item="{ item }"><span>{{ item.hid }}</span></template>` },
     });
 }
 
@@ -38,13 +39,13 @@ describe("ListingLayout", () => {
 
         // A new dataset arrives on top. The browser can only keep the scroll position
         // anchored to rows that stay in the DOM.
-        await wrapper.setProps({ items: [{ hid: 3 }, { hid: 2 }, { hid: 1 }] });
+        await wrapper.setProps({ items: [{ hid: 3 }, { hid: 2 }, { hid: 1 }] } as object);
         await flushPromises();
         expect(wrapper.findAll(".listing-layout-item").length).toBe(3);
         expect(rowElement(wrapper, 1)).toBe(row);
 
         // Another listing gets fresh rows, so the IntersectionObserver reports them anew.
-        await wrapper.setProps({ items: [{ hid: 2 }, { hid: 1 }], queryKey: "history-b" });
+        await wrapper.setProps({ items: [{ hid: 2 }, { hid: 1 }], queryKey: "history-b" } as object);
         await flushPromises();
         expect(wrapper.findAll(".listing-layout-item").length).toBe(2);
         expect(rowElement(wrapper, 1)).not.toBe(row);
@@ -53,7 +54,7 @@ describe("ListingLayout", () => {
     it("shows new items at the top to a user scrolled only a few pixels down", async () => {
         const wrapper = mountListing([{ hid: 2 }, { hid: 1 }]);
         await flushPromises();
-        const scrollTo = jest.spyOn(wrapper.element, "scrollTo");
+        const scrollTo = vi.spyOn(wrapper.element, "scrollTo");
 
         await updateItemsScrolledTo(wrapper, 20, [{ hid: 3 }, { hid: 2 }, { hid: 1 }]);
         expect(scrollTo).toHaveBeenCalledWith({ top: 0 });
