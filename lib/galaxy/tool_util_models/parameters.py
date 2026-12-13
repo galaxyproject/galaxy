@@ -1137,6 +1137,7 @@ DataJobInternal: Type = cast(
     Type,
     Annotated[DataJobInternalT, Field(discriminator="src")],
 )
+DataJobInternalAdapter: TypeAdapter[DataJobInternalT] = TypeAdapter(DataJobInternal)
 
 
 class BatchDataHdcaInstanceInternal(StrictModel):
@@ -1178,12 +1179,16 @@ MultiDataInstanceInternal: Type = cast(
         Field(discriminator="src"),
     ],
 )
+# One value of a multiple data parameter in job internal state.
+MultiDataInstanceInternalDereferencedT = Union[
+    DataRequestInternalHda, DataRequestInternalLdda, DataRequestInternalHdca, DataRequestInternalDce
+]
 MultiDataInstanceInternalDereferenced: Type = cast(
     Type,
-    Annotated[
-        Union[DataRequestInternalHda, DataRequestInternalLdda, DataRequestInternalHdca, DataRequestInternalDce],
-        Field(discriminator="src"),
-    ],
+    Annotated[MultiDataInstanceInternalDereferencedT, Field(discriminator="src")],
+)
+MultiDataInstanceInternalDereferencedAdapter: TypeAdapter[MultiDataInstanceInternalDereferencedT] = TypeAdapter(
+    MultiDataInstanceInternalDereferenced
 )
 
 MultiDataRequestInternal: Type = union_type([MultiDataInstanceInternal, list_type(MultiDataInstanceInternal)])

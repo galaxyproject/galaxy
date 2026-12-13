@@ -1,4 +1,7 @@
-from collections.abc import Callable
+from collections.abc import (
+    Callable,
+    Iterable,
+)
 from typing import (
     Any,
     Optional,
@@ -21,7 +24,9 @@ from galaxy.tool_util_models.parameters import (
     DataCollectionRequestInternal,
     DataInternalJson,
     DataJobInternalT,
+    DataRequestInternalDce,
     DataRequestInternalHda,
+    DataRequestInternalHdca,
     DatasetCollectionElementReference,
 )
 
@@ -34,9 +39,10 @@ if TYPE_CHECKING:
 DatasetToRuntimeJson = Callable[[DataJobInternalT], DataInternalJson]
 CollectionToRuntimeJson = Callable[[DataCollectionRequestInternal, Optional[str]], DataCollectionInternalJsonBase]
 
-# Input dataset collections dict type - values are HDCAs (from job.input_dataset_collections)
-# or DCEs (from job.input_dataset_collection_elements for subcollection mapping).
-InpDataCollectionsDictT = dict[str, Union[HistoryDatasetCollectionAssociation, DatasetCollectionElement]]
+# Input dataset collections - HDCAs (from job.input_dataset_collections) or DCEs
+# (from job.input_dataset_collection_elements for subcollection mapping). A parameter
+# given several collections records each of them under the same name.
+InpDataCollectionsT = Iterable[Union[HistoryDatasetCollectionAssociation, DatasetCollectionElement]]
 
 
 def is_list_like(collection_type: str) -> bool:
@@ -53,7 +59,7 @@ def setup_for_runtimeify(
     app: "MinimalToolApp",
     compute_environment: Optional["ComputeEnvironment"],
     input_datasets: InpDataDictT,
-    input_dataset_collections: Optional[InpDataCollectionsDictT] = None,
+    input_dataset_collections: InpDataCollectionsT = (),
     element_identifiers: Optional[dict[DatasetInstance, str]] = None,
 ):
     """Set up callbacks for runtimeify to convert tool state to runtime representations.
@@ -61,7 +67,7 @@ def setup_for_runtimeify(
     ``element_identifiers`` maps job input datasets to the element identifiers they were mapped over with.
 
     Returns:
-        Tuple of (hda_references, adapt_dataset, adapt_collection)
+        Tuple of (hda_references, adapt_dataset, adapt_collection, adapt_collection_datasets)
     """
     hda_references: list[HistoryDatasetAssociation] = []
     element_identifiers = element_identifiers or {}
@@ -97,12 +103,11 @@ def setup_for_runtimeify(
     hdcas_by_id: dict[int, HistoryDatasetCollectionAssociation] = {}
     dces_by_id: dict[int, DatasetCollectionElement] = {}
 
-    if input_dataset_collections:
-        for _name, value in input_dataset_collections.items():
-            if isinstance(value, HistoryDatasetCollectionAssociation):
-                hdcas_by_id[value.id] = value
-            elif isinstance(value, DatasetCollectionElement):
-                dces_by_id[value.id] = value
+    for value in input_dataset_collections:
+        if isinstance(value, HistoryDatasetCollectionAssociation):
+            hdcas_by_id[value.id] = value
+        elif isinstance(value, DatasetCollectionElement):
+            dces_by_id[value.id] = value
 
     def adapt_dataset(value: DataJobInternalT, extensions: list[str]) -> DataInternalJson:
         if isinstance(value, DatasetCollectionElementReference):
@@ -168,7 +173,36 @@ def setup_for_runtimeify(
 
         raise ValueError(f"Collection {value.id} not found (src={value.src})")
 
-    return hda_references, adapt_dataset, adapt_collection
+    def adapt_collection_datasets(
+        value: Union[DataRequestInternalHdca, DataRequestInternalDce], extensions: list[str]
+    ) -> list[DataInternalJson]:
+        """Expand a collection given to a multiple data parameter into its datasets, in element order.
+
+        A collection element reference may also name a single dataset, for a multiple data
+        parameter mapped over a list.
+        """
+        collection: Optional[DatasetCollection]
+        if isinstance(value, DataRequestInternalDce):
+            dce = dces_by_id.get(value.id)
+            if not dce:
+                raise ValueError(f"DCE {value.id} not found")
+            if not dce.is_collection:
+                return [adapt_dataset(DatasetCollectionElementReference(src="dce", id=value.id), extensions)]
+            collection = dce.child_collection
+        elif hdca := hdcas_by_id.get(value.id):
+            collection = hdca.collection
+        else:
+            raise ValueError(f"Collection {value.id} not found (src={value.src})")
+        assert collection is not None
+        datasets = []
+        for element in collection.dataset_elements:
+            hda = element.element_object
+            assert hda is not None
+            result = adapt_dataset(DataRequestInternalHda(src="hda", id=hda.id), extensions)
+            datasets.append(result.model_copy(update={"element_identifier": element.element_identifier}))
+        return datasets
+
+    return hda_references, adapt_dataset, adapt_collection, adapt_collection_datasets
 
 
 def _adapt_from_hdca(
