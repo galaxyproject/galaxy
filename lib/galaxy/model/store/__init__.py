@@ -2539,8 +2539,7 @@ class DirectoryModelExportStore(ModelExportStore):
             self.export_collection(collection, include_deleted=include_deleted)
 
         # Write datasets' attributes to file.
-        # Load what the export reads from every dataset with the datasets, instead of
-        # one lazy load per dataset and relationship.
+        # Eager-load what serialization and the job walk read for every dataset.
         HDA = model.HistoryDatasetAssociation
         stmt_hda = (
             select(HDA)
@@ -2549,7 +2548,7 @@ class DirectoryModelExportStore(ModelExportStore):
             .options(
                 undefer(HDA._metadata),
                 joinedload(HDA.dataset).options(
-                    joinedload(model.Dataset.actions),
+                    selectinload(model.Dataset.actions),
                     selectinload(model.Dataset.hashes),
                     selectinload(model.Dataset.sources).selectinload(model.DatasetSource.hashes),
                 ),
@@ -2557,12 +2556,14 @@ class DirectoryModelExportStore(ModelExportStore):
                 selectinload(HDA.tags),
                 selectinload(HDA.implicitly_converted_parent_datasets),
                 selectinload(HDA.creating_job_associations).selectinload(model.JobToOutputDatasetAssociation.job),
-                joinedload(HDA.copied_from_history_dataset_association),
+                selectinload(HDA.copied_from_history_dataset_association, recursion_depth=-1)
+                .selectinload(HDA.creating_job_associations)
+                .selectinload(model.JobToOutputDatasetAssociation.job),
             )
             .order_by(HDA.hid)
             .where(model.Dataset.purged == expression.false())
         )
-        datasets = sa_session.scalars(stmt_hda).unique()
+        datasets = sa_session.scalars(stmt_hda)
         for dataset in datasets:
             # Add a new "annotation" attribute so that the user annotation for the dataset can be serialized without needing the user
             dataset.annotation = get_item_annotation_str(sa_session, history.user, dataset)  # type: ignore[attr-defined]
