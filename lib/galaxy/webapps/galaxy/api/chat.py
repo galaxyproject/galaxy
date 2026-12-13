@@ -27,6 +27,7 @@ from galaxy.exceptions import (
 )
 from galaxy.managers.agents import AgentService
 from galaxy.managers.chat import ChatManager
+from galaxy.managers.configuration import ensure_llm_api_configured
 from galaxy.managers.context import (
     ProvidesUserContext,
 )
@@ -416,6 +417,7 @@ class ChatAPI:
         user: User = DependsOnUser,
     ) -> WorkflowReportResponse:
         """Generate a report for the specified workflow."""
+        ensure_llm_api_configured(self.config)
         if not HAS_AGENTS:
             raise ConfigurationError("AI agent system is not available.")
         assert WorkflowReportAgent is not None

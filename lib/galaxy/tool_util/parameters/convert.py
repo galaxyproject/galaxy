@@ -70,6 +70,7 @@ from .visitor import (
     Callback,
     validate_explicit_conditional_test_value,
     visit_input_values,
+    visit_input_values_with_path,
     VISITOR_NO_REPLACEMENT,
 )
 
@@ -403,8 +404,9 @@ def from_workflow_execution_state(
     connection already resolved to its concrete upstream ``{src, id}`` and
     scalars to their values - **not** a per-job expansion or a representative
     sliced combination (rederiving from the step is the point; a representative
-    job would reintroduce post-hoc lossiness). Inputs the step mapped over are
-    replaced with their parent collection reference wrapped in a length-1 Batch
+    job would reintroduce post-hoc lossiness). ``mapped_inputs`` is keyed by each
+    input's flat path (``cond|input1``, ``repeat_0|input1``). Inputs the step mapped
+    over are replaced with their parent collection reference wrapped in a length-1 Batch
     (so the forward ``to_workflow_step_state`` never trips its "exactly one
     value" guard); every other value passes through unchanged. ``linked=False``
     (cross-product) is never produced by the workflow path and is rejected to
@@ -419,14 +421,14 @@ def from_workflow_execution_state(
             value["map_over_type"] = mapped.map_over_type
         return {"__class__": "Batch", "values": [value], "linked": mapped.linked}
 
-    def request_internal_callback(parameter: ToolParameterT, value: Any):
+    def request_internal_callback(parameter: ToolParameterT, value: Any, path: str):
         if isinstance(parameter, (DataParameterModel, DataCollectionParameterModel)):
-            mapped = mapped_inputs.get(parameter.name)
+            mapped = mapped_inputs.get(path)
             if mapped is not None:
                 return batch_for(mapped)
         return VISITOR_NO_REPLACEMENT
 
-    request_internal_dict = visit_input_values(
+    request_internal_dict = visit_input_values_with_path(
         input_models,
         JobInternalToolState(resolved_tool_state),
         request_internal_callback,

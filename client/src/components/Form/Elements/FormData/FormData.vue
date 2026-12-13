@@ -764,6 +764,27 @@ function handleUploadedDataOptions(uploadedOptions: DataOption[]): void {
     updateCurrentValue(normalized);
 }
 
+/**
+ * Forget a history item that can no longer become a valid input, such as a collection
+ * whose data import failed after it was selected.
+ */
+function handleFailedData(failed: Pick<DataOption, "id" | "src">): void {
+    if (currentValue.value?.some((value) => isSameItem(value, failed))) {
+        const remaining = currentValue.value.filter((value) => !isSameItem(value, failed));
+        currentValue.value = remaining.length > 0 ? remaining : undefined;
+    }
+    let changed = false;
+    for (const [key, option] of Object.entries(keepOptions)) {
+        if (option.value && isSameItem(option.value, failed)) {
+            delete keepOptions[key];
+            changed = true;
+        }
+    }
+    if (changed) {
+        keepOptionsUpdate.value++;
+    }
+}
+
 function isUnavailableName(name: string | undefined): boolean {
     return Boolean(name && name.toLowerCase().startsWith("(unavailable)"));
 }
@@ -1358,7 +1379,8 @@ const noOptionsWarningMessage = computed(() => {
             :extended-collection-type="extendedCollectionType"
             :step-title="props.userDefinedTitle"
             @focus="$emit('focus')"
-            @uploaded-data="handleUploadedDataOptions" />
+            @uploaded-data="handleUploadedDataOptions"
+            @failed-data="handleFailedData" />
     </div>
 </template>
 

@@ -6,13 +6,19 @@ from typing import Any
 from unittest import mock
 
 import pytest
+import requests
 import responses
 
 from galaxy import exceptions
+from galaxy.files.models import (
+    FilesSourceOptions,
+    PartialFilesSourceProperties,
+)
 from ._util import (
     assert_realizes_as,
     assert_realizes_contains,
     configured_file_sources,
+    realize_to_temp_file,
     user_context_fixture,
 )
 
@@ -109,6 +115,33 @@ def test_file_source_http_decodes_content_encoding():
     file_sources = configured_file_sources(FILE_SOURCES_CONF)
 
     assert_realizes_as(file_sources, test_url, content.decode(), user_context=user_context)
+
+
+@pytest.mark.usefixtures("fake_public_dns")
+@responses.activate
+def test_file_source_http_extra_headers_are_not_templated_or_persisted(tmp_path):
+    test_url = "https://www.elsewhere.org/extra.txt"
+    header_value = "${7 * 7}"
+    seen_headers = []
+
+    def capture_headers(request):
+        seen_headers.append(request.headers)
+        return 200, {}, "hello"
+
+    responses.add_callback(responses.GET, test_url, callback=capture_headers)
+    file_sources = configured_file_sources(FILE_SOURCES_CONF)
+    file_source = file_sources.get_file_source_path(test_url).file_source
+    opts = FilesSourceOptions(
+        extra_props=PartialFilesSourceProperties.model_validate({"http_headers": {"X-Test": header_value}})
+    )
+
+    dest = tmp_path / "out"
+    file_source.realize_to(test_url, str(dest), opts=opts)
+    assert seen_headers[0]["X-Test"] == header_value
+
+    # A later request without extra headers must not inherit the earlier caller's headers.
+    file_source.realize_to(test_url, str(dest))
+    assert "X-Test" not in seen_headers[1]
 
 
 @pytest.mark.usefixtures("fake_public_dns")
@@ -268,3 +301,37 @@ def test_file_source_http_percent_encodes_unsafe_query_characters(tmp_path):
 def test_file_source_http_keeps_encoded_url_unchanged(tmp_path):
     test_url = "https://www.elsewhere.org/a%20b%2Fc.txt?q=%22x%22&t=00%3A00"
     assert _realize_capturing_request_url(test_url, tmp_path) == test_url
+
+
+class _CountingBody(io.BytesIO):
+    """A response body that counts the bytes read from it."""
+
+    bytes_read = 0
+
+    def readinto(self, buffer) -> int:
+        count = super().readinto(buffer)
+        self.bytes_read += count
+        return count
+
+
+@pytest.mark.parametrize(
+    ("body_size", "headers", "expected_bytes_read"),
+    (
+        pytest.param(10, {"Content-Length": "10"}, 10, id="small"),
+        pytest.param(2**20, {"Content-Length": str(2**20)}, 0, id="large"),
+        pytest.param(10, {}, 0, id="unknown-length"),
+        pytest.param(10, {"Content-Length": "10", "Transfer-Encoding": "chunked"}, 0, id="chunked-ignores-length"),
+    ),
+)
+@pytest.mark.usefixtures("fake_public_dns")
+@responses.activate
+def test_file_source_http_reads_only_small_error_bodies(body_size, headers, expected_bytes_read):
+    test_url = "https://www.elsewhere.org/unavailable.txt"
+    body = _CountingBody(b"x" * body_size)
+    responses.add(responses.GET, test_url, status=503, body=io.BufferedReader(body), headers=headers)
+    file_sources = configured_file_sources(FILE_SOURCES_CONF)
+
+    with pytest.raises(requests.HTTPError, match="503 Server Error"):
+        realize_to_temp_file(file_sources, test_url, user_context=user_context_fixture())
+
+    assert body.bytes_read == expected_bytes_read

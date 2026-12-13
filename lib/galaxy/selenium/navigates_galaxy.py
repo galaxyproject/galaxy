@@ -2961,9 +2961,12 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         self.components.workflow_extract.workflow_name_input.wait_for_and_clear_and_send_keys(name)
 
     def extract_workflow_submit(self):
-        """Submit the extraction form."""
+        """Submit the extraction form and wait for the new workflow to open in the editor."""
         self.components.workflow_extract.create_button.wait_for_and_click()
-        self.sleep_for(self.wait_types.UX_TRANSITION)
+        editor = self.components.workflow_editor
+        editor.canvas_body.wait_for_visible()
+        # The canvas renders before the workflow loads; let it finish before the test moves on.
+        editor.canvas_loading.wait_for_absent()
 
     def extract_workflow_name_and_submit(self, name: str):
         """Set the workflow name and submit the extraction form."""

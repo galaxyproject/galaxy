@@ -23,7 +23,10 @@ from unittest import (
     skip,
     SkipTest,
 )
-from urllib.parse import urljoin
+from urllib.parse import (
+    urljoin,
+    urlsplit,
+)
 from uuid import uuid4
 
 import pytest
@@ -471,6 +474,7 @@ class ConfiguresMockEmails:
 
     email_path: ClassVar[str]
     _test_driver: GalaxyTestDriver
+    url: str
 
     @classmethod
     def _configure_mock_emails(cls, config: dict[str, Any]):
@@ -486,9 +490,14 @@ class ConfiguresMockEmails:
         email = self._read_mock_email()
         assert email["to"] == email_address
         assert email["subject"] == "Galaxy Account Activation"
-        match = re.search(r"(https?://[^/\s]+/user/activate\?\S+)", email["body"])
+        match = re.search(r"(?:https?://[^/\s]+)?(?:/[^/\s?]+)*/user/activate\?\S+", email["body"])
         assert match, f"No activation link found in email body:\n{email['body']}"
-        return match.group(1)
+        link = match.group()
+        # Without instance_access_url the email carries only the link's path.
+        if link.startswith("/"):
+            server = urlsplit(self.url)
+            link = f"{server.scheme}://{server.netloc}{link}"
+        return link
 
 
 class UsesFakeAIProvider:

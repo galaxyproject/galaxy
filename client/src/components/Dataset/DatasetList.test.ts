@@ -4,6 +4,7 @@ import { mount } from "@vue/test-utils";
 import flushPromises from "flush-promises";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { useServerMock } from "@/api/client/__mocks__";
 import { loadDatasets } from "@/api/datasets";
 import { updateTags } from "@/api/tags";
 import { Toast } from "@/composables/toast";
@@ -21,6 +22,8 @@ vi.mock("@/api/tags", () => ({
 }));
 
 vi.mock("@/composables/toast");
+
+const { server, http } = useServerMock();
 
 const DATASET = {
     id: "dataset-1",
@@ -49,6 +52,10 @@ async function mountList(items: object[] = [DATASET]) {
         data: items.map((item) => ({ ...item })),
         totalMatches: items.length,
     } as never);
+    return mountDatasetList();
+}
+
+async function mountDatasetList() {
     const wrapper = mount(DatasetList as object, {
         global: {
             ...getLocalVue(),
@@ -129,5 +136,37 @@ describe("DatasetList", () => {
         await flushPromises();
         expect(collectionTags!.props("modelValue")).toEqual(["pair"]);
         expect(datasetTags!.props("modelValue")).toEqual(["single"]);
+    });
+
+    it("lists only datasets that are neither deleted nor purged", async () => {
+        const actual = await vi.importActual<{ loadDatasets: typeof loadDatasets }>("@/api/datasets");
+        vi.mocked(loadDatasets).mockImplementation(actual.loadDatasets);
+        const datasets = [
+            { ...DATASET, id: "live", name: "live.fastq", deleted: false, purged: false },
+            { ...DATASET, id: "deleted", name: "deleted.fastq", deleted: true, purged: false },
+            { ...DATASET, id: "purged", name: "purged.fastq", deleted: true, purged: true },
+        ];
+        server.use(
+            http.get("/api/datasets", ({ request, response }) => {
+                // Answer like the real endpoint: apply the boolean `deleted` / `purged` filters from q/qv.
+                const params = new URL(request.url).searchParams;
+                const filters = params.getAll("q");
+                const values = params.getAll("qv");
+                const matching = datasets.filter((dataset) =>
+                    filters.every(
+                        (filter, index) =>
+                            (filter !== "deleted" && filter !== "purged") || String(dataset[filter]) === values[index],
+                    ),
+                );
+                return response(200).json(matching as never);
+            }),
+        );
+
+        const wrapper = await mountDatasetList();
+
+        const listed = wrapper
+            .findAll("#g-table-dataset-table td[id^='g-table-cell-name-'] > span")
+            .map((name) => name.text());
+        expect(listed).toEqual(["live.fastq"]);
     });
 });

@@ -67,7 +67,7 @@ jobs:
           path: 'galaxy root'
           persist-credentials: false
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.0
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           version-file: galaxy root/.tool-versions
           python-version: ${{ matrix.python-version }}
@@ -81,7 +81,7 @@ jobs:
         id: node-version
         run: echo "version=$(cat 'galaxy root/lib/tool_shed/webapp/frontend/.node_version')" >> $GITHUB_OUTPUT
       - name: Setup node
-        uses: actions/setup-node@v7.1.0
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: ${{ steps.node-version.outputs.version }}
       - name: Setup pnpm

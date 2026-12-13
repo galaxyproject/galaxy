@@ -501,6 +501,55 @@ def test_hdas_url_error_shows_url_without_userinfo(test_http_server):
         assert "secret" not in error
 
 
+def test_hdas_url_error_reason_shows_url_without_userinfo(test_http_server):
+    url_12_bed = test_http_server.get_url(
+        remote_url="https://raw.githubusercontent.com/galaxyproject/galaxy/dev/test-data/12.bed",
+        status=404,
+        body="Not Found",
+    )
+    scheme, rest = url_12_bed.split("://", 1)
+    # The unencoded space makes the http file source quote the whole URL in its error.
+    shown_url = f"{url_12_bed} x"
+    with _execute_context(allow_localhost=True) as execute_context:
+        request = {
+            "targets": [
+                {
+                    "destination": {"type": "hdas"},
+                    "elements": [{"src": "url", "url": f"{scheme}://user:secret@{rest} x"}],
+                }
+            ]
+        }
+        execute_context.execute_request(request)
+        output = _unnamed_output(execute_context)
+        error = output["elements"][0]["error_message"]
+        assert error.startswith(f"Failed to fetch url: URL contains unencoded characters (e.g. spaces): {shown_url}. ")
+        assert error.endswith(f"({shown_url})")
+        assert "secret" not in error
+
+
+@pytest.mark.parametrize(
+    "password", ["headtail", "head%40tail", "head@tail", "head:tail", "head'(,tail", "head%20tail", "head%2Ftail"]
+)
+def test_hdas_url_error_reason_masks_userinfo_fragments(password):
+    # No part of the password may show up in the error, whichever way the client splits the userinfo.
+    with _execute_context(allow_localhost=True) as execute_context:
+        request = {
+            "targets": [
+                {
+                    "destination": {"type": "hdas"},
+                    "elements": [{"src": "url", "url": f"http://user:{password}@127.0.0.1/12.bed"}],
+                }
+            ]
+        }
+        execute_context.execute_request(request)
+        output = _unnamed_output(execute_context)
+        error = output["elements"][0]["error_message"]
+        assert error.startswith("Failed to fetch url: ")
+        assert error.endswith("(http://127.0.0.1/12.bed)")
+        assert "head" not in error
+        assert "tail" not in error
+
+
 def test_hdca_collection_element_failed(test_http_server):
     url_12_bed = test_http_server.get_url(
         remote_url="https://raw.githubusercontent.com/galaxyproject/galaxy/dev/test-data/12.bed",

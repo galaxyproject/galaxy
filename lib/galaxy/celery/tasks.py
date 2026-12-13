@@ -49,7 +49,11 @@ from galaxy.managers.model_stores import ModelStoreManager
 from galaxy.managers.notification import NotificationManager
 from galaxy.managers.queue_metrics import emit_queue_metrics
 from galaxy.managers.tool_data import ToolDataImportManager
-from galaxy.managers.workflow_completion import WorkflowCompletionManager
+from galaxy.managers.workflow_completion import (
+    completion_hook_retry_delay,
+    MAX_COMPLETION_HOOK_RETRIES,
+    WorkflowCompletionManager,
+)
 from galaxy.metadata.set_metadata import set_metadata_portable
 from galaxy.model import (
     DatasetStorageOperationRun,
@@ -324,6 +328,10 @@ def change_datatype(
     can_change_datatype = manager.ensure_can_change_datatype(dataset_instance, raiseException=False)
     if not can_change_datatype:
         log.info(f"Changing datatype is not allowed for {model_class} {dataset_instance.id}")
+        if dataset_instance.state == dataset_instance.states.SETTING_METADATA:
+            # The request that queued this task set the state; no metadata job will reset it.
+            dataset_instance.set_metadata_success_state()
+            sa_session.commit()
         return
     if datatype == "auto":
         path = dataset_instance.dataset.get_file_name()
@@ -503,7 +511,9 @@ def setup_fetch_data(
     request_json.write_text(json.loads(request_json_value))
     mini_job_wrapper.setup_external_metadata(
         output_fnames=mini_job_wrapper.job_io.get_output_fnames(),
-        set_extension=True,
+        # The fetch has not run, so an output without a datatype would get 'data'. Keep 'auto' until the
+        # job finishes: a workflow step waits for it, and copies made in the meantime get the sniffed datatype.
+        set_extension=False,
         tmp_dir=mini_job_wrapper.working_directory,
         # We don't want to overwrite metadata that was copied over in init_meta(), as per established behavior
         kwds={"overwrite": False},
@@ -994,28 +1004,18 @@ def execute_workflow_completion_hook(
     workflow_completion_manager: WorkflowCompletionManager,
     app: MinimalManagerApp,
 ):
-    """Execute a workflow completion hook asynchronously."""
-    # Get the completion record
-    completion = workflow_completion_manager.get_completion(invocation_id)
-    if not completion:
-        log.warning(f"No completion record found for invocation {invocation_id}")
-        return
-
-    # Check if hook already executed (idempotency)
-    if workflow_completion_manager.is_hook_executed(invocation_id, hook_name):
-        log.debug(f"Hook '{hook_name}' already executed for invocation {invocation_id}")
-        return
-
-    # Get the hook registry and execute the hook
-    hook_registry = WorkflowCompletionHookRegistry(app)
-    success = hook_registry.execute_hook(hook_name, completion)
-
-    if success:
-        # Mark the hook as executed
-        workflow_completion_manager.mark_hook_executed(invocation_id, hook_name)
-        log.info(f"Successfully executed hook '{hook_name}' for invocation {invocation_id}")
-    else:
-        log.error(f"Failed to execute hook '{hook_name}' for invocation {invocation_id}")
+    """Execute a workflow completion hook asynchronously, retrying it with backoff while it does not run."""
+    retries = current_task.request.retries
+    retry = workflow_completion_manager.execute_hook(
+        invocation_id,
+        hook_name,
+        WorkflowCompletionHookRegistry(app),
+        last_attempt=retries >= MAX_COMPLETION_HOOK_RETRIES,
+    )
+    if retry:
+        raise current_task.retry(
+            countdown=completion_hook_retry_delay(retries), max_retries=MAX_COMPLETION_HOOK_RETRIES
+        )
 
 
 @galaxy_task(action="clean up stale concurrency tracking rows")

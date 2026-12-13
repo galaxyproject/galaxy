@@ -341,6 +341,113 @@ class TestLibrariesApi(ApiTestCase):
             assert hdas_target["elements"][0]["object_id"] == hda_id
 
     @requires_new_library
+    def test_delete_fetched_dataset_non_admin_with_library_permissions(self):
+        library, library_dataset = self._fetch_to_new_folder_as_non_admin("DeleteFetchedDatasetNonAdmin")
+        role_id = self.library_populator.user_private_role_id()
+        role_ids = self.library_populator.get_library_dataset_role_ids(library_dataset["id"])
+        assert role_ids["modify_item_roles"] == role_ids["manage_dataset_roles"] == [role_id]
+
+        with self._different_user():
+            # The dataset has the uploader's default permissions, private on 26.2, so others can't find it.
+            delete_response = self._delete(f"libraries/datasets/{library_dataset['id']}")
+            self._assert_status_code_is(delete_response, 404)
+
+        delete_response = self._delete(f"libraries/datasets/{library_dataset['id']}")
+        self._assert_status_code_is(delete_response, 200)
+        assert delete_response.json()["deleted"] is True
+
+    @requires_new_library
+    def test_delete_dataset_folder_manager_without_dataset_modify_permission(self):
+        library, library_dataset = self._fetch_to_new_folder_as_non_admin("DeleteDatasetFolderManager")
+        self._remove_modify_roles(library_dataset["id"])
+
+        with self._different_user():
+            delete_response = self._delete(f"libraries/datasets/{library_dataset['id']}")
+            self._assert_status_code_is(delete_response, 403)
+
+        delete_response = self._delete(f"libraries/datasets/{library_dataset['id']}")
+        self._assert_status_code_is(delete_response, 200)
+        assert delete_response.json()["deleted"] is True
+
+    @requires_new_library
+    def test_delete_library_contents_folder_manager_without_dataset_modify_permission(self):
+        library, library_dataset = self._fetch_to_new_folder_as_non_admin("DeleteContentsFolderManager")
+        self._remove_modify_roles(library_dataset["id"])
+        contents_url = f"libraries/{library['id']}/contents/{library_dataset['id']}"
+
+        purge_response = self._delete(contents_url, data={"purge": True}, json=True)
+        self._assert_status_code_is(purge_response, 403)
+
+        delete_response = self._delete(contents_url)
+        self._assert_status_code_is(delete_response, 200)
+        assert delete_response.json()["deleted"] is True
+
+    @requires_new_library
+    def test_undelete_dataset_non_admin_with_library_permissions(self):
+        library, library_dataset = self._fetch_to_new_folder_as_non_admin("UndeleteDatasetNonAdmin")
+        delete_response = self._delete(f"libraries/datasets/{library_dataset['id']}")
+        self._assert_status_code_is(delete_response, 200)
+
+        with self._different_user():
+            # The dataset has the uploader's default permissions, private on 26.2, so others can't find it.
+            undelete_response = self._delete(f"libraries/datasets/{library_dataset['id']}?undelete=true")
+            self._assert_status_code_is(undelete_response, 404)
+
+        undelete_response = self._delete(f"libraries/datasets/{library_dataset['id']}?undelete=true")
+        self._assert_status_code_is(undelete_response, 200)
+        assert undelete_response.json()["deleted"] is False
+
+    @requires_new_library
+    def test_undelete_purged_dataset(self):
+        library, library_dataset = self._fetch_to_new_folder_as_non_admin("UndeletePurgedDataset")
+        purge_response = self._delete(
+            f"libraries/{library['id']}/contents/{library_dataset['id']}", data={"purge": True}, json=True
+        )
+        self._assert_status_code_is(purge_response, 200)
+
+        undelete_response = self._delete(f"libraries/datasets/{library_dataset['id']}?undelete=true")
+        self._assert_status_code_is(undelete_response, 400)
+        undelete_response = self._delete(f"libraries/datasets/{library_dataset['id']}?undelete=true", admin=True)
+        self._assert_status_code_is(undelete_response, 400)
+
+    @requires_new_library
+    def test_fetch_nested_folder_non_admin_with_library_permissions(self):
+        library, folder_id = self.library_populator.new_folder_with_item_permissions("FetchNestedFolderNonAdmin")
+        nested_item = {"src": "pasted", "paste_content": "1 2 3", "ext": "txt", "name": "a.txt"}
+        self.library_populator.fetch_to_folder(
+            folder_id, [{"name": "Nested", "description": "Nested folder", "elements": [nested_item]}]
+        )
+        nested_folder = self.library_populator.get_library_contents_with_path(library["id"], "/New Folder/Nested")
+        role_id = self.library_populator.user_private_role_id()
+        permissions_response = self._get(f"folders/{nested_folder['id']}/permissions?scope=current", admin=True)
+        self._assert_status_code_is(permissions_response, 200)
+        permissions = permissions_response.json()
+        for role_list in ("add_library_item_role_list", "manage_folder_role_list", "modify_folder_role_list"):
+            assert [role[1] for role in permissions[role_list]] == [role_id]
+        library_dataset = self.library_populator.get_library_contents_with_path(
+            library["id"], "/New Folder/Nested/a.txt"
+        )
+        role_ids = self.library_populator.get_library_dataset_role_ids(library_dataset["id"])
+        assert role_ids["modify_item_roles"] == role_ids["manage_dataset_roles"] == [role_id]
+
+    def _fetch_to_new_folder_as_non_admin(self, library_name):
+        library, folder_id = self.library_populator.new_folder_with_item_permissions(library_name)
+        item = {"src": "pasted", "paste_content": "1 2 3", "ext": "txt", "name": "a.txt"}
+        self.library_populator.fetch_to_folder(folder_id, [item])
+        return library, self.library_populator.get_library_contents_with_path(library["id"], "/New Folder/a.txt")
+
+    def _remove_modify_roles(self, library_dataset_id):
+        role_id = self.library_populator.user_private_role_id()
+        permissions_response = self._post(
+            f"libraries/datasets/{library_dataset_id}/permissions",
+            data={"action": "set_permissions", "manage_ids[]": role_id},
+            admin=True,
+            json=True,
+        )
+        self._assert_status_code_is(permissions_response, 200)
+        assert permissions_response.json()["modify_item_roles"] == []
+
+    @requires_new_library
     def test_fetch_single_url_with_invalid_datatype(self):
         _, response = self.library_populator.fetch_single_url_to_folder("xxx", assert_ok=False)
         self._assert_status_code_is(response, 400)

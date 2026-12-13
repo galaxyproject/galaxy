@@ -804,7 +804,7 @@ class AuspiceJson(Json):
         >>> fname = get_test_fname( '1.json' )
         >>> AuspiceJson().sniff( fname )
         False
-        >>> fname = get_test_fname( '1.auspicejson' )
+        >>> fname = get_test_fname( '1.auspice.json' )
         >>> AuspiceJson().sniff( fname )
         True
         """
