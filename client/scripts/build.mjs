@@ -30,6 +30,7 @@ const SKIP_VIZ = process.env.SKIP_VIZ === "true" || process.env.SKIP_VIZ === "1"
 const HASH_FILENAME = "plugin_build_hash.txt";
 const INSTALL_PREFIX = ".install-";
 const OLD_PREFIX = ".old-";
+const REMOVE_PREFIX = ".remove-";
 
 const pluginBaseDir =
     (process.env.GALAXY_PLUGIN_PATH && process.env.GALAXY_PLUGIN_PATH !== "None"
@@ -124,6 +125,76 @@ function removeQuietly(dir) {
     }
 }
 
+/**
+ * Remove a previous install that was moved aside as `.old-*`. It is renamed to `.remove-*`
+ * first, so that if the removal is interrupted, what is left isn't taken for a complete copy
+ * of the plugin and restored by cleanUpInterruptedInstalls().
+ */
+function removeOldInstall(oldDir) {
+    const removeDir = path.join(path.dirname(oldDir), REMOVE_PREFIX + path.basename(oldDir).slice(OLD_PREFIX.length));
+    try {
+        fs.renameSync(oldDir, removeDir);
+    } catch (err) {
+        console.warn(`Warning: Failed to rename ${oldDir} to ${removeDir}:`, err);
+        return;
+    }
+    removeQuietly(removeDir);
+}
+
+function isProcessRunning(pid) {
+    // A leftover with this run's pid comes from an earlier run that had the same pid, as
+    // happens in containers
+    if (pid === process.pid) {
+        return false;
+    }
+    try {
+        process.kill(pid, 0);
+        return true;
+    } catch (err) {
+        // EPERM: the process exists but belongs to another user
+        return err.code === "EPERM";
+    }
+}
+
+/**
+ * Deal with the directories that installVisualizations() of a run which has since died left
+ * behind, named `<prefix><pluginName>-<pid>-<timestamp>`. Those of a run that is still going
+ * are left alone, because removing its install directory while it copies into it would leave
+ * it with a partial plugin. The pid can only be checked on this host and in this container,
+ * so builds elsewhere must not share the plugin directory with this one.
+ */
+function cleanUpInterruptedInstalls(visualizationsDir) {
+    for (const entry of fs.readdirSync(visualizationsDir)) {
+        const prefix = [INSTALL_PREFIX, OLD_PREFIX, REMOVE_PREFIX].find((p) => entry.startsWith(p));
+        if (!prefix) {
+            continue;
+        }
+        const entryPath = path.join(visualizationsDir, entry);
+        const match = entry.slice(prefix.length).match(/^(.+)-(\d+)-\d+$/);
+        if (match && isProcessRunning(Number(match[2]))) {
+            console.log(`Leaving ${entryPath} alone, as its build (pid ${match[2]}) is still running`);
+            continue;
+        }
+        if (match && prefix === OLD_PREFIX) {
+            const pluginDir = path.join(visualizationsDir, match[1]);
+            if (!fs.existsSync(pluginDir)) {
+                // The run died between moving the previous install aside and moving the new one
+                // into place, so this is the only complete copy of the plugin: put it back.
+                try {
+                    fs.renameSync(entryPath, pluginDir);
+                    console.log(`Restored ${pluginDir} from ${entryPath}`);
+                } catch (err) {
+                    console.warn(`Warning: Failed to restore ${pluginDir} from ${entryPath}:`, err);
+                }
+                continue;
+            }
+            removeOldInstall(entryPath);
+            continue;
+        }
+        removeQuietly(entryPath);
+    }
+}
+
 async function installVisualizations(forceReinstall = false) {
     if (SKIP_VIZ) {
         console.log("Skipping visualization installation (SKIP_VIZ is set)");
@@ -132,13 +203,7 @@ async function installVisualizations(forceReinstall = false) {
 
     const visualizationsDir = path.join(pluginBaseDir, "visualizations");
     fs.ensureDirSync(visualizationsDir);
-
-    // Remove what an interrupted run may have left behind (see below)
-    for (const entry of fs.readdirSync(visualizationsDir)) {
-        if (entry.startsWith(INSTALL_PREFIX) || entry.startsWith(OLD_PREFIX)) {
-            removeQuietly(path.join(visualizationsDir, entry));
-        }
-    }
+    cleanUpInterruptedInstalls(visualizationsDir);
 
     for (const pluginName of Object.keys(VISUALIZATION_PLUGINS)) {
         const pluginConfig = VISUALIZATION_PLUGINS[pluginName];
@@ -204,7 +269,7 @@ async function installVisualizations(forceReinstall = false) {
             installDir = null;
             console.log(`Installed ${currentHash} into ${pluginDir}`);
             if (oldDir) {
-                removeQuietly(oldDir);
+                removeOldInstall(oldDir);
                 oldDir = null;
             }
         } catch (err) {
