@@ -410,7 +410,11 @@ def _fetch_target(upload_config: "UploadConfig", target: dict[str, Any]):
 
         deferred = upload_config.get_option(item, "deferred")
 
-        link_data_only, link_data_only_explicit = _item_link_data_only(upload_config, item)
+        link_data_only = upload_config.link_data_only
+        link_data_only_explicit = upload_config.link_data_only_explicit
+        if "link_data_only" in item:
+            # Allow overriding this on a per file basis.
+            link_data_only, link_data_only_explicit = _link_data_only(item)
 
         name: str
         path: str | None
@@ -687,6 +691,11 @@ def _directory_to_items(directory):
     return items
 
 
+def _url_name(url: str) -> str:
+    """The name a dataset fetched from ``url`` gets when nothing else names it: the last part of the URL."""
+    return url.split("/")[-1]
+
+
 def _has_src_to_name(item) -> str | None:
     # Logic should broadly match logic of _has_src_to_path but not resolve the item
     # into a path. Deliberately does not consult file source metadata the way
@@ -697,7 +706,7 @@ def _has_src_to_name(item) -> str | None:
     if src == "url":
         url = item.get("url")
         if name is None:
-            name = url.split("/")[-1]
+            name = _url_name(url)
     elif src == "path":
         path = item["path"]
         if name is None:
@@ -729,7 +738,7 @@ def _has_src_to_path(
                     rel_path = rel_path[1:]
                 path = os.path.abspath(os.path.join(file_source.root, rel_path))
                 if name is None:
-                    name = url.split("/")[-1]
+                    name = _url_name(url)
                 is_link = True
                 return name, path, is_link
 
@@ -743,7 +752,7 @@ def _has_src_to_path(
                 if hash_value:
                     _handle_hash_validation(hash_function, hash_value, path)
         if name is None:
-            name = source_metadata.get("name") or url.split("/")[-1]
+            name = source_metadata.get("name") or _url_name(url)
     elif src == "pasted":
         path = stream_to_file(StringIO(item["paste_content"]), dir=upload_config.working_directory)
         if name is None:
@@ -787,14 +796,14 @@ def _download_url(upload_config: "UploadConfig", item: dict[str, Any]) -> tuple[
     seconds = time.monotonic() - started
     size = os.path.getsize(path)
     rate = f"{nice_size(size / seconds)}/s" if seconds > 0 else "n/a"
-    name = item.get("name") or source_metadata.get("name") or url.split("/")[-1]
+    name = item.get("name") or source_metadata.get("name") or _url_name(url)
     log.info("Downloaded %s: %s in %.1f s (%s)", _log_name(name, url), nice_size(size), seconds, rate)
     return path, source_metadata
 
 
 def _log_name(name: str, url: str | None) -> str:
     """``name`` as it can be logged: without the query string, fragment or userinfo of ``url`` it was taken from."""
-    if url and name == url.split("/")[-1]:
+    if url and name == _url_name(url):
         if url.startswith("base64://"):
             # The URL holds the content itself.
             return "base64 content"
@@ -815,10 +824,9 @@ def _start_url_downloads(upload_config: "UploadConfig", items: list[dict[str, An
     Sniffing, conversion and moving into the working directory stay sequential.
     """
     max_workers = upload_config.max_parallel_downloads
-    if max_workers <= 1:
-        yield {}
-        return
-    url_items = [item for item in _leaf_items(items) if _can_download_in_advance(upload_config, item)]
+    url_items = []
+    if max_workers > 1:
+        url_items = [item for item in _leaf_items(items) if _can_download_in_advance(upload_config, item)]
     if len(url_items) <= 1:
         yield {}
         return
@@ -962,13 +970,6 @@ class UploadConfig:
             shutil.copy(path, new_path)
 
         return new_path
-
-
-def _item_link_data_only(upload_config: "UploadConfig", item: dict[str, Any]) -> tuple[bool, bool]:
-    """Whether to link ``item``'s data and whether that was set explicitly; items may override the request."""
-    if "link_data_only" in item:
-        return _link_data_only(item)
-    return upload_config.link_data_only, upload_config.link_data_only_explicit
 
 
 def _link_data_only(has_config_dict) -> tuple[bool, bool]:
