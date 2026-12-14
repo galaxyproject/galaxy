@@ -13,11 +13,14 @@ import threading
 from collections import defaultdict
 from collections.abc import (
     Callable,
+    Iterable,
     Iterator,
 )
 from typing import Any
 
 from sqlalchemy.engine import Engine
+
+from galaxy.model.triggers.update_audit_table import NOTIFY_CHANNEL as HISTORY_UPDATE_CHANNEL
 
 try:
     import psycopg
@@ -194,3 +197,30 @@ class DatabaseChangeListener:
                 callback(payloads)
             except Exception:
                 log.exception("Failed to handle notifications on channel %s", channel)
+
+
+class HistoryUpdateWatch:
+    """Wake a monitor when one of the histories it watches is updated.
+
+    The history audit triggers announce the id of each history whose datasets, collections
+    or own row changed, e.g. because a job finished. The monitor's thread replaces the
+    watched ids, the listener's thread reads them.
+    """
+
+    def __init__(self, listener: DatabaseChangeListener, wake: Callable[[], None]) -> None:
+        self._listener = listener
+        self._wake = wake
+        self._history_ids: frozenset[int] = frozenset()
+        listener.subscribe(HISTORY_UPDATE_CHANNEL, self._on_update)
+
+    @property
+    def active(self) -> bool:
+        """Whether updates arrive, so that finding the histories to watch is worth a query."""
+        return self._listener.listening
+
+    def watch(self, history_ids: Iterable[int | None]) -> None:
+        self._history_ids = frozenset(history_id for history_id in history_ids if history_id is not None)
+
+    def _on_update(self, payloads: set[str]) -> None:
+        if not self._history_ids.isdisjoint(int(payload) for payload in payloads if payload.isdigit()):
+            self._wake()

@@ -21,6 +21,7 @@ from galaxy import model
 from galaxy.exceptions import HandlerAssignmentError
 from galaxy.jobs.handler import InvocationGrabber
 from galaxy.model.base import check_database_connection
+from galaxy.model.database_listener import HistoryUpdateWatch
 from galaxy.model.dataset_collections.readiness import (
     readiness_snapshots,
     ReadinessSnapshot,
@@ -43,7 +44,10 @@ from galaxy.util import (
 from galaxy.util.custom_logging import get_logger
 from galaxy.util.monitors import Monitors
 from galaxy.util.xml_macros import load
-from galaxy.web_stack.handlers import ConfiguresHandlers
+from galaxy.web_stack.handlers import (
+    ConfiguresHandlers,
+    subscribe_to_handler_assignments,
+)
 from galaxy.web_stack.message import WorkflowSchedulingMessage
 from galaxy.workflow.scheduling_dependencies import (
     DependencyType,
@@ -349,6 +353,8 @@ class WorkflowRequestMonitor(Monitors):
         self.timedelta = timedelta(seconds=backfill_seconds)
         self_handler_tags = set(self.app.job_config.self_handler_tags)
         self_handler_tags.add(self.workflow_scheduling_manager.default_handler_id)
+        self.self_handler_tags = self_handler_tags
+        self.invocation_histories: HistoryUpdateWatch | None = None
         handler_assignment_method = InvocationGrabber.get_grabbable_handler_assignment_method(
             self.workflow_scheduling_manager.handler_assignment_methods
         )
@@ -504,18 +510,31 @@ class WorkflowRequestMonitor(Monitors):
                     "internal.galaxy.workflows.scheduling_manager.monitor_step",
                     "Workflow scheduling manager monitor step complete.",
                 )
+                active_invocations = {
+                    workflow_scheduler_id: self.__active_invocations(workflow_scheduler_id)
+                    for workflow_scheduler_id in to_monitor
+                }
+                if self.invocation_histories:
+                    # Before scheduling, so that a change made meanwhile wakes the next iteration.
+                    self.invocation_histories.watch(
+                        invocation.history_id
+                        for invocations in active_invocations.values()
+                        for invocation in invocations
+                    )
                 for workflow_scheduler_id, workflow_scheduler in to_monitor.items():
                     if not self.monitor_running:
                         return
 
-                    self.__schedule(workflow_scheduler_id, workflow_scheduler)
+                    self.__schedule(
+                        [invocation.id for invocation in active_invocations[workflow_scheduler_id]],
+                        workflow_scheduler,
+                    )
                 log.trace(monitor_step_timer.to_str())
             except Exception:
                 log.exception("An exception occured scheduling while scheduling workflows")
             self._monitor_sleep(self.app.config.workflow_monitor_sleep)
 
-    def __schedule(self, workflow_scheduler_id, workflow_scheduler):
-        invocation_ids = self.__active_invocation_ids(workflow_scheduler_id)
+    def __schedule(self, invocation_ids, workflow_scheduler):
         for invocation_id in invocation_ids:
             log.debug("Attempting to schedule workflow invocation [%s]", invocation_id)
             self.__attempt_schedule(invocation_id, workflow_scheduler)
@@ -620,16 +639,28 @@ class WorkflowRequestMonitor(Monitors):
             "; ".join(pending.untracked),
         )
 
-    def __active_invocation_ids(self, scheduler_id):
+    def __active_invocations(self, scheduler_id):
         handler = self.app.config.server_name
-        return model.WorkflowInvocation.poll_active_workflow_ids(
+        return model.WorkflowInvocation.poll_active_workflows(
             self.app.model.engine,
             scheduler=scheduler_id,
             handler=handler,
         )
 
     def start(self):
+        self._wake_on_database_changes()
         self.monitor_thread.start()
+
+    def _wake_on_database_changes(self) -> None:
+        """Schedule as soon as an invocation is assigned to this handler or the history of an active one is updated."""
+        listener = self.app.database_change_listener
+        subscribe_to_handler_assignments(
+            listener,
+            model.WorkflowInvocation.__tablename__,
+            [self.app.config.server_name, *self.self_handler_tags],
+            self.wake_monitor,
+        )
+        self.invocation_histories = HistoryUpdateWatch(listener, self.wake_monitor)
 
     def shutdown(self):
         self.shutdown_monitor()

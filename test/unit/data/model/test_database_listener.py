@@ -10,7 +10,11 @@ from sqlalchemy import (
     select,
 )
 
-from galaxy.model.database_listener import DatabaseChangeListener
+from galaxy.model.database_listener import (
+    DatabaseChangeListener,
+    HistoryUpdateWatch,
+)
+from galaxy.model.triggers.update_audit_table import NOTIFY_CHANNEL as HISTORY_UPDATE_CHANNEL
 
 POSTGRES_URL = os.environ.get("GALAXY_TEST_CONNECT_POSTGRES_URI")
 skip_unless_postgres = pytest.mark.skipif(not POSTGRES_URL, reason="GALAXY_TEST_CONNECT_POSTGRES_URI not set")
@@ -77,6 +81,26 @@ def test_subscribe_after_start(engine, channel):
             connection.execute(select(func.pg_notify(channel, "payload")))
         assert received.event.wait(5)
         assert received.payloads == {"payload"}
+    finally:
+        listener.shutdown()
+
+
+@skip_unless_postgres
+def test_history_update_watch_wakes_only_for_watched_histories(engine):
+    listener = DatabaseChangeListener(engine)
+    woken = threading.Event()
+    watch = HistoryUpdateWatch(listener, woken.set)
+    watch.watch([5, None])
+    listener.start()
+    try:
+        wait_until_listening(listener)
+        assert watch.active
+        with engine.begin() as connection:
+            connection.execute(select(func.pg_notify(HISTORY_UPDATE_CHANNEL, "7")))
+        assert not woken.wait(0.5)
+        with engine.begin() as connection:
+            connection.execute(select(func.pg_notify(HISTORY_UPDATE_CHANNEL, "5")))
+        assert woken.wait(5)
     finally:
         listener.shutdown()
 
