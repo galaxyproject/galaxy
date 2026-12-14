@@ -129,7 +129,7 @@ watch(enabled, (value) => {
         </GButton>
         <GPopover
             :target="() => trigger"
-            triggers="click"
+            triggers="click blur"
             placement="bottomright"
             title="Run notifications"
             custom-class="completion-notification-popover"
