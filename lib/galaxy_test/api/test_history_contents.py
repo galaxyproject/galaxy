@@ -707,7 +707,8 @@ class TestHistoryContentsApi(ApiTestCase):
         assert form["in_use"] is True
         assert [field["name"] for field in form["attribute_inputs"]] == ["name", "info", "annotation"]
         # Metadata of the copy can't be regenerated while the job that writes its file runs.
-        self._assert_status_code_is(autodetect_response, 400)
+        self._assert_status_code_is(autodetect_response, 403)
+        assert "currently being used as input or output" in autodetect_response.json()["err_msg"]
 
     @requires_new_user
     @skip_without_tool("cat_data_and_sleep")
