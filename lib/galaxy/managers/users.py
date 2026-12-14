@@ -21,6 +21,7 @@ from sqlalchemy import (
     func,
     select,
     true,
+    update,
 )
 from sqlalchemy.exc import NoResultFound
 
@@ -173,8 +174,27 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
             raise exceptions.ConfigDoesNotAllowException(
                 "The configuration of this Galaxy instance does not allow admins to delete users."
             )
+        # Revoke before setting the flag, so both are committed together.
+        self._revoke_credentials(user)
         super().delete(user, flush=flush)
         self._stop_all_jobs_from_user(user)
+
+    def _revoke_credentials(self, user):
+        """Invalidate the user's browser sessions and expire their password reset tokens."""
+        session = self.session()
+        GalaxySession = self.app.model.GalaxySession
+        session.execute(
+            update(GalaxySession)
+            .where(GalaxySession.user_id == user.id, GalaxySession.is_valid == true())
+            .values(is_valid=False)
+        )
+        PasswordResetToken = self.app.model.PasswordResetToken
+        current_time = datetime.utcnow()
+        session.execute(
+            update(PasswordResetToken)
+            .where(PasswordResetToken.user_id == user.id, PasswordResetToken.expiration_time > current_time)
+            .values(expiration_time=current_time)
+        )
 
     def _stop_all_jobs_from_user(self, user):
         active_jobs = self._get_all_active_jobs_from_user(user)
@@ -197,6 +217,10 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
             )
         if user.purged:
             raise exceptions.ItemDeletionException("Purged user cannot be undeleted.")
+        if user.deleted:
+            # Sessions and reset tokens from before the deletion must not work again,
+            # including those of users deleted before deletion revoked them.
+            self._revoke_credentials(user)
         super().undelete(user, flush=flush)
 
     def purge(self, user, flush=True):
@@ -449,9 +473,9 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
             return None, "Please provide a token or a user and password."
         if token:
             token_result = trans.sa_session.get(self.app.model.PasswordResetToken, token)
-            if not token_result or not token_result.expiration_time > datetime.utcnow():
+            user = token_result.user if token_result else None
+            if not token_result or not token_result.expiration_time > datetime.utcnow() or user is None or user.deleted:
                 return None, "Invalid or expired password reset token, please request a new one."
-            user = token_result.user
             message = self.__set_password(trans, user, password, confirm)
             if message:
                 return None, message

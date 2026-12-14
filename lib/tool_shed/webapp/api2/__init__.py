@@ -107,7 +107,11 @@ def get_session(
     if galaxysession:
         session_key = security.decode_guid(galaxysession)
         if session_key:
-            return session_manager.get_session_from_session_key(session_key)
+            galaxy_session = session_manager.get_session_from_session_key(session_key)
+            # The session of a deleted user does not authenticate API requests.
+            if galaxy_session and galaxy_session.user and galaxy_session.user.deleted:
+                return None
+            return galaxy_session
         # TODO: What should we do if there is no session? Since this is the API, maybe nothing is the right choice?
     return None
 
