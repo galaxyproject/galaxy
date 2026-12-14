@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -24,25 +25,28 @@ const two = "two";
 </template>
 `;
 
+// The template options vite.config.mjs passes besides whitespace.
+const compilerOptions = { comments: false, compatConfig: { MODE: 3 } };
+
 // Compiles like @vitejs/plugin-vue: the template AST from parse() is reused by the compile step.
 function compileLikePluginVue(source, filename) {
-    const { descriptor } = whitespaceAwareCompiler.parse(source, { filename, templateParseOptions: {} });
+    const { descriptor } = whitespaceAwareCompiler.parse(source, { filename, templateParseOptions: compilerOptions });
     return whitespaceAwareCompiler.compileTemplate({
         source: descriptor.template.content,
         ast: descriptor.template.ast,
         filename,
         id: "test",
-        compilerOptions: {},
+        compilerOptions,
     }).code;
 }
 
 // Compiles like a production build, which inlines the template into <script setup>.
 function compileInlineLikePluginVue(source, filename) {
-    const { descriptor } = whitespaceAwareCompiler.parse(source, { filename, templateParseOptions: {} });
+    const { descriptor } = whitespaceAwareCompiler.parse(source, { filename, templateParseOptions: compilerOptions });
     return whitespaceAwareCompiler.compileScript(descriptor, {
         id: "test",
         inlineTemplate: true,
-        templateOptions: { compilerOptions: {} },
+        templateOptions: { compilerOptions },
     }).content;
 }
 
@@ -61,6 +65,12 @@ describe("whitespaceAwareCompiler", () => {
     ])("drops line-break whitespace between galaxy-ui elements (%s)", (_name, compile) => {
         expect(compile(SFC, galaxyUiFile)).not.toContain("createTextVNode");
         expect(compile(SFC, clientFile)).toContain("createTextVNode");
+    });
+
+    // These label inline text, where a stray space shows next to the label.
+    it.each(["GLink.vue"])("renders no whitespace text node in %s", (name) => {
+        const filename = resolve(clientDir, "packages/ui/src/components", name);
+        expect(compileLikePluginVue(readFileSync(filename, "utf-8"), filename)).not.toContain("createTextVNode");
     });
 });
 
