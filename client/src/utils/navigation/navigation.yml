@@ -225,7 +225,7 @@ object_store_details:
     usage_details: '[aria-labelledby="dataset-details-heading"] .quota-usage-bar'
     usage_bytes: '[aria-labelledby="dataset-details-heading"] .quota-usage'
     usage_percent: '[aria-labelledby="dataset-details-heading"] .quota-percent-text'
-    usage_progress: '[aria-labelledby="dataset-details-heading"] .quota-usage-bar .progress'
+    usage_progress: '[aria-labelledby="dataset-details-heading"] .quota-usage-bar .g-progress'
 
 confirm_dialog:
   selectors:
