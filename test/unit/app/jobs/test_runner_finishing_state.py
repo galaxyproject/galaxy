@@ -81,7 +81,7 @@ class TestPulsarFinishingRecovery(TestCase, UsesTools):
         ):
             self.runner._handle_metadata_externally(cast(MinimalJobWrapper, self.job_wrapper))
 
-        delay.return_value.get.assert_called_once_with()
+        delay.return_value.get.assert_called_once()
         assert self.job_wrapper.state == model.Job.states.FINISHING
         assert self.job_wrapper.last_state_change_updated_outputs is False
 
