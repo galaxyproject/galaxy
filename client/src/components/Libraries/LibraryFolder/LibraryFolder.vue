@@ -234,41 +234,34 @@
                 </GTable>
 
                 <!-- hide pagination if the table is loading-->
-                <BContainer>
-                    <BRow align-v="center" class="justify-content-md-center">
-                        <BCol md="auto">
-                            <div v-if="isBusy">
-                                <LoadingSpan />
-                            </div>
-                            <GPagination
-                                v-else
-                                :model-value="currentPage"
-                                :total-rows="total_rows"
-                                :per-page="Number(perPage)"
-                                @update:model-value="changePage" />
-                        </BCol>
+                <div class="folder-pagination">
+                    <div class="folder-pagination-row">
+                        <div v-if="isBusy" class="folder-pagination-pages">
+                            <LoadingSpan />
+                        </div>
+                        <GPagination
+                            v-else
+                            class="folder-pagination-pages"
+                            :model-value="currentPage"
+                            :total-rows="total_rows"
+                            :per-page="Number(perPage)"
+                            @update:model-value="changePage" />
 
-                        <BCol cols="1.5">
-                            <table>
-                                <tr>
-                                    <td class="m-0 p-0">
-                                        <BFormInput
-                                            id="paginationPerPage"
-                                            v-model="perPage"
-                                            class="pagination-input-field"
-                                            autocomplete="off"
-                                            type="number" />
-                                    </td>
-                                    <td class="text-muted ml-1 paginator-text">
-                                        <span class="pagination-total-pages-text"
-                                            >per page, {{ total_rows }} total</span
-                                        >
-                                    </td>
-                                </tr>
-                            </table>
-                        </BCol>
-                    </BRow>
-                </BContainer>
+                        <div class="folder-pagination-per-page">
+                            <BFormInput
+                                id="paginationPerPage"
+                                v-model="perPage"
+                                class="pagination-input-field"
+                                aria-labelledby="paginationPerPageText"
+                                autocomplete="off"
+                                type="number" />
+
+                            <span id="paginationPerPageText" class="text-muted pagination-total-pages-text">
+                                per page, {{ total_rows }} total
+                            </span>
+                        </div>
+                    </div>
+                </div>
             </div>
             <div v-if="showReadme.value && renderedReadme" class="readme-panel">
                 <div class="readme-panel-content">
@@ -292,7 +285,7 @@ import {
     faUsers,
 } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
-import { BCol, BContainer, BFormInput, BRow } from "bootstrap-vue";
+import { BFormInput } from "bootstrap-vue";
 import linkifyHtml from "linkify-html";
 import { mapState } from "pinia";
 
@@ -333,10 +326,7 @@ function initialFolderState() {
 }
 export default {
     components: {
-        BCol,
-        BContainer,
         BFormInput,
-        BRow,
         FolderTopBar,
         FontAwesomeIcon,
         GButton,
@@ -747,18 +737,52 @@ export default {
 
 <style scoped lang="scss">
 @import "@/style/scss/theme/blue.scss";
+@import "@/style/scss/_breakpoints.scss";
 
 /* Table and pagination styles */
 th:focus {
     outline: none !important;
 }
 
-.pagination-input-field {
-    max-width: 60px;
+.folder-pagination {
+    container-type: inline-size;
+    margin-bottom: var(--spacing-4);
 }
 
-.pagination-total-pages-text {
-    margin-left: 0.25rem;
+// Side columns of equal width keep the pager at the exact centre while the per-page field sits to its right
+.folder-pagination-row {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    column-gap: var(--spacing-4);
+}
+
+// Drop GPagination's bottom margin so the pages and the per-page field share one centre line
+.folder-pagination-pages {
+    grid-column: 2;
+    margin-bottom: 0;
+}
+
+.folder-pagination-per-page {
+    grid-column: 3;
+    justify-self: start;
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-1);
+}
+
+// Too narrow for three columns: wrap and centre instead of overflowing
+@container (max-width: #{$breakpoint-md}) {
+    .folder-pagination-row {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        row-gap: var(--spacing-2);
+    }
+}
+
+.pagination-input-field {
+    max-width: 60px;
 }
 
 .more-text-btn {

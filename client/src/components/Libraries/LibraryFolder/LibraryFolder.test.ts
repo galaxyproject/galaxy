@@ -66,6 +66,14 @@ describe("LibraryFolder", () => {
         expect(wrapper.find("tbody a").attributes("href")).toBe("/libraries/folders/folder_id/dataset/dataset_id");
     });
 
+    it("names the per-page input after its visible text", async () => {
+        const wrapper = await mountLibraryFolder();
+        const input = wrapper.find("input#paginationPerPage");
+        const label = wrapper.find(`#${input.attributes("aria-labelledby")}`);
+
+        expect(label.text()).toBe("per page, 1 total");
+    });
+
     it("routes to the clicked page of the folder", async () => {
         totalRows.value = 25;
         const router = createTestRouter(routes);
