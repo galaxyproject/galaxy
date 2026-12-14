@@ -21,6 +21,8 @@ jobs:
   test:
     name: Test
     needs: [build-client]
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
