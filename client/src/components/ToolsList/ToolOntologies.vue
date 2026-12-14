@@ -9,7 +9,6 @@ import { errorMessageAsString } from "@/utils/simple-error";
 import { searchSections } from "../Panels/utilities";
 
 import GFormInput from "../BaseComponents/Form/GFormInput.vue";
-import GLink from "../BaseComponents/GLink.vue";
 import ToolOntologyCard from "./ToolOntologyCard.vue";
 import GAlert from "@/components/BaseComponents/GAlert.vue";
 import GBadge from "@/components/BaseComponents/GBadge.vue";
@@ -17,12 +16,14 @@ import GButton from "@/components/BaseComponents/GButton.vue";
 import GDropdown from "@/components/BaseComponents/GDropdown.vue";
 import GDropdownItem from "@/components/BaseComponents/GDropdownItem.vue";
 import BreadcrumbHeading from "@/components/Common/BreadcrumbHeading.vue";
+import DidYouMean from "@/components/Common/DidYouMean.vue";
 import HelpText from "@/components/Help/HelpText.vue";
 import ScrollList from "@/components/ScrollList/ScrollList.vue";
 
 const toolStore = useToolStore();
 
 const ontologiesFilter = ref("");
+const filterInput = ref<InstanceType<typeof GFormInput> | null>(null);
 const loading = ref(true);
 const errorMessage = ref("");
 
@@ -128,6 +129,12 @@ function clearIfEsc(event: KeyboardEvent) {
     }
 }
 
+/** The suggestion button unmounts once applied, so focus goes back to the filter input. */
+function onSuggestionSelect(term: string) {
+    ontologiesFilter.value = term;
+    filterInput.value?.focus();
+}
+
 /** Since we can have a massive list of ontologies, we use this method to paginate */
 async function loadMore(_: number, limit: number) {
     currentOffset.value += limit;
@@ -147,6 +154,7 @@ watch([ontologiesFilter, sortOrder, showing], async () => {
             <BreadcrumbHeading :items="breadcrumbItems" />
 
             <GFormInput
+                ref="filterInput"
                 v-model="ontologiesFilter"
                 placeholder="Filter ontologies"
                 list="ontology-list-datalist"
@@ -163,15 +171,10 @@ watch([ontologiesFilter, sortOrder, showing], async () => {
                 Search term is too short
             </GAlert>
 
-            <GBadge v-else-if="filtered.closestTerm" class="w-100" variant="outline-danger">
-                Did you mean:
-                <i>
-                    <GLink thin @click="ontologiesFilter = filtered.closestTerm">
-                        {{ filtered.closestTerm }}
-                    </GLink>
-                </i>
-                ?
-            </GBadge>
+            <DidYouMean
+                :class="{ 'tool-ontologies-notice': filtered.closestTerm }"
+                :term="filtered.closestTerm"
+                @select="onSuggestionSelect" />
 
             <div class="d-flex justify-content-between align-items-center tool-ontologies-header">
                 <div class="d-flex flex-gapx-1 align-items-center">
@@ -237,6 +240,11 @@ watch([ontologiesFilter, sortOrder, showing], async () => {
 </template>
 
 <style lang="scss" scoped>
+// A notice under the filter input sits 1rem below it, as in the tool panel: the column's row gap plus this margin
+.tool-ontologies-notice {
+    margin-top: calc(var(--spacing-4) - var(--spacing-1));
+}
+
 .tool-ontologies-header {
     :deep(.popper-element) {
         max-width: 70vw;

@@ -56,6 +56,8 @@ interface MountToolBoxOptions {
     currentPanelView?: string;
     /** Mount the workflow editor variant of the toolbox. */
     workflow?: boolean;
+    /** Attach to the document, so focus can be asserted. */
+    attachTo?: HTMLElement;
     /** Start on the favorites panel (default: true). */
     favoritesDefault?: boolean;
     /** Install spies / extra store setup before `mount`. Runs after the defaults are applied. */
@@ -88,6 +90,7 @@ function mountToolBox(options: MountToolBoxOptions = {}) {
         pinia,
         localVue,
         router,
+        attachTo: options.attachTo,
         propsData: {
             favoritesDefault: options.favoritesDefault ?? true,
             workflow: options.workflow ?? false,
@@ -774,5 +777,70 @@ describe("ToolBox — Request Tool Installation button", () => {
 
         const requestForm = wrapper.findComponent(ToolInstallationRequestForm);
         expect(requestForm.props("show")).toBe(true);
+    });
+});
+
+const DID_YOU_MEAN = '[data-description="did you mean"]';
+const DID_YOU_MEAN_SUGGESTION = '[data-description="did you mean suggestion"]';
+
+describe("ToolBox — spelling suggestion", () => {
+    beforeEach(() => {
+        vi.useFakeTimers();
+        setMockConfig({ toolbox_auto_sort: true });
+    });
+
+    afterEach(() => {
+        vi.useRealTimers();
+        resetMockConfig();
+        setMockConfig({ toolbox_auto_sort: true });
+    });
+
+    it("offers the suggestion as a text line with a link inside a live region, not as a badge", async () => {
+        const wrapper = await mountDefaultPanelToolBox();
+        await searchFor(wrapper, "Fillter");
+
+        const region = wrapper.find(DID_YOU_MEAN);
+        expect(region.attributes("aria-live")).toBe("polite");
+        expect(region.text()).toBe("Did you mean filter?");
+        expect(region.find(".g-badge").exists()).toBe(false);
+        expect(region.find(DID_YOU_MEAN_SUGGESTION).text()).toBe("filter");
+    });
+
+    it("searches for the suggestion when it is clicked", async () => {
+        const wrapper = await mountDefaultPanelToolBox();
+        await searchFor(wrapper, "Fillter");
+
+        await wrapper.find(DID_YOU_MEAN_SUGGESTION).trigger("click");
+        vi.advanceTimersByTime(250);
+        await flushPromises();
+
+        expect((wrapper.find("input.search-query").element as HTMLInputElement).value).toBe("filter");
+        expect(wrapper.find(DID_YOU_MEAN_SUGGESTION).exists()).toBe(false);
+    });
+
+    it("moves focus back to the search input when the suggestion is chosen", async () => {
+        const wrapper = await mountDefaultPanelToolBox({ attachTo: document.body });
+        await searchFor(wrapper, "Fillter");
+
+        const suggestion = wrapper.find(DID_YOU_MEAN_SUGGESTION).element as HTMLElement;
+        suggestion.focus();
+        expect(document.activeElement).toBe(suggestion);
+
+        await wrapper.find(DID_YOU_MEAN_SUGGESTION).trigger("click");
+        vi.advanceTimersByTime(250);
+        await flushPromises();
+
+        expect(document.activeElement).toBe(wrapper.find("input.search-query").element);
+        wrapper.unmount();
+    });
+
+    it("keeps the same text node while the suggestion does not change", async () => {
+        const wrapper = await mountDefaultPanelToolBox();
+        await searchFor(wrapper, "Fillter");
+        const textNode = wrapper.find(DID_YOU_MEAN_SUGGESTION).element.firstChild;
+
+        await searchFor(wrapper, "FILYER");
+
+        expect(wrapper.find(DID_YOU_MEAN_SUGGESTION).element.firstChild).toBe(textNode);
     });
 });
