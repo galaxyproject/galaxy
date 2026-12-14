@@ -45,6 +45,18 @@ Deliberate exceptions:
 - The GAlert close button keeps a `currentColor` ring: it sits on the variant fill, where blue-600 can fall below 3:1.
 - Stated GFormInput and GSelect fields keep the shape and tint only the ring (green-700 valid, red-600 invalid) through `outline-color`.
 
+## Localization
+
+The package cannot import a consumer's translations, so the few strings it renders itself go through a function the app provides under `localizeKey`. Without one, the English text stays (the Tool Shed today). The Galaxy client provides its `localize` in `localizationPlugin` (`client/src/components/plugins/localization.js`), which every Galaxy app installs.
+
+```ts
+import { localizeKey } from "@galaxyproject/galaxy-ui";
+
+app.provide(localizeKey, (text: string) => translations[text] ?? text);
+```
+
+Today only GBadge uses it, for the hidden "Warning:" / "Danger:" tone label of warning and danger badges.
+
 ## Public class names
 
 Consumers restyle or select a few components by class name, so these classes are public API; renaming
