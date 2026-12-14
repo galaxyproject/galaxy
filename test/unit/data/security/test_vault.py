@@ -27,6 +27,7 @@ from galaxy.security.vault import (
     VaultFactory,
     VaultKeyPrefixWrapper,
     VaultKeyValidationWrapper,
+    VaultReencryptionException,
 )
 from galaxy.util.unittest import TestCase
 
@@ -204,13 +205,25 @@ class TestDatabaseVault(AbstractTestCases.VaultTestBase):
         target.value = source.value
         inner.sa_session.commit()
 
-        with self.assertRaises(InvalidVaultValueException):
+        with self.assertRaises(InvalidToken):
             UserVaultWrapper(self.vault, MagicMock(id=2)).read_secret("preferences/token")
         assert UserVaultWrapper(self.vault, MagicMock(id=1)).read_secret("preferences/token") == "user one"
 
     def test_unbound_value_reads(self):
         self._write_unbound_value("/my_galaxy_instance/my/unbound/secret", "hello unbound", OLDEST_DATABASE_KEY)
         assert self.vault.read_secret("my/unbound/secret") == "hello unbound"
+
+    def test_unbound_value_starting_with_nul_reads(self):
+        self._write_unbound_value("/my_galaxy_instance/my/unbound/secret", "\x00hello", OLDEST_DATABASE_KEY)
+        assert self.vault.read_secret("my/unbound/secret") == "\x00hello"
+
+    def test_bound_value_is_refused_by_earlier_releases(self):
+        # Releases before 26.2 decrypt with the encryption key itself. They must fail on a
+        # bound value rather than return something else as the secret.
+        self.vault.write_secret("my/bound/secret", "hello bound")
+        token = self._database_vault()._get_vault_value("/my_galaxy_instance/my/bound/secret").value
+        with self.assertRaises(InvalidToken):
+            Fernet(OLDEST_DATABASE_KEY.encode("utf-8")).decrypt(token.encode("utf-8"))
 
     def test_unbound_value_refused_when_not_allowed(self):
         self._write_unbound_value("/my_galaxy_instance/my/unbound/secret", "hello unbound", OLDEST_DATABASE_KEY)
@@ -239,19 +252,22 @@ class TestDatabaseVault(AbstractTestCases.VaultTestBase):
         assert new_key_only.read_secret("/my_galaxy_instance/my/unbound/secret") == "hello unbound"
         assert new_key_only.read_secret("/my_galaxy_instance/my/bound/secret") == "hello bound"
 
-    def test_reencrypt_refuses_moved_value(self):
+    def test_reencrypt_lists_values_it_cannot_decrypt(self):
         self.vault.write_secret("my/first/secret", "first")
         self.vault.write_secret("my/second/secret", "second")
+        self._write_unbound_value("/my_galaxy_instance/my/removed/secret", "removed", Fernet.generate_key().decode())
         inner = self._database_vault()
-        first = inner._get_vault_value("/my_galaxy_instance/my/first/secret")
-        second = inner._get_vault_value("/my_galaxy_instance/my/second/secret")
-        first_token = first.value
-        second.value = first_token
+        first_token = inner._get_vault_value("/my_galaxy_instance/my/first/secret").value
+        inner._get_vault_value("/my_galaxy_instance/my/second/secret").value = first_token
         inner.sa_session.commit()
 
-        with self.assertRaises(InvalidVaultValueException):
+        with self.assertRaises(VaultReencryptionException) as exc_info:
             inner.reencrypt_secrets()
-        # The first value, re-encrypted before the second was refused, was not committed.
+        assert exc_info.value.keys == [
+            "/my_galaxy_instance/my/removed/secret",
+            "/my_galaxy_instance/my/second/secret",
+        ]
+        # Nothing was rewritten, not even the values that could be decrypted.
         inner.sa_session.expire_all()
         assert inner._get_vault_value("/my_galaxy_instance/my/first/secret").value == first_token
 

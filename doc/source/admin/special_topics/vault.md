@@ -119,11 +119,14 @@ We recommend periodically generating a new fernet key and rotating old keys. Bef
 python scripts/reencrypt_vault.py -c config/galaxy.yml
 ```
 
-Otherwise the secrets encrypted with the old key can no longer be decrypted.
+Otherwise the secrets encrypted with the old key can no longer be decrypted. If some secrets can't be decrypted with any of the
+configured keys, the script lists their vault keys and re-encrypts nothing. On PostgreSQL, the script locks the rows it rewrites,
+so Galaxy can keep running. With SQLite, stop Galaxy first.
 
-Since Galaxy 26.2, each secret is encrypted together with its key, and Galaxy refuses a secret that is stored under another key than the one it was written to.
-Secrets written by earlier releases don't carry their key and are still read. `reencrypt_vault.py` rewrites them with their key. Once it has run, set
-`allow_unbound_values: false` to refuse secrets that don't carry their key:
+Since Galaxy 26.2, each secret is encrypted with a key derived from the encryption key and the secret's vault key, so it can only
+be decrypted at the vault key it was written to. Galaxy releases before 26.2 can't decrypt these secrets, so don't run
+processes of both against the same database. Secrets written by earlier releases are still read. `reencrypt_vault.py` rewrites
+them in the new form. Once it has run, set `allow_unbound_values: false` to refuse secrets in the old form:
 
 ```yaml
 type: database

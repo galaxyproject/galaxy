@@ -18,6 +18,7 @@ from galaxy.model.mapping import init_models_from_config
 from galaxy.security.vault import (
     DatabaseVault,
     VaultFactory,
+    VaultReencryptionException,
 )
 from galaxy.util.script import (
     app_properties_from_args,
@@ -35,7 +36,13 @@ def main(argv=None):
         sys.exit(f"{config.vault_config_file} does not configure a database vault.")
     sa_session = init_models_from_config(config).context
     vault = DatabaseVault(sa_session, vault_config)
-    count = vault.reencrypt_secrets()
+    try:
+        count = vault.reencrypt_secrets()
+    except VaultReencryptionException as e:
+        print("None of the encryption keys decrypts the values at these keys:", file=sys.stderr)
+        for key in e.keys:
+            print(f"  {key}", file=sys.stderr)
+        sys.exit("Nothing was re-encrypted. Add the missing encryption keys, or delete these rows, and run this again.")
     print(f"Re-encrypted {count} vault values.")
 
 

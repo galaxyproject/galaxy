@@ -1,5 +1,5 @@
 import abc
-import json
+import base64
 import logging
 import os
 import re
@@ -7,8 +7,11 @@ import re
 import yaml
 from cryptography.fernet import (
     Fernet,
+    InvalidToken,
     MultiFernet,
 )
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from sqlalchemy import select
 
 try:
@@ -33,6 +36,12 @@ class InvalidVaultKeyException(Exception):
 
 class InvalidVaultValueException(Exception):
     pass
+
+
+class VaultReencryptionException(Exception):
+    def __init__(self, keys: list[str]):
+        self.keys = keys
+        super().__init__(f"Could not decrypt the vault values at {len(keys)} keys: {', '.join(keys)}")
 
 
 class Vault(abc.ABC):
@@ -212,12 +221,6 @@ class HashicorpVault(Vault):
 class DatabaseVault(Vault):
     use_canonical_keys = False
 
-    # Values written since Galaxy 26.2 encrypt the key together with the value, so a value
-    # only decrypts at the key it was written to. Earlier values are the bare secret. A NUL
-    # byte can't be typed into the forms that set secrets, so a bare secret starting with
-    # this marker isn't expected.
-    BOUND_VALUE_MARKER = "\x00galaxy-vault-bound-v1\x00"
-
     def __init__(self, sa_session, config):
         self.sa_session = sa_session
         self.encryption_keys = config.get("encryption_keys")
@@ -228,6 +231,26 @@ class DatabaseVault(Vault):
 
     def _get_multi_fernet(self) -> MultiFernet:
         return MultiFernet(self.fernet_keys)
+
+    def _get_bound_multi_fernet(self, key: str) -> MultiFernet:
+        # Since Galaxy 26.2 a value is encrypted with a key derived from the encryption key
+        # and the vault key, so it only decrypts at the vault key it was written to. Earlier
+        # releases encrypted with the encryption key itself.
+        return MultiFernet(
+            [
+                Fernet(
+                    base64.urlsafe_b64encode(
+                        HKDF(
+                            algorithm=hashes.SHA256(),
+                            length=32,
+                            salt=None,
+                            info=b"galaxy-vault-value:" + key.encode("utf-8"),
+                        ).derive(base64.urlsafe_b64decode(encryption_key))
+                    )
+                )
+                for encryption_key in self.encryption_keys
+            ]
+        )
 
     def _update_or_create(self, key: str, value: str | None) -> model.Vault:
         vault_entry = self._get_vault_value(key)
@@ -247,21 +270,21 @@ class DatabaseVault(Vault):
         return vault_entry
 
     def _encrypt(self, key: str, value: str) -> str:
-        plaintext = self.BOUND_VALUE_MARKER + json.dumps({"key": key, "value": value})
-        return self._get_multi_fernet().encrypt(plaintext.encode("utf-8")).decode("utf-8")
+        return self._get_bound_multi_fernet(key).encrypt(value.encode("utf-8")).decode("utf-8")
 
     def _decrypt(self, key: str, token: str, allow_unbound: bool) -> str:
-        plaintext = self._get_multi_fernet().decrypt(token.encode("utf-8")).decode("utf-8")
-        if not plaintext.startswith(self.BOUND_VALUE_MARKER):
-            if not allow_unbound:
-                raise InvalidVaultValueException(
-                    f"Vault value at key {key} is not bound to its key. Run scripts/reencrypt_vault.py to rewrite it."
-                )
-            return plaintext
-        envelope = json.loads(plaintext[len(self.BOUND_VALUE_MARKER) :])
-        if envelope["key"] != key:
-            raise InvalidVaultValueException(f"Vault value at key {key} was written for another key.")
-        return envelope["value"]
+        """Raises ``InvalidToken`` for a value written at another key or with an unknown encryption key."""
+        token_bytes = token.encode("utf-8")
+        try:
+            return self._get_bound_multi_fernet(key).decrypt(token_bytes).decode("utf-8")
+        except InvalidToken:
+            pass
+        value = self._get_multi_fernet().decrypt(token_bytes).decode("utf-8")
+        if not allow_unbound:
+            raise InvalidVaultValueException(
+                f"Vault value at key {key} is not bound to its key. Run scripts/reencrypt_vault.py to rewrite it."
+            )
+        return value
 
     def read_secret(self, key: str) -> str | None:
         key_obj = self._get_vault_value(key)
@@ -285,20 +308,28 @@ class DatabaseVault(Vault):
         Rewrite every value with the first encryption key, bound to its key.
 
         Values written by earlier Galaxy releases are accepted here even if ``allow_unbound_values``
-        is false. A value bound to another key is refused, and then nothing is rewritten.
-        Once this has run, the other encryption keys can be removed.
+        is false. The rows are locked until all are rewritten, so a value written meanwhile is kept.
+        If any value can't be decrypted, nothing is rewritten and ``VaultReencryptionException``
+        lists their keys. Once this has run, the other encryption keys can be removed.
 
         :return: the number of values rewritten
         """
-        stmt = select(model.Vault).where(model.Vault.value.is_not(None)).order_by(model.Vault.key)
+        stmt = select(model.Vault).where(model.Vault.value.is_not(None)).order_by(model.Vault.key).with_for_update()
         count = 0
+        failed_keys = []
         try:
             for vault_entry in self.sa_session.scalars(stmt).all():
                 if not vault_entry.value:
                     continue
-                value = self._decrypt(vault_entry.key, vault_entry.value, allow_unbound=True)
+                try:
+                    value = self._decrypt(vault_entry.key, vault_entry.value, allow_unbound=True)
+                except InvalidToken:
+                    failed_keys.append(vault_entry.key)
+                    continue
                 vault_entry.value = self._encrypt(vault_entry.key, value)
                 count += 1
+            if failed_keys:
+                raise VaultReencryptionException(failed_keys)
         except Exception:
             self.sa_session.rollback()
             raise
