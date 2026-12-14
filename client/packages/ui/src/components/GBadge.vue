@@ -1,20 +1,27 @@
 <script setup lang="ts">
 /**
  * Small inline label for a count, status or tag. Renders a span by default, a router-link
- * for `to`, an anchor for `href`, or a button for `button`. Warning and danger badges lead
- * with a status icon, so the tone does not rest on colour alone.
+ * for `to`, an anchor for `href`, or a button for `button`. Solid warning and danger badges lead
+ * with a status icon and a hidden tone label, so the tone does not rest on colour alone; the
+ * outline variants carry only the label.
  */
 
 import { faExclamationCircle, faExclamationTriangle, type IconDefinition } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
-import { computed, useAttrs } from "vue";
+import { computed, inject, useAttrs } from "vue";
 import { type RouteLocationRaw, RouterLink } from "vue-router";
 
 import type { BadgeVariant, ColorVariant } from "./componentVariants";
+import { localizeKey } from "./localizeContext";
 
 const STATUS_ICONS: Partial<Record<ColorVariant, IconDefinition>> = {
     warning: faExclamationTriangle,
     danger: faExclamationCircle,
+};
+
+const TONE_LABELS: Partial<Record<ColorVariant, string>> = {
+    warning: "Warning:",
+    danger: "Danger:",
 };
 
 const props = withDefaults(
@@ -45,6 +52,8 @@ const props = withDefaults(
 );
 
 const attrs = useAttrs();
+
+const localize = inject(localizeKey, (text: string) => text);
 
 const baseComponent = computed(() => {
     if (props.button) {
@@ -93,10 +102,17 @@ const statusIconDefinition = computed(() => {
     }
     return STATUS_ICONS[color];
 });
+
+// The trailing space keeps the label apart from the content in the accessible name.
+const toneLabel = computed(() => {
+    const label = TONE_LABELS[parsedVariant.value.color];
+    return label ? `${localize(label)} ` : undefined;
+});
 </script>
 
 <template>
     <component :is="baseComponent" class="g-badge" :class="variantClasses" v-bind="elementAttributes">
+        <span v-if="toneLabel" class="g-badge-sr-only">{{ toneLabel }}</span>
         <FontAwesomeIcon
             v-if="statusIconDefinition"
             class="g-badge-status-icon"
@@ -134,6 +150,19 @@ const statusIconDefinition = computed(() => {
 
     .g-badge-status-icon {
         margin-right: 0.25em;
+    }
+
+    // Own visually-hidden rule: not every consumer loads a global sr-only class (the Tool Shed)
+    .g-badge-sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+        border: 0;
     }
 }
 

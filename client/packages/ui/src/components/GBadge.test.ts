@@ -6,6 +6,7 @@ import { h, withDirectives } from "vue";
 import { createMemoryHistory, createRouter } from "vue-router";
 
 import { vGTooltip } from "../directives/vGTooltip";
+import { localizeKey } from "./localizeContext";
 
 import GBadge from "./GBadge.vue";
 
@@ -245,6 +246,47 @@ describe("GBadge", () => {
             expect(wrapper.element.tagName).toBe("BUTTON");
             expect(wrapper.findComponent(FontAwesomeIcon).exists()).toBe(true);
             expect(wrapper.text()).toContain("Newer version");
+        });
+    });
+
+    describe("tone label", () => {
+        it.each([
+            ["warning", "Warning:"],
+            ["danger", "Danger:"],
+            ["outline-warning", "Warning:"],
+            ["outline-danger", "Danger:"],
+        ] as const)("names the tone of a %s badge for screen readers", (variant, label) => {
+            const wrapper = mount(GBadge, { props: { variant }, slots: { default: "3 deleted" } });
+
+            const toneLabel = wrapper.get(".g-badge-sr-only");
+            expect(toneLabel.text()).toBe(label);
+            expect(wrapper.element.firstElementChild).toBe(toneLabel.element);
+            expect(wrapper.text()).toBe(`${label} 3 deleted`);
+        });
+
+        it.each(["primary", "secondary", "success", "info", "light", "dark", "outline-info"] as const)(
+            "adds no tone label to a %s badge",
+            (variant) => {
+                const wrapper = mount(GBadge, { props: { variant }, slots: { default: "3 items" } });
+
+                expect(wrapper.find(".g-badge-sr-only").exists()).toBe(false);
+                expect(wrapper.text()).toBe("3 items");
+            },
+        );
+
+        it("keeps the tone label when statusIcon is false", () => {
+            const wrapper = mount(GBadge, { props: { variant: "danger", statusIcon: false } });
+
+            expect(wrapper.get(".g-badge-sr-only").text()).toBe("Danger:");
+        });
+
+        it("translates the tone label with the app's localize function", () => {
+            const wrapper = mount(GBadge, {
+                props: { variant: "warning" },
+                global: { provide: { [localizeKey as symbol]: (text: string) => `localized<${text}>` } },
+            });
+
+            expect(wrapper.get(".g-badge-sr-only").text()).toBe("localized<Warning:>");
         });
     });
 });
