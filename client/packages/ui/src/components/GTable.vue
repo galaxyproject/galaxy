@@ -885,6 +885,7 @@ defineExpose({
                                                 ) as FontAwesomeIconProps
                                             "
                                             fixed-width />
+                                        {{ " " }}
                                     </template>
 
                                     <slot
@@ -958,6 +959,7 @@ defineExpose({
                 <div v-if="loadMoreLoading && localItems.length > 0" class="g-table-load-more py-3 text-center">
                     <span>
                         <FontAwesomeIcon :icon="faSpinner" spin aria-hidden="true" />
+                        {{ " " }}
                         <span class="loading-message" data-description="loading message">
                             {{ props.loadMoreMessage }}...
                         </span>
