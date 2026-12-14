@@ -395,3 +395,14 @@ def test_runtimeify_expands_subcollection_given_to_multiple_data_parameter():
 
     assert [r["element_identifier"] for r in runtime] == ["a", "b"]
 
+
+def test_runtimeify_gives_multiple_data_parameter_a_list_for_one_mapped_over_element():
+    # A workflow mapping a list over a multiple data parameter gives each job one element.
+    a = _hda(1, "txt")
+    outer = DatasetCollection(collection_type="list")
+    element = DatasetCollectionElement(collection=outer, element_identifier="sample_a", element_index=0, element=a)
+    element.id = 9
+
+    runtime = _runtimeify_multiple({"src": "dce", "id": 9}, {"inputs": a}, [element])
+
+    assert [r["element_identifier"] for r in runtime] == ["sample_a"]
