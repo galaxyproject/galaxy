@@ -1563,6 +1563,21 @@ def test_job_progress_omits_userinfo_of_a_url_without_path(tmp_path, caplog, mon
     ]
 
 
+def test_job_progress_omits_content_of_a_base64_url(caplog, monkeypatch):
+    monkeypatch.setattr(data_fetch, "LOG_PROCESSING_OVER_SECONDS", -1.0)
+    caplog.set_level(logging.INFO, logger="galaxy.tools.data_fetch")
+    base64_url = f"base64://{b64encode(b'inline content').decode()}"
+    with _execute_context() as execute_context:
+        execute_context.execute_request(
+            {"targets": [{"destination": {"type": "hdas"}, "elements": [{"src": "url", "url": base64_url}]}]}
+        )
+
+    assert _progress_messages(caplog) == [
+        "Downloaded base64 content: 14 bytes in <time>",
+        "Processed base64 content (txt) in <time>",
+    ]
+
+
 def _progress_messages(caplog) -> list[str]:
     return [
         # Durations and rates vary from run to run.

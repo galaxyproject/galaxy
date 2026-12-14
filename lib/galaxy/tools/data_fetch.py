@@ -795,6 +795,9 @@ def _download_url(upload_config: "UploadConfig", item: dict[str, Any]) -> tuple[
 def _log_name(name: str, url: str | None) -> str:
     """``name`` as it can be logged: without the query string, fragment or userinfo of ``url`` it was taken from."""
     if url and name == url.split("/")[-1]:
+        if url.startswith("base64://"):
+            # The URL holds the content itself.
+            return "base64 content"
         # A URL without a path (https://user:secret@host) would put its userinfo in the name.
         name = os.path.basename(_strip_query_and_fragment(url_without_userinfo(url)).rstrip("/"))
     return _strip_query_and_fragment(name)
