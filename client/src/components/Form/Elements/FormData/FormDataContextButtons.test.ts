@@ -124,6 +124,30 @@ describe("FormDataContextButtons groups", () => {
         expect(children[2]?.getAttribute("title")).toBe("Hide Collection Creator");
     });
 
+    it("keeps the View and Create labels in the DOM so a narrow toolbar can collapse them to the icons", () => {
+        const wrapper = mountGroups({ collectionTypes: ["list"], toolbar: true, workflowTab: "" });
+        const buttons = wrapper.findAll(".form-data-context-actions button");
+        expect(buttons.map((button) => button.find(".form-data-context-label").text())).toEqual(["View", "Create"]);
+        expect(buttons.map((button) => button.attributes("title") ?? button.attributes("data-original-title"))).toEqual(
+            ["View currently selected", "Create a new list"],
+        );
+        expect(buttons.every((button) => button.find("svg").exists())).toBe(true);
+    });
+
+    it("keeps the Upload label in the DOM for dataset sources", () => {
+        const wrapper = mountGroups({ currentSource: "hda", isPopulated: false, toolbar: true, workflowTab: "" });
+        const upload = wrapper.find("[data-description='upload']");
+        expect(upload.find(".form-data-context-label").text()).toBe("Upload");
+        expect(upload.attributes("title") ?? upload.attributes("data-original-title")).toBe("Upload data");
+    });
+
+    it("drops the View label in the compact row but keeps its title", () => {
+        const wrapper = mountGroups({ compact: true, workflowTab: "" });
+        const view = wrapper.find("button[title='View currently selected']");
+        expect(view.exists()).toBe(true);
+        expect(view.find(".form-data-context-label").exists()).toBe(false);
+    });
+
     it("shows no close button while the creator is closed", () => {
         expect(mountGroups({ workflowTab: "" }).find("button[title='Hide Collection Creator']").exists()).toBe(false);
     });

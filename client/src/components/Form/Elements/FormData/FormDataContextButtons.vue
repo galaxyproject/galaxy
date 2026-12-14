@@ -139,7 +139,7 @@ const defaultCollectionBuilderType = computed<CollectionBuilderType>(() => {
                 :pressed="props.workflowTab === 'view'"
                 @click="clickedTab('view')">
                 <FontAwesomeIcon :icon="faEye" />
-                <span v-if="!props.compact" v-localize>View</span>
+                <span v-if="!props.compact" v-localize class="form-data-context-label">View</span>
             </GButton>
             <!-- three options here - source is a collection that has multiple builders exposed, source is a collection
              that has a single builder exposed, or source is dataset(s). -->
@@ -166,11 +166,11 @@ const defaultCollectionBuilderType = computed<CollectionBuilderType>(() => {
                 :pressed="props.workflowTab === 'create'"
                 @click="clickedTab('create')">
                 <FontAwesomeIcon :icon="faPlus" />
-                <span v-localize>Create</span>
+                <span v-localize class="form-data-context-label">Create</span>
             </GButton>
             <GButton v-else v-g-tooltip.bottom.hover data-description="upload" title="Upload data" @click="onUpload">
                 <FontAwesomeIcon :icon="faUpload" />
-                <span v-localize>Upload</span>
+                <span v-localize class="form-data-context-label">Upload</span>
             </GButton>
         </GButtonGroup>
 
@@ -205,6 +205,8 @@ const defaultCollectionBuilderType = computed<CollectionBuilderType>(() => {
         flex-wrap: wrap;
         align-items: stretch;
         gap: var(--spacing-1);
+        // The row's own width decides when the labels collapse
+        container-type: inline-size;
 
         :deep(.g-button),
         :deep(.btn) {
@@ -219,6 +221,18 @@ const defaultCollectionBuilderType = computed<CollectionBuilderType>(() => {
         .form-data-context-actions {
             margin-left: auto;
         }
+    }
+}
+
+// In a narrow row the buttons keep their icon and title, and the label stays for screen readers
+@container (max-width: 30rem) {
+    .form-data-context-toolbar .form-data-context-label {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
     }
 }
 </style>
