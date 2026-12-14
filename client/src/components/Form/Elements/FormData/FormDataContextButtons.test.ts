@@ -2,6 +2,8 @@ import { getLocalVue } from "@tests/vitest/helpers";
 import { mount } from "@vue/test-utils";
 import { describe, expect, it } from "vitest";
 
+import { type VariantInterface, VARIANTS } from "./variants";
+
 import FormDataContextButtons from "./FormDataContextButtons.vue";
 
 const localVue = getLocalVue();
@@ -50,5 +52,63 @@ describe("FormDataContextButtons", () => {
         const close = wrapper.find<HTMLElement>("button[title='Hide Collection Creator']");
         expect(close.exists()).toBe(true);
         expect(close.element.closest("[role=group]")).toBeNull();
+    });
+});
+
+describe("FormDataContextButtons groups", () => {
+    const variant = VARIANTS.data as VariantInterface[];
+
+    function mountGroups(props: Record<string, unknown> = {}) {
+        return mount(FormDataContextButtons as object, {
+            props: {
+                collectionTypes: ["list:paired_or_unpaired"],
+                currentField: 2,
+                currentSource: "hdca",
+                isPopulated: true,
+                showFieldOptions: true,
+                showViewCreateOptions: true,
+                variant,
+                workflowTab: "create",
+                ...props,
+            },
+            global: localVue,
+        });
+    }
+
+    it("keeps the mode toggles apart from the view and create actions", () => {
+        const groups = mountGroups().findAll("[role=group]");
+        const modes = groups.find((group) => group.classes("form-data-context-modes"));
+        const actions = groups.find((group) => group.classes("form-data-context-actions"));
+        expect(modes?.findAll("button")).toHaveLength(variant.length);
+        expect(actions?.element.contains(modes?.element ?? null)).toBe(false);
+        expect(actions?.find("[data-description='upload']").exists()).toBe(true);
+    });
+
+    it("tabs through the toggles, View, Create, its menu toggle and the close button in that order", () => {
+        const names = mountGroups()
+            .findAll("button")
+            .map((button) => button.attributes("title") ?? button.text());
+        expect(names).toEqual([
+            "Single dataset",
+            "Multiple datasets",
+            "Dataset collection",
+            "View currently selected",
+            "Create",
+            expect.stringContaining("More options for Create"),
+            "Hide Collection Creator",
+        ]);
+    });
+
+    it("names the close button for screen readers and closes the creator", async () => {
+        const wrapper = mountGroups();
+        const close = wrapper.find("button[title='Hide Collection Creator']");
+        expect(close.attributes("aria-label")).toBe("Close Collection Creator");
+        expect(close.element.closest("[role=group]")).toBeNull();
+        await close.trigger("click");
+        expect(wrapper.emitted("update:workflow-tab")).toEqual([[""]]);
+    });
+
+    it("shows no close button while the creator is closed", () => {
+        expect(mountGroups({ workflowTab: "" }).find("button[title='Hide Collection Creator']").exists()).toBe(false);
     });
 });
