@@ -21,6 +21,7 @@ from uuid import uuid4
 import pytest
 import responses
 
+from galaxy.files.sources import BaseFilesSource
 from galaxy.tools import data_fetch
 from galaxy.tools.data_fetch import main
 from galaxy.util import galaxy_directory
@@ -1356,6 +1357,29 @@ def test_url_downloads_run_concurrently_up_to_the_limit(tmp_path, max_parallel_d
     assert states == ["ok"] * url_count
 
 
+def test_parallel_downloads_send_each_url_its_own_headers(tmp_path, monkeypatch):
+    evaluate_template_config = BaseFilesSource._evaluate_template_config
+
+    def slow_evaluate_template_config(self, *args, **kwargs):
+        # Widens the window in which concurrent downloads could pick up each other's headers.
+        time.sleep(0.01)
+        return evaluate_template_config(self, *args, **kwargs)
+
+    monkeypatch.setattr(BaseFilesSource, "_evaluate_template_config", slow_evaluate_template_config)
+    files = {f"/{i}.txt": f"file {i}\n".encode() for i in range(16)}
+    with _serve_concurrently(tmp_path, files, hold_until_in_flight=8) as server:
+        with _execute_context(allow_localhost=True) as execute_context:
+            elements = [
+                {"src": "url", "url": server.url(path), "headers": {"Authorization": f"Bearer token-{path}"}}
+                for path in files
+            ]
+            execute_context.execute_request(
+                {"max_parallel_downloads": 8, "targets": [{"destination": {"type": "hdas"}, "elements": elements}]}
+            )
+
+    assert server.authorization_by_path == {path: f"Bearer token-{path}" for path in files}
+
+
 def test_parallel_downloads_keep_request_order_and_content(tmp_path):
     files = {"/a.txt": b"content a\n", "/b.txt": b"content b\n", "/c.txt": b"content c\n"}
     # The first download finishes last, so completion order differs from request order.
@@ -1635,6 +1659,7 @@ class _ConcurrencyRecorder:
         self.base_url = ""
         self.peak_in_flight = 0
         self.requested_paths: list[str] = []
+        self.authorization_by_path: dict[str, str | None] = {}
         self._in_flight = 0
         self._condition = threading.Condition()
 
@@ -1680,7 +1705,9 @@ def _serve_concurrently(
 
     class Handler(QuietDirectoryRequestHandler):
         def do_GET(self) -> None:
-            with recorder.request(self.path.split("?", 1)[0]):
+            path = self.path.split("?", 1)[0]
+            recorder.authorization_by_path[path] = self.headers.get("Authorization")
+            with recorder.request(path):
                 super().do_GET()
 
     with serve_directory(root, handler_class=Handler) as base_url:
