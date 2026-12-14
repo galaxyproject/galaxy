@@ -21,6 +21,10 @@ So a change has to work in both. In particular:
 - Read colours, spacing, fonts and field sizes from the design tokens (`var(--color-primary)`,
   `var(--spacing-2)` and so on) rather than literal values, so both consumers can theme them. Prefer
   the semantic colour names over raw palette shades.
+- Both consumers compile these templates with Vue's default `whitespace: "condense"` (the client sets it
+  for this package only, in `client/vite-vue-whitespace.js`; the rest of the client keeps `"preserve"`).
+  A line break between two elements renders nothing, so a space that has to show between inline
+  elements is written as `{{ " " }}`.
 
 ## Design tokens
 
