@@ -77,9 +77,10 @@ class TestPulsarOutputTargetsThroughGalaxy(integration_util.IntegrationTestCase)
 
     def test_job_finished_by_a_pulsar_too_old_to_upload_outputs_fails(self, history_id):
         # Over a message queue, Galaxy issues upload targets assuming the server runs its own client's
-        # version, and the server's version first arrives with the job's final status.
+        # version, and the server's version first arrives with the job's final status. The 0.16.5
+        # release came out without output uploads.
         hda = self.dataset_populator.new_dataset(history_id, content="staged output\n", wait=True)
-        with mock.patch("pulsar.manager_endpoint_util.pulsar_version", "0.16.4"):
+        with mock.patch("pulsar.manager_endpoint_util.pulsar_version", "0.16.5"):
             run = self.dataset_populator.run_tool("cat1", {"input1": {"src": "hda", "id": hda["id"]}}, history_id)
             self.dataset_populator.wait_for_job(run["jobs"][0]["id"], assert_ok=False)
 

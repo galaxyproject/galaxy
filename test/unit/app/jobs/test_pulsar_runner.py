@@ -61,6 +61,7 @@ from galaxy.jobs.runners.pulsar import (  # type: ignore[attr-defined]
     effective_dependency_resolution,
     FAILED_REMOTE_ERROR,
     LOST_REMOTE_ERROR,
+    MINIMUM_PULSAR_VERSIONS,
     MISSING_EXIT_CODE_REMOTE_ERROR,
     OUTDATED_PULSAR_REMOTE_ERROR,
     PulsarComputeEnvironment,
@@ -855,24 +856,32 @@ def _record_submission(tmp_path, required_version):
     # Over a message queue Galaxy can only assume the server runs its own client's version.
     PulsarPlugin.write_version_target(
         str(tmp_path / "metadata"),
-        client_version="0.16.5.dev1",
-        target_version="0.16.5.dev1",
+        client_version="0.16.6.dev1",
+        target_version="0.16.6.dev1",
         source="client",
         required_version=required_version,
     )
 
 
-def test_job_finished_by_a_pulsar_too_old_for_its_outputs_is_failed(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "server_version",
+    [
+        "0.16.4",
+        pytest.param("0.16.5", id="release_without_output_uploads"),
+    ],
+)
+def test_job_finished_by_a_pulsar_too_old_for_its_outputs_is_failed(tmp_path, monkeypatch, server_version):
     # The server ignored the job's upload targets, so its outputs never reached the object store.
-    _record_submission(tmp_path, required_version="0.16.5.dev1")
-    full_status = {**COMPLETE_JOB_FULL_STATUS, "pulsar_version": "0.16.4"}
+    required_version = str(MINIMUM_PULSAR_VERSIONS["object_store_staging_outputs"])
+    _record_submission(tmp_path, required_version=required_version)
+    full_status = {**COMPLETE_JOB_FULL_STATUS, "pulsar_version": server_version}
     runner, job_state = _finish_job(tmp_path, monkeypatch, full_status)
     runner._complete_staged_job.assert_not_called()
     assert job_state.runner_state == JobState.runner_states.JOB_OUTPUT_NOT_RETURNED_FROM_CLUSTER
     _run_queued(runner)
     args, kwargs = job_state.job_wrapper.fail.call_args
     # Server versions are for admins, users are only told what is needed.
-    assert args == (OUTDATED_PULSAR_REMOTE_ERROR % "0.16.5.dev1",)
+    assert args == (OUTDATED_PULSAR_REMOTE_ERROR % required_version,)
     assert kwargs["tool_stdout"] == full_status["stdout"]
 
 
@@ -880,12 +889,12 @@ def test_job_finished_by_a_pulsar_too_old_for_its_outputs_is_failed(tmp_path, mo
     "required_version,full_status",
     [
         pytest.param(
-            "0.16.5.dev1", {**COMPLETE_JOB_FULL_STATUS, "pulsar_version": "0.16.5.dev1"}, id="server_new_enough"
+            "0.16.6.dev1", {**COMPLETE_JOB_FULL_STATUS, "pulsar_version": "0.16.6.dev1"}, id="server_new_enough"
         ),
         pytest.param(
-            "0.16.5.dev1", {**COMPLETE_JOB_FULL_STATUS, "pulsar_version": "0.16.5.dev1+0865bf3"}, id="local_build"
+            "0.16.6.dev1", {**COMPLETE_JOB_FULL_STATUS, "pulsar_version": "0.16.6.dev1+3169809"}, id="local_build"
         ),
-        pytest.param("0.16.5.dev1", {"status": "complete", "complete": "true"}, id="status_from_container_platform"),
+        pytest.param("0.16.6.dev1", {"status": "complete", "complete": "true"}, id="status_from_container_platform"),
         pytest.param(None, {**COMPLETE_JOB_FULL_STATUS, "pulsar_version": "0.16.4"}, id="nothing_required"),
     ],
 )
@@ -1254,7 +1263,10 @@ def test_input_extra_files_rewrite_fails_for_a_store_that_cannot_list_them(tmp_p
 
 
 OUTPUT_STAGING_DIRECTORY = "/pulsar/staging/7/object_store_staging"
-OUTPUT_STAGING_JOB_CONFIG = {"object_store_staging_directory": OUTPUT_STAGING_DIRECTORY, "pulsar_version": "0.16.5"}
+OUTPUT_STAGING_JOB_CONFIG = {
+    "object_store_staging_directory": OUTPUT_STAGING_DIRECTORY,
+    "pulsar_version": "0.16.6.dev1",
+}
 
 
 def _output_staging_runner(app):
@@ -1312,11 +1324,13 @@ def test_outputs_go_back_as_before_unless_staged_with_remote_extended_metadata(
 @pytest.mark.parametrize(
     "remote_job_config",
     [
-        {"pulsar_version": "0.16.5"},
+        {"pulsar_version": "0.16.6.dev1"},
         # 0.16.4 stages inputs from URLs but cannot upload outputs.
         {"object_store_staging_directory": OUTPUT_STAGING_DIRECTORY, "pulsar_version": "0.16.4"},
+        # The 0.16.5 release came out without output uploads.
+        {"object_store_staging_directory": OUTPUT_STAGING_DIRECTORY, "pulsar_version": "0.16.5"},
         # Pulsar's development version before it could upload outputs.
-        {"object_store_staging_directory": OUTPUT_STAGING_DIRECTORY, "pulsar_version": "0.16.5.dev0"},
+        {"object_store_staging_directory": OUTPUT_STAGING_DIRECTORY, "pulsar_version": "0.16.6.dev0"},
     ],
 )
 def test_pulsar_that_cannot_upload_outputs_is_refused(remote_job_config):
