@@ -248,6 +248,7 @@ defineExpose({ showModal, hideModal });
                     <GButton :disabled="cancelDisabled" @click="hideModal(false)">
                         {{ props.cancelText ?? "Cancel" }}
                     </GButton>
+                    {{ " " }}
                     <GButton
                         :disabled="okDisabled"
                         :disabled-title="okDisabledTitle"
