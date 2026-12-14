@@ -20,3 +20,16 @@ function deselectOnClick() {
 
     window.addEventListener("click", listener, { capture: true });
 }
+
+/**
+ * Keep focus where it is when a button inside a comment is pressed.
+ *
+ * Safari and Firefox on macOS don't focus a clicked button, so focus would drop to the body,
+ * and the comment's controls, shown only while focus is within the comment, would vanish
+ * before the click lands.
+ */
+export function keepFocusOnButtonPress(event: MouseEvent) {
+    if (event.target instanceof Element && event.target.closest("button")) {
+        event.preventDefault();
+    }
+}
