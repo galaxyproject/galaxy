@@ -166,6 +166,32 @@ Removing the job directory is best effort: plans and plaintext a crashed job lef
 behind are the compute deployer's to protect and remove, see
 [Plaintext left behind](#plaintext-left-behind).
 
+### Hardening the compute hosts
+
+The security considerations of the
+[Crypt4GH specification](https://samtools.github.io/hts-specs/crypt4gh.pdf) list
+precautions for hosts that process decrypted data. For protected jobs:
+
+- **Use dedicated hosts.** Run protected jobs on compute hosts used only for
+  them, not shared with interactive users or unrelated services, and keep their
+  software up to date.
+- **Disable swap, or encrypt it** with a key generated at boot. The decrypted
+  data, and the job key and session keys in the memory of the job script, can
+  otherwise be written to swap. This also applies to job directories on tmpfs,
+  whose pages can be swapped out. Galaxy's code can't lock keys in memory or
+  reliably erase them.
+- **Restrict debugging interfaces.** A process that can trace the job script or
+  the tool reads their keys and plaintext. Tools in containers can't trace
+  processes outside them; on the host, restrict `ptrace` to administrators, for
+  example with `kernel.yama.ptrace_scope = 2`.
+- **Keep decrypted files off persistent disks.** The specification asks for
+  intermediate files to be encrypted, but tools read plaintext files: the
+  decrypted inputs are written to `_protected/inputs/` and tools write plaintext
+  in the job directory. Memory-backed or encrypted scratch storage, see
+  [Plaintext left behind](#plaintext-left-behind), keeps them off persistent disks.
+- **Block network egress** from jobs, see
+  [Deployment requirements](#deployment-requirements).
+
 ## Deployment requirements
 
 Protected jobs are only supported, and security issues in them only fixed, on
@@ -550,8 +576,9 @@ Rather than relying on removal alone, make leftover plaintext unreadable or shor
 lived on the compute hosts:
 
 - Put the job directories on memory-backed storage (tmpfs), so a crash or reboot
-  wipes them. Decrypted inputs are always written to `_protected` in the job
-  directory.
+  wipes them, with swap disabled or encrypted (see
+  [Hardening the compute hosts](#hardening-the-compute-hosts)). Decrypted inputs
+  are always written to `_protected` in the job directory.
 - Or put them on scratch storage encrypted with a key generated at boot (e.g.
   dm-crypt), so data left after a crash can't be read.
 - Set `tmp_dir: true` on destinations running protected jobs, so temporary files
