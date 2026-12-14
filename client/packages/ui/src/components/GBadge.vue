@@ -128,14 +128,15 @@ button.g-badge {
         color: var(--color-green-100);
     }
 
+    // Soft fills, so status labels read as tone rather than as buttons: 6.90:1 and 6.11:1.
     &.g-danger {
-        background-color: var(--color-red-700);
-        color: var(--color-red-100);
+        background-color: var(--color-red-200);
+        color: var(--color-red-700);
     }
 
     &.g-warning {
-        background-color: var(--color-orange-600);
-        color: var(--color-grey-900);
+        background-color: var(--color-orange-200);
+        color: var(--color-orange-700);
     }
 
     &.g-info {
