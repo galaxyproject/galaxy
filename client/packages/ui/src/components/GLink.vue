@@ -70,11 +70,16 @@ const baseComponent = useClickableElement(props);
 const anchorAttributes = computed(() => (baseComponent.value === "a" ? { href: props.href } : {}));
 const currentTitle = useCurrentTitle(props);
 
-// <slot> and <GTooltip> touch in the template: preserved whitespace would add a trailing space inside anchors
 const showTooltip = computed(() => props.tooltip && currentTitle.value);
 
 const linkRef = ref<HTMLElement | InstanceType<typeof RouterLink> | null>(null);
 const linkElementRef = useResolveElement(linkRef);
+
+const tooltipProps = computed(() => ({
+    reference: linkElementRef.value,
+    text: currentTitle.value,
+    placement: props.tooltipPlacement,
+}));
 </script>
 
 <template>
@@ -90,12 +95,7 @@ const linkElementRef = useResolveElement(linkRef);
         :type="baseComponent === 'button' ? ($attrs.type ?? 'button') : undefined"
         :aria-disabled="props.disabled || undefined"
         @click="onClick">
-        <slot></slot
-        ><GTooltip
-            v-if="showTooltip"
-            :reference="linkElementRef"
-            :text="currentTitle"
-            :placement="props.tooltipPlacement" />
+        <slot /><GTooltip v-if="showTooltip" v-bind="tooltipProps" />
     </component>
 </template>
 
