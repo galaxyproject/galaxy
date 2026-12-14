@@ -319,7 +319,9 @@ def undone_detail(root: etree._Element, earlier: Sequence[EarlierUnit]) -> Optio
 def evaluate_unit(tree: ElementTree, bodies: Sequence[OpBody], earlier: Sequence[EarlierUnit] = ()) -> UnitResult:
     """Evaluate one atomic unit of ops; the input tree is never mutated.
 
-    ``earlier`` are the file's units whose change ``tree`` holds; a unit that would undo one of them mismatches.
+    ``earlier`` are the file's units whose change ``tree`` holds; a unit mismatches when, once applied, one of their
+    ops no longer classifies as POST or its selector matches a different number of elements (see
+    :func:`undone_detail`).
     """
     root = tree.getroot()
     classes = [classify(root, body) for body in bodies]
