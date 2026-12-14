@@ -1887,6 +1887,80 @@ def test_parameter_model_change_is_mismatch(probe: XmlToolSource) -> None:
     assert result.detail == "parameter model changed"
 
 
+MODE_PARAM = (
+    '<param name="mode" type="select" label="Mode" help="Pick one.">'
+    '<option value="fast">Fast</option><option value="slow">Slow</option></param>'
+)
+COUNT_PARAM = '<param name="count" type="integer" value="1" min="0" label="Count"/>'
+QUERY_PARAM = '<param name="query" type="text" value="x"><help>Old query help.</help></param>'
+OPTS_SECTION = '<section name="opts" title="Options" help="More options."><param name="flag" type="boolean" label="Flag"/></section>'
+MODEL_TOOL = f"""<tool id="model_probe" name="Model Probe" version="1.0" profile="23.0">
+    <command>echo '$mode' '$count' '$query' '$opts.flag' > '$output1'</command>
+    <inputs>
+        {MODE_PARAM}
+        {COUNT_PARAM}
+        {QUERY_PARAM}
+        {OPTS_SECTION}
+    </inputs>
+    <outputs>
+        <data name="output1" format="txt"/>
+    </outputs>
+</tool>
+"""
+MODEL_ELEMENTS = {
+    "mode": ("inputs/param[@name='mode']", MODE_PARAM),
+    "count": ("inputs/param[@name='count']", COUNT_PARAM),
+    "query": ("inputs/param[@name='query']", QUERY_PARAM),
+    "opts": ("inputs/section[@name='opts']", OPTS_SECTION),
+}
+
+
+@pytest.mark.parametrize(
+    "element,old,new,same",
+    [
+        # what the tool form shows: help and labels of parameters, sections and options
+        pytest.param("mode", 'help="Pick one."', 'help="Pick one mode."', True, id="help_attribute"),
+        pytest.param("mode", 'label="Mode"', 'label="Speed"', True, id="label"),
+        pytest.param("query", "Old query help.", "New query help.", True, id="help_element"),
+        pytest.param("count", 'label="Count"', 'label="How many" help="At least zero."', True, id="help_added"),
+        pytest.param("mode", ">Fast<", ">Quick<", True, id="option_label"),
+        pytest.param(
+            "opts", 'title="Options" help="More options."', 'title="Advanced" help="Later."', True, id="section"
+        ),
+        # validators stay out of the comparison, as before
+        pytest.param(
+            "query",
+            "<help>Old query help.</help>",
+            '<help>Letters only.</help><validator type="regex">^[a-z]+$</validator>',
+            True,
+            id="validator_added_and_help_reworded",
+        ),
+        # what a parameter accepts still counts
+        pytest.param("count", 'type="integer"', 'type="float"', False, id="type"),
+        pytest.param(
+            "count", 'type="integer" value="1"', 'type="float" value="1" help="Any number."', False, id="type_and_help"
+        ),
+        pytest.param("count", 'min="0"', 'min="1"', False, id="min"),
+        pytest.param("count", 'value="1"', 'value="2"', False, id="default_value"),
+        pytest.param("count", 'min="0"', 'min="0" optional="true"', False, id="optional"),
+        pytest.param("mode", 'value="fast"', 'value="quick"', False, id="option_value"),
+        pytest.param("mode", "</param>", '<option value="medium">Medium</option></param>', False, id="option_added"),
+        pytest.param("mode", 'type="select"', 'type="select" multiple="true"', False, id="multiple"),
+        pytest.param("opts", 'name="flag"', 'name="switch"', False, id="renamed"),
+    ],
+)
+def test_parameter_model_ignores_help_and_labels(element: str, old: str, new: str, same: bool, tmp_path: Path) -> None:
+    tool = write_tool(tmp_path / "model.xml", MODEL_TOOL)
+    path, fragment = MODEL_ELEMENTS[element]
+    assert old in fragment
+    op = {"replace_element": {"path": path, "old": fragment, "new": fragment.replace(old, new), "occurrences": 1}}
+    result = run(tool, op)
+    if same:
+        assert result.state == APPLIED, result.detail
+    else:
+        assert (result.state, result.detail) == (MISMATCH, "parameter model changed")
+
+
 def test_ops_outside_inputs_skip_the_parameter_model(probe: XmlToolSource, monkeypatch: pytest.MonkeyPatch) -> None:
     calls = []
     build = patch_engine._parameter_model
