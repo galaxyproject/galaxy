@@ -49,6 +49,8 @@ from .collection import (
 from .engine import (
     ALREADY_APPLIED,
     APPLIED,
+    earlier_unit,
+    EarlierUnit,
     evaluate_unit,
     MISMATCH,
     PatchUnit,
@@ -492,22 +494,27 @@ class ToolPatchDatabase:
         guard_failure = scripts.failure(patch.script_sha256) if patch.script_sha256 else None
         states: List[PatchState] = []
         tree = current.tree
+        # The units whose change the tree holds: a later unit may not undo them.
+        earlier: List[EarlierUnit] = []
         units = plan_units(patch, self.galaxy_series)
         for unit in units:
             if unit.skipped:
                 states.append(state(unit.kind, SKIPPED))
                 continue
+            bodies = [op.body for op in unit.ops]
             if guard_failure is not None:
                 result = UnitResult(MISMATCH, detail=guard_failure)
             else:
-                result = evaluate_unit(tree, [op.body for op in unit.ops])
+                result = evaluate_unit(tree, bodies, earlier)
             advisory = file_advisory if patch.advisory_kind == unit.kind else None
             demotion = self._demotion(patch, unit) if result.state == APPLIED else None
             if result.state == ALREADY_APPLIED:
+                earlier.append(earlier_unit(unit.kind, tree, bodies))
                 states.append(state(unit.kind, ALREADY_APPLIED))
             elif result.state == APPLIED and demotion is None:
                 assert result.tree is not None
                 tree = result.tree
+                earlier.append(earlier_unit(unit.kind, tree, bodies))
                 states.append(state(unit.kind, APPLIED, advisory=advisory))
             else:
                 # Demoted or mismatched: the generated advisory, then the file's own.

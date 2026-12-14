@@ -2865,6 +2865,240 @@ def test_python2to3_applies_under_the_strictest_cap(tmp_path: Path) -> None:
     assert "#if $a != 1" in command and "echo $label >>" in command
 
 
+# --- a later unit may not undo an earlier one ---
+
+LABEL_VALID = ".//param[@name='label']/sanitizer/valid"
+LETTERS = '<valid initial="string.ascii_letters"/>'
+DIGITS = '<valid initial="string.digits"/>'
+LABEL_PARAM = '<param name="label" type="text" value="x"><sanitizer>%s</sanitizer></param>'
+DIGITS_VALID = {"replace_element": {"path": LABEL_VALID, "old": LETTERS, "new": DIGITS, "occurrences": 1}}
+
+
+def replace_label_param(old: str, new: str) -> Dict[str, Any]:
+    return {
+        "replace_element": {
+            "path": "inputs/param[@name='label']",
+            "old": LABEL_PARAM % old,
+            "new": LABEL_PARAM % new,
+            "occurrences": 1,
+        }
+    }
+
+
+def security_and_compat_doc(security: List[Dict[str, Any]], compat: List[Dict[str, Any]]) -> Dict[str, Any]:
+    return security_doc(
+        *[{**op, "kind": "security"} for op in security],
+        *[{**op, "kind": "compat"} for op in compat],
+        kind="mixed",
+        needed_from="26.1",
+        galaxy_change=GALAXY_CHANGE,
+        upstream=[{**UPSTREAM, "kind": "security"}],
+    )
+
+
+def load_doc(tmp_path: Path, tool: XmlToolSource, doc: Dict[str, Any], **kwds: Any) -> ToolSource:
+    return load_db(write_collection(tmp_path / "c", {LOCAL_PROBE: doc}), **kwds).apply_patches(tool)
+
+
+def patched_root(tool_source: ToolSource) -> etree._Element:
+    assert isinstance(tool_source, XmlToolSource)
+    return tool_source.xml_tree.getroot()
+
+
+def label_valid(tool_source: ToolSource) -> List[Optional[str]]:
+    return [e.get("initial") for e in patched_root(tool_source).findall(LABEL_VALID)]
+
+
+@pytest.mark.parametrize(
+    "compat,detail",
+    [
+        pytest.param(
+            [replace_label_param(DIGITS, LETTERS)],
+            "undoes the earlier security unit's op 1: pre",
+            id="replaces_the_changed_element",
+        ),
+        pytest.param(
+            [text_op("echo '$label' >>", "printf '%s' $label >>")],
+            "undoes the earlier security unit's op 0: neither",
+            id="rewrites_the_changed_text",
+        ),
+        pytest.param(
+            [text_op("cat", "cat -"), replace_label_param(DIGITS, LETTERS)],
+            "undoes the earlier security unit's op 1: pre",
+            id="one_of_several_ops",
+        ),
+    ],
+)
+def test_a_later_unit_that_undoes_an_earlier_one_mismatches(
+    tmp_path: Path, probe: XmlToolSource, compat: List[Dict[str, Any]], detail: str
+) -> None:
+    patched = load_doc(tmp_path, probe, security_and_compat_doc([QUOTE_LABEL, DIGITS_VALID], compat))
+    states = patch_states(patched)
+    assert [(s.kind, s.state) for s in states] == [("security", "applied"), ("compat", "mismatch")]
+    assert states[1].detail == detail
+    # a mismatch like any other: the generated advisory, and the tool keeps the earlier unit's change only
+    assert states[1].advisory is not None and states[1].advisory.code == "revision_mismatch"
+    assert states[0].detail is None and states[0].advisory is None
+    command = command_text(patched.parse_command())
+    assert "echo '$label' >>" in command and "cat -" not in command
+    assert label_valid(patched) == ["string.digits"]
+
+
+def test_units_touching_disjoint_elements_apply(tmp_path: Path, probe: XmlToolSource) -> None:
+    compat = [text_op("cat", "cat -"), {**ROUND_TRIP_OPS["add_element"]}]
+    patched = load_doc(tmp_path, probe, security_and_compat_doc([QUOTE_LABEL, DIGITS_VALID], compat))
+    assert [(s.kind, s.state) for s in patch_states(patched)] == [("security", "applied"), ("compat", "applied")]
+    command = command_text(patched.parse_command())
+    assert "echo '$label' >>" in command and "cat -" in command
+    assert label_valid(patched) == ["string.digits"]
+    assert len(patched_root(patched).findall(".//param[@type='integer']/validator")) == 3
+
+
+def test_a_later_unit_that_changes_what_an_earlier_selector_matches_mismatches(
+    tmp_path: Path, probe: XmlToolSource
+) -> None:
+    # the earlier op still reads as applied, but its selector now matches another element
+    security = {"replace_element": {**DIGITS_VALID["replace_element"], "path": ".//param[@name='label']/sanitizer/*"}}
+    add_mapping = {
+        "add_element": {
+            "parent": ".//param[@name='label']/sanitizer",
+            "new": '<mapping initial="none"/>',
+            "occurrences": 1,
+        }
+    }
+    patched = load_doc(tmp_path, probe, security_and_compat_doc([security], [add_mapping]))
+    states = patch_states(patched)
+    assert [(s.kind, s.state) for s in states] == [("security", "applied"), ("compat", "mismatch")]
+    assert states[1].detail == "undoes the earlier security unit's op 0: selector matched 1 elements before and 2 after"
+    assert patched_root(patched).find(".//param[@name='label']/sanitizer/mapping") is None
+
+
+@pytest.mark.parametrize(
+    "compat,state",
+    [
+        # every op already in place: the unit reads as already applied, as it does today
+        pytest.param([QUOTE_LABEL, DIGITS_VALID], "already_applied", id="the_same_ops"),
+        # the later unit edits the element the earlier one changed and keeps that change
+        pytest.param(
+            [text_op("echo '$label' >> '$output1'", "echo '$label' >> '$output1' && sync")],
+            "applied",
+            id="edits_the_changed_text_keeping_it",
+        ),
+        pytest.param(
+            [replace_label_param(DIGITS, DIGITS + '<mapping initial="none"/>')],
+            "applied",
+            id="replaces_the_changed_element_keeping_it",
+        ),
+    ],
+)
+def test_a_later_unit_that_keeps_an_earlier_change_is_fine(
+    tmp_path: Path, probe: XmlToolSource, compat: List[Dict[str, Any]], state: str
+) -> None:
+    patched = load_doc(tmp_path, probe, security_and_compat_doc([QUOTE_LABEL, DIGITS_VALID], compat))
+    states = patch_states(patched)
+    assert [(s.kind, s.state) for s in states] == [("security", "applied"), ("compat", state)]
+    assert states[1].detail is None
+    assert "echo '$label' >>" in command_text(patched.parse_command())
+    assert label_valid(patched) == ["string.digits"]
+
+
+def test_a_security_unit_that_undoes_a_python2to3_unit_mismatches(tmp_path: Path) -> None:
+    tool = write_tool(tmp_path / "py2.xml", PY2_TOOL)
+    doc = mixed_python2to3_doc(
+        {**text_op("#if $a != 1\necho a", "#if not $a == 1\necho a"), "kind": "security"},
+        {**NE_OP, "kind": "python2to3"},
+    )
+    patched = load_doc(tmp_path, tool, doc)
+    states = patch_states(patched)
+    assert [(s.kind, s.state) for s in states] == [("python2to3", "applied"), ("security", "mismatch")]
+    assert states[1].detail == "undoes the earlier python2to3 unit's op 0: neither"
+    assert states[1].advisory is not None
+    assert (states[1].advisory.code, states[1].advisory.vulnerable) == ("revision_mismatch", "unknown")
+    assert "#if $a != 1" in command_text(patched.parse_command())
+
+
+def test_every_earlier_unit_is_checked_not_only_the_last(tmp_path: Path) -> None:
+    tool = write_tool(tmp_path / "py2.xml", PY2_TOOL)
+    doc = mixed_python2to3_doc(
+        {**QUOTE_LABEL, "kind": "security"},
+        {**NE_OP, "kind": "python2to3"},
+        {**text_op("#if $a != 1", "#if $a <> 1"), "kind": "compat"},
+        needed_from="26.1",
+        galaxy_change=GALAXY_CHANGE,
+    )
+    patched = load_doc(tmp_path, tool, doc)
+    states = patch_states(patched)
+    assert [(s.kind, s.state) for s in states] == [
+        ("python2to3", "applied"),
+        ("security", "applied"),
+        ("compat", "mismatch"),
+    ]
+    assert states[2].detail == "undoes the earlier python2to3 unit's op 0: pre"
+    command = command_text(patched.parse_command())
+    assert "#if $a != 1" in command and "echo '$label' >>" in command
+
+
+def test_an_already_applied_unit_is_not_undone_either(tmp_path: Path) -> None:
+    # the installed tool already holds the security change; a compat unit may not take it out
+    tool = write_tool(tmp_path / "fixed.xml", PROBE_TOOL.replace("echo $label >>", "echo '$label' >>"))
+    patched = load_doc(
+        tmp_path, tool, security_and_compat_doc([QUOTE_LABEL], [text_op("echo '$label' >>", "echo $label >>")])
+    )
+    states = patch_states(patched)
+    assert [(s.kind, s.state) for s in states] == [("security", "already_applied"), ("compat", "mismatch")]
+    assert states[1].detail == "undoes the earlier security unit's op 0: pre"
+    assert "echo '$label' >>" in command_text(patched.parse_command())
+
+
+def test_a_unit_left_out_of_the_tree_does_not_hold_later_units(tmp_path: Path, probe: XmlToolSource) -> None:
+    # the cap holds the security unit back, so the compat unit edits the unpatched text
+    doc = security_and_compat_doc([QUOTE_LABEL], [text_op("echo $label >>", "printf '%s\\n' $label >>")])
+    patched = load_doc(tmp_path, probe, doc, reproducibility="rejects_inputs")
+    assert [(s.kind, s.state) for s in patch_states(patched)] == [("security", "advisory"), ("compat", "applied")]
+    assert "printf '%s\\n' $label >>" in command_text(patched.parse_command())
+
+
+@pytest.mark.parametrize(
+    "op,detail",
+    [
+        pytest.param(
+            text_op("echo '$label' >>", "echo $label >>"), "undoes the earlier first unit's op 0: pre", id="text"
+        ),
+        pytest.param(
+            {
+                "remove_element": {
+                    "path": ".//param[@name='label']/sanitizer/valid",
+                    "old": DIGITS,
+                    "occurrences": 1,
+                }
+            },
+            "undoes the earlier first unit's op 1: neither",
+            id="removes_the_added_element",
+        ),
+    ],
+)
+def test_evaluate_unit_checks_the_earlier_units(probe: XmlToolSource, op: Dict[str, Any], detail: str) -> None:
+    first = [PatchOp.model_validate(o).body for o in (QUOTE_LABEL, DIGITS_VALID)]
+    result = evaluate_unit(probe.xml_tree, first)
+    assert result.state == APPLIED and result.tree is not None
+    earlier = [patch_engine.earlier_unit("first", result.tree, first)]
+    later = evaluate_unit(result.tree, [PatchOp.model_validate(op).body], earlier)
+    assert (later.state, later.tree, later.detail) == (MISMATCH, None, detail)
+    # without the earlier units the same op applies, as before
+    assert evaluate_unit(result.tree, [PatchOp.model_validate(op).body]).state == APPLIED
+
+
+def test_an_earlier_remove_element_is_undone_by_putting_it_back(probe: XmlToolSource) -> None:
+    remove = [PatchOp.model_validate({"remove_element": {"path": LABEL_VALID, "old": LETTERS, "occurrences": 1}}).body]
+    result = evaluate_unit(probe.xml_tree, remove)
+    assert result.state == APPLIED and result.tree is not None
+    earlier = [patch_engine.earlier_unit("security", result.tree, remove)]
+    assert earlier[0].counts == (0,)
+    put_back = {"add_element": {"parent": ".//param[@name='label']/sanitizer", "new": LETTERS, "occurrences": 1}}
+    later = evaluate_unit(result.tree, [PatchOp.model_validate(put_back).body], earlier)
+    assert (later.state, later.detail) == (MISMATCH, "undoes the earlier security unit's op 0: pre")
+
+
 def test_reproducibility_cap_demotes_to_advisory(tmp_path: Path, probe: XmlToolSource) -> None:
     db = load_db(
         write_collection(tmp_path / "c", {LOCAL_PROBE: security_doc(QUOTE_LABEL)}), reproducibility="rejects_inputs"
