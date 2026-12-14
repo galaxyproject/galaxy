@@ -156,7 +156,7 @@ const buttonElementRef = useResolveElement(buttonRef);
         :aria-pressed="ariaPressed"
         @click="onClick">
         <FontAwesomeIcon v-if="props.loading" :icon="faSpinner" spin aria-hidden="true" />
-        <slot></slot>
+        <slot />
 
         <!-- TODO: make tooltip a sibling in Vue 3 -->
         <GTooltip

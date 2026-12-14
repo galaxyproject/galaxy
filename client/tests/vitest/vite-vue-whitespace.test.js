@@ -68,7 +68,7 @@ describe("whitespaceAwareCompiler", () => {
     });
 
     // These label inline text, where a stray space shows next to the label.
-    it.each(["GLink.vue"])("renders no whitespace text node in %s", (name) => {
+    it.each(["GButton.vue", "GLink.vue"])("renders no whitespace text node in %s", (name) => {
         const filename = resolve(clientDir, "packages/ui/src/components", name);
         expect(compileLikePluginVue(readFileSync(filename, "utf-8"), filename)).not.toContain("createTextVNode");
     });
