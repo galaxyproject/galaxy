@@ -433,7 +433,7 @@ watch(operationMessage, () => {
 </script>
 
 <template>
-    <div :id="gridConfig.id" class="d-flex flex-column overflow-auto">
+    <div :id="gridConfig.id" class="d-flex flex-column overflow-auto p-1">
         <GAlert v-if="!!errorMessage" variant="danger" show>{{ errorMessage }}</GAlert>
         <GAlert v-if="!!operationMessage" :variant="operationStatus" fade show>{{ operationMessage }}</GAlert>
         <div v-if="!embedded || filterClass" class="grid-header d-flex justify-content-between pb-2 flex-column">

@@ -451,7 +451,7 @@ onMounted(() => {
 </script>
 
 <template>
-    <div id="workflows-list" class="workflows-list">
+    <div id="workflows-list" class="workflows-list p-1">
         <div id="workflows-list-header" class="workflows-list-header mb-2">
             <BreadcrumbHeading :items="breadcrumbItems">
                 <WorkflowListActions />
