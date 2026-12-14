@@ -1,8 +1,20 @@
-"""Receive PostgreSQL notifications (``LISTEN``/``NOTIFY``) in Galaxy processes."""
+"""Receive PostgreSQL notifications (``LISTEN``/``NOTIFY``) in Galaxy processes.
+
+PostgreSQL delivers a notification when the transaction that sent it commits, so a
+listener learns about a change exactly when other connections can see it. Galaxy uses
+notifications only to act on a change sooner: whatever listens must still find the
+change on its own, because notifications are lost while a listener is disconnected,
+and SQLite and connection poolers in transaction mode do not deliver them at all.
+"""
 
 import logging
 import select
-from collections.abc import Iterator
+import threading
+from collections import defaultdict
+from collections.abc import (
+    Callable,
+    Iterator,
+)
 from typing import Any
 
 from sqlalchemy.engine import Engine
@@ -17,6 +29,11 @@ except ImportError:
     psycopg2 = None
 
 log = logging.getLogger(__name__)
+
+NotificationCallback = Callable[[set[str]], None]
+
+RECONNECT_SECONDS = 10.0
+POLL_SECONDS = 1.0
 
 
 class PgListenConnection:
@@ -74,3 +91,106 @@ class PgListenConnection:
         while self._conn.notifies:
             notify = self._conn.notifies.pop(0)
             yield notify.channel, notify.payload
+
+
+class DatabaseChangeListener:
+    """Pass the notifications of the database to the parts of this process that subscribed to their channel.
+
+    One thread and one database connection serve all subscribers of a process. The thread
+    connects once a subscriber exists and the listener is started, which the app does after
+    forking, and reconnects after losing its connection. Callbacks run on the listener's
+    thread with the set of payloads received together, so they should only hand work over,
+    e.g. wake a monitor. On SQLite the listener does nothing.
+    """
+
+    def __init__(self, engine: Engine) -> None:
+        self._engine = engine
+        self.enabled = engine.dialect.name == "postgresql"
+        self._subscribers: dict[str, list[NotificationCallback]] = defaultdict(list)
+        self._lock = threading.Lock()
+        self._exit = threading.Event()
+        self._started = False
+        self._thread: threading.Thread | None = None
+        self._listening: frozenset[str] = frozenset()
+
+    @property
+    def listening(self) -> bool:
+        """Whether notifications are currently received, so subscribers can skip work that only serves them."""
+        return bool(self._listening)
+
+    def subscribe(self, channel: str, callback: NotificationCallback) -> None:
+        if not self.enabled:
+            return
+        with self._lock:
+            self._subscribers[channel].append(callback)
+            start = self._started and self._thread is None
+        if start:
+            self._start_thread()
+
+    def start(self) -> None:
+        if not self.enabled:
+            return
+        with self._lock:
+            self._started = True
+            start = bool(self._subscribers) and self._thread is None
+        if start:
+            self._start_thread()
+
+    def shutdown(self) -> None:
+        self._exit.set()
+        if self._thread is not None:
+            self._thread.join(timeout=5)
+
+    def _start_thread(self) -> None:
+        with self._lock:
+            if self._thread is not None:
+                return
+            self._thread = threading.Thread(target=self._run, name="DatabaseChangeListener", daemon=True)
+        self._thread.start()
+
+    def _run(self) -> None:
+        connection_failed = False
+        while not self._exit.is_set():
+            connection = None
+            try:
+                connection = PgListenConnection(self._engine)
+                self._listening = frozenset()
+                if connection_failed:
+                    log.info("Receiving database notifications again")
+                connection_failed = False
+                while not self._exit.is_set():
+                    self._listen_to_new_channels(connection)
+                    payloads: dict[str, set[str]] = defaultdict(set)
+                    for channel, payload in connection.poll(POLL_SECONDS):
+                        payloads[channel].add(payload)
+                    for channel, channel_payloads in payloads.items():
+                        self._notify(channel, channel_payloads)
+            except Exception:
+                if not connection_failed:
+                    log.warning(
+                        "Cannot receive database notifications, polling only until the listener reconnects",
+                        exc_info=True,
+                    )
+                connection_failed = True
+            finally:
+                self._listening = frozenset()
+                if connection is not None:
+                    connection.close()
+            self._exit.wait(RECONNECT_SECONDS)
+
+    def _listen_to_new_channels(self, connection: PgListenConnection) -> None:
+        with self._lock:
+            channels = frozenset(self._subscribers)
+        for channel in channels - self._listening:
+            connection.listen(channel)
+            log.debug("Listening to database notifications on channel %s", channel)
+        self._listening = channels
+
+    def _notify(self, channel: str, payloads: set[str]) -> None:
+        with self._lock:
+            callbacks = list(self._subscribers[channel])
+        for callback in callbacks:
+            try:
+                callback(payloads)
+            except Exception:
+                log.exception("Failed to handle notifications on channel %s", channel)

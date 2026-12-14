@@ -20,6 +20,7 @@ from galaxy.model.base import (
     ModelMapping,
     SharedModelMapping,
 )
+from galaxy.model.database_listener import DatabaseChangeListener
 from galaxy.model.mapping import GalaxyModelMapping
 from galaxy.model.security import (
     GalaxyRBACAgent,
@@ -129,6 +130,7 @@ class MinimalApp(BasicSharedApp):
 class MinimalManagerApp(MinimalApp):
     # Minimal App that is sufficient to run Celery tasks
     amqp_internal_connection_obj: Connection | None
+    database_change_listener: DatabaseChangeListener
     vault: Vault
     execution_timer_factory: "ExecutionTimerFactory"
     carbon_intensity: float
