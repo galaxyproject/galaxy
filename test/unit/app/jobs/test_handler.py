@@ -1,7 +1,6 @@
 """Exercise handler polls against real databases, including PostgreSQL's ready window."""
 
 import math
-import os
 from collections import Counter
 from datetime import timedelta
 from types import SimpleNamespace
@@ -14,7 +13,6 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import select
-from sqlalchemy.engine import make_url
 
 from galaxy import model
 from galaxy.exceptions import ToolExecutionError
@@ -39,7 +37,11 @@ from galaxy.jobs.mapper import (
 )
 from galaxy.model.database_utils import DbUrl
 from galaxy.model.unittest_utils import GalaxyDataTestApp
-from galaxy.model.unittest_utils.model_testing_utils import create_and_drop_database
+from galaxy.model.unittest_utils.model_testing_utils import (
+    create_and_drop_database,
+    POSTGRES_MARKS,
+    unique_postgres_url,
+)
 from galaxy.util import now
 from galaxy.web_stack.handlers import ConfiguresHandlers
 
@@ -47,6 +49,7 @@ if TYPE_CHECKING:
     from galaxy.jobs import JobWrapper
 
 WINDOW = 2
+POSTGRESQL = pytest.param("postgresql", marks=POSTGRES_MARKS)
 
 
 class HandlerJobWrapper:
@@ -238,18 +241,14 @@ class HandlerHarness:
         return self.attempts[:]
 
 
-@pytest.fixture
+@pytest.fixture(params=[POSTGRESQL])
 def handler(request, tmp_path, monkeypatch):
-    backend = getattr(request, "param", "postgresql")
+    backend = request.param
     if backend == "postgresql":
-        connection = os.environ.get("GALAXY_TEST_DBURI") or os.environ.get("GALAXY_TEST_CONNECT_POSTGRES_URI")
-        if not connection or make_url(connection).get_backend_name() != "postgresql":
-            pytest.skip("Set GALAXY_TEST_DBURI to a PostgreSQL URL to exercise the production ranked query")
-        url = make_url(connection).set(database=f"galaxytest_handler_{uuid4().hex}")
-        connection = url.render_as_string(hide_password=False)
+        connection = unique_postgres_url()
     else:
-        connection = f"sqlite:///{tmp_path / 'handler.sqlite'}"
-    with create_and_drop_database(DbUrl(connection)):
+        connection = DbUrl(f"sqlite:///{tmp_path / 'handler.sqlite'}")
+    with create_and_drop_database(connection):
         app = GalaxyDataTestApp(root=str(tmp_path), database_connection=connection)
         assert app.model.engine.dialect.name == backend
         try:
@@ -379,7 +378,7 @@ def test_ordinary_limits_keep_front_window_and_cached_destinations(handler, limi
     assert handler.dispatched == jobs
 
 
-@pytest.mark.parametrize("handler", ["sqlite", "postgresql"], indirect=True)
+@pytest.mark.parametrize("handler", ["sqlite", POSTGRESQL], indirect=True)
 @pytest.mark.parametrize("limit", ["destination_total_concurrent_jobs", "destination_user_concurrent_jobs"])
 @pytest.mark.parametrize("running_destination", ["registered_dynamic", "unregistered_own"])
 def test_tag_limits_count_dynamic_destinations(handler, limit, running_destination):
@@ -457,7 +456,7 @@ def test_input_validity_activation_and_handler_ownership(handler):
     assert [session.get(model.Job, job).state for job in (foreign, unready, inactive)] == ["new"] * 3
 
 
-@pytest.mark.parametrize("handler", ["sqlite", "postgresql"], indirect=True)
+@pytest.mark.parametrize("handler", ["sqlite", POSTGRESQL], indirect=True)
 @pytest.mark.parametrize("input_state", sorted(model.Dataset.non_ready_states))
 def test_input_deleted_while_not_ready(handler, input_state):
     waiting, deleted, purged, only_dataset_purged = (
@@ -474,7 +473,7 @@ def test_input_deleted_while_not_ready(handler, input_state):
     assert handler.dispatched == []
 
 
-@pytest.mark.parametrize("handler", ["sqlite", "postgresql"], indirect=True)
+@pytest.mark.parametrize("handler", ["sqlite", POSTGRESQL], indirect=True)
 def test_unassigned_jobs_inside_window_are_enqueued(handler):
     user = handler.user()
     too_recent = handler.unassigned_job(user, age=60)
@@ -508,7 +507,7 @@ def test_unassigned_job_locked_by_another_handler_is_skipped(handler):
     assert handler.dispatched == [free, locked]
 
 
-@pytest.mark.parametrize("handler", ["sqlite", "postgresql"], indirect=True)
+@pytest.mark.parametrize("handler", ["sqlite", POSTGRESQL], indirect=True)
 def test_unassigned_jobs_that_fail_to_enqueue_leave_the_batch(handler, monkeypatch):
     user = handler.user()
     failing = [handler.unassigned_job(user, age=3600) for _ in range(2)]
@@ -584,7 +583,7 @@ def test_unwindowed_queues_still_retry_deferred_jobs(handler, database_queue):
     assert handler.queue._ready_job_cursors == {}
 
 
-@pytest.mark.parametrize("handler", ["sqlite", "postgresql"], indirect=True)
+@pytest.mark.parametrize("handler", ["sqlite", POSTGRESQL], indirect=True)
 def test_deferred_resubmission_does_not_interrupt_other_jobs(handler):
     user = handler.user()
     resubmit = handler.resubmitted_job(user)
@@ -598,7 +597,7 @@ def test_deferred_resubmission_does_not_interrupt_other_jobs(handler):
     assert handler.dispatched == [ready, resubmit]
 
 
-@pytest.mark.parametrize("handler", ["sqlite", "postgresql"], indirect=True)
+@pytest.mark.parametrize("handler", ["sqlite", POSTGRESQL], indirect=True)
 def test_unmappable_resubmission_fails_without_interrupting_other_jobs(handler):
     user = handler.user()
     resubmit = handler.resubmitted_job(user)
@@ -613,7 +612,7 @@ def test_unmappable_resubmission_fails_without_interrupting_other_jobs(handler):
     assert failed.info == "No destination can run this job."
 
 
-@pytest.mark.parametrize("handler", ["sqlite", "postgresql"], indirect=True)
+@pytest.mark.parametrize("handler", ["sqlite", POSTGRESQL], indirect=True)
 def test_resubmission_dispatch_error_does_not_interrupt_other_jobs(handler):
     user = handler.user()
     resubmit = handler.resubmitted_job(user)
@@ -624,7 +623,7 @@ def test_resubmission_dispatch_error_does_not_interrupt_other_jobs(handler):
     assert handler.app.model.context.get(model.Job, resubmit).state == "resubmitted"
 
 
-@pytest.mark.parametrize("handler", ["sqlite", "postgresql"], indirect=True)
+@pytest.mark.parametrize("handler", ["sqlite", POSTGRESQL], indirect=True)
 def test_unmappable_new_job_fails_without_mapping_again(handler):
     job = handler.job(handler.user())
     handler.unmappable.add(job)

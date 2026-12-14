@@ -13,6 +13,7 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.engine import make_url
 
+from galaxy.model.unittest_utils.model_testing_utils import POSTGRES_MARKS
 from galaxy.tool_shed.galaxy_install import (
     install_manager,
     installed_repository_manager,
@@ -47,14 +48,11 @@ ACQUIRE_IN_OTHER_PROCESS = textwrap.dedent("""
 BLOCKED_WAIT = 1.5
 
 
-@pytest.fixture(params=["sqlite", "postgresql"])
+@pytest.fixture(params=["sqlite", pytest.param("postgresql", marks=POSTGRES_MARKS)])
 def database_url(request):
     if request.param == "sqlite":
         return "sqlite://"
-    url = os.environ.get("GALAXY_TEST_DBURI") or os.environ.get("GALAXY_TEST_CONNECT_POSTGRES_URI")
-    if not url or make_url(url).get_backend_name() != "postgresql":
-        pytest.skip("Set GALAXY_TEST_DBURI to a PostgreSQL URL to exercise the advisory lock")
-    return url
+    return os.environ["GALAXY_TEST_DBURI"]
 
 
 def _lock_app(database_url, data_dir):
