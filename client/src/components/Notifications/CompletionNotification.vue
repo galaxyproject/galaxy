@@ -135,16 +135,16 @@ watch(enabled, (value) => {
             custom-class="completion-notification-popover"
             @shown="loadPreferences">
             <div class="completion-notification-settings">
-                <h3 class="h6">This run</h3>
+                <h3 v-if="notificationsEnabled" class="h6">This run</h3>
                 <GCheckbox
                     :model-value="props.modelValue"
                     data-test-id="send-notification-checkbox"
                     @update:model-value="emit('update:modelValue', $event)">
                     {{ notificationsEnabled ? "Notify me" : "Email me" }}
                 </GCheckbox>
-                <p class="text-muted mt-1 mb-3">When this run needs attention or finishes.</p>
+                <p class="text-muted mt-1 mb-0">When this run needs attention or finishes.</p>
                 <template v-if="notificationsEnabled">
-                    <h3 class="h6">Delivery settings</h3>
+                    <h3 class="h6 mt-3">Delivery settings</h3>
                     <p v-if="loading && !settings" role="status">Loading delivery settings…</p>
                     <GCheckbox
                         v-if="emailSupported"
