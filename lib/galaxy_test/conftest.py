@@ -14,7 +14,7 @@ from galaxy.web import statsd_client as statsd
 from galaxy_test.base.api_testcase import ApiTestCase
 from galaxy_test.driver.driver_util import GalaxyTestDriver
 
-pytest_plugins = ("celery.contrib.pytest",)
+pytest_plugins = ("celery.contrib.pytest", "galaxy_test.celery_fixtures")
 
 
 @pytest.fixture(scope="session", autouse=True)
