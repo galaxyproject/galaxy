@@ -37,6 +37,8 @@ jobs:
       || github.ref_name == 'dev'
       || startsWith(github.ref_name, 'release_')
     name: Startup test
+    permissions:
+      contents: read
     runs-on: macos-latest
     needs: build-client
     strategy:

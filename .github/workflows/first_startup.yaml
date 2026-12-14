@@ -40,6 +40,8 @@ jobs:
       || startsWith(github.ref_name, 'release_')
     name: Startup test
     needs: build-client
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -82,6 +84,8 @@ jobs:
         working-directory: 'galaxy root'
   installed-test:
     name: Installed startup test
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     defaults:
       run:

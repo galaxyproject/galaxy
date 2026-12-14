@@ -27,6 +27,8 @@ on:
 permissions: {}
 jobs:
   testdeployment:
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     strategy:
       matrix:
