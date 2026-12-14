@@ -108,6 +108,22 @@ describe("FormDataContextButtons groups", () => {
         expect(wrapper.emitted("update:workflow-tab")).toEqual([[""]]);
     });
 
+    it("lays the toolbar out as one row: toggles, actions, then the close button", () => {
+        const root = mountGroups({ toolbar: true }).find(".form-data-context");
+        expect(root.classes()).toContain("form-data-context-toolbar");
+        expect(root.classes()).not.toContain("form-data-context-column");
+        const children = Array.from(root.element.children);
+        expect(children.map((child) => child.getAttribute("role") ?? child.tagName.toLowerCase())).toEqual([
+            "group",
+            "group",
+            "button",
+        ]);
+        expect(children[0]?.classList.contains("form-data-context-modes")).toBe(true);
+        expect(children[1]?.classList.contains("form-data-context-actions")).toBe(true);
+        expect(children[1]?.classList.contains("g-vertical")).toBe(false);
+        expect(children[2]?.getAttribute("title")).toBe("Hide Collection Creator");
+    });
+
     it("shows no close button while the creator is closed", () => {
         expect(mountGroups({ workflowTab: "" }).find("button[title='Hide Collection Creator']").exists()).toBe(false);
     });

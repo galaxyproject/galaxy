@@ -4,7 +4,7 @@ import "@/composables/__mocks__/filter";
 import { createTestingPinia } from "@pinia/testing";
 import { getFakeHistorySummary } from "@tests/test-data";
 import { dispatchEvent, emittedArg, getLocalVue, nth } from "@tests/vitest/helpers";
-import { mount } from "@vue/test-utils";
+import { flushPromises, mount } from "@vue/test-utils";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { h, type SetupContext } from "vue";
 
@@ -226,6 +226,43 @@ describe("FormData", () => {
         // The alert keeps the aligned styling outside of workflow runs too.
         await wrapper.setProps({ workflowRun: false });
         expect(wrapper.find(".form-data-no-options-alert").exists()).toBe(true);
+    });
+
+    it("puts the buttons of a workflow run column select in a toolbar above the list", async () => {
+        const wrapper = createTarget({
+            type: "data",
+            multiple: true,
+            modelValue: null,
+            options: defaultOptions,
+            workflowRun: true,
+        });
+        await flushPromises();
+        expect(wrapper.find(".form-data-field-toolbar").exists()).toBe(false);
+        await wrapper.find(".select-preference-switch").trigger("click");
+        const toolbar = wrapper.find(".form-data-field-toolbar");
+        expect(toolbar.exists()).toBe(true);
+        const contextButtons = toolbar.find(".form-data-context");
+        expect(contextButtons.classes()).toContain("form-data-context-toolbar");
+        expect(toolbar.element.firstElementChild).toBe(contextButtons.element);
+        expect(contextButtons.find("[data-description='upload']").exists()).toBe(true);
+    });
+
+    it("keeps the buttons beside the field in a tool form and for a simple select", async () => {
+        const toolForm = createTarget({ type: "data", multiple: true, modelValue: null, options: defaultOptions });
+        await flushPromises();
+        await toolForm.find(".select-preference-switch").trigger("click");
+        expect(toolForm.find(".form-data-field-toolbar").exists()).toBe(false);
+        expect(toolForm.find(".form-data-context-toolbar").exists()).toBe(false);
+
+        const simpleSelect = createTarget({
+            type: "data",
+            modelValue: null,
+            options: defaultOptions,
+            workflowRun: true,
+        });
+        await simpleSelect.vm.$nextTick();
+        expect(simpleSelect.find(".form-data-field-toolbar").exists()).toBe(false);
+        expect(simpleSelect.find(".form-data-context-toolbar").exists()).toBe(false);
     });
 
     it("multiple datasets", async () => {

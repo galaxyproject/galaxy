@@ -27,6 +27,8 @@ const props = defineProps<{
     workflowRun?: boolean;
     workflowTab: string;
     compact?: boolean;
+    /** Lays the buttons out as one row above the field instead of a column beside it */
+    toolbar?: boolean;
     collectionTypes?: string[];
     currentSource?: string;
     isPopulated?: boolean;
@@ -96,7 +98,12 @@ const defaultCollectionBuilderType = computed<CollectionBuilderType>(() => {
 </script>
 
 <template>
-    <div class="form-data-context" :class="{ 'form-data-context-column': !props.compact }">
+    <div
+        class="form-data-context"
+        :class="{
+            'form-data-context-column': !props.compact && !props.toolbar,
+            'form-data-context-toolbar': props.toolbar,
+        }">
         <GButtonGroup
             v-if="props.showFieldOptions && props.variant && props.variant.length > 1"
             class="form-data-context-modes">
@@ -124,7 +131,7 @@ const defaultCollectionBuilderType = computed<CollectionBuilderType>(() => {
             </GButton>
         </GButtonGroup>
 
-        <GButtonGroup v-if="props.showViewCreateOptions" class="form-data-context-actions" :vertical="!props.compact">
+        <GButtonGroup v-if="props.showViewCreateOptions" class="form-data-context-actions">
             <GButton
                 v-if="props.isPopulated"
                 v-g-tooltip.bottom.hover
@@ -187,11 +194,31 @@ const defaultCollectionBuilderType = computed<CollectionBuilderType>(() => {
 
     &.form-data-context-column {
         flex-direction: column;
+
+        .form-data-context-modes {
+            align-self: flex-start;
+        }
     }
 
-    // A column of buttons would otherwise stretch the toggles to its full width
-    .form-data-context-modes {
-        align-self: flex-start;
+    &.form-data-context-toolbar {
+        align-self: stretch;
+        flex-wrap: wrap;
+        align-items: stretch;
+        gap: var(--spacing-1);
+
+        :deep(.g-button),
+        :deep(.btn) {
+            min-height: var(--spacing-8);
+        }
+
+        .form-data-context-modes :deep(.g-button) {
+            width: var(--spacing-8);
+            padding-inline: 0;
+        }
+
+        .form-data-context-actions {
+            margin-left: auto;
+        }
     }
 }
 </style>
