@@ -155,7 +155,9 @@ const buttonElementRef = useResolveElement(buttonRef);
         :aria-busy="props.loading || undefined"
         :aria-pressed="ariaPressed"
         @click="onClick">
-        <FontAwesomeIcon v-if="props.loading" :icon="faSpinner" spin aria-hidden="true" />
+        <template v-if="props.loading">
+            <FontAwesomeIcon :icon="faSpinner" spin aria-hidden="true" />{{ " " }}
+        </template>
         <slot />
 
         <!-- TODO: make tooltip a sibling in Vue 3 -->

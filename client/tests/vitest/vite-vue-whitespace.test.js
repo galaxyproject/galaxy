@@ -67,10 +67,16 @@ describe("whitespaceAwareCompiler", () => {
         expect(compile(SFC, clientFile)).toContain("createTextVNode");
     });
 
-    // These label inline text, where a stray space shows next to the label.
-    it.each(["GButton.vue", "GLink.vue"])("renders no whitespace text node in %s", (name) => {
+    // These label inline text, where a stray space shows next to the label: the only text nodes
+    // are the explicit {{ " " }} ones (GButton's, after the loading spinner).
+    it.each([
+        ["GButton.vue", 1],
+        ["GLink.vue", 0],
+    ])("renders only the explicit space as a text node in %s", (name, explicitSpaces) => {
         const filename = resolve(clientDir, "packages/ui/src/components", name);
-        expect(compileLikePluginVue(readFileSync(filename, "utf-8"), filename)).not.toContain("createTextVNode");
+        const code = compileLikePluginVue(readFileSync(filename, "utf-8"), filename);
+        expect(code.match(/_createTextVNode\(/g) ?? []).toHaveLength(explicitSpaces);
+        expect(code.match(/_createTextVNode\(_toDisplayString\(" "\)/g) ?? []).toHaveLength(explicitSpaces);
     });
 });
 

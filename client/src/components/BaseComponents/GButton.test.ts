@@ -88,6 +88,17 @@ describe("GButton.vue loading", () => {
         expect(button.find('[data-icon="spinner"]').exists()).toBe(true);
     });
 
+    // An inline button is not a flex container, so the spinner needs a space to keep it off the label.
+    it("keeps a space between the spinner and the label", () => {
+        const wrapper = mount(GButton as object, {
+            propsData: { inline: true, loading: true },
+            slots: { default: "Save" },
+            localVue,
+        });
+
+        expect(wrapper.get("button").element.textContent).toBe(" Save");
+    });
+
     it("ignores clicks while loading", async () => {
         const wrapper = mountGButton({ loading: true });
 
