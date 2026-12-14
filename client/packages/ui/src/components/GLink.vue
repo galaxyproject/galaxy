@@ -74,12 +74,6 @@ const showTooltip = computed(() => props.tooltip && currentTitle.value);
 
 const linkRef = ref<HTMLElement | InstanceType<typeof RouterLink> | null>(null);
 const linkElementRef = useResolveElement(linkRef);
-
-const tooltipProps = computed(() => ({
-    reference: linkElementRef.value,
-    text: currentTitle.value,
-    placement: props.tooltipPlacement,
-}));
 </script>
 
 <template>
@@ -95,7 +89,14 @@ const tooltipProps = computed(() => ({
         :type="baseComponent === 'button' ? ($attrs.type ?? 'button') : undefined"
         :aria-disabled="props.disabled || undefined"
         @click="onClick">
-        <slot /><GTooltip v-if="showTooltip" v-bind="tooltipProps" />
+        <slot></slot>
+
+        <!-- TODO: make tooltip a sibling in Vue 3 -->
+        <GTooltip
+            v-if="showTooltip"
+            :reference="linkElementRef"
+            :text="currentTitle"
+            :placement="props.tooltipPlacement" />
     </component>
 </template>
 
