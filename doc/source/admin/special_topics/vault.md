@@ -113,8 +113,24 @@ Fernet.generate_key().decode('utf-8')
 ```
 
 If multiple encryption keys are defined, only the first key is used to encrypt secrets. The remaining keys are tried in turn during decryption. This is useful for key rotation.
-We recommend periodically generating a new fernet key and rotating old keys. However, before removing an old key, make sure that any data encrypted using that old key is no longer
-present or the data will no longer be decryptable.
+We recommend periodically generating a new fernet key and rotating old keys. Before removing an old key, re-encrypt the secrets with the first key:
+
+```bash
+python scripts/reencrypt_vault.py -c config/galaxy.yml
+```
+
+Otherwise the secrets encrypted with the old key can no longer be decrypted.
+
+Since Galaxy 26.2, each secret is encrypted together with its key, and Galaxy refuses a secret that is stored under another key than the one it was written to.
+Secrets written by earlier releases don't carry their key and are still read. `reencrypt_vault.py` rewrites them with their key. Once it has run, set
+`allow_unbound_values: false` to refuse secrets that don't carry their key:
+
+```yaml
+type: database
+allow_unbound_values: false
+encryption_keys:
+  - ...
+```
 
 ## Configuring user preferences to use the vault
 

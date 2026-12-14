@@ -1,4 +1,5 @@
 import abc
+import json
 import logging
 import os
 import re
@@ -27,6 +28,10 @@ class InvalidVaultConfigException(Exception):
 
 
 class InvalidVaultKeyException(Exception):
+    pass
+
+
+class InvalidVaultValueException(Exception):
     pass
 
 
@@ -207,10 +212,19 @@ class HashicorpVault(Vault):
 class DatabaseVault(Vault):
     use_canonical_keys = False
 
+    # Values written since Galaxy 26.2 encrypt the key together with the value, so a value
+    # only decrypts at the key it was written to. Earlier values are the bare secret. A NUL
+    # byte can't be typed into the forms that set secrets, so a bare secret starting with
+    # this marker isn't expected.
+    BOUND_VALUE_MARKER = "\x00galaxy-vault-bound-v1\x00"
+
     def __init__(self, sa_session, config):
         self.sa_session = sa_session
         self.encryption_keys = config.get("encryption_keys")
         self.fernet_keys = [Fernet(key.encode("utf-8")) for key in self.encryption_keys]
+        # Set to false once ``scripts/reencrypt_vault.py`` has rewritten the values written by
+        # earlier Galaxy releases, to refuse a value that isn't bound to its key.
+        self.allow_unbound_values = config.get("allow_unbound_values", True)
 
     def _get_multi_fernet(self) -> MultiFernet:
         return MultiFernet(self.fernet_keys)
@@ -232,17 +246,31 @@ class DatabaseVault(Vault):
             self.sa_session.commit()
         return vault_entry
 
+    def _encrypt(self, key: str, value: str) -> str:
+        plaintext = self.BOUND_VALUE_MARKER + json.dumps({"key": key, "value": value})
+        return self._get_multi_fernet().encrypt(plaintext.encode("utf-8")).decode("utf-8")
+
+    def _decrypt(self, key: str, token: str, allow_unbound: bool) -> str:
+        plaintext = self._get_multi_fernet().decrypt(token.encode("utf-8")).decode("utf-8")
+        if not plaintext.startswith(self.BOUND_VALUE_MARKER):
+            if not allow_unbound:
+                raise InvalidVaultValueException(
+                    f"Vault value at key {key} is not bound to its key. Run scripts/reencrypt_vault.py to rewrite it."
+                )
+            return plaintext
+        envelope = json.loads(plaintext[len(self.BOUND_VALUE_MARKER) :])
+        if envelope["key"] != key:
+            raise InvalidVaultValueException(f"Vault value at key {key} was written for another key.")
+        return envelope["value"]
+
     def read_secret(self, key: str) -> str | None:
         key_obj = self._get_vault_value(key)
         if key_obj and key_obj.value:
-            f = self._get_multi_fernet()
-            return f.decrypt(key_obj.value.encode("utf-8")).decode("utf-8")
+            return self._decrypt(key, key_obj.value, allow_unbound=self.allow_unbound_values)
         return None
 
     def write_secret(self, key: str, value: str) -> None:
-        f = self._get_multi_fernet()
-        token = f.encrypt(value.encode("utf-8"))
-        self._update_or_create(key=key, value=token.decode("utf-8"))
+        self._update_or_create(key=key, value=self._encrypt(key, value))
 
     def delete_secret(self, key: str) -> None:
         if vault_entry := self._get_vault_value(key):
@@ -251,6 +279,31 @@ class DatabaseVault(Vault):
 
     def list_secrets(self, key: str) -> list[str]:
         raise NotImplementedError()
+
+    def reencrypt_secrets(self) -> int:
+        """
+        Rewrite every value with the first encryption key, bound to its key.
+
+        Values written by earlier Galaxy releases are accepted here even if ``allow_unbound_values``
+        is false. A value bound to another key is refused, and then nothing is rewritten.
+        Once this has run, the other encryption keys can be removed.
+
+        :return: the number of values rewritten
+        """
+        stmt = select(model.Vault).where(model.Vault.value.is_not(None)).order_by(model.Vault.key)
+        count = 0
+        try:
+            for vault_entry in self.sa_session.scalars(stmt).all():
+                if not vault_entry.value:
+                    continue
+                value = self._decrypt(vault_entry.key, vault_entry.value, allow_unbound=True)
+                vault_entry.value = self._encrypt(vault_entry.key, value)
+                count += 1
+        except Exception:
+            self.sa_session.rollback()
+            raise
+        self.sa_session.commit()
+        return count
 
     def _get_vault_value(self, key):
         stmt = select(model.Vault).filter_by(key=key).limit(1)

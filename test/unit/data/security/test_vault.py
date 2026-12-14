@@ -5,7 +5,10 @@ from unittest.mock import MagicMock
 
 import hvac
 import pytest
-from cryptography.fernet import InvalidToken
+from cryptography.fernet import (
+    Fernet,
+    InvalidToken,
+)
 
 from galaxy.model.unittest_utils.data_app import (
     GalaxyDataTestApp,
@@ -17,6 +20,7 @@ from galaxy.security.vault import (
     HashicorpVault,
     InvalidVaultConfigException,
     InvalidVaultKeyException,
+    InvalidVaultValueException,
     renew_vault_token_if_needed,
     UserVaultWrapper,
     Vault,
@@ -129,11 +133,16 @@ VAULT_CONF_DATABASE_ROTATED = os.path.join(os.path.dirname(__file__), "fixtures/
 VAULT_CONF_DATABASE_INVALID = os.path.join(os.path.dirname(__file__), "fixtures/vault_conf_database_invalid_keys.yml")
 
 
+# The first key of vault_conf_database.yml, and the key vault_conf_database_rotated.yml adds before it.
+OLDEST_DATABASE_KEY = "5RrT94ji178vQwha7TAmEix7DojtsLlxVz8Ef17KWgg="
+NEWEST_DATABASE_KEY = "5peww5oT8NMpxE31LpTiEE8qhccy_pPl4GW8iYu9gzU="
+
+
 class TestDatabaseVault(AbstractTestCases.VaultTestBase):
     def setUp(self) -> None:
         config = GalaxyDataTestConfig(vault_config_file=VAULT_CONF_DATABASE)
-        app = GalaxyDataTestApp(config=config)
-        self.vault = VaultFactory.from_app(app)
+        self.app = GalaxyDataTestApp(config=config)
+        self.vault = VaultFactory.from_app(self.app)
 
     def test_rotate_keys(self):
         config = GalaxyDataTestConfig(vault_config_file=VAULT_CONF_DATABASE)
@@ -175,6 +184,76 @@ class TestDatabaseVault(AbstractTestCases.VaultTestBase):
         assert inner._get_vault_value("/my_galaxy_instance/my/legacy/secret") is not None
         assert inner._get_vault_value("my_galaxy_instance/my/legacy/secret") is None
         assert vault.read_secret("my/legacy/secret") == "legacy value"
+
+    def _database_vault(self, vault: Vault | None = None) -> DatabaseVault:
+        inner = _unwrap_vault(vault or self.vault)
+        assert isinstance(inner, DatabaseVault)
+        return inner
+
+    def _write_unbound_value(self, key: str, value: str, encryption_key: str) -> None:
+        # What Galaxy releases before 26.2 stored: the bare value, encrypted with the first key.
+        token = Fernet(encryption_key.encode("utf-8")).encrypt(value.encode("utf-8")).decode("utf-8")
+        self._database_vault()._update_or_create(key=key, value=token)
+
+    def test_value_moved_to_another_key_is_refused(self):
+        UserVaultWrapper(self.vault, MagicMock(id=1)).write_secret("preferences/token", "user one")
+        UserVaultWrapper(self.vault, MagicMock(id=2)).write_secret("preferences/token", "user two")
+        inner = self._database_vault()
+        source = inner._get_vault_value("/my_galaxy_instance/user/1/preferences/token")
+        target = inner._get_vault_value("/my_galaxy_instance/user/2/preferences/token")
+        target.value = source.value
+        inner.sa_session.commit()
+
+        with self.assertRaises(InvalidVaultValueException):
+            UserVaultWrapper(self.vault, MagicMock(id=2)).read_secret("preferences/token")
+        assert UserVaultWrapper(self.vault, MagicMock(id=1)).read_secret("preferences/token") == "user one"
+
+    def test_unbound_value_reads(self):
+        self._write_unbound_value("/my_galaxy_instance/my/unbound/secret", "hello unbound", OLDEST_DATABASE_KEY)
+        assert self.vault.read_secret("my/unbound/secret") == "hello unbound"
+
+    def test_unbound_value_refused_when_not_allowed(self):
+        self._write_unbound_value("/my_galaxy_instance/my/unbound/secret", "hello unbound", OLDEST_DATABASE_KEY)
+        inner = self._database_vault()
+        inner.allow_unbound_values = False
+        with self.assertRaises(InvalidVaultValueException):
+            self.vault.read_secret("my/unbound/secret")
+
+    def test_reencrypt_binds_and_rotates(self):
+        self._write_unbound_value("/my_galaxy_instance/my/unbound/secret", "hello unbound", OLDEST_DATABASE_KEY)
+        self.vault.write_secret("my/bound/secret", "hello bound")
+
+        # The rotated configuration puts a new key first and keeps the old ones for reading.
+        self.app.config.vault_config_file = VAULT_CONF_DATABASE_ROTATED  # type: ignore[attr-defined]
+        rotated = VaultFactory.from_app(self.app)
+        rotated_inner = self._database_vault(rotated)
+        assert rotated.read_secret("my/unbound/secret") == "hello unbound"
+        assert rotated.read_secret("my/bound/secret") == "hello bound"
+
+        assert rotated_inner.reencrypt_secrets() == 2
+
+        # Only the new key, and no unbound values, are needed after re-encrypting.
+        new_key_only = DatabaseVault(
+            rotated_inner.sa_session, {"encryption_keys": [NEWEST_DATABASE_KEY], "allow_unbound_values": False}
+        )
+        assert new_key_only.read_secret("/my_galaxy_instance/my/unbound/secret") == "hello unbound"
+        assert new_key_only.read_secret("/my_galaxy_instance/my/bound/secret") == "hello bound"
+
+    def test_reencrypt_refuses_moved_value(self):
+        self.vault.write_secret("my/first/secret", "first")
+        self.vault.write_secret("my/second/secret", "second")
+        inner = self._database_vault()
+        first = inner._get_vault_value("/my_galaxy_instance/my/first/secret")
+        second = inner._get_vault_value("/my_galaxy_instance/my/second/secret")
+        first_token = first.value
+        second.value = first_token
+        inner.sa_session.commit()
+
+        with self.assertRaises(InvalidVaultValueException):
+            inner.reencrypt_secrets()
+        # The first value, re-encrypted before the second was refused, was not committed.
+        inner.sa_session.expire_all()
+        assert inner._get_vault_value("/my_galaxy_instance/my/first/secret").value == first_token
 
 
 def _make_mocked_hashicorp_vault() -> HashicorpVault:
