@@ -736,6 +736,42 @@ class TestToolsApi(ApiTestCase, TestsTools):
                 else:
                     assert entry.get("map_over_type") == "paired", entry
 
+    @skip_without_tool("multi_data_param")
+    def test_build_multiple_data_options_offer_a_sample_sheet_like_a_list(self):
+        with self.dataset_populator.test_history() as history_id:
+            list_hdca = self._create_hdca(history_id, "list")
+            elements = [
+                {
+                    "src": "url",
+                    "url": self.dataset_populator.base64_url_for_string(f"{i}\n"),
+                    "name": f"s{i}",
+                    "ext": "txt",
+                }
+                for i in range(2)
+            ]
+            response = self.dataset_populator.fetch(
+                {
+                    "history_id": history_id,
+                    "targets": [
+                        {
+                            "destination": {"type": "hdca"},
+                            "collection_type": "sample_sheet",
+                            "name": "sheet",
+                            "column_definitions": [{"name": "replicate", "type": "int", "optional": False}],
+                            "rows": {"s0": [1], "s1": [2]},
+                            "elements": elements,
+                        }
+                    ],
+                }
+            )
+            sheet_hdca = self.dataset_collection_populator.wait_for_fetched_collection(response)
+            self.dataset_populator.wait_for_history(history_id, assert_ok=True)
+
+            f1 = self._build_tool_param("multi_data_param", history_id)
+
+            returned_ids = {entry["id"] for entry in f1["options"]["hdca"]}
+            assert {list_hdca["id"], sheet_hdca["id"]} <= returned_ids, f1["options"]["hdca"]
+
     @skip_without_tool("collection_paired_test")
     def test_build_collection_options_pagination_preserves_interleaved_order(self):
         """Pagination must return contiguous slices of the same merged
