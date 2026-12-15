@@ -20,30 +20,17 @@ from typing import (
 import yaml
 from yaml.scanner import ScannerError
 
-from galaxy.util import requests
-from galaxy.util.path import StrPath
-
-Template: Callable[[str], Any] | None
-UndefinedError: type[Exception]
-try:
-    from jinja2 import Template as _JinjaTemplate
-    from jinja2.exceptions import UndefinedError as _JinjaUndefinedError
-except ImportError:
-    Template = None
-    UndefinedError = Exception
-else:
-    Template = _JinjaTemplate
-    UndefinedError = _JinjaUndefinedError
-
 from galaxy.tool_util.deps.conda_util import (
     best_search_result,
     CondaTarget,
 )
 from galaxy.util import (
     check_github_api_response_rate_limit,
+    requests,
     unicodify,
 )
 from galaxy.util.commands import argv_to_str
+from galaxy.util.path import StrPath
 from .mulled_build import conda_platform
 from .util import (
     CondaInDockerContext,
@@ -61,8 +48,11 @@ def get_commands_from_yaml(yaml_content: bytes) -> dict[str, Any] | None:
     """
     Parse tests from Conda's meta.yaml file contents
     """
-    if Template is None:
-        raise Exception(INSTALL_JINJA_EXCEPTION)
+    try:
+        from jinja2 import Template
+        from jinja2.exceptions import UndefinedError
+    except ImportError as exc:
+        raise Exception(INSTALL_JINJA_EXCEPTION) from exc
     package_tests = {}
 
     try:
