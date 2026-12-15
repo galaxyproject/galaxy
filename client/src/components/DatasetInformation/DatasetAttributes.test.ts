@@ -236,6 +236,39 @@ describe("DatasetAttributes", () => {
         },
     );
 
+    it("offers the options that waited once the running jobs reading the dataset finish, ignoring paused ones", async () => {
+        const wrapper = await mountDatasetAttributes({
+            in_use: true,
+            job_output_ids: ["running_job_output_id", "paused_job_output_id"],
+            metadata_disable: true,
+        });
+        const datasetStore = useDatasetStore();
+        const setDatasetStates = (states: Record<string, string>) =>
+            datasetStore.saveDatasets(
+                Object.entries(states).map(
+                    ([id, state]) =>
+                        ({ id, history_content_type: "dataset", state }) as unknown as HistoryContentItemBase,
+                ),
+            );
+        setDatasetStates({ running_job_output_id: "running", paused_job_output_id: "paused" });
+        await flushPromises();
+        server.use(
+            http.untyped.get("/dataset/get_edit", () =>
+                HttpResponse.json({
+                    attribute_inputs: [{ name: "attribute_text", type: "text" }],
+                    datatype_inputs: [{ name: "datatype_text", type: "text" }],
+                    permission_inputs: [{ name: "permission_text", type: "text" }],
+                    in_use: false,
+                }),
+            ),
+        );
+
+        setDatasetStates({ running_job_output_id: "ok" });
+        await flushPromises();
+
+        expect(wrapper.find(".dataset-attributes-in-use").exists()).toBe(false);
+    });
+
     it("takes saved attribute values as loaded, so values the job sets after the save are shown", async () => {
         const wrapper = await mountDatasetAttributes({
             attribute_inputs: [{ name: "info_text", type: "text", value: "info at load" }],

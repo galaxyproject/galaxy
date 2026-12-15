@@ -7144,6 +7144,27 @@ class HistoryDatasetAssociation(DatasetInstance, HasTags, UsesAnnotations, HasNa
             rval[f"metadata_{name}"] = val
         return rval
 
+    def outputs_of_jobs_reading(self) -> list[int]:
+        """Return the id of one output of each job in this dataset's history that keeps it locked by reading it.
+
+        The dataset edit form follows these outputs in the history to tell when the jobs finish.
+        """
+        stmt = (
+            select(func.min(JobToOutputDatasetAssociation.dataset_id))
+            .join(
+                JobToInputDatasetAssociation,
+                JobToInputDatasetAssociation.job_id == JobToOutputDatasetAssociation.job_id,
+            )
+            .join(Job, Job.id == JobToOutputDatasetAssociation.job_id)
+            .where(
+                JobToInputDatasetAssociation.dataset_id == self.id,
+                Job.history_id == self.history_id,
+                Job.locks_metadata_clause(Job.metadata_editable_input_states),
+            )
+            .group_by(JobToOutputDatasetAssociation.job_id)
+        )
+        return list(required_object_session(self).scalars(stmt))
+
     def unpause_dependent_jobs(self, jobs=None):
         if self.state == self.states.PAUSED:
             self.state = self.states.NEW

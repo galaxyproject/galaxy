@@ -161,10 +161,11 @@ async function reloadKeepingAttributeEdits() {
     }
 }
 
+// A paused job still runs once resumed, so it keeps its outputs locked; jobs reading the dataset read it only then.
 const JOB_UNFINISHED_STATES = [...NON_TERMINAL_DATASET_STATES, "paused"];
 
-function isJobFinished(datasetState?: string) {
-    return datasetState !== undefined && !JOB_UNFINISHED_STATES.includes(datasetState);
+function isJobFinished(datasetState?: string, unfinishedStates = JOB_UNFINISHED_STATES) {
+    return datasetState !== undefined && !unfinishedStates.includes(datasetState);
 }
 
 // The history keeps the dataset's state up to date; once its job finishes, the options waiting for it are offered.
@@ -177,10 +178,13 @@ watch(datasetState, (state, previousState) => {
 });
 
 // Jobs reading the dataset are followed through one of their outputs, as the history only updates datasets.
-// Outputs in another history aren't updated, so the form then waits for a page reload.
+// The server lists only jobs in the dataset's history; for jobs in other histories the form waits for a page reload.
 const jobsReadingDatasetFinished = computed(() => {
     const outputIds: string[] = datasetAttributes.value["job_output_ids"] ?? [];
-    return outputIds.length > 0 && outputIds.every((id) => isJobFinished(datasetStore.storedDatasets[id]?.state));
+    return (
+        outputIds.length > 0 &&
+        outputIds.every((id) => isJobFinished(datasetStore.storedDatasets[id]?.state, NON_TERMINAL_DATASET_STATES))
+    );
 });
 
 watch(jobsReadingDatasetFinished, (finished) => {
