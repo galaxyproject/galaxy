@@ -1682,7 +1682,8 @@ class InputParameterModule(WorkflowModule):
         input_param = self.get_runtime_inputs(self)["input"]
         # TODO: raise DelayedWorkflowEvaluation if replacement not ready ? Need test
         try:
-            if not isinstance(
+            is_unset_optional = input_value is NO_REPLACEMENT and input_param.optional
+            if not is_unset_optional and not isinstance(
                 input_value,
                 (
                     model.DatasetInstance,
@@ -1699,7 +1700,7 @@ class InputParameterModule(WorkflowModule):
             raise FailWorkflowEvaluation(
                 why=InvocationFailureWorkflowParameterInvalid(
                     reason=FailureReason.workflow_parameter_invalid,
-                    workflow_step_id=invocation_step.workflow_step_id,
+                    workflow_step_id=invocation_step.workflow_step.id,
                     details=str(e),
                 )
             )
