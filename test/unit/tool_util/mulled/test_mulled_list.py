@@ -23,13 +23,13 @@ from ..util import external_dependency_management
 @external_dependency_management
 @skip_if_galaxy_depot_down
 @skip_on_network_error
-def test_get_singularity_containers():
+def test_get_singularity_containers() -> None:
     lst = get_singularity_containers()
     assert "aragorn:1.2.36--1" in lst
     assert "znc:latest" not in lst
 
 
-def test_get_missing_containers():
+def test_get_missing_containers() -> None:
     test_dir = tempfile.mkdtemp()
     try:
         exclude_list = os.path.join(test_dir, "blocklist.txt")
@@ -43,7 +43,7 @@ def test_get_missing_containers():
         shutil.rmtree(test_dir)
 
 
-def test_get_missing_envs():
+def test_get_missing_envs() -> None:
     test_dir = tempfile.mkdtemp()
     try:
         exclude_list = os.path.join(test_dir, "blocklist.txt")

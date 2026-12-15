@@ -11,8 +11,10 @@ from collections.abc import (
     Callable,
     Iterable,
 )
+from types import TracebackType
 from typing import (
     Any,
+    cast,
     Literal,
     NamedTuple,
     Optional,
@@ -130,8 +132,7 @@ def quay_repository(namespace: str, pkg_name: str, session: Session | None = Non
         session = requests.Session()
     response = session.get(url, timeout=MULLED_SOCKET_TIMEOUT)
     response.raise_for_status()
-    data = response.json()
-    return data
+    return cast(dict[str, Any], response.json())
 
 
 def quay_repositories(namespace: str) -> list[str]:
@@ -200,19 +201,20 @@ def mulled_tags_for(
             return []
 
     cache_key = TAG_CACHE_KEY
+    cache_store: Any = collections.defaultdict(dict)
     if resolution_cache is not None:
         if resolution_cache.mulled_resolution_cache is not None:
             # Use persistent cache if possible. Since tags query is lightweight use a relatively short expiry time.
-            resolution_cache = resolution_cache.mulled_resolution_cache._get_cache(
-                "mulled_tag_cache", {"expire": expire}
-            )
-        assert resolution_cache is not None
-        if cache_key not in resolution_cache:
-            resolution_cache[cache_key] = collections.defaultdict(dict)
-        tag_cache = resolution_cache.get(cache_key)
+            cache_store = resolution_cache.mulled_resolution_cache._get_cache("mulled_tag_cache", {"expire": expire})
+        else:
+            cache_store = resolution_cache
+        if cache_key not in cache_store:
+            cache_store[cache_key] = collections.defaultdict(dict)
+        tag_cache: dict[str, dict[str, list[str]]] = cast(dict[str, dict[str, list[str]]], cache_store.get(cache_key))
     else:
         tag_cache = collections.defaultdict(dict)
 
+    tags: list[str] = []
     tags_cached = False
     try:
         tags = tag_cache[namespace][image]
@@ -227,7 +229,7 @@ def mulled_tags_for(
             # File-backed Beaker caches do not persist mutations made to a
             # previously retrieved value. Reassign it so subsequent resolver
             # requests (and Galaxy test applications) can reuse the response.
-            resolution_cache[cache_key] = tag_cache
+            cache_store[cache_key] = tag_cache
 
     if tag_prefix is not None:
         tags = [t for t in tags if t.startswith(tag_prefix)]
@@ -539,10 +541,12 @@ def get_files_from_conda_package(url: str, filepaths: Iterable[str]) -> dict[str
             stream = stream_conda_info(url)
         except FileNotFoundError:
             stream = stream_conda_info_from_url(url, session=session)
-        ret = {}
+        ret: dict[str, bytes] = {}
         for tar, member in stream:
             if member.name in filepaths:
-                ret[member.name] = tar.extractfile(member).read()
+                extracted = tar.extractfile(member)
+                if extracted is not None:
+                    ret[member.name] = extracted.read()
         return ret
 
 
@@ -575,7 +579,12 @@ class PrintProgress:
         self.thread.start()
         return self
 
-    def __exit__(self, exc_type, exc_val, exc_tb) -> None:
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc_val: BaseException | None,
+        exc_tb: TracebackType | None,
+    ) -> None:
         self.stop.set()
         self.thread.join()
 

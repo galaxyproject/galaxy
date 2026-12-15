@@ -8,22 +8,30 @@ A shallow search (default for singularity and conda generation scripts) just che
 
 import json
 import logging
-import os.path
+from collections.abc import Callable
 from pathlib import Path
 from typing import (
     Any,
+    TypeVar,
 )
 
 import yaml
+from yaml.scanner import ScannerError
 
 from galaxy.util import requests
+from galaxy.util.path import StrPath
 
+Template: Callable[[str], Any] | None
+UndefinedError: type[Exception]
 try:
-    from jinja2 import Template
-    from jinja2.exceptions import UndefinedError
+    from jinja2 import Template as _JinjaTemplate
+    from jinja2.exceptions import UndefinedError as _JinjaUndefinedError
 except ImportError:
-    Template = None  # type: ignore[assignment,misc]
-    UndefinedError = Exception  # type: ignore[assignment,misc]
+    Template = None
+    UndefinedError = Exception
+else:
+    Template = _JinjaTemplate
+    UndefinedError = _JinjaUndefinedError
 
 from galaxy.tool_util.deps.conda_util import (
     best_search_result,
@@ -58,7 +66,7 @@ def get_commands_from_yaml(yaml_content: bytes) -> dict[str, Any] | None:
     try:
         # we expect to get an input in bytes, so first decode to string; run the file through the jinja processing; load as yaml
         meta_yaml = yaml.safe_load(Template(yaml_content.decode("utf-8")).render())
-    except (yaml.scanner.ScannerError, UndefinedError) as e:  # what about things like {{ compiler('cxx') }}
+    except (ScannerError, UndefinedError) as e:  # what about things like {{ compiler('cxx') }}
         logging.info(e, exc_info=True)
         return None
     try:
@@ -91,12 +99,13 @@ def get_commands_from_yaml(yaml_content: bytes) -> dict[str, Any] | None:
     return package_tests
 
 
-def get_run_test(file: str) -> dict[str, Any]:
+def get_run_test(file: str | bytes) -> dict[str, Any]:
     r"""
     Get tests from a run_test.sh file
     """
     package_tests = {}
-    package_tests["commands"] = [file.replace("\n", " && ")]
+    content = unicodify(file) if isinstance(file, bytes) else file
+    package_tests["commands"] = [content.replace("\n", " && ")]
     return package_tests
 
 
@@ -155,12 +164,14 @@ def find_anaconda_download_url(
     return None
 
 
-def open_recipe_file(file, recipes_path=None, github_repo="bioconda/bioconda-recipes"):
+def open_recipe_file(
+    file: str, recipes_path: StrPath | None = None, github_repo: str = "bioconda/bioconda-recipes"
+) -> bytes:
     """
-    Open a file at a particular location and return contents as string
+    Open a file at a particular location and return its contents as bytes.
     """
     if recipes_path:
-        return open(os.path.join(recipes_path, file)).read()
+        return (Path(recipes_path) / file).read_bytes()
     else:  # if no clone of the repo is available locally, download from GitHub
         r = requests.get(
             f"https://raw.githubusercontent.com/{github_repo}/master/{file}",
@@ -172,14 +183,17 @@ def open_recipe_file(file, recipes_path=None, github_repo="bioconda/bioconda-rec
             return r.content
 
 
-def get_alternative_versions(filepath, filename, recipes_path=None, github_repo="bioconda/bioconda-recipes"):
+def get_alternative_versions(
+    filepath: str, filename: str, recipes_path: StrPath | None = None, github_repo: str = "bioconda/bioconda-recipes"
+) -> list[str]:
     """
     Return files that match ``filepath/*/filename`` in the bioconda-recipes repository
     """
     if recipes_path:
-        return [str(p.relative_to(recipes_path)) for p in Path(recipes_path).glob(f"{filepath}/*/{filename}")]
+        root = Path(recipes_path)
+        return [str(p.relative_to(root)) for p in root.glob(f"{filepath}/*/{filename}")]
     # else use the GitHub API:
-    versions = []
+    versions: list[str] = []
     r = requests.get(
         f"https://api.github.com/repos/{github_repo}/contents/{filepath}",
         timeout=MULLED_SOCKET_TIMEOUT,
@@ -199,7 +213,19 @@ def get_alternative_versions(filepath, filename, recipes_path=None, github_repo=
     return versions
 
 
-def try_a_func(func1, func2, param, container):
+_T = TypeVar("_T")
+
+
+def _identity(value: _T) -> _T:
+    return value
+
+
+def try_a_func(
+    func1: Callable[..., dict[str, Any] | None],
+    func2: Callable[..., Any],
+    param: tuple[Any, ...],
+    container: str,
+) -> dict[str, Any] | None:
     """
     Try to perform a function (or actually a combination of two functions: first getting the file and then processing it)
     """
@@ -210,6 +236,7 @@ def try_a_func(func1, func2, param, container):
     if result:
         result["container"] = container
         return result
+    return None
 
 
 def deep_test_search(
@@ -229,7 +256,7 @@ def deep_test_search(
     name = name_tuple[0]
     version = name_tuple[1]
     build = name_tuple[2] if len(name_tuple) == 3 else None
-    for f in [
+    searches: list[tuple[Callable[..., dict[str, Any] | None], Callable[..., Any], tuple[Any, ...], str]] = [
         (
             get_commands_from_yaml,
             open_recipe_file,
@@ -250,8 +277,9 @@ def deep_test_search(
         ),
         (get_run_test, open_recipe_file, (f"recipes/{name}/run_test.sh", recipes_path, github_repo), container),
         (get_test_from_anaconda, get_anaconda_url, (container, anaconda_channel, conda_platform_str), container),
-    ]:
-        result = try_a_func(*f)
+    ]
+    for search in searches:
+        result = try_a_func(*search)
         if result:
             return result
 
@@ -272,7 +300,7 @@ def deep_test_search(
     url = find_anaconda_download_url(
         name, version, build=build, anaconda_channel=anaconda_channel, conda_platform_str=conda_platform_str
     )
-    result = try_a_func(get_test_from_anaconda, lambda x: x, (url,), container)
+    result = try_a_func(get_test_from_anaconda, _identity, (url,), container)
     if result:
         return result
 

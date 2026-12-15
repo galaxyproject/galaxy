@@ -1,0 +1,33 @@
+# Pyrefly configuration scoped to mulled while it is being modernized.
+#
+# Galaxy's main type-checking gate remains mypy. This config exists so agents
+# can run a fast, strict check on the mulled implementation before replacing
+# involucro. Once other parts of Galaxy migrate to pyrefly, this can be expanded
+# (or converted to sub-configs) without relaxing mulled.
+project-includes = [
+    "lib/galaxy/tool_util/deps/mulled/**",
+    "lib/galaxy/tool_util/deps/container_resolvers/mulled.py",
+    "test/unit/tool_util/mulled/**",
+    "test/unit/tool_util/test_container_resolution.py",
+]
+project-excludes = [
+    "lib/tool_shed/test/test_data/repos",
+    "test/functional/tools/cwl_tools",
+]
+
+# Resolve Galaxy and the package-local test helpers without relying on implicit
+# namespace-package heuristics from the editable install.
+search-path = ["lib", "test/unit"]
+python-platform = "linux"
+python-version = "3.11"
+
+preset = "strict"
+
+[errors]
+# `strict` does not enable these annotation-completeness checks by default.
+# Keep mulled under the same strict expectations as new mypy-checked code.
+unannotated-return = "error"
+no-any-return = "error"
+unused-type-ignore = "error"
+untyped-function-decorator = "error"
+untyped-class-decorator = "error"

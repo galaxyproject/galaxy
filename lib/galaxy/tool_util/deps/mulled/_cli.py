@@ -1,11 +1,12 @@
 """CLI helpers for mulled command-line tools."""
 
 import argparse
+from typing import Any
 
 
-def arg_parser(argv, globals):
+def arg_parser(argv: list[str] | None, globals: dict[str, Any]) -> argparse.ArgumentParser:
     """Build an argparser for this CLI tool."""
-    doc = globals["__doc__"]
+    doc: str = globals["__doc__"]
     description, epilog = doc.split("\n", 1)
     parser = argparse.ArgumentParser(
         description=description,

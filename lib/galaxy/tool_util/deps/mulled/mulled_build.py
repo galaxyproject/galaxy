@@ -19,17 +19,19 @@ import stat
 import string
 import subprocess
 import sys
+from argparse import ArgumentParser
 from collections.abc import (
     Callable,
     Iterable,
+    Iterator,
 )
 from sys import platform as _platform
 from typing import (
     Any,
+    cast,
     Literal,
     NoReturn,
     Optional,
-    TYPE_CHECKING,
 )
 
 import yaml
@@ -47,6 +49,7 @@ from galaxy.util import (
     safe_makedirs,
     unicodify,
 )
+from galaxy.util.path import StrPath
 from ._cli import arg_parser
 from .util import (
     build_target,
@@ -62,9 +65,6 @@ from .util import (
     v2_image_name,
 )
 from ..conda_compat import MetaData
-
-if TYPE_CHECKING:
-    from galaxy.util.path import StrPath
 
 log = logging.getLogger(__name__)
 
@@ -125,7 +125,7 @@ From: %(base_image)s
 """
 
 
-def involucro_link():
+def involucro_link() -> str:
     url_start = f"https://github.com/involucro/involucro/releases/download/v{INVOLUCRO_VERSION}/"
     if IS_OS_X:
         url = f"{url_start}involucro.darwin"
@@ -143,17 +143,17 @@ def involucro_link():
     return url
 
 
-def get_tests(args, pkg_path):
+def get_tests(args: Any, pkg_path: str) -> str:
     """Extract test cases given a recipe's meta.yaml file."""
     recipes_dir = args.recipes_dir
 
-    tests = []
+    tests: list[str] = []
     input_dir = os.path.dirname(os.path.join(recipes_dir, pkg_path))
     recipe_meta = MetaData(input_dir)
 
-    tests_commands = recipe_meta.get_value("test/commands")
-    tests_imports = recipe_meta.get_value("test/imports")
-    requirements = recipe_meta.get_value("requirements/run")
+    tests_commands: list[str] | None = recipe_meta.get_value("test/commands")
+    tests_imports: list[str] | None = recipe_meta.get_value("test/imports")
+    requirements: list[str] = cast(list[str], recipe_meta.get_value("requirements/run") or [])
 
     if tests_imports or tests_commands:
         if tests_commands:
@@ -163,21 +163,21 @@ def get_tests(args, pkg_path):
         elif tests_imports and ("perl" in requirements or "perl-threaded" in requirements):
             tests.append(" && ".join(f"""perl -e "use {imp};\"""" for imp in tests_imports))
 
-    tests = " && ".join(tests)
-    tests = tests.replace("$R ", "Rscript ")
-    return tests
+    tests_string = " && ".join(tests)
+    tests_string = tests_string.replace("$R ", "Rscript ")
+    return tests_string
 
 
-def get_pkg_name(args, pkg_path):
+def get_pkg_name(args: Any, pkg_path: str) -> str:
     """Extract the package name from a given meta.yaml file."""
     recipes_dir = args.recipes_dir
 
     input_dir = os.path.dirname(os.path.join(recipes_dir, pkg_path))
     recipe_meta = MetaData(input_dir)
-    return recipe_meta.get_value("package/name")
+    return cast(str, recipe_meta.get_value("package/name"))
 
 
-def get_affected_packages(args):
+def get_affected_packages(args: Any) -> Iterator[tuple[str, str]]:
     """Return a list of all meta.yaml file that where modified/created recently.
 
     Length of time to check for indicated by the ``hours`` parameter.
@@ -192,10 +192,11 @@ def get_affected_packages(args):
             yield (get_pkg_name(args, pkg), get_tests(args, pkg))
 
 
-def conda_versions(pkg_name, file_name):
+def conda_versions(pkg_name: str, file_name: StrPath) -> list[str]:
     """Return all conda version strings for a specified package name."""
-    j = json.load(open(file_name))
-    ret = []
+    with open(file_name) as fh:
+        j = json.load(fh)
+    ret: list[str] = []
     for pkg in j["packages"].values():
         if pkg["name"] == pkg_name:
             ret.append(f"{pkg['version']}--{pkg['build']}")
@@ -328,7 +329,7 @@ def mull_targets(
     oauth_token: str | None = None,
     hash_func: Literal["v1", "v2"] = "v2",
     singularity: bool = False,
-    singularity_image_dir: "StrPath" = "singularity_import",
+    singularity_image_dir: StrPath = "singularity_import",
     base_image: str | None = None,
     determine_base_image: bool = True,
     invfile: str = INVFILE,
@@ -486,13 +487,15 @@ def mull_targets(
     return ret
 
 
-def context_from_args(args):
+def context_from_args(args: Any) -> "InvolucroContext":
     verbose = "2" if not args.verbose else "3"
     return InvolucroContext(involucro_bin=args.involucro_path, verbose=verbose)
 
 
 class InvolucroContext(installable.InstallableContext):
-    installable_description = "Involucro"
+    @property
+    def installable_description(self) -> str:
+        return "Involucro"
 
     def __init__(
         self,
@@ -533,22 +536,22 @@ class InvolucroContext(installable.InstallableContext):
                 shutil.rmtree("./build")
         return res
 
-    def is_installed(self):
+    def is_installed(self) -> bool:
         return os.path.exists(self.involucro_bin)
 
-    def can_install(self):
+    def can_install(self) -> bool:
         return True
 
     @property
-    def parent_path(self):
+    def parent_path(self) -> str:
         return os.path.dirname(os.path.abspath(self.involucro_bin))
 
 
-def ensure_installed(involucro_context, auto_init):
+def ensure_installed(involucro_context: InvolucroContext, auto_init: bool) -> bool:
     return installable.ensure_installed(involucro_context, install_involucro, auto_init)
 
 
-def install_involucro(involucro_context):
+def install_involucro(involucro_context: InvolucroContext) -> int:
     install_path = os.path.abspath(involucro_context.involucro_bin)
     involucro_context.involucro_bin = install_path
 
@@ -565,7 +568,7 @@ def install_involucro(involucro_context):
         return 1
 
 
-def add_build_arguments(parser):
+def add_build_arguments(parser: ArgumentParser) -> None:
     """Base arguments describing how to 'mull'."""
     parser.add_argument(
         "--involucro-path",
@@ -639,7 +642,7 @@ def add_build_arguments(parser):
     parser.add_argument("--hash", dest="hash", choices=["v1", "v2"], default="v2")
 
 
-def add_single_image_arguments(parser):
+def add_single_image_arguments(parser: ArgumentParser) -> None:
     parser.add_argument(
         "--name-override",
         dest="name_override",
@@ -667,8 +670,8 @@ def target_str_to_targets(targets_raw: str) -> list[CondaTarget]:
         return [parse_target(_) for _ in targets_raw.split(",")]
 
 
-def args_to_mull_targets_kwds(args):
-    kwds = {}
+def args_to_mull_targets_kwds(args: Any) -> dict[str, Any]:
+    kwds: dict[str, Any] = {}
     if hasattr(args, "image_build"):
         kwds["image_build"] = args.image_build
     if hasattr(args, "name_override"):
@@ -717,7 +720,7 @@ def args_to_mull_targets_kwds(args):
     return kwds
 
 
-def main(argv=None) -> NoReturn:
+def main(argv: list[str] | None = None) -> NoReturn:
     """Main entry-point for the CLI tool."""
     parser = arg_parser(argv, globals())
     add_build_arguments(parser)

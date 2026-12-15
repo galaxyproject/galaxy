@@ -14,6 +14,7 @@ Build all recipes discovered in tsv files in a single directory.
 
 import sys
 from collections.abc import (
+    Iterable,
     Iterator,
     Sequence,
 )
@@ -24,6 +25,7 @@ from typing import (
 )
 
 from galaxy.tool_util.deps.conda_util import CondaTarget
+from galaxy.util.path import StrPath
 from ._cli import arg_parser
 from .mulled_build import (
     add_build_arguments,
@@ -45,7 +47,7 @@ class Target:
     base_image: str | None
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> None:
     """Main entry-point for the CLI tool."""
     parser = arg_parser(argv, globals())
     add_build_arguments(parser)
@@ -73,13 +75,14 @@ def main(argv=None):
             sys.exit(ret)
 
 
-def generate_targets(target_source) -> Iterator[Target]:
+def generate_targets(target_source: StrPath) -> Iterator[Target]:
     """Generate all targets from TSV files in specified file or directory."""
-    target_source = Path(target_source).resolve()
-    if target_source.is_dir():
-        target_source_files = target_source.glob("*.tsv")
+    resolved_source = Path(target_source).resolve()
+    target_source_files: Iterable[Path]
+    if resolved_source.is_dir():
+        target_source_files = resolved_source.glob("*.tsv")
     else:
-        target_source_files = [target_source]
+        target_source_files = [resolved_source]
 
     for target_source_file in target_source_files:
         # If no headers are defined we use the 4 default fields in the order

@@ -43,7 +43,7 @@ def _mulled_hash(hash_type: HashType, targets_str: str) -> str:
     return v2_image_name(targets)
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> None:
     """Main entry-point for the CLI tool."""
     parser = arg_parser(argv, globals())
     parser.add_argument(

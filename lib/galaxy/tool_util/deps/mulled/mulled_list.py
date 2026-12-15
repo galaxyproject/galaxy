@@ -5,17 +5,20 @@ import logging
 from html.parser import HTMLParser
 from pathlib import Path
 
+from typing_extensions import override
+
 from galaxy.util import requests
+from galaxy.util.path import StrPath
 from .util import MULLED_SOCKET_TIMEOUT
 
 QUAY_API_ENDPOINT = "https://quay.io/api/v1/repository"
 
 
-def get_quay_containers(repository="biocontainers"):
+def get_quay_containers(repository: str = "biocontainers") -> list[str]:
     """
     Get all quay containers in the biocontainers repo
     """
-    containers = []
+    containers: list[str] = []
 
     repos_parameters = {"public": "true", "namespace": repository}
     repos_headers = {"Accept-encoding": "gzip", "Accept": "application/json"}
@@ -33,20 +36,21 @@ def get_quay_containers(repository="biocontainers"):
     return containers
 
 
-def get_singularity_containers():
+def get_singularity_containers() -> list[str]:
     """
     Get all existing singularity containers from "https://depot.galaxyproject.org/singularity/"
     """
 
     class GetContainerNames(HTMLParser):  # small parser which gets list of containers
-        def __init__(self):
+        def __init__(self) -> None:
             HTMLParser.__init__(self)
-            self.containers = []
+            self.containers: list[str] = []
 
-        def handle_starttag(self, tag, attrs):
+        @override
+        def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
             try:
                 for attr in attrs:
-                    if attr[0] == "href" and attr[1] != "../":
+                    if attr[0] == "href" and attr[1] is not None and attr[1] != "../":
                         self.containers.append(attr[1].replace("%3A", ":"))
             except IndexError:
                 pass
@@ -57,29 +61,31 @@ def get_singularity_containers():
     return parser.containers
 
 
-def get_conda_envs(filepath):
+def get_conda_envs(filepath: StrPath) -> list[str]:
     """
     Get list of already existing envs
     """
     return [p.name.split("__")[-1].replace("@", ":") for p in Path(filepath).iterdir()]
 
 
-def get_missing_containers(quay_list, singularity_list, blocklist_file=None):
+def get_missing_containers(
+    quay_list: list[str], singularity_list: list[str], blocklist_file: StrPath | None = None
+) -> list[str]:
     r"""
     Return list of quay containers that do not exist as singularity containers. Files stored in a blocklist will be ignored
     """
-    blocklist = []
+    blocklist: list[str] = []
     if blocklist_file:
         with open(blocklist_file) as fh:
             blocklist = fh.read().split("\n")
     return [n for n in quay_list if n not in singularity_list and n not in blocklist]
 
 
-def get_missing_envs(quay_list, conda_list, blocklist_file=None):
+def get_missing_envs(quay_list: list[str], conda_list: list[str], blocklist_file: StrPath | None = None) -> list[str]:
     r"""
     Compares list of conda envs and docker containers and returns missing conda envs
     """
-    blocklist = []
+    blocklist: list[str] = []
     if blocklist_file:
         with open(blocklist_file) as fh:
             blocklist = fh.read().split("\n")
@@ -87,7 +93,7 @@ def get_missing_envs(quay_list, conda_list, blocklist_file=None):
     return [n for n in quay_list if n.split("--")[0] not in conda_list and n.split("--")[0] not in blocklist]
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(
         description="Returns list of Docker containers in the quay.io biocontainers repository."
     )

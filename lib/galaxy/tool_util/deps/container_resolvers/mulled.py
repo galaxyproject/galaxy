@@ -16,12 +16,14 @@ from collections.abc import (
 from shutil import which
 from typing import (
     Any,
+    cast,
     Literal,
     NamedTuple,
     TYPE_CHECKING,
 )
 
 from requests import Session
+from typing_extensions import override
 
 from galaxy.util import (
     safe_makedirs,
@@ -232,7 +234,7 @@ class DirMtimeCacheDirectory(CacheDirectory):
 
     cacher_type = "dir_mtime"
 
-    def __init__(self, path: str, **kwargs):
+    def __init__(self, path: str, **kwargs: Any) -> None:
         super().__init__(path, **kwargs)
         self._listing = _shared_dir_mtime_listing(self.path, self.hash_func)
 
@@ -464,7 +466,7 @@ def targets_to_mulled_name(
     def cached_name(cache_key: str) -> str | None:
         if mulled_resolution_cache:
             try:
-                return mulled_resolution_cache.get(cache_key)
+                return cast(str | None, mulled_resolution_cache.get(cache_key))
             except KeyError:
                 return None
         return None
@@ -503,7 +505,7 @@ class CliContainerResolver(ContainerResolver):
     container_type = "docker"
     cli = "docker"
 
-    def __init__(self, app_info: "AppInfo", **kwargs) -> None:
+    def __init__(self, app_info: "AppInfo", **kwargs: Any) -> None:
         super().__init__(app_info=app_info, **kwargs)
         self._cli_available = bool(which(self.cli))
 
@@ -524,7 +526,7 @@ class SingularityCliContainerResolver(CliContainerResolver):
     container_type = "singularity"
     cli = "singularity"
 
-    def __init__(self, app_info: "AppInfo", hash_func: Literal["v1", "v2"] = "v2", **kwargs) -> None:
+    def __init__(self, app_info: "AppInfo", hash_func: Literal["v1", "v2"] = "v2", **kwargs: Any) -> None:
         super().__init__(app_info=app_info, **kwargs)
         self.hash_func = hash_func
         self.cache_directory_cacher_type = kwargs.get("cache_directory_cacher_type")
@@ -542,14 +544,18 @@ class CachedMulledDockerContainerResolver(CliContainerResolver):
     shell = "/bin/bash"
 
     def __init__(
-        self, app_info: "AppInfo", namespace: str = "biocontainers", hash_func: Literal["v1", "v2"] = "v2", **kwds
-    ):
+        self,
+        app_info: "AppInfo",
+        namespace: str = "biocontainers",
+        hash_func: Literal["v1", "v2"] = "v2",
+        **kwds: Any,
+    ) -> None:
         super().__init__(app_info=app_info, **kwds)
         self.namespace = namespace
         self.hash_func = hash_func
 
     def resolve(
-        self, enabled_container_types: TypingContainer[str], tool_info: "ToolInfo", **kwds
+        self, enabled_container_types: TypingContainer[str], tool_info: "ToolInfo", **kwds: Any
     ) -> ContainerDescription | None:
         if (
             not self.cli_available
@@ -565,7 +571,8 @@ class CachedMulledDockerContainerResolver(CliContainerResolver):
             targets, self.namespace, hash_func=self.hash_func, shell=self.shell, resolution_cache=resolution_cache
         )
 
-    def __str__(self):
+    @override
+    def __str__(self) -> str:
         return f"CachedMulledDockerContainerResolver[namespace={self.namespace}]"
 
 
@@ -574,7 +581,7 @@ class CachedMulledSingularityContainerResolver(SingularityCliContainerResolver):
     shell = "/bin/bash"
 
     def resolve(
-        self, enabled_container_types: TypingContainer[str], tool_info: "ToolInfo", **kwds
+        self, enabled_container_types: TypingContainer[str], tool_info: "ToolInfo", **kwds: Any
     ) -> ContainerDescription | None:
         if tool_info.requires_galaxy_python_environment or self.container_type not in enabled_container_types:
             return None
@@ -585,6 +592,7 @@ class CachedMulledSingularityContainerResolver(SingularityCliContainerResolver):
             targets, self.cache_directory, hash_func=self.hash_func, shell=self.shell
         )
 
+    @override
     def __str__(self) -> str:
         return f"CachedMulledSingularityContainerResolver[cache_directory={self.cache_directory.path}]"
 
@@ -602,7 +610,7 @@ class MulledDockerContainerResolver(CliContainerResolver):
         namespace: str = "biocontainers",
         hash_func: Literal["v1", "v2"] = "v2",
         auto_install: bool = True,
-        **kwds,
+        **kwds: Any,
     ) -> None:
         super().__init__(app_info=app_info, **kwds)
         self.namespace = namespace
@@ -642,7 +650,7 @@ class MulledDockerContainerResolver(CliContainerResolver):
         tool_info: "ToolInfo",
         install: bool = False,
         session: Session | None = None,
-        **kwds,
+        **kwds: Any,
     ) -> ContainerDescription | None:
         resolution_cache = kwds.get("resolution_cache")
         if tool_info.requires_galaxy_python_environment or self.container_type not in enabled_container_types:
@@ -677,7 +685,7 @@ class MulledDockerContainerResolver(CliContainerResolver):
                 hash_func=self.hash_func,
                 resolution_cache=resolution_cache,
             ):
-                destination_info = {}
+                destination_info: dict[str, Any] = {}
                 destination_for_container_type = kwds.get("destination_for_container_type")
                 if destination_for_container_type:
                     destination_info = destination_for_container_type(self.container_type)
@@ -702,6 +710,7 @@ class MulledDockerContainerResolver(CliContainerResolver):
                 )
         return container_description
 
+    @override
     def __str__(self) -> str:
         return f"MulledDockerContainerResolver[namespace={self.namespace}]"
 
@@ -716,12 +725,13 @@ class MulledSingularityContainerResolver(SingularityCliContainerResolver, Mulled
         hash_func: Literal["v1", "v2"] = "v2",
         namespace: str = "biocontainers",
         auto_install: bool = True,
-        **kwds,
+        **kwds: Any,
     ) -> None:
         super().__init__(app_info=app_info, hash_func=hash_func, **kwds)
         self.namespace = namespace
         self.auto_install = string_as_bool(auto_install)
 
+    @override
     def cached_container_description(
         self,
         targets: list[CondaTarget],
@@ -733,11 +743,13 @@ class MulledSingularityContainerResolver(SingularityCliContainerResolver, Mulled
             targets, cache_directory=self.cache_directory, hash_func=hash_func
         )
 
+    @override
     @property
     def can_list_containers(self) -> bool:
         # Only needs access to path, doesn't require CLI
         return True
 
+    @override
     def pull(self, container: Container) -> None:
         if self.cli_available:
             assert isinstance(container, SingularityContainer)
@@ -747,6 +759,7 @@ class MulledSingularityContainerResolver(SingularityCliContainerResolver, Mulled
             shell(cmds=cmds)
             self.cache_directory.invalidate_cache()
 
+    @override
     def __str__(self) -> str:
         return f"MulledSingularityContainerResolver[namespace={self.namespace}]"
 
@@ -764,7 +777,7 @@ class BuildMulledDockerContainerResolver(CliContainerResolver):
         namespace: str = "local",
         hash_func: Literal["v1", "v2"] = "v2",
         auto_install: bool = True,
-        **kwds,
+        **kwds: Any,
     ) -> None:
         super().__init__(app_info=app_info, **kwds)
         self._involucro_context_kwds = {"involucro_bin": self._get_config_option("involucro_path", None)}
@@ -785,7 +798,11 @@ class BuildMulledDockerContainerResolver(CliContainerResolver):
         self.enabled = ensure_installed(self.involucro_context, auto_init)
 
     def resolve(
-        self, enabled_container_types: TypingContainer[str], tool_info: "ToolInfo", install: bool = False, **kwds
+        self,
+        enabled_container_types: TypingContainer[str],
+        tool_info: "ToolInfo",
+        install: bool = False,
+        **kwds: Any,
     ) -> ContainerDescription | None:
         if tool_info.requires_galaxy_python_environment or self.container_type not in enabled_container_types:
             return None
@@ -798,6 +815,7 @@ class BuildMulledDockerContainerResolver(CliContainerResolver):
             mull_targets(targets, involucro_context=self.involucro_context, **self._mulled_kwds)
         return docker_cached_container_description(targets, self.namespace, hash_func=self.hash_func, shell=self.shell)
 
+    @override
     def __str__(self) -> str:
         return f"BuildDockerContainerResolver[namespace={self.namespace}]"
 
@@ -814,7 +832,7 @@ class BuildMulledSingularityContainerResolver(SingularityCliContainerResolver):
         app_info: "AppInfo",
         hash_func: Literal["v1", "v2"] = "v2",
         auto_install: bool = True,
-        **kwds,
+        **kwds: Any,
     ) -> None:
         super().__init__(app_info=app_info, hash_func=hash_func, **kwds)
         self._involucro_context_kwds = {"involucro_bin": self._get_config_option("involucro_path", None)}
@@ -833,7 +851,11 @@ class BuildMulledSingularityContainerResolver(SingularityCliContainerResolver):
         self.enabled = ensure_installed(self.involucro_context, auto_init)
 
     def resolve(
-        self, enabled_container_types: TypingContainer[str], tool_info: "ToolInfo", install: bool = False, **kwds
+        self,
+        enabled_container_types: TypingContainer[str],
+        tool_info: "ToolInfo",
+        install: bool = False,
+        **kwds: Any,
     ) -> ContainerDescription | None:
         if tool_info.requires_galaxy_python_environment or self.container_type not in enabled_container_types:
             return None
@@ -849,6 +871,7 @@ class BuildMulledSingularityContainerResolver(SingularityCliContainerResolver):
             targets, self.cache_directory, hash_func=self.hash_func, shell=self.shell
         )
 
+    @override
     def __str__(self) -> str:
         return f"BuildSingularityContainerResolver[cache_directory={self.cache_directory.path}]"
 
