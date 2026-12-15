@@ -2047,7 +2047,8 @@ def config_directories_from_setting(directories_setting, galaxy_root: StrPath | 
 
     :type   galaxy_root:    string or Path
     :param  galaxy_root:    the root path of this galaxy installation, resolved with
-        galaxy_directory() when a relative path needs one
+        galaxy_directory() when a relative path needs one; relative paths are skipped
+        when no Galaxy checkout is available
     :type   directories_setting: string (default: None)
     :param  directories_setting: the filesystem path (or paths)
         to search for plugins. Can be CSV string of paths. Will be treated as
@@ -2059,11 +2060,22 @@ def config_directories_from_setting(directories_setting, galaxy_root: StrPath | 
     if not directories_setting:
         return directories
 
+    no_checkout = False
     for directory in listify(directories_setting):
         directory = directory.strip()
         if not directory.startswith("/"):
+            if galaxy_root is None and not no_checkout:
+                try:
+                    galaxy_root = galaxy_directory()
+                except GalaxyRootNotFound:
+                    no_checkout = True
             if galaxy_root is None:
-                galaxy_root = galaxy_directory()
+                log.warning(
+                    "cannot resolve relative directory %s: no Galaxy checkout found; "
+                    "set GALAXY_INCLUDES_ROOT or use an absolute path",
+                    directory,
+                )
+                continue
             directory = os.path.join(galaxy_root, directory)
         if not os.path.exists(directory):
             log.warning("directory not found: %s", directory)
