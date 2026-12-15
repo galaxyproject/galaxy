@@ -310,6 +310,20 @@ describe("fetchModels", () => {
         });
     });
 
+    it("rebuilds collection elements as url elements once the table is edited", () => {
+        const target = {
+            destination: { type: "hdca" },
+            collection_type: "list",
+            name: "beds",
+            elements: [{ src: "url", name: "a.bed", url: "https://example.com/a.bed" }],
+        } as unknown as AnyFetchTarget;
+
+        const request = tableToRequest(fetchTargetToTable(target)) as any;
+
+        // The fetch API tells element kinds apart by src; without it the import is refused.
+        expect(request.elements[0]).toMatchObject({ src: "url", name: "a.bed", url: "https://example.com/a.bed" });
+    });
+
     describe("sample sheets", () => {
         function sheetTarget(): AnyFetchTarget {
             return {
