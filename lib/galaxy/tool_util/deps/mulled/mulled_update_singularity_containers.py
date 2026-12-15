@@ -9,6 +9,7 @@ from glob import glob
 from subprocess import check_output
 from typing import (
     Any,
+    TypedDict,
 )
 
 from galaxy.util import unicodify
@@ -44,13 +45,19 @@ def docker_to_singularity(container: str, installation: str, filepath: StrPath, 
         raise Exception(f"Docker to Singularity conversion failed.\nOutput was:\n{unicodify(e.output)}")
 
 
+class SingularityTestResults(TypedDict):
+    passed: list[str]
+    failed: list[dict[str, Any]]
+    notest: list[str]
+
+
 def singularity_container_test(
     tests: dict[str, dict[str, Any]], installation: str, filepath: StrPath
-) -> dict[str, list[Any]]:
+) -> SingularityTestResults:
     """
     Run tests, record if they pass or fail
     """
-    test_results: dict[str, list[Any]] = {"passed": [], "failed": [], "notest": []}
+    test_results: SingularityTestResults = {"passed": [], "failed": [], "notest": []}
 
     # create a 'sanitised home' directory in which the containers may be mounted - see http://singularity.lbl.gov/faq#solution-1-specify-the-home-to-mount
     with tempfile.TemporaryDirectory() as tmpdirname:

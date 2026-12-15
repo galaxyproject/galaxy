@@ -4,7 +4,7 @@ import abc
 import logging
 import os
 from collections.abc import Callable
-from typing import Any
+from typing import TypeVar
 
 from galaxy.util.filelock import (
     FileLock,
@@ -36,9 +36,12 @@ class InstallableContext(metaclass=abc.ABCMeta):
         """Return parent path of the location the installable will be created within."""
 
 
+_I = TypeVar("_I", bound=InstallableContext)
+
+
 def ensure_installed(
-    installable_context: InstallableContext,
-    install_func: Callable[[Any], Any],
+    installable_context: _I,
+    install_func: Callable[[_I], int | bool],
     auto_init: bool,
 ) -> bool:
     """Make sure target is installed - handle multiple processes potentially attempting installation."""

@@ -14,6 +14,7 @@ from shutil import which
 from typing import (
     Any,
     cast,
+    NamedTuple,
 )
 
 from galaxy.tool_util.deps.conda_util import (
@@ -36,7 +37,16 @@ def _whoosh_available() -> bool:
     return importlib.util.find_spec("whoosh") is not None
 
 
-def _import_whoosh() -> tuple[Any, Any, Any, Any, Any, Any]:
+class _WhooshAPI(NamedTuple):
+    schema: Any
+    text: Any
+    stored: Any
+    create_in: Any
+    open_dir: Any
+    query_parser: Any
+
+
+def _import_whoosh() -> _WhooshAPI:
     try:
         from whoosh.fields import (
             Schema,
@@ -50,7 +60,14 @@ def _import_whoosh() -> tuple[Any, Any, Any, Any, Any, Any]:
         from whoosh.qparser import QueryParser
     except ImportError as exc:
         raise RuntimeError(deps_error_message("Whoosh")) from exc
-    return Schema, TEXT, STORED, create_in, open_dir, QueryParser
+    return _WhooshAPI(
+        schema=Schema,
+        text=TEXT,
+        stored=STORED,
+        create_in=create_in,
+        open_dir=open_dir,
+        query_parser=QueryParser,
+    )
 
 
 QUAY_API_URL = "https://quay.io/api/v1/repository"
@@ -104,18 +121,18 @@ class QuaySearch:
             if entry_st.st_mtime < (now - self.cache_time):
                 continue
             entries.append((entry_st.st_mtime, entry.path))
-        Schema, TEXT, STORED, create_in, open_dir, _QueryParser = _import_whoosh()
+        whoosh = _import_whoosh()
         if entries:
             tmp_dir = sorted(entries)[-1][1]
             print(
                 f"Using existing quay.io index, remove or decrease --cache-time to rebuild: {tmp_dir}", file=sys.stderr
             )
-            index = open_dir(tmp_dir)
+            index = whoosh.open_dir(tmp_dir)
             self.index = index
         else:
             tmp_dir = tempfile.mkdtemp(prefix=QuaySearch.tmp_dir_prefix)
-            schema = Schema(title=TEXT(stored=True), content=STORED)
-            index = create_in(tmp_dir, schema)
+            schema = whoosh.schema(title=whoosh.text(stored=True), content=whoosh.stored)
+            index = whoosh.create_in(tmp_dir, schema)
             self.index = index
             writer = index.writer()
             for decoded_request in self.paginator():
@@ -131,10 +148,10 @@ class QuaySearch:
         """
         if self.index is None:
             raise RuntimeError("Quay index has not been built")
-        _Schema, _TEXT, _STORED, _create_in, _open_dir, QueryParser = _import_whoosh()
+        query_parser = _import_whoosh().query_parser
         # with statement closes searcher after usage.
         with self.index.searcher() as searcher:
-            query = QueryParser("title", self.index.schema).parse(search_string)
+            query = query_parser("title", self.index.schema).parse(search_string)
             results = searcher.search(query)
             if non_strict:
                 # look for spelling errors and use suggestions as a search term too
@@ -144,7 +161,7 @@ class QuaySearch:
                 # get all repositories with suggested keywords
                 for suggestion in suggestions:
                     search_string = f"*{suggestion}*"
-                    query = QueryParser("title", self.index.schema).parse(search_string)
+                    query = query_parser("title", self.index.schema).parse(search_string)
                     results_tmp = searcher.search(query)
                     results.extend(results_tmp)
 
