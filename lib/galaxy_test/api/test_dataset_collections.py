@@ -922,6 +922,8 @@ class TestDatasetCollectionsApi(ApiTestCase):
             assert dataset0["file_size"] == 61
             dataset_tags = dataset0["tags"]
             assert len(dataset_tags) == 3, dataset0
+            details = self.dataset_populator.get_history_dataset_details(history_id, dataset_id=dataset0["id"])
+            assert details["misc_info"] == "my cool bed", details
 
     def test_upload_nested(self):
         with self.dataset_populator.test_history(require_new=False) as history_id:
