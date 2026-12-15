@@ -33,7 +33,7 @@ describe("DatasetCollectionDialog.vue", () => {
         // Initially in loading state.
         const collectionsResponse = [{ id: "f2db41e1fa331b3e", name: "Awesome Collection", hid: 1 }];
         axiosMock
-            .onGet(`/api/histories/${mockOptions.history}/contents?type=dataset_collection`)
+            .onGet(`/api/histories/${mockOptions.history}/contents?type=dataset_collection&deleted=false`)
             .reply(200, collectionsResponse);
 
         wrapper = mount(DatasetCollectionDialog, {
@@ -50,10 +50,31 @@ describe("DatasetCollectionDialog.vue", () => {
         expect(wrapper.findComponent(BTable).exists()).toBe(true);
     });
 
+    it("lists only collections that are not deleted", async () => {
+        const collections = [
+            { id: "live", name: "Live Collection", hid: 2, deleted: false },
+            { id: "deleted", name: "Deleted Collection", hid: 1, deleted: true },
+        ];
+        // Answers like the legacy contents index: without `deleted`, it returns deleted items too.
+        axiosMock.onGet(new RegExp(`/api/histories/${mockOptions.history}/contents\\?`)).reply((config) => {
+            const deleted = new URL(config.url, "http://localhost").searchParams.get("deleted");
+            return [200, collections.filter((item) => deleted === null || String(item.deleted) === deleted)];
+        });
+
+        wrapper = mount(DatasetCollectionDialog, {
+            propsData: mockOptions,
+            localVue: localVue,
+        });
+        await flushPromises();
+
+        const labels = wrapper.findAll("tbody tr span[title^='label-']").wrappers.map((label) => label.text());
+        expect(labels).toEqual(["Live Collection"]);
+    });
+
     it("error message set on dataset collection fetch problems", async () => {
         expect(wrapper.findComponent(BAlert).exists()).toBe(false);
         axiosMock
-            .onGet(`/api/histories/${mockOptions.history}/contents?type=dataset_collection`)
+            .onGet(`/api/histories/${mockOptions.history}/contents?type=dataset_collection&deleted=false`)
             .reply(403, { err_msg: "Bad error" });
         wrapper = mount(DatasetCollectionDialog, {
             propsData: mockOptions,
