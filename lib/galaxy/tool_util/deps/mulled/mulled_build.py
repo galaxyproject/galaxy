@@ -9,6 +9,8 @@ Build a mulled image with:
 
 """
 
+from __future__ import annotations
+
 import json
 import logging
 import os

@@ -14,6 +14,8 @@ Examples::
     mulled-recommend --json "samtools=1.3.1,bedtools=2.26.0"
 """
 
+from __future__ import annotations
+
 import argparse
 import itertools
 import json

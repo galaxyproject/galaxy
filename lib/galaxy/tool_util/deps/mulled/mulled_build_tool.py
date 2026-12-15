@@ -9,6 +9,8 @@ Build mulled images for requirements defined in a tool:
 
 """
 
+from __future__ import annotations
+
 from argparse import Namespace
 from collections.abc import Iterable
 from typing import (

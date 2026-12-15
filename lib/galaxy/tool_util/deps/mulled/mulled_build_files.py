@@ -12,6 +12,8 @@ Build all recipes discovered in tsv files in a single directory.
 
 """
 
+from __future__ import annotations
+
 import sys
 from collections.abc import (
     Iterable,

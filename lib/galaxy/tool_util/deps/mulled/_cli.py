@@ -1,5 +1,7 @@
 """CLI helpers for mulled command-line tools."""
 
+from __future__ import annotations
+
 import argparse
 from typing import Any
 

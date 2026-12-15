@@ -1,5 +1,7 @@
 """Utilities for working with mulled abstractions outside the mulled package."""
 
+from __future__ import annotations
+
 import collections
 import hashlib
 import logging

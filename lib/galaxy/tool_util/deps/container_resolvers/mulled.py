@@ -1,5 +1,7 @@
 """This module describes the :class:`MulledContainerResolver` ContainerResolver plugin."""
 
+from __future__ import annotations
+
 import logging
 import os
 import subprocess
