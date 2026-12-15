@@ -3,6 +3,7 @@ import random
 import pytest
 from sqlalchemy import (
     inspect,
+    select,
     update,
 )
 
@@ -427,6 +428,19 @@ def test_ok_to_edit_metadata_paused_job_locks_only_outputs(session, make_hda, ma
     session.commit()
 
     assert hda.ok_to_edit_metadata() is editable
+
+
+@pytest.mark.parametrize("external_id", ["4242", None])
+@pytest.mark.parametrize("job_state", list(m.Job.states))
+def test_job_locks_metadata_in_python_as_in_sql(session, make_job, job_state, external_id):
+    job = make_job()
+    job.state = job_state
+    job.job_runner_external_id = external_id
+    session.commit()
+
+    locks_in_sql = session.scalar(select(m.Job.locks_metadata_clause()).where(m.Job.id == job.id))
+
+    assert job.locks_metadata() is locks_in_sql
 
 
 @pytest.mark.parametrize("output_type", ["hda", "ldda"])
