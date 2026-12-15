@@ -2810,7 +2810,10 @@ class Job(Base, JobLike, UsesCreateAndUpdateTime, Dictifiable, Serializable):
         self.info = None
 
     def _output_instances(self) -> list["DatasetInstance"]:
-        """Return the outputs and their copies, with their info as stored, so edits made meanwhile are kept."""
+        """Return the outputs and their copies, with their info as stored, so edits made meanwhile are kept.
+
+        Their rows stay locked until the transaction ends, so an edit saved meanwhile waits instead of being lost.
+        """
         outputs: list[DatasetInstance] = [
             *(assoc.dataset for assoc in self.output_datasets),
             *(assoc.dataset for assoc in self.output_library_datasets),
@@ -2823,7 +2826,13 @@ class Job(Base, JobLike, UsesCreateAndUpdateTime, Dictifiable, Serializable):
         # One query per kind of instance, so pausing or resuming many jobs stays cheap.
         for instance_class in (HistoryDatasetAssociation, LibraryDatasetDatasetAssociation):
             columns = instance_class.table.c
-            stmt = select(instance_class, columns.info).where(columns.dataset_id.in_(dataset_ids))
+            stmt = (
+                select(instance_class, columns.info)
+                .where(columns.dataset_id.in_(dataset_ids))
+                # Locked in a fixed order, so jobs locking the same copies can't deadlock.
+                .order_by(columns.id)
+                .with_for_update(of=instance_class)
+            )
             for instance, stored_info in session.execute(stmt):
                 instances.setdefault(id(instance), instance)
                 if "info" in inspect(instance).unmodified:
