@@ -5894,13 +5894,13 @@ class DatasetInstance(RepresentById, UsesCreateAndUpdateTime, _HasTable):
     states = Dataset.states
     conversion_messages = Dataset.conversion_messages
     permitted_actions = Dataset.permitted_actions
-    creating_job_associations: list[JobToOutputDatasetCollectionAssociation | JobToOutputDatasetAssociation]
+    creating_job_associations: Mapped[list[JobToOutputDatasetCollectionAssociation | JobToOutputDatasetAssociation]]
     dataset: Mapped[Dataset | None]
-    copied_from_history_dataset_association: Optional["HistoryDatasetAssociation"]
+    copied_from_history_dataset_association: Mapped[Optional["HistoryDatasetAssociation"]]
     copied_from_library_dataset_dataset_association: Optional["LibraryDatasetDatasetAssociation"]
     dependent_jobs: list[JobToInputLibraryDatasetAssociation]
     implicitly_converted_datasets: list["ImplicitlyConvertedDatasetAssociation"]
-    implicitly_converted_parent_datasets: list["ImplicitlyConvertedDatasetAssociation"]
+    implicitly_converted_parent_datasets: Mapped[list["ImplicitlyConvertedDatasetAssociation"]]
 
     validated_states = DatasetValidatedState
     _metadata_collection: "galaxy.model.metadata.MetadataCollection"
@@ -6630,6 +6630,7 @@ class HistoryDatasetAssociation(DatasetInstance, HasTags, UsesAnnotations, HasNa
     hid: Mapped[int | None]
     hidden_beneath_collection_instance: Mapped[Optional["HistoryDatasetCollectionAssociation"]]
     tags: Mapped[list["HistoryDatasetAssociationTagAssociation"]]
+    annotations: Mapped[list["HistoryDatasetAssociationAnnotationAssociation"]]
     copied_to_history_dataset_associations: Mapped[list["HistoryDatasetAssociation"]]
     history: Mapped[Optional["History"]]
     _copy_lock_transaction: SessionTransaction | None = None
