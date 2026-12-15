@@ -485,6 +485,7 @@ class TestCredentialsApi(
         user_file_source = self._app.model.session.scalars(select(UserFileSource).filter_by(user_id=user.id)).one()
         assert user_file_source.purged
         assert not user_file_source.active
+        assert user_file_source.name == ""
         assert user_vault.read_secret(vault_key) is None
 
     @skip_without_tool(CREDENTIALS_TEST_TOOL)
