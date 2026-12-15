@@ -236,6 +236,38 @@ describe("DatasetAttributes", () => {
         },
     );
 
+    it("takes saved attribute values as loaded, so values the job sets after the save are shown", async () => {
+        const wrapper = await mountDatasetAttributes({
+            attribute_inputs: [{ name: "info_text", type: "text", value: "info at load" }],
+            in_use: true,
+            metadata_disable: true,
+        });
+        const datasetStore = useDatasetStore();
+        const setDatasetState = (state: string) =>
+            datasetStore.saveDatasets([
+                { id: DATASET_ID, history_content_type: "dataset", state } as unknown as HistoryContentItemBase,
+            ]);
+        setDatasetState("running");
+        await wrapper.find("#info_text").setValue("my info");
+        await wrapper.find("#dataset-attributes-default-save").trigger("click");
+        await flushPromises();
+        server.use(
+            http.untyped.get("/dataset/get_edit", () =>
+                HttpResponse.json({
+                    attribute_inputs: [{ name: "info_text", type: "text", value: "my info, job output" }],
+                    datatype_inputs: [{ name: "datatype_text", type: "text" }],
+                    permission_inputs: [{ name: "permission_text", type: "text" }],
+                    in_use: false,
+                }),
+            ),
+        );
+
+        setDatasetState("ok");
+        await flushPromises();
+
+        expect((wrapper.find("#info_text").element as HTMLInputElement).value).toBe("my info, job output");
+    });
+
     it("doesn't render edit controls with error", async () => {
         const wrapper = await buildWrapperWithError("error");
         expect(wrapper.findAll("button").length).toBe(0);
