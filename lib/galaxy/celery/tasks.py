@@ -345,7 +345,19 @@ def setup_fetch_data(
         kwds={"overwrite": False},
     )
     mini_job_wrapper.prepare()
-    return mini_job_wrapper.working_directory, str(request_json), mini_job_wrapper.job_io.file_sources_dict
+    # Hand the file source configuration to fetch_data through the job directory, not the task result:
+    # task results end up in the broker and result backend.
+    _write_file_sources(mini_job_wrapper.working_directory, mini_job_wrapper.job_io.file_sources_dict)
+    return mini_job_wrapper.working_directory, str(request_json)
+
+
+def _write_file_sources(job_working_directory: str, file_sources_dict: dict[str, Any]) -> None:
+    # prepare() writes the file_sources config file of the data fetch tool, unless tool
+    # evaluation is deferred to the remote side (tool_evaluation_strategy: remote).
+    file_sources_path = Path(job_working_directory) / "working" / "file_sources.json"
+    if file_sources_path.exists():
+        return
+    file_sources_path.write_text(json.dumps(file_sources_dict))
 
 
 @galaxy_task
@@ -396,7 +408,8 @@ def abort_when_job_stops(function: Callable, session: galaxy_scoped_session, job
 
 
 def _fetch_data(setup_return):
-    tool_job_working_directory, request_path, file_sources_dict = setup_return
+    # Chains queued before an upgrade pass the file source configuration as a third element.
+    tool_job_working_directory, request_path, *legacy_file_sources_dict = setup_return
     working_directory = Path(tool_job_working_directory) / "working"
     datatypes_registry = DatatypesRegistry()
     datatypes_registry.load_datatypes(
@@ -410,7 +423,7 @@ def _fetch_data(setup_return):
         request_path=request_path,
         working_directory=str(working_directory),
         registry=datatypes_registry,
-        file_sources_dict=file_sources_dict,
+        file_sources_dict=legacy_file_sources_dict[0] if legacy_file_sources_dict else None,
     )
     return tool_job_working_directory
 
