@@ -19,9 +19,13 @@ permissions: {}
 jobs:
   build-client:
     uses: $/.github/workflows/_build_client.yaml
+    permissions:
+      contents: read
   test:
     name: Test
     needs: [build-client]
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
