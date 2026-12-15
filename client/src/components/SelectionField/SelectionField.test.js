@@ -76,6 +76,24 @@ describe("SelectionField.vue", () => {
         expect(wrapper.text()).toContain("No datasets found in your current history");
     });
 
+    it("keeps the selector when a search matches nothing", async () => {
+        const wrapper = mountComponent();
+        await waitForDebouncedSearch();
+        getDataset.mockImplementationOnce(() => Promise.resolve([]));
+        await wrapper.find("input").setValue("no match");
+        await waitForDebouncedSearch();
+        expect(wrapper.find("input").exists()).toBe(true);
+        expect(wrapper.text()).not.toContain("No datasets found in your current history");
+    });
+
+    it("keeps a saved value visible next to the warning when the history has nothing to select", async () => {
+        getDataset.mockImplementationOnce(() => Promise.resolve([]));
+        const wrapper = mountComponent({ objectId: "ds1", objectName: "Saved Dataset" });
+        await waitForDebouncedSearch();
+        expect(wrapper.text()).toContain("No datasets found in your current history");
+        expect(wrapper.find(".multiselect__single").text()).toBe("Saved Dataset");
+    });
+
     it("triggers search when input changes", async () => {
         const wrapper = mountComponent();
         await waitForDebouncedSearch();
