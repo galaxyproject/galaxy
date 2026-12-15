@@ -4,6 +4,7 @@ import platform
 
 from galaxy.selenium.keys import Key
 from .framework import (
+    retry_assertion_during_transitions,
     selenium_test,
     SeleniumTestCase,
 )
@@ -103,6 +104,44 @@ class TestCustomTools(SeleniumTestCase, UsesUploadActivity):
             custom_tools.documentation_button.wait_for_and_click()
             custom_tools.documentation_panel.wait_for_absent_or_hidden()
             custom_tools.editor_pane.wait_for_visible()
+
+    @selenium_test
+    def test_editor_marks_problem_only_the_server_finds(self):
+        """An unterminated expression is marked once typing pauses, and the mark goes when it is closed."""
+        with self.dataset_populator.user_tool_execute_permissions():
+            self.home()
+            self.open_tool_editor()
+            custom_tools = self.components.custom_tools
+
+            # The tool the editor opens with is edited where it stands. Typing a whole tool into the
+            # editor loses characters now and then.
+            editor_source = custom_tools.editor_content.wait_for_text().replace("\N{NO-BREAK SPACE}", " ")
+            assert "$(inputs.input_file.path)" in editor_source
+            self.select_in_editor(".path)")
+            self.press(Key.ARROW_RIGHT)
+            self.press(Key.BACKSPACE)
+            self.assert_marker_hover_contains("Unterminated expression")
+            self.screenshot("custom_tool_editor_marker")
+
+            self.send_keys_to_page(")")
+            custom_tools.editor_error_marker.wait_for_absent()
+
+    def select_in_editor(self, text: str):
+        """Select the first place the text occurs, using the editor's own find."""
+        self.sleep_for(self.wait_types.UX_RENDER)  # Allow editor to initialize
+        self.components.custom_tools.editor.wait_for_and_click()
+        find = Key.META if platform.system() == "Darwin" else Key.CONTROL
+        self.press("f", modifiers=[find])
+        self.send_keys_to_page(text)
+        self.press(Key.ESCAPE)
+
+    @retry_assertion_during_transitions
+    def assert_marker_hover_contains(self, expected: str):
+        # The hover is drawn again once the editor's own hover text arrives, so the first one found can go stale.
+        custom_tools = self.components.custom_tools
+        self.hover(custom_tools.editor_error_marker.wait_for_visible())
+        message = custom_tools.editor_marker_message.wait_for_text()
+        assert expected in message, message
 
     def create_new_custom_tool(self) -> str:
         self.home()
