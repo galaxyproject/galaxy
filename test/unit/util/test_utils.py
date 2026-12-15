@@ -299,6 +299,15 @@ def test_config_directories_from_setting_absolute_path_needs_no_checkout(monkeyp
     assert util.config_directories_from_setting(str(plugins)) == [str(plugins)]
 
 
+def test_config_directories_from_setting_skips_relative_path_without_checkout(monkeypatch, tmp_path):
+    plugins = tmp_path / "plugins"
+    plugins.mkdir()
+    monkeypatch.setattr(util, "GALAXY_INCLUDES_ROOT", None)
+    monkeypatch.setattr(util, "_source_checkout", lambda: None)
+    monkeypatch.chdir(tmp_path)
+    assert util.config_directories_from_setting(f"plugins,{plugins}") == [str(plugins)]
+
+
 def test_listify() -> None:
     assert util.listify(None) == []
     assert util.listify(False) == []
