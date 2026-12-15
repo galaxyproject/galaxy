@@ -623,6 +623,60 @@ def test_resume_removes_the_pause_message_and_keeps_edited_info(session, make_jo
     )
 
 
+LONG_INFO = "x" * 220
+
+
+@pytest.mark.parametrize(
+    "info, message, shown, cleared",
+    [
+        pytest.param("my info\n", PAUSE_MESSAGE, f"my info\n{PAUSE_MESSAGE}", "my info", id="trailing newline"),
+        pytest.param(LONG_INFO, PAUSE_MESSAGE, LONG_INFO, LONG_INFO, id="message not fitting after the info"),
+        pytest.param("y" * 255, PAUSE_MESSAGE, "y" * 255, "y" * 255, id="info filling the column"),
+        pytest.param(None, "z" * 300, "z" * 255, None, id="message longer than the column"),
+    ],
+)
+def test_job_info_shown_and_cleared_within_the_info_column(
+    session, make_job, make_history, make_hda, info, message, shown, cleared
+):
+    job = make_job()
+    output = make_hda(history=make_history(), create_dataset=True, sa_session=session, info=info)
+    job.add_output_dataset("out_file1", output)
+
+    job.show_info(message)
+    session.commit()
+    session.refresh(output)
+    info_shown = output.info
+    job.clear_info()
+    session.commit()
+    session.refresh(output)
+
+    assert (info_shown, output.info) == (shown, cleared)
+
+
+def test_clearing_job_info_keeps_text_added_after_it(session, make_job, make_history, make_hda):
+    job = make_job()
+    output = make_hda(history=make_history(), create_dataset=True, sa_session=session, info="my info")
+    job.add_output_dataset("out_file1", output)
+    job.show_info(PAUSE_MESSAGE)
+    output.info = f"my info\n{PAUSE_MESSAGE}\nmore info"
+
+    job.clear_info()
+
+    assert output.info == f"my info\n{PAUSE_MESSAGE}\nmore info"
+
+
+def test_resume_clears_output_info_equal_to_the_job_info(session, make_job, make_history, make_hda):
+    job = make_job()
+    job.state, job.info = m.Job.states.PAUSED, PAUSE_MESSAGE
+    output = make_hda(history=make_history(), create_dataset=True, sa_session=session, info=PAUSE_MESSAGE)
+    output.state = m.Dataset.states.PAUSED
+    job.add_output_dataset("out_file1", output)
+
+    job.resume()
+
+    assert output.info is None
+
+
 def test_resume_of_job_paused_without_info_clears_the_info_of_outputs(session, make_job, make_history, make_hda):
     job = make_job()
     job.state = m.Job.states.PAUSED
