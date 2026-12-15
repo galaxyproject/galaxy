@@ -10,6 +10,8 @@ jobs:
   prune_red_list:
     name: Remove stale mypy red list entries
     if: github.repository_owner == 'galaxyproject'
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1

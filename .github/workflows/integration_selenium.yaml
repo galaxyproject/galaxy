@@ -43,6 +43,8 @@ jobs:
       || github.ref_name == 'dev'
       || startsWith(github.ref_name, 'release_')
     uses: $/.github/workflows/_build_client.yaml
+    permissions:
+      contents: read
   test:
     if: >-
       github.event_name != 'push'
@@ -51,6 +53,8 @@ jobs:
       || startsWith(github.ref_name, 'release_')
     name: Test
     needs: [build-client]
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     strategy:
       matrix:
