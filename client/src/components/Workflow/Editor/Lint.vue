@@ -205,7 +205,11 @@ async function onRefactor() {
             🎉
         </div>
 
-        <GLink v-if="showRefactor" class="mb-2" data-description="auto fix lint issues" @click="onRefactor">
+        <GLink
+            v-if="showRefactor"
+            class="auto-fix-link mb-2"
+            data-description="auto fix lint issues"
+            @click="onRefactor">
             Try to automatically fix issues.
         </GLink>
 
@@ -323,6 +327,11 @@ async function onRefactor() {
 </template>
 
 <style scoped lang="scss">
+// Stretched across the panel, the button-rendered link keeps its text centered
+.g-link.auto-fix-link {
+    text-align: center;
+}
+
 .success-reaction {
     position: absolute;
     top: 0;

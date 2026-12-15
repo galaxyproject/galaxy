@@ -1,11 +1,9 @@
 import json
-import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from sqlalchemy import (
-    create_engine,
     event,
     select,
 )
@@ -17,15 +15,25 @@ from galaxy.authnz.flow_state import (
     FlowState,
     InvalidFlow,
 )
+from galaxy.model.unittest_utils.model_testing_utils import (  # noqa: F401 - url is a fixture we have to import explicitly
+    create_and_drop_database,
+    disposing_engine,
+    url,
+)
+
+pytestmark = pytest.mark.postgres
 
 
 @pytest.fixture(scope="module")
-def engine(tmp_path_factory):
-    database_url = os.environ.get("GALAXY_TEST_OIDC_DATABASE_URL")
-    engine = create_engine(database_url or f"sqlite:///{tmp_path_factory.mktemp('flow') / 'flow.sqlite'}")
-    model.mapper_registry.metadata.create_all(engine)
-    yield engine
-    engine.dispose()
+def tmp_directory(tmp_path_factory):
+    return str(tmp_path_factory.mktemp("flow"))
+
+
+@pytest.fixture(scope="module")
+def engine(url):  # noqa: F811
+    with create_and_drop_database(url), disposing_engine(url) as engine:
+        model.mapper_registry.metadata.create_all(engine)
+        yield engine
 
 
 @pytest.fixture

@@ -1,6 +1,9 @@
 import axios from "axios";
+import { http as rawHttp } from "msw";
 import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { HttpResponse, useServerMock } from "@/api/client/__mocks__";
 
 import { type Tool, useToolStore } from "./toolStore";
 
@@ -13,6 +16,8 @@ vi.mock("axios", () => ({
 vi.mock("@/components/ToolsList/utilities", () => ({
     parseHelpForSummary: vi.fn(() => ""),
 }));
+
+const { server, http } = useServerMock();
 
 describe("toolStore", () => {
     beforeEach(() => {
@@ -125,10 +130,113 @@ describe("toolStore", () => {
 
         expect(axios.get).toHaveBeenCalledTimes(2);
         expect(axios.get).toHaveBeenLastCalledWith(expect.stringContaining("api/tools"), {
-            params: { in_panel: false },
+            params: { in_panel: false, latest_only: true },
         });
         expect(Object.keys(store.toolsById)).toEqual(["fastqc", "igv"]);
         expect(store.getInteractiveTools()).toEqual([igv]);
+    });
+
+    it("loads tool versions the bulk list leaves out in one request, once each", async () => {
+        const latest = { id: "toolshed/repos/owner/fastqc/fastqc/0.2", name: "FastQC" } as Tool;
+        const older = { id: "toolshed/repos/owner/fastqc/fastqc/0.1", name: "FastQC" } as Tool;
+        const requestedToolIds: string[][] = [];
+        server.use(
+            http.get("/api/tools/entries", ({ request, response }) => {
+                const toolIds = new URL(request.url).searchParams.getAll("tool_ids");
+                requestedToolIds.push(toolIds);
+                return response(200).json(toolIds.includes(older.id) ? [{ ...older }] : []);
+            }),
+        );
+        const store = useToolStore();
+
+        // Before the bulk list arrives every id would look missing.
+        await store.fetchMissingTools([older.id]);
+        expect(requestedToolIds).toEqual([]);
+
+        vi.mocked(axios.get).mockResolvedValueOnce({ data: [latest] });
+        await store.fetchTools();
+        await store.fetchMissingTools([latest.id, older.id, "uninstalled"]);
+        await store.fetchMissingTools([older.id, "uninstalled"]);
+
+        expect(requestedToolIds).toEqual([[older.id, "uninstalled"]]);
+        expect(store.getToolForId(older.id)).toEqual(older);
+        expect(store.getToolForId(latest.id)).toEqual(latest);
+    });
+
+    it("requests tool versions again after a network failure", async () => {
+        const older = { id: "toolshed/repos/owner/fastqc/fastqc/0.1", name: "FastQC" } as Tool;
+        let requests = 0;
+        server.use(
+            rawHttp.get("/api/tools/entries", () => {
+                requests += 1;
+                return requests === 1 ? HttpResponse.error() : HttpResponse.json([older]);
+            }),
+        );
+        const store = useToolStore();
+        store.saveAllTools([]);
+
+        await store.fetchMissingTools([older.id]);
+        expect(store.getToolForId(older.id)).toBeUndefined();
+
+        await store.fetchMissingTools([older.id]);
+        expect(requests).toBe(2);
+        expect(store.getToolForId(older.id)).toEqual(older);
+    });
+
+    it("loads the names of tool versions the bulk list leaves out in one request", async () => {
+        const fastqc = { id: "toolshed/repos/owner/fastqc/fastqc/0.1", name: "FastQC" } as Tool;
+        const bwa = { id: "toolshed/repos/owner/bwa/bwa/0.1", name: "BWA" } as Tool;
+        const requestedToolIds: string[][] = [];
+        server.use(
+            http.get("/api/tools/entries", ({ request, response }) => {
+                const toolIds = new URL(request.url).searchParams.getAll("tool_ids");
+                requestedToolIds.push(toolIds);
+                return response(200).json(
+                    [fastqc, bwa].filter((tool) => toolIds.includes(tool.id)).map((tool) => ({ ...tool })),
+                );
+            }),
+        );
+        const store = useToolStore();
+        store.saveAllTools([]);
+
+        expect(store.getToolNameById(fastqc.id)).toBe("...");
+        expect(store.getToolNameById(bwa.id, "Job Details")).toBe("Job Details");
+        expect(store.getToolNameById(fastqc.id)).toBe("...");
+
+        await vi.waitFor(() => expect(store.getToolNameById(bwa.id)).toBe("BWA"));
+        expect(store.getToolNameById(fastqc.id)).toBe("FastQC");
+        expect(requestedToolIds).toEqual([[fastqc.id, bwa.id]]);
+    });
+
+    it("loads a tool version the bulk list leaves out when it is looked up", async () => {
+        const older = { id: "toolshed/repos/owner/fastqc/fastqc/0.1", name: "FastQC" } as Tool;
+        server.use(http.get("/api/tools/entries", ({ response }) => response(200).json([{ ...older }])));
+        const store = useToolStore();
+        store.saveAllTools([]);
+
+        expect(store.getToolForId(older.id)).toBeUndefined();
+
+        await vi.waitFor(() => expect(store.getToolForId(older.id)).toEqual(older));
+    });
+
+    it("waits for a request another caller started for the same tool version", async () => {
+        const older = { id: "toolshed/repos/owner/fastqc/fastqc/0.1", name: "FastQC" } as Tool;
+        let requests = 0;
+        server.use(
+            http.get("/api/tools/entries", ({ response }) => {
+                requests += 1;
+                return response(200).json([{ ...older }]);
+            }),
+        );
+        const store = useToolStore();
+        store.saveAllTools([]);
+        const pending = store.fetchMissingTools([older.id]);
+
+        await store.fetchMissingTools([older.id]);
+
+        expect(store.getToolForId(older.id)).toEqual(older);
+        expect(requests).toBe(1);
+        await pending;
     });
 
     it("shares one bulk tool request between concurrent callers", async () => {

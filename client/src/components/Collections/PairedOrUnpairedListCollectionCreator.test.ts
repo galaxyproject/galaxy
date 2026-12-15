@@ -224,6 +224,18 @@ describe("PairedOrUnpairedListCollectionCreator", () => {
         );
     });
 
+    it("opens the auto-pairing settings from the summary link", async () => {
+        const wrapper = await mountCreator([buildFakeDataset("a", "sample_1"), buildFakeDataset("b", "sample_2")]);
+        expect(wrapper.findComponent({ name: "AutoPairing" }).exists()).toBe(false);
+
+        const link = wrapper.findAll(".g-link").find((element) => element.text() === "configure auto-pairing");
+        expect(link?.element.tagName).toBe("BUTTON");
+
+        await link?.trigger("click");
+
+        expect(wrapper.findComponent({ name: "AutoPairing" }).exists()).toBe(true);
+    });
+
     it("does not resurrect a discarded survivor after history-delete splits an auto-paired pair", async () => {
         const a = buildFakeDataset("a", "sample_1");
         const b = buildFakeDataset("b", "sample_2");

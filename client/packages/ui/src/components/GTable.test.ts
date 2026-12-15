@@ -1,5 +1,6 @@
 import "@testing-library/jest-dom/vitest";
 
+import { faCheck } from "@fortawesome/free-solid-svg-icons";
 import { enableAutoUnmount, mount } from "@vue/test-utils";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -192,5 +193,30 @@ describe("GTable sorting", () => {
         });
 
         expect(wrapper.get("thead th").attributes("aria-sort")).toBe(ariaSort);
+    });
+});
+
+// Browsers collapse whitespace runs, so compare text the way it renders.
+function renderedText(element: Element) {
+    return (element.textContent ?? "").replace(/\s+/g, " ");
+}
+
+describe("GTable inline spacing", () => {
+    it("separates a row's status icon from the cell text", () => {
+        const wrapper = mount(GTable as object, {
+            props: { items, fields: [{ key: "name" }], statusIcon: () => ({ icon: faCheck }) },
+        });
+
+        const cell = wrapper.get("tbody td");
+        expect(cell.find("svg").exists()).toBe(true);
+        expect(renderedText(cell.element)).toBe(" first");
+    });
+
+    it("separates the load-more spinner from its message", () => {
+        const wrapper = mount(GTable as object, {
+            props: { items, fields: [{ key: "name" }], loadMoreLoading: true, loadMoreMessage: "Loading" },
+        });
+
+        expect(renderedText(wrapper.get(".g-table-load-more").element)).toMatch(/^ Loading\.\.\./);
     });
 });

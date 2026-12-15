@@ -443,6 +443,9 @@ const usingSimpleSelect = computed(
         ("displayMany" in formSelectionRef.value && formSelectionRef.value.displayMany === false),
 );
 
+/** The view and create buttons of a column select sit in a row above it, not in a column beside it */
+const toolbarAbove = computed(() => props.workflowRun && !usingSimpleSelect.value);
+
 /**
  * Mirrors `FormSelection`'s simple/column select preference so the control can be
  * rendered below the "accepted formats" row instead of inside the select field.
@@ -762,6 +765,27 @@ function handleUploadedDataOptions(uploadedOptions: DataOption[]): void {
 
     const normalized = normalizeUploadedOptions(uploadedOptions);
     updateCurrentValue(normalized);
+}
+
+/**
+ * Forget a history item that can no longer become a valid input, such as a collection
+ * whose data import failed after it was selected.
+ */
+function handleFailedData(failed: Pick<DataOption, "id" | "src">): void {
+    if (currentValue.value?.some((value) => isSameItem(value, failed))) {
+        const remaining = currentValue.value.filter((value) => !isSameItem(value, failed));
+        currentValue.value = remaining.length > 0 ? remaining : undefined;
+    }
+    let changed = false;
+    for (const [key, option] of Object.entries(keepOptions)) {
+        if (option.value && isSameItem(option.value, failed)) {
+            delete keepOptions[key];
+            changed = true;
+        }
+    }
+    if (changed) {
+        keepOptionsUpdate.value++;
+    }
 }
 
 function isUnavailableName(name: string | undefined): boolean {
@@ -1200,7 +1224,7 @@ const noOptionsWarningMessage = computed(() => {
         @dragleave.prevent="onDragLeave"
         @dragover.prevent
         @drop.prevent="onDrop">
-        <div class="d-flex flex-gapx-1">
+        <div class="d-flex flex-gapx-1" :class="{ 'form-data-field-toolbar': toolbarAbove }">
             <FormDataContextButtons
                 v-model:workflow-tab="workflowTab"
                 :variant="variant"
@@ -1214,7 +1238,8 @@ const noOptionsWarningMessage = computed(() => {
                 :extensions="props.extensions"
                 :multiple="Boolean(currentVariant?.multiple)"
                 show-field-options
-                :show-view-create-options="props.workflowRun && !usingSimpleSelect"
+                :show-view-create-options="toolbarAbove"
+                :toolbar="toolbarAbove"
                 @create-collection-type="handleCollectionTypeChange"
                 @uploaded-data="handleUploadedDataOptions"
                 @on-browse="onBrowse"
@@ -1358,12 +1383,18 @@ const noOptionsWarningMessage = computed(() => {
             :extended-collection-type="extendedCollectionType"
             :step-title="props.userDefinedTitle"
             @focus="$emit('focus')"
-            @uploaded-data="handleUploadedDataOptions" />
+            @uploaded-data="handleUploadedDataOptions"
+            @failed-data="handleFailedData" />
     </div>
 </template>
 
 <style scoped lang="scss">
 .form-data {
+    .form-data-field-toolbar {
+        flex-direction: column;
+        gap: var(--spacing-2);
+    }
+
     .default-file-location {
         border-left: 3px solid var(--brand-primary, #2c6087);
         padding-left: 0.75rem;

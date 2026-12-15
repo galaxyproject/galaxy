@@ -6,7 +6,7 @@
         <div id="workflow-name-area">
             <b>Name</b>
             <meta itemprop="name" :content="name" />
-            <BFormInput
+            <GFormInput
                 id="workflow-name"
                 v-model="nameCurrent"
                 :state="!nameCurrent ? false : null"
@@ -150,7 +150,7 @@
         </div>
         <div class="mt-2">
             <b>Logo URL</b>
-            <BFormInput
+            <GFormInput
                 id="workflow-logo-url"
                 v-model="logoUrlCurrent"
                 @keyup="$emit('update:logoUrlCurrent', logoUrlCurrent)" />
@@ -162,7 +162,7 @@
 </template>
 
 <script>
-import { BFormInput, BFormTextarea, BListGroup, BListGroupItem } from "bootstrap-vue";
+import { BFormTextarea, BListGroup, BListGroupItem } from "bootstrap-vue";
 
 import { Services } from "@/components/Workflow/services";
 
@@ -176,6 +176,7 @@ import {
 import { UntypedParameters } from "./modules/parameters";
 
 import WorkflowVersionSelector from "../WorkflowVersionSelector.vue";
+import GFormInput from "@/components/BaseComponents/Form/GFormInput.vue";
 import GAlert from "@/components/BaseComponents/GAlert.vue";
 import GButton from "@/components/BaseComponents/GButton.vue";
 import GLink from "@/components/BaseComponents/GLink.vue";
@@ -192,7 +193,6 @@ const BEST_PRACTICE_HIGHLIGHT_TIME = 4000;
 export default {
     name: "WorkflowAttributes",
     components: {
-        BFormInput,
         BFormTextarea,
         BListGroup,
         BListGroupItem,
@@ -204,6 +204,7 @@ export default {
         ItemListEditor,
         ActivityPanel,
         GButton,
+        GFormInput,
         GLink,
         GPopover,
         WorkflowVersionSelector,

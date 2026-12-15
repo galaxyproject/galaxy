@@ -45,6 +45,7 @@ const props = defineProps<Props>();
 
 const emit = defineEmits<{
     (e: "created-collection", collection: HDCASummary): void;
+    (e: "failed-collection", collectionId: string): void;
     (e: "update:show", show: boolean): void;
     (e: "on-hide"): void;
 }>();
@@ -305,7 +306,7 @@ defineExpose({ redrawCreator });
             :extensions="props.extensions"
             :collection-type="sampleSheetType"
             :extended-collection-type="extendedCollectionType"
-            @on-create="createHDCA"
-            @on-cancel="hideCreator" />
+            @created-collection="emit('created-collection', $event)"
+            @failed-collection="emit('failed-collection', $event)" />
     </component>
 </template>

@@ -23,6 +23,8 @@ jobs:
   test:
     name: Test
     if: false
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     continue-on-error: ${{ startsWith(matrix.marker, 'red') }}
     strategy:
@@ -46,7 +48,7 @@ jobs:
           path: 'galaxy root'
           persist-credentials: false
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.0
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           version-file: galaxy root/.tool-versions
           python-version: ${{ matrix.python-version }}

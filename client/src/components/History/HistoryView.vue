@@ -27,7 +27,7 @@
         </BreadcrumbHeading>
 
         <GAlert :show="copySuccess">
-            History imported and is now your active history. <BLink :to="importedHistoryLink">View here</BLink>.
+            History imported and is now your active history. <GLink :to="importedHistoryLink">View here</GLink>.
         </GAlert>
 
         <CollectionPanel
@@ -45,7 +45,6 @@
 <script>
 import { faFileImport } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
-import { BLink } from "bootstrap-vue";
 import { mapActions, mapState } from "pinia";
 
 import { isAnonymousUser } from "@/api";
@@ -57,18 +56,19 @@ import HistoryPanel from "./CurrentHistory/HistoryPanel.vue";
 import CopyModal from "./Modals/CopyModal.vue";
 import GAlert from "@/components/BaseComponents/GAlert.vue";
 import GButton from "@/components/BaseComponents/GButton.vue";
+import GLink from "@/components/BaseComponents/GLink.vue";
 import BreadcrumbHeading from "@/components/Common/BreadcrumbHeading.vue";
 import HistoryOptions from "@/components/History/HistoryOptions.vue";
 
 export default {
     components: {
-        BLink,
         GAlert,
         HistoryPanel,
         CollectionPanel,
         CopyModal,
         FontAwesomeIcon,
         GButton,
+        GLink,
         BreadcrumbHeading,
         HistoryOptions,
     },

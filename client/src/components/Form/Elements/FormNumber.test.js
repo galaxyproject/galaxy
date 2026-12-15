@@ -81,6 +81,34 @@ describe("FormNumber", () => {
         }
     });
 
+    it("counts the clamp alert down on a progress bar", async () => {
+        vi.useFakeTimers();
+        try {
+            const wrapper = await mountFormNumber({ modelValue: 50, type: "float", min: 10, max: 100 });
+            const input = await getInput(wrapper);
+            await input.setValue(110);
+            await input.trigger("change");
+
+            const bar = () => wrapper.find('[role="progressbar"]');
+            expect(bar().attributes("aria-valuemax")).toBe("4");
+            expect(bar().attributes("aria-valuenow")).toBe("4");
+
+            vi.advanceTimersByTime(1000);
+            await flushPromises();
+            expect(bar().attributes("aria-valuenow")).toBe("3");
+
+            // each tick schedules the next one after a render, so step second by second
+            for (let second = 0; second < 3; second++) {
+                vi.advanceTimersByTime(1000);
+                await flushPromises();
+            }
+            expect(bar().exists()).toBe(false);
+            wrapper.unmount();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it("warns about and corrects values beyond a single defined bound", async () => {
         const checkSingleBound = async (props, number, expectedAlert, expectedValue) => {
             const wrapper = await mountFormNumber({ modelValue: "", type: "integer", ...props });
@@ -238,7 +266,7 @@ describe("FormNumber", () => {
             expect(alerts).toHaveLength(1);
             expect(alerts[0].classes()).toContain("alert-warning");
             expect(alerts[0].text()).toContain(expectedMessage);
-            expect(wrapper.find(".progress").exists()).toBe(false);
+            expect(wrapper.find('[role="progressbar"]').exists()).toBe(false);
 
             vi.advanceTimersByTime(10000);
             await flushPromises();

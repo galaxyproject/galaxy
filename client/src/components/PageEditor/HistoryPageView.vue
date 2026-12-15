@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { faCopy, faPlus, faSpinner } from "@fortawesome/free-solid-svg-icons";
+import { faCopy, faPlus, faSitemap, faSpinner } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
 import { computed, onMounted, onUnmounted, watch } from "vue";
 import { useRouter } from "vue-router";
@@ -16,6 +16,7 @@ import HistoryPageList from "./HistoryPageList.vue";
 import PageDisplayOnly from "./PageDisplayOnly.vue";
 import PageEditorView from "./PageEditorView.vue";
 import GAlert from "@/components/BaseComponents/GAlert.vue";
+import GButton from "@/components/BaseComponents/GButton.vue";
 
 const props = defineProps<{
     historyId: string;
@@ -46,6 +47,18 @@ const markdownConfig = computed(() => {
         update_time: store.currentPage.update_time,
     };
 });
+
+/** The notebook's owner can extract a workflow from it while previewing, as from the editor. */
+const canExtractWorkflow = computed(
+    () =>
+        Boolean(store.currentPage) &&
+        !store.currentPage?.deleted &&
+        userStore.matchesCurrentUsername(store.currentPage?.username),
+);
+
+function handleExtractWorkflow() {
+    router.push(`/histories/${props.historyId}/extract_workflow?from_page=${props.pageId}`);
+}
 
 onMounted(async () => {
     await store.loadPages(props.historyId, props.invocationId);
@@ -205,7 +218,20 @@ function handleBack() {
             :labels="labels"
             :markdown-config="markdownConfig || undefined"
             @back="handleBack"
-            @edit="handleEdit(store.currentPage.id, store.currentPage.username)" />
+            @edit="handleEdit(store.currentPage.id, store.currentPage.username)">
+            <template v-slot:extra-actions>
+                <GButton
+                    v-if="canExtractWorkflow"
+                    color="blue"
+                    outline
+                    size="small"
+                    data-description="page extract workflow button"
+                    @click="handleExtractWorkflow">
+                    <FontAwesomeIcon :icon="faSitemap" />
+                    Extract Workflow
+                </GButton>
+            </template>
+        </PageDisplayOnly>
 
         <!-- Edit mode: delegate to unified PageEditorView -->
         <template v-else-if="pageId && !displayOnly">

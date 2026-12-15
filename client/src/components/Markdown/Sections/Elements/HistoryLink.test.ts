@@ -22,7 +22,9 @@ function mountLink(embed: boolean) {
 
 describe("HistoryLink", () => {
     it("imports the history in place", async () => {
-        await mountLink(false).find('[data-description="history import link"]').trigger("click");
+        const link = mountLink(false).find('[data-description="history import link"]');
+        expect(link.element.tagName).toBe("BUTTON");
+        await link.trigger("click");
         expect(axios.post).toHaveBeenCalledWith("/api/histories", { history_id: "h1" });
     });
 

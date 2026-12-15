@@ -163,7 +163,8 @@ class InvokeWorkflowPayload(GetTargetHistoryPayload):
         None,
         title="On Complete Actions",
         description=(
-            "List of actions to execute when the workflow invocation completes. "
+            "List of actions to execute when the workflow invocation completes, fails or is cancelled, "
+            "once the jobs it created have finished. "
             "Each action is an object with the action name as key and configuration as value. "
             "Available actions: 'send_notification' (notify user, no config required), "
             "'export_to_file_source' (export results, requires target_uri). "

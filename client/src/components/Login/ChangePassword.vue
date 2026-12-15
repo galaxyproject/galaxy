@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import axios from "axios";
-import { BCard, BFormGroup, BFormInput } from "bootstrap-vue";
+import { BCard, BFormGroup } from "bootstrap-vue";
 import { ref } from "vue";
 
 import { SKIP_PENDING_REQUESTS_HEADER } from "@/api/pendingRequests";
@@ -9,6 +9,7 @@ import { withPrefix } from "@/utils/redirect";
 import { errorMessageAsString } from "@/utils/simple-error";
 import { uid } from "@/utils/utils";
 
+import GFormInput from "@/components/BaseComponents/Form/GFormInput.vue";
 import GAlert from "@/components/BaseComponents/GAlert.vue";
 import GButton from "@/components/BaseComponents/GButton.vue";
 
@@ -65,7 +66,7 @@ async function submit() {
 
         <BCard header="Change your password">
             <BFormGroup v-if="expiredUser" label="Current Password" :label-for="`${fieldId}-current`">
-                <BFormInput
+                <GFormInput
                     :id="`${fieldId}-current`"
                     v-model="current"
                     data-description="current password"
@@ -74,7 +75,7 @@ async function submit() {
             </BFormGroup>
 
             <BFormGroup label="New Password" :label-for="`${fieldId}-new`">
-                <BFormInput
+                <GFormInput
                     :id="`${fieldId}-new`"
                     v-model="password"
                     data-description="new password"
@@ -83,7 +84,7 @@ async function submit() {
             </BFormGroup>
 
             <BFormGroup label="Confirm password" :label-for="`${fieldId}-confirm`">
-                <BFormInput
+                <GFormInput
                     :id="`${fieldId}-confirm`"
                     v-model="confirm"
                     data-description="confirm password"

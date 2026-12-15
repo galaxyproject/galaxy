@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { faBurn, faCheckCircle, faCopy, faTrash } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
-import { BPagination } from "bootstrap-vue";
 import { storeToRefs } from "pinia";
 import { computed, onMounted, ref } from "vue";
 
@@ -20,6 +19,7 @@ import { useDatasetTableActions } from "./useDatasetTableActions";
 
 import GAlert from "@/components/BaseComponents/GAlert.vue";
 import GButton from "@/components/BaseComponents/GButton.vue";
+import GPagination from "@/components/BaseComponents/GPagination.vue";
 import BreadcrumbHeading from "@/components/Common/BreadcrumbHeading.vue";
 import DelayedInput from "@/components/Common/DelayedInput.vue";
 import GTable from "@/components/Common/GTable.vue";
@@ -438,13 +438,13 @@ onMounted(() => {
                 </GButton>
             </div>
 
-            <BPagination
+            <GPagination
                 class="mx-0 my-auto w-100"
-                :value="currentPage"
+                :model-value="currentPage"
                 :total-rows="totalDatasets"
                 :per-page="limit"
                 align="right"
-                size="sm"
+                size="small"
                 first-number
                 last-number
                 @change="onPageChange" />
