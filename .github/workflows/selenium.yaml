@@ -18,6 +18,8 @@ permissions: {}
 jobs:
   build-client:
     uses: $/.github/workflows/build_client.yaml
+    permissions:
+      contents: read
   test:
     name: Test
     needs: [build-client]

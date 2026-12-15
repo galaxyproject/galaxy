@@ -61,6 +61,8 @@ jobs:
       || github.ref_name == 'dev'
       || startsWith(github.ref_name, 'release_')
     uses: ./.github/workflows/build_client.yaml
+    permissions:
+      contents: read
   test:
     if: >-
       github.event_name != 'push'
