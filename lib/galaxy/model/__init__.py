@@ -397,15 +397,25 @@ else:
     _HasTable = object
 
 
+# Size of the info column of datasets.
+DATASET_INFO_MAX_LENGTH = 255
+
+
 def _with_job_message(info: str | None, message: str) -> str:
-    """Return ``info`` with a job's message on a line after it."""
-    return f"{info.rstrip()}\n{message}" if info and info.strip() else message
+    """Return ``info`` with a job's message on a line after it, if both fit in the info column."""
+    message = message[:DATASET_INFO_MAX_LENGTH]
+    if not info or not info.strip():
+        return message
+    with_message = f"{info.rstrip()}\n{message}"
+    # The user's info is kept whole rather than cut to make room for the message.
+    return with_message if len(with_message) <= DATASET_INFO_MAX_LENGTH else info
 
 
 def _without_job_message(info: str | None, message: str | None) -> str | None:
     """Return ``info`` without a job's message that :func:`_with_job_message` added at its end."""
     if not message or not info:
         return info
+    message = message[:DATASET_INFO_MAX_LENGTH]
     if info == message:
         return None
     if info.endswith(f"\n{message}"):
