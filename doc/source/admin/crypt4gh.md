@@ -224,6 +224,9 @@ covered by that support.
   compute headers and the files of other jobs.
 - **The `crypt4gh` Python package** must be installed wherever jobs run. See
   [Installation](#installation).
+- **Hardened compute hosts** are recommended: dedicated hosts, swap disabled or
+  encrypted, and decrypted files kept off persistent disks. See
+  [Hardening the compute hosts](#hardening-the-compute-hosts).
 - **A private object store** for encrypted data is recommended. It is not
   required for confidentiality, but it limits who can read even the ciphertext.
 
