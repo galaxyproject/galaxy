@@ -163,7 +163,8 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
             # Only permissions can be edited while the dataset is being uploaded.
             uploading = self._is_being_uploaded(trans, data)
             # Name, info and annotation can always be edited; the rest waits for jobs using the dataset to finish.
-            in_use = uploading or not data.ok_to_edit_metadata()
+            # A discarded dataset's job is being deleted and won't write it; it stays unfinished only briefly.
+            in_use = uploading or (data.state != Dataset.states.DISCARDED and not data.ok_to_edit_metadata())
             # let's not overwrite the imported datatypes module with the variable datatypes?
             # the built-in 'id' is overwritten in lots of places as well
             ldatatypes = [
