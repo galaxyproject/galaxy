@@ -33,7 +33,7 @@ except ImportError:
 
 log = logging.getLogger(__name__)
 
-NotificationCallback = Callable[[set[str]], None]
+NotificationCallback = Callable[[str], None]
 
 RECONNECT_SECONDS = 10.0
 POLL_SECONDS = 1.0
@@ -102,8 +102,8 @@ class DatabaseChangeListener:
     One thread and one database connection serve all subscribers of a process. The thread
     connects once a subscriber exists and the listener is started, which the app does after
     forking, and reconnects after losing its connection. Callbacks run on the listener's
-    thread with the set of payloads received together, so they should only hand work over,
-    e.g. wake a monitor. On SQLite the listener does nothing.
+    thread with the payload of each notification as it arrives, so they should only hand
+    work over, e.g. wake a monitor. On SQLite the listener does nothing.
     """
 
     def __init__(self, engine: Engine) -> None:
@@ -163,11 +163,9 @@ class DatabaseChangeListener:
                 connection_failed = False
                 while not self._exit.is_set():
                     self._listen_to_new_channels(connection)
-                    payloads: dict[str, set[str]] = defaultdict(set)
+                    # psycopg 3 keeps yielding until the timeout, so pass on each notification as it arrives.
                     for channel, payload in connection.poll(POLL_SECONDS):
-                        payloads[channel].add(payload)
-                    for channel, channel_payloads in payloads.items():
-                        self._notify(channel, channel_payloads)
+                        self._notify(channel, payload)
             except Exception:
                 if not connection_failed:
                     log.warning(
@@ -189,14 +187,14 @@ class DatabaseChangeListener:
             log.debug("Listening to database notifications on channel %s", channel)
         self._listening = channels
 
-    def _notify(self, channel: str, payloads: set[str]) -> None:
+    def _notify(self, channel: str, payload: str) -> None:
         with self._lock:
             callbacks = list(self._subscribers[channel])
         for callback in callbacks:
             try:
-                callback(payloads)
+                callback(payload)
             except Exception:
-                log.exception("Failed to handle notifications on channel %s", channel)
+                log.exception("Failed to handle notification on channel %s", channel)
 
 
 class HistoryUpdateWatch:
@@ -232,9 +230,11 @@ class HistoryUpdateWatch:
             self._updated.clear()
         return updated
 
-    def _on_update(self, payloads: set[str]) -> None:
+    def _on_update(self, payload: str) -> None:
+        history_id = int(payload)
         with self._lock:
-            updated = self._history_ids.intersection(int(payload) for payload in payloads if payload.isdigit())
-            self._updated |= updated
-        if updated:
+            watched = history_id in self._history_ids
+            if watched:
+                self._updated.add(history_id)
+        if watched:
             self._wake()

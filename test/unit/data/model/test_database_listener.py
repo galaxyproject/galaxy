@@ -12,6 +12,7 @@ from sqlalchemy import (
 from galaxy.model.database_listener import (
     DatabaseChangeListener,
     HistoryUpdateWatch,
+    POLL_SECONDS,
 )
 from galaxy.model.triggers.update_audit_table import NOTIFY_CHANNEL as HISTORY_UPDATE_CHANNEL
 from galaxy.model.unittest_utils.model_testing_utils import (
@@ -27,8 +28,8 @@ class Received:
         self.payloads: set[str] = set()
         self.event = threading.Event()
 
-    def __call__(self, payloads: set[str]) -> None:
-        self.payloads |= payloads
+    def __call__(self, payload: str) -> None:
+        self.payloads.add(payload)
         self.event.set()
 
 
@@ -64,8 +65,28 @@ def test_notification_arrives_when_transaction_commits(engine, channel):
             connection.execute(select(func.pg_notify(channel, "2")))
             assert not received.event.wait(0.5)
             connection.commit()
-        assert received.event.wait(5)
-        assert received.payloads == {"1", "2"}
+        deadline = time.monotonic() + 5
+        while received.payloads != {"1", "2"}:
+            assert time.monotonic() < deadline, f"received only {received.payloads}"
+            time.sleep(0.01)
+    finally:
+        listener.shutdown()
+
+
+@requires_postgres
+def test_notification_is_passed_on_before_poll_ends(engine, channel):
+    listener = DatabaseChangeListener(engine)
+    received = Received()
+    listener.subscribe(channel, received)
+    listener.start()
+    try:
+        wait_until_listening(listener)
+        # The second notification follows the first immediately, so almost a whole poll is left when it arrives.
+        for payload in ("1", "2"):
+            received.event.clear()
+            with engine.begin() as connection:
+                connection.execute(select(func.pg_notify(channel, payload)))
+            assert received.event.wait(POLL_SECONDS / 2)
     finally:
         listener.shutdown()
 

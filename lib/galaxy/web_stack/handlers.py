@@ -57,8 +57,8 @@ def subscribe_to_handler_assignments(
     """Call ``wake`` when a row of ``table_name`` is assigned to one of ``handlers``."""
     payloads = frozenset(handler_assigned_payload(table_name, handler) for handler in handlers)
 
-    def on_handler_assigned(received: set[str]) -> None:
-        if not payloads.isdisjoint(received):
+    def on_handler_assigned(payload: str) -> None:
+        if payload in payloads:
             wake()
 
     listener.subscribe(HANDLER_ASSIGNED_CHANNEL, on_handler_assigned)
