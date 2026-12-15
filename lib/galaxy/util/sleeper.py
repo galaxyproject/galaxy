@@ -14,11 +14,14 @@ class Sleeper:
         self.condition = threading.Condition()
         self.woken = False
 
-    def sleep(self, seconds: float) -> None:
+    def sleep(self, seconds: float) -> bool:
+        """Return whether a wake ended the sleep before ``seconds`` passed."""
         with self.condition:
             if not self.woken:
                 self.condition.wait(seconds)
+            woken = self.woken
             self.woken = False
+        return woken
 
     def wake(self) -> None:
         with self.condition:

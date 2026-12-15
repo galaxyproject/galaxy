@@ -186,8 +186,8 @@ class SchedulingHarness:
         self.invocation_id = invocation.id
         self.set_history_update_time(now() - timedelta(seconds=60))
 
-    def attempt(self, scheduler) -> int:
-        self.monitor._WorkflowRequestMonitor__attempt_schedule(self.invocation_id, scheduler)
+    def attempt(self, scheduler, polling: bool = True) -> int:
+        self.monitor._WorkflowRequestMonitor__attempt_schedule(self.invocation_id, scheduler, polling)
         return scheduler.scheduled
 
     def set_history_update_time(self, update_time):

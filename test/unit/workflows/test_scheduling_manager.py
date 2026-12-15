@@ -125,6 +125,36 @@ def test_history_change_committed_after_attempt_started_reschedules():
     assert harness.attempt(scheduler) == 2
 
 
+def test_woken_attempt_waits_for_tracked_dependency_despite_history_changes():
+    harness = SchedulingHarness()
+    job = model.Job()
+    job.state = model.Job.states.QUEUED
+    job_id = harness.persist(job)
+    scheduler = RecordingScheduler(pending(SchedulingDependency(DependencyType.JOB, job_id)))
+
+    assert harness.attempt(scheduler) == 1
+    # E.g. the scheduler's own commit, or the job updating its outputs while it runs.
+    harness.set_history_update_time(now() - timedelta(seconds=30))
+    assert harness.attempt(scheduler, polling=False) == 1
+
+    job.state = model.Job.states.OK
+    harness.persist(job)
+    assert harness.attempt(scheduler, polling=False) == 2
+
+
+def test_poll_after_woken_attempt_reschedules_on_history_change():
+    harness = SchedulingHarness()
+    job = model.Job()
+    job.state = model.Job.states.QUEUED
+    job_id = harness.persist(job)
+    scheduler = RecordingScheduler(pending(SchedulingDependency(DependencyType.JOB, job_id)))
+
+    assert harness.attempt(scheduler) == 1
+    harness.set_history_update_time(now() - timedelta(seconds=30))
+    assert harness.attempt(scheduler, polling=False) == 1
+    assert harness.attempt(scheduler) == 2
+
+
 def test_reschedules_after_backfill_interval_without_changes():
     harness = SchedulingHarness()
     job = model.Job()

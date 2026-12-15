@@ -1,4 +1,5 @@
 import os
+import time
 from datetime import (
     datetime,
     timedelta,
@@ -374,7 +375,9 @@ class WorkflowRequestMonitor(Monitors):
             schedule_time=now(),
         )
 
-    def ready_to_schedule_more(self, invocation: model.WorkflowInvocation, snapshot: InvocationUpdateSnapshot) -> bool:
+    def ready_to_schedule_more(
+        self, invocation: model.WorkflowInvocation, snapshot: InvocationUpdateSnapshot, polling: bool = True
+    ) -> bool:
         previous = self.update_time_tracking_dict.get(invocation.id)
         # Nothing tracked (e.g. after a restart): schedule so dependencies get captured.
         if previous is None or previous.pending is None:
@@ -401,6 +404,11 @@ class WorkflowRequestMonitor(Monitors):
             return True
         if pending.tracked and self._any_dependency_satisfied(pending.tracked, invocation):
             return True
+
+        if not polling:
+            # The update times below change with the scheduler's own commits and with every update of
+            # a running job's outputs, so an iteration woken by such a change leaves them to the next poll.
+            return False
 
         # Changes not tied to a tracked dependency, e.g. the history being deleted.
         # The update times are stamped when a transaction flushes but only become
@@ -501,6 +509,8 @@ class WorkflowRequestMonitor(Monitors):
 
     def __monitor(self):
         to_monitor = self.workflow_scheduling_manager.active_workflow_schedulers
+        woken = False
+        last_poll: float | None = None
         while self.monitor_running:
             try:
                 if self.invocation_grabber:
@@ -510,10 +520,21 @@ class WorkflowRequestMonitor(Monitors):
                     "internal.galaxy.workflows.scheduling_manager.monitor_step",
                     "Workflow scheduling manager monitor step complete.",
                 )
+                # An iteration that a wake started early only attempts the invocations the wake may
+                # concern, unless the last full iteration is a whole monitor sleep ago.
+                iteration_start = time.monotonic()
+                polling = (
+                    not woken
+                    or last_poll is None
+                    or iteration_start - last_poll >= self.app.config.workflow_monitor_sleep
+                )
+                if polling:
+                    last_poll = iteration_start
                 active_invocations = {
                     workflow_scheduler_id: self.__active_invocations(workflow_scheduler_id)
                     for workflow_scheduler_id in to_monitor
                 }
+                updated_histories: frozenset[int] = frozenset()
                 if self.invocation_histories:
                     # Before scheduling, so that a change made meanwhile wakes the next iteration.
                     self.invocation_histories.watch(
@@ -521,23 +542,31 @@ class WorkflowRequestMonitor(Monitors):
                         for invocations in active_invocations.values()
                         for invocation in invocations
                     )
+                    updated_histories = self.invocation_histories.take_updated()
                 for workflow_scheduler_id, workflow_scheduler in to_monitor.items():
                     if not self.monitor_running:
                         return
 
                     self.__schedule(
-                        [invocation.id for invocation in active_invocations[workflow_scheduler_id]],
+                        [
+                            invocation.id
+                            for invocation in active_invocations[workflow_scheduler_id]
+                            if polling
+                            or invocation.id not in self.update_time_tracking_dict
+                            or invocation.history_id in updated_histories
+                        ],
                         workflow_scheduler,
+                        polling,
                     )
                 log.trace(monitor_step_timer.to_str())
             except Exception:
                 log.exception("An exception occured scheduling while scheduling workflows")
-            self._monitor_sleep(self.app.config.workflow_monitor_sleep)
+            woken = self._monitor_sleep(self.app.config.workflow_monitor_sleep)
 
-    def __schedule(self, invocation_ids, workflow_scheduler):
+    def __schedule(self, invocation_ids, workflow_scheduler, polling):
         for invocation_id in invocation_ids:
             log.debug("Attempting to schedule workflow invocation [%s]", invocation_id)
-            self.__attempt_schedule(invocation_id, workflow_scheduler)
+            self.__attempt_schedule(invocation_id, workflow_scheduler, polling)
             if not self.monitor_running:
                 return
 
@@ -582,7 +611,7 @@ class WorkflowRequestMonitor(Monitors):
             session.commit()
         return False
 
-    def __attempt_schedule(self, invocation_id, workflow_scheduler):
+    def __attempt_schedule(self, invocation_id, workflow_scheduler, polling=True):
         with self.app.model.context() as session:
             check_database_connection(session)
             workflow_invocation = session.get(model.WorkflowInvocation, invocation_id)
@@ -613,7 +642,7 @@ class WorkflowRequestMonitor(Monitors):
                 # Take the snapshot before scheduling so that anything committed while
                 # scheduling is picked up by the next attempt.
                 snapshot = self.invocation_update_snapshot(workflow_invocation)
-                if self.ready_to_schedule_more(workflow_invocation, snapshot):
+                if self.ready_to_schedule_more(workflow_invocation, snapshot, polling):
                     pending = workflow_scheduler.schedule(workflow_invocation)
                     self._log_untracked_delays(invocation_id, pending)
                     self.update_time_tracking_dict[invocation_id] = snapshot._replace(pending=pending)

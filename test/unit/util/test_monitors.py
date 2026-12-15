@@ -8,12 +8,13 @@ class CountingMonitor(Monitors):
     def __init__(self, sleep_amount: float) -> None:
         self.sleep_amount = sleep_amount
         self.iteration_times: list[float] = []
+        self.woken: list[bool] = []
         self._init_monitor_thread(name="CountingMonitor", target=self._monitor, start=True)
 
     def _monitor(self) -> None:
         while self.monitor_running:
             self.iteration_times.append(time.monotonic())
-            self._monitor_sleep(self.sleep_amount)
+            self.woken.append(self._monitor_sleep(self.sleep_amount))
 
 
 def test_wake_starts_next_iteration_before_sleep_ends() -> None:
@@ -27,6 +28,7 @@ def test_wake_starts_next_iteration_before_sleep_ends() -> None:
         while len(monitor.iteration_times) < 2 and time.monotonic() < deadline:
             time.sleep(0.01)
         assert len(monitor.iteration_times) == 2
+        assert monitor.woken == [True]
     finally:
         monitor.shutdown_monitor()
 

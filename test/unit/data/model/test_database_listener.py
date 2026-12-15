@@ -101,6 +101,8 @@ def test_history_update_watch_wakes_only_for_watched_histories(engine):
         with engine.begin() as connection:
             connection.execute(select(func.pg_notify(HISTORY_UPDATE_CHANNEL, "5")))
         assert woken.wait(5)
+        assert watch.take_updated() == {5}
+        assert watch.take_updated() == set()
     finally:
         listener.shutdown()
 

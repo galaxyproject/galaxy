@@ -204,13 +204,15 @@ class HistoryUpdateWatch:
 
     The history audit triggers announce the id of each history whose datasets, collections
     or own row changed, e.g. because a job finished. The monitor's thread replaces the
-    watched ids, the listener's thread reads them.
+    watched ids and takes the updated ones, the listener's thread records updates.
     """
 
     def __init__(self, listener: DatabaseChangeListener, wake: Callable[[], None]) -> None:
         self._listener = listener
         self._wake = wake
+        self._lock = threading.Lock()
         self._history_ids: frozenset[int] = frozenset()
+        self._updated: set[int] = set()
         listener.subscribe(HISTORY_UPDATE_CHANNEL, self._on_update)
 
     @property
@@ -219,8 +221,20 @@ class HistoryUpdateWatch:
         return self._listener.listening
 
     def watch(self, history_ids: Iterable[int | None]) -> None:
-        self._history_ids = frozenset(history_id for history_id in history_ids if history_id is not None)
+        with self._lock:
+            self._history_ids = frozenset(history_id for history_id in history_ids if history_id is not None)
+            self._updated &= self._history_ids
+
+    def take_updated(self) -> frozenset[int]:
+        """Return the watched histories updated since the last call."""
+        with self._lock:
+            updated = frozenset(self._updated)
+            self._updated.clear()
+        return updated
 
     def _on_update(self, payloads: set[str]) -> None:
-        if not self._history_ids.isdisjoint(int(payload) for payload in payloads if payload.isdigit()):
+        with self._lock:
+            updated = self._history_ids.intersection(int(payload) for payload in payloads if payload.isdigit())
+            self._updated |= updated
+        if updated:
             self._wake()

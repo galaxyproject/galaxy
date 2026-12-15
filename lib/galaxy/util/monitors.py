@@ -43,15 +43,17 @@ class Monitors:
     def stop_monitoring(self):
         self.monitor_running = False
 
-    def _monitor_sleep(self, sleep_amount):
+    def _monitor_sleep(self, sleep_amount) -> bool:
+        """Sleep until the next iteration and return whether a wake started it early."""
         minimum_sleep = (
             self._monitor_iteration_start + sleep_amount * WOKEN_MONITOR_MINIMUM_SLEEP_FRACTION - time.monotonic()
         )
         if minimum_sleep > 0:
             # Not cut short by a wake, which the sleeper keeps for the sleep below.
             time.sleep(minimum_sleep)
-        self.sleeper.sleep(sleep_amount - max(minimum_sleep, 0))
+        woken: bool = self.sleeper.sleep(sleep_amount - max(minimum_sleep, 0))
         self._monitor_iteration_start = time.monotonic()
+        return woken
 
     def wake_monitor(self):
         """Start the next monitor iteration now instead of after the rest of the sleep."""
