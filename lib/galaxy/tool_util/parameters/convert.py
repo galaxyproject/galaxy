@@ -23,14 +23,16 @@ from galaxy.tool_util_models.parameters import (
     DataCollectionRequestInternal,
     DataColumnParameterModel,
     DataInternalJson,
+    DataJobInternalAdapter,
     DataJobInternalT,
     DataParameterModel,
     DataRequestCollectionUri,
     DataRequestHda,
+    DataRequestInternalDce,
     DataRequestInternalHda,
     DataRequestInternalHdca,
+    DataRequestInternalLdda,
     DataRequestUri,
-    DatasetCollectionElementReference,
     DiscriminatorType,
     DrillDownParameterModel,
     FloatParameterModel,
@@ -38,6 +40,8 @@ from galaxy.tool_util_models.parameters import (
     HiddenParameterModel,
     IntegerParameterModel,
     iter_parameter_models,
+    MultiDataInstanceInternalDereferencedAdapter,
+    MultiDataInstanceInternalDereferencedT,
     RepeatParameterModel,
     SectionParameterModel,
     SelectParameterModel,
@@ -622,6 +626,10 @@ def _decode_callback_for(decode_id: DecodeFunctionT) -> Callback:
 # Both adapters receive the extensions the consuming parameter accepts.
 DatasetToRuntimeJson = Callable[[DataJobInternalT, List[str]], DataInternalJson]
 CollectionToRuntimeJson = Callable[[DataCollectionRequestInternal, Optional[str], List[str]], Any]
+# Expands a collection given to a multiple data parameter into its datasets.
+CollectionDatasetsToRuntimeJson = Callable[
+    [Union[DataRequestInternalHdca, DataRequestInternalDce], List[str]], List[DataInternalJson]
+]
 
 
 # Parameter models the narrow YAML authoring layer is allowed to produce.
@@ -668,29 +676,41 @@ def runtimeify(
     adapt_dataset: DatasetToRuntimeJson,
     adapt_collection: CollectionToRuntimeJson,
     yaml_origin: bool = False,
+    adapt_collection_datasets: Optional[CollectionDatasetsToRuntimeJson] = None,
 ) -> JobRuntimeToolState:
     if yaml_origin:
         assert_yaml_v1_parameters(list(input_models.parameters))
 
-    def adapt_dict(value: dict, extensions: List[str]):
-        assert isinstance(value, dict), str(value)
-        src = value.get("src")
-        if src == "dce":
-            dce_ref = DatasetCollectionElementReference(**value)
-            as_json = adapt_dataset(dce_ref, extensions).model_dump(by_alias=True)
-        else:
-            data_request_internal_hda = DataRequestInternalHda(**value)
-            as_json = adapt_dataset(data_request_internal_hda, extensions).model_dump(by_alias=True)
-        return as_json
+    def adapt_single_element(element: DataJobInternalT, extensions: List[str]) -> DataInternalJson:
+        if isinstance(element, DataRequestInternalLdda):
+            raise ValueError(f"Library dataset {element.id} cannot be given to this tool")
+        return adapt_dataset(element, extensions)
+
+    def adapt_multiple_element(
+        element: MultiDataInstanceInternalDereferencedT, extensions: List[str]
+    ) -> List[DataInternalJson]:
+        # A multiple data parameter may be given a collection, or a collection element
+        # holding a subcollection; the tool gets the datasets in it.
+        if isinstance(element, (DataRequestInternalHdca, DataRequestInternalDce)):
+            if adapt_collection_datasets is None:
+                raise ValueError(f"Cannot expand {element} given to a multiple data parameter")
+            return adapt_collection_datasets(element, extensions)
+        return [adapt_single_element(element, extensions)]
 
     def to_runtime_callback(parameter: ToolParameterT, value: Any):
         if isinstance(parameter, DataParameterModel):
             if value is None:
                 return VISITOR_NO_REPLACEMENT
-            if parameter.multiple and isinstance(value, list):
-                return [adapt_dict(v, parameter.extensions) for v in value]
-            else:
-                return adapt_dict(value, parameter.extensions)
+            if parameter.multiple:
+                values = value if isinstance(value, list) else [value]
+                elements = [MultiDataInstanceInternalDereferencedAdapter.validate_python(v) for v in values]
+                return [
+                    dataset.model_dump(by_alias=True)
+                    for element in elements
+                    for dataset in adapt_multiple_element(element, parameter.extensions)
+                ]
+            element = DataJobInternalAdapter.validate_python(value)
+            return adapt_single_element(element, parameter.extensions).model_dump(by_alias=True)
         elif isinstance(parameter, DataCollectionParameterModel):
             if value is None:
                 return VISITOR_NO_REPLACEMENT

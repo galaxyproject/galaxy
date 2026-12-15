@@ -12,6 +12,7 @@ from galaxy.model import (
     DatasetCollection,
     DatasetCollectionElement,
     HistoryDatasetAssociation,
+    HistoryDatasetCollectionAssociation,
     ImplicitlyConvertedDatasetAssociation,
     set_datatypes_registry,
 )
@@ -294,7 +295,7 @@ def _csv_with_tabular_conversion() -> tuple[Any, HistoryDatasetAssociation, Hist
 def test_adapt_dataset_resolves_an_implicitly_converted_input():
     app, _, converted = _csv_with_tabular_conversion()
 
-    _, adapt_dataset, _ = setup_for_runtimeify(
+    _, adapt_dataset, _, _ = setup_for_runtimeify(
         cast(Any, app), cast(Any, RewritingComputeEnvironment()), {"input": converted}
     )
     result = adapt_dataset(DataRequestInternalHda(src="hda", id=1), ["tabular"])
@@ -315,7 +316,7 @@ def test_runtimeify_resolves_a_dataset_used_directly_and_converted():
         {"as_csv": {"src": "hda", "id": 1}, "as_tabular": {"src": "hda", "id": 1}},
     )
 
-    _, adapt_dataset, adapt_collection = setup_for_runtimeify(
+    _, adapt_dataset, adapt_collection, _ = setup_for_runtimeify(
         cast(Any, app),
         cast(Any, RewritingComputeEnvironment()),
         {"as_csv": original, "as_tabular": converted},
@@ -326,3 +327,82 @@ def test_runtimeify_resolves_a_dataset_used_directly_and_converted():
     assert runtime_state["as_csv"]["path"] == "/job/inputs/dataset_1.dat"
     assert runtime_state["as_tabular"]["format"] == "tabular"
     assert runtime_state["as_tabular"]["path"] == "/job/inputs/dataset_2.dat"
+
+
+def _list_hdca(id: int, name: str, hdas: list[tuple[str, HistoryDatasetAssociation]]):
+    collection = DatasetCollection(collection_type="list")
+    for index, (identifier, hda) in enumerate(hdas):
+        DatasetCollectionElement(collection=collection, element_identifier=identifier, element_index=index, element=hda)
+    hdca = HistoryDatasetCollectionAssociation(collection=collection, name=name)
+    hdca.id = id
+    return hdca
+
+
+def _runtimeify_multiple(value, input_datasets, input_dataset_collections):
+    registry = example_datatype_registry_for_sample()
+    set_datatypes_registry(registry)
+    parameters = ToolParameterBundleModel(
+        parameters=[DataParameterModel(type="data", name="inputs", extensions=["txt"], multiple=True)]
+    )
+    _, adapt_dataset, adapt_collection, adapt_collection_datasets = setup_for_runtimeify(
+        cast(Any, DatatypesApp(registry)),
+        cast(Any, RewritingComputeEnvironment()),
+        input_datasets,
+        input_dataset_collections,
+    )
+    return runtimeify(
+        JobInternalToolState({"inputs": value}),
+        parameters,
+        adapt_dataset,
+        adapt_collection,
+        adapt_collection_datasets=adapt_collection_datasets,
+    ).input_state["inputs"]
+
+
+def test_runtimeify_expands_collections_given_to_multiple_data_parameter():
+    a, b, c, d = (_hda(i, "txt") for i in (1, 2, 3, 4))
+    first = _list_hdca(10, "first", [("a", a), ("b", b)])
+    second = _list_hdca(11, "second", [("c", c)])
+
+    runtime = _runtimeify_multiple(
+        [{"src": "hdca", "id": 10}, {"src": "hdca", "id": 11}, {"src": "hda", "id": 4}],
+        {"inputs": a, "inputs1": b, "inputs2": c, "inputs3": d},
+        [first, second],
+    )
+
+    assert [r["path"] for r in runtime] == [f"/job/inputs/dataset_{i}.dat" for i in (1, 2, 3, 4)]
+    assert [r["element_identifier"] for r in runtime] == ["a", "b", "c", "input"]
+
+
+def test_runtimeify_expands_single_collection_given_to_multiple_data_parameter():
+    a, b = _hda(1, "txt"), _hda(2, "txt")
+    hdca = _list_hdca(10, "samples", [("a", a), ("b", b)])
+
+    runtime = _runtimeify_multiple({"src": "hdca", "id": 10}, {"inputs": a, "inputs1": b}, [hdca])
+
+    assert [r["element_identifier"] for r in runtime] == ["a", "b"]
+
+
+def test_runtimeify_expands_subcollection_given_to_multiple_data_parameter():
+    # Mapping a list:list over a multiple data parameter gives each job an inner list.
+    a, b = _hda(1, "txt"), _hda(2, "txt")
+    inner = _list_hdca(10, "inner", [("a", a), ("b", b)]).collection
+    outer = DatasetCollection(collection_type="list:list")
+    outer_element = DatasetCollectionElement(collection=outer, element_identifier="o1", element_index=0, element=inner)
+    outer_element.id = 9
+
+    runtime = _runtimeify_multiple({"src": "dce", "id": 9}, {"inputs": a, "inputs1": b}, [outer_element])
+
+    assert [r["element_identifier"] for r in runtime] == ["a", "b"]
+
+
+def test_runtimeify_gives_multiple_data_parameter_a_list_for_one_mapped_over_element():
+    # A workflow mapping a list over a multiple data parameter gives each job one element.
+    a = _hda(1, "txt")
+    outer = DatasetCollection(collection_type="list")
+    element = DatasetCollectionElement(collection=outer, element_identifier="sample_a", element_index=0, element=a)
+    element.id = 9
+
+    runtime = _runtimeify_multiple({"src": "dce", "id": 9}, {"inputs": a}, [element])
+
+    assert [r["element_identifier"] for r in runtime] == ["sample_a"]
