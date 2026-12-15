@@ -238,7 +238,7 @@ def try_a_func(
 
 def deep_test_search(
     container: str,
-    recipes_path: str | None = None,
+    recipes_path: StrPath | None = None,
     anaconda_channel: str = "bioconda",
     github_repo: str = "bioconda/bioconda-recipes",
     conda_platform_str: str | None = None,
@@ -307,7 +307,7 @@ def deep_test_search(
 
 def main_test_search(
     container: str,
-    recipes_path: str | None = None,
+    recipes_path: StrPath | None = None,
     deep: bool = False,
     anaconda_channel: str = "bioconda",
     github_repo: str = "bioconda/bioconda-recipes",
@@ -340,7 +340,7 @@ def import_test_to_command_list(import_lang: str, import_: str) -> list[str]:
 
 def hashed_test_search(
     container: str,
-    recipes_path: str | None = None,
+    recipes_path: StrPath | None = None,
     deep: bool = False,
     anaconda_channel: str = "bioconda",
     github_repo: str = "bioconda/bioconda-recipes",
