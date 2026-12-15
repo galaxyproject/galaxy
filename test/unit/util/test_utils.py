@@ -288,6 +288,16 @@ def test_config_directories_from_setting_resolves_relative_paths_at_call_time(mo
     assert util.config_directories_from_setting("plugins") == [str(plugins)]
 
 
+def test_config_directories_from_setting_uses_explicit_root_without_checkout(monkeypatch, tmp_path):
+    root = tmp_path / "root"
+    plugins = root / "plugins"
+    plugins.mkdir(parents=True)
+    monkeypatch.setattr(util, "GALAXY_INCLUDES_ROOT", None)
+    monkeypatch.setattr(util, "_source_checkout", lambda: None)
+    monkeypatch.chdir(tmp_path)
+    assert util.config_directories_from_setting("plugins", root) == [str(plugins)]
+
+
 def test_config_directories_from_setting_absolute_path_needs_no_checkout(monkeypatch, tmp_path):
     plugins = tmp_path / "plugins"
     plugins.mkdir()

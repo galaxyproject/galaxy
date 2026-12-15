@@ -2047,7 +2047,8 @@ def config_directories_from_setting(directories_setting, galaxy_root: StrPath | 
 
     :type   galaxy_root:    string or Path
     :param  galaxy_root:    the root path of this galaxy installation, resolved with
-        galaxy_directory() when a relative path needs one
+        galaxy_directory() when a relative path needs one. Callers with a configured
+        Galaxy root should pass it explicitly.
     :type   directories_setting: string (default: None)
     :param  directories_setting: the filesystem path (or paths)
         to search for plugins. Can be CSV string of paths. Will be treated as
