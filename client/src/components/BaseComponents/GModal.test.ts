@@ -26,4 +26,16 @@ describe("GModal", () => {
         expect(showModal).toHaveBeenCalledOnce();
         wrapper.unmount();
     });
+
+    it("separates the confirm buttons", async () => {
+        const wrapper = mount(GModal, {
+            global: localVue,
+            props: { show: true, confirm: true },
+            attachTo: document.body,
+        });
+        await flushPromises();
+        // Browsers collapse whitespace runs, so compare text the way it renders.
+        expect(wrapper.get(".g-modal-confirm-buttons").text().replace(/\s+/g, " ")).toBe("Cancel Ok");
+        wrapper.unmount();
+    });
 });

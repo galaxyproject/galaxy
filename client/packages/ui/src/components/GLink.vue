@@ -89,7 +89,7 @@ const linkElementRef = useResolveElement(linkRef);
         :type="baseComponent === 'button' ? ($attrs.type ?? 'button') : undefined"
         :aria-disabled="props.disabled || undefined"
         @click="onClick">
-        <slot></slot>
+        <slot />
 
         <!-- TODO: make tooltip a sibling in Vue 3 -->
         <GTooltip
