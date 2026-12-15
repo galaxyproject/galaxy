@@ -362,8 +362,11 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
             data.info = payload.get("info")
             if annotation := payload.get("annotation"):
                 self.add_item_annotation(trans.sa_session, trans.get_user(), data, sanitize_html(annotation))
-            elif "annotation" in payload:
-                self.delete_item_annotation(trans.sa_session, trans.get_user(), data)
+            elif "annotation" in payload and (
+                annotation_assoc := self.get_item_annotation_obj(trans.sa_session, trans.get_user(), data)
+            ):
+                # Deleted without delete_item_annotation(), which commits, so the edit is saved all at once below.
+                trans.sa_session.delete(annotation_assoc)
             # A form loaded while a job used the dataset has no metadata fields, so only save the fields it sent.
             editable_metadata = [
                 (name, spec)
