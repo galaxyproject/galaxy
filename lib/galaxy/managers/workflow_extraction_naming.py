@@ -1,6 +1,7 @@
 """Helpers for suggesting workflow output labels during extraction."""
 
 import re
+from collections.abc import Collection
 from dataclasses import dataclass
 from typing import (
     Literal,
@@ -69,13 +70,21 @@ def _suggested_hda_output_name(trans: ProvidesHistoryContext, hda: HistoryDatase
         (assoc for assoc in hda.creating_job_associations if not skip_output_assoc_name(assoc.name)),
         None,
     )
+    extensions = _datatype_extensions(trans, hda)
     if assoc is None:
-        return _content_name(hda)
+        return _content_name_from_string(hda.name and _strip_extension(hda.name, extensions))
     job = assoc.job
     tool = _tool_for_job(trans, job)
     tool_output = tool.outputs.get(assoc.name) if tool is not None else None
     params = _params_for_job(tool, job)
-    return _apply_chain(content_name=hda.name, tool_output=tool_output, port_name=assoc.name, params=params, tool=tool)
+    return _apply_chain(
+        content_name=hda.name,
+        tool_output=tool_output,
+        port_name=assoc.name,
+        params=params,
+        tool=tool,
+        extensions=extensions,
+    )
 
 
 def _suggested_hdca_output_name(
@@ -133,20 +142,43 @@ def _apply_chain(
     port_name: str | None,
     params: dict | None,
     tool,
+    extensions: Collection[str] = (),
 ) -> SuggestedName | None:
     rendered_name = None
     if tool is not None and tool_output is not None and params is not None:
         rendered_name = get_output_name(tool=tool, output=tool_output, params=dict(params))
 
     if rendered_name and content_name and content_name != rendered_name:
-        return SuggestedName(content_name, "renamed")
+        return SuggestedName(_strip_extension(content_name, extensions), "renamed")
     if tool_output is not None and tool_output.label:
         if rendered_name:
             return SuggestedName(rendered_name, "rendered_label")
         return SuggestedName(tool_output.label, "bare_label")
     if port_name:
         return SuggestedName(port_name, "port_name")
-    return _content_name_from_string(content_name)
+    return _content_name_from_string(content_name and _strip_extension(content_name, extensions))
+
+
+def _datatype_extensions(trans: ProvidesHistoryContext, hda: HistoryDatasetAssociation) -> set[str]:
+    """Lower-cased datatype extensions a dataset name may end in: every registered one
+    (a ``tabular`` dataset is often named ``*.tsv``) and the dataset's own."""
+    extensions = {extension.lower() for extension in trans.app.datatypes_registry.datatypes_by_extension}
+    if hda.extension:
+        extensions.add(hda.extension.lower())
+    return extensions
+
+
+def _strip_extension(name: str, extensions: Collection[str]) -> str:
+    """Drop a trailing ``.<datatype extension>`` from a dataset name.
+
+    A workflow output label names a result, not a file: ``significant_genes.tsv``
+    becomes ``significant_genes``. Only a known datatype extension is dropped, and
+    never the whole name.
+    """
+    stem, dot, suffix = name.rpartition(".")
+    if dot and stem and suffix.lower() in extensions:
+        return stem
+    return name
 
 
 def _content_name(content) -> SuggestedName | None:

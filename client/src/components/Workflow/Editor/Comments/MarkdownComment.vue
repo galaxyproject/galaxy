@@ -2,17 +2,18 @@
 import { faTrashAlt } from "@fortawesome/free-regular-svg-icons";
 import { faPalette } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
-import { type Position, type UseElementBoundingReturn, useFocusWithin } from "@vueuse/core";
+import type { Position, UseElementBoundingReturn } from "@vueuse/core";
 import { computed, onMounted, reactive, ref, watch } from "vue";
 
 import { useMarkdown } from "@/composables/markdown";
+import { useFocusWithin } from "@/composables/useActiveElement";
 import { useUid } from "@/composables/utils/uid";
 import { useWorkflowStores } from "@/composables/workflowStores";
 import type { MarkdownWorkflowComment, WorkflowCommentColor } from "@/stores/workflowEditorCommentStore";
 
 import { darkenedColors } from "./colors";
 import { useResizable } from "./useResizable";
-import { selectAllText } from "./utilities";
+import { keepFocusOnButtonPress, selectAllText } from "./utilities";
 
 import ColorSelector from "./ColorSelector.vue";
 import GButton from "@/components/BaseComponents/GButton.vue";
@@ -132,7 +133,8 @@ const position = computed(() => ({ x: props.comment.position[0], y: props.commen
 </script>
 
 <template>
-    <div ref="rootElement" class="markdown-workflow-comment">
+    <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -->
+    <div ref="rootElement" class="markdown-workflow-comment" @mousedown="keepFocusOnButtonPress">
         <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions vuejs-accessibility/click-events-have-key-events -->
         <div
             ref="resizeContainer"

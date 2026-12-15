@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import axios from "axios";
-import { BFormGroup, BFormInput } from "bootstrap-vue";
+import { BFormGroup } from "bootstrap-vue";
 import { computed, type Ref, ref, watch } from "vue";
 import { RouterLink, useRouter } from "vue-router";
 
 import { getRedirectOnImportPath } from "@/components/Workflow/redirectPath";
 import { withPrefix } from "@/utils/redirect";
 
+import GFormInput from "@/components/BaseComponents/Form/GFormInput.vue";
 import GAlert from "@/components/BaseComponents/GAlert.vue";
 import LoadingSpan from "@/components/LoadingSpan.vue";
 
@@ -84,7 +85,7 @@ defineExpose({ attemptImport });
         <h2 class="h-sm">Import from a Galaxy workflow export URL</h2>
 
         <BFormGroup label="Workflow Archive URL">
-            <BFormInput
+            <GFormInput
                 id="workflow-import-url-input"
                 v-model="sourceURL"
                 aria-label="Workflow Import URL"

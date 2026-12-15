@@ -271,15 +271,22 @@ def reconcile_report_labels(
                 step.create_or_update_workflow_output(output_name=output_name, label=label, uuid=None)
 
     for job_id in referenced.job_refs:
-        _label_step(index.job_to_step.get(job_id), used)
+        _label_step(trans, index.job_to_step.get(job_id), used)
     for icj_id in referenced.icj_refs:
-        _label_step(index.icj_to_step.get(icj_id), used)
+        _label_step(trans, index.icj_to_step.get(icj_id), used)
 
 
-def _label_step(step: WorkflowStep | None, used: set[str]) -> None:
+def _label_step(trans: ProvidesHistoryContext, step: WorkflowStep | None, used: set[str]) -> None:
     if step is None or step.label:
         return
-    step.label = _generate_label(_tool_base_name(step), used)
+    step.label = _generate_label(_tool_display_name(trans, step), used)
+
+
+def _tool_display_name(trans: ProvidesHistoryContext, step: WorkflowStep) -> str:
+    """The tool's display name (``Filter``, not ``Filter1``), falling back to its short id
+    when the tool is not installed here."""
+    tool = trans.app.toolbox.get_tool(step.tool_id, tool_version=step.tool_version) if step.tool_id else None
+    return (tool.name if tool is not None else None) or _tool_base_name(step)
 
 
 def _used_labels(index: ExtractionLabelIndex) -> set[str]:

@@ -357,7 +357,7 @@ describe("SampleSheetGrid", () => {
                 }),
             );
             try {
-                await wrapper.find(".below-grid-link a").trigger("click");
+                await wrapper.find(".below-grid-link .g-link").trigger("click");
                 await flushPromises();
                 expect(download).toHaveBeenCalledWith("hdca1", { column_definitions: columns });
                 const { data } = await parseWorkbook(collectionType, columns, "ModelObjects", "edited-workbook");

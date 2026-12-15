@@ -32,6 +32,8 @@ jobs:
       || github.ref_name == 'dev'
       || startsWith(github.ref_name, 'release_')
     uses: $/.github/workflows/_build_client.yaml
+    permissions:
+      contents: read
   test:
     if: >-
       github.event_name != 'push'
@@ -39,6 +41,8 @@ jobs:
       || github.ref_name == 'dev'
       || startsWith(github.ref_name, 'release_')
     name: Startup test
+    permissions:
+      contents: read
     runs-on: macos-latest
     needs: build-client
     strategy:
@@ -66,7 +70,7 @@ jobs:
           path: 'galaxy root/static'
       - name: Set up Node.js to rebuild the client
         if: steps.client-cache.outputs.cache-hit != 'true'
-        uses: actions/setup-node@v7.1.0
+        uses: actions/setup-node@v7.2.0
         with:
           node-version-file: 'galaxy root/client/.node_version'
       - name: Set up pnpm to rebuild the client
@@ -75,7 +79,7 @@ jobs:
         with:
           package_json_file: 'galaxy root/client/package.json'
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.0
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           version-file: galaxy root/.tool-versions
           prune-cache: true

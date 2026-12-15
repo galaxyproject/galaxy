@@ -178,6 +178,20 @@ describe("galaxy-ui design tokens", () => {
         expect(failures).toEqual([]);
     });
 
+    it("gives the soft warning and danger GBadge pairs at least 4.5:1 contrast (WCAG 1.4.3)", () => {
+        const failures = [
+            ["orange-700", "orange-200"],
+            ["red-700", "red-200"],
+        ]
+            .map(([text, fill]) => ({
+                pair: `${text} on ${fill}`,
+                ratio: contrast(resolveToken(`--color-${text}`), resolveToken(`--color-${fill}`)),
+            }))
+            .filter(({ ratio }) => ratio < 4.5)
+            .map(({ pair, ratio }) => `${pair}: ${ratio.toFixed(2)}:1`);
+        expect(failures).toEqual([]);
+    });
+
     it("gives input borders at least 3:1 on every surface an input sits on (WCAG 1.4.11)", () => {
         // Side panels (tool panel search, filters) put inputs on muted / sidebar, not on the page background.
         const failures = ["background", "muted", "sidebar"]

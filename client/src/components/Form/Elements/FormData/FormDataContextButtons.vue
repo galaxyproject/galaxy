@@ -27,6 +27,8 @@ const props = defineProps<{
     workflowRun?: boolean;
     workflowTab: string;
     compact?: boolean;
+    /** Lays the buttons out as one row above the field instead of a column beside it */
+    toolbar?: boolean;
     collectionTypes?: string[];
     currentSource?: string;
     isPopulated?: boolean;
@@ -80,6 +82,12 @@ const hasSingleAvailableCollectionBuilderType = computed(() => {
     return availableCollectionBuilders.value.length === 1;
 });
 
+const showCreateSplit = computed(() => {
+    return props.showViewCreateOptions && sourceIsCollection.value && !hasSingleAvailableCollectionBuilderType.value;
+});
+
+const showCloseCreator = computed(() => showCreateSplit.value && props.workflowTab === "create");
+
 const defaultCollectionBuilderType = computed<CollectionBuilderType>(() => {
     if (availableCollectionBuilders.value.length > 0) {
         return availableCollectionBuilders.value[0] as CollectionBuilderType;
@@ -90,10 +98,15 @@ const defaultCollectionBuilderType = computed<CollectionBuilderType>(() => {
 </script>
 
 <template>
-    <GButtonGroup :vertical="!props.compact" class="align-self-start">
+    <div
+        class="form-data-context"
+        :class="{
+            'form-data-context-column': !props.compact && !props.toolbar,
+            'form-data-context-toolbar': props.toolbar,
+        }">
         <GButtonGroup
             v-if="props.showFieldOptions && props.variant && props.variant.length > 1"
-            class="align-self-start">
+            class="form-data-context-modes">
             <GButton
                 v-for="(v, index) in props.variant"
                 :key="index"
@@ -117,22 +130,22 @@ const defaultCollectionBuilderType = computed<CollectionBuilderType>(() => {
                 <span v-else class="font-weight-bold">...</span>
             </GButton>
         </GButtonGroup>
-        <GButton
-            v-if="props.showViewCreateOptions && props.isPopulated"
-            v-g-tooltip.bottom.hover
-            class="d-flex flex-gapx-1 align-items-center"
-            title="View currently selected"
-            :pressed="props.workflowTab === 'view'"
-            @click="clickedTab('view')">
-            <FontAwesomeIcon :icon="faEye" />
-            <span v-if="!props.compact" v-localize>View</span>
-        </GButton>
-        <!-- three options here - source is a collection that has multiple builders exposed, source is a collection
-             that has a single builder exposed, or source is dataset(s). -->
-        <template v-if="props.showViewCreateOptions && sourceIsCollection && !hasSingleAvailableCollectionBuilderType">
-            <GDropdown
+
+        <GButtonGroup v-if="props.showViewCreateOptions" class="form-data-context-actions">
+            <GButton
+                v-if="props.isPopulated"
                 v-g-tooltip.bottom.hover
-                class="d-flex"
+                title="View currently selected"
+                :pressed="props.workflowTab === 'view'"
+                @click="clickedTab('view')">
+                <FontAwesomeIcon :icon="faEye" />
+                <span v-if="!props.compact" v-localize class="form-data-context-label">View</span>
+            </GButton>
+            <!-- three options here - source is a collection that has multiple builders exposed, source is a collection
+             that has a single builder exposed, or source is dataset(s). -->
+            <GDropdown
+                v-if="showCreateSplit"
+                v-g-tooltip.bottom.hover
                 data-description="upload"
                 :title="createTitle"
                 split
@@ -146,36 +159,80 @@ const defaultCollectionBuilderType = computed<CollectionBuilderType>(() => {
                 </GDropdownItem>
             </GDropdown>
             <GButton
-                v-if="props.workflowTab === 'create'"
+                v-else-if="sourceIsCollection"
                 v-g-tooltip.bottom.hover
-                title="Hide Collection Creator"
-                transparent
-                @click="emit('update:workflow-tab', '')">
-                <FontAwesomeIcon :icon="faTimes" />
-                <span class="sr-only">Close Collection Creator</span>
-            </GButton>
-        </template>
-        <GButton
-            v-else-if="props.showViewCreateOptions && sourceIsCollection"
-            v-g-tooltip.bottom.hover
-            class="d-flex flex-gapx-1 align-items-center"
-            data-description="upload"
-            :title="createTitle"
-            :pressed="props.workflowTab === 'create'"
-            @click="clickedTab('create')">
-            <FontAwesomeIcon :icon="faPlus" />
-            <span v-localize>Create</span>
-        </GButton>
-        <template v-else-if="props.showViewCreateOptions && !sourceIsCollection">
-            <GButton
-                v-g-tooltip.bottom.hover
-                class="d-flex flex-gapx-1 align-items-center"
                 data-description="upload"
-                title="Upload data"
-                @click="onUpload">
-                <FontAwesomeIcon :icon="faUpload" />
-                <span v-localize>Upload</span>
+                :title="createTitle"
+                :pressed="props.workflowTab === 'create'"
+                @click="clickedTab('create')">
+                <FontAwesomeIcon :icon="faPlus" />
+                <span v-localize class="form-data-context-label">Create</span>
             </GButton>
-        </template>
-    </GButtonGroup>
+            <GButton v-else v-g-tooltip.bottom.hover data-description="upload" title="Upload data" @click="onUpload">
+                <FontAwesomeIcon :icon="faUpload" />
+                <span v-localize class="form-data-context-label">Upload</span>
+            </GButton>
+        </GButtonGroup>
+
+        <!-- Outside the group: a transparent button joined to the Create toggle would leave its right edge open -->
+        <GButton
+            v-if="showCloseCreator"
+            v-g-tooltip.bottom.hover
+            aria-label="Close Collection Creator"
+            title="Hide Collection Creator"
+            transparent
+            @click="emit('update:workflow-tab', '')">
+            <FontAwesomeIcon :icon="faTimes" />
+        </GButton>
+    </div>
 </template>
+
+<style scoped lang="scss">
+.form-data-context {
+    display: flex;
+    align-self: flex-start;
+
+    &.form-data-context-column {
+        flex-direction: column;
+
+        .form-data-context-modes {
+            align-self: flex-start;
+        }
+    }
+
+    &.form-data-context-toolbar {
+        align-self: stretch;
+        flex-wrap: wrap;
+        align-items: stretch;
+        gap: var(--spacing-1);
+        // The row's own width decides when the labels collapse
+        container-type: inline-size;
+
+        :deep(.g-button),
+        :deep(.btn) {
+            min-height: var(--spacing-8);
+        }
+
+        .form-data-context-modes :deep(.g-button) {
+            width: var(--spacing-8);
+            padding-inline: 0;
+        }
+
+        .form-data-context-actions {
+            margin-left: auto;
+        }
+    }
+}
+
+// In a narrow row the buttons keep their icon and title, and the label stays for screen readers
+@container (max-width: 30rem) {
+    .form-data-context-toolbar .form-data-context-label {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+    }
+}
+</style>

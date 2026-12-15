@@ -236,15 +236,21 @@ class TestPurgeOutputWhileJobRunningIntegration(integration_util.IntegrationTest
         self.dataset_populator.wait_for_job(job_id, assert_ok=True)
 
         session = self._app.model.session
-        session.expire_all()
-        metadata_files = session.scalars(
-            select(model.MetadataFile).where(
-                model.MetadataFile.hda_id == self._app.security.decode_id(purged_output["id"])
-            )
-        ).all()
-        assert metadata_files
+        hda_id = self._app.security.decode_id(purged_output["id"])
+
+        # The job handler purges the metadata files after it commits the finished job state.
+        def metadata_files_purged():
+            session.expire_all()
+            metadata_files = session.scalars(
+                select(model.MetadataFile).where(model.MetadataFile.hda_id == hda_id)
+            ).all()
+            assert metadata_files
+            return metadata_files if all(metadata_file.purged for metadata_file in metadata_files) else None
+
+        metadata_files = wait_on(
+            metadata_files_purged, "metadata files of the purged output to become purged", timeout=10
+        )
         for metadata_file in metadata_files:
-            assert metadata_file.purged
             object_store, alt_name = metadata_file._object_store_and_alt_name()
             assert not object_store.exists(
                 metadata_file, extra_dir="_metadata_files", extra_dir_at_root=True, alt_name=alt_name

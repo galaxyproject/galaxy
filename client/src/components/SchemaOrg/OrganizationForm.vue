@@ -13,14 +13,13 @@
                 <FontAwesomeIcon :icon="faEyeSlash" />
             </GButton>
             <div v-if="currentErrors[attribute.key]" class="error">{{ currentErrors[attribute.key] }}</div>
-            <BFormInput
+            <GFormInput
                 :id="attribute.key"
                 v-model="currentValues[attribute.key]"
                 :placeholder="'Enter ' + attribute.placeholder + '.'"
                 :type="attribute.type"
                 :state="currentErrors[attribute.key] ? false : null"
-                @focus="removeErrorMessage(attribute.key)">
-            </BFormInput>
+                @focus="removeErrorMessage(attribute.key)" />
         </div>
         <div role="group" class="form-group">
             <GSelect v-model="addAttribute" aria-label="Add attribute" size="small" :options="addAttributes" />
@@ -33,10 +32,10 @@
 <script>
 import { faEyeSlash } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
-import { BFormInput } from "bootstrap-vue";
 
 import ThingFormMixin from "./ThingFormMixin";
 
+import GFormInput from "@/components/BaseComponents/Form/GFormInput.vue";
 import GButton from "@/components/BaseComponents/GButton.vue";
 import GSelect from "@/components/BaseComponents/GSelect.vue";
 
@@ -55,9 +54,9 @@ const ATTRIBUTES = ATTRIBUTES_INFO.map((a) => a.key);
 
 export default {
     components: {
-        BFormInput,
         FontAwesomeIcon,
         GButton,
+        GFormInput,
         GSelect,
     },
     mixins: [ThingFormMixin],

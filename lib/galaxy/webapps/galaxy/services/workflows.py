@@ -758,8 +758,14 @@ class WorkflowsService(ServiceBase):
 
     def _check_on_complete(self, on_complete: list[dict[str, Any]] | None) -> None:
         available_actions = self._completion_hook_registry.get_available_hooks()
+        requested_actions: set[str] = set()
         for action in on_complete or []:
             for action_name in action:
+                if action_name in requested_actions:
+                    raise exceptions.RequestParameterInvalidException(
+                        f"on_complete action '{action_name}' is requested more than once"
+                    )
+                requested_actions.add(action_name)
                 if action_name not in available_actions:
                     raise exceptions.RequestParameterInvalidException(
                         f"Unknown on_complete action '{action_name}', available actions are: {', '.join(available_actions)}"

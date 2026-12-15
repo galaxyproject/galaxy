@@ -15,6 +15,7 @@ jobs:
     if: github.repository_owner == 'galaxyproject' && github.ref == 'refs/heads/dev'
     runs-on: ubuntu-latest
     permissions:
+      contents: read
       pull-requests: read
     steps:
       - name: Find open pull request with commits not authored by galaxybot
@@ -64,7 +65,7 @@ jobs:
             git commit --no-edit
           fi
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.0
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           version-file: .tool-versions
           python-version: '3.11'

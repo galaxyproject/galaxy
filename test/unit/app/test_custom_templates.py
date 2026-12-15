@@ -227,7 +227,45 @@ def test_tool_installation_request_text_email_renders_multiple_tools(tmp_path):
     assert output.count("Tool shed:") == 1
     # No stray blank lines inside the field block.
     assert "\n\n  - " not in output
-    assert "\n\nRequested by:" not in output
+    # Who asked comes before the tools, so the admin need not read past them to place the request.
+    assert re.search(r"^Requested by: user@example\.org$", output, re.MULTILINE)
+    assert output.index("Requested by:") < output.index("Tools:")
+
+
+def test_tool_installation_request_emails_name_the_workflow_before_the_tools(tmp_path):
+    content = {
+        "category": "tool_installation_request",
+        "tools": [
+            {
+                "name": "bwa",
+                "tool_shed_id": "toolshed.g2.bx.psu.edu/repos/devteam/bwa",
+                "tool_url": None,
+                "description": None,
+                "scientific_domain": None,
+                "requested_version": "0.7.17",
+            }
+        ],
+        "requester_email": "user@example.org",
+        "workflow_id": "abc123",
+        "additional_remarks": None,
+    }
+    context = {
+        "content": content,
+        "name": "Admin",
+        "hostname": "galaxy.example",
+        "date": "August 05, 2026",
+        "galaxy_url": "https://galaxy.example",
+        "workflow_name": "Mapping pipeline",
+    }
+    for template in ("tool_installation_request-email.txt", "tool_installation_request-email.html"):
+        output = templates.render(f"mail/notifications/{template}", context, tmp_path)
+        assert output.index("Requested by") < output.index("Mapping pipeline") < output.index("bwa"), template
+    for template in (
+        "tool_installation_request_confirmation-email.txt",
+        "tool_installation_request_confirmation-email.html",
+    ):
+        output = templates.render(f"mail/notifications/{template}", context, tmp_path)
+        assert output.index("Mapping pipeline") < output.index("bwa"), template
 
 
 def test_tool_installation_request_text_email_does_not_repeat_label_values(tmp_path):

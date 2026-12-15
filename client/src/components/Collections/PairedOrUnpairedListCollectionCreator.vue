@@ -2,7 +2,7 @@
 import { faUndo } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
 import type { ColDef, GetRowIdParams, IRowDragItem, NewValueParams } from "ag-grid-community";
-import { BCol, BLink, BRow } from "bootstrap-vue";
+import { BCol, BRow } from "bootstrap-vue";
 import { getActivePinia } from "pinia";
 import { computed, nextTick, ref, watch } from "vue";
 
@@ -36,6 +36,7 @@ import AutoPairing from "./common/AutoPairing.vue";
 import PairedOrUnpairedListCreatorHelp from "./PairedOrUnpairedListCreatorHelp.vue";
 import GAlert from "@/components/BaseComponents/GAlert.vue";
 import GButton from "@/components/BaseComponents/GButton.vue";
+import GLink from "@/components/BaseComponents/GLink.vue";
 import CollectionCreator from "@/components/Collections/common/CollectionCreator.vue";
 
 type CollectionElementIdentifier = components["schemas"]["CollectionElementIdentifier"];
@@ -942,8 +943,7 @@ export default {
                             <GAlert show variant="info" dismissible>
                                 {{ summaryText }}
                                 If this isn't correct,
-                                <BLink style="font-weight: bold" @click="goToAutoPairing">configure auto-pairing</BLink
-                                >.
+                                <GLink @click="goToAutoPairing">configure auto-pairing</GLink>.
                             </GAlert>
                         </BCol>
                     </BRow>
@@ -952,12 +952,9 @@ export default {
                             <GAlert show variant="warning" dismissible>
                                 {{ unpairedProblemDatasetCount }} unmatched datasets, these should be either dismissed
                                 or paired off.
-                                <BLink
-                                    style="font-weight: bold"
-                                    data-description="dismiss unmatched datasets"
-                                    @click="dismissUnmatchedDatasets"
-                                    >Click here to discard all remaining unpaired datasets.</BLink
-                                >
+                                <GLink data-description="dismiss unmatched datasets" @click="dismissUnmatchedDatasets">
+                                    Click here to discard all remaining unpaired datasets.
+                                </GLink>
                             </GAlert>
                         </BCol>
                     </BRow>

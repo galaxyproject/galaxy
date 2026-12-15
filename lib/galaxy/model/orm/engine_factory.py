@@ -24,6 +24,8 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 QUERY_COUNT_LOCAL = threading.local()
+# Engine option (database_engine_option_sqlite_pragmas) with PRAGMA statements to run on each SQLite connection.
+SQLITE_PRAGMAS_OPTION = "sqlite_pragmas"
 WORKING_DIRECTORY = os.getcwd()
 
 
@@ -105,16 +107,24 @@ def build_engine(
                 except AttributeError:
                     pass
 
-    engine_options = engine_options or {}
+    engine_options = dict(engine_options or {})
+    sqlite_pragmas = engine_options.pop(SQLITE_PRAGMAS_OPTION, None)
     if url.startswith("sqlite://"):
         set_sqlite_connect_args(engine_options, url)
     elif url.startswith("postgresql://") or url.startswith("postgresql+psycopg2://"):
         set_postgres_connect_args(engine_options, url)
 
-    if url.startswith("sqlite://") and url not in ("sqlite:///:memory:", "sqlite://"):
+    # A file-based SQLite database gets a new connection per checkout unless a pool size is configured.
+    if (
+        url.startswith("sqlite://")
+        and url not in ("sqlite:///:memory:", "sqlite://")
+        and "pool_size" not in engine_options
+    ):
         engine = create_engine(url, **engine_options, poolclass=NullPool)
     else:
         engine = create_engine(url, **engine_options)
+    if sqlite_pragmas and url.startswith("sqlite://"):
+        set_sqlite_pragmas(engine, sqlite_pragmas)
 
     # Prevent sharing connection across fork: https://docs.sqlalchemy.org/en/14/core/pooling.html#using-connection-pools-with-multiprocessing-or-os-fork
     register_after_fork(engine, lambda e: e.dispose())
@@ -133,6 +143,23 @@ def build_engine(
             )
 
     return engine
+
+
+def set_sqlite_pragmas(engine: Engine, pragmas: str) -> None:
+    """
+    Run each of the semicolon-separated ``pragmas`` (e.g. ``synchronous=OFF``) on every new
+    connection of a SQLite ``engine``.
+    """
+    statements = [f"PRAGMA {pragma.strip()}" for pragma in pragmas.split(";") if pragma.strip()]
+
+    @event.listens_for(engine, "connect")
+    def run_pragmas(dbapi_connection, connection_record):
+        cursor = dbapi_connection.cursor()
+        try:
+            for statement in statements:
+                cursor.execute(statement)
+        finally:
+            cursor.close()
 
 
 def set_sqlite_connect_args(engine_options: dict, url: str) -> None:

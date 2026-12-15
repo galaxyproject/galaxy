@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { faBug, faChartBar, faEye, faFileAlt, faInfoCircle, faLaptop, faPen } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
-import { BLink, BNav, BNavItem } from "bootstrap-vue";
+import { BNav, BNavItem } from "bootstrap-vue";
 import { computed, ref, watch } from "vue";
 
 import { useConfig } from "@/composables/config";
@@ -21,6 +21,7 @@ import DatasetDisplay from "./DatasetDisplay.vue";
 import DatasetExplore from "./DatasetExplore.vue";
 import DatasetState from "./DatasetState.vue";
 import GAlert from "@/components/BaseComponents/GAlert.vue";
+import GLink from "@/components/BaseComponents/GLink.vue";
 import Heading from "@/components/Common/Heading.vue";
 import DatasetAttributes from "@/components/DatasetInformation/DatasetAttributes.vue";
 import DatasetDetails from "@/components/DatasetInformation/DatasetDetails.vue";
@@ -59,6 +60,11 @@ const datatypesLoadError = ref<string | null>(null);
 const isLoading = computed(() => {
     return datasetStore.isLoadingDataset(props.datasetId) || isDatatypeLoading.value || datatypesMapperStore.loading;
 });
+
+const isPurged = computed(() => Boolean(dataset.value?.purged));
+const editTabTitle = computed(() =>
+    isPurged.value ? "This dataset has been purged and cannot be edited" : "Edit dataset attributes and metadata",
+);
 
 // Match datatype variant
 const isAutoDownloadType = computed(
@@ -164,12 +170,12 @@ watch(
                     </span>
                     <span v-if="dataset.genome_build" class="dbkey">
                         <span v-localize class="prompt">database</span>
-                        <BLink
-                            class="value font-weight-bold"
-                            data-label="Database/Build"
-                            :to="`/datasets/${datasetId}/edit`">
+                        <span v-if="isPurged" class="value font-weight-bold" data-label="Database/Build">
                             {{ dataset.genome_build }}
-                        </BLink>
+                        </span>
+                        <GLink v-else class="value" data-label="Database/Build" :to="`/datasets/${datasetId}/edit`">
+                            {{ dataset.genome_build }}
+                        </GLink>
                     </span>
                     <span v-if="dataset.file_size" class="filesize">
                         <span v-localize class="prompt">size</span>
@@ -214,7 +220,9 @@ watch(
                 <FontAwesomeIcon :icon="faInfoCircle" class="mr-1" /> Details
             </BNavItem>
             <BNavItem
-                title="Edit dataset attributes and metadata"
+                class="dataset-edit-tab"
+                :title="editTabTitle"
+                :disabled="isPurged"
                 :active="tab === 'edit'"
                 :to="`/datasets/${datasetId}/edit`">
                 <FontAwesomeIcon :icon="faPen" class="mr-1" /> Edit

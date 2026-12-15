@@ -12,6 +12,7 @@ import { entryLoaderPlugin } from "./vite-plugin-entry-loader.js";
 import { galaxyDevServerPlugin } from "./vite-plugin-galaxy-dev-server.js";
 import { galaxyLegacyPlugin } from "./vite-plugin-galaxy-legacy.js";
 import { legacyLibrariesFirstPlugin } from "./vite-plugin-legacy-libraries-first.js";
+import { whitespaceAwareCompiler } from "./vite-vue-whitespace.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const packageJson = JSON.parse(readFileSync(resolve(__dirname, "package.json"), "utf-8"));
@@ -92,10 +93,10 @@ export default defineConfig(({ command }) => ({
     plugins: [
         legacyLibrariesFirstPlugin(),
         vue({
+            // Template whitespace per file: "condense" for galaxy-ui, "preserve" (vue-loader's default) elsewhere
+            compiler: whitespaceAwareCompiler,
             template: {
                 compilerOptions: {
-                    // Preserve whitespace to match Webpack's vue-loader default behavior
-                    whitespace: "preserve",
                     // Vue 2 dropped template comments; Vue 3 keeps them outside production
                     // builds, where a leading comment turns a single-root component into a
                     // Fragment and breaks attribute fallthrough.

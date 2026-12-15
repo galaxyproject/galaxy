@@ -99,6 +99,43 @@ describe("WorkflowAttributes", () => {
         expect((wrapper.find("#workflow-annotation").element as HTMLInputElement).value).toBe(TEST_ANNOTATION);
     });
 
+    it("emits the name and logo URL on key up and marks an empty name invalid", async () => {
+        const pinia = createPinia();
+        const localVue = getLocalVue(true);
+        setActivePinia(pinia);
+        const wrapper = mount(WorkflowAttributes, {
+            props: {
+                id: "workflow_id",
+                name: TEST_NAME,
+                tags: [],
+                parameters: new UntypedParameters(),
+                version: 1,
+                versions: TEST_VERSIONS,
+            },
+            global: {
+                ...withPlugins(localVue, pinia),
+                stubs: { ...localVue.stubs, LicenseSelector: true },
+            },
+        });
+        await flushPromises();
+
+        const name = wrapper.find("#workflow-name");
+        expect(name.classes()).toContain("g-form-input");
+        expect(name.classes()).not.toContain("g-invalid");
+        await name.setValue("renamed");
+        await name.trigger("keyup");
+        expect(wrapper.emitted("update:nameCurrent")).toEqual([["renamed"]]);
+
+        await name.setValue("");
+        expect(name.classes()).toContain("g-invalid");
+
+        const logo = wrapper.find("#workflow-logo-url");
+        expect(logo.classes()).toContain("g-form-input");
+        await logo.setValue("https://example.org/logo.png");
+        await logo.trigger("keyup");
+        expect(wrapper.emitted("update:logoUrlCurrent")).toEqual([["https://example.org/logo.png"]]);
+    });
+
     it("clears the creator highlight when the creator list changes in place", async () => {
         vi.useFakeTimers();
         try {

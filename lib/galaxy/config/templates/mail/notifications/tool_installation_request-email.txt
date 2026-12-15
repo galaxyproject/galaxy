@@ -34,11 +34,12 @@ sent:
 Template begins here>>>>>>
 Hello {{ name }},
 
-A user has submitted a request to install {% if content['tools'] | length == 1 %}a new tool{% else %}new tools{% endif %} on {{ hostname }} on {{ date }}.
+A user has submitted a request to install {% if content['tools'] | length == 1 %}a new tool{% else %}{{ content['tools'] | length }} new tools{% endif %} on {{ hostname }} on {{ date }}.
 
-{% include "mail/notifications/_tool_installation_request_fields.txt" %}{% if content['workflow_id'] %}Workflow:     {{ workflow_name if workflow_name else content['workflow_id'] }}
-{% endif %}{% if content['requester_email'] %}Requested by: {{ content['requester_email'] }}
-{% endif %}
+{% if content['requester_email'] %}Requested by: {{ content['requester_email'] }}
+{% endif %}{% if content['workflow_id'] %}Workflow:     {{ workflow_name if workflow_name else content['workflow_id'] }}
+{% endif %}{% if content['requester_email'] or content['workflow_id'] %}
+{% endif %}{% include "mail/notifications/_tool_installation_request_fields.txt" %}
 {% if galaxy_url %}
 You can review the notification in Galaxy: {{ galaxy_url }}/user/notifications
 {% endif %}

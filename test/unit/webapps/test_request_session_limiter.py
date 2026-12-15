@@ -651,6 +651,7 @@ async def test_language_model_queries_leave_slots_to_other_requests(gx_app, thre
         app,
         [chat.router, agents.router],
         {
+            GalaxyAppConfiguration: SimpleNamespace(ai_api_key="key", ai_api_base_url=None, inference_services=None),
             AgentService: SimpleNamespace(route_and_execute=route_and_execute),
             ChatManager: SimpleNamespace(
                 resolve_page_from_interface_context=lambda trans, query_context: (None, None),

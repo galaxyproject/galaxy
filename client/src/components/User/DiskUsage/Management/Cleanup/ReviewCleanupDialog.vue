@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { BPagination } from "bootstrap-vue";
 import { computed, ref, watch } from "vue";
 
 import type { TableField } from "@/components/Common/GTable.types";
@@ -11,6 +10,7 @@ import { type CleanableItem, type CleanupOperation, PaginationOptions, type Sort
 import GButton from "@/components/BaseComponents/GButton.vue";
 import GCheckbox from "@/components/BaseComponents/GCheckbox.vue";
 import GModal from "@/components/BaseComponents/GModal.vue";
+import GPagination from "@/components/BaseComponents/GPagination.vue";
 import GTable from "@/components/Common/GTable.vue";
 import Heading from "@/components/Common/Heading.vue";
 import UtcDate from "@/components/UtcDate.vue";
@@ -298,7 +298,7 @@ defineExpose({
             <div
                 class="d-flex align-items-center"
                 :class="hasPages ? 'justify-content-between' : 'justify-content-end'">
-                <BPagination
+                <GPagination
                     v-if="hasPages"
                     v-model="currentPage"
                     class="mb-0"

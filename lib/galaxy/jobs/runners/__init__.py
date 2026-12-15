@@ -27,6 +27,7 @@ from typing import (
     Union,
 )
 
+from celery.exceptions import TimeoutError as CeleryTimeoutError
 from sqlalchemy import select
 from sqlalchemy.orm import object_session
 
@@ -106,6 +107,21 @@ GALAXY_VENV_TEMPLATE = """GALAXY_VIRTUAL_ENV="%s"; if [ "$GALAXY_VIRTUAL_ENV" !=
 
 class ContainerRequiredException(Exception):
     """No container was found for a job that requires one."""
+
+
+# (timeout, polling interval) pairs: result backends that cannot push results (database, cache)
+# are polled, every 0.5 s by default. Poll often while a short task is likely to finish soon,
+# then back off so that a long task does not cost a query every few milliseconds.
+TASK_RESULT_POLLING = ((0.5, 0.01), (5.0, 0.1))
+
+
+def wait_for_task_result(async_result):
+    for timeout, interval in TASK_RESULT_POLLING:
+        try:
+            return async_result.get(timeout=timeout, interval=interval)
+        except CeleryTimeoutError:
+            pass
+    return async_result.get()
 
 
 class RunnerParams(ParamsWithSpecs):
@@ -575,11 +591,13 @@ class BaseJobRunner:
                 # That is bad practice and also means this can never become part of another task.
                 try:
                     log.debug("Dispatching external metadata execution to celery for job: %d", job_wrapper.job_id)
-                    set_job_metadata.delay(
-                        tool_job_working_directory=job_wrapper.working_directory,
-                        job_id=job_wrapper.job_id,
-                        extended_metadata_collection="extended" in metadata_strategy,
-                    ).get()
+                    wait_for_task_result(
+                        set_job_metadata.delay(
+                            tool_job_working_directory=job_wrapper.working_directory,
+                            job_id=job_wrapper.job_id,
+                            extended_metadata_collection="extended" in metadata_strategy,
+                        )
+                    )
                 except Exception:
                     log.exception("Metadata task failed")
                     return

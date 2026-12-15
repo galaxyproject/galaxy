@@ -2,6 +2,8 @@
  * Makes localization directives and filters available
  */
 
+import { localizeKey } from "@galaxyproject/galaxy-ui";
+
 import _l from "@/utils/localization";
 
 const newlineMatch = /\r?\n|\r/g;
@@ -45,5 +47,6 @@ export const localizationPlugin = {
         // Make l globally available as a property
         Vue.config.globalProperties.l = l;
         Vue.config.globalProperties.localize = l;
+        Vue.provide(localizeKey, l);
     },
 };

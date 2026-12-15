@@ -12,7 +12,6 @@ from datetime import (
     datetime,
     timedelta,
 )
-from uuid import uuid4
 
 import pytest
 from sqlalchemy import (
@@ -24,30 +23,27 @@ from sqlalchemy import (
     update,
 )
 from sqlalchemy.dialects import postgresql
-from sqlalchemy.engine import make_url
 from sqlalchemy.exc import DBAPIError
 
 from galaxy import model as m
-from galaxy.model.database_utils import DbUrl
 from galaxy.model.scripts import delete_galaxy_sessions as cleanup
-from galaxy.model.unittest_utils.model_testing_utils import create_and_drop_database
+from galaxy.model.unittest_utils.model_testing_utils import (
+    create_and_drop_database,
+    POSTGRES_MARKS,
+    unique_postgres_url,
+)
 
 CUTOFF = datetime(2026, 1, 15)
 OLD = CUTOFF - timedelta(days=60)
 
 
-@pytest.fixture(scope="module", params=["sqlite", "postgresql"])
+@pytest.fixture(scope="module", params=["sqlite", pytest.param("postgresql", marks=POSTGRES_MARKS)])
 def db_url(request, tmp_path_factory):
     if request.param == "sqlite":
         yield f"sqlite:///{tmp_path_factory.mktemp('session-cleanup') / 'test.sqlite'}"
         return
-    database_url = os.environ.get("GALAXY_TEST_SESSION_CLEANUP_DATABASE_URL")
-    if not database_url:
-        pytest.skip("set GALAXY_TEST_SESSION_CLEANUP_DATABASE_URL to a disposable PostgreSQL service")
-    url = make_url(database_url)
-    assert url.get_backend_name() == "postgresql"
-    url = url.set(database=f"galaxytest_session_cleanup_{uuid4().hex}")
-    with create_and_drop_database(DbUrl(url.render_as_string(hide_password=False))):
+    url = unique_postgres_url()
+    with create_and_drop_database(url):
         yield url
 
 
