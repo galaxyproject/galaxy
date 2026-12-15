@@ -33,7 +33,7 @@ if TYPE_CHECKING:
     from galaxy.util.path import StrPath
 
 
-def _mulled_build_tool(tool: "StrPath", args: Namespace) -> None:
+def _mulled_build_tool(tool: StrPath, args: Namespace) -> None:
     tool_source = get_tool_source(tool)
     requirements, *_ = tool_source.parse_requirements()
     targets = requirements_to_mulled_targets(requirements)
@@ -52,7 +52,7 @@ def main(argv: list[str] | None = None) -> None:
     _mulled_build_tool(args.tool, args)
 
 
-def requirements_to_mulled_targets(requirements: Iterable[ToolRequirement]) -> list["CondaTarget"]:
+def requirements_to_mulled_targets(requirements: Iterable[ToolRequirement]) -> list[CondaTarget]:
     """Convert Galaxy's representation of requirements into a list of CondaTarget objects.
 
     Only package requirements are retained.

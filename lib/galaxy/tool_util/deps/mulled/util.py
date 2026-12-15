@@ -19,7 +19,6 @@ from typing import (
     cast,
     Literal,
     NamedTuple,
-    Optional,
     TYPE_CHECKING,
 )
 
@@ -161,7 +160,7 @@ def quay_repositories(namespace: str) -> list[str]:
             return repo_names
 
 
-def _namespace_has_repo_name(namespace: str, repo_name: str, resolution_cache: "ResolutionCache") -> bool:
+def _namespace_has_repo_name(namespace: str, repo_name: str, resolution_cache: ResolutionCache) -> bool:
     """
     Get all quay containers in the biocontainers repo
     """
@@ -187,7 +186,7 @@ def mulled_tags_for(
     namespace: str,
     image: str,
     tag_prefix: str | None = None,
-    resolution_cache: Optional["ResolutionCache"] = None,
+    resolution_cache: ResolutionCache | None = None,
     session: Session | None = None,
     expire: float = QUAY_VERSIONS_CACHE_EXPIRY,
 ) -> list[str]:
@@ -493,7 +492,7 @@ def find_remote_mulled_name(
     hash_func: Literal["v1", "v2"] = "v2",
     *,
     allow_newest_fallback: bool = False,
-    resolution_cache: Optional["ResolutionCache"] = None,
+    resolution_cache: ResolutionCache | None = None,
     session: Session | None = None,
 ) -> MulledNameMatch | None:
     """Resolve conda targets to a remote quay mulled image name (unnamespaced).
@@ -577,7 +576,7 @@ class PrintProgress:
             self.stop.wait(60)
         print("")
 
-    def __enter__(self) -> "PrintProgress":
+    def __enter__(self) -> PrintProgress:
         self.thread.start()
         return self
 

@@ -33,7 +33,6 @@ from typing import (
     cast,
     Literal,
     NoReturn,
-    Optional,
 )
 
 import yaml
@@ -312,7 +311,7 @@ class BuildExistsException(Exception):
 
 def mull_targets(
     targets: list[CondaTarget],
-    involucro_context: Optional["InvolucroContext"] = None,
+    involucro_context: InvolucroContext | None = None,
     command: str = "build",
     channels: list[str] = DEFAULT_CHANNELS,
     namespace: str = "biocontainers",
@@ -489,7 +488,7 @@ def mull_targets(
     return ret
 
 
-def context_from_args(args: Any) -> "InvolucroContext":
+def context_from_args(args: Any) -> InvolucroContext:
     verbose = "2" if not args.verbose else "3"
     return InvolucroContext(involucro_bin=args.involucro_path, verbose=verbose)
 
