@@ -39,7 +39,7 @@ class Webhook:
 
 class WebhooksRegistry:
     def __init__(self, webhooks_dirs, galaxy_root: StrPath | None = None):
-        self.webhooks = []
+        self.webhooks: list[Webhook] = []
         self.webhooks_directories = []
 
         for webhook_dir in config_directories_from_setting(webhooks_dirs, galaxy_root):
