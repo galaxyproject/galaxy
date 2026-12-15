@@ -490,6 +490,8 @@ function nestedItemWithIdentifier(elements: SupportedElementType[], identifier: 
 }
 
 function fillUrlElementForRow(element: UrlDataElement, table: FetchTable, rowIndex: number) {
+    // Collection elements are created bare by nestedItemWithIdentifier; the fetch API needs the src.
+    element.src = "url";
     for (const column of table.columns) {
         if (column.type === "name") {
             element.name = cellValue(table, rowIndex, "name") ?? undefined;
