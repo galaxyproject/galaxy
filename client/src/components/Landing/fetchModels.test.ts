@@ -309,4 +309,114 @@ describe("fetchModels", () => {
             });
         });
     });
+
+    describe("sample sheets", () => {
+        function sheetTarget(): AnyFetchTarget {
+            return {
+                destination: { type: "hdca" },
+                collection_type: "sample_sheet",
+                name: "ENCORE",
+                tags: ["name:phs003018"],
+                column_definitions: [
+                    { name: "drs_uri", type: "string", optional: true },
+                    { name: "replicate", type: "int", optional: true },
+                    { name: "control", type: "boolean", optional: true },
+                    // A column named like one of the table's own fields must not touch that field.
+                    { name: "info", type: "string", optional: true },
+                ],
+                rows: {
+                    "a.bam": ["drs://drs.anv0:v2_aa", 1, true, "from the sheet"],
+                    "b.bam": [null, 2, false, null],
+                },
+                elements: [
+                    { src: "url", name: "a.bam", url: "https://example.com/a.bam", deferred: true },
+                    { src: "url", name: "b.bam", url: "https://example.com/b.bam", info: "element info" },
+                ],
+            } as unknown as AnyFetchTarget;
+        }
+
+        it("shows a flat sample sheet as a table with its columns", () => {
+            const table = fetchTargetToTable(sheetTarget());
+
+            expect(table.columns.map((column) => column.key())).toContain("list_identifiers");
+            expect(table.sampleSheetColumns?.map((column) => column.name)).toEqual([
+                "drs_uri",
+                "replicate",
+                "control",
+                "info",
+            ]);
+            expect(table.rows[0]).toMatchObject({
+                list_identifiers: "a.bam",
+                sample_sheet_column_0: "drs://drs.anv0:v2_aa",
+                sample_sheet_column_1: 1,
+                sample_sheet_column_2: true,
+                sample_sheet_column_3: "from the sheet",
+            });
+            expect(table.rows[1]).toMatchObject({ info: "element info", sample_sheet_column_0: null });
+        });
+
+        it("rebuilds the sheet rows under the current identifiers, with their types", () => {
+            const table = fetchTargetToTable(sheetTarget());
+            table.rows[0]!["list_identifiers"] = "renamed.bam";
+
+            const request = tableToRequest(table) as any;
+
+            expect(request.collection_type).toEqual("sample_sheet");
+            expect(request.column_definitions).toEqual((sheetTarget() as any).column_definitions);
+            expect(request.rows).toBeUndefined();
+            expect(request.elements.map((element: any) => [element.name, element.row])).toEqual([
+                ["renamed.bam", ["drs://drs.anv0:v2_aa", 1, true, "from the sheet"]],
+                ["b.bam", [null, 2, false, null]],
+            ]);
+            expect(request.elements[0].info).toBeFalsy();
+            expect(request.elements[1].info).toEqual("element info");
+            expect(request.elements[0].deferred).toBe(true);
+        });
+
+        it("keeps the row of an element named like a fetch request field", () => {
+            const target = sheetTarget() as any;
+            target.elements[1].name = "items";
+            target.rows = { "a.bam": target.rows["a.bam"], items: target.rows["b.bam"] };
+
+            const request = tableToRequest(fetchTargetToTable(target)) as any;
+
+            expect(request.elements[1]).toMatchObject({ name: "items", row: [null, 2, false, null] });
+        });
+
+        it("leaves nested sample sheets to the raw request view", () => {
+            const target = { ...sheetTarget(), collection_type: "sample_sheet:paired" } as AnyFetchTarget;
+            expect(() => fetchTargetToTable(target)).toThrow(/Unsupported collection type part/);
+        });
+
+        it("reads an element's own row when the target has none for it", () => {
+            const target = sheetTarget() as any;
+            target.elements[1].row = target.rows["b.bam"];
+            delete target.rows["b.bam"];
+
+            const table = fetchTargetToTable(target);
+
+            expect(table.rows[1]).toMatchObject({ sample_sheet_column_1: 2, sample_sheet_column_2: false });
+            expect((tableToRequest(table) as any).elements[1].row).toEqual([null, 2, false, null]);
+        });
+
+        // Anything the table can't show would still be imported, so these show the raw request instead.
+        it.each([
+            ["a column referring to other elements", (t: any) => (t.column_definitions[0].type = "element_identifier")],
+            ["a missing row", (t: any) => delete t.rows["b.bam"]],
+            ["a row of the wrong length", (t: any) => t.rows["b.bam"].pop()],
+            ["a row for an element the target doesn't have", (t: any) => (t.rows["c.bam"] = [null, 3, true, null])],
+            ["a row named like an Object property", (t: any) => (t.rows["constructor"] = [null, 3, true, null])],
+            ["duplicate element names", (t: any) => (t.elements[1].name = "a.bam")],
+            [
+                "an element that is not a URL",
+                (t: any) => (t.elements[1] = { src: "pasted", name: "b.bam", paste_content: "x" }),
+            ],
+            ["no column definitions", (t: any) => delete t.column_definitions],
+            ["sheet rows on a plain list", (t: any) => (t.collection_type = "list")],
+        ])("leaves a sample sheet with %s to the raw request view", (_, change) => {
+            const target = sheetTarget();
+            change(target);
+            expect(() => fetchTargetToTable(target)).toThrow();
+        });
+    });
 });

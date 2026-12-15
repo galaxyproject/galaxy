@@ -1,13 +1,22 @@
 <script setup lang="ts">
 import type { ColDef } from "ag-grid-community";
-import { computed, ref, watch } from "vue";
+import { computed, ref, shallowRef, watch } from "vue";
 
 import type { AnyFetchTarget, HdcaUploadTarget } from "@/api/tools";
+import { toAgGridColumnDefinition } from "@/components/Collections/sheet/useSampleSheetGrid";
 import type { ParsedFetchWorkbookColumnType } from "@/components/Collections/wizard/types";
 import type { CardAction } from "@/components/Common/GCard.types";
 import { useAgGrid } from "@/composables/useAgGrid";
 
-import { type DerivedColumn, type FetchTable, fetchTargetToTable, type RowsType, tableToRequest } from "./fetchModels";
+import {
+    type DerivedColumn,
+    type FetchSampleSheetColumn,
+    type FetchTable,
+    fetchTargetToTable,
+    type RowsType,
+    sampleSheetColumnKey,
+    tableToRequest,
+} from "./fetchModels";
 import { enforceColumnUniqueness, useGridHelpers } from "./gridHelpers";
 
 import GAlert from "@/components/BaseComponents/GAlert.vue";
@@ -79,7 +88,7 @@ function derivedColumnToAgColumnDefinition(column: DerivedColumn): ColDef {
         makeExtensionColumn(colDef);
     } else if (column.type === "dbkey") {
         makeDbkeyColumn(colDef);
-    } else if (column.type == "list_identifiers" && collectionTypeRef.value?.indexOf(":") === -1) {
+    } else if (column.type == "list_identifiers" && tableRef.value?.collectionType?.indexOf(":") === -1) {
         // flat list-like structure - lets make sure element names are unique.
         enforceColumnUniqueness(colDef);
     } else if (BOOLEAN_COLUMNS.indexOf(column.type) >= 0) {
@@ -89,19 +98,21 @@ function derivedColumnToAgColumnDefinition(column: DerivedColumn): ColDef {
     return colDef;
 }
 
-function initializeColumns(columns: DerivedColumn[]) {
-    if (!columns || columns.length === 0) {
-        gridColumns.value = [];
-        return;
-    }
-
-    gridColumns.value = columns.map(derivedColumnToAgColumnDefinition);
+// Read-only for now: parseSampleSheetValue (useSampleSheetGrid.ts) holds string columns to the
+// identifier rules, stricter than the server's, and would refuse values portals send, such as DRS URIs.
+function sampleSheetColumnToAgColumnDefinition(column: FetchSampleSheetColumn, index: number): ColDef {
+    return { ...toAgGridColumnDefinition(column), field: sampleSheetColumnKey(index), editable: false };
 }
 
-const collectionTypeRef = ref<string | undefined>(undefined);
-const columnsRef = ref<DerivedColumn[]>([]);
-const autoDecompressRef = ref<boolean | undefined>(undefined);
-const collectionNameRef = ref<string | undefined>(undefined);
+function initializeColumns(columns: DerivedColumn[], sampleSheetColumns: FetchSampleSheetColumn[] = []) {
+    gridColumns.value = [
+        ...columns.map(derivedColumnToAgColumnDefinition),
+        ...sampleSheetColumns.map(sampleSheetColumnToAgColumnDefinition),
+    ];
+}
+
+// The table the grid was built from; its rows live in gridRowData while they are edited.
+const tableRef = shallowRef<FetchTable | undefined>(undefined);
 
 function initializeTabularVersionOfTarget() {
     let table;
@@ -112,20 +123,13 @@ function initializeTabularVersionOfTarget() {
         viewMode.value = "raw";
         gridRowData.value = [];
         gridColumns.value = [];
-        columnsRef.value = [];
-        collectionTypeRef.value = undefined;
-        autoDecompressRef.value = undefined;
-        collectionNameRef.value = undefined;
+        tableRef.value = undefined;
         return;
     }
-    const { columns, rows, collectionType } = table;
-    columnsRef.value = columns;
-    collectionTypeRef.value = collectionType;
-    autoDecompressRef.value = table.autoDecompress;
-    collectionNameRef.value = table.collectionName;
-    initializeColumns(columns);
+    tableRef.value = table;
+    initializeColumns(table.columns, table.sampleSheetColumns);
     // ag-grid-vue3 marks the bound array raw, so in-place changes stop reaching the grid
-    gridRowData.value = rows.map((row) => ({ ...row }));
+    gridRowData.value = table.rows.map((row) => ({ ...row }));
     richSupportForTarget.value = true;
     viewMode.value = "table";
 }
@@ -141,19 +145,21 @@ const defaultColDef = ref<ColDef>({
     sortable: true,
     filter: true,
     resizable: true,
+    // Fitting many columns (a sample sheet adds one per sheet column) to the panel would leave them
+    // too narrow to read; past this width the grid scrolls sideways instead.
+    minWidth: 100,
 });
 
 function asTarget(): AnyFetchTarget {
-    if (modified.value && richSupportForTarget.value) {
+    if (modified.value && richSupportForTarget.value && tableRef.value) {
         const newTable: FetchTable = {
-            columns: columnsRef.value,
+            ...tableRef.value,
             rows: gridRowData.value as RowsType,
-            autoDecompress: autoDecompressRef.value,
-            collectionType: collectionTypeRef.value,
-            collectionName: collectionNameRef.value,
-            isCollection: collectionTypeRef.value !== undefined,
+            // A collection target with no collection_type has no identifier columns to rebuild from.
+            isCollection: tableRef.value.collectionType !== undefined,
         };
-        return tableToRequest(newTable);
+        // The table models only the elements; keep the target's other fields, such as collection tags.
+        return { ...props.target, ...tableToRequest(newTable) } as AnyFetchTarget;
     } else {
         return Object.assign({}, props.target);
     }

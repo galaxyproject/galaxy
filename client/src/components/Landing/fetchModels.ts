@@ -1,3 +1,4 @@
+import type { SampleSheetColumnValueT } from "@/api/datasetCollections";
 import type {
     AnyFetchTarget,
     FetchDatasetHash,
@@ -10,7 +11,11 @@ import type {
 import type { ParsedFetchWorkbookColumn, ParsedFetchWorkbookColumnType } from "@/components/Collections/wizard/types";
 import { MAPPING_TARGETS } from "@/components/RuleBuilder/rule-definitions";
 
-export type CellValueType = string | boolean | null;
+// The fetch request's own column type. The schema has a second, separately generated one that
+// TypeScript won't assign to it.
+export type FetchSampleSheetColumn = NonNullable<HdcaUploadTarget["column_definitions"]>[number];
+
+export type CellValueType = SampleSheetColumnValueT | null;
 export type RowType = Record<string, CellValueType>;
 export type RowsType = RowType[];
 
@@ -63,6 +68,23 @@ export interface FetchTable {
     collectionType?: string;
     collectionName?: string;
     autoDecompress?: boolean;
+    sampleSheetColumns?: FetchSampleSheetColumn[];
+}
+
+// Sample sheet columns are named by whoever built the request, so their row keys get a prefix
+// that no derived column uses (and no dot, which the grid would read as a nested field).
+export function sampleSheetColumnKey(index: number): string {
+    return `sample_sheet_column_${index}`;
+}
+
+function sampleSheetColumnKeys(columnDefinitions: FetchSampleSheetColumn[]): string[] {
+    return columnDefinitions.map((_, index) => sampleSheetColumnKey(index));
+}
+
+// A flat sample sheet is laid out like a list, one row per element. Nested sample sheets are
+// left unsupported, so they fall back to the raw request view.
+function collectionTypeParts(collectionType: string): string[] {
+    return collectionType === "sample_sheet" ? ["list"] : collectionType.split(":");
 }
 
 function collectionTypeToColumns(collectionType: string | null | undefined): DerivedColumn[] {
@@ -71,14 +93,14 @@ function collectionTypeToColumns(collectionType: string | null | undefined): Der
     // just make sure we're creating a simple type - don't let multiple paired or unpaired identifiers appear
     let pairedIdentifierCount = 0;
     if (collectionType) {
-        const collectionTypeParts = collectionType.split(":");
+        const parts = collectionTypeParts(collectionType);
         let ranksOfTypeList = 0;
-        for (const collectionTypePart of collectionTypeParts) {
+        for (const collectionTypePart of parts) {
             if (collectionTypePart === "list") {
                 ranksOfTypeList++;
             }
         }
-        for (const collectionTypePart of collectionTypeParts) {
+        for (const collectionTypePart of parts) {
             if (collectionTypePart === "list") {
                 let title = "List Identifier";
                 if (ranksOfTypeList == 2) {
@@ -366,7 +388,73 @@ export function fetchTargetToTable(target: AnyFetchTarget): FetchTable {
     const columns = fetchTargetToTableColumns(target, isCollection);
     const rows: RowsType = fetchTargetToRows(target, columns, []);
     const collectionName = isCollection && "name" in target && target.name ? String(target.name) : undefined;
-    return { columns, rows, isCollection, collectionType, collectionName, autoDecompress: target.auto_decompress };
+    const table: FetchTable = {
+        columns,
+        rows,
+        isCollection,
+        collectionType,
+        collectionName,
+        autoDecompress: target.auto_decompress,
+    };
+    const sheet = sampleSheetOf(target);
+    if (sheet) {
+        const keys = sampleSheetColumnKeys(sheet.columnDefinitions);
+        table.sampleSheetColumns = sheet.columnDefinitions;
+        rows.forEach((row, rowIndex) => {
+            const values = sheet.rowsByName.get(String(cellValue(table, rowIndex, "list_identifiers")))!;
+            keys.forEach((key, index) => {
+                row[key] = values[index] ?? null;
+            });
+        });
+    }
+    return table;
+}
+
+type SampleSheetRowValues = CellValueType[];
+
+/**
+ * The sample sheet a target carries, with each element's row, or undefined for a target without one.
+ * Throws -- which shows the raw request instead of the table -- for a sheet the table can't show in
+ * full, since whatever it left out would still be imported.
+ */
+function sampleSheetOf(
+    target: AnyFetchTarget,
+): { columnDefinitions: FetchSampleSheetColumn[]; rowsByName: Map<string, SampleSheetRowValues> } | undefined {
+    const columnDefinitions = "column_definitions" in target ? target.column_definitions : undefined;
+    const targetRows = ("rows" in target && target.rows) || {};
+    const isSheet = "collection_type" in target && target.collection_type === "sample_sheet";
+    if (!isSheet) {
+        if (columnDefinitions?.length || Object.keys(targetRows).length) {
+            throw Error("Sample sheet columns on a target that is not a sample sheet.");
+        }
+        return undefined;
+    }
+    if (!columnDefinitions?.length) {
+        throw Error("A sample sheet without column definitions.");
+    }
+    // Renaming an element would silently break these references, and sheet columns are read-only here.
+    if (columnDefinitions.some((column) => column.type === "element_identifier")) {
+        throw Error("Sample sheet columns that refer to other elements.");
+    }
+    const rowsByName = new Map<string, SampleSheetRowValues>();
+    const elements = ("elements" in target ? target.elements : []) as SupportedElementType[];
+    for (const element of elements) {
+        const name = element.name?.toString();
+        // The table shows only URL elements; anything else would be hidden, then dropped on edit.
+        if (!name || rowsByName.has(name) || !("src" in element) || element.src !== "url") {
+            throw Error("A sample sheet whose elements are not uniquely named URLs.");
+        }
+        // As on the server, the target's rows take precedence over an element's own.
+        const row = Object.prototype.hasOwnProperty.call(targetRows, name) ? targetRows[name] : element.row;
+        if (!row || row.length !== columnDefinitions.length) {
+            throw Error(`Sample sheet row for ${name} is missing or has the wrong number of values.`);
+        }
+        rowsByName.set(name, row);
+    }
+    if (Object.keys(targetRows).some((name) => !rowsByName.has(name))) {
+        throw Error("Sample sheet rows for elements the target doesn't have.");
+    }
+    return { columnDefinitions, rowsByName };
 }
 
 export type SupportedElementType = UrlDataElement | NestedElement;
@@ -495,9 +583,9 @@ function tableRowsToUrlElements(fetchTable: FetchTable): SupportedElementType[] 
     const isCollection = fetchTable.isCollection;
     if (isCollection) {
         const collectionType = fetchTable.collectionType || null;
-        const collectionTypeParts = collectionType ? collectionType.split(":") : [];
+        const parts = collectionType ? collectionTypeParts(collectionType) : [];
         for (let rowIndex = 0; rowIndex < fetchTable.rows.length; rowIndex++) {
-            fillNestedElementForRow(items, fetchTable, rowIndex, collectionTypeParts, 0);
+            fillNestedElementForRow(items, fetchTable, rowIndex, parts, 0);
         }
     } else {
         for (let rowIndex = 0; rowIndex < fetchTable.rows.length; rowIndex++) {
@@ -513,17 +601,46 @@ function tableRowsToUrlElements(fetchTable: FetchTable): SupportedElementType[] 
 
 export type SupportedRequestTarget = HdasUploadTarget | HdcaUploadTarget;
 
+/**
+ * Puts each table row's sheet values on its element. They go on the elements rather than in the target's
+ * rows, which is keyed by element name: the fetch API's request walkers rewrite dict keys like "items"
+ * and "src" wherever they occur, so an element named that way would lose its row.
+ */
+function attachSampleSheetRows(
+    fetchTable: FetchTable,
+    elements: SupportedElementType[],
+    columnDefinitions: FetchSampleSheetColumn[],
+) {
+    const keys = sampleSheetColumnKeys(columnDefinitions);
+    const rowsByName = new Map(
+        fetchTable.rows.map((row, rowIndex) => [
+            String(cellValue(fetchTable, rowIndex, "list_identifiers")),
+            keys.map((key) => row[key] ?? null),
+        ]),
+    );
+    for (const element of elements) {
+        element.row = rowsByName.get(String(element.name));
+    }
+}
+
 export function tableToRequest(fetchTable: FetchTable): SupportedRequestTarget {
     const elements = tableRowsToUrlElements(fetchTable);
     const autoDecompress = fetchTable.autoDecompress;
     if (fetchTable.isCollection) {
-        return {
+        const target = {
             collection_type: fetchTable.collectionType || null,
             name: fetchTable.collectionName,
             elements: elements,
             auto_decompress: autoDecompress,
             destination: { type: "hdca" },
         } as HdcaUploadTarget;
+        if (fetchTable.sampleSheetColumns) {
+            target.column_definitions = fetchTable.sampleSheetColumns;
+            attachSampleSheetRows(fetchTable, elements, fetchTable.sampleSheetColumns);
+            // Rows from the original target would be keyed by names that may have changed.
+            target.rows = undefined;
+        }
+        return target;
     } else {
         return {
             destination: { type: "hdas" },

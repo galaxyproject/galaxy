@@ -132,4 +132,38 @@ describe("FetchGrid", () => {
         expect(edited.elements[0]).toMatchObject({ url: "https://example.com/a.bam", deferred: true, MD5: "aa11" });
         wrapper.unmount();
     });
+
+    it("keeps a sample sheet's columns, rows and collection tags once the table is edited", async () => {
+        const pinia = createTestingPinia({ createSpy: vi.fn, stubActions: false });
+        setActivePinia(pinia);
+        const columnDefinitions = [{ name: "drs_uri", type: "string", optional: true }];
+        const target = {
+            destination: { type: "hdca" },
+            collection_type: "sample_sheet",
+            name: "ENCORE",
+            tags: ["name:phs003018"],
+            column_definitions: columnDefinitions,
+            rows: { "a.bam": ["drs://drs.anv0:v2_aa"] },
+            elements: [{ src: "url", name: "a.bam", url: "https://example.com/a.bam" }],
+        } as unknown as AnyFetchTarget;
+        const wrapper = mount(FetchGrid, {
+            props: { target },
+            global: withPlugins(localVue, pinia),
+            attachTo: document.body,
+        });
+        await flushPromises();
+        await vi.waitFor(() => expect(wrapper.findComponent({ name: "AgGridVue" }).exists()).toBe(true));
+        const grid = wrapper.findComponent({ name: "AgGridVue" });
+        const sheetColumn = (grid.props("columnDefs") as any[]).find((column) => column.headerName === "drs_uri");
+        expect(sheetColumn).toMatchObject({ field: "sample_sheet_column_0", editable: false });
+        grid.vm.$emit("cellValueChanged", {});
+        await flushPromises();
+
+        // The row format itself is covered in fetchModels.test.ts; here, that the component keeps it all.
+        const edited = (wrapper.vm as unknown as { asTarget: () => any }).asTarget();
+        expect(edited).toMatchObject({ collection_type: "sample_sheet", name: "ENCORE", tags: ["name:phs003018"] });
+        expect(edited.rows).toBeUndefined();
+        expect(edited.elements[0].row).toEqual(["drs://drs.anv0:v2_aa"]);
+        wrapper.unmount();
+    });
 });
