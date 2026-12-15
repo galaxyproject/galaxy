@@ -3189,7 +3189,8 @@ class DataToolParameter(BaseDataToolParameter):
             if not match:
                 return None
             subcollection_type = None
-            if multiple and hdca.collection.collection_type != "list":
+            # A flat sample sheet feeds a multiple data parameter just as a list does.
+            if multiple and hdca.collection.collection_type not in ("list", "sample_sheet"):
                 collection_type_description = self._history_query(trans).can_map_over(hdca)
                 if collection_type_description:
                     subcollection_type = collection_type_description.collection_type
