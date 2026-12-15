@@ -84,7 +84,7 @@ async function search(wrapper: VueWrapper, text: string) {
 }
 
 async function goToPage(wrapper: VueWrapper, page: number) {
-    await wrapper.find(`.pagination button[aria-label='Go to page ${page}']`).trigger("click");
+    await wrapper.find(`nav[aria-label='Pagination'] button[data-page='${page}']`).trigger("click");
     await flushPromises();
 }
 

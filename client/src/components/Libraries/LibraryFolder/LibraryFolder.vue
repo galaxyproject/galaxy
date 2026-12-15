@@ -87,19 +87,19 @@
                                     rows="3" />
                             </div>
                             <div v-else-if="!row.item.deleted">
-                                <BLink
+                                <GLink
                                     v-if="row.item.type === 'folder'"
                                     :to="{ name: `LibraryFolder`, params: { folder_id: `${row.item.id}` } }">
                                     {{ row.item.name }}
-                                </BLink>
-                                <BLink
+                                </GLink>
+                                <GLink
                                     v-else
                                     :to="{
                                         name: `LibraryDataset`,
                                         params: { folder_id: folder_id, dataset_id: `${row.item.id}` },
                                     }">
                                     {{ row.item.name }}
-                                </BLink>
+                                </GLink>
                             </div>
                             <!-- Deleted Item-->
                             <div v-else>
@@ -234,42 +234,34 @@
                 </GTable>
 
                 <!-- hide pagination if the table is loading-->
-                <BContainer>
-                    <BRow align-v="center" class="justify-content-md-center">
-                        <BCol md="auto">
-                            <div v-if="isBusy">
-                                <LoadingSpan />
-                            </div>
-                            <BPagination
-                                v-else
-                                :value="currentPage"
-                                :total-rows="total_rows"
-                                :per-page="perPage"
-                                @input="changePage">
-                            </BPagination>
-                        </BCol>
+                <div class="folder-pagination">
+                    <div class="folder-pagination-row">
+                        <div v-if="isBusy" class="folder-pagination-pages">
+                            <LoadingSpan />
+                        </div>
+                        <GPagination
+                            v-else
+                            class="folder-pagination-pages"
+                            :model-value="currentPage"
+                            :total-rows="total_rows"
+                            :per-page="Number(perPage)"
+                            @update:model-value="changePage" />
 
-                        <BCol cols="1.5">
-                            <table>
-                                <tr>
-                                    <td class="m-0 p-0">
-                                        <BFormInput
-                                            id="paginationPerPage"
-                                            v-model="perPage"
-                                            class="pagination-input-field"
-                                            autocomplete="off"
-                                            type="number" />
-                                    </td>
-                                    <td class="text-muted ml-1 paginator-text">
-                                        <span class="pagination-total-pages-text"
-                                            >per page, {{ total_rows }} total</span
-                                        >
-                                    </td>
-                                </tr>
-                            </table>
-                        </BCol>
-                    </BRow>
-                </BContainer>
+                        <div class="folder-pagination-per-page">
+                            <BFormInput
+                                id="paginationPerPage"
+                                v-model="perPage"
+                                class="pagination-input-field"
+                                aria-labelledby="paginationPerPageText"
+                                autocomplete="off"
+                                type="number" />
+
+                            <span id="paginationPerPageText" class="text-muted pagination-total-pages-text">
+                                per page, {{ total_rows }} total
+                            </span>
+                        </div>
+                    </div>
+                </div>
             </div>
             <div v-if="showReadme.value && renderedReadme" class="readme-panel">
                 <div class="readme-panel-content">
@@ -293,7 +285,7 @@ import {
     faUsers,
 } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
-import { BCol, BContainer, BFormInput, BLink, BPagination, BRow } from "bootstrap-vue";
+import { BFormInput } from "bootstrap-vue";
 import linkifyHtml from "linkify-html";
 import { mapState } from "pinia";
 
@@ -313,6 +305,8 @@ import { fields } from "./table-fields";
 
 import FolderTopBar from "./TopToolbar/FolderTopBar.vue";
 import GButton from "@/components/BaseComponents/GButton.vue";
+import GLink from "@/components/BaseComponents/GLink.vue";
+import GPagination from "@/components/BaseComponents/GPagination.vue";
 import GTable from "@/components/Common/GTable.vue";
 import LoadingSpan from "@/components/LoadingSpan.vue";
 import UtcDate from "@/components/UtcDate.vue";
@@ -332,21 +326,18 @@ function initialFolderState() {
 }
 export default {
     components: {
-        BCol,
-        BContainer,
         BFormInput,
-        BLink,
-        BPagination,
-        BRow,
         FolderTopBar,
         FontAwesomeIcon,
         GButton,
+        GLink,
+        GPagination,
         GTable,
         LoadingSpan,
         UtcDate,
     },
     beforeRouteUpdate(to) {
-        this.getFolder(to.params.folder_id, to.params.page);
+        this.getFolder(to.params.folder_id, to.params.page ? Number(to.params.page) : to.params.page);
     },
     props: {
         folder_id: {
@@ -467,6 +458,11 @@ export default {
                     this.folder_metadata = response.metadata;
                     this.canAddLibraryItem = response.metadata.can_add_library_item;
                     this.total_rows = response.metadata.total_rows;
+                    // The pager does not clamp a page past the end, which would leave an empty table
+                    const lastPage = Math.max(Math.ceil(this.total_rows / this.perPage), 1);
+                    if (this.currentPage > lastPage) {
+                        this.changePage(lastPage);
+                    }
                     if (this.isAllSelectedMode) {
                         this.selected = [];
                         this.selectAllRenderedRows();
@@ -741,18 +737,52 @@ export default {
 
 <style scoped lang="scss">
 @import "@/style/scss/theme/blue.scss";
+@import "@/style/scss/_breakpoints.scss";
 
 /* Table and pagination styles */
 th:focus {
     outline: none !important;
 }
 
-.pagination-input-field {
-    max-width: 60px;
+.folder-pagination {
+    container-type: inline-size;
+    margin-bottom: var(--spacing-4);
 }
 
-.pagination-total-pages-text {
-    margin-left: 0.25rem;
+// Side columns of equal width keep the pager at the exact centre while the per-page field sits to its right
+.folder-pagination-row {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    column-gap: var(--spacing-4);
+}
+
+// Drop GPagination's bottom margin so the pages and the per-page field share one centre line
+.folder-pagination-pages {
+    grid-column: 2;
+    margin-bottom: 0;
+}
+
+.folder-pagination-per-page {
+    grid-column: 3;
+    justify-self: start;
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-1);
+}
+
+// Too narrow for three columns: wrap and centre instead of overflowing
+@container (max-width: #{$breakpoint-md}) {
+    .folder-pagination-row {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        row-gap: var(--spacing-2);
+    }
+}
+
+.pagination-input-field {
+    max-width: 60px;
 }
 
 .more-text-btn {
