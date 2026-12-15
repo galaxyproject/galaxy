@@ -2823,6 +2823,9 @@ class Job(Base, JobLike, UsesCreateAndUpdateTime, Dictifiable, Serializable):
         dataset_ids = {output.dataset_id for output in outputs if output.dataset_id}
         if session is None or not dataset_ids:
             return outputs
+        # The job's row is locked first, so jobs updating their state and their outputs lock rows in the same order.
+        if self.id is not None:
+            session.execute(select(Job.id).where(Job.id == self.id).with_for_update(key_share=True))
         # One query per kind of instance, so pausing or resuming many jobs stays cheap.
         for instance_class in (HistoryDatasetAssociation, LibraryDatasetDatasetAssociation):
             columns = instance_class.table.c
