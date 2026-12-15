@@ -62,9 +62,6 @@ from ..api import depends
 
 log = logging.getLogger(__name__)
 
-# A paused job still runs once resumed.
-UNFINISHED_JOB_STATES = (*Job.non_ready_states, Job.states.PAUSED)
-
 comptypes = []
 
 try:
@@ -452,8 +449,8 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
         if data.state == Dataset.states.UPLOAD:
             return True
         job = data.dataset.job if data.dataset else None
-        # An upload that failed or was stopped never finishes.
-        if not job or job.state not in UNFINISHED_JOB_STATES:
+        # The same jobs that keep the metadata locked can still set the name and info, e.g. a stopped upload.
+        if not job or not job.locks_metadata():
             return False
         if job.tool_id in ("__DATA_FETCH__", "upload1"):
             return True
