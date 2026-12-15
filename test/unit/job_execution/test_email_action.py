@@ -63,6 +63,22 @@ def make_map_over(app, history, job_states, populated_state="ok") -> list[model.
     return jobs
 
 
+def make_invocation_of(app, job) -> model.WorkflowInvocation:
+    """An invocation of a one-step workflow whose step ran ``job``."""
+    workflow_step = model.WorkflowStep()
+    workflow_step.order_index = 0
+    workflow = model.Workflow()
+    workflow.steps = [workflow_step]
+    invocation_step = model.WorkflowInvocationStep()
+    invocation_step.workflow_step = workflow_step
+    invocation_step.job = job
+    invocation = model.WorkflowInvocation()
+    invocation.workflow = workflow
+    invocation.steps = [invocation_step]
+    app.model.session.add(invocation)
+    return invocation
+
+
 def run_email_actions(app, *jobs):
     ActionBox.execute_after_commit(app, app.model.session, jobs)
 
@@ -70,12 +86,15 @@ def run_email_actions(app, *jobs):
 def test_links_prefer_instance_access_url(app, history, email_dir):
     app.config.instance_access_url = "https://public.example.org/"
     job = make_job(app, history, model.Job.states.OK)
+    invocation = make_invocation_of(app, job)
     app.model.session.commit()
 
     run_email_actions(app, job)
     sent_emails = read_mock_emails(email_dir)
 
     assert len(sent_emails) == 1
+    invocation_id = app.security.encode_id(invocation.id)
+    assert f"https://public.example.org/workflows/invocations/report?id={invocation_id}" in sent_emails[0]["body"]
     assert "https://public.example.org/histories/view?id=" in sent_emails[0]["body"]
     assert "galaxy.example.org" not in sent_emails[0]["body"]
 
