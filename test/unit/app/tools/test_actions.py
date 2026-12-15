@@ -4,9 +4,15 @@ from typing import (
     Optional,
 )
 
+import pytest
+from sqlalchemy import update
+
 from galaxy import model
 from galaxy.app_unittest_utils import tools_support
-from galaxy.exceptions import UserActivationRequiredException
+from galaxy.exceptions import (
+    ToolInputsNotReadyException,
+    UserActivationRequiredException,
+)
 from galaxy.objectstore import BaseObjectStore
 from galaxy.tool_util.parser.output_objects import ToolOutput
 from galaxy.tool_util.parser.xml import parse_change_format
@@ -47,6 +53,25 @@ TWO_OUTPUTS = """<tool id="test_tool" name="Test Tool">
     <outputs>
         <data name="out1" format="data" label="Output ($param1)" />
         <data name="out2" format="data" label="Output 2 ($param1)" />
+    </outputs>
+</tool>
+"""
+
+# Each output is filtered on the datatype of an input, like tools with a compressed and an uncompressed output.
+# The collection input makes the tool wait for unresolved datatypes.
+FILTER_ON_INPUT_EXT = """<tool id="test_tool" name="Test Tool">
+    <command>cp "$param1" "$out_txt"</command>
+    <inputs>
+        <param type="data" name="param1" format="txt" />
+        <param type="data_collection" name="param2" collection_type="list" format="txt" />
+    </inputs>
+    <outputs>
+        <data name="out_tabular" format="tabular">
+            <filter>param1.ext == 'tabular'</filter>
+        </data>
+        <data name="out_txt" format="txt">
+            <filter>param1.ext != 'tabular'</filter>
+        </data>
     </outputs>
 </tool>
 """
@@ -141,10 +166,61 @@ class TestDefaultToolAction(TestCase, tools_support.UsesTools):
             return
         raise AssertionError("Tool execution succeeded for inactive user!")
 
+    def test_unresolved_collection_input_not_ready(self):
+        hdca_id = self.__add_list(extension="auto", state="running")
+        with pytest.raises(ToolInputsNotReadyException):
+            self.__execute_filter_on_input_ext(hdca_id)
+
+    def test_datatype_resolved_after_input_was_loaded(self):
+        hdca_id = self.__add_list(extension="auto", state="running")
+        session = self.app.model.context
+        hdca = session.get_one(model.HistoryDatasetCollectionAssociation, hdca_id)
+        hdas = hdca.collection.dataset_instances
+        assert [hda.extension for hda in hdas] == ["auto", "auto"]
+        # The upload job finishes in another session, so the loaded datasets do not change.
+        with self.app.model.new_session() as job_session:
+            job_session.execute(update(model.HistoryDatasetAssociation).values(extension="tabular"))
+            job_session.execute(update(model.Dataset).values(state="ok"))
+            job_session.commit()
+        assert [hda.extension for hda in hdas] == ["auto", "auto"]
+        # The output filters would see the outdated datatype, so this has to wait for the next attempt ...
+        with pytest.raises(ToolInputsNotReadyException):
+            self.__execute_filter_on_input_ext(hdca_id)
+        # ... which uses a new session.
+        history_id = self.history.id
+        session.remove()
+        self.history = self.trans.history = session.get_one(model.History, history_id)
+        output = self.__execute_filter_on_input_ext(hdca_id)
+        assert list(output) == ["out_tabular"]
+
+    def __execute_filter_on_input_ext(self, hdca_id):
+        hdca = self.app.model.context.get_one(model.HistoryDatasetCollectionAssociation, hdca_id)
+        incoming = {"param1": hdca.collection.elements[0].hda, "param2": hdca}
+        _, output = self._simple_execute(contents=FILTER_ON_INPUT_EXT, incoming=incoming)
+        return output
+
+    def __add_list(self, extension, state):
+        collection = model.DatasetCollection(collection_type="list")
+        hdca = model.HistoryDatasetCollectionAssociation(
+            history=self.history, collection=collection, name="list", hid=1
+        )
+        session = self.app.model.context
+        session.add(hdca)
+        for i in range(2):
+            hda = self.__add_dataset(state=state)
+            hda.extension = extension
+            session.add(
+                model.DatasetCollectionElement(
+                    collection=collection, element=hda, element_identifier=f"element{i}", element_index=i
+                )
+            )
+        session.commit()
+        return hdca.id
+
     def __add_dataset(self, state="ok"):
         hda = model.HistoryDatasetAssociation()
         hda.dataset = model.Dataset()
-        hda.dataset.state = "ok"
+        hda.dataset.state = state
         hda.dataset.external_filename = "/tmp/datasets/dataset_001.dat"
         self.history.add_dataset(hda)
         session = self.app.model.context
