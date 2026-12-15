@@ -449,6 +449,9 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
         # when their job starts, overwriting any edit.
         if data.state == Dataset.states.UPLOAD:
             return True
+        # A discarded dataset's job is being deleted and won't write it.
+        if data.state == Dataset.states.DISCARDED:
+            return False
         job = data.dataset.job if data.dataset else None
         # The same jobs that keep the metadata locked can still set the name and info, e.g. a stopped upload.
         if not job or not job.locks_metadata():
