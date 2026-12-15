@@ -207,6 +207,73 @@ describe("fetchModels", () => {
             auto_decompress: false,
         };
 
+        const namedListWithDeferredElements: AnyFetchTarget = {
+            destination: { type: "hdca" },
+            collection_type: "list",
+            name: "ANVIL_T2T_CHRY",
+            elements: [
+                {
+                    src: "url",
+                    name: "big.bam",
+                    url: "https://example.com/big.bam",
+                    MD5: "md5hash",
+                    info: "drs://example/big",
+                    deferred: true,
+                },
+                {
+                    src: "url",
+                    name: "small.bed",
+                    url: "https://example.com/small.bed",
+                    MD5: "md5hash2",
+                    info: "drs://example/small",
+                    deferred: false,
+                },
+            ],
+            auto_decompress: false,
+        } as unknown as AnyFetchTarget;
+
+        it("keeps deferred, info and the collection name", () => {
+            const table = fetchTargetToTable(namedListWithDeferredElements);
+            expect(table.columns.map((c) => c.type)).toEqual(expect.arrayContaining(["deferred", "info"]));
+            expectRowToHaveColumnValue(table, 0, "deferred", true);
+            expectRowToHaveColumnValue(table, 1, "deferred", false);
+            expectRowToHaveColumnValue(table, 0, "info", "drs://example/big");
+            const restored = tableToRequest(table) as any;
+            expect(restored.name).toEqual("ANVIL_T2T_CHRY");
+            expect(restored.elements.map((e: any) => e.deferred)).toEqual([true, false]);
+            expect(restored.elements[1].info).toEqual("drs://example/small");
+        });
+
+        it("reads hashes stored as a list, as a claimed landing has them", () => {
+            const target = {
+                destination: { type: "hdas" },
+                elements: [
+                    {
+                        src: "url",
+                        url: "https://example.com/a.bed",
+                        hashes: [
+                            { hash_function: "MD5", hash_value: "md5hash" },
+                            { hash_function: "SHA-1", hash_value: "sha1hash" },
+                            { hash_function: "SHA-256", hash_value: "sha256hash" },
+                            { hash_function: "SHA-512", hash_value: "sha512hash" },
+                        ],
+                    },
+                ],
+            } as unknown as AnyFetchTarget;
+            const table = fetchTargetToTable(target);
+            expectRowToHaveColumnValue(table, 0, "hash_md5", "md5hash");
+            expectRowToHaveColumnValue(table, 0, "hash_sha1", "sha1hash");
+            expectRowToHaveColumnValue(table, 0, "hash_sha256", "sha256hash");
+            expectRowToHaveColumnValue(table, 0, "hash_sha512", "sha512hash");
+            const restored = tableToRequest(table) as any;
+            expect(restored.elements[0]).toMatchObject({
+                MD5: "md5hash",
+                "SHA-1": "sha1hash",
+                "SHA-256": "sha256hash",
+                "SHA-512": "sha512hash",
+            });
+        });
+
         const targetsForRoundTripCheck: AnyFetchTarget[] = [
             simplestTarget,
             simpleTarget,

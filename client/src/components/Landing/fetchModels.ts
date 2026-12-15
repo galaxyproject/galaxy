@@ -1,5 +1,6 @@
 import type {
     AnyFetchTarget,
+    FetchDatasetHash,
     HdasUploadTarget,
     HdcaUploadTarget,
     NestedElement,
@@ -60,6 +61,7 @@ export interface FetchTable {
     rows: RowsType;
     isCollection: boolean;
     collectionType?: string;
+    collectionName?: string;
     autoDecompress?: boolean;
 }
 
@@ -107,6 +109,14 @@ function collectionTypeToColumns(collectionType: string | null | undefined): Der
     return columns;
 }
 
+type HashFunctionName = FetchDatasetHash["hash_function"];
+
+// Galaxy stores a landing's hashes as a list, so a claimed landing has `hashes` where the
+// request that created it may have had `MD5`; read both.
+function elementHash(item: UrlDataElement, hashFunction: HashFunctionName): string | null {
+    return item[hashFunction] || item.hashes?.find((hash) => hash.hash_function === hashFunction)?.hash_value || null;
+}
+
 function fetchTargetToTableColumns(
     target: AnyFetchTarget | NestedElementItem,
     isCollection: boolean = false,
@@ -131,24 +141,29 @@ function fetchTargetToTableColumns(
     }
 
     function addDataElementColumn(item: UrlDataElement) {
-        // TODO: handle deferred
         if (item.name && !isCollection) {
             addColumnIfNew(toColumn("name"));
         }
-        if (item.MD5) {
+        if (elementHash(item, "MD5")) {
             addColumnIfNew(toColumn("hash_md5"));
         }
-        if (item["SHA-1"]) {
+        if (elementHash(item, "SHA-1")) {
             addColumnIfNew(toColumn("hash_sha1"));
         }
-        if (item["SHA-256"]) {
+        if (elementHash(item, "SHA-256")) {
             addColumnIfNew(toColumn("hash_sha256"));
         }
-        if (item["SHA-512"]) {
+        if (elementHash(item, "SHA-512")) {
             addColumnIfNew(toColumn("hash_sha512"));
         }
         if (item.url) {
             addColumnIfNew(toColumn("url"));
+        }
+        if (item.deferred) {
+            addColumnIfNew(toColumn("deferred"));
+        }
+        if (item.info) {
+            addColumnIfNew(toColumn("info"));
         }
         if (item.ext) {
             addColumnIfNew(toColumn("file_type"));
@@ -258,29 +273,13 @@ export function fetchTargetToRows(
                     throw Error("URL is required for data elements.");
                 }
             } else if (column.type === "hash_md5") {
-                if (item.MD5) {
-                    row[column.key()] = item.MD5;
-                } else {
-                    row[column.key()] = null;
-                }
+                row[column.key()] = elementHash(item, "MD5");
             } else if (column.type === "hash_sha1") {
-                if (item["SHA-1"]) {
-                    row[column.key()] = item["SHA-1"];
-                } else {
-                    row[column.key()] = null;
-                }
+                row[column.key()] = elementHash(item, "SHA-1");
             } else if (column.type === "hash_sha256") {
-                if (item["SHA-256"]) {
-                    row[column.key()] = item["SHA-256"];
-                } else {
-                    row[column.key()] = null;
-                }
+                row[column.key()] = elementHash(item, "SHA-256");
             } else if (column.type === "hash_sha512") {
-                if (item["SHA-512"]) {
-                    row[column.key()] = item["SHA-512"];
-                } else {
-                    row[column.key()] = null;
-                }
+                row[column.key()] = elementHash(item, "SHA-512");
             } else if (column.type === "file_type") {
                 if (item.ext) {
                     row[column.key()] = item.ext;
@@ -293,6 +292,10 @@ export function fetchTargetToRows(
                 } else {
                     row[column.key()] = "?";
                 }
+            } else if (column.type === "deferred") {
+                row[column.key()] = item.deferred ? true : false;
+            } else if (column.type === "info") {
+                row[column.key()] = item.info ?? null;
             } else if (column.type === "to_posix_lines") {
                 row[column.key()] = item.to_posix_lines ? true : false;
             } else if (column.type === "space_to_tab") {
@@ -362,7 +365,8 @@ export function fetchTargetToTable(target: AnyFetchTarget): FetchTable {
     const collectionType: string | undefined = isCollection ? target.collection_type || undefined : undefined;
     const columns = fetchTargetToTableColumns(target, isCollection);
     const rows: RowsType = fetchTargetToRows(target, columns, []);
-    return { columns, rows, isCollection, collectionType, autoDecompress: target.auto_decompress };
+    const collectionName = isCollection && "name" in target && target.name ? String(target.name) : undefined;
+    return { columns, rows, isCollection, collectionType, collectionName, autoDecompress: target.auto_decompress };
 }
 
 export type SupportedElementType = UrlDataElement | NestedElement;
@@ -417,6 +421,10 @@ function fillUrlElementForRow(element: UrlDataElement, table: FetchTable, rowInd
             element.dbkey = cellValue(table, rowIndex, "dbkey")?.toString() || "?";
         } else if (column.type === "to_posix_lines") {
             element.to_posix_lines = cellValue(table, rowIndex, "to_posix_lines") === true;
+        } else if (column.type === "deferred") {
+            element.deferred = cellValue(table, rowIndex, "deferred") === true;
+        } else if (column.type === "info") {
+            element.info = cellValue(table, rowIndex, "info")?.toString() || null;
         } else if (column.type === "space_to_tab") {
             element.space_to_tab = cellValue(table, rowIndex, "space_to_tab") === true;
         } else if (column.type === "auto_decompress") {
@@ -511,6 +519,7 @@ export function tableToRequest(fetchTable: FetchTable): SupportedRequestTarget {
     if (fetchTable.isCollection) {
         return {
             collection_type: fetchTable.collectionType || null,
+            name: fetchTable.collectionName,
             elements: elements,
             auto_decompress: autoDecompress,
             destination: { type: "hdca" },

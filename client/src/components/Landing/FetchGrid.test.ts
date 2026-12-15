@@ -99,4 +99,37 @@ describe("FetchGrid", () => {
         }
         wrapper.unmount();
     });
+    it("keeps the collection name, deferred flags and stored hashes once the table is edited", async () => {
+        const pinia = createTestingPinia({ createSpy: vi.fn, stubActions: false });
+        setActivePinia(pinia);
+        // The shape of a claimed landing: Galaxy has already turned MD5 into a hashes list.
+        const target = {
+            destination: { type: "hdca" },
+            collection_type: "list",
+            name: "ANVIL_T2T_CHRY",
+            elements: [
+                {
+                    src: "url",
+                    name: "a.bam",
+                    url: "https://example.com/a.bam",
+                    deferred: true,
+                    hashes: [{ hash_function: "MD5", hash_value: "aa11" }],
+                },
+            ],
+        } as unknown as AnyFetchTarget;
+        const wrapper = mount(FetchGrid, {
+            props: { target },
+            global: withPlugins(localVue, pinia),
+            attachTo: document.body,
+        });
+        await flushPromises();
+        await vi.waitFor(() => expect(wrapper.findComponent({ name: "AgGridVue" }).exists()).toBe(true));
+        wrapper.findComponent({ name: "AgGridVue" }).vm.$emit("cellValueChanged", {});
+        await flushPromises();
+
+        const edited = (wrapper.vm as unknown as { asTarget: () => any }).asTarget();
+        expect(edited.name).toEqual("ANVIL_T2T_CHRY");
+        expect(edited.elements[0]).toMatchObject({ url: "https://example.com/a.bam", deferred: true, MD5: "aa11" });
+        wrapper.unmount();
+    });
 });
