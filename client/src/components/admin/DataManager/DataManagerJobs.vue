@@ -13,7 +13,7 @@
                     <BCol md="6">
                         <BFormGroup description="Search for strings or regular expressions">
                             <BInputGroup>
-                                <BFormInput v-model="filter" placeholder="Type to Search" @keyup.esc="filter = ''" />
+                                <GFormInput v-model="filter" placeholder="Type to Search" @keyup.esc="filter = ''" />
 
                                 <BInputGroupAppend>
                                     <GButton :disabled="!filter" @click="filter = ''">Clear (esc)</GButton>
@@ -77,21 +77,12 @@
 import { faInfoCircle, faRedo } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
 import axios from "axios";
-import {
-    BBreadcrumb,
-    BCard,
-    BCol,
-    BContainer,
-    BFormGroup,
-    BFormInput,
-    BInputGroup,
-    BInputGroupAppend,
-    BRow,
-} from "bootstrap-vue";
+import { BBreadcrumb, BCard, BCol, BContainer, BFormGroup, BInputGroup, BInputGroupAppend, BRow } from "bootstrap-vue";
 
 import { getAppRoot } from "@/onload/loadConfig";
 import { alertVariant } from "@/utils/alertVariant";
 
+import GFormInput from "@/components/BaseComponents/Form/GFormInput.vue";
 import GAlert from "@/components/BaseComponents/GAlert.vue";
 import GButton from "@/components/BaseComponents/GButton.vue";
 import GButtonGroup from "@/components/BaseComponents/GButtonGroup.vue";
@@ -104,7 +95,6 @@ export default {
         BCol,
         BContainer,
         BFormGroup,
-        BFormInput,
         BInputGroup,
         BInputGroupAppend,
         BRow,
@@ -112,6 +102,7 @@ export default {
         GAlert,
         GButton,
         GButtonGroup,
+        GFormInput,
         GTable,
     },
     props: {
