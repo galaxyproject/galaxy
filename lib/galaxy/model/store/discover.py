@@ -492,12 +492,14 @@ class ModelPersistenceContext(metaclass=abc.ABCMeta):
             effective_state = fields_match.effective_state
             if final_job_state == "ok" and effective_state != "ok":
                 final_job_state = effective_state
+            info, _ = discovered_file.discovered_state(fields_match.as_dict, final_job_state)
             dataset = self.create_dataset(
                 ext=ext,
                 designation=designation,
                 visible=visible,
                 dbkey=dbkey,
                 name=dataset_name,
+                info=info,
                 metadata_source_name=metadata_source_name,
                 link_data=link_data,
                 sources=sources,
