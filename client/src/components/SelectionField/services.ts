@@ -8,8 +8,8 @@ export async function getDataset(query: string, historyId: string) {
         params: {
             query: {
                 history_id: historyId,
-                q: ["name-contains", "deleted", "purged"],
-                qv: [query, "false", "false"],
+                q: ["name-contains", "history_content_type-eq", "deleted", "purged"],
+                qv: [query, "dataset", "false", "false"],
                 offset: 0,
                 limit: LIMIT,
             },

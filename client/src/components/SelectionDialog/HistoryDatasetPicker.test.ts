@@ -11,18 +11,23 @@ const localVue = getLocalVue();
 
 const { server, http } = useServerMock();
 
-const DATASETS = [
-    { id: "live", name: "live.fastq", deleted: false, purged: false },
-    { id: "deleted", name: "deleted.fastq", deleted: true, purged: false },
-    { id: "purged", name: "purged.fastq", deleted: true, purged: true },
+/** History contents as `/api/datasets` returns them: it lists collections too. */
+const CONTENTS = [
+    { id: "live", name: "live.fastq", history_content_type: "dataset", deleted: false, purged: false },
+    { id: "deleted", name: "deleted.fastq", history_content_type: "dataset", deleted: true, purged: false },
+    { id: "purged", name: "purged.fastq", history_content_type: "dataset", deleted: true, purged: true },
+    { id: "list", name: "list", history_content_type: "dataset_collection", deleted: false, purged: false },
 ];
 
-/** Answers like the real endpoint: apply the boolean `deleted` / `purged` filters from q/qv. */
+/** Answers like the real endpoint: apply the content type and `deleted` / `purged` filters from q/qv. */
 function filterLikeServer(params: URLSearchParams) {
     const filters = params.getAll("q");
     const values = params.getAll("qv");
-    return DATASETS.filter((dataset) =>
+    return CONTENTS.filter((dataset) =>
         filters.every((filter, index) => {
+            if (filter === "history_content_type-eq") {
+                return dataset.history_content_type === values[index];
+            }
             if (filter === "deleted" || filter === "purged") {
                 return String(dataset[filter]) === values[index];
             }
@@ -65,7 +70,7 @@ describe("HistoryDatasetPicker", () => {
         expect(params.get("sort_desc")).toBe("true");
     });
 
-    it("lists only datasets of the opened history that are neither deleted nor purged", async () => {
+    it("lists only the live datasets of the opened history, without collections", async () => {
         server.use(
             http.get("/api/histories", ({ response }) => {
                 return response(200).json([{ id: "history_id", name: "History" }] as any);
