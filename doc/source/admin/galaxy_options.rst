@@ -4353,18 +4353,19 @@
     a data fetch job downloads at the same time. URLs uploaded as
     separate datasets from the upload dialog each get their own job,
     which this option does not affect. The default of 1 downloads them
-    one after another. Values above 8 are treated as 8; 2 to 4 is a
-    reasonable choice for larger servers. Parallel downloads shorten
-    the wait when the remote host is not the bottleneck. Many
-    services, Zenodo for example, discourage parallel downloads from
-    one client and may slow it down or block it. The option applies to
-    every host, so only raise it if your users mostly fetch from hosts
-    that allow parallel downloads. All users of a server share its IP
-    address, so such a block affects all of them. Each fetch job opens
-    up to this many connections, so the total is this value multiplied
-    by the number of fetch jobs running at once; limit those with job
-    concurrency limits for the __DATA_FETCH__ tool or, when fetches
-    run in Celery, with celery_user_concurrency_limit.
+    one after another. Values above 8 are treated as 8. Parallel
+    downloads shorten the wait when the remote host is not the
+    bottleneck. Most services discourage parallel downloads from one
+    client and may slow it down or block it. All users of a server
+    share its IP address, so a block affects all of them. The option
+    applies to every host, so keep the default on public servers. Only
+    raise it on development instances, or when your users fetch from
+    hosts you control or that allow parallel downloads, such as your
+    institution's storage. Each fetch job opens up to this many
+    connections, so the total is this value multiplied by the number
+    of fetch jobs running at once; limit those with job concurrency
+    limits for the __DATA_FETCH__ tool or, when fetches run in Celery,
+    with celery_user_concurrency_limit.
 :Default: ``1``
 :Type: int
 
