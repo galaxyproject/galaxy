@@ -443,6 +443,26 @@ def test_job_locks_metadata_in_python_as_in_sql(session, make_job, job_state, ex
     assert job.locks_metadata() is locks_in_sql
 
 
+def test_outputs_of_jobs_reading_lists_running_jobs_in_the_dataset_history(session, make_hda, make_history, make_job):
+    history = make_history()
+    hda = make_hda(history=history, create_dataset=True, sa_session=session)
+    outputs = {}
+    for name, job_state, job_history in [
+        ("running", m.Job.states.RUNNING, history),
+        ("paused", m.Job.states.PAUSED, history),
+        ("in another history", m.Job.states.RUNNING, make_history()),
+    ]:
+        job = make_job()
+        job.history, job.state = job_history, job_state
+        job.add_input_dataset("input", hda)
+        outputs[name] = make_hda(history=job_history, create_dataset=True, sa_session=session)
+        job.add_output_dataset("output", outputs[name])
+    session.commit()
+
+    # Paused jobs read the dataset only once resumed, so it can be edited meanwhile.
+    assert hda.outputs_of_jobs_reading() == [outputs["running"].id]
+
+
 @pytest.mark.parametrize("output_type", ["hda", "ldda"])
 @pytest.mark.parametrize("copy_type", ["hda", "ldda"])
 def test_ok_to_edit_metadata_copy_of_running_output_is_locked(
