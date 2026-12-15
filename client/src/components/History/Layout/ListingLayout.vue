@@ -49,10 +49,25 @@ function scrollToOffset(offset: number) {
     element?.scrollIntoView();
 }
 
+// The observer only reports rows whose visibility changed, so the rows in view are tracked across callbacks.
+const visibleRows = new Set<Element>();
+
 const observer = new IntersectionObserver(
-    (items) => {
-        const intersecting = items.filter((item) => item.isIntersecting);
-        const indices = intersecting.map((item) => parseInt(item.target.getAttribute("data-index") ?? "0"));
+    (entries) => {
+        for (const entry of entries) {
+            if (entry.isIntersecting) {
+                visibleRows.add(entry.target);
+            } else {
+                visibleRows.delete(entry.target);
+            }
+        }
+        for (const row of visibleRows) {
+            // Unmounted rows are unobserved and never reported as leaving the view.
+            if (!row.isConnected) {
+                visibleRows.delete(row);
+            }
+        }
+        const indices = Array.from(visibleRows, (row) => parseInt(row.getAttribute("data-index") ?? "0"));
         currentOffset.value = indices.length > 0 ? Math.min(...indices) : 0;
     },
     { root: root.value },

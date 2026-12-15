@@ -9,6 +9,17 @@ const localVue = getLocalVue();
 // jsdom does not implement scrolling.
 Element.prototype.scrollTo = jest.fn();
 
+let reportIntersections: (entries: { target: Element; isIntersecting: boolean }[]) => void;
+
+global.IntersectionObserver = class {
+    constructor(callback: IntersectionObserverCallback) {
+        reportIntersections = (entries) => callback(entries as IntersectionObserverEntry[], this as any);
+    }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+} as any;
+
 function rowElement(wrapper: ReturnType<typeof mount>, hid: number) {
     return wrapper
         .findAll(".listing-layout-item")
@@ -19,6 +30,7 @@ function rowElement(wrapper: ReturnType<typeof mount>, hid: number) {
 function mountListing(items: object[]) {
     return mount(ListingLayout as object, {
         localVue,
+        attachTo: document.body,
         propsData: { items, queryKey: "history-a", dataKey: "hid" },
         scopedSlots: { item: "<span>{{ props.item.hid }}</span>" },
     });
@@ -66,5 +78,43 @@ describe("ListingLayout", () => {
         // Further down the user keeps reading the rows in view.
         await updateItemsScrolledTo(wrapper, 300, [{ hid: 4 }, { hid: 3 }, { hid: 2 }, { hid: 1 }]);
         expect(scrollTo).not.toHaveBeenCalled();
+    });
+
+    it("reports the first row in view when other rows change visibility", async () => {
+        const wrapper = mountListing([{ hid: 3 }, { hid: 2 }, { hid: 1 }]);
+        await flushPromises();
+        reportIntersections([
+            { target: rowElement(wrapper, 3), isIntersecting: false },
+            { target: rowElement(wrapper, 2), isIntersecting: true },
+            { target: rowElement(wrapper, 1), isIntersecting: true },
+        ]);
+        await flushPromises();
+        expect(wrapper.emitted("scroll")).toEqual([[1]]);
+
+        // A new dataset is added above the rows in view, which move down by one index.
+        await updateItemsScrolledTo(wrapper, 300, [{ hid: 4 }, { hid: 3 }, { hid: 2 }, { hid: 1 }]);
+        reportIntersections([{ target: rowElement(wrapper, 4), isIntersecting: false }]);
+        await flushPromises();
+        expect(wrapper.emitted("scroll")).toEqual([[1], [2]]);
+
+        // A row leaves the view without another one entering it.
+        reportIntersections([{ target: rowElement(wrapper, 2), isIntersecting: false }]);
+        await flushPromises();
+        expect(wrapper.emitted("scroll")).toEqual([[1], [2], [3]]);
+    });
+
+    it("ignores the rows of the previous listing when reporting the first row in view", async () => {
+        const wrapper = mountListing([{ hid: 2 }, { hid: 1 }]);
+        await flushPromises();
+        reportIntersections([{ target: rowElement(wrapper, 2), isIntersecting: true }]);
+
+        await wrapper.setProps({ items: [{ hid: 2 }, { hid: 1 }], queryKey: "history-b" });
+        await flushPromises();
+        reportIntersections([
+            { target: rowElement(wrapper, 2), isIntersecting: false },
+            { target: rowElement(wrapper, 1), isIntersecting: true },
+        ]);
+        await flushPromises();
+        expect(wrapper.emitted("scroll")).toEqual([[1]]);
     });
 });
