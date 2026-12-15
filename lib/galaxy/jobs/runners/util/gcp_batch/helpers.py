@@ -516,6 +516,39 @@ def compute_gpu_machine_type(gpu_type: str, gpu_count: int, cpu_milli: int, memo
     )
 
 
+PROVISIONING_MODELS = ("standard", "spot", "flex_start")
+DEFAULT_PROVISIONING_MODEL = "standard"
+
+# Compute Engine deletes a flex-start VM after at most seven days.
+FLEX_START_MAX_RUN_SECONDS = 7 * 24 * 60 * 60
+
+
+def resolve_provisioning_model(value: str | None) -> str:
+    """
+    Normalize a configured provisioning model to one of ``PROVISIONING_MODELS``.
+
+    Args:
+        value: the configured model in any case, with ``-`` or ``_``; ``None`` or blank
+            selects the default
+
+    Raises:
+        ValueError: if ``value`` is not a supported provisioning model.
+    """
+    model = str(value or "").strip().lower().replace("-", "_") or DEFAULT_PROVISIONING_MODEL
+    if model not in PROVISIONING_MODELS:
+        raise ValueError(f"Invalid provisioning model {value!r}: expected one of {', '.join(PROVISIONING_MODELS)}.")
+    return model
+
+
+def check_flex_start_duration(max_run_duration: str) -> None:
+    """Raise ValueError if ``max_run_duration`` (e.g. ``86400s``) is longer than a flex-start VM can run."""
+    if int(max_run_duration.rstrip("s")) > FLEX_START_MAX_RUN_SECONDS:
+        raise ValueError(
+            f"max_run_duration {max_run_duration} is too long for provisioning_model flex_start, "
+            f"which allows at most {FLEX_START_MAX_RUN_SECONDS}s (7 days)."
+        )
+
+
 def sanitize_label_value(value: str | None, max_length: int = 63) -> str:
     """Sanitize a value to be used as a GCP label value."""
     if not value:

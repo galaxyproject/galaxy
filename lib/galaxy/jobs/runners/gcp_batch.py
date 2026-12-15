@@ -24,6 +24,7 @@ from galaxy.jobs.runners import (
 from galaxy.jobs.runners.util.gcp_batch import (
     ATTACHED_GPU_ACCELERATORS,
     bundled_gpu_type,
+    check_flex_start_duration,
     check_gpu_count,
     compute_gpu_machine_type,
     compute_machine_type,
@@ -36,6 +37,7 @@ from galaxy.jobs.runners.util.gcp_batch import (
     DEFAULT_MEMORY_MIB,
     DEFAULT_NFS_MOUNT_PATH,
     DEFAULT_NFS_PATH,
+    DEFAULT_PROVISIONING_MODEL,
     DIRECT_SCRIPT_TEMPLATE,
     gpu_count_for_machine_type,
     parse_docker_volumes_param,
@@ -43,6 +45,7 @@ from galaxy.jobs.runners.util.gcp_batch import (
     resolve_gpu_count,
     resolve_gpu_type,
     resolve_max_run_duration,
+    resolve_provisioning_model,
     sanitize_label_value,
 )
 from galaxy.util import string_as_bool
@@ -89,6 +92,9 @@ RUNNER_PARAM_SPECS: dict[str, dict[str, Any]] = {
     # Mapped with string_as_bool, not bool: config and destination values arrive as
     # strings, and bool("false") is True.
     "install_gpu_drivers": dict(map=string_as_bool, default=True),
+    # How Compute Engine provisions the VMs: standard, spot or flex_start. flex_start only
+    # applies to jobs with GPUs; other jobs get standard VMs.
+    "provisioning_model": dict(map=resolve_provisioning_model, default=DEFAULT_PROVISIONING_MODEL),
     # Job-specific resource requests (same as Kubernetes runner)
     "requests_cpu": dict(map=str, default=None),
     "requests_memory": dict(map=str, default=None),
@@ -289,6 +295,7 @@ class GoogleCloudBatchJobRunner(AsynchronousJobRunner):
             "gpus",
             "gpu_type",
             "install_gpu_drivers",
+            "provisioning_model",
             "use_container",
             "galaxy_user_id",
             "galaxy_group_id",
@@ -352,6 +359,10 @@ class GoogleCloudBatchJobRunner(AsynchronousJobRunner):
             cpu_milli,
             memory_mib,
         )
+
+        provisioning_model = self._get_provisioning_model(params, gpus)
+        if provisioning_model == "flex_start":
+            check_flex_start_duration(max_run_duration)
 
         # Create the execution script based on whether we use containers or not
         if params.get("use_container", True):
@@ -452,6 +463,12 @@ class GoogleCloudBatchJobRunner(AsynchronousJobRunner):
         instance_policy.machine_type = machine_type
         if accelerator:
             instance_policy.accelerators = [accelerator]
+        if provisioning_model == "spot":
+            instance_policy.provisioning_model = batch_v1.AllocationPolicy.ProvisioningModel.SPOT  # type: ignore[assignment]
+        elif provisioning_model == "flex_start":
+            instance_policy.provisioning_model = batch_v1.AllocationPolicy.ProvisioningModel.FLEX_START  # type: ignore[assignment]
+            # Flex-start VMs cannot consume reservations, and Batch requires saying so.
+            instance_policy.reservation = "NO_RESERVATION"
         if gpus:
             # Batch installs the drivers at boot unless the VM image already has them.
             # Destination params bypass the runner param spec mapping, so parse here too.
@@ -627,6 +644,21 @@ class GoogleCloudBatchJobRunner(AsynchronousJobRunner):
         if resource_gpus is not None and resource_gpus != "":
             return resolve_gpu_count(resource_gpus)
         return resolve_gpu_count(params.get("gpus"))
+
+    def _get_provisioning_model(self, params: dict[str, Any], gpus: int) -> str:
+        """Get the provisioning model for a job that gets ``gpus`` GPUs.
+
+        Raises ValueError if the configured model is invalid.
+        """
+        # A blank destination value falls back to the runner's model, not to the default.
+        provisioning_model = resolve_provisioning_model(
+            params.get("provisioning_model") or self.runner_params["provisioning_model"]
+        )
+        # Flex-start is not offered for the N2 machines CPU jobs run on. Falling back lets
+        # an admin set it for the whole runner without breaking those jobs.
+        if provisioning_model == "flex_start" and not gpus:
+            return "standard"
+        return provisioning_model
 
     def _select_gpu_machine(
         self, job_wrapper, params, gpus: int, cpu_milli: int, memory_mib: int
@@ -845,6 +877,10 @@ class GoogleCloudBatchJobRunner(AsynchronousJobRunner):
                     instance_data = {}
                     if instance.policy:
                         instance_data["policy"] = {"machine_type": instance.policy.machine_type}
+                        if instance.policy.provisioning_model:
+                            instance_data["policy"]["provisioning_model"] = instance.policy.provisioning_model.name
+                        if instance.policy.reservation:
+                            instance_data["policy"]["reservation"] = instance.policy.reservation
                         if instance.policy.accelerators:
                             instance_data["policy"]["accelerators"] = [
                                 {"type": accelerator.type_, "count": accelerator.count}

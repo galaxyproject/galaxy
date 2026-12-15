@@ -6,6 +6,7 @@ from galaxy.util.resources import resource_string
 from .helpers import (
     ATTACHED_GPU_ACCELERATORS,
     bundled_gpu_type,
+    check_flex_start_duration,
     check_gpu_count,
     compute_gpu_machine_type,
     compute_machine_type,
@@ -19,6 +20,7 @@ from .helpers import (
     DEFAULT_MEMORY_MIB,
     DEFAULT_NFS_MOUNT_PATH,
     DEFAULT_NFS_PATH,
+    DEFAULT_PROVISIONING_MODEL,
     gpu_count_for_machine_type,
     parse_docker_volumes_param,
     parse_volume_spec,
@@ -26,6 +28,7 @@ from .helpers import (
     resolve_gpu_count,
     resolve_gpu_type,
     resolve_max_run_duration,
+    resolve_provisioning_model,
     sanitize_label_value,
 )
 
@@ -42,8 +45,10 @@ __all__ = (
     "DEFAULT_MEMORY_MIB",
     "DEFAULT_NFS_MOUNT_PATH",
     "DEFAULT_NFS_PATH",
+    "DEFAULT_PROVISIONING_MODEL",
     "DIRECT_SCRIPT_TEMPLATE",
     "bundled_gpu_type",
+    "check_flex_start_duration",
     "check_gpu_count",
     "compute_gpu_machine_type",
     "compute_machine_type",
@@ -55,6 +60,7 @@ __all__ = (
     "resolve_gpu_count",
     "resolve_gpu_type",
     "resolve_max_run_duration",
+    "resolve_provisioning_model",
     "parse_volume_spec",
     "parse_volumes_param",
     "sanitize_label_value",

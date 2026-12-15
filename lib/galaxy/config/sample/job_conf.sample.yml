@@ -387,6 +387,12 @@ runners:
     # more cores than a VM with that many GPUs offers is given fewer cores; one that requests more memory
     # fails. Each type is only available in some regions and has its own quota.
     #gpu_type: l4
+    # How Compute Engine provides the VMs: standard, spot or flex_start. Spot VMs are cheaper, but can be
+    # reclaimed while a job is running; Batch then restarts the job from the beginning, up to max_retry_count
+    # times. With flex_start, jobs wait until a GPU is available, which helps with scarce types, and can then
+    # run for up to 7 days. It only applies to jobs with GPUs, other jobs get standard VMs. Both spot and
+    # flex_start use the preemptible GPU quota.
+    #provisioning_model: standard
     # Whether Batch installs the NVIDIA drivers when the VM boots. Disable this if custom_vm_image has them.
     #install_gpu_drivers: true
     #custom_vm_image: projects/<project>/global/images/<image>

@@ -1,5 +1,6 @@
 """Unit tests for Google Cloud Batch job runner utility methods."""
 
+import json
 from types import SimpleNamespace
 from typing import (
     Any,
@@ -27,8 +28,11 @@ from galaxy.jobs.runners.util.gcp_batch import (
     resolve_gpu_count,
     resolve_gpu_type,
     resolve_max_run_duration,
+    resolve_provisioning_model,
     sanitize_label_value,
 )
+
+ProvisioningModel = batch_v1.AllocationPolicy.ProvisioningModel
 
 
 class TestSanitizeLabelValue:
@@ -849,6 +853,91 @@ class TestCreateBatchJobSpecGpuType:
     def test_pinned_n1_machine_type_still_checks_the_gpu_count(self):
         with pytest.raises(ValueError, match=r"3 T4 GPU\(s\) is not supported"):
             _build_spec({**self.REQUEST, "gpus": "3", "machine_type": "n1-standard-8", "gpu_type": "t4"})
+
+
+class TestProvisioningModel:
+    """provisioning_model decides how Compute Engine provides the VM."""
+
+    GPU_REQUEST = {"gpus": "1", "cores": "4", "mem": "15"}
+    CPU_REQUEST = {"cores": "2", "mem": "4"}
+
+    @staticmethod
+    def _policy(job):
+        return job.allocation_policy.instances[0].policy
+
+    @pytest.mark.parametrize(
+        "value,expected",
+        [("spot", "spot"), ("FLEX_START", "flex_start"), (" flex-start ", "flex_start"), (None, "standard")],
+    )
+    def test_normalizes(self, value, expected):
+        assert resolve_provisioning_model(value) == expected
+
+    def test_invalid_runner_config_is_rejected(self):
+        with pytest.raises(Exception, match="provisioning_model"):
+            _make_runner({"provisioning_model": "reserved"})
+
+    def test_invalid_destination_value_raises(self):
+        with pytest.raises(ValueError, match="expected one of standard, spot, flex_start"):
+            _build_spec({**self.GPU_REQUEST, "provisioning_model": "reserved"})
+
+    def test_unset_leaves_the_request_unchanged(self):
+        policy = self._policy(_build_spec(self.GPU_REQUEST))
+        assert policy.provisioning_model == ProvisioningModel.PROVISIONING_MODEL_UNSPECIFIED
+        assert policy.reservation == ""
+
+    @pytest.mark.parametrize("gpu_type,machine_type", [("l4", "g2-standard-4"), ("t4", "n1-standard-4")])
+    def test_flex_start_gpu_job(self, gpu_type, machine_type):
+        job = _build_spec(self.GPU_REQUEST, {"gpu_type": gpu_type, "provisioning_model": "flex_start"})
+
+        policy = self._policy(job)
+        assert policy.machine_type == machine_type
+        assert policy.provisioning_model == ProvisioningModel.FLEX_START
+        assert policy.reservation == "NO_RESERVATION"
+
+    def test_flex_start_applies_to_a_pinned_gpu_machine_type(self):
+        job = _build_spec({**self.CPU_REQUEST, "machine_type": "g2-standard-4", "provisioning_model": "flex_start"})
+        assert self._policy(job).provisioning_model == ProvisioningModel.FLEX_START
+
+    def test_cpu_job_on_a_flex_start_runner_gets_a_standard_vm(self):
+        policy = self._policy(_build_spec(self.CPU_REQUEST, {"provisioning_model": "flex_start"}))
+        assert policy.provisioning_model == ProvisioningModel.PROVISIONING_MODEL_UNSPECIFIED
+        assert policy.reservation == ""
+
+    @pytest.mark.parametrize("request_params", [GPU_REQUEST, CPU_REQUEST])
+    def test_spot_applies_to_every_job(self, request_params):
+        policy = self._policy(_build_spec(request_params, {"provisioning_model": "spot"}))
+        assert policy.provisioning_model == ProvisioningModel.SPOT
+        assert policy.reservation == ""
+
+    @pytest.mark.parametrize("value,expected", [("spot", ProvisioningModel.SPOT), ("", ProvisioningModel.FLEX_START)])
+    def test_destination_overrides_the_runner_unless_blank(self, value, expected):
+        job = _build_spec({**self.GPU_REQUEST, "provisioning_model": value}, {"provisioning_model": "flex_start"})
+        assert self._policy(job).provisioning_model == expected
+
+    def test_flex_start_rejects_jobs_over_seven_days(self):
+        params = {**self.GPU_REQUEST, "provisioning_model": "flex_start"}
+        _build_spec({**params, "max_run_duration": "7d"})
+        with pytest.raises(ValueError, match="too long for provisioning_model flex_start"):
+            _build_spec({**params, "max_run_duration": "8d"})
+
+    def test_long_cpu_job_on_a_flex_start_runner_is_accepted(self):
+        _build_spec({**self.CPU_REQUEST, "max_run_duration": "8d"}, {"provisioning_model": "flex_start"})
+
+    def test_debug_request_file_records_the_model(self, tmp_path):
+        runner = _spec_runner({"provisioning_model": "flex_start"})
+        job_wrapper = _fake_job_wrapper(destination_params=self.GPU_REQUEST)
+        job_wrapper.working_directory = str(tmp_path)
+        job_wrapper.job_destination.tags = None
+        ajs = _fake_ajs(job_wrapper)
+        params = runner._get_job_params(job_wrapper.job_destination)
+        request = batch_v1.CreateJobRequest(job=runner._create_batch_job_spec(job_wrapper, ajs, params))
+
+        runner._write_debug_files(job_wrapper, ajs, params, request, "galaxy-job-1")
+
+        data = json.loads((tmp_path / "gcp_batch_job_request.json").read_text())
+        policy = data["job"]["allocation_policy"]["instances"][0]["policy"]
+        assert policy["provisioning_model"] == "FLEX_START"
+        assert policy["reservation"] == "NO_RESERVATION"
 
 
 class TestInstallGpuDrivers:
