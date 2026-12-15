@@ -33,10 +33,6 @@ from .util import (
 )
 
 
-def _whoosh_available() -> bool:
-    return importlib.util.find_spec("whoosh") is not None
-
-
 class _WhooshAPI(NamedTuple):
     schema: Any
     text: Any
@@ -422,7 +418,7 @@ def deps_error_message(package: str) -> str:
 
 
 def main(argv: list[str] | None = None) -> None:
-    if not _whoosh_available():
+    if importlib.util.find_spec("whoosh") is None:
         sys.stdout.write(deps_error_message("Whoosh"))
         return
 
