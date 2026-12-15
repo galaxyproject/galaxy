@@ -5,6 +5,7 @@ import math
 import re
 from typing import (
     Any,
+    NamedTuple,
     TypedDict,
 )
 
@@ -344,23 +345,93 @@ def compute_machine_type(cpu_milli: int, memory_mib: int, machine_type_family: s
     return machine_type
 
 
-# NVIDIA L4 GPUs are only offered on the G2 (accelerator-optimized) machine family.
-# Each g2-standard shape bundles a fixed number of L4 GPUs with a fixed vCPU/memory
-# allocation, so the requested GPU count constrains the machine type. Entries are
-# (vcpu, memory_mib, l4_gpu_count, machine_type).
-L4_GPU_MACHINE_TYPES = [
-    (4, 16 * 1024, 1, "g2-standard-4"),
-    (8, 32 * 1024, 1, "g2-standard-8"),
-    (12, 48 * 1024, 1, "g2-standard-12"),
-    (16, 64 * 1024, 1, "g2-standard-16"),
-    (32, 128 * 1024, 1, "g2-standard-32"),
-    (24, 96 * 1024, 2, "g2-standard-24"),
-    (48, 192 * 1024, 4, "g2-standard-48"),
-    (96, 384 * 1024, 8, "g2-standard-96"),
-]
+class GpuMachineShape(NamedTuple):
+    """A machine type together with the GPUs a VM of that type carries."""
 
-# L4 GPU counts offered by the G2 machine family (1, 2, 4, 8).
-SUPPORTED_L4_GPU_COUNTS = sorted({entry[2] for entry in L4_GPU_MACHINE_TYPES})
+    vcpus: int
+    memory_mib: int
+    gpu_count: int
+    machine_type: str
+
+
+def _n1_shapes(gpu_count: int, max_vcpus: int) -> list[GpuMachineShape]:
+    """N1 machine types that ``gpu_count`` T4s can be attached to."""
+    # N1 memory per vCPU is 3.75 GB (standard) and 6.5 GB (highmem). highcpu is left out:
+    # under 1 GB per vCPU is too little host memory to be useful next to a GPU.
+    return [
+        GpuMachineShape(vcpus, vcpus * mib_per_vcpu, gpu_count, f"n1-{variant}-{vcpus}")
+        for variant, mib_per_vcpu in (("standard", 3840), ("highmem", 6656))
+        for vcpus in (2, 4, 8, 16, 32, 64, 96)
+        if vcpus <= max_vcpus
+    ]
+
+
+DEFAULT_GPU_TYPE = "l4"
+
+# The machine shapes offering each selectable GPU type. L4 and A100 GPUs are bundled with
+# the G2 and A2 machine types, so the GPU count constrains the machine type. T4s are
+# attached to N1 machines, where the GPU count limits the vCPUs (48 for 1 or 2, 96 for 4).
+GPU_MACHINE_SHAPES: dict[str, list[GpuMachineShape]] = {
+    "t4": [*_n1_shapes(1, 48), *_n1_shapes(2, 48), *_n1_shapes(4, 96)],
+    "l4": [
+        GpuMachineShape(4, 16 * 1024, 1, "g2-standard-4"),
+        GpuMachineShape(8, 32 * 1024, 1, "g2-standard-8"),
+        GpuMachineShape(12, 48 * 1024, 1, "g2-standard-12"),
+        GpuMachineShape(16, 64 * 1024, 1, "g2-standard-16"),
+        GpuMachineShape(32, 128 * 1024, 1, "g2-standard-32"),
+        GpuMachineShape(24, 96 * 1024, 2, "g2-standard-24"),
+        GpuMachineShape(48, 192 * 1024, 4, "g2-standard-48"),
+        GpuMachineShape(96, 384 * 1024, 8, "g2-standard-96"),
+    ],
+    "a100": [
+        GpuMachineShape(12, 85 * 1024, 1, "a2-highgpu-1g"),
+        GpuMachineShape(24, 170 * 1024, 2, "a2-highgpu-2g"),
+        GpuMachineShape(48, 340 * 1024, 4, "a2-highgpu-4g"),
+        GpuMachineShape(96, 680 * 1024, 8, "a2-highgpu-8g"),
+        GpuMachineShape(96, 1360 * 1024, 16, "a2-megagpu-16g"),
+    ],
+}
+
+# GPU types that must be requested as an accelerator attached to the VM, and the
+# Compute Engine name to request. The other types come with the machine type.
+ATTACHED_GPU_ACCELERATORS = {"t4": "nvidia-tesla-t4"}
+
+# Machine families that always carry GPUs, and the type they carry.
+BUNDLED_GPU_FAMILIES = {"g2-": "l4", "a2-": "a100"}
+
+
+def resolve_gpu_type(value: str | None) -> str:
+    """
+    Normalize a configured GPU type to one of the keys of ``GPU_MACHINE_SHAPES``.
+
+    Args:
+        value: the configured type in any case; ``None`` or blank selects the default
+
+    Raises:
+        ValueError: if ``value`` is not a supported GPU type.
+    """
+    gpu_type = str(value or "").strip().lower() or DEFAULT_GPU_TYPE
+    if gpu_type not in GPU_MACHINE_SHAPES:
+        raise ValueError(f"Invalid GPU type {value!r}: expected one of {', '.join(GPU_MACHINE_SHAPES)}.")
+    return gpu_type
+
+
+def bundled_gpu_type(machine_type: str | None) -> str | None:
+    """Return the GPU type that comes with ``machine_type``, or None if it has no bundled GPUs."""
+    for prefix, gpu_type in BUNDLED_GPU_FAMILIES.items():
+        if machine_type and machine_type.startswith(prefix):
+            return gpu_type
+    return None
+
+
+def check_gpu_count(gpu_type: str, gpu_count: int) -> None:
+    """Raise ValueError if no machine offers ``gpu_count`` GPUs of ``gpu_type``."""
+    supported = sorted({shape.gpu_count for shape in GPU_MACHINE_SHAPES[gpu_type]})
+    if gpu_count not in supported:
+        raise ValueError(
+            f"{gpu_count} {gpu_type.upper()} GPU(s) is not supported; "
+            f"available {gpu_type.upper()} GPU counts are {supported}."
+        )
 
 
 def resolve_gpu_count(value: str | int | float | None) -> int:
@@ -370,7 +441,7 @@ def resolve_gpu_count(value: str | int | float | None) -> int:
     ``gpus`` is a TPV scheduling quantity, not a device count: it reaches the runner
     as a string through destination param interpolation, and real configurations use
     fractions (``gpus: 0.25``) to mean "a share of a GPU". GCP Batch can only attach
-    whole L4 devices, so any positive request rounds up to the next whole GPU.
+    whole devices, so any positive request rounds up to the next whole GPU.
 
     Args:
         value: the requested quantity (``None``, ``""``, a number, or a numeric string)
@@ -396,69 +467,52 @@ def resolve_gpu_count(value: str | int | float | None) -> int:
 
 def gpu_count_for_machine_type(machine_type: str | None) -> int:
     """
-    Return the number of NVIDIA L4 GPUs bundled with a G2 machine type.
+    Return the number of GPUs bundled with a G2 or A2 machine type.
 
-    G2 shapes carry their GPUs as part of the machine type rather than as a separate
+    These shapes carry their GPUs as part of the machine type rather than as a separate
     accelerator request, so a job placed on one has GPUs whether or not it asked for
-    them. Returns 0 for any non-G2 machine type (or none). A G2 shape missing from
-    ``L4_GPU_MACHINE_TYPES`` is assumed to carry at least one GPU, since every G2
-    shape does.
+    them. Returns 0 for any other machine type (or none). A G2 or A2 shape missing from
+    ``GPU_MACHINE_SHAPES`` is assumed to carry at least one GPU, since they all do.
     """
-    if not machine_type or not machine_type.startswith("g2-"):
+    gpu_type = bundled_gpu_type(machine_type)
+    if gpu_type is None:
         return 0
-    for _vcpu, _mem_mib, count, name in L4_GPU_MACHINE_TYPES:
-        if name == machine_type:
-            return count
+    for shape in GPU_MACHINE_SHAPES[gpu_type]:
+        if shape.machine_type == machine_type:
+            return shape.gpu_count
     return 1
 
 
-def compute_gpu_machine_type(gpu_count: int, cpu_milli: int, memory_mib: int) -> str:
+def compute_gpu_machine_type(gpu_type: str, gpu_count: int, cpu_milli: int, memory_mib: int) -> GpuMachineShape:
     """
-    Select the smallest g2-standard machine type providing the requested number of
-    NVIDIA L4 GPUs and at least the requested vCPU and memory.
+    Select the smallest machine shape providing the requested GPUs, vCPU and memory.
 
-    L4 GPUs exist only on the G2 machine family, whose shapes bundle a fixed GPU
-    count with fixed vCPU/memory, so the GPU count determines the candidate shapes
-    and cpu/memory pick among them.
+    The vCPU request is a preference: if it exceeds every shape carrying ``gpu_count``
+    GPUs, a shape with fewer vCPUs than requested is returned, and the caller must lower
+    the job's CPU allocation to match. The GPU count and memory are always satisfied.
 
     Args:
-        gpu_count: Number of L4 GPUs requested (must be one of SUPPORTED_L4_GPU_COUNTS)
+        gpu_type: One of the keys of ``GPU_MACHINE_SHAPES``
+        gpu_count: Number of GPUs requested
         cpu_milli: CPU requirement in milli-cores (1000 = 1 vCPU)
         memory_mib: Memory requirement in MiB
 
-    Returns:
-        Machine type string (e.g., "g2-standard-32")
-
     Raises:
-        ValueError: if ``gpu_count`` is not offered by any L4 shape, or if the
-            requested cpu/memory exceeds every shape carrying that GPU count.
+        ValueError: if ``gpu_count`` is not offered for ``gpu_type``, or if the
+            requested memory exceeds every shape carrying that GPU count.
     """
-    cpu_vcpus = max(1, (cpu_milli + 999) // 1000)
-    candidates = sorted(
-        (entry for entry in L4_GPU_MACHINE_TYPES if entry[2] == gpu_count),
-        key=lambda entry: (entry[0], entry[1]),
-    )
-    if not candidates:
-        raise ValueError(
-            f"{gpu_count} L4 GPU(s) is not supported; available L4 GPU counts are "
-            f"{SUPPORTED_L4_GPU_COUNTS} (G2 machine family)."
-        )
-    for vcpu, mem_mib, _count, machine_type in candidates:
-        if vcpu >= cpu_vcpus and mem_mib >= memory_mib:
-            log.debug(
-                "Selected GPU machine type %s for %d L4 GPU(s), %d mCPU, %d MiB",
-                machine_type,
-                gpu_count,
-                cpu_milli,
-                memory_mib,
-            )
-            return machine_type
-    largest_vcpu, largest_mem, _count, largest_machine_type = candidates[-1]
+    check_gpu_count(gpu_type, gpu_count)
+    candidates = sorted(shape for shape in GPU_MACHINE_SHAPES[gpu_type] if shape.gpu_count == gpu_count)
+    vcpus = min(max(1, (cpu_milli + 999) // 1000), candidates[-1].vcpus)
+    for shape in candidates:
+        if shape.vcpus >= vcpus and shape.memory_mib >= memory_mib:
+            return shape
+    largest = candidates[-1]
     raise ValueError(
-        f"No L4 GPU machine type with {gpu_count} GPU(s) satisfies the requested "
-        f"{cpu_vcpus} vCPU / {memory_mib} MiB; the largest available is "
-        f"{largest_machine_type} ({largest_vcpu} vCPU / {largest_mem} MiB). "
-        f"Reduce cores/mem or request a different GPU count."
+        f"No {gpu_type.upper()} GPU machine type with {gpu_count} GPU(s) satisfies the requested "
+        f"{memory_mib} MiB of memory; the largest available is "
+        f"{largest.machine_type} ({largest.vcpus} vCPU / {largest.memory_mib} MiB). "
+        f"Reduce mem or request a different GPU count or type."
     )
 
 

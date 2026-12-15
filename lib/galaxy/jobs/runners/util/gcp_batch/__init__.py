@@ -4,6 +4,9 @@ from string import Template
 
 from galaxy.util.resources import resource_string
 from .helpers import (
+    ATTACHED_GPU_ACCELERATORS,
+    bundled_gpu_type,
+    check_gpu_count,
     compute_gpu_machine_type,
     compute_machine_type,
     convert_cpu_to_milli,
@@ -11,6 +14,7 @@ from .helpers import (
     convert_memory_to_mib,
     DEFAULT_CPU_MILLI,
     DEFAULT_CVMFS_DOCKER_VOLUME,
+    DEFAULT_GPU_TYPE,
     DEFAULT_MAX_RUN_DURATION,
     DEFAULT_MEMORY_MIB,
     DEFAULT_NFS_MOUNT_PATH,
@@ -20,6 +24,7 @@ from .helpers import (
     parse_volume_spec,
     parse_volumes_param,
     resolve_gpu_count,
+    resolve_gpu_type,
     resolve_max_run_duration,
     sanitize_label_value,
 )
@@ -28,14 +33,18 @@ CONTAINER_SCRIPT_TEMPLATE = Template(resource_string(__name__, "container_script
 DIRECT_SCRIPT_TEMPLATE = Template(resource_string(__name__, "direct_script.sh"))
 
 __all__ = (
+    "ATTACHED_GPU_ACCELERATORS",
     "CONTAINER_SCRIPT_TEMPLATE",
     "DEFAULT_CPU_MILLI",
     "DEFAULT_CVMFS_DOCKER_VOLUME",
+    "DEFAULT_GPU_TYPE",
     "DEFAULT_MAX_RUN_DURATION",
     "DEFAULT_MEMORY_MIB",
     "DEFAULT_NFS_MOUNT_PATH",
     "DEFAULT_NFS_PATH",
     "DIRECT_SCRIPT_TEMPLATE",
+    "bundled_gpu_type",
+    "check_gpu_count",
     "compute_gpu_machine_type",
     "compute_machine_type",
     "convert_cpu_to_milli",
@@ -44,6 +53,7 @@ __all__ = (
     "gpu_count_for_machine_type",
     "parse_docker_volumes_param",
     "resolve_gpu_count",
+    "resolve_gpu_type",
     "resolve_max_run_duration",
     "parse_volume_spec",
     "parse_volumes_param",

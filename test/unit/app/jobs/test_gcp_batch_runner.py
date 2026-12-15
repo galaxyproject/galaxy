@@ -7,6 +7,7 @@ from typing import (
 )
 
 import pytest
+from google.cloud import batch_v1
 
 from galaxy.jobs.runners import RunnerParams
 from galaxy.jobs.runners.gcp_batch import (
@@ -24,6 +25,7 @@ from galaxy.jobs.runners.util.gcp_batch import (
     parse_volume_spec,
     parse_volumes_param,
     resolve_gpu_count,
+    resolve_gpu_type,
     resolve_max_run_duration,
     sanitize_label_value,
 )
@@ -435,7 +437,7 @@ class TestGetJobParams:
 
 
 class TestComputeGpuMachineType:
-    """L4 GPU jobs select the smallest g2-standard shape satisfying gpus/cores/mem."""
+    """GPU jobs select the smallest shape of the GPU type satisfying gpus/cores/mem."""
 
     @pytest.mark.parametrize(
         "gpu_count,cpu_milli,memory_mib,expected",
@@ -451,25 +453,71 @@ class TestComputeGpuMachineType:
             (8, 96000, 384 * 1024, "g2-standard-96"),
         ],
     )
-    def test_selects_expected_machine_type(self, gpu_count, cpu_milli, memory_mib, expected):
-        assert compute_gpu_machine_type(gpu_count, cpu_milli, memory_mib) == expected
-
-    @pytest.mark.parametrize("gpu_count", [3, 5, 6, 7, 16])
-    def test_unsupported_gpu_count_raises(self, gpu_count):
-        with pytest.raises(ValueError, match="not supported"):
-            compute_gpu_machine_type(gpu_count, 4000, 16 * 1024)
+    def test_selects_expected_l4_machine_type(self, gpu_count, cpu_milli, memory_mib, expected):
+        assert compute_gpu_machine_type("l4", gpu_count, cpu_milli, memory_mib).machine_type == expected
 
     @pytest.mark.parametrize(
-        "gpu_count,cpu_milli,memory_mib",
+        "gpu_type,gpu_count,cpu_milli,memory_mib,expected",
         [
-            (1, 64000, 16 * 1024),  # 64 vCPU exceeds the largest single-L4 shape (32)
-            (1, 1000, 200 * 1024),  # 200 GiB exceeds the largest single-L4 shape (128)
-            (2, 32000, 96 * 1024),  # 2 L4 only on g2-standard-24 (24 vCPU) < 32
+            ("t4", 1, 1000, 1024, "n1-standard-2"),
+            ("t4", 1, 4000, 15 * 1024, "n1-standard-4"),  # exact fit
+            ("t4", 1, 4000, 16 * 1024, "n1-highmem-4"),  # more than 3.75 GB per vCPU
+            ("t4", 2, 32000, 200 * 1024, "n1-highmem-32"),
+            ("t4", 4, 64000, 100 * 1024, "n1-standard-64"),  # 4 T4s lift the 48 vCPU limit
+            ("a100", 1, 4000, 16 * 1024, "a2-highgpu-1g"),
+            ("a100", 2, 4000, 16 * 1024, "a2-highgpu-2g"),
+            ("a100", 8, 96000, 680 * 1024, "a2-highgpu-8g"),
+            ("a100", 16, 4000, 16 * 1024, "a2-megagpu-16g"),
         ],
     )
-    def test_oversize_request_raises(self, gpu_count, cpu_milli, memory_mib):
+    def test_selects_expected_t4_and_a100_machine_type(self, gpu_type, gpu_count, cpu_milli, memory_mib, expected):
+        assert compute_gpu_machine_type(gpu_type, gpu_count, cpu_milli, memory_mib).machine_type == expected
+
+    @pytest.mark.parametrize(
+        "gpu_type,gpu_count", [("l4", 3), ("l4", 5), ("l4", 6), ("l4", 7), ("l4", 16), ("t4", 8), ("a100", 3)]
+    )
+    def test_unsupported_gpu_count_raises(self, gpu_type, gpu_count):
+        with pytest.raises(ValueError, match="not supported"):
+            compute_gpu_machine_type(gpu_type, gpu_count, 4000, 16 * 1024)
+
+    @pytest.mark.parametrize(
+        "gpu_type,gpu_count,cpu_milli,expected",
+        [
+            ("l4", 1, 64000, "g2-standard-32"),
+            ("l4", 2, 32000, "g2-standard-24"),
+            ("t4", 1, 64000, "n1-standard-32"),
+            ("a100", 1, 32000, "a2-highgpu-1g"),
+        ],
+    )
+    def test_oversize_cpu_request_selects_the_largest_shape(self, gpu_type, gpu_count, cpu_milli, expected):
+        """Fewer cores only slow the job down; more GPUs to get the cores would cost far more."""
+        shape = compute_gpu_machine_type(gpu_type, gpu_count, cpu_milli, 16 * 1024)
+        assert shape.machine_type == expected
+        assert shape.vcpus * 1000 < cpu_milli
+
+    @pytest.mark.parametrize(
+        "gpu_type,gpu_count,memory_gib",
+        [("l4", 1, 200), ("l4", 2, 97), ("t4", 1, 209), ("a100", 1, 116)],
+    )
+    def test_oversize_memory_request_raises(self, gpu_type, gpu_count, memory_gib):
         with pytest.raises(ValueError, match="satisfies the requested"):
-            compute_gpu_machine_type(gpu_count, cpu_milli, memory_mib)
+            compute_gpu_machine_type(gpu_type, gpu_count, 1000, memory_gib * 1024)
+
+
+class TestResolveGpuType:
+    @pytest.mark.parametrize(
+        "value,expected", [("t4", "t4"), ("L4", "l4"), (" A100 ", "a100"), (None, "l4"), ("", "l4")]
+    )
+    def test_normalizes(self, value, expected):
+        assert resolve_gpu_type(value) == expected
+
+    def test_invalid_type_raises_naming_the_choices(self):
+        with pytest.raises(ValueError, match="expected one of t4, l4, a100"):
+            resolve_gpu_type("h100")
+
+    def test_invalid_runner_config_is_rejected(self):
+        with pytest.raises(Exception, match="gpu_type"):
+            _make_runner({"gpu_type": "h100"})
 
 
 class TestResolveGpuCount:
@@ -512,7 +560,7 @@ class TestResolveGpuCount:
 
 
 class TestGpuCountForMachineType:
-    """G2 shapes bundle their L4 GPUs with the machine type, so the count has to be
+    """G2 and A2 shapes bundle their GPUs with the machine type, so the count has to be
     derivable from the type alone when a destination configures one explicitly."""
 
     @pytest.mark.parametrize(
@@ -523,16 +571,18 @@ class TestGpuCountForMachineType:
             ("g2-standard-24", 2),
             ("g2-standard-48", 4),
             ("g2-standard-96", 8),
+            ("a2-highgpu-1g", 1),
+            ("a2-megagpu-16g", 16),
         ],
     )
-    def test_known_g2_shapes(self, machine_type, expected):
+    def test_known_shapes(self, machine_type, expected):
         assert gpu_count_for_machine_type(machine_type) == expected
 
     def test_unknown_g2_shape_still_carries_a_gpu(self):
         assert gpu_count_for_machine_type("g2-future-16") == 1
 
-    @pytest.mark.parametrize("machine_type", [None, "", "n2-standard-4", "a2-highgpu-1g"])
-    def test_non_g2_has_none(self, machine_type):
+    @pytest.mark.parametrize("machine_type", [None, "", "n2-standard-4", "n1-standard-4"])
+    def test_other_machine_types_have_none(self, machine_type):
         assert gpu_count_for_machine_type(machine_type) == 0
 
 
@@ -722,6 +772,83 @@ class TestCreateBatchJobSpecGpu:
         assert not instance.policy.machine_type.startswith("g2-")
         assert not instance.install_gpu_drivers
         assert "--gpus" not in job.task_groups[0].task_spec.runnables[0].script.text
+
+
+class TestCreateBatchJobSpecGpuType:
+    """gpu_type decides which GPU a job that requested one gets."""
+
+    REQUEST = {"gpus": "1", "cores": "4", "mem": "15"}
+
+    @staticmethod
+    def _instance(job):
+        return job.allocation_policy.instances[0]
+
+    @staticmethod
+    def _script(job):
+        return job.task_groups[0].task_spec.runnables[0].script.text
+
+    @pytest.mark.parametrize(
+        "gpu_type,machine_type,accelerators",
+        [
+            ("t4", "n1-standard-4", [("nvidia-tesla-t4", 1)]),
+            ("l4", "g2-standard-4", []),
+            ("a100", "a2-highgpu-1g", []),
+        ],
+    )
+    def test_runner_gpu_type_selects_the_vm(self, gpu_type, machine_type, accelerators):
+        """Only T4s are attached to the VM; the others come with the machine type."""
+        job = _build_spec(self.REQUEST, runner_params={"gpu_type": gpu_type})
+
+        instance = self._instance(job)
+        assert instance.policy.machine_type == machine_type
+        assert [(a.type_, a.count) for a in instance.policy.accelerators] == accelerators
+        assert instance.install_gpu_drivers is True
+        assert "--gpus all" in self._script(job)
+
+    def test_destination_overrides_the_runner(self):
+        job = _build_spec({**self.REQUEST, "gpu_type": "A100"}, runner_params={"gpu_type": "t4"})
+        assert self._instance(job).policy.machine_type == "a2-highgpu-1g"
+
+    def test_blank_destination_value_falls_back_to_the_runner(self):
+        job = _build_spec({**self.REQUEST, "gpu_type": ""}, runner_params={"gpu_type": "t4"})
+        assert self._instance(job).policy.machine_type == "n1-standard-4"
+
+    def test_invalid_destination_value_raises(self):
+        with pytest.raises(ValueError, match="Invalid GPU type 'h100'"):
+            _build_spec({**self.REQUEST, "gpu_type": "h100"})
+
+    def test_gpu_type_does_not_give_cpu_jobs_a_gpu(self):
+        job = _build_spec({"cores": "2", "mem": "4", "gpu_type": "t4"})
+
+        assert self._instance(job).policy.machine_type.startswith("n2-")
+        assert not self._instance(job).policy.accelerators
+        assert "--gpus" not in self._script(job)
+
+    def test_reduced_cores_reach_the_batch_request_and_galaxy_slots(self):
+        """A tool sized for g2-standard-32 runs on the 12 vCPUs that come with one A100."""
+        job = _build_spec({"gpus": "1", "cores": "32", "mem": "80", "gpu_type": "a100"})
+
+        assert self._instance(job).policy.machine_type == "a2-highgpu-1g"
+        assert job.task_groups[0].task_spec.compute_resource.cpu_milli == 12000
+        assert "export GALAXY_SLOTS=12\n" in self._script(job)
+
+    def test_pinned_a2_machine_type_wins_over_gpu_type(self):
+        job = _build_spec({"machine_type": "a2-highgpu-2g", "cores": "4", "mem": "16", "gpu_type": "t4"})
+
+        assert self._instance(job).policy.machine_type == "a2-highgpu-2g"
+        assert not self._instance(job).policy.accelerators
+        assert "--gpus all" in self._script(job)
+
+    def test_pinned_n1_machine_type_gets_the_t4(self):
+        job = _build_spec({**self.REQUEST, "gpus": "2", "machine_type": "n1-custom-8-16384", "gpu_type": "t4"})
+
+        policy = self._instance(job).policy
+        assert policy.machine_type == "n1-custom-8-16384"
+        assert [(a.type_, a.count) for a in policy.accelerators] == [("nvidia-tesla-t4", 2)]
+
+    def test_pinned_n1_machine_type_still_checks_the_gpu_count(self):
+        with pytest.raises(ValueError, match=r"3 T4 GPU\(s\) is not supported"):
+            _build_spec({**self.REQUEST, "gpus": "3", "machine_type": "n1-standard-8", "gpu_type": "t4"})
 
 
 class TestInstallGpuDrivers:

@@ -372,6 +372,25 @@ runners:
     # If Pulsar needs to talk to Galaxy at a particular host and port, set that here.
     #galaxy_url: <galaxy_url>
 
+  # Run jobs on Google Cloud Batch without Pulsar. The Batch VMs mount Galaxy's file systems over NFS.
+  # Most of these options can also be set on an environment, which takes precedence.
+  gcp_batch:
+    load: galaxy.jobs.runners.gcp_batch:GoogleCloudBatchJobRunner
+    # Defaults to the project of the credentials in use.
+    #project_id: <gcp_project_id>
+    #region: us-central1
+    # NFS exports to mount on the VMs: server:/remote_path:/mount_path[:ro],...
+    #gcp_batch_volumes: <nfs_server>:/export:/mnt/nfs
+    # Type of GPU given to jobs that request GPUs: t4, l4 or a100 (the 40 GB model). This does not give a
+    # job a GPU by itself, the gpus option or resource parameter does. The number of GPUs a VM can have
+    # depends on the type: 1, 2 or 4 (t4), 1, 2, 4 or 8 (l4), 1, 2, 4, 8 or 16 (a100). A job that requests
+    # more cores than a VM with that many GPUs offers is given fewer cores; one that requests more memory
+    # fails. Each type is only available in some regions and has its own quota.
+    #gpu_type: l4
+    # Whether Batch installs the NVIDIA drivers when the VM boots. Disable this if custom_vm_image has them.
+    #install_gpu_drivers: true
+    #custom_vm_image: projects/<project>/global/images/<image>
+
 
 # Job handler configuration - for a full discussion of job handlers, see the documentation at:
 #     https://docs.galaxyproject.org/en/latest/admin/scaling.html
