@@ -101,13 +101,12 @@ def get_commands_from_yaml(yaml_content: bytes) -> dict[str, Any] | None:
     return package_tests
 
 
-def get_run_test(file: str | bytes) -> dict[str, Any]:
+def get_run_test(file: str) -> dict[str, Any]:
     r"""
     Get tests from a run_test.sh file
     """
     package_tests = {}
-    content = unicodify(file) if isinstance(file, bytes) else file
-    package_tests["commands"] = [content.replace("\n", " && ")]
+    package_tests["commands"] = [file.replace("\n", " && ")]
     return package_tests
 
 
@@ -183,6 +182,12 @@ def open_recipe_file(
             raise OSError
         else:
             return r.content
+
+
+def _open_recipe_text(
+    file: str, recipes_path: StrPath | None = None, github_repo: str = "bioconda/bioconda-recipes"
+) -> str:
+    return unicodify(open_recipe_file(file, recipes_path, github_repo))
 
 
 def get_alternative_versions(
@@ -267,7 +272,7 @@ def deep_test_search(
         ),
         (
             get_run_test,
-            open_recipe_file,
+            _open_recipe_text,
             (f"recipes/{name}/{version}/run_test.sh", recipes_path, github_repo),
             container,
         ),
@@ -277,7 +282,7 @@ def deep_test_search(
             (f"recipes/{name}/meta.yaml", recipes_path, github_repo),
             container,
         ),
-        (get_run_test, open_recipe_file, (f"recipes/{name}/run_test.sh", recipes_path, github_repo), container),
+        (get_run_test, _open_recipe_text, (f"recipes/{name}/run_test.sh", recipes_path, github_repo), container),
         (get_test_from_anaconda, get_anaconda_url, (container, anaconda_channel, conda_platform_str), container),
     ]
     for search in searches:
@@ -295,7 +300,7 @@ def deep_test_search(
 
     alt_versions = get_alternative_versions(f"recipes/{name}", "run_test.sh", recipes_path, github_repo)
     for alt_version in alt_versions:
-        result = try_a_func(get_run_test, open_recipe_file, (alt_version, recipes_path, github_repo), container)
+        result = try_a_func(get_run_test, _open_recipe_text, (alt_version, recipes_path, github_repo), container)
         if result:
             return result
 
