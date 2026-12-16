@@ -27,6 +27,7 @@ from pydantic_ai import (
     capture_run_messages,
 )
 from pydantic_ai.exceptions import (
+    ModelAPIError,
     ModelHTTPError,
     UnexpectedModelBehavior,
 )
@@ -140,6 +141,14 @@ def check_user_tool_source_for_agent(
     else:
         result.problems.extend(collect_script_invocation_problems(tool))
     return result
+
+
+def _only_the_image_is_off_list(result: UserToolCheckResult) -> bool:
+    return (
+        bool(result.problems)
+        and not result.not_run
+        and all(problem.check == "container_allowlist" for problem in result.problems)
+    )
 
 
 def _find_validation_error(exc: BaseException) -> ValidationError | None:
@@ -522,15 +531,28 @@ class CustomToolAgent(BaseGalaxyAgent):
             if not passes_all_checks(final_check):
                 messages = self._check_messages(final_check)
                 draft_check = check_user_tool_source_for_agent(draft[0], self.deps.container_allowlist)
-                if not passes_all_checks(draft_check):
+                if passes_all_checks(draft_check):
+                    log.warning(
+                        "CustomTool: refined tool failed the checker (%d issue(s)); returning the draft that passed",
+                        len(messages),
+                    )
+                    tool, tool_yaml, result = draft
+                    dropped_changes.append({"stage": "critic", "errors": messages})
+                else:
                     # No version passed.
-                    return self._validation_failed_response(messages, query, attempts=attempts, rejected_yaml=tool_yaml)
-                log.warning(
-                    "CustomTool: refined tool failed the checker (%d issue(s)); returning the draft that passed",
-                    len(messages),
-                )
-                tool, tool_yaml, result = draft
-                dropped_changes.append({"stage": "critic", "errors": messages})
+                    outcome: tuple[UserToolSource, str, Any] | _ProducerFailure
+                    outcome = failure = _ProducerFailure(messages, prior_yaml=tool_yaml)
+                    if attempts == 1 and self._validator_retry_enabled() and _only_the_image_is_off_list(final_check):
+                        # The gates left the image to the container stage, so this problem has not had
+                        # the retry it gets when that stage is off.
+                        attempts = 2
+                        log.info("CustomTool: the container stage left an off-list image; retrying once")
+                        outcome = await self._retry_off_list_image(query, failure)
+                    if isinstance(outcome, _ProducerFailure):
+                        return self._refused_draft_response(outcome, query, attempts)
+                    tool, tool_yaml, result = outcome
+                    # A new draft: what the stages dropped, they dropped from the one it replaces.
+                    dropped_changes.clear()
 
             return self._success_response(
                 tool, tool_yaml, result, query, attempts=attempts, dropped_changes=dropped_changes
@@ -598,6 +620,30 @@ class CustomToolAgent(BaseGalaxyAgent):
                         prior_yaml=_invalid_attempt_yaml(messages),
                     )
                 raise e
+
+    async def _retry_off_list_image(
+        self, query: str, failure: _ProducerFailure
+    ) -> tuple[UserToolSource, str, Any] | _ProducerFailure:
+        """Ask the producer once more for a tool whose image the allow-list refused.
+
+        Returns the new draft when it passes every check, and otherwise the failure to report.
+        """
+        try:
+            retried = await self._produce_tool(query, retry_errors=failure.errors, prior_yaml=failure.prior_yaml)
+        except (OSError, ValueError, ModelAPIError, UnexpectedModelBehavior) as e:
+            # Without this call the draft came back with its problem, and a failed call must not cost it that.
+            log.warning("CustomTool: the retry for an off-list image failed (%s); reporting the draft it was for", e)
+            return failure
+        if retried is None:
+            # Nothing to read back, so the tool there is and its problems are still what to report.
+            return failure
+        if isinstance(retried, _ProducerFailure):
+            return retried
+        # The draft's own gate does not count an off-list image while the container stage is on.
+        check = check_user_tool_source_for_agent(retried[0], self.deps.container_allowlist)
+        if passes_all_checks(check):
+            return retried
+        return _ProducerFailure(self._check_messages(check), prior_yaml=retried[1])
 
     @staticmethod
     def _check_messages(result: UserToolCheckResult) -> list[str]:
