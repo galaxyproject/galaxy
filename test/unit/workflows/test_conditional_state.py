@@ -284,6 +284,27 @@ class TestConditionalState(tools_support.UsesTools):
 
         assert not loaded.check_and_update_state()
 
+    @pytest.mark.parametrize(
+        "stored",
+        [
+            {"integer_parameter": None},
+            {"section": {}},
+            {"section": {"input": {"__class__": "ConnectedValue"}}},
+            {"repeat": []},
+            {"repeat": [{"__index__": 0, "input": {"__class__": "RuntimeValue"}}]},
+        ],
+    )
+    def test_missing_selector_without_lost_values_does_not_require_review(self, stored):
+        data_input = '<param name="input" type="data" format="txt" optional="true" />'
+        groups = (
+            f'<section name="section" title="Section">{data_input}</section>'
+            f'<repeat name="repeat" title="Repeat">{data_input}</repeat>'
+        )
+        self._init_inputs(CONDITIONAL.replace('<when value="true">', f'<when value="true">{groups}'))
+        module = self._module({"conditional_parameter": stored})
+
+        assert not module.check_and_update_state()
+
     def test_runtime_placeholder_does_not_hide_other_lost_values(self):
         self._init_inputs()
         imported = self._module(

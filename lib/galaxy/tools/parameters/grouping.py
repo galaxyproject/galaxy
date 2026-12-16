@@ -850,13 +850,12 @@ class Conditional(Group):
             and isinstance(value, dict)
             and (selected_inputs is None or value.get(self.test_param.name) is None)
         ):
-            # Runtime placeholders hold no value.
             names = sorted(
                 {
                     f"{prefix}{name}"
                     for case in self.cases
                     for name in case.inputs or {}
-                    if name in value and name not in (selected_inputs or {}) and not is_runtime_value(value[name])
+                    if name in value and name not in (selected_inputs or {}) and holds_value(value[name])
                 }
             )
             if names:
@@ -912,6 +911,17 @@ class ConditionalWhen(UsesDictVisibleKeys):
 
         when_dict["inputs"] = list(map(input_to_dict, self.inputs.values()))
         return when_dict
+
+
+def holds_value(value) -> bool:
+    """Whether a stored parameter or group contains anything besides runtime placeholders, nulls and empty groups."""
+    if value is None or is_runtime_value(value):
+        return False
+    if isinstance(value, dict):
+        return any(holds_value(v) for k, v in value.items() if k not in ("__index__", "__current_case__"))
+    if isinstance(value, list):
+        return any(holds_value(v) for v in value)
+    return True
 
 
 def value_from_basic(
