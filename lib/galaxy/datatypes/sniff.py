@@ -18,8 +18,8 @@ from collections.abc import (
     Iterable,
     Iterator,
 )
-from functools import partial
 from typing import (
+    Any,
     IO,
     NamedTuple,
     TYPE_CHECKING,
@@ -82,7 +82,11 @@ def sniff_with_cls(cls, fname):
         return False
 
 
-stream_url_to_file = partial(files_stream_url_to_file, prefix="gx_url_paste")
+def stream_url_to_file(url: str, **kwds: Any) -> str:
+    # A function rather than a partial: with lazy imports, importing this module
+    # then does not import the file sources, pydantic and requests.
+    kwds.setdefault("prefix", "gx_url_paste")
+    return files_stream_url_to_file(url, **kwds)
 
 
 def handle_composite_file(
