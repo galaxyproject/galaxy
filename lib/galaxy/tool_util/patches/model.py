@@ -188,6 +188,8 @@ class FormatModel(BaseModel):
 
     An optional key is left out or given a value: an explicit null on a field with a default fails with
     ``NULL_MESSAGE``, unless the field is ``nullable``. A null on a required field fails as a value of the wrong type.
+    So a plain ``model_dump()``, which writes absent optional fields as null, doesn't validate back: dump with
+    ``exclude_none=True`` for the form a file writes.
     """
 
     # optional fields whose documented values include null

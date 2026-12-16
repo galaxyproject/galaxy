@@ -5537,6 +5537,13 @@ def test_patch_states_read_back_their_own_dump(tmp_path: Path) -> None:
     assert error_locs(e.value) == [("upstream", 0, "merge_state")]
 
 
+def test_a_patch_file_dumped_without_nulls_validates_back() -> None:
+    patch = PatchFile.model_validate(security_doc(QUOTE_LABEL, upstream=[UPSTREAM], advisory=ADVISORY))
+    with pytest.raises(ValidationError):
+        PatchFile.model_validate(patch.model_dump())
+    assert PatchFile.model_validate(patch.model_dump(exclude_none=True)) == patch
+
+
 def format_models_reached(model: Any, seen: Optional[Set[Any]] = None) -> List[str]:
     """The patch file models a model's fields can hold, at any depth."""
     seen = set() if seen is None else seen
