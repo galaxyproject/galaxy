@@ -119,13 +119,20 @@ class PulsarPlugin(InstrumentPlugin):
         return properties
 
     @classmethod
-    def write_version_target(cls, job_directory: str, client_version: str, target_version: str, source: str) -> None:
-        """Record the Pulsar version a job was submitted for, and how it was determined."""
-        cls._write(
-            job_directory,
-            VERSION_TARGET,
-            {"client_version": client_version, "target_version": target_version, "target_version_source": source},
-        )
+    def write_version_target(
+        cls,
+        job_directory: str,
+        client_version: str,
+        target_version: str,
+        source: str,
+        required_version: str | None = None,
+    ) -> None:
+        """Record the Pulsar version a job was submitted for, how it was determined, and the oldest
+        Pulsar server the job's outputs can come back from, if it needs one newer than any."""
+        recorded = {"client_version": client_version, "target_version": target_version, "target_version_source": source}
+        if required_version is not None:
+            recorded["required_version"] = required_version
+        cls._write(job_directory, VERSION_TARGET, recorded)
 
     @classmethod
     def write_version_status(cls, job_directory: str, server_version: str) -> None:
@@ -135,8 +142,17 @@ class PulsarPlugin(InstrumentPlugin):
     @classmethod
     def read_target_version(cls, job_directory: str) -> str | None:
         """The version recorded by write_version_target, if the job has one and it's readable."""
+        return cls._read_version_target(job_directory, "target_version")
+
+    @classmethod
+    def read_required_version(cls, job_directory: str) -> str | None:
+        """The oldest server version recorded by write_version_target, if the job has one and it's readable."""
+        return cls._read_version_target(job_directory, "required_version")
+
+    @classmethod
+    def _read_version_target(cls, job_directory: str, key: str) -> str | None:
         try:
-            return cls._read(job_directory, VERSION_TARGET).get("target_version")
+            return cls._read(job_directory, VERSION_TARGET).get(key)
         except ValueError:
             # _write is best effort, so this may be a partial write - finishing falls back instead.
             log.exception("Unreadable Pulsar target version in %s", job_directory)

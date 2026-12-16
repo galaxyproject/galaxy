@@ -117,6 +117,9 @@ register_runner_state(
     runner_states.CANCELLED,
     fail_message="This job failed because it was cancelled by an administrator.",
 )
+# Galaxy's own: the Pulsar server that ran the job ignored its output upload targets. Never resubmitted,
+# since the job could go back to the same server.
+register_runner_state("OUTDATED_PULSAR", "outdated_pulsar")
 
 
 __all__ = (

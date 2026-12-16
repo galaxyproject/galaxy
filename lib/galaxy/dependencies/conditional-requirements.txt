@@ -53,8 +53,8 @@ chronos-python==1.2.1
 pykube-ng==23.6.0
 
 # Cloud object store
-# 4.4.0 makes iter_content take a chunk_size, which the object store sets when streaming.
-cloudbridge>=4.4.2
+# 4.6.1 checks each part's size when completing a direct upload, and shares no Swift connection between threads.
+cloudbridge>=4.6.1
 
 # Synnefo / Pithos+ object store client
 kamaki

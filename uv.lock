@@ -2739,7 +2739,7 @@ requires-dist = [
     { name = "paramiko", specifier = "!=2.9.0,!=2.9.1" },
     { name = "pebble", specifier = "!=5.2.1,!=5.2.2" },
     { name = "pkce", marker = "extra == 'test'" },
-    { name = "pulsar-galaxy-lib", specifier = ">=0.16.4" },
+    { name = "pulsar-galaxy-lib", specifier = ">=0.16.6" },
     { name = "pydantic", specifier = ">=2.7.4" },
     { name = "pydantic-ai", specifier = ">=1.99.0" },
     { name = "pyjwt" },
@@ -3073,7 +3073,7 @@ requires-dist = [
     { name = "boto3", marker = "extra == 'all'" },
     { name = "boto3", marker = "extra == 's3'" },
     { name = "boto3", marker = "extra == 'test'" },
-    { name = "cloudbridge", marker = "extra == 'test'", specifier = ">=4.4.2" },
+    { name = "cloudbridge", marker = "extra == 'test'", specifier = ">=4.6.1" },
     { name = "galaxy-util", extras = ["config-template"], editable = "packages/util" },
     { name = "pydantic", specifier = ">=2.7.4" },
     { name = "pytest", marker = "extra == 'test'" },
@@ -4089,7 +4089,7 @@ requires-dist = [
     { name = "pillow" },
     { name = "pkg-resources-backport" },
     { name = "psutil" },
-    { name = "pulsar-galaxy-lib", specifier = ">=0.16.4" },
+    { name = "pulsar-galaxy-lib", specifier = ">=0.16.6" },
     { name = "pycryptodome" },
     { name = "pydantic", extras = ["email"], specifier = ">=2.7.4" },
     { name = "pydantic-ai", specifier = ">=1.56.0" },
@@ -4139,7 +4139,7 @@ dev = [
     { name = "axe-selenium-python" },
     { name = "black" },
     { name = "boto3" },
-    { name = "cloudbridge", specifier = ">=4.4.2" },
+    { name = "cloudbridge", specifier = ">=4.6.1" },
     { name = "codespell" },
     { name = "cwltest", specifier = ">=2.5.20240906231108" },
     { name = "darker" },
@@ -4188,7 +4188,7 @@ test = [
     { name = "ase", specifier = ">=3.18.1" },
     { name = "axe-selenium-python" },
     { name = "boto3" },
-    { name = "cloudbridge", specifier = ">=4.4.2" },
+    { name = "cloudbridge", specifier = ">=4.6.1" },
     { name = "cwltest", specifier = ">=2.5.20240906231108" },
     { name = "fluent-logger" },
     { name = "gcsfs" },
@@ -7912,7 +7912,7 @@ wheels = [
 
 [[package]]
 name = "pulsar-galaxy-lib"
-version = "0.16.4"
+version = "0.16.6"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "google-cloud-batch" },
@@ -7926,9 +7926,9 @@ dependencies = [
     { name = "typing-extensions" },
     { name = "webob" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/e3/9f/8d23e633cd641a015055ca1b1dbedb0b214607ed35187c1250400f90be34/pulsar_galaxy_lib-0.16.4.tar.gz", hash = "sha256:c4fda4de80d8f086c9d80543bd62c19dc7ab959f3b6265bb657d7a4266e4ef8d", size = 279962, upload-time = "2026-12-03T08:38:12.432Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/a6/06/9452b6e233c359d6ea24839084ca2cb2652c5976e56c3ebf1dc7fb10ac2c/pulsar_galaxy_lib-0.16.6.tar.gz", hash = "sha256:dd0dba9bc263887b03d32432d37c5e186335ec780167ca59912a1ae50aadf2d2", size = 298174, upload-time = "2026-12-15T10:06:32.303Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/de/52/707eb69fbebd198c878ebbe96d8ccfad99491aa25c339e14ccbefaa63e31/pulsar_galaxy_lib-0.16.4-py3-none-any.whl", hash = "sha256:0f8126ad077dbfb70668bdc138b8a6d6ca2facae7f41f711f15e4a5e2f8d5cd3", size = 290080, upload-time = "2026-12-03T08:38:09.46Z" },
+    { url = "https://files.pythonhosted.org/packages/63/8d/acc8662be744b58516d434c90dd61c01c8ce2f65a37c09b2d52c969fd526/pulsar_galaxy_lib-0.16.6-py3-none-any.whl", hash = "sha256:173e0f0bdbe9e04dde2937a4377021ad4ff2b42a6473626cfa4c28e8e4419860", size = 307799, upload-time = "2026-12-15T10:06:29.489Z" },
 ]
 
 [[package]]
