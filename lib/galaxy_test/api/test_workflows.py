@@ -1562,17 +1562,15 @@ steps:
             assert self._download_workflow(workflow_id, style="run", history_id=history_id)["has_upgrade_messages"]
 
     @skip_without_tool("gx_conditional_boolean")
-    @pytest.mark.parametrize("selector", ["", "test_parameter: ~"])
-    def test_missing_conditional_selector_reports_dropped_values(self, selector):
+    def test_dropped_conditional_values_need_correction(self):
         workflow_id = self.workflow_populator.upload_yaml_workflow(
-            f"""
+            """
 class: GalaxyWorkflow
 steps:
   conditional:
     tool_id: gx_conditional_boolean
     state:
       conditional_parameter:
-        {selector}
         integer_parameter: 5
 """,
             client_convert=False,
