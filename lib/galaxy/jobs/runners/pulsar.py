@@ -1155,7 +1155,7 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
                     run_results["pulsar_version"],
                     required_version,
                 )
-                job_state.runner_state = JobState.runner_states.JOB_OUTPUT_NOT_RETURNED_FROM_CLUSTER
+                job_state.runner_state = JobState.runner_states.OUTDATED_PULSAR
                 self._queue_staged_failure(job_state, OUTDATED_PULSAR_REMOTE_ERROR % required_version, run_results)
                 return
             cleanup_job = job_wrapper.cleanup_job

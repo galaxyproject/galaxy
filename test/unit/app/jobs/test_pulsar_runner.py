@@ -69,6 +69,7 @@ from galaxy.jobs.runners.pulsar import (  # type: ignore[attr-defined]
     PulsarJobRunner,
 )
 from galaxy.jobs.runners.runner_state_definitions import RUNNER_STATE_DEFINITIONS
+from galaxy.jobs.runners.state_handlers import resubmit
 from galaxy.model import HistoryDatasetAssociation
 from galaxy.model.metadata import MetadataTempFile
 from galaxy.model.unittest_utils import GalaxyDataTestApp
@@ -877,12 +878,23 @@ def test_job_finished_by_a_pulsar_too_old_for_its_outputs_is_failed(tmp_path, mo
     full_status = {**COMPLETE_JOB_FULL_STATUS, "pulsar_version": server_version}
     runner, job_state = _finish_job(tmp_path, monkeypatch, full_status)
     runner._complete_staged_job.assert_not_called()
-    assert job_state.runner_state == JobState.runner_states.JOB_OUTPUT_NOT_RETURNED_FROM_CLUSTER
     _run_queued(runner)
     args, kwargs = job_state.job_wrapper.fail.call_args
     # Server versions are for admins, users are only told what is needed.
     assert args == (OUTDATED_PULSAR_REMOTE_ERROR % required_version,)
     assert kwargs["tool_stdout"] == full_status["stdout"]
+
+
+def test_job_failed_by_a_pulsar_too_old_for_its_outputs_is_not_resubmitted(tmp_path, monkeypatch):
+    # Resubmitting may send the job back to the same server, which can't return its outputs either.
+    _record_submission(tmp_path, required_version=str(MINIMUM_PULSAR_VERSIONS["object_store_staging_outputs"]))
+    full_status = {**COMPLETE_JOB_FULL_STATUS, "pulsar_version": "0.16.5"}
+    _, job_state = _finish_job(tmp_path, monkeypatch, full_status)
+    job_state.job_destination = MagicMock(resubmit=[{"condition": "True", "destination": "elsewhere"}])
+
+    resubmit.failure(MagicMock(), MagicMock(), job_state)
+
+    assert not job_state.runner_state_handled
 
 
 @pytest.mark.parametrize(
