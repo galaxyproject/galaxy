@@ -65,7 +65,9 @@ which runs in two modes:
    its format. This covers declared outputs, `from_work_dir` outputs, discovered
    datasets, collection elements and extra files of composite outputs. Metadata
    files of the output's format, such as BAM indexes, are created from the
-   plaintext first and encrypted the same way. Galaxy then
+   plaintext first and encrypted the same way. All files of an output are
+   encrypted with the same session key, so they share one header, which the
+   compute service re-encrypts once per output. Galaxy then
    checks, on the compute host, that every output starts with a Crypt4GH header,
    and records the result in the job's metadata directory.
 7. **Verification.** When the job finishes, Galaxy checks that every output it
@@ -450,7 +452,7 @@ Supported outputs:
 | `from_work_dir` outputs, including globs                          | yes                                                   |
 | discovered datasets (`discover_datasets` patterns, `galaxy.json`) | yes                                                   |
 | collection elements, including discovered ones                    | yes                                                   |
-| extra files of composite outputs                                  | yes, each as its own Crypt4GH file (see limitations)  |
+| extra files of composite outputs                                  | yes, each as a Crypt4GH file (see limitations)        |
 | outputs written directly to the object store                      | refused: outputs must be written in the job directory |
 | unnamed outputs (`__unnamed_outputs` in `galaxy.json`)            | refused                                               |
 | linked data (`link_data_only`)                                    | refused                                               |
@@ -480,10 +482,10 @@ Limitations:
   encrypted. Other metadata derived from their content is never stored: tools
   reading it from their decrypted inputs, such as column counts, get empty values
   and may fail.
-- Metadata files are stored encrypted with outputs of protected jobs. Like their
-  extra files, they can only be decrypted by the job's user until the job's
-  compute key expires. Other jobs, and jobs on datasets uploaded encrypted,
-  create them from the decrypted input instead, each time. These jobs can't tell
+- Metadata files are stored encrypted with outputs of protected jobs, with the
+  session key of the output: the job's user decrypts them with the output, also
+  after authorizing it again (key icon). Other users' jobs, and jobs on datasets
+  uploaded encrypted, create them from the decrypted input instead, each time. These jobs can't tell
   which ones the format will get, so tools see a path for every metadata file of
   the format, also for those that don't get created: for a BAM, `bam_csi_index`
   never exists (Galaxy stores CSI indexes as `bam_index` too), and `bam_index`
@@ -492,12 +494,13 @@ Limitations:
   instead. Collections list them too (`serialize()`, `all_metadata_files`), so
   tools staging a collection get links to metadata files that don't exist.
 - Composite datasets uploaded by users can't be decrypted: the user service only
-  authorizes the primary file. Composite outputs of protected jobs are supported,
-  but their extra files are authorized by the job that wrote them: further jobs
-  can use them until that job's compute key expires, about 7 days later.
-  Authorizing such an output again (key icon) only renews its primary file.
-  Other users, even ones sharing the keypair, can't decrypt these extra files:
-  their jobs are refused.
+  authorizes the primary file. Composite outputs of protected jobs are supported:
+  their extra files share the header of the primary file, so authorizing the
+  output again (key icon) renews them too. Outputs whose primary file copies an
+  encrypted input are the exception: their extra files and metadata files can
+  only be used until the compute key of the job that wrote them expires, about
+  7 days later. Other users, even ones sharing the keypair, can't decrypt the
+  extra files of outputs: their jobs are refused.
 - The same encrypted dataset can't be passed both decrypted and encrypted to the
   same job.
 - Extra files of outputs that copy encrypted inputs of the job can't be

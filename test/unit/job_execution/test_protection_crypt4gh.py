@@ -39,6 +39,7 @@ from galaxy.job_execution.protection.metadata_files import create_metadata_files
 from galaxy.job_execution.protection.outputs import (
     output_persistence_for_job,
     OutputProtector,
+    ProtectedOutput,
     SIDECAR_FILE,
 )
 from galaxy.job_execution.protection.stage import (
@@ -257,6 +258,23 @@ def test_tools_find_the_decrypted_extra_files_of_protected_inputs(tmp_path, serv
     assert extra_files_path(Bunch(dataset=Bunch(id=1))) == with_extra_files.staged_extra_files_path
     assert extra_files_path(Bunch(dataset=Bunch(id=2))) is None
     assert extra_files_path(Bunch(dataset=Bunch(id=3))) == "found by the runner"
+
+
+def test_stage_inputs_recrypts_a_header_shared_by_several_files_once(tmp_path, service, user):
+    key_ref = service.get_compute_key_info(user.public)
+    protected_input = _protected_input(tmp_path, service, user, key_ref)
+    # As the extra files a job encrypted with the output's session key.
+    shutil.copy(protected_input.primary.source_path, tmp_path / "shared_body.dat")
+    protected_input.extra_files["part.txt"] = ProtectedFile(
+        source_path=str(tmp_path / "shared_body.dat"),
+        staged_path=os.path.join(protected_input.staged_extra_files_path, "part.txt"),
+        compute_header=protected_input.primary.compute_header,
+    )
+
+    _stage_inputs(Crypt4GHJobRuntime(_plan(tmp_path, service, key_ref, [protected_input])))
+
+    assert open(os.path.join(protected_input.staged_extra_files_path, "part.txt"), "rb").read() == PLAINTEXT
+    assert service.routes_called() == ["recrypt_header_to_job_key"]
 
 
 def test_extra_files_can_use_another_compute_key(tmp_path, service, user):
@@ -734,7 +752,7 @@ def test_output_protector_protects_extra_files_and_reports_gaps(tmp_path, servic
     bypassed = _FakeDatasetInstance("txt")
     assert not protector.finish([protected, bypassed], str(tmp_path))  # type: ignore[list-item]
     sidecar = json.load(open(tmp_path / SIDECAR_FILE))
-    assert sidecar["datasets"][str(protected.dataset.uuid)]["extra_files"].keys() == {"sub/part.txt"}
+    assert sidecar["datasets"][str(protected.dataset.uuid)]["extra_files"] == ["sub/part.txt"]
     assert sidecar["datasets"][str(bypassed.dataset.uuid)] == {"outcome": "failed"}
     assert sidecar["errors"] == ["Output 'output' was not protected."]
     assert os.stat(tmp_path / SIDECAR_FILE).st_mode & 0o777 == 0o600
@@ -758,12 +776,95 @@ def test_output_protector_encrypts_the_metadata_files_of_outputs(
 
     assert output.extension == "bam.c4gh"
     output_uuid = str(output.dataset.uuid)
-    assert protector.records[output_uuid].metadata_files.keys() == metadata_files.keys()  # type: ignore[union-attr]
+    assert protector.records[output_uuid].metadata_files == list(metadata_files)  # type: ignore[union-attr]
     decrypted_prefixes = {
         name: decrypt(open(metadata_file, "rb").read(), user.secret)[: len(BAI_MAGIC)]
         for name, metadata_file in protector.metadata_file_paths[output_uuid].items()
     }
     assert decrypted_prefixes == metadata_files
+
+
+def _decrypt_body_with(compute_header: str, encrypted: bytes, compute_secret: bytes) -> bytes:
+    header, _ = split_header(encrypted)
+    return decrypt(base64.b64decode(compute_header) + encrypted[len(header) :], compute_secret)
+
+
+def test_output_protector_encrypts_the_files_of_an_output_with_one_session_key(tmp_path, service, user, registry):
+    runtime, key_ref = _staged_runtime(tmp_path, service, user)
+    protector = OutputProtector(runtime, registry)
+    path = tmp_path / "out.dat"
+    shutil.copy(SORTED_BAM, path)
+    extra_files = tmp_path / "out_files"
+    extra_files.mkdir()
+    (extra_files / "part.txt").write_bytes(b"part")
+    output = _FakeDatasetInstance("bam")
+
+    protector.protect(output, str(path), str(extra_files))  # type: ignore[arg-type]
+
+    record = protector.records[str(output.dataset.uuid)]
+    assert isinstance(record, ProtectedOutput)
+    index = protector.metadata_file_paths[str(output.dataset.uuid)]["bam_index"]
+    files = [path, extra_files / "part.txt", index]
+    # One header, so authorizing the output again renews all of its files.
+    assert {split_header(open(f, "rb").read())[0] for f in files} == {split_header(path.read_bytes())[0]}
+    assert record.files_header_sha256 == record.header_sha256
+    assert record.files_compute_header == record.compute_header
+    assert record.compute_header
+    compute_secret = service.keypairs[key_ref].keypair.secret
+    assert _decrypt_body_with(record.compute_header, (extra_files / "part.txt").read_bytes(), compute_secret) == b"part"
+    assert service.routes_called() == ["recrypt_header_to_user_key"]
+
+
+def test_output_protector_encrypts_extra_files_protected_later_with_the_session_key_of_their_output(
+    tmp_path, service, user, registry
+):
+    runtime, _ = _staged_runtime(tmp_path, service, user)
+    protector = OutputProtector(runtime, registry)
+    path = tmp_path / "out.dat"
+    path.write_bytes(b"<html/>")
+    output = _FakeDatasetInstance("html")
+    # Discovered outputs are protected before their extra files are located.
+    protector.protect(output, str(path))  # type: ignore[arg-type]
+    extra_files = tmp_path / "out_files"
+    extra_files.mkdir()
+    (extra_files / "part.txt").write_bytes(b"part")
+
+    protector.protect_extra_files(output, str(extra_files))  # type: ignore[arg-type]
+
+    assert split_header((extra_files / "part.txt").read_bytes())[0] == split_header(path.read_bytes())[0]
+    assert protector.records[str(output.dataset.uuid)].extra_files == ["part.txt"]  # type: ignore[union-attr]
+    assert service.routes_called() == ["recrypt_header_to_user_key"]
+
+
+def test_output_protector_gives_new_extra_files_of_an_output_copying_an_encrypted_input_their_own_header(
+    tmp_path, service, user, registry
+):
+    runtime, key_ref = _staged_runtime(tmp_path, service, user)
+    passed_input = tmp_path / "passed_input.dat"
+    encrypted = encrypt(b"passed through", user.public)
+    passed_input.write_bytes(encrypted)
+    runtime.plan.encrypted_inputs = [str(passed_input)]
+    protector = OutputProtector(runtime, registry)
+    path = tmp_path / "out.dat"
+    path.write_bytes(encrypted)
+    extra_files = tmp_path / "out_files"
+    extra_files.mkdir()
+    (extra_files / "copy.dat").write_bytes(encrypted)
+    (extra_files / "part.txt").write_bytes(b"part")
+    output = _FakeDatasetInstance("txt.c4gh")
+
+    protector.protect(output, str(path), str(extra_files))  # type: ignore[arg-type]
+
+    record = protector.records[str(output.dataset.uuid)]
+    assert isinstance(record, ProtectedOutput)
+    assert record.compute_header is None
+    assert record.extra_files == ["part.txt"]
+    assert record.copied_extra_files == ["copy.dat"]
+    part = (extra_files / "part.txt").read_bytes()
+    assert record.files_header_sha256 == hashlib.sha256(split_header(part)[0]).hexdigest()
+    assert record.files_compute_header
+    compute_secret = service.keypairs[key_ref].keypair.secret
+    assert _decrypt_body_with(record.files_compute_header, part, compute_secret) == b"part"
 
 
 def test_creating_metadata_files_keeps_files_derived_from_the_plaintext_in_their_directory(tmp_path, registry):

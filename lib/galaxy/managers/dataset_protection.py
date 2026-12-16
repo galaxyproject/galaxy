@@ -117,7 +117,10 @@ JOB_TTL_MARGIN = timedelta(hours=1)
 
 
 class ExtraFilesKey(BaseModel):
-    """The compute keypair of the extra files and metadata files kept from the job that created them."""
+    """The compute keypair of the extra files and metadata files of a job output copying an encrypted input.
+
+    The job encrypted them with a session key of their own, the user only authorizes the primary file.
+    """
 
     key_ref: str
     expires_at: datetime
@@ -133,15 +136,17 @@ class Crypt4GHGrantData(BaseModel):
     # Header of the primary file encrypted to the grant's compute keypair. Missing for job outputs
     # copying an encrypted input, until the user authorizes them.
     compute_header: str | None = None
-    # Headers of the extra files by relative path, from the job that created the dataset.
-    extra_files: dict[str, str] = Field(default_factory=dict)
-    # When the extra files are encrypted to another compute keypair than the primary file.
+    # Relative paths of the extra files the job that created the dataset encrypted.
+    extra_files: list[str] = Field(default_factory=list)
+    # Names of the metadata files (e.g. BAM indexes) the job that created the dataset encrypted.
+    # Jobs encrypt every file of an output with the session key of its primary file: these share its header.
+    metadata_files: list[str] = Field(default_factory=list)
+    # Unless the primary file copies an encrypted input: the header of the extra files and metadata files then,
+    # and its compute keypair.
+    files_compute_header: str | None = None
     extra_files_key: ExtraFilesKey | None = None
     # Extra files copying encrypted inputs of the job that created them, they can't be decrypted.
     copied_extra_files: list[str] = Field(default_factory=list)
-    # Headers of the metadata files (e.g. BAM indexes) by metadata name, from the job that created the dataset.
-    # Like its extra files, they keep the job's compute keypair.
-    metadata_files: dict[str, str] = Field(default_factory=dict)
 
 
 def _grant_data(grant: DatasetProtectionGrant) -> Crypt4GHGrantData:
@@ -154,6 +159,12 @@ def _job_files_key(grant: DatasetProtectionGrant) -> ExtraFilesKey:
     return grant_data.extra_files_key or ExtraFilesKey(
         key_ref=grant.key_ref, expires_at=grant.expires_at, min_remaining_secs=grant_data.min_remaining_secs
     )
+
+
+def _job_files_header(grant: DatasetProtectionGrant) -> str | None:
+    """The compute header of the extra files and metadata files of the dataset of ``grant``."""
+    grant_data = _grant_data(grant)
+    return grant_data.files_compute_header or grant_data.compute_header
 
 
 def _usable_until(expires_at: datetime, min_remaining_secs: int | None, fallback_margin: timedelta) -> datetime:
@@ -294,7 +305,7 @@ def _needs_grant(record: ProtectedOutput) -> bool:
 
     Outputs only copying an encrypted input are used with the grant of the input's copy.
     """
-    return bool(record.compute_header or record.extra_files)
+    return bool(record.compute_header or record.files_compute_header or record.copied_extra_files)
 
 
 def _summarize(errors: list[str], limit: int = 3) -> str:
@@ -318,6 +329,18 @@ def _parse_key_expiration(value: str) -> datetime:
     """Expiration date reported by the key service, as naive UTC. Raises ``ValidationError`` without a timezone."""
     # datetime.fromisoformat() only accepts a 'Z' suffix from Python 3.11 on.
     return _KEY_EXPIRATION_DATE.validate_python(value)
+
+
+def _has_header(path: str, header_sha256: str | None) -> bool:
+    """Whether the file at ``path`` is a Crypt4GH file starting with the header of hash ``header_sha256``."""
+    if header_sha256 is None:
+        return False
+    try:
+        with open(path, "rb") as f:
+            header = read_crypt4gh_header(f)
+    except (OSError, ValueError):
+        return False
+    return hashlib.sha256(header).hexdigest() == header_sha256
 
 
 def _has_content(dataset_instance: DatasetInstance) -> bool:
@@ -590,13 +613,14 @@ class DatasetProtectionManager:
         grant_data = record.grant_data.model_copy()
         if previous.copied_extra_files:
             grant_data.copied_extra_files = previous.copied_extra_files
-        if previous.extra_files or previous.metadata_files:
-            # Users only authorize the primary file again: keep the extra files and metadata files of protected
-            # job outputs, with the compute keypair they are encrypted to, until it expires.
-            if previous.extra_files:
-                grant_data.extra_files = previous.extra_files
-            if previous.metadata_files:
-                grant_data.metadata_files = previous.metadata_files
+        if previous.extra_files:
+            grant_data.extra_files = previous.extra_files
+        if previous.metadata_files:
+            grant_data.metadata_files = previous.metadata_files
+        if previous.files_compute_header:
+            # Not encrypted with the session key of the primary file, which copies an encrypted input: they keep
+            # the compute keypair of the job until it expires. The others share the header just authorized.
+            grant_data.files_compute_header = previous.files_compute_header
             grant_data.extra_files_key = _job_files_key(grant)
         grant.key_ref = record.key_ref
         grant.expires_at = record.expires_at
@@ -755,19 +779,19 @@ class DatasetProtectionManager:
         source_extra_files_path = None
         extra_files: dict[str, ProtectedFile] = {}
         grant_data = _grant_data(grant)
-        # The extra files of job outputs without a compute header keep the job's compute keypair.
+        # The extra files of job outputs copying an encrypted input keep the job's compute keypair.
         extra_files_key_ref = grant_data.extra_files_key.key_ref if grant_data.extra_files_key else None
         # Only ask for extra files that exist: Pulsar stages every directory it is asked about.
-        if dataset_instance.extra_files_path_exists():
+        if dataset_instance.extra_files_path_exists() and (files_header := _job_files_header(grant)):
             source_extra_files_path = compute_environment.input_extra_files_rewrite(dataset_instance)
             extra_files = {
                 relpath: ProtectedFile(
                     source_path=os.path.join(source_extra_files_path, relpath),
                     staged_path=os.path.join(staged_extra_files_path, relpath),
-                    compute_header=compute_header,
+                    compute_header=files_header,
                     key_ref=extra_files_key_ref,
                 )
-                for relpath, compute_header in grant_data.extra_files.items()
+                for relpath in grant_data.extra_files
             }
         metadata_files, created_metadata_files = self._staged_metadata_files(
             dataset_instance, grant, compute_environment, os.path.join(staged_directory, "metadata_files")
@@ -797,15 +821,17 @@ class DatasetProtectionManager:
     ) -> tuple[dict[str, ProtectedFile], dict[str, str]]:
         """The metadata files (e.g. BAM indexes) of a protected input to decrypt, and those to create instead.
 
-        Stored metadata files can be decrypted by the user of the job that created them, until that job's
-        compute keypair expires. Otherwise the job creates them from the decrypted file, and can only tell
-        then which ones the datatype creates: the tool sees a path for every metadata file of the format.
+        Stored metadata files can be decrypted by the user of the job that created them, with the header
+        of the dataset they renew by authorizing it. Otherwise the job creates them from the decrypted file,
+        and can only tell then which ones the datatype creates: the tool sees a path for every metadata file
+        of the format.
         """
         names = dataset_instance.metadata_file_types
         key = _job_files_key(grant)
+        compute_header = _job_files_header(grant)
         stored: dict[str, ProtectedFile] = {}
-        if _key_usable_until(key, self.fallback_margin) > now():
-            for name, compute_header in _grant_data(grant).metadata_files.items():
+        if compute_header and _key_usable_until(key, self.fallback_margin) > now():
+            for name in _grant_data(grant).metadata_files:
                 if name in names and (metadata_file := dataset_instance.metadata.get(name)):
                     path = metadata_file.get_file_name()
                     stored[name] = ProtectedFile(
@@ -814,7 +840,8 @@ class DatasetProtectionManager:
                         or path,
                         staged_path=os.path.join(staged_directory, name),
                         compute_header=compute_header,
-                        key_ref=key.key_ref,
+                        # Like extra files, the input's keypair unless they keep the one of their job.
+                        key_ref=key.key_ref if key.key_ref != grant.key_ref else None,
                     )
         if stored:
             return stored, {}
@@ -945,14 +972,22 @@ class DatasetProtectionManager:
             return False
         if hashlib.sha256(stored_header).hexdigest() != record.header_sha256:
             return False
+        if record.compute_header and record.files_header_sha256 not in (None, record.header_sha256):
+            # Jobs encrypt every file of an output with the session key of its primary file.
+            return False
         if dataset.extra_files_path_exists() and os.path.isdir(extra_files_path := dataset.extra_files_path):
             for relpath in iter_relpaths(extra_files_path):
-                if relpath not in record.extra_files or not check_crypt4gh(os.path.join(extra_files_path, relpath)):
+                path = os.path.join(extra_files_path, relpath)
+                if relpath in record.copied_extra_files:
+                    if not check_crypt4gh(path):
+                        return False
+                elif relpath not in record.extra_files or not _has_header(path, record.files_header_sha256):
                     return False
         for name in dataset_instance.metadata_file_types:
             metadata_file = dataset_instance.metadata.get(name)
             if metadata_file and (
-                name not in record.metadata_files or not check_crypt4gh(metadata_file.get_file_name())
+                name not in record.metadata_files
+                or not _has_header(metadata_file.get_file_name(), record.files_header_sha256)
             ):
                 return False
         return True
@@ -971,23 +1006,23 @@ class DatasetProtectionManager:
             grant = self._get_or_create_grant(job.user, dataset_instance.dataset)
             grant.key_ref = key_ref
             grant.expires_at = expires_at
-            grant_data = Crypt4GHGrantData(
-                extra_files={relpath: header for relpath, header in record.extra_files.items() if header},
-                min_remaining_secs=min_remaining_secs,
-            )
+            grant_data = Crypt4GHGrantData(min_remaining_secs=min_remaining_secs)
+            if record.extra_files:
+                grant_data.extra_files = record.extra_files
+            if record.metadata_files:
+                grant_data.metadata_files = record.metadata_files
             if record.compute_header:
                 grant_data.compute_header = record.compute_header
-            elif grant_data.extra_files:
+            elif record.files_compute_header:
                 # The primary file copies an encrypted input, the user authorizes it as any other dataset
-                # and the extra files keep the job's compute keypair.
+                # and the files the job encrypted keep the job's compute keypair.
+                grant_data.files_compute_header = record.files_compute_header
                 grant_data.extra_files_key = ExtraFilesKey(
                     key_ref=key_ref, expires_at=expires_at, min_remaining_secs=min_remaining_secs
                 )
-            if copied := sorted(relpath for relpath, header in record.extra_files.items() if not header):
+            if record.copied_extra_files:
                 # Copies of encrypted inputs, their headers were never sealed to a compute key.
-                grant_data.copied_extra_files = copied
-            if record.metadata_files:
-                grant_data.metadata_files = record.metadata_files
+                grant_data.copied_extra_files = sorted(record.copied_extra_files)
             _set_grant_data(grant, grant_data)
             grant.source = f"job:{job.id}"
 

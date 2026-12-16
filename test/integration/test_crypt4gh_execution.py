@@ -238,8 +238,9 @@ class BaseCrypt4GHExecutionIntegrationTestCase(integration_util.IntegrationTestC
         job, outputs = self._run_bam_index(history_id, outputs["output"])
         assert job["state"] == "ok", job
         assert self._decrypted_content(history_id, outputs["index"])[: len(BAI_MAGIC)] == BAI_MAGIC
-        # Decrypting the BAM and its index, then encrypting both outputs and the index of the BAM output.
-        assert self.service.routes_called() == ["recrypt_header_to_job_key"] * 2 + ["recrypt_header_to_user_key"] * 3
+        # Decrypting the BAM and its index, which share a header, then encrypting both outputs: the BAM output
+        # and its index share one too.
+        assert self.service.routes_called() == ["recrypt_header_to_job_key"] + ["recrypt_header_to_user_key"] * 2
 
     def _run_bam_index(self, history_id: str, input1: dict) -> tuple[dict, dict[str, dict]]:
         response = self.dataset_populator.run_tool_raw(
@@ -347,6 +348,32 @@ class TestCrypt4GHExecutionIntegration(BaseCrypt4GHExecutionIntegrationTestCase)
             history_id, content_id=job["outputs"]["assigned"]["id"]
         )
         assert self._decrypted_content(history_id, assigned, filename="part.txt") == PLAINTEXT_1
+
+    def test_authorizing_an_output_again_renews_its_extra_files(self, history_id):
+        dataset = self._upload_authorized(history_id, PLAINTEXT_1)
+        response = self.dataset_populator.run_tool_raw(
+            "crypt4gh_output_kinds", {"input1": {"src": "hda", "id": dataset["id"]}}, history_id
+        )
+        job, _ = self._wait_for_job(history_id, response)
+        composite = self.dataset_populator.get_history_dataset_details(
+            history_id, content_id=job["outputs"]["composite"]["id"]
+        )
+        # The keypair of the job expired, the user authorizes the output again with a new one.
+        self._expire_grants(composite["id"])
+        encrypted = self.dataset_populator.get_history_dataset_content(
+            history_id, dataset_id=composite["id"], type="bytes"
+        )
+        self._authorize(composite["id"], encrypted)
+
+        job, output = self._wait_for_job(
+            history_id,
+            self.dataset_populator.run_tool_raw(
+                "crypt4gh_echo_input", {"input1": {"src": "hda", "id": composite["id"]}}, history_id
+            ),
+        )
+
+        assert job["state"] == "ok", job
+        assert self._decrypted_content(history_id, output) == b"<html/>\n"
 
     def test_outputs_encrypted_by_the_tool_are_not_encrypted_again(self, history_id):
         decrypted = self._upload_authorized(history_id, PLAINTEXT_1)

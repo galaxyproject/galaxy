@@ -10,6 +10,7 @@ finishing the job, and from which it creates the grants to use the outputs in
 further jobs.
 """
 
+import hashlib
 import logging
 import os
 import shutil
@@ -49,7 +50,10 @@ from . import (
     UserTracebackFilter,
     write_private_file,
 )
-from .crypt4gh import Crypt4GHJobRuntime
+from .crypt4gh import (
+    Crypt4GHJobRuntime,
+    SessionKey,
+)
 from .metadata_files import create_metadata_files
 
 if TYPE_CHECKING:
@@ -71,17 +75,26 @@ UnprotectedOutcome = Literal["purged", "deferred", "failed"]
 
 
 class ProtectedOutput(BaseModel):
-    """An output encrypted for the job's user."""
+    """An output encrypted for the job's user.
+
+    The job encrypts every file of an output with the same session key, the primary file's unless
+    that copies an encrypted input: they share one header.
+    """
 
     outcome: Literal["protected"] = OUTCOME_PROTECTED
     ext: str
     header_sha256: str
     # None when the file copies an encrypted input, see ProtectedFileResult.
     compute_header: str | None
-    # Compute headers of the extra files by relative path, None for copies of encrypted inputs.
-    extra_files: dict[str, str | None] = Field(default_factory=dict)
-    # Compute headers of the metadata files (e.g. BAM indexes) by metadata name.
-    metadata_files: dict[str, str] = Field(default_factory=dict)
+    # Relative paths of the extra files the job encrypted.
+    extra_files: list[str] = Field(default_factory=list)
+    # Relative paths of the extra files copying encrypted inputs, kept as they are.
+    copied_extra_files: list[str] = Field(default_factory=list)
+    # Names of the metadata files (e.g. BAM indexes) the job encrypted.
+    metadata_files: list[str] = Field(default_factory=list)
+    # The header of the extra files and metadata files the job encrypted, if any.
+    files_header_sha256: str | None = None
+    files_compute_header: str | None = None
 
 
 class UnprotectedOutput(BaseModel):
@@ -142,6 +155,8 @@ class OutputProtector(OutputPersistence):
         self.runtime = runtime
         self.datatypes_registry = datatypes_registry
         self.records: dict[str, OutputRecord] = {}
+        # The session key of each output by UUID, for its extra files protected later, see protect_extra_files().
+        self._session_keys: dict[str, SessionKey] = {}
         self.errors: list[str] = []
         # Encrypted metadata files by output UUID and metadata name, stored once the outputs are.
         self.metadata_file_paths: dict[str, dict[str, str]] = {}
@@ -230,30 +245,33 @@ class OutputProtector(OutputPersistence):
                 raise ProtectionError("outputs of protected jobs can't be linked data")
             ext = self._protected_ext(dataset_instance.extension, path)
             metadata_file_paths = self._create_metadata_files(ext, path, metadata_files_directory)
-            result = self.runtime.protect_file(path)
-            extra_files = self._protect_extra_files(extra_files_path)
-            metadata_files = {name: self._protect_created_file(path) for name, path in metadata_file_paths.items()}
+            record = ProtectedOutput(ext=ext, header_sha256="", compute_header=None)
+            result = self.runtime.protect_file(path, lambda: self._session_key(uuid, record))
+            record.header_sha256 = result.header_sha256
+            record.compute_header = result.compute_header
+            record.extra_files, record.copied_extra_files = self._protect_extra_files(uuid, record, extra_files_path)
+            for metadata_path in metadata_file_paths.values():
+                # Created from the plaintext, never a copy of an encrypted input.
+                self.runtime.protect_file(metadata_path, lambda: self._session_key(uuid, record))
+            record.metadata_files = list(metadata_file_paths)
         except Exception as e:
+            self._session_keys.pop(uuid, None)
             if not link_data:
                 self._discard(path, extra_files_path)
             shutil.rmtree(metadata_files_directory, ignore_errors=True)
             raise self._failed(dataset_instance, e) from e
         dataset_instance.extension = ext
-        self.records[uuid] = ProtectedOutput(
-            ext=ext,
-            header_sha256=result.header_sha256,
-            compute_header=result.compute_header,
-            extra_files=extra_files,
-            metadata_files=metadata_files,
-        )
+        self.records[uuid] = record
         self.metadata_file_paths[uuid] = metadata_file_paths
 
-    def _protect_created_file(self, path: str) -> str:
-        """Encrypt a file created from the plaintext of an output, return its compute header."""
-        compute_header = self.runtime.protect_file(path).compute_header
-        # Only copies of encrypted inputs have none.
-        assert compute_header
-        return compute_header
+    def _session_key(self, uuid: str, record: ProtectedOutput) -> SessionKey:
+        """The session key of the files of output ``uuid``, created for its first file the job encrypts."""
+        if uuid not in self._session_keys:
+            session_key = self.runtime.new_session_key()
+            self._session_keys[uuid] = session_key
+            record.files_header_sha256 = hashlib.sha256(session_key.user_header).hexdigest()
+            record.files_compute_header = session_key.compute_header
+        return self._session_keys[uuid]
 
     def _create_metadata_files(self, ext: str, path: str, directory: str) -> dict[str, str]:
         """Create the metadata files of the plaintext of an output, see :func:`create_metadata_files`."""
@@ -296,11 +314,12 @@ class OutputProtector(OutputPersistence):
         Outputs assigned a discovered file (assign_primary_output) are protected before their
         extra files are located.
         """
-        record = self.records[self._uuid(dataset_instance)]
-        if not isinstance(record, ProtectedOutput) or record.extra_files:
+        uuid = self._uuid(dataset_instance)
+        record = self.records[uuid]
+        if not isinstance(record, ProtectedOutput) or record.extra_files or record.copied_extra_files:
             return
         try:
-            record.extra_files = self._protect_extra_files(extra_files_path)
+            record.extra_files, record.copied_extra_files = self._protect_extra_files(uuid, record, extra_files_path)
         except Exception as e:
             self._discard_extra_files(extra_files_path)
             raise self._failed(dataset_instance, e) from e
@@ -312,14 +331,20 @@ class OutputProtector(OutputPersistence):
         self.errors.append(f"Output '{dataset_instance.name}' could not be protected: {message}")
         return ProtectionError(message)
 
-    def _protect_extra_files(self, extra_files_path: str | None) -> dict[str, str | None]:
-        """Encrypt every extra file in place, return their compute headers by relative path."""
+    def _protect_extra_files(
+        self, uuid: str, record: ProtectedOutput, extra_files_path: str | None
+    ) -> tuple[list[str], list[str]]:
+        """Encrypt every extra file in place, return the relative paths of those encrypted and of those copied."""
+        encrypted: list[str] = []
+        copied: list[str] = []
         if not extra_files_path or not os.path.isdir(extra_files_path):
-            return {}
-        return {
-            relpath: self.runtime.protect_file(os.path.join(extra_files_path, relpath)).compute_header
-            for relpath in iter_relpaths(extra_files_path)
-        }
+            return encrypted, copied
+        for relpath in iter_relpaths(extra_files_path):
+            result = self.runtime.protect_file(
+                os.path.join(extra_files_path, relpath), lambda: self._session_key(uuid, record)
+            )
+            (encrypted if result.compute_header else copied).append(relpath)
+        return encrypted, copied
 
     def protect_all(self, outputs: list[tuple["DatasetInstance", str, str | None, bool]]) -> None:
         """Protect several outputs, see :meth:`protect`: ``(dataset_instance, path, extra_files_path, link_data)``.
@@ -360,6 +385,8 @@ class OutputProtector(OutputPersistence):
 
     def finish(self, dataset_instances: list["DatasetInstance"], job_directory: str) -> bool:
         """Report the protection of every output to Galaxy, return whether all of them were protected."""
+        # Every file is protected by now.
+        self._session_keys.clear()
         self._store_metadata_files(dataset_instances)
         self._check_complete(dataset_instances)
         self._write_sidecar(job_directory)

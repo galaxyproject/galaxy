@@ -243,17 +243,23 @@ def _write_sidecar(job_directory, datasets, errors=(), expiration=None):
         json.dump({"key_ref": "cnk:1", "key_expiration": expiration, "datasets": datasets, "errors": list(errors)}, f)
 
 
+# The header of the outputs of _protected_output(), all files of an output share it.
+OUTPUT_HEADER = _header(b"sealed to the user")
+# The header of other files encrypted for the user.
+OTHER_HEADER = _header(b"sealed")
+
+
 def _protected_output(tmp_path, name="out.dat"):
-    header = _header(b"sealed to the user")
     path = tmp_path / name
-    path.write_bytes(header + b"encrypted body")
-    output = _FakeOutput(str(path), header=header)
+    path.write_bytes(OUTPUT_HEADER + b"encrypted body")
+    output = _FakeOutput(str(path), header=OUTPUT_HEADER)
     record = {
         "outcome": "protected",
         "ext": output.extension,
-        "header_sha256": hashlib.sha256(header).hexdigest(),
+        "header_sha256": hashlib.sha256(OUTPUT_HEADER).hexdigest(),
         "compute_header": "compute",
-        "extra_files": {},
+        "files_header_sha256": hashlib.sha256(OUTPUT_HEADER).hexdigest(),
+        "files_compute_header": "compute",
     }
     return output, record
 
@@ -295,7 +301,7 @@ def test_finish_job_records_grants_for_protected_outputs(tmp_path):
         assert manager.finish_job(_job(output), str(tmp_path)) is None
     grant = manager.sa_session.add.call_args.args[0]
     assert grant.dataset is output.dataset
-    assert grant.grant_data == {"compute_header": "compute", "extra_files": {}}
+    assert grant.grant_data == {"compute_header": "compute"}
     assert grant.source == "job:5"
     assert not output.dataset.purged
 
@@ -321,8 +327,15 @@ def test_output_grants_keep_the_minimum_of_the_input_grants_with_their_keypair(
 ):
     output, record = _protected_output(tmp_path)
     # Encrypted to the keypair of an input, whose extra files keep the job's keypair.
-    record["compute_header"] = None
-    record["extra_files"] = {"part.txt": "extra header"}
+    extra_files = tmp_path / "out.dat_files"
+    extra_files.mkdir()
+    (extra_files / "part.txt").write_bytes(OTHER_HEADER + b"encrypted part")
+    record.update(
+        compute_header=None,
+        extra_files=["part.txt"],
+        files_header_sha256=hashlib.sha256(OTHER_HEADER).hexdigest(),
+        files_compute_header="files compute",
+    )
     _write_sidecar(str(tmp_path), {str(output.dataset.uuid): record})
     inputs = []
     grants = []
@@ -391,7 +404,7 @@ def test_finish_job_fails_without_expiration_date(tmp_path):
 @pytest.mark.parametrize("expiration", [True, False])
 def test_finish_job_records_no_grants_for_outputs_encrypted_by_the_tool(tmp_path, expiration):
     output, record = _protected_output(tmp_path)
-    record["compute_header"] = None
+    record.update(compute_header=None, files_header_sha256=None, files_compute_header=None)
     _write_sidecar(str(tmp_path), {str(output.dataset.uuid): record})
     if not expiration:
         # They need no grant, so no expiration either.
@@ -467,8 +480,8 @@ def test_finish_job_accepts_protected_extra_files(tmp_path):
     output, record = _protected_output(tmp_path)
     extra_file = tmp_path / "out.dat_files" / "sub" / "part.txt"
     extra_file.parent.mkdir(parents=True)
-    extra_file.write_bytes(_header(b"sealed") + b"encrypted part")
-    record["extra_files"] = {os.path.join("sub", "part.txt"): "compute"}
+    extra_file.write_bytes(OUTPUT_HEADER + b"encrypted part")
+    record["extra_files"] = [os.path.join("sub", "part.txt")]
     _write_sidecar(str(tmp_path), {str(output.dataset.uuid): record})
     with mock.patch("galaxy.managers.dataset_protection.DatasetProtectionGrant", Bunch):
         assert _manager().finish_job(_job(output), str(tmp_path)) is None
@@ -478,15 +491,15 @@ def test_grants_record_extra_files_copying_encrypted_inputs(tmp_path):
     output, record = _protected_output(tmp_path)
     extra_files = tmp_path / "out.dat_files"
     extra_files.mkdir()
-    for name in ("part.txt", "copy.txt"):
-        (extra_files / name).write_bytes(_header(b"sealed") + b"encrypted part")
-    record["extra_files"] = {"part.txt": "compute", "copy.txt": None}
+    (extra_files / "part.txt").write_bytes(OUTPUT_HEADER + b"encrypted part")
+    (extra_files / "copy.txt").write_bytes(OTHER_HEADER + b"encrypted input")
+    record.update(extra_files=["part.txt"], copied_extra_files=["copy.txt"])
     _write_sidecar(str(tmp_path), {str(output.dataset.uuid): record})
     manager = _manager()
     with mock.patch("galaxy.managers.dataset_protection.DatasetProtectionGrant", Bunch):
         assert manager.finish_job(_job(output), str(tmp_path)) is None
     grant = manager.sa_session.add.call_args.args[0]
-    assert grant.grant_data["extra_files"] == {"part.txt": "compute"}
+    assert grant.grant_data["extra_files"] == ["part.txt"]
     assert grant.grant_data["copied_extra_files"] == ["copy.txt"]
 
     # Authorizing the dataset again can't make them decryptable.
@@ -506,15 +519,20 @@ def test_grants_keep_extra_files_of_outputs_copying_an_encrypted_input(tmp_path)
     record["compute_header"] = None
     extra_files = tmp_path / "out.dat_files"
     extra_files.mkdir()
-    (extra_files / "index.txt").write_bytes(_header(b"sealed") + b"encrypted part")
-    record["extra_files"] = {"index.txt": "compute"}
+    (extra_files / "index.txt").write_bytes(OTHER_HEADER + b"encrypted part")
+    record.update(
+        extra_files=["index.txt"],
+        files_header_sha256=hashlib.sha256(OTHER_HEADER).hexdigest(),
+        files_compute_header="files compute",
+    )
     _write_sidecar(str(tmp_path), {str(output.dataset.uuid): record})
     manager = _manager()
     with mock.patch("galaxy.managers.dataset_protection.DatasetProtectionGrant", Bunch):
         assert manager.finish_job(_job(output), str(tmp_path)) is None
     grant = manager.sa_session.add.call_args.args[0]
     assert "compute_header" not in grant.grant_data
-    assert grant.grant_data["extra_files"] == {"index.txt": "compute"}
+    assert grant.grant_data["extra_files"] == ["index.txt"]
+    assert grant.grant_data["files_compute_header"] == "files compute"
     job_key = {"key_ref": grant.key_ref, "expires_at": grant.expires_at.isoformat()}
     assert grant.grant_data["extra_files_key"] == job_key
 
@@ -525,7 +543,9 @@ def test_grants_keep_extra_files_of_outputs_copying_an_encrypted_input(tmp_path)
     assert manager.get_usable_grant(user, cast(DatasetInstance, output)) is None
     manager.register_user_grant(user, cast(DatasetInstance, output), _payload())
     assert manager.get_usable_grant(user, cast(DatasetInstance, output)) is stored
-    assert stored.grant_data["extra_files"] == {"index.txt": "compute"}
+    # Encrypted with a session key of their own, they keep the job's header and compute keypair.
+    assert stored.grant_data["extra_files"] == ["index.txt"]
+    assert stored.grant_data["files_compute_header"] == "files compute"
     assert stored.grant_data["extra_files_key"] == job_key
 
 
@@ -534,39 +554,37 @@ def test_grants_flag_copied_extra_files_of_outputs_copying_an_encrypted_input(tm
     record["compute_header"] = None
     extra_files = tmp_path / "out.dat_files"
     extra_files.mkdir()
-    (extra_files / "copy.txt").write_bytes(_header(b"sealed") + b"encrypted part")
-    record["extra_files"] = {"copy.txt": None}
+    (extra_files / "copy.txt").write_bytes(OTHER_HEADER + b"encrypted part")
+    record.update(copied_extra_files=["copy.txt"], files_header_sha256=None, files_compute_header=None)
     _write_sidecar(str(tmp_path), {str(output.dataset.uuid): record})
     manager = _manager()
     with mock.patch("galaxy.managers.dataset_protection.DatasetProtectionGrant", Bunch):
         assert manager.finish_job(_job(output), str(tmp_path)) is None
     grant = manager.sa_session.add.call_args.args[0]
-    assert grant.grant_data == {"extra_files": {}, "copied_extra_files": ["copy.txt"]}
+    assert grant.grant_data == {"copied_extra_files": ["copy.txt"]}
 
 
 def test_finish_job_grants_the_metadata_files_of_protected_outputs(tmp_path):
     output, record = _protected_output(tmp_path)
-    _with_bam_index(tmp_path, output, record, _header(b"sealed") + b"encrypted index")
-    record["metadata_files"] = {"bam_index": "index compute header"}
+    _with_bam_index(tmp_path, output, record, OUTPUT_HEADER + b"encrypted index")
+    record["metadata_files"] = ["bam_index"]
     _write_sidecar(str(tmp_path), {str(output.dataset.uuid): record})
     manager = _manager()
     with mock.patch("galaxy.managers.dataset_protection.DatasetProtectionGrant", Bunch):
         assert manager.finish_job(_job(output), str(tmp_path)) is None
     grant = manager.sa_session.add.call_args.args[0]
-    assert grant.grant_data == {
-        "compute_header": "compute",
-        "extra_files": {},
-        "metadata_files": {"bam_index": "index compute header"},
-    }
+    assert grant.grant_data == {"compute_header": "compute", "metadata_files": ["bam_index"]}
 
 
 @pytest.mark.parametrize(
     "index_content,recorded_metadata_files",
     [
-        (b"BAI\x01 plaintext index", {"bam_index": "index compute header"}),
-        (_header(b"sealed") + b"encrypted index", {}),
+        (b"BAI\x01 plaintext index", ["bam_index"]),
+        (OUTPUT_HEADER + b"encrypted index", []),
+        # Encrypted, but not with the session key of the output.
+        (OTHER_HEADER + b"encrypted index", ["bam_index"]),
     ],
-    ids=["plaintext", "not_protected_by_the_job"],
+    ids=["plaintext", "not_protected_by_the_job", "other_header"],
 )
 def test_finish_job_detects_unprotected_metadata_files(tmp_path, index_content, recorded_metadata_files):
     output, record = _protected_output(tmp_path)
@@ -584,7 +602,7 @@ def test_finish_job_detects_plaintext_extra_files(tmp_path, recorded):
     (tmp_path / "out.dat_files").mkdir()
     (tmp_path / "out.dat_files" / "part.txt").write_bytes(b"plaintext part")
     if recorded:
-        record["extra_files"] = {"part.txt": "compute"}
+        record["extra_files"] = ["part.txt"]
     _write_sidecar(str(tmp_path), {str(output.dataset.uuid): record})
     assert _manager().finish_job(_job(output), str(tmp_path))
     assert output.dataset.purged
@@ -631,38 +649,45 @@ def test_finish_job_fails_on_cleanup_failure_without_purging(tmp_path):
     assert not output.dataset.purged
 
 
-def test_renewing_a_grant_keeps_extra_files_and_metadata_files_of_job_outputs(tmp_path):
+def test_renewing_a_grant_renews_the_extra_files_and_metadata_files_of_job_outputs(tmp_path):
     manager = _manager()
-    job_expiration = datetime.now(UTC).replace(tzinfo=None) + timedelta(days=3)
     grant = DatasetProtectionGrant(
         key_ref="cnk:job",
-        expires_at=job_expiration,
+        expires_at=datetime.now(UTC).replace(tzinfo=None) + timedelta(hours=1),
         grant_data={
             "compute_header": "job header",
-            "extra_files": {"part.txt": "extra header"},
-            "metadata_files": {"bam_index": "index header"},
+            "extra_files": ["part.txt"],
+            "metadata_files": ["bam_index"],
             "min_remaining_secs": 3600,
         },
     )
     manager.get_grant = mock.MagicMock(return_value=grant)
-    output = _FakeOutput(str(tmp_path / "output.dat"))
+    output, record = _protected_output(tmp_path)
+    _with_bam_index(tmp_path, output, record, OUTPUT_HEADER + b"encrypted index")
+    (tmp_path / "out.dat_files").mkdir()
+    (tmp_path / "out.dat_files" / "part.txt").write_bytes(OUTPUT_HEADER + b"encrypted part")
+    payload = _payload(crypt4gh_compute_keypair_min_remaining_secs=7200)
 
-    manager.register_user_grant(
-        cast(User, Bunch(id=1)),
-        cast(DatasetInstance, output),
-        _payload(crypt4gh_compute_keypair_min_remaining_secs=7200),
-    )
+    manager.register_user_grant(cast(User, Bunch(id=1)), cast(DatasetInstance, output), payload)
 
     assert grant.key_ref == "cnk:0123456789abcdef"
-    assert grant.grant_data["min_remaining_secs"] == 7200
-    assert grant.grant_data["extra_files"] == {"part.txt": "extra header"}
-    assert grant.grant_data["metadata_files"] == {"bam_index": "index header"}
-    # Extra files and metadata files stay encrypted to the job's compute keypair, the user only authorized the primary file again.
-    assert grant.grant_data["extra_files_key"] == {
-        "key_ref": "cnk:job",
-        "expires_at": job_expiration.isoformat(),
-        "min_remaining_secs": 3600,
+    assert grant.grant_data == {
+        "compute_header": payload.crypt4gh_compute_header,
+        "extra_files": ["part.txt"],
+        "metadata_files": ["bam_index"],
+        "min_remaining_secs": 7200,
     }
+    # They share the header of the primary file, the one just authorized.
+    compute_environment = Bunch(
+        input_path_rewrite=lambda dataset: dataset.dataset.path,
+        input_extra_files_rewrite=lambda dataset: dataset.dataset.extra_files_path,
+        input_metadata_rewrite=lambda dataset, metadata_name, metadata_file: None,
+    )
+    protected_input = manager._protected_input(
+        cast(DatasetInstance, output), grant, cast(ComputeEnvironment, compute_environment), str(tmp_path / "staged")
+    )
+    staged_files = [protected_input.extra_files["part.txt"], protected_input.metadata_files["bam_index"]]
+    assert [(f.compute_header, f.key_ref) for f in staged_files] == [(payload.crypt4gh_compute_header, None)] * 2
 
 
 def test_concurrent_authorizations_replace_the_grant(tmp_path):
@@ -758,9 +783,9 @@ def _grant_on(dataset, user_id, **grant_data):
 @pytest.mark.parametrize(
     "creator_extra_files,own_extra_files,refused",
     [
-        ({"index.html": "h"}, {}, True),
-        ({"index.html": "h"}, {"index.html": "h"}, False),
-        ({}, {}, False),
+        (["index.html"], [], True),
+        (["index.html"], ["index.html"], False),
+        ([], [], False),
     ],
 )
 def test_jobs_refuse_extra_files_protected_for_another_user(tmp_path, creator_extra_files, own_extra_files, refused):
@@ -785,10 +810,12 @@ def test_jobs_refuse_extra_files_whose_authorization_expires(tmp_path):
     output, _ = _protected_output(tmp_path)
     output.dataset.protection_grants = []
     expires_at = (datetime.now(UTC) + timedelta(hours=12)).replace(tzinfo=None)
+    # Of an output copying an encrypted input, they keep the keypair of the job that encrypted them.
     grant = _grant_on(
         output.dataset,
         2,
-        extra_files={"index.html": "h"},
+        extra_files=["index.html"],
+        files_compute_header="files header",
         extra_files_key={"key_ref": "cnk:job", "expires_at": expires_at.isoformat()},
     )
     manager = _manager()
@@ -808,13 +835,14 @@ def test_jobs_refuse_extra_files_whose_authorization_expires(tmp_path):
 def test_jobs_create_the_metadata_files_they_cant_decrypt(tmp_path, index_key_expires_in, decrypted, created):
     output, record = _protected_output(tmp_path)
     _with_bam_index(tmp_path, output, record, b"encrypted index")
-    # Renewed by the user, the index keeps the compute keypair of the job that created it.
+    # Of an output copying an encrypted input, the index keeps the compute keypair of the job that created it.
     grant = DatasetProtectionGrant(
         key_ref="cnk:user",
         expires_at=(datetime.now(UTC) + timedelta(days=6)).replace(tzinfo=None),
         grant_data={
             "compute_header": "h",
-            "metadata_files": {"bam_index": "index header"},
+            "metadata_files": ["bam_index"],
+            "files_compute_header": "files header",
             "extra_files_key": {
                 "key_ref": "cnk:job",
                 "expires_at": (datetime.now(UTC) + index_key_expires_in).replace(tzinfo=None).isoformat(),
@@ -888,11 +916,13 @@ def test_grant_status_shows_until_when_jobs_can_use_grants_without_minimum(tmp_p
     # The key service refuses keypairs within a day of their expiration, and jobs may run until the walltime.
     assert status.expires_at == expires_at - timedelta(days=3, hours=1)
 
-    # Extra files kept from the output's job expire with its keypair, authorizing again doesn't renew it.
+    # Extra files of an output copying an encrypted input expire with the keypair of its job, authorizing
+    # the output again doesn't renew it.
     job_expiration = datetime(2099, 10, 10, 12)
     grant.grant_data = {
         "compute_header": "compute",
-        "extra_files": {"part.txt": "job header"},
+        "extra_files": ["part.txt"],
+        "files_compute_header": "files header",
         "extra_files_key": {"key_ref": "cnk:job", "expires_at": job_expiration.isoformat()},
     }
     status = manager.grant_status(cast(User, Bunch(id=1)), cast(DatasetInstance, output))
@@ -932,7 +962,8 @@ def test_extra_files_are_usable_until_less_than_the_minimum_of_their_keypair_is_
         grant_data={
             "compute_header": "compute",
             "min_remaining_secs": 86400,
-            "extra_files": {"part.txt": "job header"},
+            "extra_files": ["part.txt"],
+            "files_compute_header": "files header",
             "extra_files_key": {
                 "key_ref": "cnk:job",
                 "expires_at": job_expiration.isoformat(),

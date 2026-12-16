@@ -20,12 +20,19 @@ import logging
 import os
 import shutil
 import time
-from collections.abc import Iterator
+from collections.abc import (
+    Callable,
+    Iterator,
+)
 from concurrent.futures import (
     ThreadPoolExecutor,
     wait,
 )
 from contextlib import contextmanager
+from dataclasses import (
+    dataclass,
+    field,
+)
 from typing import BinaryIO
 
 import requests
@@ -273,6 +280,19 @@ def _encrypt_body(plaintext: io.BufferedReader, encrypted: BinaryIO, session_key
             break
 
 
+@dataclass
+class SessionKey:
+    """A session key encrypting the files of one output, and its header for the user and the compute keypair.
+
+    Kept in memory only: anyone holding it decrypts the output.
+    """
+
+    key: bytes = field(repr=False)
+    user_header: bytes = field(repr=False)
+    # Base64.
+    compute_header: str = field(repr=False)
+
+
 class Crypt4GHJobRuntime:
     def __init__(self, plan: ProtectionPlan, client: RecryptorClient | None = None):
         self.plan = plan
@@ -298,18 +318,36 @@ class Crypt4GHJobRuntime:
     def key_expiration(self) -> str | None:
         return self.output_key.compute_keypair_expiration_date
 
-    def protect_file(self, path: str) -> ProtectedFileResult:
+    def new_session_key(self) -> SessionKey:
+        """A session key for the files of an output, with its header recrypted for the user by the key service."""
+        from crypt4gh import header as crypt4gh_header
+
+        compute_public_key = parse_public_key(self.output_key.compute_public_key)
+        with _as_protection_error("Failed to encrypt an output of this job", self.plan.recryptor.verbose_errors):
+            session_key = os.urandom(32)
+            compute_header = crypt4gh_header.serialize(
+                crypt4gh_header.encrypt(
+                    crypt4gh_header.make_packet_data_enc(0, session_key),
+                    [(0, self._writer_secret_key, compute_public_key)],
+                )
+            )
+            encoded_compute_header = base64.b64encode(compute_header).decode()
+            response = self.client.recrypt_header_to_user_key(encoded_compute_header, self.key_ref)
+            user_header = base64.b64decode(response.crypt4gh_header)
+            if read_crypt4gh_header(io.BytesIO(user_header)) != user_header:
+                raise ProtectionError("The key service returned an invalid header.")
+        return SessionKey(key=session_key, user_header=user_header, compute_header=encoded_compute_header)
+
+    def protect_file(self, path: str, session_key: Callable[[], SessionKey] | None = None) -> ProtectedFileResult:
         """Encrypt ``path`` in place for the job's user.
 
-        The file is encrypted to the compute keypair, then the recryptor service re-encrypts
-        that header to the user's key. The compute header is returned as the grant to use
-        the file in further jobs.
+        The file is encrypted with the session key ``session_key`` gives, a new one by default. Files of
+        the same output share one, so the user renews all of them by authorizing the output again: its
+        compute header is returned as the grant to use the file in further jobs.
 
         Copies of inputs passed to the tool encrypted are kept as they are: encrypting them
         again would take two decryptions to use them.
         """
-        from crypt4gh import header as crypt4gh_header
-
         # Plaintext outputs can't be copies of encrypted inputs, don't compare them.
         if check_crypt4gh(path) and any(
             os.path.exists(source) and filecmp.cmp(path, source, shallow=False) for source in self.plan.encrypted_inputs
@@ -317,36 +355,24 @@ class Crypt4GHJobRuntime:
             with open(path, "rb") as f:
                 existing_header = read_crypt4gh_header(f)
             return ProtectedFileResult(header_sha256=hashlib.sha256(existing_header).hexdigest(), compute_header=None)
-        compute_public_key = parse_public_key(self.output_key.compute_public_key)
+        session = session_key() if session_key else self.new_session_key()
         directory, name = os.path.split(path)
         protected_path = os.path.join(directory, f".{name}.c4gh")
         try:
             with _as_protection_error("Failed to encrypt an output of this job", self.plan.recryptor.verbose_errors):
-                # As crypt4gh.lib.encrypt() does, but the header is recrypted for the user before encrypting
-                # the body, so the body is written once, right behind it.
-                session_key = os.urandom(32)
-                compute_header = crypt4gh_header.serialize(
-                    crypt4gh_header.encrypt(
-                        crypt4gh_header.make_packet_data_enc(0, session_key),
-                        [(0, self._writer_secret_key, compute_public_key)],
-                    )
-                )
-                encoded_compute_header = base64.b64encode(compute_header).decode()
-                response = self.client.recrypt_header_to_user_key(encoded_compute_header, self.key_ref)
-                user_header = base64.b64decode(response.crypt4gh_header)
-                if read_crypt4gh_header(io.BytesIO(user_header)) != user_header:
-                    raise ProtectionError("The key service returned an invalid header.")
+                # As crypt4gh.lib.encrypt() does, with a header recrypted for the user beforehand, so the
+                # body is written once, right behind it.
                 with open(path, "rb") as plaintext, open(protected_path, "wb") as protected:
-                    protected.write(user_header)
-                    _encrypt_body(plaintext, protected, session_key)
+                    protected.write(session.user_header)
+                    _encrypt_body(plaintext, protected, session.key)
                 # Replacing the file drops the plaintext.
                 os.replace(protected_path, path)
         finally:
             if os.path.exists(protected_path):
                 os.remove(protected_path)
         return ProtectedFileResult(
-            header_sha256=hashlib.sha256(user_header).hexdigest(),
-            compute_header=encoded_compute_header,
+            header_sha256=hashlib.sha256(session.user_header).hexdigest(),
+            compute_header=session.compute_header,
         )
 
     def stage_inputs(self, plan_path: str) -> None:
@@ -366,10 +392,14 @@ class Crypt4GHJobRuntime:
         files = self._files_to_stage()
         try:
             with _as_protection_error("Failed to decrypt a protected input", self.plan.recryptor.verbose_errors):
-                responses = [
-                    self.client.recrypt_header_to_job_key(protected_file.compute_header, key_ref, job_public_key)
-                    for protected_file, key_ref in files
-                ]
+                # The files of a dataset share their header, recrypt each header once.
+                recrypted: dict[tuple[str, str], RecryptorResponse] = {}
+                for protected_file, key_ref in files:
+                    if (protected_file.compute_header, key_ref) not in recrypted:
+                        recrypted[(protected_file.compute_header, key_ref)] = self.client.recrypt_header_to_job_key(
+                            protected_file.compute_header, key_ref, job_public_key
+                        )
+                responses = [recrypted[(protected_file.compute_header, key_ref)] for protected_file, key_ref in files]
                 output_key = self._check_responses(files, responses)
                 # Large inputs (e.g. paired reads) are decrypted concurrently, within the job's slots. Every file
                 # finishes before failing, so the cleanup doesn't race with files still being written.
