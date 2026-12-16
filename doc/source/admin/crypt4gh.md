@@ -428,6 +428,10 @@ service's certificate, which the service creates with
   keypair: the compute service issues one when less than its minimum is left.
 - Outputs of a job are granted with the compute keypair expiring last among the
   job's inputs, and the minimum stored with that input's grant.
+- So the steps of a workflow are bound by the grants of its encrypted inputs. The
+  workflow run form shows the latest time a step can start with the selected
+  encrypted datasets, and warns when one of them isn't authorized. Encrypted
+  datasets inside selected collections aren't checked.
 - If you increase `keys.min_remaining_secs`, grants stored before keep the
   earlier value. Until users authorize those datasets again, their jobs may be
   refused by the compute service before the tool runs, with a message asking to

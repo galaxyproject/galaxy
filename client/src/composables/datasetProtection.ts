@@ -1,8 +1,9 @@
 import axios from "axios";
-import { type Ref, ref, watch } from "vue";
+import { computed, type Ref, ref, watch } from "vue";
 
 import { GalaxyApi, type HDADetailed } from "@/api";
 import type { components } from "@/api/schema";
+import { useConfig } from "@/composables/config";
 import { Toast } from "@/composables/toast";
 import { useConfigStore } from "@/stores/configurationStore";
 import { useUserStore } from "@/stores/userStore";
@@ -164,4 +165,63 @@ export function useDatasetProtection(datasetId: Ref<string>, enabled: Ref<boolea
     watch([datasetId, enabled], loadStatus, { immediate: true });
 
     return { status, authorizing, authorize };
+}
+
+/** Ids of the datasets selected in the values of a workflow run form, without collections. */
+export function selectedDatasetIds(formValues: Record<string, unknown>): string[] {
+    const ids = new Set<string>();
+    for (const value of Object.values(formValues)) {
+        const selected = (value as { values?: unknown } | null)?.values;
+        if (Array.isArray(selected)) {
+            for (const entry of selected as { id?: string; src?: string }[]) {
+                if (entry?.src === "hda" && entry.id) {
+                    ids.add(entry.id);
+                }
+            }
+        }
+    }
+    return [...ids];
+}
+
+/**
+ * What the current user should know about the encrypted datasets selected in a workflow run form:
+ * how many of them are not authorized for jobs, and the latest time a step can start with them.
+ * Later steps protect their outputs like their inputs, so this time holds for the whole workflow.
+ */
+export function useProtectedInputsDeadline(formValues: Ref<Record<string, unknown>>) {
+    const { config } = useConfig();
+    const statuses = ref<Record<string, DatasetProtectionStatus | null>>({});
+
+    const datasetIds = computed(() => (config.value?.crypt4gh_enabled ? selectedDatasetIds(formValues.value) : []));
+    const protectedStatuses = computed(() =>
+        datasetIds.value
+            .map((id) => statuses.value[id])
+            .filter((status): status is DatasetProtectionStatus => Boolean(status?.protected)),
+    );
+    const notAuthorizedCount = computed(() => protectedStatuses.value.filter((status) => !status.ready).length);
+    const startBefore = computed(() => {
+        const times = protectedStatuses.value
+            .filter((status) => status.ready && status.expires_at)
+            .map((status) => new Date(`${status.expires_at}Z`).getTime());
+        return times.length ? new Date(Math.min(...times)) : null;
+    });
+
+    async function loadStatus(datasetId: string) {
+        statuses.value[datasetId] = null;
+        try {
+            statuses.value[datasetId] = await fetchProtectionStatus(datasetId);
+        } catch {
+            // Only a hint: the jobs report an unusable input themselves.
+        }
+    }
+
+    watch(
+        datasetIds,
+        (ids) => {
+            ids.filter((id) => !(id in statuses.value)).forEach(loadStatus);
+        },
+        { immediate: true },
+    );
+
+    return { notAuthorizedCount, startBefore };
 }
