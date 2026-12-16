@@ -69,9 +69,6 @@ python-gitlab>=2.10.0
 pygithub
 influxdb
 
-# Deep learning packages for tool recommendation
-tensorflow==2.21.0
-
 # weasyprint has problematic requirements (cairo, Pango, see:
 # https://doc.courtbouillon.org/weasyprint/stable/first_steps.html#linux)
 # so make it optional
