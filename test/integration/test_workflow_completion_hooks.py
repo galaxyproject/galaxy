@@ -5,6 +5,7 @@ including the export_to_file_source hook that exports completed
 workflow invocations to a configured file source.
 """
 
+import json
 import os
 import zipfile
 
@@ -69,6 +70,7 @@ class TestWorkflowCompletionExportHook(PosixFileSourceSetup, IntegrationTestCase
     def handle_galaxy_config_kwds(cls, config):
         super().handle_galaxy_config_kwds(config)
         UsesCeleryTasks.handle_galaxy_config_kwds(config)
+        config["instance_access_url"] = "https://galaxy.example.org"
 
     def setUp(self):
         super().setUp()
@@ -212,3 +214,33 @@ class TestWorkflowCompletionExportHook(PosixFileSourceSetup, IntegrationTestCase
             return None
 
         return wait_on(hook_ran, "export_to_file_source hook to run", timeout=60)
+
+    def test_bco_export_links_to_instance_access_url(self):
+        export_filename = "test_export.bco.json"
+
+        with self.dataset_populator.test_history() as history_id:
+            summary = self.workflow_populator.run_workflow(
+                WORKFLOW_SIMPLE_CAT_TWICE,
+                test_data={"input1": "hello world"},
+                history_id=history_id,
+                wait=True,
+                assert_ok=True,
+                extra_invocation_kwds={
+                    "on_complete": [
+                        {
+                            "export_to_file_source": {
+                                "target_uri": f"gxfiles://posix_test/{export_filename}",
+                                "format": "bco.json",
+                            }
+                        }
+                    ],
+                },
+            )
+            self.workflow_populator.wait_for_invocation_and_completion(summary.invocation_id, timeout=60)
+
+            export_path = os.path.join(self.root_dir, export_filename)
+            wait_on(lambda: os.path.exists(export_path) or None, "export file to be created", timeout=60)
+
+            with open(export_path) as f:
+                bco = json.load(f)
+            assert bco["object_id"] == f"https://galaxy.example.org/api/invocations/{summary.invocation_id}"

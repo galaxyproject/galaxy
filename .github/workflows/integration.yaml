@@ -227,6 +227,8 @@ jobs:
         uses: './galaxy root/.github/actions/install_apptainer'
       - name: Run tests
         env:
+          # GitHub gives private repositories 2-vCPU runners (4 for public ones).
+          XDIST_WORKERS: ${{ github.event.repository.private && 2 || 3 }}
           GALAXY_TEST_INTEGRATION_LANE: ${{ matrix.lane }}
           GALAXY_TEST_MULLED_RESOLUTION_CACHE_SEED: '${{ runner.temp }}/mulled-resolution-seed/biocontainers.json'
           GALAXY_CONFIG_OVERRIDE_MULLED_RESOLUTION_CACHE_DATA_DIR: '${{ runner.temp }}/mulled-resolution-cache/data'
@@ -240,7 +242,7 @@ jobs:
             ./run_tests.sh -integration test/integration
           else
             export GALAXY_TEST_DBURI='postgresql+psycopg://postgres:postgres@localhost:5432/galaxy?client_encoding=utf8'
-            ./run_tests.sh -integration test/integration -- --num-shards=2 --shard-id=${{ matrix.chunk }} -n 3 --dist loadscope --no-loadscope-reorder
+            ./run_tests.sh -integration test/integration -- --num-shards=2 --shard-id=${{ matrix.chunk }} -n "$XDIST_WORKERS" --dist loadscope --no-loadscope-reorder
           fi
         working-directory: 'galaxy root'
       - uses: codecov/codecov-action@v7.1.1

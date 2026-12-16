@@ -130,8 +130,10 @@ jobs:
         with:
           package_json_file: 'galaxy root/client/package.json'
       - name: Run tests
-        run: ./run_tests.sh -playwright lib/galaxy_test/selenium/test_tool_form_harness.py -- -n 3
+        run: ./run_tests.sh -playwright lib/galaxy_test/selenium/test_tool_form_harness.py -- -n "$XDIST_WORKERS"
         env:
+          # GitHub gives private repositories 2-vCPU runners (4 for public ones).
+          XDIST_WORKERS: ${{ github.event.repository.private && 2 || 3 }}
           # Coverage slows the tests down; collect it for pushes and scheduled runs only.
           GALAXY_TEST_COVERAGE: ${{ github.event_name != 'pull_request' && '1' || '' }}
         working-directory: 'galaxy root'

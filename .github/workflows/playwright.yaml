@@ -104,8 +104,10 @@ jobs:
         with:
           package_json_file: 'galaxy root/client/package.json'
       - name: Run tests
-        run: ./run_tests.sh -playwright lib/galaxy_test/selenium -- --num-shards=2 --shard-id=${{ matrix.chunk }} -n 3 --dist loadscope
+        run: ./run_tests.sh -playwright lib/galaxy_test/selenium -- --num-shards=2 --shard-id=${{ matrix.chunk }} -n "$XDIST_WORKERS" --dist loadscope
         env:
+          # GitHub gives private repositories 2-vCPU runners (4 for public ones).
+          XDIST_WORKERS: ${{ github.event.repository.private && 2 || 3 }}
           # Coverage slows the tests down; collect it for pushes and scheduled runs only.
           GALAXY_TEST_COVERAGE: ${{ github.event_name != 'pull_request' && '1' || '' }}
         working-directory: 'galaxy root'
