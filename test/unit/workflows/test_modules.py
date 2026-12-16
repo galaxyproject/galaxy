@@ -200,6 +200,20 @@ def test_parameter_input_editor_default_has_bounds(parameter_type, min, max):
     assert (other_field["min"], other_field["max"]) == (None, None)
 
 
+def test_integer_parameter_input_tool_state_is_encoded():
+    module = modules.module_factory.from_dict(
+        MockTrans(), {"type": "parameter_input", "tool_state": {"parameter_type": "integer", "optional": False}}
+    )
+
+    definition = json.loads(module.get_tool_state()["parameter_definition"])
+
+    assert definition == {
+        "parameter_type": "integer",
+        "__current_case__": 1,
+        "optional": {"optional": False, "__current_case__": 1},
+    }
+
+
 def test_parameter_input_editor_default_follows_edited_bounds():
     # Mirrors the editor's build_module: form values arrive without the previous tool state.
     trans = MockTrans()

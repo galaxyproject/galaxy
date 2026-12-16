@@ -542,7 +542,8 @@ class WorkflowModule:
         # parameters the step gave no value for that got their default; set by check_and_update_state
         self.filled_defaults: dict[str, Any] = {}
         # Conditionals whose stored values recovering the state dropped; they are saved as stored until corrected.
-        self.dropped_case_values: DroppedCaseValuesT = {}
+        # None for modules that do not report them, see ``ToolModule``.
+        self.dropped_case_values: DroppedCaseValuesT | None = None
 
     # ---- Creating modules from various representations ---------------------
 
@@ -634,7 +635,6 @@ class WorkflowModule:
 
         self.state = DefaultToolState()
         if inputs := self.get_inputs():
-            self.dropped_case_values = {}
             self.state.decode(state, Bunch(inputs=inputs), self.trans.app, self.dropped_case_values)
         else:
             inputs = safe_loads(state) or {}
@@ -3144,7 +3144,7 @@ class ToolModule(WorkflowModule):
                 workflow_building_mode=True,
                 filled_defaults=None if self.version_changes else self.filled_defaults,
             )
-            for selector, dropped in self.dropped_case_values.items():
+            for selector, dropped in (self.dropped_case_values or {}).items():
                 keys = ", ".join(f"'{name}'" for name in dropped.names)
                 message = f"Stored values for {keys} were dropped when the case was selected."
                 messages[selector] = f"{messages.get(selector, '')} {message}".strip()
@@ -3193,6 +3193,7 @@ class ToolModule(WorkflowModule):
         Sub-classes should supply a `default_state` method which contains the
         initial state `dict` with key, value pairs for all available attributes.
         """
+        self.dropped_case_values = {}
         super().recover_state(state, **kwds)
         if kwds.get("fill_defaults", False) and self.tool:
             self.compute_runtime_state(self.trans, step=None, step_updates=None)
