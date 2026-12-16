@@ -3,8 +3,8 @@ galaxy.tool\_util.verify package
 
 .. automodule:: galaxy.tool_util.verify
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
 
 Subpackages
 -----------
@@ -17,34 +17,50 @@ Subpackages
 Submodules
 ----------
 
+galaxy.tool\_util.verify.codegen module
+---------------------------------------
+
+.. automodule:: galaxy.tool_util.verify.codegen
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
 galaxy.tool\_util.verify.interactor module
 ------------------------------------------
 
 .. automodule:: galaxy.tool_util.verify.interactor
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
+
+galaxy.tool\_util.verify.parse module
+-------------------------------------
+
+.. automodule:: galaxy.tool_util.verify.parse
+   :members:
+   :show-inheritance:
+   :undoc-members:
 
 galaxy.tool\_util.verify.script module
 --------------------------------------
 
 .. automodule:: galaxy.tool_util.verify.script
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
 
 galaxy.tool\_util.verify.test\_data module
 ------------------------------------------
 
 .. automodule:: galaxy.tool_util.verify.test_data
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
 
 galaxy.tool\_util.verify.wait module
 ------------------------------------
 
 .. automodule:: galaxy.tool_util.verify.wait
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:

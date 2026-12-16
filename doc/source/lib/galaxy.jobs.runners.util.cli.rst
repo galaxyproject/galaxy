@@ -3,8 +3,8 @@ galaxy.jobs.runners.util.cli package
 
 .. automodule:: galaxy.jobs.runners.util.cli
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
 
 Subpackages
 -----------
@@ -23,5 +23,5 @@ galaxy.jobs.runners.util.cli.factory module
 
 .. automodule:: galaxy.jobs.runners.util.cli.factory
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:

@@ -3,8 +3,8 @@ galaxy.visualization.plugins package
 
 .. automodule:: galaxy.visualization.plugins
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
 
 Submodules
 ----------
@@ -14,29 +14,37 @@ galaxy.visualization.plugins.config\_parser module
 
 .. automodule:: galaxy.visualization.plugins.config_parser
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
 
 galaxy.visualization.plugins.datasource\_testing module
 -------------------------------------------------------
 
 .. automodule:: galaxy.visualization.plugins.datasource_testing
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
 
 galaxy.visualization.plugins.plugin module
 ------------------------------------------
 
 .. automodule:: galaxy.visualization.plugins.plugin
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
 
 galaxy.visualization.plugins.registry module
 --------------------------------------------
 
 .. automodule:: galaxy.visualization.plugins.registry
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
+
+galaxy.visualization.plugins.resource\_parser module
+----------------------------------------------------
+
+.. automodule:: galaxy.visualization.plugins.resource_parser
+   :members:
+   :show-inheritance:
+   :undoc-members:

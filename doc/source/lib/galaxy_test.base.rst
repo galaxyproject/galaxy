@@ -3,8 +3,8 @@ galaxy\_test.base package
 
 .. automodule:: galaxy_test.base
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
 
 Submodules
 ----------
@@ -14,93 +14,125 @@ galaxy\_test.base.api module
 
 .. automodule:: galaxy_test.base.api
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
 
 galaxy\_test.base.api\_asserts module
 -------------------------------------
 
 .. automodule:: galaxy_test.base.api_asserts
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
 
 galaxy\_test.base.api\_util module
 ----------------------------------
 
 .. automodule:: galaxy_test.base.api_util
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
 
 galaxy\_test.base.constants module
 ----------------------------------
 
 .. automodule:: galaxy_test.base.constants
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
+
+galaxy\_test.base.decorators module
+-----------------------------------
+
+.. automodule:: galaxy_test.base.decorators
+   :members:
+   :show-inheritance:
+   :undoc-members:
 
 galaxy\_test.base.env module
 ----------------------------
 
 .. automodule:: galaxy_test.base.env
    :members:
-   :undoc-members:
    :show-inheritance:
-
-galaxy\_test.base.instrument module
------------------------------------
-
-.. automodule:: galaxy_test.base.instrument
-   :members:
    :undoc-members:
-   :show-inheritance:
 
 galaxy\_test.base.interactor module
 -----------------------------------
 
 .. automodule:: galaxy_test.base.interactor
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
+
+galaxy\_test.base.json\_schema\_utils module
+--------------------------------------------
+
+.. automodule:: galaxy_test.base.json_schema_utils
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
+galaxy\_test.base.mcp\_util module
+----------------------------------
+
+.. automodule:: galaxy_test.base.mcp_util
+   :members:
+   :show-inheritance:
+   :undoc-members:
 
 galaxy\_test.base.populators module
 -----------------------------------
 
 .. automodule:: galaxy_test.base.populators
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
 
 galaxy\_test.base.rules\_test\_data module
 ------------------------------------------
 
 .. automodule:: galaxy_test.base.rules_test_data
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
+
+galaxy\_test.base.sse module
+----------------------------
+
+.. automodule:: galaxy_test.base.sse
+   :members:
+   :show-inheritance:
+   :undoc-members:
 
 galaxy\_test.base.testcase module
 ---------------------------------
 
 .. automodule:: galaxy_test.base.testcase
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
 
-galaxy\_test.base.uses\_shed module
------------------------------------
+galaxy\_test.base.uses\_shed\_api module
+----------------------------------------
 
-.. automodule:: galaxy_test.base.uses_shed
+.. automodule:: galaxy_test.base.uses_shed_api
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
+
+galaxy\_test.base.workflow\_assertions module
+---------------------------------------------
+
+.. automodule:: galaxy_test.base.workflow_assertions
+   :members:
+   :show-inheritance:
+   :undoc-members:
 
 galaxy\_test.base.workflow\_fixtures module
 -------------------------------------------
 
 .. automodule:: galaxy_test.base.workflow_fixtures
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
