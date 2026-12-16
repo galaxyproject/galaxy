@@ -72,8 +72,11 @@ jobs:
         if: steps.client-cache.outputs.cache-hit != 'true'
         run: echo "NODE_OPTIONS=--max-old-space-size=4096" >> "$GITHUB_ENV"
       - name: Run tests
-        run: ./run_tests.sh --coverage -selenium lib/galaxy_test/selenium -- --num-shards=2 --shard-id=${{ matrix.chunk }} -n 3 --dist loadscope
+        run: ./run_tests.sh --coverage -selenium lib/galaxy_test/selenium -- --num-shards=2 --shard-id=${{ matrix.chunk }} -n "$XDIST_WORKERS" --dist loadscope
         working-directory: 'galaxy root'
+        env:
+          # GitHub gives private repositories 2-vCPU runners (4 for public ones).
+          XDIST_WORKERS: ${{ github.event.repository.private && 2 || 3 }}
       - uses: codecov/codecov-action@v7.1.1
         with:
           flags: selenium

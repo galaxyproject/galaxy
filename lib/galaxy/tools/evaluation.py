@@ -1213,14 +1213,15 @@ class UserToolEvaluator(ToolEvaluator):
             from galaxy.tools.runtime import setup_for_runtimeify
 
             # Get input collections from job for collection parameter support
-            input_dataset_collections: dict[
-                str, model.HistoryDatasetCollectionAssociation | model.DatasetCollectionElement
-            ] = {assoc.name: assoc.dataset_collection for assoc in self.job.input_dataset_collections}
+            input_dataset_collections: list[
+                model.HistoryDatasetCollectionAssociation | model.DatasetCollectionElement
+            ] = [assoc.dataset_collection for assoc in self.job.input_dataset_collections]
             # Also include DCE associations for subcollection mapping
-            for assoc in self.job.input_dataset_collection_elements:
-                input_dataset_collections[assoc.name] = assoc.dataset_collection_element
+            input_dataset_collections.extend(
+                assoc.dataset_collection_element for assoc in self.job.input_dataset_collection_elements
+            )
 
-            hda_references, adapt_datasets, adapt_collections = setup_for_runtimeify(
+            hda_references, adapt_datasets, adapt_collections, adapt_collection_datasets = setup_for_runtimeify(
                 self.app,
                 compute_environment,
                 input_datasets,
@@ -1237,6 +1238,7 @@ class UserToolEvaluator(ToolEvaluator):
                 adapt_datasets,
                 adapt_collections,
                 yaml_origin=self.tool.yaml_origin,
+                adapt_collection_datasets=adapt_collection_datasets,
             )
             cwl_style_inputs = job_runtime_state.input_state
         else:
