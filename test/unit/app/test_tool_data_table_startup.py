@@ -82,6 +82,7 @@ def test_missing_non_optional_source_does_not_block_other_tables(tmp_path, caplo
     with caplog.at_level(logging.ERROR, logger="galaxy.tool_util.data"):
         MinimalGalaxyApplication._configure_tool_data_tables(app, from_shed_config=False)
     # Tables from healthy sources are loaded despite the missing non-optional source
+    assert app._tool_data_tables is not None
     assert "testalpha" in app._tool_data_tables.data_tables
     # and the misconfiguration stays loudly visible in the logs
     error_records = [record for record in caplog.records if record.levelno == logging.ERROR]
