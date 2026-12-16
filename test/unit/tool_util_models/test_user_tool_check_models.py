@@ -8,9 +8,6 @@ from galaxy.tool_util_models.user_tool_check import (
     passes_all_checks,
     SAVE_CHECKS,
     save_would_accept,
-    stage_index,
-    USER_TOOL_CHECK_STAGE_OF,
-    USER_TOOL_CHECK_STAGES,
     UserToolCheckResult,
     UserToolProblem,
 )
@@ -18,20 +15,6 @@ from galaxy.tool_util_models.user_tool_check import (
 
 def _problem(check, message="m", severity="error", **kwds):
     return UserToolProblem(check=check, severity=severity, message=message, **kwds)
-
-
-def test_stage_table():
-    assert USER_TOOL_CHECK_STAGES == ("parse", "schema", "rest")
-    assert USER_TOOL_CHECK_STAGE_OF == {
-        "yaml_parse": "parse",
-        "schema": "schema",
-        "lint": "rest",
-        "templates": "rest",
-        "container_allowlist": "rest",
-        "script_invocation": "rest",
-    }
-    assert SAVE_CHECKS == frozenset({"yaml_parse", "schema", "lint", "templates", "container_allowlist"})
-    assert [stage_index(stage) for stage in USER_TOOL_CHECK_STAGES] == [0, 1, 2]
 
 
 def test_save_would_accept_ignores_only_the_script_check():

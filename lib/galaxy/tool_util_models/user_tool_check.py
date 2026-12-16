@@ -13,21 +13,12 @@ from pydantic import (
 
 from ._models import _navigable_path
 
-UserToolCheckName = Literal["yaml_parse", "schema", "lint", "templates", "container_allowlist", "script_invocation"]
-UserToolCheckStage = Literal["parse", "schema", "rest"]
+UserToolCheckName = Literal["schema", "lint", "templates", "container_allowlist", "script_invocation"]
+UserToolCheckStage = Literal["schema", "rest"]
 UserToolProblemSeverity = Literal["error", "warning"]
 
-USER_TOOL_CHECK_STAGES: tuple[UserToolCheckStage, ...] = ("parse", "schema", "rest")
-USER_TOOL_CHECK_STAGE_OF: dict[UserToolCheckName, UserToolCheckStage] = {
-    "yaml_parse": "parse",
-    "schema": "schema",
-    "lint": "rest",
-    "templates": "rest",
-    "container_allowlist": "rest",
-    "script_invocation": "rest",
-}
 # Saving never runs the script check: a script the command names can ship inside the container.
-SAVE_CHECKS: frozenset[UserToolCheckName] = frozenset(USER_TOOL_CHECK_STAGE_OF) - {"script_invocation"}
+SAVE_CHECKS: frozenset[UserToolCheckName] = frozenset({"schema", "lint", "templates", "container_allowlist"})
 
 
 class UserToolProblem(BaseModel):
@@ -58,10 +49,6 @@ class UserToolCheckResult(BaseModel):
     problems: list[UserToolProblem] = []
     # A check listed here says nothing about the tool; it is never a pass.
     not_run: list[UserToolCheckName] = []
-
-
-def stage_index(stage: UserToolCheckStage) -> int:
-    return USER_TOOL_CHECK_STAGES.index(stage)
 
 
 def save_would_accept(result: UserToolCheckResult) -> bool:
