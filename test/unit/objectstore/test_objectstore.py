@@ -2,6 +2,7 @@ import os
 import shutil
 import time
 from functools import wraps
+from itertools import count
 from tempfile import (
     mkdtemp,
     mkstemp,
@@ -467,21 +468,23 @@ DISTRIBUTED_TEST_CONFIG_YAML = get_example("distributed_disk.yml")
 
 
 def test_distributed_store():
+    # Take the weighted ids in turn instead of at random, so the counts are exact
+    turn = count()
     for config_str in [DISTRIBUTED_TEST_CONFIG, DISTRIBUTED_TEST_CONFIG_YAML]:
         with TestConfig(config_str) as (directory, object_store):
             persisted_ids = []
-            for i in range(100):
-                dataset = MockDataset(100 + i)
-                object_store.create(dataset)
-                persisted_ids.append(dataset.object_store_id)
+            with patch("galaxy.objectstore.random.choice", side_effect=lambda ids: ids[next(turn) % len(ids)]):
+                for i in range(99):
+                    dataset = MockDataset(100 + i)
+                    object_store.create(dataset)
+                    persisted_ids.append(dataset.object_store_id)
 
             # Test distributes datasets between backends according to weights
             backend_1_count = sum(1 for v in persisted_ids if v == "files1")
             backend_2_count = sum(1 for v in persisted_ids if v == "files2")
 
-            assert backend_1_count > 0
-            assert backend_2_count > 0
-            assert backend_1_count > backend_2_count
+            assert backend_1_count == 66
+            assert backend_2_count == 33
 
             as_dict = object_store.to_dict()
             _assert_has_keys(as_dict, ["backends", "extra_dirs", "type"])
