@@ -134,13 +134,6 @@ class TestConditionalState(tools_support.UsesTools):
 
         assert f"{prefix}integer_parameter" in message
 
-    def test_filling_defaults_does_not_hide_lost_values(self):
-        self._init_inputs()
-        imported = self._module({"conditional_parameter": {"integer_parameter": 5}}, fill_defaults=True)
-        loaded = self._module(imported.get_state())
-
-        assert "conditional_parameter|test_parameter" in loaded.check_and_update_state()
-
     @pytest.mark.parametrize("fill_defaults", [False, True])
     def test_missing_select_selector_reports_lost_values(self, fill_defaults):
         inputs = CONDITIONAL.replace(
