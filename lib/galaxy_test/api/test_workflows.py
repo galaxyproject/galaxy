@@ -1610,6 +1610,30 @@ steps:
             self.workflow_populator.wait_for_invocation_and_completion(invocation["id"])
             self.dataset_populator.wait_for_history_jobs(history_id, assert_ok=True)
 
+    @skip_without_tool("gx_conditional_boolean")
+    def test_saving_editor_accepts_dropped_conditional_values(self):
+        workflow_id = self.workflow_populator.upload_yaml_workflow(
+            """
+class: GalaxyWorkflow
+steps:
+  conditional:
+    tool_id: gx_conditional_boolean
+    state:
+      conditional_parameter:
+        integer_parameter: 5
+""",
+            client_convert=False,
+            fill_defaults=False,
+        )
+        editor = self._download_workflow(workflow_id, style="editor")
+        assert editor["upgrade_messages"]
+
+        self._save_from_editor(workflow_id, editor)
+
+        assert not self._download_workflow(workflow_id, style="editor")["upgrade_messages"]
+        with self.dataset_populator.test_history() as history_id:
+            assert not self._download_workflow(workflow_id, style="run", history_id=history_id)["has_upgrade_messages"]
+
     def test_refactor(self):
         workflow_id = self.workflow_populator.upload_yaml_workflow("""
 class: GalaxyWorkflow

@@ -594,10 +594,13 @@ class WorkflowModule:
         """Return a serializable representation of the persistable state of
         the step.
         """
+        return self._encode_state(nested, self.dropped_case_values)
+
+    def _encode_state(self, nested: bool, dropped_case_values: DroppedCaseValuesT | None = None):
         if inputs := self.get_inputs():
             try:
                 return self.state.encode(
-                    Bunch(inputs=inputs), self.trans.app, nested=nested, dropped_case_values=self.dropped_case_values
+                    Bunch(inputs=inputs), self.trans.app, nested=nested, dropped_case_values=dropped_case_values
                 )
             except ValueError:
                 log.warning("Tool state invalid for workflow module", exc_info=True)
@@ -610,7 +613,11 @@ class WorkflowModule:
         return self.get_state(nested=True)
 
     def get_tool_state(self):
-        return self.get_state(nested=False)
+        """Return the state for the workflow editor and refactoring, with the cases selected for dropped values.
+
+        Saving it accepts the corrections that the upgrade messages report.
+        """
+        return self._encode_state(nested=False)
 
     def recover_state(self, state, **kwds):
         """Recover tool state (as self.state and self.state.inputs) from dictionary describing

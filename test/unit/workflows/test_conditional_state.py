@@ -73,8 +73,10 @@ class TestConditionalState(tools_support.UsesTools):
         assert loaded.get_state(nested=nested) == saved
         assert loaded.check_and_update_state() == messages
         assert self._module(loaded.get_state()).check_and_update_state() == messages
-        # Saving from the editor without correcting the step keeps the stored state and the warning.
-        assert self._module(loaded.get_tool_state(), from_tool_form=True).check_and_update_state() == messages
+        # The editor shows the selected case, saving it there accepts the correction.
+        accepted = self._module(loaded.get_tool_state(), from_tool_form=True)
+        assert not self._module(accepted.get_state()).check_and_update_state()
+        assert accepted.state.inputs["conditional_parameter"]["test_parameter"] is False
 
     @pytest.mark.parametrize(
         "state",
@@ -153,6 +155,32 @@ class TestConditionalState(tools_support.UsesTools):
         assert "conditional_parameter|integer_parameter" in message
         assert "The selected case is unavailable/invalid. Using default: 'true'." in message
         assert "no valid case" not in message
+
+    def test_editor_save_accepts_replacement_of_removed_select_option(self):
+        inputs = CONDITIONAL.replace(
+            '<param name="test_parameter" type="boolean" />',
+            '<param name="test_parameter" type="select">'
+            '<option value="false">False</option><option value="true">True</option></param>',
+        )
+        self._init_inputs(inputs)
+        stored = {"test_parameter": "removed", "__current_case__": 0, "integer_parameter": 5}
+        loaded = self._module({"conditional_parameter": stored})
+        assert loaded.check_and_update_state()
+
+        accepted = self._module(loaded.get_tool_state(), from_tool_form=True)
+
+        assert not self._module(accepted.get_state()).check_and_update_state()
+
+    def test_editor_state_shows_step_input_default_in_flagged_conditional(self):
+        self._init_inputs()
+        defaults = {"conditional_parameter|boolean_parameter": True}
+        loaded = self._module({"conditional_parameter": {"integer_parameter": 5}})
+        assert loaded.check_and_update_state()
+        loaded.show_step_input_defaults(defaults, [])
+
+        saved = self._module(loaded.get_tool_state(), from_tool_form=True)
+
+        assert not saved.step_input_defaults_changed_in_form(defaults, [])
 
     def test_explicit_selector_reports_values_of_other_case(self):
         self._init_inputs()
