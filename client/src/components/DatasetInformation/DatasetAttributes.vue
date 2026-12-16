@@ -168,7 +168,7 @@ function isWritingJobFinished(datasetState?: string) {
     );
 }
 
-/** Whether a job reading the dataset is done, given the state of its output; a paused job reads it only once resumed. */
+/** Whether a job reading the dataset is done, given its output's state; a paused job reads it only once resumed. */
 function isReadingJobFinished(outputState?: string) {
     return outputState !== undefined && !NON_TERMINAL_DATASET_STATES.includes(outputState);
 }

@@ -241,7 +241,7 @@ describe("DatasetAttributes", () => {
         },
     );
 
-    it("offers the options that waited once the running jobs reading the dataset finish, ignoring paused ones", async () => {
+    it("offers the options that waited once the jobs reading the dataset finish, ignoring paused ones", async () => {
         const wrapper = await mountDatasetAttributes({
             in_use: true,
             job_output_ids: ["running_job_output_id", "paused_job_output_id"],
