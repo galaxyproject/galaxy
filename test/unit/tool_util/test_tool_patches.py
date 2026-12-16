@@ -1891,6 +1891,41 @@ def test_a_vulnerable_string_reads_as_unknown(value: str) -> None:
     assert patch.ignored == [f"advisory.vulnerable {value!r} (read as 'unknown')"]
 
 
+# A number equal to true, or a boolean or float equal to 1, is still of the wrong type. pydantic's literal validation
+# would take them (vulnerable on every release, format_version on recent ones).
+@pytest.mark.parametrize(
+    "loc,value,message",
+    [
+        *[
+            pytest.param(("advisory", "vulnerable"), v, "Input should be True or 'unknown'", id=f"vulnerable_{v!r}")
+            for v in (1, 1.0)
+        ],
+        *[pytest.param(("format_version",), v, "Input should be 1", id=f"format_version_{v!r}") for v in (True, 1.0)],
+    ],
+)
+def test_a_value_equal_to_a_literal_but_of_another_type_rejects_the_file(loc: Loc, value: Any, message: str) -> None:
+    with pytest.raises(ValidationError) as e:
+        PatchFile.model_validate(with_value(ADVISORY_FILE, loc, value))
+    assert [(x["loc"], x["type"], x["msg"]) for x in e.value.errors()] == [(loc, "literal_error", message)]
+
+
+@pytest.mark.parametrize("value", [True, 1.0])
+def test_a_codes_file_format_version_of_another_type_is_refused(value: Any) -> None:
+    with pytest.raises(ValidationError, match="Input should be 1"):
+        CodesFile.model_validate({"format_version": value, "codes": {}})
+
+
+def test_a_vulnerable_number_leaves_the_tool_unpatched(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    doc = with_value(ADVISORY_FILE, ("advisory", "vulnerable"), 1)
+    with caplog.at_level(logging.ERROR, logger="galaxy.tool_util.patches"):
+        db = load_db(write_collection(tmp_path / "c", {LOCAL_PROBE: doc}))
+        probe = write_tool(tmp_path / "tools" / "probe.xml")
+        assert db.apply_patches(probe) is probe
+    (error,) = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
+    assert error.startswith(f"tool patches: test-patches: patches/{LOCAL_PROBE} is invalid, skipped: ")
+    assert "advisory.vulnerable\n  Input should be True or 'unknown' [type=literal_error, input_value=1," in error
+
+
 # Fields Galaxy requires: a null is a value of the wrong type, as it always was.
 @pytest.mark.parametrize(
     "doc,loc",
@@ -4091,6 +4126,8 @@ def test_codes_file_with_a_wrongly_typed_entry_leaves_out_only_that_entry(
         pytest.param(yaml.safe_dump({"format_version": 1, "codes": ["partial_fix"]}), id="codes_not_a_mapping"),
         pytest.param(yaml.safe_dump({"format_version": 2, "codes": CODES}), id="format_version"),
         pytest.param(yaml.safe_dump({"format_version": "1", "codes": CODES}), id="format_version_string"),
+        pytest.param(yaml.safe_dump({"format_version": True, "codes": CODES}), id="format_version_true"),
+        pytest.param(yaml.safe_dump({"format_version": 1.0, "codes": CODES}), id="format_version_float"),
         pytest.param("format_version: 1\ncodes:\n  ? [partial_fix]\n  : {}\n", id="unhashable_key"),
     ],
 )
