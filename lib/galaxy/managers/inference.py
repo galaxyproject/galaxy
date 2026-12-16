@@ -21,7 +21,12 @@ log = logging.getLogger(__name__)
 
 PLUGIN = "plugin"
 AGENT = "agent"
+ROUTER = "router"
 DEFAULT_RATE_LIMITS = {PLUGIN: "30/minute"}
+
+
+class InferenceDisabledException(InsufficientPermissionsException):
+    """Raised when the configuration turns inference off for a plugin or agent."""
 
 
 class InferenceGovernance:
@@ -47,8 +52,9 @@ class InferenceGovernance:
 
     def check(self, user: User, kind: str, service: str) -> None:
         """Raises a 403 or 429 when the user may not send an inference request to the service now."""
-        if kind == PLUGIN and not self.service_config(service, "enabled", True):
-            raise InsufficientPermissionsException(f"Inference is disabled for {service}.")
+        is_router = kind == AGENT and service == ROUTER
+        if not is_router and not self.service_config(service, "enabled", True):
+            raise InferenceDisabledException(f"Inference is disabled for {service}.")
         rate_limit = self.service_config(service, "rate_limit", DEFAULT_RATE_LIMITS.get(kind))
         if rate_limit:
             identifiers = (kind, service, str(user.id))

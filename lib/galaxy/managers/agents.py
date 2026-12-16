@@ -15,6 +15,7 @@ from galaxy.config import GalaxyAppConfiguration
 from galaxy.managers.inference import (
     AGENT,
     InferenceGovernance,
+    ROUTER,
 )
 from galaxy.managers.jobs import JobManager
 from galaxy.model import User
@@ -61,7 +62,10 @@ class AgentService:
         context: dict[str, Any] | None = None,
     ) -> AgentResponse:
         """Execute a specific agent and return response."""
-        self.inference_governance.check(user, AGENT, agent_type)
+        registered = self.registry.is_registered(agent_type)
+        enabled = self.inference_governance.service_config(agent_type, "enabled", True)
+        answered_by_router = not registered and enabled
+        self.inference_governance.check(user, AGENT, ROUTER if answered_by_router else agent_type)
         deps = self.create_dependencies(trans, user)
 
         if context is None:

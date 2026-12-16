@@ -13,13 +13,13 @@ from fastapi import Body
 from galaxy.config import GalaxyAppConfiguration
 from galaxy.exceptions import (
     ConfigurationError,
-    InsufficientPermissionsException,
     TooManyRequestsException,
 )
 from galaxy.managers.agents import AgentService
 from galaxy.managers.chat import ChatManager
 from galaxy.managers.configuration import ensure_llm_api_configured
 from galaxy.managers.context import ProvidesUserContext
+from galaxy.managers.inference import InferenceDisabledException
 from galaxy.managers.jobs import JobManager
 from galaxy.model import User
 from galaxy.schema.agents import (
@@ -128,7 +128,7 @@ class AgentAPI:
                 processing_time=processing_time,
             )
 
-        except (InsufficientPermissionsException, TooManyRequestsException):
+        except (InferenceDisabledException, TooManyRequestsException):
             raise
         except Exception as e:
             log.exception(f"Error in agent query: {e}")
@@ -184,7 +184,7 @@ class AgentAPI:
 
             return response
 
-        except (InsufficientPermissionsException, TooManyRequestsException):
+        except (InferenceDisabledException, TooManyRequestsException):
             raise
         except Exception as e:
             log.exception(f"Error in error analysis: {e}")
@@ -224,7 +224,7 @@ class AgentAPI:
 
             return response
 
-        except (InsufficientPermissionsException, TooManyRequestsException):
+        except (InferenceDisabledException, TooManyRequestsException):
             raise
         except Exception as e:
             log.exception(f"Error in custom tool creation: {e}")
@@ -278,7 +278,7 @@ class AgentAPI:
                 user=user,
                 context={"history_id": history_id},
             )
-        except (InsufficientPermissionsException, TooManyRequestsException):
+        except (InferenceDisabledException, TooManyRequestsException):
             raise
         except Exception as e:
             log.exception(f"Error in history summary: {e}")

@@ -72,6 +72,20 @@ def test_disabled_plugin():
     governance.check(_user(), PLUGIN, "jupyterlite")
 
 
+def test_disabled_agent():
+    governance = _governance({"error_analysis": {"enabled": False}})
+    with pytest.raises(InsufficientPermissionsException):
+        governance.check(_user(), AGENT, "error_analysis")
+    governance.check(_user(), AGENT, "custom_tool")
+
+
+def test_router_cannot_be_disabled():
+    governance = _governance({"default": {"enabled": False}})
+    governance.check(_user(), AGENT, "router")
+    with pytest.raises(InsufficientPermissionsException):
+        governance.check(_user(), AGENT, "workflow_report")
+
+
 def test_invalid_rate_limit():
     with pytest.raises(ConfigurationError, match="inference_services.olit.rate_limit"):
         _governance({"olit": {"rate_limit": "30/min"}})
