@@ -1,7 +1,6 @@
 """Exercise handler polls against real databases, including PostgreSQL's ready window."""
 
 import math
-import time
 from collections import Counter
 from datetime import timedelta
 from types import SimpleNamespace
@@ -633,22 +632,3 @@ def test_unmappable_new_job_fails_without_mapping_again(handler):
     failed = handler.app.model.context.get(model.Job, job)
     assert failed.state == "error"
     assert failed.info == "No destination can run this job."
-
-
-def test_wakes_do_not_shorten_backoff_after_failed_step(handler, monkeypatch):
-    queue = handler.queue
-    handler.app.config.job_handler_monitor_sleep = 0.1
-    handler.app.job_manager = SimpleNamespace(job_lock=False)
-    monitor_step = Mock(side_effect=RuntimeError("database is locked"))
-    monkeypatch.setattr(queue, "_JobHandlerQueue__monitor_step", monitor_step)
-    queue.monitor_thread.start()
-    try:
-        deadline = time.monotonic() + 1.5
-        while time.monotonic() < deadline:
-            queue.wake_monitor()
-            time.sleep(0.01)
-        assert monitor_step.call_count == 1
-    finally:
-        queue.shutdown_monitor()
-    queue.monitor_thread.join(2)
-    assert not queue.monitor_thread.is_alive()

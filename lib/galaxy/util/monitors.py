@@ -27,7 +27,6 @@ class Monitors:
             target_name = target_name or "monitor"
             monitor_func = getattr(self, target_name)
         self.sleeper = Sleeper()
-        self._monitor_stopping = threading.Event()
         self.monitor_thread = threading.Thread(name=name, target=monitor_func)
         self.monitor_thread.daemon = True
         self._start = start
@@ -35,7 +34,6 @@ class Monitors:
 
     def _init_noop_monitor(self):
         self.sleeper = None
-        self._monitor_stopping = threading.Event()
         self.monitor_join = False
 
     def start_monitoring(self):
@@ -44,7 +42,6 @@ class Monitors:
 
     def stop_monitoring(self):
         self.monitor_running = False
-        self._monitor_stopping.set()
 
     def _monitor_sleep(self, sleep_amount) -> bool:
         """Sleep until the next iteration and return whether a wake started it early."""
@@ -53,13 +50,6 @@ class Monitors:
         time.sleep(minimum_sleep)
         woken: bool = self.sleeper.sleep(sleep_amount - minimum_sleep)
         return woken
-
-    def _monitor_backoff(self, seconds: float) -> None:
-        """Pause for ``seconds`` after a failed iteration.
-
-        Only stopping the monitor cuts the pause short. The sleeper keeps a wake for the next sleep.
-        """
-        self._monitor_stopping.wait(seconds)
 
     def wake_monitor(self):
         """Start the next monitor iteration now instead of after the rest of the sleep."""

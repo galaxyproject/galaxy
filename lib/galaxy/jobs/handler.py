@@ -467,7 +467,7 @@ class JobHandlerQueue(BaseJobHandlerQueue):
                 log.exception("Exception in monitor_step")
                 # With sqlite backends we can run into locked databases occasionally
                 # To avoid that the monitor step locks again we backoff a little longer.
-                self._monitor_backoff(5)
+                self._monitor_sleep(5)
             self._monitor_sleep(self.app.config.job_handler_monitor_sleep)
 
     def __monitor_step(self):
