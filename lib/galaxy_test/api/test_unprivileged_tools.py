@@ -1,5 +1,7 @@
 # Test tools API.
 import base64
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 from uuid import uuid4
 
@@ -292,6 +294,71 @@ class TestUnprivilegedToolsApi(ApiTestCase, TestsTools):
             self.dataset_populator.wait_for_history(history_id, assert_ok=True)
             output_content = self.dataset_populator.get_history_dataset_content(history_id)
         assert output_content == "reads.txt\n"
+
+    def test_tool_request_multiple_data_input_given_a_list(self):
+        with self._multiple_input_tool() as (history_id, tool_uuid):
+            hdca = self.dataset_collection_populator.create_list_of_named_datasets(
+                history_id, [("sample_a", "a"), ("sample_b", "b")]
+            )
+            self._tool_request(history_id, tool_uuid, {"input": {"src": "hdca", "id": hdca["id"]}})
+            output_content = self.dataset_populator.get_history_dataset_content(history_id)
+        assert output_content == "sample_a sample_b\n"
+
+    def test_tool_request_multiple_data_input_given_two_lists(self):
+        with self._multiple_input_tool() as (history_id, tool_uuid):
+            first = self.dataset_collection_populator.create_list_of_named_datasets(
+                history_id, [("sample_a", "a"), ("sample_b", "b")]
+            )
+            second = self.dataset_collection_populator.create_list_of_named_datasets(history_id, [("sample_c", "c")])
+            self._tool_request(
+                history_id,
+                tool_uuid,
+                {"input": [{"src": "hdca", "id": first["id"]}, {"src": "hdca", "id": second["id"]}]},
+            )
+            output_content = self.dataset_populator.get_history_dataset_content(history_id)
+        assert output_content == "sample_a sample_b sample_c\n"
+
+    def test_tool_request_multiple_data_input_mapped_over_list_of_lists(self):
+        with self._multiple_input_tool() as (history_id, tool_uuid):
+            inner = self.dataset_collection_populator.create_list_of_named_datasets(
+                history_id, [("sample_a", "a"), ("sample_b", "b")]
+            )
+            outer = self.dataset_collection_populator.create_nested_collection(
+                history_id,
+                collection_type="list:list",
+                element_identifiers=[{"name": "outer", "src": "hdca", "id": inner["id"]}],
+            ).json()
+            batch = {"__class__": "Batch", "values": [{"src": "hdca", "id": outer["id"], "map_over_type": "list"}]}
+            tool_request_id = self._tool_request(history_id, tool_uuid, {"input": batch})
+            [implicit] = self.dataset_populator.get_tool_request(tool_request_id)["implicit_collections"]
+            contents = self.dataset_populator.get_collection_element_contents(history_id, implicit["id"])
+        assert contents == {"outer": "sample_a sample_b\n"}
+
+    def _tool_request(self, history_id: str, tool_uuid: str, inputs: dict[str, Any]) -> str:
+        """Run a UDT via /api/jobs, wait for its outputs, and return the tool request id."""
+        response = self.dataset_populator.tool_request_raw(
+            tool_id=None, inputs=inputs, history_id=history_id, tool_uuid=tool_uuid
+        )
+        self._assert_status_code_is(response, 200)
+        tool_request_id = response.json()["tool_request_id"]
+        assert self.dataset_populator.wait_on_tool_request(tool_request_id)
+        self.dataset_populator.wait_for_history(history_id, assert_ok=True)
+        return tool_request_id
+
+    @contextmanager
+    def _multiple_input_tool(self) -> Iterator[tuple[str, str]]:
+        """Yield a history and a UDT that echoes the element identifiers of the datasets of a multiple input."""
+        tool = {
+            **TOOL_WITH_SHELL_COMMAND,
+            "shell_command": "echo '$(inputs.input.map((i) => i.element_identifier).join(\" \"))' > output.fastq",
+            "inputs": [{"type": "data", "name": "input", "format": "txt", "multiple": True}],
+        }
+        with (
+            self.dataset_populator.test_history() as history_id,
+            self.dataset_populator.user_tool_execute_permissions(),
+        ):
+            dynamic_tool = self.dataset_populator.create_unprivileged_tool(UserToolSource(**tool))
+            yield history_id, dynamic_tool["uuid"]
 
     def _run_mapped_over_list(
         self, tool: dict[str, Any], elements: list[tuple[str, str]], ext: str = "txt"
