@@ -120,7 +120,7 @@ class WrappedParameters:
                     self.wrap_values(input.inputs, d, skip_missing_values=skip_missing_values)
             elif isinstance(input, Conditional):
                 values = value
-                current = values["__current_case__"]
+                current = input.get_current_case_from_state(values)
                 self.wrap_values(input.cases[current].inputs, values, skip_missing_values=skip_missing_values)
             elif isinstance(input, Section):
                 values = value

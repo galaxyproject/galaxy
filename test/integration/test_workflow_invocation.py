@@ -2,6 +2,7 @@
 
 import time
 
+import yaml
 from sqlalchemy import select
 
 from galaxy.model import (
@@ -89,6 +90,38 @@ outputs:
   out:
     outputSource: cat1/out_file1
 """
+
+USER_DEFINED_TOOL_WITH_GROUPS = {
+    "class": "GalaxyUserTool",
+    "id": "conditional_and_repeat",
+    "name": "Conditional and repeat",
+    "version": "1.0.0",
+    "container": "busybox",
+    "shell_command": (
+        "cat '$(inputs.cond.cond_input.path)' > out.txt; "
+        "echo '$(inputs.cond.mode) $(inputs.rep.map((r) => r.word).join(\" \"))' >> out.txt"
+    ),
+    "inputs": [
+        {
+            "name": "cond",
+            "type": "conditional",
+            "test_parameter": {
+                "name": "mode",
+                "type": "select",
+                "options": [
+                    {"label": "A", "value": "a", "selected": True},
+                    {"label": "B", "value": "b", "selected": False},
+                ],
+            },
+            "whens": [
+                {"discriminator": "a", "parameters": []},
+                {"discriminator": "b", "parameters": [{"name": "cond_input", "type": "data", "format": "txt"}]},
+            ],
+        },
+        {"name": "rep", "type": "repeat", "parameters": [{"name": "word", "type": "text"}]},
+    ],
+    "outputs": [{"name": "output", "type": "data", "format": "txt", "from_work_dir": "out.txt"}],
+}
 
 
 class BaseWorkflowInvocationTestCase(integration_util.IntegrationTestCase, UsesShedApi):
@@ -213,6 +246,74 @@ steps:
             assert tool_request.request["parameter"]["data_parameter"]["__class__"] == "Batch", tool_request.request
             assert [job.tool_request_id for job in step_jobs] == [tool_request.id, tool_request.id]
             assert sorted(job.tool_state["parameter"]["data_parameter"]["src"] for job in step_jobs) == ["dce", "dce"]
+
+    def test_workflow_tool_step_mapped_inside_conditional_validates_tool_request(self) -> None:
+        with self.dataset_populator.test_history() as history_id:
+            summary = self.workflow_populator.run_workflow(
+                """
+class: GalaxyWorkflow
+inputs:
+  input_list:
+    type: collection
+    collection_type: list
+steps:
+  top_level_data:
+    tool_id: top_level_data
+    in:
+      library|f1: input_list
+""",
+                test_data={
+                    "input_list": {
+                        "collection_type": "list",
+                        "elements": [
+                            {"identifier": "a", "content": "a"},
+                            {"identifier": "b", "content": "b"},
+                        ],
+                    }
+                },
+                history_id=history_id,
+            )
+            jobs = self.workflow_populator.get_invocation_jobs(summary.invocation_id)
+            step_jobs = [self.sa_session.get(Job, self._app.security.decode_id(j["id"])) for j in jobs]
+            tool_request = step_jobs[0].tool_request
+            assert tool_request.request_state == "validated"
+            assert tool_request.request["library"]["f1"]["__class__"] == "Batch", tool_request.request
+            assert [job.tool_request_id for job in step_jobs] == [tool_request.id, tool_request.id]
+            assert sorted(job.tool_state["library"]["f1"]["src"] for job in step_jobs) == ["dce", "dce"]
+
+    def test_user_defined_tool_step_with_conditional_and_repeat(self) -> None:
+        workflow = {
+            "class": "GalaxyWorkflow",
+            "inputs": {"input": {"type": "data"}},
+            "outputs": {"out": {"outputSource": "udt/output"}},
+            "steps": {
+                "udt": {
+                    "run": USER_DEFINED_TOOL_WITH_GROUPS,
+                    "in": {"cond|cond_input": "input"},
+                    "state": {"cond": {"mode": "b"}, "rep": [{"word": "first"}, {"word": "second"}]},
+                }
+            },
+        }
+        with (
+            self.dataset_populator.test_history() as history_id,
+            self.dataset_populator.user_tool_execute_permissions(),
+        ):
+            summary = self.workflow_populator.run_workflow(
+                yaml.safe_dump(workflow),
+                test_data={"input": {"value": "simple_line.txt", "type": "File"}},
+                history_id=history_id,
+            )
+            (job_summary,) = self.workflow_populator.get_invocation_jobs(summary.invocation_id)
+            job = self.sa_session.get(Job, self._app.security.decode_id(job_summary["id"]))
+            assert job is not None
+            assert job.tool_request.request_state == "validated"
+            assert job.tool_state["cond"]["mode"] == "b"
+            assert [instance["word"] for instance in job.tool_state["rep"]] == ["first", "second"]
+            invocation = self.workflow_populator.get_invocation(summary.invocation_id)
+            content = self.dataset_populator.get_history_dataset_content(
+                history_id, content_id=invocation["outputs"]["out"]["id"]
+            )
+            assert content == "This is a line of text.\nb first second\n"
 
     def test_pick_value_preserves_datatype_and_inheritance_chain(self):
         self.install_repository("iuc", "pick_value", "b19e21af9c52")

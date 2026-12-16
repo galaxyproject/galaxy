@@ -52,7 +52,7 @@ def test_parameter_connections_require_selected_source_from_same_invocation(grou
         case.inputs = inputs
         conditional.cases = [case]
         inputs = {"conditional": conditional}
-        values = {"conditional": {"__current_case__": 0, "selector": "selected", **values}}
+        values = {"conditional": {"selector": "selected", **values}}
         input_name = "conditional|text"
     tool = SimpleNamespace(
         inputs=inputs,
@@ -83,7 +83,6 @@ def test_parameter_connections_require_selected_source_from_same_invocation(grou
     elif group == "conditional":
         state = state["conditional"]
         assert state["selector"] == "selected"
-        assert state["__current_case__"] == 0
     value = state["text"]
     if source_invocation_id == 1:
         (connection,) = consumer_step.input_connections
@@ -113,10 +112,7 @@ def test_connected_conditional_selector_preserves_case_and_child_connections(gro
         case.inputs = {"text": TextToolParameter(None, XML('<param name="text" type="text"/>'))}
         conditional.cases.append(case)
     inputs: ToolInputsT = {"options": conditional}
-    current_case = conditional.get_current_case(selection)
-    values: dict[str, Any] = {
-        "options": {"__current_case__": current_case, "selector": selection, "text": "recorded value"}
-    }
+    values: dict[str, Any] = {"options": {"selector": selection, "text": "recorded value"}}
     prefix = ""
     if group == "repeat":
         repeat = Repeat("repeat")
@@ -139,7 +135,7 @@ def test_connected_conditional_selector_preserves_case_and_child_connections(gro
         case.inputs = inputs
         outer.cases = [case]
         inputs = {"outer": outer}
-        values = {"outer": {"__current_case__": 0, "selector": "selected", **values}}
+        values = {"outer": {"selector": "selected", **values}}
         prefix = "outer|"
     tool = SimpleNamespace(
         inputs=inputs,
@@ -176,7 +172,6 @@ def test_connected_conditional_selector_preserves_case_and_child_connections(gro
     elif group == "conditional":
         state = state["outer"]
     assert state["options"] == {
-        "__current_case__": current_case,
         "selector": selection,
         "text": {"__class__": "ConnectedValue"},
     }

@@ -1923,7 +1923,7 @@ steps:
 
     @skip_without_tool("boolean_conditional")
     def test_wrong_current_case_ignored_on_execution(self):
-        """Prove __current_case__ is redundant: set it wrong, assert output follows test param."""
+        """A wrong __current_case__ in an imported workflow is ignored: output follows the test param."""
         # boolean_conditional tool: boolfalse branch (case 1) outputs "p1notused",
         # booltrue branch (case 0) outputs "p1used". We set test param to boolfalse
         # but __current_case__ to 0 (booltrue) — output must be "p1notused".
@@ -1951,12 +1951,9 @@ steps:
         step["tool_state"] = json.dumps(tool_state)
         native["name"] = "Wrong __current_case__ test"
         tampered_id = self.workflow_populator.create_workflow(native)
-        # Galaxy recomputes __current_case__ from test param on import — verify correction
         reimported = self._download_workflow(tampered_id)
         reimported_state = json.loads(list(reimported["steps"].values())[0]["tool_state"])
-        assert (
-            reimported_state["p1"]["__current_case__"] == 1
-        ), "Galaxy should correct __current_case__ to match test param on import"
+        assert reimported_state["p1"] == {"p1use": False, "p1val": "p1notused"}
         with self.dataset_populator.test_history() as history_id:
             self.workflow_populator.invoke_workflow_and_wait(tampered_id, history_id=history_id)
             content = self.dataset_populator.get_history_dataset_content(history_id)
@@ -1991,15 +1988,15 @@ steps:
         tampered_inv_id = self.workflow_populator.create_workflow(native_inv)
         reimported_inv = self._download_workflow(tampered_inv_id)
         reimported_inv_state = json.loads(list(reimported_inv["steps"].values())[0]["tool_state"])
-        assert reimported_inv_state["p1"]["__current_case__"] == 0, "Galaxy should correct inverse case too"
+        assert reimported_inv_state["p1"] == {"p1use": True, "p1val": "p1used"}
         with self.dataset_populator.test_history() as history_id:
             self.workflow_populator.invoke_workflow_and_wait(tampered_inv_id, history_id=history_id)
             content = self.dataset_populator.get_history_dataset_content(history_id)
             assert content.strip() == "p1used", f"Expected 'p1used' but got: {content!r}"
 
     @skip_without_tool("boolean_conditional")
-    def test_missing_current_case_recomputed_on_execution(self):
-        """Prove __current_case__ can be absent — Galaxy recomputes it from the test param."""
+    def test_current_case_not_exported(self):
+        """Exported conditional state has no __current_case__; the test param selects the case."""
         workflow_id = self.workflow_populator.upload_yaml_workflow(
             """
 class: GalaxyWorkflow
@@ -2017,20 +2014,12 @@ steps:
 """,
         )
         native = self._download_workflow(workflow_id)
-        step = list(native["steps"].values())[0]
-        tool_state = json.loads(step["tool_state"])
-        del tool_state["p1"]["__current_case__"]
-        step["tool_state"] = json.dumps(tool_state)
-        native["name"] = "Missing __current_case__ test"
-        tampered_id = self.workflow_populator.create_workflow(native)
-        # Galaxy recomputes __current_case__ from test param on import — verify it's restored
-        reimported = self._download_workflow(tampered_id)
-        reimported_state = json.loads(list(reimported["steps"].values())[0]["tool_state"])
-        assert (
-            reimported_state["p1"]["__current_case__"] == 0
-        ), "Galaxy should recompute __current_case__ from test param"
+        tool_state = json.loads(list(native["steps"].values())[0]["tool_state"])
+        assert tool_state["p1"] == {"p1use": True, "p1val": "p1used"}
+        native["name"] = "Reimported conditional test"
+        reimported_id = self.workflow_populator.create_workflow(native)
         with self.dataset_populator.test_history() as history_id:
-            self.workflow_populator.invoke_workflow_and_wait(tampered_id, history_id=history_id)
+            self.workflow_populator.invoke_workflow_and_wait(reimported_id, history_id=history_id)
             content = self.dataset_populator.get_history_dataset_content(history_id)
             assert content.strip() == "p1used", f"Expected 'p1used' but got: {content!r}"
 
