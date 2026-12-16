@@ -1,0 +1,21 @@
+# Simplest TOPAS example.
+# A box in a beam with EM physics.
+
+s:Ge/MyBox/Type     = "TsBox"
+s:Ge/MyBox/Material = "Air"
+s:Ge/MyBox/Parent   = "World"
+d:Ge/MyBox/HLX      = 2.5 m
+d:Ge/MyBox/HLY      = 2. m
+d:Ge/MyBox/HLZ      = 1. m
+d:Ge/MyBox/TransX   = 2. m
+d:Ge/MyBox/TransY   = 0. m
+d:Ge/MyBox/TransZ   = 0. m
+d:Ge/MyBox/RotX     = 0. deg
+d:Ge/MyBox/RotY     = 0. deg
+d:Ge/MyBox/RotZ     = 0. deg
+
+sv:Ph/Default/Modules = 1 "g4em-standard_opt0"
+
+b:Gr/ViewA/IncludeAxes      = "True"
+u:Gr/ViewA/Zoom             = 2.
+i:Gr/ViewA/WindowSizeX      = 1024

@@ -1613,6 +1613,60 @@ class Param(Yaml):
 
 
 @build_sniff_from_prefix
+class Topas(Text):
+    """TOPAS parameter file
+
+    https://opentopas.readthedocs.io/en/latest/parameters/intro/syntax.html
+    """
+
+    file_ext = "topas"
+
+    def sniff_prefix(self, file_prefix: FilePrefix) -> bool:
+        """
+        Determines whether the file is a TOPAS parameter file.
+
+        TOPAS parameter files consist of lines of the form
+        ``Parameter_Type : Parameter_Name = Parameter_Value`` (plus optional
+        comments introduced by ``#`` and ``includeFile = ...`` lines).
+        Lines not containing ``=`` are treated as comments, as are text
+        following ``#``. TOPAS also accepts untyped parameter lines for
+        parameters in its standard namespaces (e.g. ``Ge/...``).
+
+        >>> from galaxy.datatypes.sniff import get_test_fname
+        >>> fname = get_test_fname("OneBox.topas")
+        >>> Topas().sniff(fname)
+        True
+        >>> fname = get_test_fname("Si.param")
+        >>> Topas().sniff(fname)
+        False
+        >>> fname = get_test_fname("temp.txt")
+        >>> Topas().sniff(fname)
+        False
+        """
+        name = r"[^\s=+\-*\"'`]+"
+        typed_parameter_line = re.compile(rf"^(?:[duibsv]v?c?):{name}\s*=\s*\S.*$")
+        untyped_parameter_line = re.compile(rf"^(?:Ma|El|Is|Ge|So|Ph|Vr|Sc|Gr|Tf|Ts)/{name}\s*=\s*\S.*$")
+        include_line = re.compile(r"^includeFile\s*=\s*\S.*$")
+        parameter_count = 0
+        has_slashed_name = False
+        for raw_line in file_prefix.line_iterator():
+            line = raw_line.split("#", 1)[0].strip()
+            if not line or "=" not in line or set(line) == {"="}:
+                continue
+            if include_line.match(line):
+                continue
+            is_untyped = bool(untyped_parameter_line.match(line))
+            if not typed_parameter_line.match(line) and not is_untyped:
+                return False
+            parameter_count += 1
+            if is_untyped or "/" in line.split("=", 1)[0]:
+                has_slashed_name = True
+        # Require either multiple parameter lines or a single one using the
+        # conventional TOPAS namespace prefix (e.g. Ge/... or Ts/...).
+        return parameter_count >= 2 or (parameter_count == 1 and has_slashed_name)
+
+
+@build_sniff_from_prefix
 class FormattedDensity(Text):
     """Final electron density from a CASTEP calculation written to an ASCII file"""
 

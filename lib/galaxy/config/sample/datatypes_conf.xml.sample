@@ -1281,6 +1281,8 @@
     <!-- CASTEP types -->
     <datatype extension="castep" type="galaxy.datatypes.text:Castep" display_in_upload="true" description="numerical output of a CASTEP job in ASCII format" description_url="https://www.tcm.phy.cam.ac.uk/castep/documentation/WebHelp/content/modules/castep/expcastepfilecastep.htm"/>
     <datatype extension="param" type="galaxy.datatypes.text:Param" display_in_upload="true" description="the param file contains all the input control parameters required to run a CASTEP job. Consists of lines containing keywords and associated values" description_url="https://www.tcm.phy.cam.ac.uk/castep/documentation/WebHelp/content/modules/castep/expcastepfileparam.htm"/>
+    <!-- TOPAS types -->
+    <datatype extension="topas" type="galaxy.datatypes.text:Topas" mimetype="text/plain" display_in_upload="true" description="TOPAS parameter file containing simulation control parameters as key/value pairs" description_url="https://opentopas.readthedocs.io/en/latest/parameters/intro/syntax.html"/>
     <datatype extension="den_fmt" type="galaxy.datatypes.text:FormattedDensity" display_in_upload="true" description="formatted electronic density file output by CASTEP containing value of electron density for a grid of points"/>
     <!-- Larch types -->
     <datatype extension="prj" type="galaxy.datatypes.larch:AthenaProject" display_in_upload="true" description="Athena project file."/>
@@ -1619,6 +1621,7 @@
     <sniffer type="galaxy.datatypes.text:CTLresult"/>
     <sniffer type="galaxy.datatypes.text:FormattedDensity" />
     <sniffer type="galaxy.datatypes.text:Param" />
+    <sniffer type="galaxy.datatypes.text:Topas" />
     <sniffer type="galaxy.datatypes.text:Yaml" />
     <!--
     Keep this commented until the sniff method in the assembly.py
