@@ -185,6 +185,11 @@ class TestConditionalState(tools_support.UsesTools):
         message = loaded.check_and_update_state()["conditional_parameter|test_parameter"]
         assert "'conditional_parameter|integer_parameter'" in message
         assert loaded.get_state()["conditional_parameter"] == stored
+        # The first check replaced the selector in the module's state.
+        assert loaded.check_and_update_state()["conditional_parameter|test_parameter"] == (
+            "The stored selector is missing or matches no case."
+            " Stored values that are not used: 'conditional_parameter|integer_parameter'."
+        )
 
         accepted = self._module(loaded.get_tool_state(), from_tool_form=True)
 

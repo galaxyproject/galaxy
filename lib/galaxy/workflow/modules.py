@@ -3184,13 +3184,13 @@ class ToolModule(WorkflowModule):
             )
             for selector, dropped in (self.dropped_case_values or {}).items():
                 keys = ", ".join(f"'{name}'" for name in dropped.names)
-                # Galaxy reports a selector that matches no case itself.
+                # Galaxy reports a selector that matches no case itself, until the state holds the replacement.
                 reason = (
-                    messages.get(selector, "")
+                    messages.get(selector, "The stored selector is missing or matches no case.")
                     if dropped.selected_case is None
                     else f"No value is stored for this selector, so '{dropped.selected_case}' is used."
                 )
-                messages[selector] = f"{reason} Stored values that are not used: {keys}.".strip()
+                messages[selector] = f"{reason} Stored values that are not used: {keys}."
             return messages
 
     def add_dummy_datasets(self, connections: Iterable[InputConnection] | None = None, steps=None):
