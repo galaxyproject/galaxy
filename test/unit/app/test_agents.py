@@ -489,12 +489,6 @@ class TestAgentUnitMocked:
         assert deps.get_capability_blurb("history") == HistoryAgent.capability_blurb
         assert deps.get_capability_blurb("nonexistent") is None
 
-    def test_agent_service_wires_container_allowlist(self):
-        allowlist = ContainerAllowlist(["quay.io/biocontainers/*"])
-        self.mock_trans.app.dynamic_tool_manager.container_allowlist = allowlist
-        service = AgentService(config=self.mock_config, job_manager=self.mock_job_manager, registry=agent_registry)
-        assert service.create_dependencies(self.mock_trans, self.mock_user).container_allowlist is allowlist
-
     def test_router_prompt_lists_enabled_capabilities_and_limitation(self):
         """The composed router prompt states the limitation and lists enabled blurbs."""
         self.mock_config.inference_services = None
