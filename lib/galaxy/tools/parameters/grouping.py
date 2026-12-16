@@ -835,7 +835,13 @@ class Conditional(Group):
             return dropped_values.stored
         rval: dict[str, Any] = {}
         rval[self.test_param.name] = self.test_param.value_to_basic(value[self.test_param.name], app)
-        current_case = self.get_current_case(value[self.test_param.name])
+        try:
+            current_case = self.get_current_case(value[self.test_param.name])
+        except ValueError:
+            if not dropped:
+                raise
+            # The fallback for a state that fails to encode is the decoded state, which lacks the dropped values.
+            return rval
         for input in self.cases[current_case].inputs.values():
             if input.name in value:  # parameter might be absent in unverified workflow
                 rval[input.name] = value_to_basic(input, value[input.name], app, use_security, dropped, prefix)

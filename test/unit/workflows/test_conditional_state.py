@@ -158,6 +158,21 @@ class TestConditionalState(tools_support.UsesTools):
         assert "The selected case is unavailable/invalid. Using default: 'true'." in message
         assert "no valid case" not in message
 
+    @pytest.mark.parametrize("invalid", [{}, {"selector": None}, {"selector": "removed"}])
+    def test_dropped_values_are_kept_next_to_conditional_without_valid_case(self, invalid):
+        self._init_inputs(
+            '<conditional name="other"><param name="selector" type="select"><option value="a">a</option></param>'
+            f'<when value="a" /></conditional>{CONDITIONAL}'
+        )
+        stored = {"integer_parameter": 5}
+
+        loaded = self._module(self._module({"other": invalid, "conditional_parameter": stored}).get_state())
+
+        assert loaded.get_state()["conditional_parameter"] == stored
+        messages = loaded.check_and_update_state()
+        assert "other|selector" in messages
+        assert "conditional_parameter|integer_parameter" in messages["conditional_parameter|test_parameter"]
+
     def test_editor_save_accepts_replacement_of_removed_select_option(self):
         inputs = CONDITIONAL.replace(
             '<param name="test_parameter" type="boolean" />',
