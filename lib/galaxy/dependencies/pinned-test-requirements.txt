@@ -19,7 +19,7 @@ certifi==2026.10.19
 cffi==2.1.1 ; (implementation_name != 'pypy' and os_name == 'nt') or platform_python_implementation != 'PyPy'
 charset-normalizer==3.5.2
 click==8.5.0
-cloudbridge==4.4.2
+cloudbridge==4.6.1
 colorama==0.4.6 ; sys_platform == 'win32'
 colorlog==6.12.0
 contourpy==1.3.3 ; python_full_version < '3.12'
