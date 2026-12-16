@@ -149,6 +149,8 @@ VALID_TOOL_CLASSES = ["local", "requires_galaxy", "user_defined"]
 
 class ResubmitConfigDict(TypedDict, total=False):
     environment: Union[str, None]
+    # Same as ``environment``, the name TPV uses.
+    destination: Union[str, None]
     condition: Union[str, None]
     handler: Union[str, None]
     delay: Union[str, None]

@@ -144,6 +144,15 @@ class TestJobResubmissionIntegration(_BaseResubmissionIntegrationTestCase):
             }
         )
 
+    def test_resubmit_target_named_destination(self):
+        self._assert_job_passes(
+            resource_parameters={
+                "test_name": "test_resubmit_target_named_destination",
+                "initial_target_environment": "fail_first_destination_key",
+                "failure_state": "unknown_error",
+            }
+        )
+
     def test_condition_attempt(self):
         self._assert_job_fails(
             resource_parameters={
