@@ -10,7 +10,8 @@ written for a newer Galaxy still loads. Authoring rules live in the collection's
 
 Values are read with their YAML type: a number is not read as a boolean or a string, nor a boolean or a float as an
 integer. An optional key is left out, not given null: an explicit null makes the file invalid, in metadata too, unless
-null is the field's documented value (a code's ``url``).
+null is the field's documented value (a code's ``url``). So does a null entry of a list or of ``codes.yml``'s
+``codes``: it is reported where it is, never left out like a wrongly typed entry.
 
 Because Galaxy ignores metadata it doesn't know, a new field that changes whether or how ops apply needs a
 ``format_version`` bump: older releases would otherwise apply the ops without it.
@@ -30,6 +31,7 @@ from typing import (
     Optional,
     Pattern,
     Tuple,
+    TypeVar,
     Union,
 )
 
@@ -129,9 +131,11 @@ NonEmptyStr = Annotated[str, Field(strict=True, min_length=1)]
 GitSha = Annotated[str, Field(strict=True, pattern=r"^[0-9a-f]{7,40}$")]
 RepoName = Annotated[str, Field(strict=True, pattern=r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")]
 PositiveInt = Annotated[int, Field(strict=True, gt=0)]
-# the error type and message of an explicit null where Galaxy reads the key as absent
+# the error type of an explicit null, and its message where Galaxy reads the key as absent
 NULL_VALUE = "null_value"
 NULL_MESSAGE = "Input is null; leave the key out"
+# the message of a null entry of a list or mapping (same error type)
+NULL_ENTRY_MESSAGE = "Input is null; leave the entry out"
 
 _OPS_ONLY_FIELDS = frozenset(
     {
@@ -143,6 +147,20 @@ _OPS_ONLY_FIELDS = frozenset(
         "script_sha256",
     }
 )
+
+
+_T = TypeVar("_T")
+
+
+def _refuse_null_entry(value: Any) -> Any:
+    if value is None:
+        raise PydanticCustomError(NULL_VALUE, NULL_ENTRY_MESSAGE)
+    return value
+
+
+# An entry of a list or mapping in a collection's file (``List[Entry[UpstreamRef]]``): null fails at the entry's own
+# location with ``NULL_ENTRY_MESSAGE``, whatever the entry's type, and isn't left out like a wrongly typed entry.
+Entry = Annotated[_T, BeforeValidator(_refuse_null_entry)]
 
 
 def level_index(level: ReproducibilityLevel) -> int:
@@ -188,6 +206,7 @@ class FormatModel(BaseModel):
 
     An optional key is left out or given a value: an explicit null on a field with a default fails with
     ``NULL_MESSAGE``, unless the field is ``nullable``. A null on a required field fails as a value of the wrong type.
+    The entries of list and mapping fields are ``Entry``: a null entry fails with ``NULL_ENTRY_MESSAGE``.
     So a plain ``model_dump()``, which writes absent optional fields as null, doesn't validate back: dump with
     ``exclude_none=True`` for the form a file writes.
     """
@@ -237,10 +256,13 @@ class _MetadataModel(FormatModel):
             if get_origin(cls.model_fields[name].annotation) is not list:
                 data[name] = _known_value(value, known, fallback, f"{where}{name}", ignored)
             elif isinstance(value, list):
+                # a value read twice is listed once, except in a list holding a null, whose entries keep their
+                # indexes so that the null fails at its own
+                keep_indexes = None in value
                 values: List[Any] = []
                 for i, item in enumerate(value):
                     read = _known_value(item, known, fallback, f"{where}{name}[{i}]", ignored)
-                    if read not in values:
+                    if keep_indexes or read not in values:
                         values.append(read)
                 data[name] = values
         return data
@@ -262,7 +284,7 @@ class _MetadataFile(_MetadataModel):
 
     # fields whose value is left out, as if absent, when it fails validation
     droppable: ClassVar[FrozenSet[str]] = frozenset()
-    # list or mapping fields whose entries are left out one by one when they fail validation
+    # list or mapping fields whose entries are left out one by one when they fail validation (a null entry fails)
     droppable_entries: ClassVar[FrozenSet[str]] = frozenset()
 
     _ignored: List[str] = PrivateAttr(default_factory=list)
@@ -654,9 +676,9 @@ class PatchFile(_MetadataFile):
     kind: FileKind
     # the upstream PRs the file follows, for reference; a fix the collection authored, or an advisory no upstream
     # change addresses, has none
-    upstream: List[UpstreamRef] = Field(default_factory=list)
+    upstream: List[Entry[UpstreamRef]] = Field(default_factory=list)
     needed_from: Optional[NeededFrom] = None
-    galaxy_change: Optional[List[GalaxyChange]] = Field(default=None, min_length=1)
+    galaxy_change: Optional[List[Entry[GalaxyChange]]] = Field(default=None, min_length=1)
     reproducibility: Optional[ReproducibilityLevel] = None
     reproducibility_doc: Optional[StrictStr] = None
     reproducibility_reason: Optional[StrictStr] = None
@@ -664,10 +686,10 @@ class PatchFile(_MetadataFile):
     fixes: Any = None
     # the installed script the ops are written for; a missing or different script makes every unit a mismatch
     script_sha256: Optional[ScriptGuard] = None
-    ops: Optional[List[PatchOp]] = Field(default=None, min_length=1)
+    ops: Optional[List[Entry[PatchOp]]] = Field(default=None, min_length=1)
     # what must be absent from, or present in, the loaded tool; a security file with ops or a mixed file with
     # security ops only
-    checks: Optional[List[PatchCheck]] = Field(default=None, min_length=1)
+    checks: Optional[List[Entry[PatchCheck]]] = Field(default=None, min_length=1)
     advisory: Optional[Advisory] = None
     # the collection's own metadata: any mapping with string keys, its contents unvalidated like fixes; not acted on
     provenance: Optional[Dict[str, Any]] = None
@@ -793,7 +815,7 @@ class PatchFile(_MetadataFile):
             raise ValueError(f"changes_requirements must be {touches} for these ops")
 
 
-_CHECK_LIST: TypeAdapter[List[PatchCheck]] = TypeAdapter(Annotated[List[PatchCheck], Field(min_length=1)])
+_CHECK_LIST: TypeAdapter[List[PatchCheck]] = TypeAdapter(Annotated[List[Entry[PatchCheck]], Field(min_length=1)])
 
 
 def standalone_checks(data: Any) -> Optional[List[PatchCheck]]:
@@ -824,7 +846,7 @@ class CodeEntry(_MetadataModel):
     message: StrictStr
     # a code without a link says url: null (the collection's lint asks for the key)
     url: Optional[StrictStr] = None
-    actions: List[AdvisoryAction]
+    actions: List[Entry[AdvisoryAction]]
 
     nullable = frozenset({"url"})
 
@@ -837,7 +859,7 @@ class CodeEntry(_MetadataModel):
 
 class CodesFile(_MetadataFile):
     format_version: StrictFormatVersion
-    codes: Dict[str, CodeEntry]
+    codes: Dict[str, Entry[CodeEntry]]
 
     # an entry that fails validation is left out; its advisories show without a level or message
     droppable_entries = frozenset({"codes"})
