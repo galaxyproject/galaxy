@@ -136,6 +136,6 @@ onMounted(() => {
     display: flex;
     flex: 1 1 auto;
     flex-direction: column;
-    min-height: 0;
+    min-height: 15rem;
 }
 </style>
