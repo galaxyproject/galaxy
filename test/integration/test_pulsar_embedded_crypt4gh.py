@@ -40,6 +40,7 @@ def _pulsar_job_config(recryptor_url: str, environment: dict[str, Any], runner: 
             },
         },
         "tools": [{"id": "__DATA_FETCH__", "environment": "local"}],
+        # Only applies to grants of key services not reporting their minimum.
         "limits": [{"type": "walltime", "value": "48:00:00"}],
     }
 

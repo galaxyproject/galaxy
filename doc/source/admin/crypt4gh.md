@@ -363,15 +363,10 @@ execution:
       crypt4gh_recryptor_ca_cert: /etc/galaxy/recryptor-ca.pem
       crypt4gh_recryptor_client_cert: /etc/galaxy/recryptor-client.pem
       crypt4gh_recryptor_client_key: /etc/galaxy/recryptor-client-key.pem
-limits:
-  - type: walltime
-    value: "24:00:00"
 ```
 
-Galaxy refuses to start a protected job when one of its grants expires within the
-job's maximum run time plus a day, so configure a walltime limit matching what
-your destinations allow, and well below the compute keypairs' lifetime (see
-[Lifetimes](#lifetimes)).
+How long protected jobs may queue and run is set on the compute service, not in
+Galaxy, see [Lifetimes](#lifetimes).
 
 Jobs are refused when the destination doesn't meet these requirements, with a
 message asking the user to contact the administrator. Jobs that don't decrypt
@@ -379,10 +374,9 @@ anything are not affected.
 
 ### Compute service
 
-Use a version of the recryptor service that includes
-[crypt4gh-recryptor-service#4](https://github.com/elixir-europe/crypt4gh-recryptor-service/pull/4),
-from its `main` branch until it is released. Its compute mode serves the routes on
-two HTTPS listeners, for different callers:
+Use version 0.10.0 or later of the recryptor service, for both the compute
+service and the users' services. Its compute mode serves the routes on two HTTPS
+listeners, for different callers:
 
 | Route                              | Listener                                                         | Called by                      | Must be reachable from |
 | ---------------------------------- | ---------------------------------------------------------------- | ------------------------------ | ---------------------- |
@@ -416,22 +410,29 @@ service's certificate, which the service creates with
 
 ## Lifetimes
 
-- The compute service issues compute keypairs valid for 7 days, and refuses to
-  use them within 1 day of their expiration.
-- Users can't authorize datasets with compute keypairs that jobs couldn't use,
-  i.e. expiring within the margin below.
-- A grant is only usable by a job if it is still valid, at dispatch, for 1 day
-  plus the configured walltime limit plus 1 hour. Outputs are encrypted after the
-  tool ran, so the compute service must still accept the key then. Time spent
-  queued on the cluster isn't counted, keep it within that hour.
-  With 7-day keypairs and a 48-hour walltime, a dataset can be used in jobs for
-  about 4 days after it was authorized. Destinations with a walltime over about
-  6 days can't run jobs decrypting data at all.
-- Users authorize datasets again once their grant expires. The key icon shows
-  until when jobs can use a dataset, i.e. the grant's expiration minus that
-  margin; tools are refused when requested after that.
+- The compute service issues compute keypairs valid for `keys.lifetime_secs`
+  (7 days by default). It starts no job with a keypair that expires within
+  `keys.min_remaining_secs` (1 day by default), and encrypts the outputs of
+  started jobs until the keypair expires.
+- So `keys.min_remaining_secs` must cover the longest protected job, including
+  the time it queues on the cluster. A job still running when its keypair
+  expires fails, and its outputs are removed. Galaxy's `walltime` limit doesn't
+  help here: only the `local`, `drmaa` and `pbs` runners apply it, Pulsar
+  doesn't.
+- When users authorize a dataset, Galaxy stores the minimum the compute service
+  reported with the grant. Jobs can use the grant until less than that minimum
+  is left before the keypair expires. The key icon shows until when, and tools
+  requested later are refused. Authorizing the dataset again then gets a new
+  keypair: the compute service issues one when less than its minimum is left.
 - Outputs of a job are granted with the compute keypair expiring last among the
-  job's inputs.
+  job's inputs, and the minimum stored with that input's grant.
+- If you increase `keys.min_remaining_secs`, grants stored before keep the
+  earlier value. Until users authorize those datasets again, their jobs may be
+  refused by the compute service before the tool runs, with a message asking to
+  authorize the dataset again.
+- User services before 0.10.0 don't report the minimum. Galaxy then stops
+  using their grants 1 day plus the `walltime` limit plus 1 hour before they
+  expire.
 
 ## Supported tools and outputs
 

@@ -31,7 +31,6 @@ from galaxy.job_execution.protection.outputs import SIDECAR_FILE
 from galaxy.job_execution.protection.stage import CLEANUP_FAILURE_FILE
 from galaxy.managers.dataset_protection import (
     _can_decrypt_inputs,
-    _extra_files_expire,
     DatasetProtectionManager,
     JOB_TTL_MARGIN,
     KEY_SERVICE_EXPIRY_MARGIN,
@@ -60,8 +59,8 @@ def _header(*packets: bytes) -> bytes:
     return header
 
 
-# Of a server without a walltime limit.
-JOB_MARGIN = KEY_SERVICE_EXPIRY_MARGIN + JOB_TTL_MARGIN
+# For key services not reporting their minimum, on a server without a walltime limit.
+FALLBACK_MARGIN = KEY_SERVICE_EXPIRY_MARGIN + JOB_TTL_MARGIN
 
 
 def _payload(**overrides) -> Crypt4GHGrantPayload:
@@ -77,7 +76,7 @@ def _payload(**overrides) -> Crypt4GHGrantPayload:
 
 def test_valid_grant_is_stored_as_naive_utc():
     expiration = datetime.now(timezone(timedelta(hours=2))) + timedelta(days=6)
-    record = validate_crypt4gh_grant(_payload(crypt4gh_compute_keypair_expiration_date=expiration), JOB_MARGIN)
+    record = validate_crypt4gh_grant(_payload(crypt4gh_compute_keypair_expiration_date=expiration), FALLBACK_MARGIN)
     assert record.key_ref == "cnk:0123456789abcdef"
     assert record.expires_at.tzinfo is None
     assert record.expires_at == expiration.astimezone(UTC).replace(tzinfo=None)
@@ -98,14 +97,31 @@ def test_valid_grant_is_stored_as_naive_utc():
 )
 def test_invalid_grants_are_rejected(overrides):
     with pytest.raises(RequestParameterInvalidException):
-        validate_crypt4gh_grant(_payload(**overrides), JOB_MARGIN)
+        validate_crypt4gh_grant(_payload(**overrides), FALLBACK_MARGIN)
 
 
-def test_keypairs_expiring_before_a_job_could_finish_are_rejected():
+def test_keypairs_of_key_services_without_minimum_expiring_before_a_job_could_finish_are_rejected():
     # Accepted by the key service for another day, but not until a job hitting a 48h walltime ends.
     payload = _payload(crypt4gh_compute_keypair_expiration_date=datetime.now(UTC) + timedelta(hours=60))
-    with pytest.raises(RequestParameterInvalidException, match="expires before a job using it could finish"):
-        validate_crypt4gh_grant(payload, _manager(walltime=timedelta(hours=48)).job_margin)
+    with pytest.raises(RequestParameterInvalidException, match="expires too soon for jobs to use it"):
+        validate_crypt4gh_grant(payload, _manager(walltime=timedelta(hours=48)).fallback_margin)
+
+
+def test_keypairs_of_key_services_reporting_their_minimum_are_only_checked_for_expiry():
+    # The key service hands out a new keypair once less than its minimum is left.
+    expiration = datetime.now(UTC) + timedelta(hours=20)
+    payload = _payload(
+        crypt4gh_compute_keypair_expiration_date=expiration, crypt4gh_compute_keypair_min_remaining_secs=86400
+    )
+    record = validate_crypt4gh_grant(payload, _manager(walltime=timedelta(hours=48)).fallback_margin)
+    assert record.expires_at == expiration.replace(tzinfo=None)
+    assert record.grant_data.min_remaining_secs == 86400
+
+
+@pytest.mark.parametrize("min_remaining_secs", [-1, 32 * 86400])
+def test_minimums_out_of_range_are_rejected(min_remaining_secs):
+    with pytest.raises(ValidationError):
+        _payload(crypt4gh_compute_keypair_min_remaining_secs=min_remaining_secs)
 
 
 def test_expiration_dates_without_timezone_are_rejected():
@@ -158,6 +174,10 @@ class _FakeOutput:
     def metadata_file_types(self):
         return metadata_file_names(self.datatype)
 
+    @property
+    def dataset_id(self):
+        return self.dataset.id
+
     def extra_files_path_exists(self):
         return self.dataset.extra_files_path_exists()
 
@@ -167,6 +187,7 @@ def _manager(walltime=None):
         cast(GalaxyAppConfiguration, Bunch(crypt4gh_enabled=True)), mock.MagicMock(), walltime
     )
     manager.get_grant = mock.MagicMock(return_value=None)  # type: ignore[method-assign]
+    manager.get_grants = mock.MagicMock(return_value=[])  # type: ignore[method-assign]
     return manager
 
 
@@ -201,10 +222,12 @@ def test_decrypted_inputs_have_the_datatype_of_their_plaintext(tmp_path, ext, in
     assert protected_input.primary.staged_path == str(tmp_path / "1" / f"plaintext.{inner_ext}")
 
 
-def _job(*outputs):
+def _job(*outputs, inputs=()):
     return Bunch(
         id=5,
         user=Bunch(id=1),
+        input_datasets=[Bunch(dataset=input) for input in inputs],
+        input_library_datasets=[],
         output_datasets=[Bunch(dataset=output) for output in outputs],
         output_library_datasets=[],
         output_dataset_collection_instances=[],
@@ -275,6 +298,60 @@ def test_finish_job_records_grants_for_protected_outputs(tmp_path):
     assert grant.grant_data == {"compute_header": "compute", "extra_files": {}}
     assert grant.source == "job:5"
     assert not output.dataset.purged
+
+
+def _stored_grants(*grants):
+    """Stands in for the grants table: ``get_grants`` of the grants on the given datasets with the keypair."""
+    return lambda user, dataset_ids, key_ref: [
+        grant for grant in grants if grant.dataset_id in dataset_ids and grant.key_ref == key_ref
+    ]
+
+
+@pytest.mark.parametrize(
+    "input_grants,min_remaining_secs",
+    [
+        ([("cnk:1", 3600)], 3600),
+        ([("cnk:1", None), ("cnk:1", 3600)], 3600),
+        ([("cnk:other", 3600)], None),
+    ],
+    ids=["input_with_the_output_keypair", "inputs_without_and_with_a_minimum", "inputs_with_other_keypairs"],
+)
+def test_output_grants_keep_the_minimum_of_the_input_grants_with_their_keypair(
+    tmp_path, input_grants, min_remaining_secs
+):
+    output, record = _protected_output(tmp_path)
+    # Encrypted to the keypair of an input, whose extra files keep the job's keypair.
+    record["compute_header"] = None
+    record["extra_files"] = {"part.txt": "extra header"}
+    _write_sidecar(str(tmp_path), {str(output.dataset.uuid): record})
+    inputs = []
+    grants = []
+    for i, (key_ref, minimum) in enumerate(input_grants):
+        encrypted_input, _ = _protected_output(tmp_path, f"input_{i}.dat")
+        encrypted_input.dataset.id = 10 + i
+        inputs.append(encrypted_input)
+        grant_data = (
+            {"compute_header": "compute"}
+            if minimum is None
+            else {"compute_header": "compute", "min_remaining_secs": minimum}
+        )
+        grants.append(
+            DatasetProtectionGrant(
+                dataset_id=encrypted_input.dataset_id,
+                key_ref=key_ref,
+                expires_at=datetime(2099, 10, 14, 12),
+                grant_data=grant_data,
+            )
+        )
+    manager = _manager()
+    manager.get_grants = mock.MagicMock(side_effect=_stored_grants(*grants))
+
+    with mock.patch("galaxy.managers.dataset_protection.DatasetProtectionGrant", Bunch):
+        assert manager.finish_job(_job(output, inputs=inputs), str(tmp_path)) is None
+
+    grant_data = manager.sa_session.add.call_args.args[0].grant_data
+    assert grant_data.get("min_remaining_secs") == min_remaining_secs
+    assert grant_data["extra_files_key"].get("min_remaining_secs") == min_remaining_secs
 
 
 def test_finish_job_reads_utc_expiration_dates(tmp_path):
@@ -564,20 +641,28 @@ def test_renewing_a_grant_keeps_extra_files_and_metadata_files_of_job_outputs(tm
             "compute_header": "job header",
             "extra_files": {"part.txt": "extra header"},
             "metadata_files": {"bam_index": "index header"},
+            "min_remaining_secs": 3600,
         },
     )
     manager.get_grant = mock.MagicMock(return_value=grant)
     output = _FakeOutput(str(tmp_path / "output.dat"))
 
-    manager.register_user_grant(cast(User, Bunch(id=1)), cast(DatasetInstance, output), _payload())
+    manager.register_user_grant(
+        cast(User, Bunch(id=1)),
+        cast(DatasetInstance, output),
+        _payload(crypt4gh_compute_keypair_min_remaining_secs=7200),
+    )
 
     assert grant.key_ref == "cnk:0123456789abcdef"
+    assert grant.grant_data["min_remaining_secs"] == 7200
     assert grant.grant_data["extra_files"] == {"part.txt": "extra header"}
     assert grant.grant_data["metadata_files"] == {"bam_index": "index header"}
     # Extra files and metadata files stay encrypted to the job's compute keypair, the user only authorized the primary file again.
-    assert grant.grant_data["extra_files_key"] == {"key_ref": "cnk:job", "expires_at": job_expiration.isoformat()}
-    assert not _extra_files_expire(grant, timedelta(days=1))
-    assert _extra_files_expire(grant, timedelta(days=4))
+    assert grant.grant_data["extra_files_key"] == {
+        "key_ref": "cnk:job",
+        "expires_at": job_expiration.isoformat(),
+        "min_remaining_secs": 3600,
+    }
 
 
 def test_concurrent_authorizations_replace_the_grant(tmp_path):
@@ -792,7 +877,7 @@ def test_users_who_cant_decrypt_the_dataset_keep_its_conversions(tmp_path):
     assert not association.deleted
 
 
-def test_grant_status_shows_until_when_jobs_can_use_the_grant(tmp_path):
+def test_grant_status_shows_until_when_jobs_can_use_grants_without_minimum(tmp_path):
     output, _ = _protected_output(tmp_path)
     expires_at = datetime(2099, 10, 14, 12)
     grant = DatasetProtectionGrant(key_ref="cnk:1", expires_at=expires_at, grant_data={"compute_header": "compute"})
@@ -814,7 +899,56 @@ def test_grant_status_shows_until_when_jobs_can_use_the_grant(tmp_path):
     assert status.expires_at == job_expiration - timedelta(days=3, hours=1)
 
 
-def test_grants_expiring_before_a_job_can_end_are_refused_when_requested(tmp_path):
+@pytest.mark.parametrize(
+    "min_remaining,ready",
+    [(timedelta(days=1), True), (timedelta(days=2), False)],
+    ids=["minimum_left", "less_than_the_minimum_left"],
+)
+def test_grants_with_a_minimum_are_usable_until_less_than_it_is_left(tmp_path, min_remaining, ready):
+    output, _ = _protected_output(tmp_path)
+    expires_at = (datetime.now(UTC) + timedelta(hours=30)).replace(tzinfo=None)
+    grant = DatasetProtectionGrant(
+        key_ref="cnk:1",
+        expires_at=expires_at,
+        grant_data={"compute_header": "compute", "min_remaining_secs": int(min_remaining.total_seconds())},
+    )
+    # The walltime only matters for grants without a minimum.
+    manager = _manager(walltime=timedelta(hours=48))
+    manager.get_grant = mock.MagicMock(return_value=grant)
+
+    status = manager.grant_status(cast(User, Bunch(id=1)), cast(DatasetInstance, output))
+
+    assert status.ready is ready
+    assert status.expires_at == (expires_at - min_remaining if ready else None)
+
+
+def test_extra_files_are_usable_until_less_than_the_minimum_of_their_keypair_is_left(tmp_path):
+    output, _ = _protected_output(tmp_path)
+    expires_at = datetime(2099, 10, 14, 12)
+    job_expiration = datetime(2099, 10, 10, 12)
+    grant = DatasetProtectionGrant(
+        key_ref="cnk:user",
+        expires_at=expires_at,
+        grant_data={
+            "compute_header": "compute",
+            "min_remaining_secs": 86400,
+            "extra_files": {"part.txt": "job header"},
+            "extra_files_key": {
+                "key_ref": "cnk:job",
+                "expires_at": job_expiration.isoformat(),
+                "min_remaining_secs": 3600,
+            },
+        },
+    )
+    manager = _manager()
+    manager.get_grant = mock.MagicMock(return_value=grant)
+
+    status = manager.grant_status(cast(User, Bunch(id=1)), cast(DatasetInstance, output))
+
+    assert status.expires_at == job_expiration - timedelta(hours=1)
+
+
+def test_grants_without_minimum_expiring_before_a_job_can_end_are_refused_when_requested(tmp_path):
     output, _ = _protected_output(tmp_path)
     # The key service still accepts it, but not anymore when a job hitting the walltime ends.
     expires_at = (datetime.now(UTC) + timedelta(hours=30)).replace(tzinfo=None)

@@ -110,6 +110,7 @@ class BaseCrypt4GHExecutionIntegrationTestCase(integration_util.IntegrationTestC
         self.workflow_populator = WorkflowPopulator(self.galaxy_interactor)
         self.service.requests.clear()
         self.service.failures.clear()
+        self.service.min_remaining = MockRecryptorService.min_remaining
         self.user = generate_keypair()
 
     def _upload_encrypted(
@@ -147,6 +148,7 @@ class BaseCrypt4GHExecutionIntegrationTestCase(integration_util.IntegrationTestC
             "crypt4gh_compute_header": recrypted["crypt4gh_header"],
             "crypt4gh_compute_keypair_id": recrypted["crypt4gh_compute_keypair_id"],
             "crypt4gh_compute_keypair_expiration_date": recrypted["crypt4gh_compute_keypair_expiration_date"],
+            "crypt4gh_compute_keypair_min_remaining_secs": recrypted["crypt4gh_compute_keypair_min_remaining_secs"],
         }
         response = self._put(f"datasets/{dataset_id}/protection", payload, json=True)
         self._assert_status_code_is(response, status_code)
@@ -264,7 +266,7 @@ class TestCrypt4GHExecutionIntegration(BaseCrypt4GHExecutionIntegrationTestCase)
         super().handle_galaxy_config_kwds(config)
         # Protected jobs must remove their working directory anyway.
         config["cleanup_job"] = "never"
-        # Outputs are encrypted once a job ran, the compute key must outlive the longest possible job.
+        # Only applies to grants of key services not reporting their minimum.
         config["job_config"] = cls._job_config(limits=[{"type": "walltime", "value": "48:00:00"}])
 
     def test_authorized_job_outputs_are_encrypted_for_the_user(self, history_id):
@@ -755,12 +757,36 @@ steps:
                 self._assert_status_code_is(response, 400)
         assert self.service.requests == []
 
-    def test_keypair_expiring_before_a_job_could_finish_is_refused_when_authorizing(self, history_id):
+    def test_keypair_meeting_the_key_service_minimum_is_used_whatever_the_walltime(self, history_id):
+        dataset, encrypted = self._upload_encrypted(history_id, PLAINTEXT_1)
+        # Expires before a job hitting the 48h walltime would end, the key service recrypts outputs until it expires.
+        self._authorize(dataset["id"], encrypted, expires_in=timedelta(hours=30))
+
+        job, output = self._wait_for_job(history_id, self._run_cat(history_id, dataset))
+
+        assert job["state"] == "ok", job
+        assert self._decrypted_content(history_id, output) == PLAINTEXT_1
+        assert self._ready(output["id"])
+
+    def test_jobs_fail_before_the_tool_runs_once_less_than_the_key_service_minimum_is_left(self, history_id):
+        dataset, encrypted = self._upload_encrypted(history_id, PLAINTEXT_1)
+        self._authorize(dataset["id"], encrypted, expires_in=timedelta(hours=30))
+        # E.g. the administrator raised it after the user authorized the dataset.
+        self.service.min_remaining = timedelta(days=2)
+
+        job, output = self._wait_for_job(history_id, self._run_cat(history_id, dataset))
+
+        assert job["state"] == "error"
+        assert "The compute key of this dataset has expired or expires too soon" in output["misc_info"]
+        assert self.service.routes_called() == ["recrypt_header_to_job_key"]
+
+    def test_keypair_of_a_key_service_without_minimum_expiring_before_a_job_could_finish_is_refused(self, history_id):
+        self.service.min_remaining = None
         dataset, encrypted = self._upload_encrypted(history_id, PLAINTEXT_1)
         # Accepted by the key service right now, but expires before a job hitting the 48h walltime would be done.
         response = self._authorize(dataset["id"], encrypted, expires_in=timedelta(hours=30), status_code=400)
 
-        assert "expires before a job using it could finish" in response.json()["err_msg"]
+        assert "expires too soon for jobs to use it" in response.json()["err_msg"]
         response = self._run_cat(history_id, dataset)
         self._assert_status_code_is(response, 400)
         assert "not authorized to decrypt" in response.json()["err_msg"]

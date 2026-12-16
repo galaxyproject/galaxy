@@ -79,6 +79,7 @@ from galaxy.schema.dataset_protection import (
     Crypt4GHGrantPayload,
     DatasetProtectionStatus,
     KeyExpirationDate,
+    MAX_GRANT_LIFETIME,
 )
 from galaxy.tool_util_models.tool_source import FileSourceConfigFile
 from galaxy.tools.parameters import visit_input_values
@@ -108,13 +109,11 @@ GRANT_SOURCE_USER = "user"
 # Tool types that run a plain command line on the compute host. Others (interactive tools,
 # data managers, expression tools, ...) would expose decrypted data outside of the job.
 PROTECTED_TOOL_TYPES = ("default",)
-# Outputs are encrypted after the tool ran, the compute key must outlive the job.
-JOB_TTL_MARGIN = timedelta(hours=1)
-# Grants closer than this to their expiration can no longer be used by the key service:
-# crypt4gh-recryptor-service refuses compute keypairs expiring within a day.
+# For grants of key services not reporting their minimum (crypt4gh-recryptor-service before 0.10.0):
+# they refuse compute keypairs expiring within a day also while the outputs are encrypted, after the
+# tool ran, so the keypair must outlive the job by that day.
 KEY_SERVICE_EXPIRY_MARGIN = timedelta(days=1)
-# The key service issues keypairs valid for 7 days, anything far beyond is not a real expiration.
-MAX_GRANT_LIFETIME = timedelta(days=31)
+JOB_TTL_MARGIN = timedelta(hours=1)
 
 
 class ExtraFilesKey(BaseModel):
@@ -122,11 +121,15 @@ class ExtraFilesKey(BaseModel):
 
     key_ref: str
     expires_at: datetime
+    min_remaining_secs: int | None = None
 
 
 class Crypt4GHGrantData(BaseModel):
     """The ``grant_data`` of Crypt4GH grants. Headers are bearer capabilities."""
 
+    # How long before its expiration the compute service stops starting jobs with the grant's keypair, from
+    # the user's authorization. Unknown with key services that don't report it.
+    min_remaining_secs: int | None = None
     # Header of the primary file encrypted to the grant's compute keypair. Missing for job outputs
     # copying an encrypted input, until the user authorizes them.
     compute_header: str | None = None
@@ -147,12 +150,33 @@ def _grant_data(grant: DatasetProtectionGrant) -> Crypt4GHGrantData:
 
 def _job_files_key(grant: DatasetProtectionGrant) -> ExtraFilesKey:
     """The compute keypair of the extra files and metadata files of the dataset of ``grant``."""
-    return _grant_data(grant).extra_files_key or ExtraFilesKey(key_ref=grant.key_ref, expires_at=grant.expires_at)
+    grant_data = _grant_data(grant)
+    return grant_data.extra_files_key or ExtraFilesKey(
+        key_ref=grant.key_ref, expires_at=grant.expires_at, min_remaining_secs=grant_data.min_remaining_secs
+    )
+
+
+def _usable_until(expires_at: datetime, min_remaining_secs: int | None, fallback_margin: timedelta) -> datetime:
+    """Until when new jobs can use a compute keypair.
+
+    The compute service refuses to start jobs with keypairs expiring within its minimum, which covers
+    the time jobs queue and run. ``fallback_margin`` applies when the minimum is unknown.
+    """
+    margin = fallback_margin if min_remaining_secs is None else timedelta(seconds=min_remaining_secs)
+    return expires_at - margin
+
+
+def _key_usable_until(key: ExtraFilesKey, fallback_margin: timedelta) -> datetime:
+    return _usable_until(key.expires_at, key.min_remaining_secs, fallback_margin)
+
+
+def _grant_usable_until(grant: DatasetProtectionGrant, fallback_margin: timedelta) -> datetime:
+    return _usable_until(grant.expires_at, _grant_data(grant).min_remaining_secs, fallback_margin)
 
 
 def _set_grant_data(grant: DatasetProtectionGrant, grant_data: Crypt4GHGrantData) -> None:
-    # Only what was set, the stored data stays as small as it was.
-    grant.grant_data = grant_data.model_dump(mode="json", exclude_unset=True)
+    # Only what was set and known, the stored data stays as small as it was.
+    grant.grant_data = grant_data.model_dump(mode="json", exclude_unset=True, exclude_none=True)
 
 
 def _can_decrypt_inputs(tool: "Tool") -> bool:
@@ -225,25 +249,27 @@ def _outputs_in_directory(job: Job, compute_environment: "ComputeEnvironment", d
     return True
 
 
-def _extra_files_expiration(grant: DatasetProtectionGrant) -> datetime | None:
-    """Expiration of the compute keypair of extra files kept from an earlier grant, if any."""
+def _extra_files_usable_until(grant: DatasetProtectionGrant, fallback_margin: timedelta) -> datetime | None:
+    """Until when new jobs can use the compute keypair of extra files kept from an earlier grant, if any."""
     grant_data = _grant_data(grant)
     if not grant_data.extra_files_key or not grant_data.extra_files:
         return None
-    return grant_data.extra_files_key.expires_at
+    return _key_usable_until(grant_data.extra_files_key, fallback_margin)
 
 
-def _extra_files_expire(grant: DatasetProtectionGrant, margin: timedelta) -> bool:
-    """Whether extra files kept from an earlier grant use a compute keypair expiring within ``margin``."""
-    expiration = _extra_files_expiration(grant)
-    return expiration is not None and expiration <= now() + margin
+def _extra_files_expire(grant: DatasetProtectionGrant, fallback_margin: timedelta) -> bool:
+    """Whether extra files kept from an earlier grant use a compute keypair new jobs can't use anymore."""
+    usable_until = _extra_files_usable_until(grant, fallback_margin)
+    return usable_until is not None and usable_until <= now()
 
 
 _ENCRYPTED_USE_HINT = "It can still be used as-is by tools taking Crypt4GH formats (e.g. c4gh) as input."
 
 
-def _grant_refusal(grant: DatasetProtectionGrant, dataset_instance: DatasetInstance, margin: timedelta) -> str | None:
-    """Why a usable grant still can't decrypt the dataset in a job finishing within ``margin``, if it can't."""
+def _grant_refusal(
+    grant: DatasetProtectionGrant, dataset_instance: DatasetInstance, fallback_margin: timedelta
+) -> str | None:
+    """Why a usable grant still can't decrypt the dataset in a new job, if it can't."""
     name = _shown_name(dataset_instance)
     if _grant_data(grant).copied_extra_files:
         return (
@@ -255,10 +281,10 @@ def _grant_refusal(grant: DatasetProtectionGrant, dataset_instance: DatasetInsta
             f"The extra files of dataset '{name}' were encrypted by a job of another user and can only be decrypted "
             f"in their jobs. {_ENCRYPTED_USE_HINT}"
         )
-    if _extra_files_expire(grant, margin):
+    if _extra_files_expire(grant, fallback_margin):
         return (
             f"The extra files of dataset '{name}' can't be decrypted anymore: their authorization comes from the job "
-            f"that created them, and it expires before this job can finish. {_ENCRYPTED_USE_HINT}"
+            f"that created them, and it expires too soon to start this job. {_ENCRYPTED_USE_HINT}"
         )
     return None
 
@@ -371,10 +397,11 @@ class GrantRecord:
         self.grant_data = grant_data
 
 
-def validate_crypt4gh_grant(payload: Crypt4GHGrantPayload, job_margin: timedelta) -> GrantRecord:
+def validate_crypt4gh_grant(payload: Crypt4GHGrantPayload, fallback_margin: timedelta) -> GrantRecord:
     """Check the compute header returned by the user's key service, and that jobs can use its keypair.
 
-    ``job_margin`` is how long before its expiration the keypair stops being usable by jobs.
+    ``fallback_margin`` is how long before its expiration the keypair stops being usable by jobs, for
+    key services that don't report it.
     """
     try:
         header = base64.b64decode(payload.crypt4gh_compute_header, validate=True)
@@ -388,14 +415,15 @@ def validate_crypt4gh_grant(payload: Crypt4GHGrantPayload, job_margin: timedelta
         raise RequestParameterInvalidException("crypt4gh_compute_header must contain only the Crypt4GH header.")
 
     expires_at = payload.crypt4gh_compute_keypair_expiration_date
+    min_remaining_secs = payload.crypt4gh_compute_keypair_min_remaining_secs
     current_time = now()
     if expires_at <= current_time:
         raise RequestParameterInvalidException("The compute keypair has already expired, recrypt the dataset.")
-    if expires_at <= current_time + job_margin:
-        # The key service would refuse to use it before a job could finish.
+    # Key services reporting their minimum hand out a new keypair once less than it is left.
+    if min_remaining_secs is None and expires_at <= current_time + fallback_margin:
         raise RequestParameterInvalidException(
-            "The compute keypair expires before a job using it could finish, jobs can't use it. Authorize the "
-            "dataset again, and contact your Galaxy administrator if this keeps happening."
+            "The compute keypair expires too soon for jobs to use it. Authorize the dataset again, and contact "
+            "your Galaxy administrator if this keeps happening."
         )
     if expires_at > current_time + MAX_GRANT_LIFETIME:
         raise RequestParameterInvalidException("crypt4gh_compute_keypair_expiration_date is too far in the future.")
@@ -403,7 +431,9 @@ def validate_crypt4gh_grant(payload: Crypt4GHGrantPayload, job_margin: timedelta
     return GrantRecord(
         key_ref=payload.crypt4gh_compute_keypair_id,
         expires_at=expires_at,
-        grant_data=Crypt4GHGrantData(compute_header=payload.crypt4gh_compute_header),
+        grant_data=Crypt4GHGrantData(
+            compute_header=payload.crypt4gh_compute_header, min_remaining_secs=min_remaining_secs
+        ),
     )
 
 
@@ -440,8 +470,9 @@ class DatasetProtectionManager:
     ):
         self.sa_session = sa_session
         self.enabled = bool(config.crypt4gh_enabled)
-        # Outputs are encrypted after the job ran, the key service must still accept the keypair then.
-        self.job_margin = KEY_SERVICE_EXPIRY_MARGIN + JOB_TTL_MARGIN + (walltime or timedelta(0))
+        # Without the minimum of the key service: outputs are encrypted after the job ran, and the key service
+        # must still accept the keypair then.
+        self.fallback_margin = KEY_SERVICE_EXPIRY_MARGIN + JOB_TTL_MARGIN + (walltime or timedelta(0))
 
     def job_policy(self, job: Job) -> JobProtectionPolicy:
         """The protection policy of ``job``, from the protection scheme recorded on it while preparing it.
@@ -462,6 +493,18 @@ class DatasetProtectionManager:
         stmt = select(DatasetProtectionGrant).filter_by(user_id=user.id, dataset_id=dataset.id, scheme=CRYPT4GH_SCHEME)
         return self.sa_session.scalars(stmt).one_or_none()
 
+    def get_grants(self, user: User, dataset_ids: Collection[int], key_ref: str) -> list[DatasetProtectionGrant]:
+        """The user's grants on the datasets ``dataset_ids`` with the compute keypair ``key_ref``."""
+        if not dataset_ids:
+            return []
+        stmt = select(DatasetProtectionGrant).filter(
+            DatasetProtectionGrant.user_id == user.id,
+            DatasetProtectionGrant.dataset_id.in_(dataset_ids),
+            DatasetProtectionGrant.scheme == CRYPT4GH_SCHEME,
+            DatasetProtectionGrant.key_ref == key_ref,
+        )
+        return list(self.sa_session.scalars(stmt))
+
     def _get_or_create_grant(self, user: User, dataset: Dataset) -> DatasetProtectionGrant:
         grant = self.get_grant(user, dataset)
         if grant is None:
@@ -470,12 +513,16 @@ class DatasetProtectionManager:
         return grant
 
     def get_usable_grant(self, user: User, dataset_instance: DatasetInstance) -> DatasetProtectionGrant | None:
-        """Return the user's grant on this dataset if the key service still accepts it when a job started now ends."""
+        """Return the user's grant on this dataset if the key service still starts jobs with it."""
         dataset = dataset_instance.dataset
         if not self.is_protected(dataset_instance) or dataset is None or dataset.purged:
             return None
         grant = self.get_grant(user, dataset)
-        if grant is None or grant.is_expired(self.job_margin) or _grant_data(grant).compute_header is None:
+        if (
+            grant is None
+            or _grant_usable_until(grant, self.fallback_margin) <= now()
+            or _grant_data(grant).compute_header is None
+        ):
             # Without a compute header, the user still has to authorize the primary file.
             return None
         return grant
@@ -526,7 +573,7 @@ class DatasetProtectionManager:
         dataset = dataset_instance.dataset
         if dataset is None or dataset.purged:
             raise RequestParameterInvalidException("Cannot grant access to a purged dataset.")
-        record = validate_crypt4gh_grant(payload, self.job_margin)
+        record = validate_crypt4gh_grant(payload, self.fallback_margin)
 
         try:
             self._store_user_grant(user, dataset, record)
@@ -630,9 +677,9 @@ class DatasetProtectionManager:
             if grant is None:
                 raise RequestParameterInvalidException(
                     f"Dataset '{_shown_name(dataset_instance)}' is encrypted and you are not authorized to decrypt it in jobs, "
-                    "or your authorization expires before this job could finish. Authorize the dataset (key icon)."
+                    "or your authorization expires too soon to start this job. Authorize the dataset (key icon)."
                 )
-            if refusal := _grant_refusal(grant, dataset_instance, self.job_margin):
+            if refusal := _grant_refusal(grant, dataset_instance, self.fallback_margin):
                 raise RequestParameterInvalidException(refusal)
 
     def authorize_job(
@@ -667,9 +714,9 @@ class DatasetProtectionManager:
             if grant is None:
                 raise ProtectionError(
                     f"You are not authorized to decrypt dataset '{_shown_name(dataset_instance)}', or your authorization "
-                    "expires before this job can finish. Authorize the dataset again (key icon) and rerun the job."
+                    "expires too soon to start this job. Authorize the dataset again (key icon) and rerun the job."
                 )
-            if refusal := _grant_refusal(grant, dataset_instance, self.job_margin):
+            if refusal := _grant_refusal(grant, dataset_instance, self.fallback_margin):
                 raise ProtectionError(refusal)
             grants.append(grant)
             protected_inputs.append(
@@ -757,7 +804,7 @@ class DatasetProtectionManager:
         names = dataset_instance.metadata_file_types
         key = _job_files_key(grant)
         stored: dict[str, ProtectedFile] = {}
-        if key.expires_at > now() + self.job_margin:
+        if _key_usable_until(key, self.fallback_margin) > now():
             for name, compute_header in _grant_data(grant).metadata_files.items():
                 if name in names and (metadata_file := dataset_instance.metadata.get(name)):
                     path = metadata_file.get_file_name()
@@ -918,20 +965,24 @@ class DatasetProtectionManager:
         protected: list[tuple[DatasetInstance, ProtectedOutput]],
     ) -> None:
         assert job.user
+        min_remaining_secs = self._input_min_remaining_secs(job, key_ref)
         for dataset_instance, record in protected:
             assert dataset_instance.dataset
             grant = self._get_or_create_grant(job.user, dataset_instance.dataset)
             grant.key_ref = key_ref
             grant.expires_at = expires_at
             grant_data = Crypt4GHGrantData(
-                extra_files={relpath: header for relpath, header in record.extra_files.items() if header}
+                extra_files={relpath: header for relpath, header in record.extra_files.items() if header},
+                min_remaining_secs=min_remaining_secs,
             )
             if record.compute_header:
                 grant_data.compute_header = record.compute_header
             elif grant_data.extra_files:
                 # The primary file copies an encrypted input, the user authorizes it as any other dataset
                 # and the extra files keep the job's compute keypair.
-                grant_data.extra_files_key = ExtraFilesKey(key_ref=key_ref, expires_at=expires_at)
+                grant_data.extra_files_key = ExtraFilesKey(
+                    key_ref=key_ref, expires_at=expires_at, min_remaining_secs=min_remaining_secs
+                )
             if copied := sorted(relpath for relpath, header in record.extra_files.items() if not header):
                 # Copies of encrypted inputs, their headers were never sealed to a compute key.
                 grant_data.copied_extra_files = copied
@@ -940,6 +991,24 @@ class DatasetProtectionManager:
             _set_grant_data(grant, grant_data)
             grant.source = f"job:{job.id}"
 
+    def _input_min_remaining_secs(self, job: Job, key_ref: str) -> int | None:
+        """The minimum of the keypair ``key_ref`` stored with the job user's grants on inputs using it.
+
+        Kept from the user's authorization, never taken from what the compute host reports.
+        """
+        assert job.user
+        associations: list[Any] = [*job.input_datasets, *job.input_library_datasets]
+        dataset_ids = {
+            association.dataset.dataset_id for association in associations if association.dataset is not None
+        }
+        minimums = [
+            minimum
+            for grant in self.get_grants(job.user, dataset_ids, key_ref)
+            if (minimum := _grant_data(grant).min_remaining_secs) is not None
+        ]
+        # Grants of the same keypair store the same minimum, unless the administrator changed it in between.
+        return max(minimums, default=None)
+
     def grant_status(self, user: User | None, dataset_instance: DatasetInstance) -> DatasetProtectionStatus:
         if not self.is_protected(dataset_instance):
             return DatasetProtectionStatus(protected=False)
@@ -947,9 +1016,11 @@ class DatasetProtectionManager:
         usable_until = None
         if grant:
             # Authorizing the dataset again doesn't renew the keypair of extra files kept from its job.
-            expirations = [grant.expires_at, _extra_files_expiration(grant)]
-            # The key service refuses keypairs close to their expiration already, and jobs need them until they end.
-            usable_until = min(e for e in expirations if e is not None) - self.job_margin
+            candidates = [
+                _grant_usable_until(grant, self.fallback_margin),
+                _extra_files_usable_until(grant, self.fallback_margin),
+            ]
+            usable_until = min(c for c in candidates if c is not None)
         return DatasetProtectionStatus(
             protected=True,
             scheme=CRYPT4GH_SCHEME,

@@ -64,7 +64,8 @@ RETRY_BACKOFF_SECONDS = 0.5
 
 ERROR_MESSAGES = {
     404: "The key service does not know the compute key of this dataset, authorize the dataset again.",
-    410: "The compute key of this dataset has expired, authorize the dataset again.",
+    # Also before the tool runs, for keypairs expiring too soon for a job to start, e.g. after queueing long.
+    410: "The compute key of this dataset has expired or expires too soon, authorize the dataset again.",
     422: "The key service could not open the header of this dataset, authorize the dataset again.",
 }
 

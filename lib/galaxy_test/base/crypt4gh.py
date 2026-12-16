@@ -99,7 +99,9 @@ class ComputeKeypair:
 
 @dataclass
 class MockRecryptorService:
-    expiry_margin: timedelta = timedelta(days=1)
+    # Keypairs expiring within it can't start jobs anymore. ``None`` emulates services before 0.10.0, which
+    # don't report it and refuse keypairs expiring within a day on every route.
+    min_remaining: timedelta | None = timedelta(days=1)
     keypairs: dict[str, ComputeKeypair] = field(default_factory=dict)
     requests: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
     # Routes answering with an error status, as {route: [status, ...]} consumed in order.
@@ -117,7 +119,7 @@ class MockRecryptorService:
         )
         return key_ref
 
-    def user_recrypt(self, encrypted: bytes, user: Keypair, key_ref: str) -> dict[str, str]:
+    def user_recrypt(self, encrypted: bytes, user: Keypair, key_ref: str) -> dict[str, Any]:
         """What the user-side service (Service A) returns for a dataset encrypted to ``user``."""
         compute = self.keypairs[key_ref]
         user_header, _ = split_header(encrypted)
@@ -126,6 +128,9 @@ class MockRecryptorService:
             "crypt4gh_header": base64.b64encode(compute_header).decode(),
             "crypt4gh_compute_keypair_id": key_ref,
             "crypt4gh_compute_keypair_expiration_date": compute.expires_at.isoformat(),
+            "crypt4gh_compute_keypair_min_remaining_secs": (
+                int(self.min_remaining.total_seconds()) if self.min_remaining is not None else None
+            ),
         }
 
     def handle(self, route: str, payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
@@ -135,7 +140,14 @@ class MockRecryptorService:
         compute = self.keypairs.get(payload.get("crypt4gh_compute_keypair_id", ""))
         if compute is None:
             return 404, {"detail": "Unknown crypt4gh_compute_keypair_id"}
-        if compute.expires_at - datetime.now(UTC) < self.expiry_margin:
+        if self.min_remaining is None:
+            refused_within = timedelta(days=1)
+        elif route == "recrypt_header_to_user_key":
+            # Outputs are recrypted until the keypair expires.
+            refused_within = timedelta(0)
+        else:
+            refused_within = self.min_remaining
+        if compute.expires_at - datetime.now(UTC) <= refused_within:
             return 410, {"detail": "Expired crypt4gh_compute_keypair_id"}
         if route == "recrypt_header_to_job_key":
             recipient = parse_public_pem(payload["crypt4gh_job_public_key"])
@@ -153,6 +165,8 @@ class MockRecryptorService:
             "crypt4gh_compute_keypair_id": payload["crypt4gh_compute_keypair_id"],
             "crypt4gh_compute_keypair_expiration_date": compute.expires_at.isoformat(),
         }
+        if self.min_remaining is not None:
+            response["crypt4gh_compute_keypair_min_remaining_secs"] = int(self.min_remaining.total_seconds())
         if route == "recrypt_header_to_job_key":
             response["crypt4gh_compute_public_key"] = compute.keypair.public_pem
         for omitted in self.omitted_fields:

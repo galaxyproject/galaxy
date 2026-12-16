@@ -11021,6 +11021,11 @@ export interface components {
              */
             crypt4gh_compute_keypair_id: string;
             /**
+             * Crypt4Gh Compute Keypair Min Remaining Secs
+             * @description How long before its expiration the compute service stops starting jobs with the compute keypair, as the user-side recryptor service reports it. Unknown with services that don't report it.
+             */
+            crypt4gh_compute_keypair_min_remaining_secs?: number | null;
+            /**
              * Scheme
              * @description The protection scheme of the dataset.
              * @constant
@@ -12376,7 +12381,7 @@ export interface components {
         DatasetProtectionStatus: {
             /**
              * Expires At
-             * @description Until when (UTC) the current user's grant can be used by jobs, if any. Jobs need it to stay valid for as long as they may run.
+             * @description Until when (UTC) the current user's grant can be used by new jobs, if any.
              */
             expires_at?: string | null;
             /**

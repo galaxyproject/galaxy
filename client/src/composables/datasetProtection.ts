@@ -15,6 +15,8 @@ interface RecryptServiceResponse {
     crypt4gh_header: string;
     crypt4gh_compute_keypair_id: string;
     crypt4gh_compute_keypair_expiration_date: string;
+    /** How long before its expiration the compute service stops starting jobs with the keypair, from 0.10.0 on. */
+    crypt4gh_compute_keypair_min_remaining_secs?: number | null;
 }
 
 const RECRYPT_SERVICE_PORT_PREFERENCE = "crypt4gh_recrypt_service|port";
@@ -143,6 +145,8 @@ export function useDatasetProtection(datasetId: Ref<string>, enabled: Ref<boolea
                     crypt4gh_compute_header: recrypted.crypt4gh_header,
                     crypt4gh_compute_keypair_id: recrypted.crypt4gh_compute_keypair_id,
                     crypt4gh_compute_keypair_expiration_date: recrypted.crypt4gh_compute_keypair_expiration_date,
+                    crypt4gh_compute_keypair_min_remaining_secs:
+                        recrypted.crypt4gh_compute_keypair_min_remaining_secs ?? null,
                 },
             });
             if (error) {

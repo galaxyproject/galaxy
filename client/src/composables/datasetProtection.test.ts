@@ -100,12 +100,20 @@ describe("useDatasetProtection", () => {
         expect(wrapper.find(".ready").text()).toBe("none");
     });
 
-    it("registers the recryptor service result as a grant", async () => {
+    it.each([
+        {
+            service: "reporting its minimum",
+            reportedMinimum: { crypt4gh_compute_keypair_min_remaining_secs: 86400 },
+            minimum: 86400,
+        },
+        { service: "not reporting its minimum", reportedMinimum: {}, minimum: null },
+    ])("registers the result of a recryptor service $service as a grant", async ({ reportedMinimum, minimum }) => {
         vi.mocked(axios.post).mockResolvedValue({
             data: {
                 crypt4gh_header: "compute-header",
                 crypt4gh_compute_keypair_id: "cnk:1234",
                 crypt4gh_compute_keypair_expiration_date: "2026-10-10T12:00:00+00:00",
+                ...reportedMinimum,
             },
         });
         const wrapper = mountWithProtection(true, JSON.stringify({ "crypt4gh_recrypt_service|port": "9000" }));
@@ -123,6 +131,7 @@ describe("useDatasetProtection", () => {
                 crypt4gh_compute_header: "compute-header",
                 crypt4gh_compute_keypair_id: "cnk:1234",
                 crypt4gh_compute_keypair_expiration_date: "2026-10-10T12:00:00+00:00",
+                crypt4gh_compute_keypair_min_remaining_secs: minimum,
             },
         ]);
         expect(wrapper.find(".ready").text()).toBe("true");

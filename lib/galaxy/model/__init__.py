@@ -13859,9 +13859,6 @@ class DatasetProtectionGrant(Base):
     user: Mapped["User"] = relationship()
     dataset: Mapped["Dataset"] = relationship(back_populates="protection_grants")
 
-    def is_expired(self, margin: timedelta = timedelta(0)) -> bool:
-        return self.expires_at <= now() + margin
-
 
 class UserCredentials(Base):
     """

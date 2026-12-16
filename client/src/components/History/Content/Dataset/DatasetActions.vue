@@ -95,7 +95,7 @@ const authorizeComputeTitle = computed(() => {
     }
     const expiresAt = protectionStatus.value?.ready ? protectionStatus.value.expires_at : null;
     if (expiresAt) {
-        return `${localize("Authorized for your jobs until")} ${new Date(`${expiresAt}Z`).toLocaleString()}. ${localize("Click to renew.")}`;
+        return `${localize("Authorized for your jobs until")} ${new Date(`${expiresAt}Z`).toLocaleString()}. ${localize("Click to authorize again once that date has passed.")}`;
     }
     return `${localize("Authorize your jobs to decrypt this dataset.")} ${localize(
         "Authorization is personal: sharing this dataset does not let others compute on it.",
