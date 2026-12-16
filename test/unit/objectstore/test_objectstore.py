@@ -1081,7 +1081,7 @@ def test_disk_store_issues_no_upload_targets():
 def test_store_issuing_no_multipart_uploads_refuses_to_complete_one():
     with TestConfig(DISK_DIRECT_UPLOAD_CONFIG_YAML) as (directory, object_store):
         with pytest.raises(NotImplementedError):
-            object_store.complete_upload(MockDataset(1), "upload-1", [{"part_number": 1, "etag": '"a"'}], 1)
+            object_store.complete_upload(MockDataset(1), "upload-1", [{"part_number": 1, "etag": '"a"', "size": 1}])
 
 
 @patch_object_stores_to_skip_initialize
@@ -1240,8 +1240,7 @@ def test_complete_upload_completes_the_multipart_upload_in_part_order():
         object_store.complete_upload(
             dataset,
             "upload-1",
-            [{"part_number": 2, "etag": '"b"'}, {"part_number": 1, "etag": '"a"'}],
-            2,
+            [{"part_number": 2, "etag": '"b"', "size": 1}, {"part_number": 1, "etag": '"a"', "size": 5 * MiB}],
             **location,
         )
 
@@ -1260,7 +1259,7 @@ def test_complete_upload_refuses_a_part_without_an_etag():
         client = _mock_boto3_client(object_store)
 
         with pytest.raises(RequestParameterInvalidException):
-            object_store.complete_upload(MockDataset(1), "upload-1", [{"part_number": 1, "etag": None}], 1)
+            object_store.complete_upload(MockDataset(1), "upload-1", [{"part_number": 1, "etag": None, "size": 1}])
         client.complete_multipart_upload.assert_not_called()
 
 
@@ -1275,7 +1274,7 @@ def test_complete_upload_refuses_parts_s3_does_not_hold_as_reported():
         )
 
         with pytest.raises(RequestParameterInvalidException):
-            object_store.complete_upload(MockDataset(1), "upload-1", [{"part_number": 1, "etag": '"a"'}], 1)
+            object_store.complete_upload(MockDataset(1), "upload-1", [{"part_number": 1, "etag": '"a"', "size": 1}])
 
 
 @patch_object_stores_to_skip_initialize
@@ -1296,7 +1295,7 @@ def test_distributed_store_completes_uploads_in_the_objects_backend():
         in_s3 = MockDataset(1)
         in_s3.object_store_id = "s3"
 
-        object_store.complete_upload(in_s3, "upload-1", [{"part_number": 1, "etag": '"a"'}], 1)
+        object_store.complete_upload(in_s3, "upload-1", [{"part_number": 1, "etag": '"a"', "size": 1}])
 
         assert client.complete_multipart_upload.call_args.kwargs["UploadId"] == "upload-1"
 
@@ -3072,7 +3071,9 @@ def test_cloud_complete_upload_completes_from_the_reported_parts():
 
         # Azure answers a block's upload without an ETag.
         object_store.complete_upload(
-            dataset, "upload-1", [{"part_number": 2, "etag": None}, {"part_number": 1, "etag": '"a"'}], 50 * MiB + 2
+            dataset,
+            "upload-1",
+            [{"part_number": 2, "etag": None, "size": 2}, {"part_number": 1, "etag": '"a"', "size": 50 * MiB}],
         )
 
         bucket.objects.get_multipart_upload.assert_called_once_with(object_store._construct_path(dataset), "upload-1")
@@ -3087,7 +3088,7 @@ def test_cloud_complete_upload_does_not_depend_on_the_providers_listing():
         upload = _CloudUpload(held_sizes={1: 10}, listing_lags=True)
         _cloud_store_with_upload(object_store, upload)
 
-        object_store.complete_upload(MockDataset(1), "upload-1", [{"part_number": 1, "etag": '"a"'}], 10)
+        object_store.complete_upload(MockDataset(1), "upload-1", [{"part_number": 1, "etag": '"a"', "size": 10}])
 
         assert upload.completed == [(1, '"a"', 10)]
 
@@ -3103,27 +3104,28 @@ def test_cloud_complete_upload_refuses_parts_of_another_size_than_galaxy_signed(
             object_store.complete_upload(
                 MockDataset(1),
                 "upload-1",
-                [{"part_number": 1, "etag": '"a"'}, {"part_number": 2, "etag": '"b"'}],
-                50 * MiB + 2,
+                [{"part_number": 1, "etag": '"a"', "size": 50 * MiB}, {"part_number": 2, "etag": '"b"', "size": 2}],
             )
         assert upload.completed is None
 
 
-@pytest.mark.parametrize("reported", [[1], [1, 1, 2], [1, 2, 3]], ids=["missing", "repeated", "extra"])
 @patch_object_stores_to_skip_initialize
-def test_cloud_complete_upload_refuses_an_upload_not_reported_part_by_part(reported):
+def test_cloud_upload_completes_at_the_part_size_it_was_issued_with():
+    # The part size may be reconfigured while an upload is in flight.
     with TestConfig(CLOUD_DIRECT_UPLOAD_CONFIG_YAML) as (directory, object_store):
-        upload = _CloudUpload(held_sizes={1: 50 * MiB, 2: 2, 3: 1})
+        upload = _CloudUpload(held_sizes={1: 50 * MiB, 2: 10 * MiB})
         _cloud_store_with_upload(object_store, upload)
+        target = object_store.get_upload_target(MockDataset(1), size=60 * MiB)
+        assert isinstance(target, MultipartUploadTarget)
 
-        with pytest.raises(RequestParameterInvalidException):
-            object_store.complete_upload(
-                MockDataset(1),
-                "upload-1",
-                [{"part_number": n, "etag": f'"{n}"'} for n in reported],
-                50 * MiB + 2,
-            )
-        assert upload.completed is None
+        object_store.transfer_dict["upload_multipart_chunksize"] = 64 * MiB
+        object_store.complete_upload(
+            MockDataset(1),
+            "upload-1",
+            [{"part_number": part["part_number"], "etag": None, "size": part["size"]} for part in target.parts],
+        )
+
+        assert upload.completed == [(1, None, 50 * MiB), (2, None, 10 * MiB)]
 
 
 @patch_object_stores_to_skip_initialize
@@ -3134,7 +3136,7 @@ def test_cloud_complete_upload_refuses_parts_the_provider_does_not_hold_as_repor
         _cloud_store_with_upload(object_store, upload)
 
         with pytest.raises(RequestParameterInvalidException):
-            object_store.complete_upload(MockDataset(1), "upload-1", [{"part_number": 1, "etag": '"a"'}], 10)
+            object_store.complete_upload(MockDataset(1), "upload-1", [{"part_number": 1, "etag": '"a"', "size": 10}])
 
 
 @patch_object_stores_to_skip_initialize

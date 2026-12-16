@@ -21,7 +21,6 @@ from galaxy.managers.job_output_staging import (
     OutputTargetsRequest,
     OutputTargetsResponse,
 )
-from galaxy.objectstore import CompletedPart
 from galaxy.schema.fields import DecodedDatabaseIdField
 from galaxy.webapps.base.api import release_request_sessions
 from galaxy.webapps.galaxy.api import (
@@ -64,8 +63,7 @@ class FastAPIJobOutputStaging:
         exp: int = EXPIRES,
         sig: str = SIGNATURE,
     ) -> Response:
-        parts = [CompletedPart(part_number=part.part_number, etag=part.etag) for part in payload.parts]
-        self.manager.complete_upload(job_id, target, exp, sig, parts)
+        self.manager.complete_upload(job_id, target, exp, sig, payload.parts)
         return Response(status_code=204)
 
     @router.put(f"{OUTPUTS_PATH}/object", summary="Upload an output through Galaxy.", include_in_schema=False)

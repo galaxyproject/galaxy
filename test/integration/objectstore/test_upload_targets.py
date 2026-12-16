@@ -95,8 +95,8 @@ def _upload(object_store, obj, contents, **location) -> list[str]:
     for part in target.parts:
         response = _put_part(part, contents[part["offset"] : part["offset"] + part["size"]])
         response.raise_for_status()
-        completed.append({"part_number": part["part_number"], "etag": response.headers["ETag"]})
-    object_store.complete_upload(obj, target.upload_id, completed, len(contents), **location)
+        completed.append({"part_number": part["part_number"], "etag": response.headers["ETag"], "size": part["size"]})
+    object_store.complete_upload(obj, target.upload_id, completed, **location)
     return [part["url"] for part in target.parts]
 
 
@@ -171,5 +171,5 @@ def test_part_reported_without_its_etag_is_refused(object_store):
     _put_part(target.parts[0], contents).raise_for_status()
 
     with pytest.raises(RequestParameterInvalidException):
-        object_store.complete_upload(obj, target.upload_id, [{"part_number": 1, "etag": None}], len(contents))
+        object_store.complete_upload(obj, target.upload_id, [{"part_number": 1, "etag": None, "size": len(contents)}])
     assert not object_store.exists(obj)

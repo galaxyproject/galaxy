@@ -15,6 +15,7 @@ from galaxy.managers.job_output_staging import (
     JobOutputStagingManager,
     output_targets_url,
     StagedOutputFile,
+    UploadedPart,
 )
 from galaxy.model import (
     Dataset,
@@ -155,18 +156,49 @@ def test_multipart_target_is_completed_through_galaxy(app, manager):
     (obj, size), location = get_upload_target.call_args
     assert (obj.uuid, size, location) == (_dataset(output).uuid, 15, {})
 
-    completed = [{"part_number": 1, "etag": '"a"'}, {"part_number": 2, "etag": '"b"'}]
+    reported = [UploadedPart(part_number=2, etag='"b"'), UploadedPart(part_number=1, etag='"a"')]
     with mock.patch.object(app.object_store, "complete_upload") as complete_upload:
-        manager.complete_upload(parts=completed, **_galaxy_upload_request(job, target["complete_url"]))
+        manager.complete_upload(parts=reported, **_galaxy_upload_request(job, target["complete_url"]))
 
-    (obj, upload_id, uploaded_parts, size), location = complete_upload.call_args
-    assert (obj.uuid, upload_id, uploaded_parts, size, location) == (
-        _dataset(output).uuid,
-        "upload-1",
-        completed,
-        15,
-        {},
-    )
+    (obj, upload_id, uploaded_parts), location = complete_upload.call_args
+    assert (obj.uuid, upload_id, location) == (_dataset(output).uuid, "upload-1", {})
+    # Each part at the size Galaxy issued it at, which the store may no longer use for new uploads.
+    assert uploaded_parts == [
+        {"part_number": 1, "etag": '"a"', "size": 10},
+        {"part_number": 2, "etag": '"b"', "size": 5},
+    ]
+
+
+def _multipart_target(app, manager, job, output, part_sizes):
+    parts = []
+    offset = 0
+    for part_number, part_size in enumerate(part_sizes, start=1):
+        parts.append(
+            UploadPart(
+                part_number=part_number, url=f"https://bucket.example/{part_number}", offset=offset, size=part_size
+            )
+        )
+        offset += part_size
+    multipart = MultipartUploadTarget(upload_id="upload-1", parts=parts, max_concurrency=4)
+    with mock.patch.object(app.object_store, "get_upload_target", return_value=multipart):
+        [target] = manager.issue_targets(
+            files=[_file(_dataset(output).uuid, size=offset)], **_targets_request(app, job)
+        )
+    return target
+
+
+@pytest.mark.parametrize("reported", [[1, 2], [1, 1, 2, 3], [1, 2, 3, 4]], ids=["missing", "repeated", "extra"])
+def test_multipart_upload_not_reported_part_by_part_is_refused(app, manager, reported):
+    # S3 completes an upload from whichever parts are listed, so a missing part would truncate the object.
+    output = _hda(app)
+    job = _running_job(app, output)
+    target = _multipart_target(app, manager, job, output, [10, 10, 5])
+
+    parts = [UploadedPart(part_number=n, etag=f'"{n}"') for n in reported]
+    with mock.patch.object(app.object_store, "complete_upload") as complete_upload:
+        with pytest.raises(exceptions.RequestParameterInvalidException):
+            manager.complete_upload(parts=parts, **_galaxy_upload_request(job, target["complete_url"]))
+    complete_upload.assert_not_called()
 
 
 def test_a_part_reported_without_an_etag_is_left_to_the_store():

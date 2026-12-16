@@ -550,8 +550,8 @@ class S3ObjectStore(CachingConcreteObjectStore):
             HttpMethod="PUT",
         )
 
-    def _complete_upload(self, obj, upload_id: str, parts: list[CompletedPart], size: int, **kwargs) -> None:
-        # Each part URL signs its part's size, so the parts add up to ``size`` once S3 holds them as reported.
+    def _complete_upload(self, obj, upload_id: str, parts: list[CompletedPart], **kwargs) -> None:
+        # Each part URL signs its part's size, so S3 holds each part at its size once it holds it as reported.
         if any(not part["etag"] for part in parts):
             # S3 answers every part's upload with one, and checks it here.
             raise RequestParameterInvalidException("Every part of an S3 upload must be reported with its ETag.")

@@ -449,21 +449,14 @@ class Cloud(CachingConcreteObjectStore):
             max_concurrency=configured_max_concurrency or DEFAULT_DIRECT_UPLOAD_MAX_CONCURRENCY,
         )
 
-    def _complete_upload(self, obj, upload_id: str, parts: list[CompletedPart], size: int, **kwargs) -> None:
-        # Each part Galaxy signed, reported once at the size it was signed for: Azure and Swift part URLs
-        # can't bind a size, so the store checks it when completing. (Swift's listing of the parts can lag
-        # behind their upload, so it can't be checked against that.)
-        part_sizes = self._part_sizes(size) or []
-        if sorted(part["part_number"] for part in parts) != list(range(1, len(part_sizes) + 1)):
-            raise RequestParameterInvalidException(f"The upload has {len(part_sizes)} parts, each to be reported once.")
+    def _complete_upload(self, obj, upload_id: str, parts: list[CompletedPart], **kwargs) -> None:
+        # Azure and Swift part URLs can't bind a size, so the provider checks each part's when completing.
+        # (Swift's listing of the parts can lag behind their upload, so it can't be checked against that.)
         upload = self.bucket.objects.get_multipart_upload(self._construct_path(obj, **kwargs), upload_id)
         ordered = sorted(parts, key=lambda part: part["part_number"])
         try:
             upload.complete(
-                [
-                    upload.reported_part(part["part_number"], part["etag"], size=part_sizes[part["part_number"] - 1])
-                    for part in ordered
-                ]
+                [upload.reported_part(part["part_number"], part["etag"], size=part["size"]) for part in ordered]
             )
         except InvalidPartException as e:
             raise RequestParameterInvalidException(f"The store refused the parts of the upload: {e}")

@@ -116,10 +116,12 @@ class UploadPart(TypedDict):
 
 
 class CompletedPart(TypedDict):
-    """An uploaded part: its number and the ETag the store answered its PUT with, if it answered with one."""
+    """An uploaded part: its number, the ETag the store answered its PUT with if it answered with one, and the
+    size the part was issued at."""
 
     part_number: int
     etag: str | None
+    size: int
 
 
 @dataclass(frozen=True)
@@ -128,7 +130,8 @@ class MultipartUploadTarget:
     with the parts as uploaded.
 
     Even a small file is a multipart upload, of one part: a presigned URL works until it expires, and
-    completing the upload is what stops its part URLs from writing the object.
+    completing the upload is what stops its part URLs from writing the object. The parts follow each other
+    in order, all of the same size but the last.
     """
 
     upload_id: str
@@ -532,15 +535,13 @@ class ObjectStore(metaclass=abc.ABCMeta):
         obj,
         upload_id: str,
         parts: list[CompletedPart],
-        size: int,
         extra_dir=None,
         extra_dir_at_root=False,
         alt_name=None,
     ) -> None:
-        """Finish a multipart upload ``get_upload_target`` issued for `obj` of ``size`` bytes, from the parts as uploaded.
+        """Finish a multipart upload ``get_upload_target`` issued for `obj`, from all of its parts as uploaded.
 
-        Raises ``RequestParameterInvalidException`` when the store doesn't hold the parts as reported, or holds
-        parts that don't add up to ``size``.
+        Raises ``RequestParameterInvalidException`` when the store doesn't hold the parts as reported.
         """
         raise NotImplementedError()
 
@@ -982,7 +983,6 @@ class BaseObjectStore(ObjectStore):
         obj,
         upload_id: str,
         parts: list[CompletedPart],
-        size: int,
         extra_dir=None,
         extra_dir_at_root=False,
         alt_name=None,
@@ -992,13 +992,12 @@ class BaseObjectStore(ObjectStore):
             obj,
             upload_id=upload_id,
             parts=parts,
-            size=size,
             extra_dir=extra_dir,
             extra_dir_at_root=extra_dir_at_root,
             alt_name=alt_name,
         )
 
-    def _complete_upload(self, obj, upload_id: str, parts: list[CompletedPart], size: int, **kwargs) -> None:
+    def _complete_upload(self, obj, upload_id: str, parts: list[CompletedPart], **kwargs) -> None:
         raise NotImplementedError(f"{type(self).__name__} issues no multipart uploads to complete.")
 
     def get_concrete_store_backends(self) -> list[ConcreteObjectStore]:
@@ -1701,10 +1700,8 @@ class NestedObjectStore(BaseObjectStore):
         """Get an upload target from the backend that holds, or is to hold, this `obj`."""
         return self._call_method("_get_upload_target", obj, None, False, size=size, **kwargs)
 
-    def _complete_upload(self, obj, upload_id: str, parts: list[CompletedPart], size: int, **kwargs) -> None:
-        self._call_method(
-            "_complete_upload", obj, ObjectNotFound, True, upload_id=upload_id, parts=parts, size=size, **kwargs
-        )
+    def _complete_upload(self, obj, upload_id: str, parts: list[CompletedPart], **kwargs) -> None:
+        self._call_method("_complete_upload", obj, ObjectNotFound, True, upload_id=upload_id, parts=parts, **kwargs)
 
     def _get_direct_download_url(self, obj, content_disposition=None, content_type=None, **kwargs) -> str | None:
         """For the first backend that has this `obj`, get its direct download URL."""

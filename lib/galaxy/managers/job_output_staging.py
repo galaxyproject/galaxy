@@ -163,12 +163,13 @@ class JobOutputStagingManager:
         return [self._target(job_id, staged, file.size, upload_expires) for staged, file in zip(staged_objects, files)]
 
     def complete_upload(
-        self, job_id: int, target: str, expires: int, signature: str, parts: list[CompletedPart]
+        self, job_id: int, target: str, expires: int, signature: str, parts: list[UploadedPart]
     ) -> None:
         payload = self._verified_upload(job_id, "complete", target, expires, signature)
         staged = StagedObject.from_dict(payload)
+        completed_parts = _completed_parts(parts, payload["size"], payload["part_size"])
         self._object_store.complete_upload(
-            staged.model_object(), payload["upload_id"], parts, payload["size"], **staged.location
+            staged.model_object(), payload["upload_id"], completed_parts, **staged.location
         )
 
     def start_object_upload(self, job_id: int, target: str, expires: int, signature: str) -> ObjectUpload:
@@ -273,7 +274,9 @@ class JobOutputStagingManager:
     def _target(self, job_id: int, staged: StagedObject, size: int, upload_expires: int) -> dict[str, Any]:
         upload_target = self._object_store.get_upload_target(staged.model_object(), size, **staged.location)
         if upload_target is not None:
-            payload = {**staged.to_dict(), "upload_id": upload_target.upload_id, "size": size}
+            # Completed at the part size issued here, which the store's configuration may change meanwhile.
+            part_size = upload_target.parts[0]["size"]
+            payload = {**staged.to_dict(), "upload_id": upload_target.upload_id, "size": size, "part_size": part_size}
             return {
                 "type": "multipart",
                 "parts": [dict(part) for part in upload_target.parts],
@@ -291,6 +294,26 @@ class JobOutputStagingManager:
         target = base64.urlsafe_b64encode(json.dumps(payload, sort_keys=True).encode()).decode()
         signature = self._signer.sign(job_id, f"output_{action}", job_id, target, expires)
         return f"{action}?target={quote(target)}&exp={expires}&sig={signature}"
+
+
+def _completed_parts(parts: list[UploadedPart], size: int, part_size: int) -> list[CompletedPart]:
+    """Every part of an upload Galaxy issued, each reported once, at the size Galaxy issued it at.
+
+    A store may complete an upload from just the parts it is given, leaving out the rest of the file.
+    """
+    part_count = -(-size // part_size)
+    if sorted(part.part_number for part in parts) != list(range(1, part_count + 1)):
+        raise exceptions.RequestParameterInvalidException(
+            f"The upload has {part_count} parts, each to be reported once."
+        )
+    return [
+        CompletedPart(
+            part_number=part.part_number,
+            etag=part.etag,
+            size=min(part_size, size - (part.part_number - 1) * part_size),
+        )
+        for part in sorted(parts, key=lambda part: part.part_number)
+    ]
 
 
 def _output_datasets(job: Job) -> list[Dataset]:
