@@ -163,7 +163,7 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
             # Only permissions can be edited while the dataset is being uploaded.
             uploading = self._is_being_uploaded(trans, data)
             # Name, info and annotation can always be edited; the rest waits for jobs using the dataset to finish.
-            in_use = uploading or self._metadata_locked(data)
+            in_use = uploading or self._is_metadata_locked(data)
             # let's not overwrite the imported datatypes module with the variable datatypes?
             # the built-in 'id' is overwritten in lots of places as well
             ldatatypes = [
@@ -373,7 +373,7 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
                 if not spec.get("readonly") and name in payload
             ]
             message = "Attributes updated."
-            if not self._metadata_locked(data):
+            if not self._is_metadata_locked(data):
                 for name, spec in editable_metadata:
                     setattr(data.metadata, name, spec.unwrap(payload.get(name) or None))
                 data.datatype.after_setting_metadata(data)
@@ -461,7 +461,7 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
         return isinstance(tool, DataSourceTool)
 
     @staticmethod
-    def _metadata_locked(data: HistoryDatasetAssociation) -> bool:
+    def _is_metadata_locked(data: HistoryDatasetAssociation) -> bool:
         """Return whether a job may still read or write the dataset, so its metadata can't be edited yet."""
         # A discarded dataset's job is being deleted and won't write it; it stays unfinished only briefly.
         return data.state != Dataset.states.DISCARDED and not data.ok_to_edit_metadata()
