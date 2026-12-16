@@ -182,7 +182,9 @@ class TestConditionalState(tools_support.UsesTools):
         self._init_inputs(inputs)
         stored = {"test_parameter": "removed", "__current_case__": 0, "integer_parameter": 5}
         loaded = self._module({"conditional_parameter": stored})
-        assert loaded.check_and_update_state()
+        message = loaded.check_and_update_state()["conditional_parameter|test_parameter"]
+        assert "'conditional_parameter|integer_parameter'" in message
+        assert loaded.get_state()["conditional_parameter"] == stored
 
         accepted = self._module(loaded.get_tool_state(), from_tool_form=True)
 
