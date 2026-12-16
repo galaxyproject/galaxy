@@ -42,7 +42,11 @@ from markdown_it import MarkdownIt
 pydantic_ai = pytest.importorskip("pydantic_ai")
 from pydantic import ValidationError
 from pydantic_ai import Agent
-from pydantic_ai.exceptions import UnexpectedModelBehavior
+from pydantic_ai.exceptions import (
+    ModelAPIError,
+    ModelHTTPError,
+    UnexpectedModelBehavior,
+)
 from pydantic_ai.messages import (
     ModelMessage,
     ModelRequest,
@@ -3978,16 +3982,105 @@ class TestCustomToolAgentReflection:
         assert response.confidence == ConfidenceLevel.HIGH
         assert RECOMMENDED_IMAGE in response.metadata["tool_yaml"]
 
+    async def _process_with_no_image_recommended(self, *drafts: UserToolSource | str | Exception, **options):
+        """Container recommendation on, and finding nothing to put in place of the image a draft came with.
+
+        A draft given as text stands for a reply with no tool in it, and an exception for a call that fails.
+        """
+        self.mock_config.inference_services = {"custom_tool": {"container_recommendation_enabled": True, **options}}
+        agent = CustomToolAgent(self._restricted(), recommender=_RecordingRecommender(_quay_recommendation(None)))
+        results = [draft if isinstance(draft, Exception) else mock.Mock(output=draft) for draft in drafts]
+        with mock.patch.object(agent.agent, "run", side_effect=results) as mock_run:
+            with mock.patch.object(
+                agent, "_infer_packages", new_callable=mock.AsyncMock, return_value=[CondaPackage(name="samtools")]
+            ):
+                response = await agent.process("Create a samtools tool")
+        return mock_run, response
+
+    @pytest.mark.asyncio
+    async def test_generate_retries_an_off_list_container_the_container_stage_left(self):
+        # The same draft gets this retry with container recommendation off; having it on must not cost it one.
+        mock_run, response = await self._process_with_no_image_recommended(OFF_LIST, _valid_tool())
+        assert mock_run.call_count == 2
+        assert "Container 'ubuntu:latest' is not allowed for user defined tools" in mock_run.call_args_list[1][0][0]
+        assert response.confidence == ConfidenceLevel.HIGH
+        assert response.metadata["attempts"] == 2
+        assert yaml.safe_load(response.metadata["tool_yaml"])["container"] == _valid_tool().container
+
     @pytest.mark.asyncio
     async def test_generate_refuses_an_off_list_container_the_container_stage_left(self):
-        self.mock_config.inference_services = {"custom_tool": {"container_recommendation_enabled": True}}
-        recommender = _RecordingRecommender(_quay_recommendation(None))
-        agent = CustomToolAgent(self._restricted(), recommender=recommender)
-        mock_run, response = await self._process_with_samtools_inferred(agent, OFF_LIST)
-        assert mock_run.call_count == 1
+        # The retried draft's own gate leaves the image to the container stage, so it is checked in full here.
+        mock_run, response = await self._process_with_no_image_recommended(OFF_LIST, OFF_LIST)
+        assert mock_run.call_count == 2
+        assert response.metadata["error"] == "validation_failed"
+        assert response.metadata["attempts"] == 2
+        assert response.metadata["validation_errors"] == [BIOCONTAINERS_ONLY.rejection("ubuntu:latest")]
+        assert yaml.safe_load(response.metadata["rejected_tool_yaml"])["container"] == "ubuntu:latest"
+
+    @pytest.mark.asyncio
+    async def test_generate_reports_everything_wrong_with_the_draft_that_retry_wrote(self):
+        # The retried draft fails its gate on the command alone, and is still on the image the retry was for.
+        broken = OFF_LIST.model_copy(update={"shell_command": BAD_COMMAND})
+        mock_run, response = await self._process_with_no_image_recommended(OFF_LIST, broken)
+        assert mock_run.call_count == 2
+        assert response.metadata["error"] == "validation_failed"
+        allowlist_error, template_error = response.metadata["validation_errors"]
+        assert allowlist_error == BIOCONTAINERS_ONLY.rejection("ubuntu:latest")
+        assert "Unterminated expression in tool shell_command at line 1, column 7" in template_error
+        assert yaml.safe_load(response.metadata["rejected_tool_yaml"])["shell_command"] == BAD_COMMAND
+
+    @pytest.mark.asyncio
+    async def test_generate_keeps_the_off_list_draft_when_that_retry_writes_no_tool(self):
+        mock_run, response = await self._process_with_no_image_recommended(OFF_LIST, "prose, not a tool")
+        assert mock_run.call_count == 2
         assert response.metadata["error"] == "validation_failed"
         assert response.metadata["validation_errors"] == [BIOCONTAINERS_ONLY.rejection("ubuntu:latest")]
         assert yaml.safe_load(response.metadata["rejected_tool_yaml"])["container"] == "ubuntu:latest"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "failed_call",
+        [
+            pytest.param(ModelHTTPError(status_code=400, model_name="gpt-4o"), id="refused"),
+            pytest.param(ModelAPIError("gpt-4o", "no answer from the model"), id="unreachable"),
+        ],
+    )
+    async def test_generate_keeps_the_off_list_draft_when_that_retry_fails(self, failed_call):
+        # The first call's draft and its problem are what there is to report.
+        mock_run, response = await self._process_with_no_image_recommended(OFF_LIST, failed_call)
+        assert mock_run.call_count == 2
+        assert response.metadata["error"] == "validation_failed"
+        assert response.metadata["validation_errors"] == [BIOCONTAINERS_ONLY.rejection("ubuntu:latest")]
+        assert yaml.safe_load(response.metadata["rejected_tool_yaml"])["container"] == "ubuntu:latest"
+
+    @pytest.mark.asyncio
+    async def test_generate_reports_nothing_dropped_from_a_draft_that_retry_replaced(self):
+        # The critic's edit was dropped from the first draft, which the retry then replaces outright.
+        critique = CritiqueReport(edits=[ToolEdit(target="tool", attribute="shell_command", value=BAD_COMMAND)])
+        with mock.patch.object(CustomToolAgent, "_run_critic", new_callable=mock.AsyncMock, return_value=critique):
+            mock_run, response = await self._process_with_no_image_recommended(
+                OFF_LIST, _valid_tool(), quality_critic_enabled=True
+            )
+        assert mock_run.call_count == 2
+        assert response.confidence == ConfidenceLevel.HIGH
+        assert "dropped_changes" not in response.metadata
+
+    @pytest.mark.asyncio
+    async def test_generate_does_not_retry_an_off_list_container_twice(self):
+        # The one retry went on the template error, and the draft it produced is the one handed back.
+        broken = OFF_LIST.model_copy(update={"shell_command": BAD_COMMAND})
+        mock_run, response = await self._process_with_no_image_recommended(broken, OFF_LIST)
+        assert mock_run.call_count == 2
+        assert response.metadata["error"] == "validation_failed"
+        assert response.metadata["validation_errors"] == [BIOCONTAINERS_ONLY.rejection("ubuntu:latest")]
+        assert yaml.safe_load(response.metadata["rejected_tool_yaml"])["shell_command"] == OFF_LIST.shell_command
+
+    @pytest.mark.asyncio
+    async def test_generate_leaves_an_off_list_container_alone_when_the_retry_is_off(self):
+        mock_run, response = await self._process_with_no_image_recommended(OFF_LIST, validator_retry_enabled=False)
+        assert mock_run.call_count == 1
+        assert response.metadata["error"] == "validation_failed"
+        assert response.metadata["attempts"] == 1
 
     @pytest.mark.asyncio
     async def test_generate_keeps_an_allowed_container_over_an_off_list_recommendation(self):
