@@ -2234,6 +2234,28 @@ def test_a_wrongly_typed_code_is_left_out(entry: Any, dropped: str) -> None:
     assert codes.dropped == [dropped]
 
 
+# A code lists each action once, in the order first written, unknown values counting as what they read as.
+@pytest.mark.parametrize(
+    "actions,read",
+    [
+        pytest.param(["info"], ["info"], id="single"),
+        pytest.param(["info", "upgrade", "info"], ["info", "upgrade"], id="repeated"),
+        pytest.param(["escalate", "upgrade", "notify", "info"], ["info", "upgrade"], id="unknown_values_read_alike"),
+        pytest.param(
+            ["upgrade", "update_revision", "upgrade", "enable_policy", "update_revision"],
+            ["upgrade", "update_revision", "enable_policy"],
+            id="several_repeated",
+        ),
+    ],
+)
+def test_a_code_lists_each_action_once_in_the_order_written(actions: List[str], read: List[str]) -> None:
+    codes = CodesFile.model_validate(
+        {"format_version": 1, "codes": {"partial_fix": {**CODE_ENTRY, "actions": actions}}}
+    )
+    assert codes.codes["partial_fix"].actions == read
+    assert codes.dropped == []
+
+
 @pytest.mark.parametrize(
     "doc,loc",
     [
