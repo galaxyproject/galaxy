@@ -220,52 +220,46 @@ class TestRefreshTokenClientAuthentication:
             }
         )
         backend = KeycloakOpenIdConnect(strategy, redirect_uri="http://localhost/callback")
-        response = Mock()
-        response.json.return_value = {"access_token": "new-access", "refresh_token": "new-refresh"}
-        with (
-            patch.object(KeycloakOpenIdConnect, "oidc_config", return_value=oidc_config),
-            patch.object(KeycloakOpenIdConnect, "request", return_value=response) as mock_request,
-        ):
-            backend.refresh_token("old-refresh")
-        return mock_request.call_args.kwargs
+        with patch.object(backend, "oidc_config", return_value=oidc_config):
+            request, _ = send_refresh_request(backend)
+        return request.headers.get("Authorization"), parse_qs(request.body)
 
     def test_basic_auth_when_provider_supports_it(self):
-        kwargs = self._refresh(
+        authorization, body = self._refresh(
             {
                 "token_endpoint": "https://example.com/token",
                 "token_endpoint_auth_methods_supported": ["client_secret_basic", "client_secret_post"],
             }
         )
-        assert kwargs["auth"].username == "client-id"
-        assert kwargs["auth"].password == "client-secret"
-        assert kwargs["data"] == {"refresh_token": "old-refresh", "grant_type": "refresh_token"}
+        assert authorization == BASIC_AUTH_HEADER
+        assert body == {"refresh_token": ["old-refresh"], "grant_type": ["refresh_token"]}
 
     def test_basic_auth_when_provider_lists_no_methods(self):
-        kwargs = self._refresh({"token_endpoint": "https://example.com/token"})
-        assert kwargs["auth"].username == "client-id"
-        assert "client_secret" not in kwargs["data"]
+        authorization, body = self._refresh({"token_endpoint": "https://example.com/token"})
+        assert authorization == BASIC_AUTH_HEADER
+        assert "client_secret" not in body
 
     def test_post_auth_when_provider_does_not_support_basic(self):
-        kwargs = self._refresh(
+        authorization, body = self._refresh(
             {
                 "token_endpoint": "https://example.com/token",
                 "token_endpoint_auth_methods_supported": ["client_secret_post"],
             }
         )
-        assert kwargs["auth"] is None
-        assert kwargs["data"]["client_id"] == "client-id"
-        assert kwargs["data"]["client_secret"] == "client-secret"
+        assert authorization is None
+        assert body["client_id"] == ["client-id"]
+        assert body["client_secret"] == ["client-secret"]
 
     def test_explicit_auth_method_setting_wins(self):
-        kwargs = self._refresh(
+        authorization, body = self._refresh(
             {
                 "token_endpoint": "https://example.com/token",
                 "token_endpoint_auth_methods_supported": ["client_secret_basic", "client_secret_post"],
             },
             settings={"SOCIAL_AUTH_KEYCLOAK_TOKEN_ENDPOINT_AUTH_METHOD": "client_secret_post"},
         )
-        assert kwargs["auth"] is None
-        assert kwargs["data"]["client_secret"] == "client-secret"
+        assert authorization is None
+        assert body["client_secret"] == ["client-secret"]
 
 
 class TestKeycloakIDPHint:
