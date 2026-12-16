@@ -877,12 +877,12 @@ class Conditional(Group):
             and isinstance(value, dict)
             and (selected_case is None or value.get(self.test_param.name) is None)
         ):
-            selected_inputs: Mapping[str, Any] = (selected_case and selected_case.inputs) or {}
+            selected_inputs: Mapping[str, Any] = selected_case.inputs if selected_case else {}
             names = sorted(
                 {
                     f"{prefix}{name}"
                     for case in self.cases
-                    for name in case.inputs or {}
+                    for name in case.inputs
                     if name in value and name not in selected_inputs and holds_value(value[name])
                 }
             )
