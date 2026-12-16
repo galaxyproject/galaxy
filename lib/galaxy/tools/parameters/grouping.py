@@ -844,7 +844,7 @@ class Conditional(Group):
         except Exception:
             if not ignore_errors:
                 raise
-        if dropped is not None:
+        if dropped is not None and isinstance(value, dict):
             # Runtime placeholders hold no value.
             names = sorted(
                 {

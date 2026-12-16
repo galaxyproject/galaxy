@@ -215,6 +215,38 @@ class TestConditionalState(tools_support.UsesTools):
 
         assert not module.check_and_update_state()
 
+    def test_null_conditional_is_filled_with_defaults(self):
+        self._init_inputs()
+        module = self._module({"conditional_parameter": None}, fill_defaults=True)
+
+        assert module.get_state()["conditional_parameter"] == {
+            "test_parameter": False,
+            "__current_case__": 1,
+            "boolean_parameter": False,
+        }
+
+    def test_null_conditional_keeps_values_next_to_it(self):
+        self._init_inputs(
+            f'<section name="section" title="Section">{CONDITIONAL}'
+            '<param name="number" type="integer" value="7" /></section>'
+            f'<repeat name="repeat" title="Repeat">{CONDITIONAL}</repeat>'
+        )
+        module = self._module(
+            {
+                "section": {"conditional_parameter": None, "number": 9},
+                "repeat": [
+                    {"conditional_parameter": None},
+                    {"conditional_parameter": {"test_parameter": True, "integer_parameter": 5}},
+                ],
+            },
+            fill_defaults=True,
+        )
+
+        state = module.get_state()
+
+        assert state["section"]["number"] == "9"
+        assert state["repeat"][1]["conditional_parameter"]["integer_parameter"] == "5"
+
     def test_only_affected_groups_are_preserved(self):
         self._init_inputs(
             CONDITIONAL
