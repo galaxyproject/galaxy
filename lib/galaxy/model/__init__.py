@@ -2493,16 +2493,16 @@ class Job(Base, JobLike, UsesCreateAndUpdateTime, Dictifiable, Serializable):
 
     @classmethod
     def locks_metadata_clause(cls, editable_states=metadata_editable_states) -> ColumnElement[bool]:
-        """SQL condition matching :meth:`locks_metadata`."""
+        """SQL condition matching :meth:`locks_metadata`, with other editable states e.g. for jobs reading a dataset."""
         return and_(
             cls.state.not_in(editable_states),
             or_(cls.state != cls.states.STOPPED, cls.job_runner_external_id.is_not(None)),
         )
 
-    def locks_metadata(self, editable_states=metadata_editable_states) -> bool:
+    def locks_metadata(self) -> bool:
         """Return whether the job may still read or write its datasets, so their metadata can't be edited yet."""
         # A job stopped before a runner submitted it never runs, so it reads and writes nothing.
-        return self.state not in editable_states and (
+        return self.state not in self.metadata_editable_states and (
             self.state != self.states.STOPPED or self.job_runner_external_id is not None
         )
 
