@@ -312,8 +312,9 @@ def selector_reaches_requirements(path: str) -> bool:
     land there (``*``, ``//*``, ``*/*``, ``requirements/*``, ``./``) and not below another element (``inputs/*``,
     ``inputs//*``). ``..`` selects what the step before the one it undoes selected (``inputs/param/..`` reads as
     ``inputs``); it counts when it undoes a step after ``//`` or goes above the root (``.//param/..``, ``..``). The
-    tool root (``.``, ``''``) doesn't count. A selector this can't read (one that doesn't tokenize, or has a step other
-    than a tag, ``*``, ``.`` or ``..``, such as ``node()``) counts.
+    tool root (``.``, ``''``) doesn't count. A selector this can't read counts: one that doesn't tokenize, an
+    absolute path (``/inputs``, ``//param``) or ``//.`` (lxml refuses both), or one with a step other than a tag,
+    ``*``, ``.`` or ``..``, such as ``node()``.
     """
     if path in ROOT_PATHS:
         return False
@@ -323,6 +324,9 @@ def selector_reaches_requirements(path: str) -> bool:
     try:
         tokens = _tokens(path)
     except (SyntaxError, KeyError, ValueError):
+        return True
+    if tokens and tokens[0][0] in ("/", "//"):
+        # an absolute path, which lxml refuses on an element
         return True
     # what each step selected, and whether it selected descendants (after "//")
     steps: List[Tuple[str, bool]] = [(_ROOT, False)]
@@ -338,12 +342,9 @@ def selector_reaches_requirements(path: str) -> bool:
             continue
         elif op == "//":
             descendants = True
-        elif op == ".":
-            if descendants:
-                # the elements and their descendants
-                selected = steps[-1][0]
-                steps.append((_ANY if selected in REQUIREMENT_TAGS else _below(selected), True))
-                descendants = False
+        elif op == "." and not descendants:
+            # the same elements; lxml refuses "//.", which the last branch reads as a selector this can't read
+            continue
         elif op == "..":
             if len(steps) == 1 or steps[-1][1]:
                 # above the root (lxml selects nothing there), or the parents of descendants: any element

@@ -1291,11 +1291,14 @@ SELECTORS_REACHING_REQUIREMENTS = [
     "requirements/requirement/..",
     "requirements/*/..",
     "requirements/.",
-    "requirements//.",
-    ".//.",
     # selectors lxml refuses (the model rejects them first) or with steps this doesn't read
     "//container",
     "/tool/requirements/*",
+    "/inputs",
+    "//param[@value='requirements']",
+    "requirements//.",
+    ".//.",
+    "inputs//.",
     ".//node()",
     "command/@x",
 ]
@@ -1310,7 +1313,7 @@ SELECTORS_NOT_REACHING_REQUIREMENTS = [
     # the words in a predicate: what it tests isn't selected
     "param[@name='container_type']",
     "inputs/param[@name='container_type']",
-    "//param[@value='requirements']",
+    ".//param[@value='requirements']",
     "inputs/param[requirement]",
     "inputs/param[.='container']",
     'outputs/data[@name="requirements_log"]',
@@ -1329,7 +1332,7 @@ SELECTORS_NOT_REACHING_REQUIREMENTS = [
     "*/..",
     "requirements/..",
     "inputs/.",
-    "inputs//.",
+    "inputs/./param",
     # above the root lxml selects nothing; the steps after it are read as usual
     "../inputs",
 ]
