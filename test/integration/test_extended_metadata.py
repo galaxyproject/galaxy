@@ -142,6 +142,28 @@ class TestExtendedMetadataIntegration(integration_util.IntegrationTestCase):
         )
         assert content == upload_content
 
+    def test_fetched_urls_keep_job_output_out_of_dataset_info(self, history_id, test_http_server):
+        urls = [
+            test_http_server.get_url(
+                remote_url=f"https://raw.githubusercontent.com/galaxyproject/galaxy/dev/test-data/{name}",
+                file_path=f"test-data/{name}",
+            )
+            for name in ("1.bed", "4.bed")
+        ]
+        targets = [
+            {"destination": {"type": "hdas"}, "elements": [{"src": "url", "url": url, "ext": "txt"} for url in urls]}
+        ]
+        outputs = self.dataset_populator.fetch({"history_id": history_id, "targets": targets}, wait=True).json()[
+            "outputs"
+        ]
+
+        infos = [
+            self.dataset_populator.get_history_dataset_details(history_id, content_id=output["id"])["misc_info"]
+            for output in outputs
+        ]
+        # The job logs each download to its stdout, which must not end up in every fetched dataset.
+        assert infos == ["uploaded txt file", "uploaded txt file"]
+
     def test_fetched_list_elements_get_default_permissions(self, history_id):
         self.dataset_collection_populator.create_list_in_history(
             history_id, contents=["a\n", "b\n"], direct_upload=True, wait=True

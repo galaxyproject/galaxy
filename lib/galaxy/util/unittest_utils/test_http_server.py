@@ -342,6 +342,11 @@ class QuietDirectoryRequestHandler(SimpleHTTPRequestHandler):
         pass
 
 
+class _BacklogThreadingHTTPServer(ThreadingHTTPServer):
+    # The default backlog of 5 refuses connections when many clients connect at once (seen on macOS).
+    request_queue_size = 128
+
+
 @contextmanager
 def serve_directory(
     directory: str | os.PathLike[str], handler_class: type[SimpleHTTPRequestHandler] = QuietDirectoryRequestHandler
@@ -350,7 +355,7 @@ def serve_directory(
 
     Unlike the route based test server, this serves nested paths and handles requests concurrently.
     """
-    server = ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(handler_class, directory=str(directory)))
+    server = _BacklogThreadingHTTPServer(("127.0.0.1", 0), functools.partial(handler_class, directory=str(directory)))
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
