@@ -13,6 +13,10 @@ from pydantic import (
     UUID4,
     ValidationError,
 )
+from sqlalchemy import (
+    select,
+    update,
+)
 
 from galaxy.exceptions import (
     Conflict,
@@ -53,6 +57,7 @@ from galaxy.files.templates.capabilities import (
     capability_for,
     TemplateFormMessage,
 )
+from galaxy.files.templates.models import OAUTH2_CONFIGURED_SOURCES
 from galaxy.managers.context import ProvidesUserContext
 from galaxy.model import (
     get_uuid,
@@ -61,7 +66,11 @@ from galaxy.model import (
 )
 from galaxy.model.scoped_session import galaxy_scoped_session
 from galaxy.schema.schema import OAuth2State
-from galaxy.security.vault import Vault
+from galaxy.security.vault import (
+    is_vault_configured,
+    UserVaultWrapper,
+    Vault,
+)
 from galaxy.util import config_templates  # defer acess to a couple methods to allow monkeypatching in testing
 from galaxy.util.config_templates import (
     connection_exception_to_status,
@@ -313,7 +322,38 @@ class FileSourceInstancesManager:
 
     def purge_instance(self, trans: ProvidesUserContext, uuid: UUID4) -> None:
         persisted_file_source = self._get(trans, uuid)
-        purge_template_instance(trans, persisted_file_source, self._app_config)
+        self._purge(trans.user_vault, persisted_file_source)
+
+    def purge_user_instances(self, user: User) -> None:
+        """Purge the file sources of ``user``, delete their secrets and clear what the user entered."""
+        user_vault = UserVaultWrapper(self._app_vault, user)
+        stmt = select(UserFileSource).where(UserFileSource.user_id == user.id, UserFileSource.purged.is_(False))
+        for persisted_file_source in self._sa_session.scalars(stmt).all():
+            self._purge(user_vault, persisted_file_source)
+        # Also for the file sources the user purged before. The rows stay, since resolving a
+        # gxuserfiles:// URI expects them to exist.
+        self._sa_session.execute(
+            update(UserFileSource)
+            .where(UserFileSource.user_id == user.id)
+            .values(name="", description=None, template_variables=None)
+        )
+        self._sa_session.commit()
+
+    def _purge(self, user_vault: Vault, persisted_file_source: UserFileSource) -> None:
+        if not is_vault_configured(self._app_vault):
+            # Without a vault, for example after it was disabled, its secrets cannot be deleted.
+            purge_template_instance(None, self._sa_session, persisted_file_source, self._app_config)
+            return
+        # The type alone rather than the whole template: one saved by an earlier Galaxy may no longer validate.
+        configuration = (persisted_file_source.template_definition or {}).get("configuration") or {}
+        uses_oauth2 = configuration.get("type") in OAUTH2_CONFIGURED_SOURCES
+        purge_template_instance(
+            user_vault,
+            self._sa_session,
+            persisted_file_source,
+            self._app_config,
+            implicit_secrets=["_oauth2_refresh_token"] if uses_oauth2 else [],
+        )
 
     def modify_instance(
         self, trans: ProvidesUserContext, id: UUID4, payload: ModifyInstancePayload

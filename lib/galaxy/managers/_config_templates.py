@@ -2,7 +2,10 @@ import logging
 import os
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import (
+    Callable,
+    Iterable,
+)
 from dataclasses import dataclass
 from typing import (
     Any,
@@ -363,21 +366,31 @@ def updated_template_variables(
 
 
 def purge_template_instance(
-    trans: ProvidesUserContext, template_instance: HasConfigTemplate, app_config: UsesTemplatesAppConfig
+    user_vault: Vault | None,
+    sa_session: galaxy_scoped_session,
+    template_instance: HasConfigTemplate,
+    app_config: UsesTemplatesAppConfig,
+    implicit_secrets: Iterable[str] = (),
 ):
-    user_vault = trans.user_vault
-    user_vault_key_prefix = template_instance.vault_id_prefix(app_config)
-    # it would be nice to just list the secrets but none of them do that... so catch NotImplemented
-    # and try with the secrets as we have record in the database of recording them.
-    try:
-        for secret in user_vault.list_secrets(user_vault_key_prefix):
-            user_vault.delete_secret(secret)
-    except NotImplementedError:
-        for secret in template_instance.template_secrets or []:
-            user_vault.delete_secret(f"{user_vault_key_prefix}/{secret}")
+    """Deactivate and purge ``template_instance`` and delete its secrets from ``user_vault``.
+
+    ``user_vault`` is ``None`` when no vault is configured, and the secrets are left as they are.
+    ``implicit_secrets`` are secrets Galaxy stored for the instance that the user did not
+    supply, such as an OAuth2 refresh token, and so are not in ``template_secrets``.
+    """
+    if user_vault is not None:
+        user_vault_key_prefix = template_instance.vault_id_prefix(app_config)
+        # it would be nice to just list the secrets but none of them do that... so catch NotImplemented
+        # and try with the secrets as we have record in the database of recording them.
+        try:
+            for secret in user_vault.list_secrets(user_vault_key_prefix):
+                user_vault.delete_secret(secret)
+        except NotImplementedError:
+            for secret in [*(template_instance.template_secrets or []), *implicit_secrets]:
+                user_vault.delete_secret(f"{user_vault_key_prefix}/{secret}")
     template_instance.active = False
     template_instance.purged = True
-    save_template_instance(trans.sa_session, template_instance)
+    save_template_instance(sa_session, template_instance)
 
 
 def update_instance_secret(
