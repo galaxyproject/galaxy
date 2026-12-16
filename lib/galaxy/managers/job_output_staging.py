@@ -123,6 +123,7 @@ class StagedObject:
 class ObjectUpload:
     """An upload through Galaxy in progress: the request body goes to ``path``, and must be ``size`` bytes."""
 
+    job_id: int
     path: str
     size: int
     staged: StagedObject
@@ -175,7 +176,7 @@ class JobOutputStagingManager:
         os.makedirs(self._config.new_file_path, exist_ok=True)
         fd, path = tempfile.mkstemp(prefix="job_output_upload_", dir=self._config.new_file_path)
         os.close(fd)
-        return ObjectUpload(path=path, size=payload["size"], staged=StagedObject.from_dict(payload))
+        return ObjectUpload(job_id=job_id, path=path, size=payload["size"], staged=StagedObject.from_dict(payload))
 
     def finish_object_upload(self, upload: ObjectUpload) -> None:
         received = os.path.getsize(upload.path)
@@ -183,6 +184,8 @@ class JobOutputStagingManager:
             raise exceptions.RequestParameterInvalidException(
                 f"Upload of {received} bytes refused: Galaxy accepted {upload.size}."
             )
+        # Galaxy may have finished the job, and imported this output, while the body arrived.
+        self._job_if_active(upload.job_id)
         staged = upload.staged
         self._object_store.update_from_file(
             staged.model_object(), file_name=upload.path, create=True, **staged.location
@@ -191,7 +194,11 @@ class JobOutputStagingManager:
     def _active_job(self, job_id: int, kind: str, path: str, expires: int, signature: str) -> Job:
         if not self._signer.verify(job_id, kind, job_id, path, expires, signature):
             raise exceptions.ItemAccessibilityException("Invalid or expired staging URL.")
-        job = self._sa_session.get(Job, job_id)
+        return self._job_if_active(job_id)
+
+    def _job_if_active(self, job_id: int) -> Job:
+        # The job's state as the database holds it now, not as this session may have read it before.
+        job = self._sa_session.get(Job, job_id, populate_existing=True)
         if job is None or job.state not in Job.non_ready_states:
             raise exceptions.ItemAccessibilityException("Attempting to stage an output of a job that is not active.")
         return job

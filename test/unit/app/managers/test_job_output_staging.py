@@ -7,6 +7,7 @@ from urllib.parse import (
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import update
 
 from galaxy import exceptions
 from galaxy.managers.job_output_staging import (
@@ -354,6 +355,24 @@ def test_upload_through_galaxy_of_another_size_is_refused(app, manager):
     with pytest.raises(exceptions.RequestParameterInvalidException):
         _upload_through_galaxy(manager, job, target, content=CONTENT + b"and more\n")
     assert not app.object_store.exists(_dataset(output))
+
+
+def test_upload_through_galaxy_finishing_after_its_job_is_refused(app, manager):
+    # A slow upload started while the job ran must not replace an output Galaxy has since imported.
+    output = _hda(app)
+    job = _running_job(app, output)
+    [target] = manager.issue_targets(files=[_file(_dataset(output).uuid)], **_targets_request(app, job))
+    _upload_through_galaxy(manager, job, target)
+    upload = manager.start_object_upload(**_galaxy_upload_request(job, target["url"]))
+    with open(upload.path, "wb") as f:
+        f.write(b"replaced data!\n")
+    # The job handler finishes the job through its own connection, the upload's session still holds it running.
+    with app.model.engine.begin() as connection:
+        connection.execute(update(Job).where(Job.id == job.id).values(state=Job.states.OK))
+
+    with pytest.raises(exceptions.ItemAccessibilityException):
+        manager.finish_object_upload(upload)
+    assert _stored(app, _dataset(output)) == CONTENT
 
 
 def test_upload_url_altered_to_reach_another_object_is_refused(app, manager):
