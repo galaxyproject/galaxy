@@ -66,7 +66,7 @@ from .xmlutil import (
     selector_has_brace_outside_quotes,
     selector_has_whitespace_outside_quotes,
     selector_is_valid,
-    selector_mentions_requirements,
+    selector_reaches_requirements,
     selector_uses_not_equal,
     selects_root,
     targets_root_identity,
@@ -479,8 +479,9 @@ class PatchOp(_FileModel):
 
 
 def op_touches_requirements(body: OpBody) -> bool:
-    """Static check: fragments hold requirement elements or the selector names them."""
-    if selector_mentions_requirements(body.selector):
+    """Static check: the op's fragments hold a requirement element, or its selector can select one
+    (:func:`selector_reaches_requirements`)."""
+    if selector_reaches_requirements(body.selector):
         return True
     return any(fragment_touches_requirements(f) for f in body.fragments)
 

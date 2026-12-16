@@ -2,6 +2,7 @@
 
 import copy
 import hashlib
+import itertools
 import logging
 import os
 import re
@@ -78,8 +79,8 @@ from galaxy.tool_util.patches.xmlutil import (
     selector_has_brace_outside_quotes,
     selector_has_whitespace_outside_quotes,
     selector_is_valid,
-    selector_mentions_requirements,
     selector_outside_quotes,
+    selector_reaches_requirements,
     selector_tags,
     selector_uses_not_equal,
     selects_root,
@@ -1265,6 +1266,29 @@ SELECTORS_REACHING_REQUIREMENTS = [
     "./requirements/requirement[1]",
     "requirements/requirement[@type='package']",
     "requirements/requirement[@type='package'][.='samtools']",
+    # a step naming one counts wherever it is
+    "inputs/requirement",
+    # a wildcard that can land on one, or a parent step
+    "*",
+    "*[1]",
+    ".//*",
+    "*/*",
+    "requirements/*",
+    "./",
+    "requirements/",
+    "..",
+    ".//param/..",
+    "inputs//param/..",
+    "requirements/requirement/..",
+    "requirements/*/..",
+    "requirements/.",
+    "requirements//.",
+    ".//.",
+    # selectors lxml refuses (the model rejects them first) or with steps this doesn't read
+    "//container",
+    "/tool/requirements/*",
+    ".//node()",
+    "command/@x",
 ]
 SELECTORS_NOT_REACHING_REQUIREMENTS = [
     "command",
@@ -1274,6 +1298,31 @@ SELECTORS_NOT_REACHING_REQUIREMENTS = [
     "outputs/data[@format='txt']",
     ".",
     "",
+    # the words in a predicate: what it tests isn't selected
+    "param[@name='container_type']",
+    "inputs/param[@name='container_type']",
+    "//param[@value='requirements']",
+    "inputs/param[requirement]",
+    "inputs/param[.='container']",
+    'outputs/data[@name="requirements_log"]',
+    "inputs/conditional[@name='container']/param[@name='requirement_type']",
+    # a wildcard below another element
+    "inputs/*",
+    "inputs/",
+    "inputs//*",
+    ".//param/sanitizer/*",
+    "*/param",
+    "requirements/requirement/*",
+    "requirements/../inputs",
+    # a parent step reads as the step before the one it undoes
+    "inputs/param/..",
+    "inputs/*/..",
+    "*/..",
+    "requirements/..",
+    "inputs/.",
+    "inputs//.",
+    # above the root lxml selects nothing; the steps after it are read as usual
+    "../inputs",
 ]
 
 
@@ -1285,7 +1334,54 @@ SELECTORS_NOT_REACHING_REQUIREMENTS = [
     ],
 )
 def test_selector_reaching_requirements(selector: str, expected: bool) -> None:
-    assert selector_mentions_requirements(selector) is expected
+    assert selector_reaches_requirements(selector) is expected
+
+
+REQUIREMENTS_TOOL = """<tool id="t" name="t" version="1">
+    <requirements>
+        <requirement type="package" version="1">a</requirement>
+        <container type="docker">b</container>
+        <resource type="cores_min">1</resource>
+    </requirements>
+    <command>x</command>
+    <inputs>
+        <param name="container_type" type="select"><option value="requirements">r</option></param>
+        <conditional name="c"><param name="s" type="select"/><when value="a"><param name="p" type="text"/></when></conditional>
+    </inputs>
+    <outputs><data name="o" format="txt"/></outputs>
+</tool>"""
+
+
+def selects_a_requirement_element(selector: str) -> bool:
+    tool = etree.fromstring(REQUIREMENTS_TOOL)
+    requirements = tool.find("requirements")
+    assert requirements is not None
+    # a package or container requirement, or the requirements element holding them (resource requirements don't count)
+    return any(
+        e is requirements or (e.getparent() is requirements and e.tag in ("requirement", "container"))
+        for e in find(tool, selector)
+    )
+
+
+@pytest.mark.parametrize("selector", SELECTORS_REACHING_REQUIREMENTS + SELECTORS_NOT_REACHING_REQUIREMENTS)
+def test_selector_reaching_requirements_agrees_with_lxml(selector: str) -> None:
+    if not selector_is_valid(selector):
+        pytest.skip("lxml refuses the selector")
+    if selects_a_requirement_element(selector):
+        assert selector_reaches_requirements(selector)
+
+
+def test_selector_reaching_requirements_never_misses_what_lxml_selects() -> None:
+    steps = ["requirements", "requirement", "container", "resource", "inputs", "param", "when", "*", ".", ".."]
+    checked = 0
+    for n in (1, 2, 3, 4):
+        for parts in itertools.product(steps, repeat=n):
+            for separators in itertools.product(["/", "//"], repeat=n - 1):
+                selector = parts[0] + "".join(sep + part for sep, part in zip(separators, parts[1:]))
+                if selector_is_valid(selector) and selects_a_requirement_element(selector):
+                    assert selector_reaches_requirements(selector), selector
+                    checked += 1
+    assert checked > 500
 
 
 @pytest.mark.parametrize(
@@ -3596,9 +3692,11 @@ def test_reproducibility_cap_demotes_to_advisory(tmp_path: Path, probe: XmlToolS
 
 
 @pytest.mark.parametrize("enabled", [False, True])
-def test_requirement_changes_policy(tmp_path: Path, enabled: bool) -> None:
+@pytest.mark.parametrize("path", ["requirements/requirement", "requirements/*", "*/requirement"])
+def test_requirement_changes_policy(tmp_path: Path, enabled: bool, path: str) -> None:
     tool = write_tool(tmp_path / "req.xml", REQUIREMENT_TOOL)
-    doc = security_doc(REQUIREMENT_OP, reproducibility="ordinary_inputs", changes_requirements=True)
+    op = {"replace_element": {**REQUIREMENT_OP["replace_element"], "path": path}}
+    doc = security_doc(op, reproducibility="ordinary_inputs", changes_requirements=True)
     db = load_db(write_collection(tmp_path / "c", {LOCAL_PROBE: doc}), requirement_changes=enabled)
     result = db.apply_patches(tool)
     (state,) = patch_states(result)
@@ -3609,6 +3707,47 @@ def test_requirement_changes_policy(tmp_path: Path, enabled: bool) -> None:
         assert result is tool
         assert state.state == "advisory" and state.advisory is not None
         assert state.advisory.code == "requirement_changes_disabled"
+
+
+CONTAINER_TYPE_TOOL = PROBE_TOOL.replace(
+    '<param name="c" type="integer" value="3"/>',
+    '<param name="c" type="integer" value="3"/>\n        <param name="container_type" type="text" value="docker"/>',
+)
+# an op on a parameter whose name holds the word: it doesn't change the tool's requirements
+CONTAINER_TYPE_OP = {
+    "replace_element": {
+        "path": "inputs/param[@name='container_type']",
+        "old": '<param name="container_type" type="text" value="docker"/>',
+        "new": '<param name="container_type" type="text" value="docker"><validator type="regex">[a-z]+</validator></param>',
+        "occurrences": 1,
+    }
+}
+
+
+def test_a_selector_naming_requirements_in_a_predicate_doesnt_change_them(tmp_path: Path) -> None:
+    tool = write_tool(tmp_path / "container_type.xml", CONTAINER_TYPE_TOOL)
+    doc = security_doc(CONTAINER_TYPE_OP)
+    # the site's refusal of requirement changes doesn't hold it back
+    result = load_db(write_collection(tmp_path / "c", {LOCAL_PROBE: doc}), requirement_changes=False).apply_patches(
+        tool
+    )
+    (state,) = patch_states(result)
+    assert (state.state, state.changes_requirements) == ("applied", False)
+    with pytest.raises(ValidationError, match="changes_requirements must be False for these ops"):
+        PatchFile.model_validate(security_doc(CONTAINER_TYPE_OP, changes_requirements=True))
+
+
+def test_a_mixed_file_compat_op_may_name_requirements_in_a_predicate() -> None:
+    PatchFile.model_validate(
+        security_doc(
+            {**QUOTE_LABEL, "kind": "security"},
+            {**CONTAINER_TYPE_OP, "kind": "compat"},
+            kind="mixed",
+            needed_from="26.1",
+            galaxy_change=GALAXY_CHANGE,
+            upstream=[{**UPSTREAM, "kind": "security"}],
+        )
+    )
 
 
 def test_requirement_changes_apply_by_default(tmp_path: Path) -> None:

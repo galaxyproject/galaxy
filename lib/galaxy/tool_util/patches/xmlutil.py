@@ -20,7 +20,6 @@ REQUIREMENT_TAGS = frozenset({"requirements", "requirement", "container"})
 ROOT_PATHS = (".", "")
 
 _FRAGMENT_PARSER = etree.XMLParser(resolve_entities=False, no_network=True, huge_tree=False)
-_REQUIREMENT_SELECTOR = re.compile(r"requirement|container")
 _ROOT_IDENTITY_ATTR = re.compile(r"(^|/)\.?/?@(id|version|profile|tool_type)\b")
 _POSITION = re.compile(r"-?\d+")
 
@@ -289,8 +288,78 @@ def targets_root_identity(path: str) -> bool:
     return bool(_ROOT_IDENTITY_ATTR.search(path))
 
 
-def selector_mentions_requirements(path: str) -> bool:
-    return bool(_REQUIREMENT_SELECTOR.search(path))
+# What a selector's steps select, besides a tag name: the tool root, any element, or elements that can't be
+# requirement elements (below the root's children, and not children of a requirements element).
+_ROOT = "."
+_ANY = "*"
+_NOT_REQUIREMENTS = "/"
+
+
+def _below(selected: str) -> str:
+    """What a ``*`` step selects below the elements ``selected`` stands for (children or, after ``//``, descendants)."""
+    if selected in (_ROOT, _ANY, "requirements"):
+        return _ANY
+    return _NOT_REQUIREMENTS
+
+
+def selector_reaches_requirements(path: str) -> bool:
+    """Whether ``path`` can select a ``requirements``, ``requirement`` or ``container`` element.
+
+    Read from the selector's steps as lxml's ElementPath reads them. A predicate only filters its step, so what it
+    tests doesn't count: ``inputs/param[@name='container_type']`` and ``inputs/param[requirement]`` can't select one.
+    A step naming one of the three tags counts wherever it is (``requirements/requirement``, ``.//container``). Galaxy
+    reads a tool's requirements from the root's ``requirements`` child and its children, so ``*`` counts where it can
+    land there (``*``, ``//*``, ``*/*``, ``requirements/*``, ``./``) and not below another element (``inputs/*``,
+    ``inputs//*``). ``..`` selects what the step before the one it undoes selected (``inputs/param/..`` reads as
+    ``inputs``); it counts when it undoes a step after ``//`` or goes above the root (``.//param/..``, ``..``). The
+    tool root (``.``, ``''``) doesn't count. A selector this can't read (one that doesn't tokenize, or has a step other
+    than a tag, ``*``, ``.`` or ``..``, such as ``node()``) counts.
+    """
+    if path in ROOT_PATHS:
+        return False
+    if path.endswith("/"):
+        # lxml reads a trailing "/" as "/*"
+        path += "*"
+    try:
+        tokens = _tokens(path)
+    except (SyntaxError, KeyError, ValueError):
+        return True
+    # what each step selected, and whether it selected descendants (after "//")
+    steps: List[Tuple[str, bool]] = [(_ROOT, False)]
+    descendants = False
+    depth = 0
+    for i, (op, tag) in enumerate(tokens):
+        if op == "[":
+            depth += 1
+        elif op == "]":
+            depth -= 1
+        elif depth or op == "/":
+            # a predicate's contents, or a step separator
+            continue
+        elif op == "//":
+            descendants = True
+        elif op == ".":
+            if descendants:
+                # the elements and their descendants
+                selected = steps[-1][0]
+                steps.append((_ANY if selected in REQUIREMENT_TAGS else _below(selected), True))
+                descendants = False
+        elif op == "..":
+            if len(steps) == 1 or steps[-1][1]:
+                # above the root (lxml selects nothing there), or the parents of descendants: any element
+                steps = [(_ANY, False)]
+            else:
+                steps.pop()
+        elif op == "*":
+            steps.append((_below(steps[-1][0]), descendants))
+            descendants = False
+        elif not op and tag and not (i + 1 < len(tokens) and tokens[i + 1][0] in ("(", "()")):
+            steps.append((tag, descendants))
+            descendants = False
+        else:
+            return True
+    selected = steps[-1][0]
+    return selected == _ANY or selected in REQUIREMENT_TAGS
 
 
 def fragment_touches_requirements(text: str) -> bool:
