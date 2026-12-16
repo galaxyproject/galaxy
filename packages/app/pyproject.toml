@@ -40,6 +40,7 @@ dependencies = [
     "gxformat2>=0.30.0",
     "kombu>=5.3",
     "lagom",
+    "limits",
     "lxml!=4.2.2",
     "Mako",
     "Markdown",
