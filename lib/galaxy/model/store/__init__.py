@@ -46,7 +46,11 @@ from rocrate.model.computationalworkflow import (
 )
 from rocrate.rocrate import ROCrate
 from sqlalchemy import select
-from sqlalchemy.orm import joinedload
+from sqlalchemy.orm import (
+    joinedload,
+    selectinload,
+    undefer,
+)
 from sqlalchemy.orm.scoping import scoped_session
 from sqlalchemy.sql import expression
 from typing_extensions import Protocol
@@ -2544,17 +2548,31 @@ class DirectoryModelExportStore(ModelExportStore):
             self.export_collection(collection, include_deleted=include_deleted)
 
         # Write datasets' attributes to file.
-        actions_backref = model.Dataset.actions
-
+        # Eager-load what serialization and the job walk read for every dataset.
+        HDA = model.HistoryDatasetAssociation
         stmt_hda = (
-            select(model.HistoryDatasetAssociation)
-            .where(model.HistoryDatasetAssociation.history == history)
+            select(HDA)
+            .where(HDA.history == history)
             .join(model.Dataset)
-            .options(joinedload(model.HistoryDatasetAssociation.dataset).joinedload(actions_backref))
-            .order_by(model.HistoryDatasetAssociation.hid)
+            .options(
+                undefer(HDA._metadata),
+                joinedload(HDA.dataset).options(
+                    selectinload(model.Dataset.actions),
+                    selectinload(model.Dataset.hashes),
+                    selectinload(model.Dataset.sources).selectinload(model.DatasetSource.hashes),
+                ),
+                selectinload(HDA.annotations),
+                selectinload(HDA.tags),
+                selectinload(HDA.implicitly_converted_parent_datasets),
+                selectinload(HDA.creating_job_associations).selectinload(model.JobToOutputDatasetAssociation.job),
+                selectinload(HDA.copied_from_history_dataset_association, recursion_depth=-1)
+                .selectinload(HDA.creating_job_associations)
+                .selectinload(model.JobToOutputDatasetAssociation.job),
+            )
+            .order_by(HDA.hid)
             .where(model.Dataset.purged == expression.false())
         )
-        datasets = sa_session.scalars(stmt_hda).unique()
+        datasets = sa_session.scalars(stmt_hda)
         for dataset in datasets:
             # Add a new "annotation" attribute so that the user annotation for the dataset can be serialized without needing the user
             dataset.annotation = get_item_annotation_str(sa_session, history.user, dataset)  # type: ignore[attr-defined]
