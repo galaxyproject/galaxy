@@ -493,7 +493,7 @@ class CustomToolAgent(BaseGalaxyAgent):
                         tool, tool_yaml, result = await self._full_refine(
                             query, critique, tool, tool_yaml, result, dropped_changes
                         )
-                    elif issues := self._attempt_issues(patched[0]):
+                    elif issues := self._draft_problem_messages(patched[0]):
                         # No full refine here: that is another model call for a change being dropped.
                         log.warning(
                             "CustomTool: critic edits failed the checker (%d issue(s)); keeping the unedited tool",
@@ -582,7 +582,7 @@ class CustomToolAgent(BaseGalaxyAgent):
                 # Everything save checks (lint, the container allow-list, the templates), so a
                 # tool handed back is one save takes, plus the agent's own check that a script
                 # the command runs by name is materialized by a configfile.
-                issues = self._attempt_issues(tool)
+                issues = self._draft_problem_messages(tool)
                 if issues:
                     log.debug("CustomToolAgent check failure: %s", issues)
                     # The tool validated, so we have its rendered YAML -- carry it so a
@@ -600,10 +600,12 @@ class CustomToolAgent(BaseGalaxyAgent):
                     )
                 raise e
 
-    def _attempt_issues(self, tool: UserToolSource) -> list[str]:
-        """What the checker holds against a draft, as text the retry prompt can carry.
+    def _draft_problem_messages(self, tool: UserToolSource) -> list[str]:
+        """One message per problem a draft is held to at its gate; none means the draft goes on.
 
-        Checks that did not run are not consulted here; the final check in ``process`` reports those.
+        A retry lists these for the producer to fix. They are not everything: with container
+        recommendation on an off-list image is left to the container stage, and checks that did
+        not run are not consulted.
         """
         result = check_user_tool_source_for_agent(tool, self.deps.container_allowlist)
         # The container stage owns the image and runs later; counting an off-list one here
