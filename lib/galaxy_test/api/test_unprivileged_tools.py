@@ -501,7 +501,7 @@ class TestUnprivilegedToolsApi(ApiTestCase, TestsTools):
         assert "ContainerImageShape: container 'totally bogus value'" in body["err_msg"]
         assert "Unterminated expression in tool shell_command at line 1, column 4" in body["err_msg"]
         assert [(p["check"], p["severity"], p["path"]) for p in body["problems"]] == [
-            ("lint", "warning", None),
+            ("lint", "warning", ["container"]),
             ("templates", "error", ["shell_command"]),
         ]
         assert (body["problems"][1]["line"], body["problems"][1]["column"]) == (1, 4)

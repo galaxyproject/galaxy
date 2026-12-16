@@ -165,10 +165,17 @@ def test_lint_warning_is_a_warning_and_save_still_refuses_it():
         "lint",
         "warning",
         "ContainerImageShape",
-        None,
+        ["container"],
     )
     assert [problem.message] == lint_user_tool_source(UserToolSource.model_validate(doc))
     assert not save_would_accept(result)
+
+
+def test_a_malformed_container_is_reported_once():
+    # The allow-list refuses a malformed reference in the same words lint has already used.
+    result = check_user_tool_source(_doc(container="totally bogus value"), BIOCONTAINERS_ONLY)
+    assert [(p.check, p.code, p.path) for p in result.problems] == [("lint", "ContainerImageShape", ["container"])]
+    assert result.not_run == []
 
 
 def test_lint_level_becomes_severity(monkeypatch):
@@ -183,7 +190,8 @@ def test_lint_level_becomes_severity(monkeypatch):
 
 def test_problems_come_in_saves_order():
     doc = _doc(
-        container="totally bogus value",
+        container="busybox",
+        requirements=[{"type": "javascript", "expression_lib": None}],
         shell_command=UNTERMINATED_COMMAND,
         configfiles=[{"filename": "script.sh", "content": UNTERMINATED_SCRIPT}],
     )
@@ -194,7 +202,6 @@ def test_problems_come_in_saves_order():
         ("templates", ["shell_command"]),
         ("templates", ["configfiles", 0, "content"]),
     ]
-    assert result.problems[1].message == "Invalid container: 'totally bogus value' is not a container image reference"
 
 
 def test_without_an_allowlist_that_check_did_not_run():
@@ -220,10 +227,10 @@ def test_null_expression_lib_is_a_lint_problem_not_a_crash():
     "overrides, check",
     [
         ({"version": LONE_SURROGATE}, "lint"),
-        ({"container": f"busybox{LONE_SURROGATE}"}, "container_allowlist"),
+        ({"container": f"busybox{LONE_SURROGATE}"}, "lint"),
         ({"configfiles": [{"name": LONE_SURROGATE, "content": UNTERMINATED_SCRIPT}]}, "templates"),
     ],
-    ids=["lint", "container_allowlist", "templates"],
+    ids=["lint", "container", "templates"],
 )
 def test_a_message_quoting_a_lone_surrogate_can_still_be_written_as_json(overrides, check):
     doc = _doc(**overrides)

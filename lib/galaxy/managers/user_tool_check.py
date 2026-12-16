@@ -7,6 +7,7 @@ from pydantic import ValidationError
 
 from galaxy.tool_util.deps.image_references import ContainerAllowlist
 from galaxy.tool_util.lint import lint_user_tool_source_messages
+from galaxy.tool_util.linters.containers import ContainerImageShape
 from galaxy.tool_util_models import UserToolSource
 from galaxy.tool_util_models.user_tool_check import (
     schema_problem_path,
@@ -74,6 +75,9 @@ def check_user_tool_source(
     not_run: list[UserToolCheckName] = []
     if container_allowlist is None:
         not_run.append("container_allowlist")
+    elif any(problem.code == ContainerImageShape.name() for problem in problems):
+        # Lint has refused the image's shape, and the allow-list would only say so again.
+        pass
     elif rejection := container_allowlist.rejection(tool.container):
         problems.append(
             UserToolProblem(check="container_allowlist", severity="error", message=rejection, path=["container"])
@@ -92,6 +96,8 @@ def _lint_problems(tool: UserToolSource) -> list[UserToolProblem]:
                 severity="error" if message.level == "error" else "warning",
                 message=f"{prefix}{message.message}",
                 code=message.linter or None,
+                # A lint message has no place of its own; this check reads the one field.
+                path=["container"] if message.linter == ContainerImageShape.name() else None,
             )
         )
     return problems
