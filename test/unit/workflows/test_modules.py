@@ -14,10 +14,15 @@ from galaxy.exceptions import (
     RequestParameterInvalidException,
 )
 from galaxy.managers.workflows import WorkflowContentsManager
+from galaxy.objectstore.unittest_utils import Config as ObjectStoreConfig
 from galaxy.schema.invocation import FailureReason
-from galaxy.tool_util.parameters import input_models_for_tool_source
+from galaxy.tool_util.parameters import (
+    input_models_for_tool_source,
+    state as parameter_state,
+)
 from galaxy.tool_util.parser.output_objects import ToolOutput
 from galaxy.tool_util.unittest_utils.parameters import parameter_tool_source
+from galaxy.tool_util_models.parameters import create_job_internal_model
 from galaxy.tools.parameters import populate_state
 from galaxy.tools.parameters.basic import ParameterValueError
 from galaxy.tools.parameters.meta import to_decoded_json
@@ -207,11 +212,7 @@ def test_integer_parameter_input_tool_state_is_encoded():
 
     definition = json.loads(module.get_tool_state()["parameter_definition"])
 
-    assert definition == {
-        "parameter_type": "integer",
-        "__current_case__": 1,
-        "optional": {"optional": False, "__current_case__": 1},
-    }
+    assert definition == {"parameter_type": "integer", "optional": {"optional": False}}
 
 
 def test_parameter_input_editor_default_follows_edited_bounds():
@@ -541,6 +542,34 @@ def test_parameter_input_list_default_after_disabling_multiple():
         module.get_runtime_inputs(mock.MagicMock())
 
 
+@pytest.mark.parametrize(
+    "tool_inputs,expected_value",
+    [
+        ({"optional": False}, None),
+        ({"optional": True}, None),
+        ({"optional": False, "multiple": True}, None),
+        ({"optional": False, "default": "unstranded"}, "unstranded"),
+    ],
+)
+def test_parameter_input_restricted_text_selects_only_its_default(tool_inputs, expected_value):
+    trans = MockTrans()
+    trans.workflow_building_mode = workflow_building_modes.USE_HISTORY
+    module = __from_step(
+        trans=trans,
+        type="parameter_input",
+        label="Strandedness",
+        tool_inputs={
+            "parameter_type": "text",
+            "restrictions": ["stranded - forward", "stranded - reverse", "unstranded"],
+            **tool_inputs,
+        },
+    )
+    field = module.get_runtime_inputs(module.test_step)["input"].to_dict(trans)
+    assert field["type"] == "select"
+    assert field["value"] == expected_value
+    assert field["default_to_first_option"] is False
+
+
 def test_parameter_input_text_list_default_after_disabling_multiple():
     _, errors = __populate_parameter_from_tool_form(multiple=False, default=["a", "b"], parameter_type="text")
     assert "a single value is required" in str(errors["parameter_definition|optional|specify_default|default"])
@@ -556,6 +585,16 @@ def test_subworkflow_new_outputs():
     assert output2["name"] == "4:out_file1", output2["name"]
 
 
+@pytest.fixture
+def uuid_object_store(monkeypatch):
+    # to_cwl resolves file names through the global Dataset.object_store. Pin one that works for
+    # unflushed datasets (no id) instead of inheriting whatever an earlier test on this worker set.
+    with ObjectStoreConfig(store_by="uuid") as (_, object_store):
+        monkeypatch.setattr(model.Dataset, "object_store", object_store)
+        yield
+
+
+@pytest.mark.usefixtures("uuid_object_store")
 def test_to_cwl():
     hda = model.HistoryDatasetAssociation(create_dataset=True, flush=False)
     hda.dataset.state = model.Dataset.states.OK
@@ -579,6 +618,7 @@ def test_to_cwl_purged_dataset():
         modules.to_cwl(hda, [], step)
 
 
+@pytest.mark.usefixtures("uuid_object_store")
 def test_to_cwl_nested_collection():
     hda = model.HistoryDatasetAssociation(name="reads.fq", create_dataset=True, flush=False)
     hda.dataset.state = model.Dataset.states.OK
@@ -593,6 +633,7 @@ def test_to_cwl_nested_collection():
     assert result["outer"][0]["element_identifier"] == "inner"
 
 
+@pytest.mark.usefixtures("uuid_object_store")
 def test_to_cwl_dataset_collection_element():
     hda = model.HistoryDatasetAssociation(name="reads.fq", create_dataset=True, flush=False)
     hda.dataset.state = model.Dataset.states.OK
@@ -606,6 +647,7 @@ def test_to_cwl_dataset_collection_element():
     assert result[0]["element_identifier"] == "inner"
 
 
+@pytest.mark.usefixtures("uuid_object_store")
 def test_to_cwl_record_collection():
     dc = model.DatasetCollection(collection_type="paired")
     for identifier, name in (("forward", "r1.fq"), ("reverse", "r2.fq")):
@@ -1135,32 +1177,37 @@ class _PersistableFakeTool(_CaptureFakeTool):
     tool_source = bunch.Bunch(to_string=lambda: "<tool/>")
 
 
-def test_capture_persists_request_for_implicit_false_branch():
-    """An omitted false XML branch must not prevent mapped workflow request capture."""
+def _capture_tool_step(tool_id, mapped_paths, template_inputs, job_states):
+    """Capture a step of the parameter tool ``tool_id``, mapping an hdca (id 7) over each of ``mapped_paths``."""
     tool = _PersistableFakeTool()
-    tool.tool_source = parameter_tool_source("gx_conditional_boolean_implicit")
+    tool.tool_source = parameter_tool_source(tool_id)
     tool.parameters = input_models_for_tool_source(tool.tool_source).parameters
     trans = MockTrans()
     history = model.History(name="target")
     trans.sa_session.add(history)
-    collection_info = bunch.Bunch(collections={"input": bunch.Bunch(id=7)}, subcollection_types={})
-    job_state = {"input": {"src": "hda", "id": 13}, "conditional_parameter": {"test_parameter": False}}
+    collection_info = bunch.Bunch(
+        collections={path: bunch.Bunch(id=7) for path in mapped_paths}, subcollection_types={}
+    )
 
     def resolve(iteration_elements):
-        return (
-            bunch.Bunch(
-                inputs={
-                    "input": None,
-                    "conditional_parameter": {"test_parameter": False, "__current_case__": 1},
-                }
-            ),
-            None,
-            None,
-        )
+        return bunch.Bunch(inputs=template_inputs), None, None
 
-    template, combinations, request = modules._capture_workflow_tool_request_state(
-        trans, tool, None, collection_info, history, resolve, [job_state]
+    return modules._capture_workflow_tool_request_state(
+        trans, tool, None, collection_info, history, resolve, job_states
     )
+
+
+def _capture_mapped_conditional_tool(job_states):
+    """Capture a step mapping an hdca (id 7) over ``gx_conditional_boolean_implicit``'s ``input``."""
+    template_inputs = {"input": None, "conditional_parameter": {"test_parameter": False}}
+    return _capture_tool_step("gx_conditional_boolean_implicit", ["input"], template_inputs, job_states)
+
+
+def test_capture_persists_request_for_implicit_false_branch():
+    """An omitted false XML branch must not prevent mapped workflow request capture."""
+    job_state = {"input": {"src": "hda", "id": 13}, "conditional_parameter": {"test_parameter": False}}
+
+    template, combinations, request = _capture_mapped_conditional_tool([job_state])
 
     assert request is not None
     assert request.id is not None
@@ -1173,6 +1220,67 @@ def test_capture_persists_request_for_implicit_false_branch():
     assert template.input_state == request.request
     assert combinations is not None
     assert [combination.input_state for combination in combinations] == [job_state]
+
+
+def test_capture_builds_job_internal_model_once_for_all_mapped_jobs(monkeypatch):
+    model_builds = []
+
+    def counting_create_job_internal_model(parameters, name=None):
+        model_builds.append(name)
+        return create_job_internal_model(parameters, name)
+
+    monkeypatch.setattr(parameter_state, "create_job_internal_model", counting_create_job_internal_model)
+    job_states = [
+        {"input": {"src": "hda", "id": 13}, "conditional_parameter": {"test_parameter": False}},
+        {"input": {"src": "hda", "id": 14}, "conditional_parameter": {"test_parameter": False}},
+    ]
+
+    _, combinations, request = _capture_mapped_conditional_tool(job_states)
+
+    assert request is not None
+    assert request.request_state == "validated"
+    assert combinations is not None
+    assert [combination.input_state for combination in combinations] == job_states
+    assert model_builds == ["test_tool (job internal model)"]
+
+
+HDCA_7_BATCH = {"__class__": "Batch", "values": [{"src": "hdca", "id": 7}], "linked": True}
+
+
+@pytest.mark.parametrize(
+    "tool_id, mapped_paths, template_inputs, job_state, expected_request, expected_job_state",
+    [
+        pytest.param(
+            "gx_section_data",
+            ["parameter|data_parameter"],
+            {"parameter": {"data_parameter": {"src": "hdca", "id": 7}}},
+            {"parameter": {"data_parameter": {"src": "dce", "id": 21}}},
+            {"parameter": {"data_parameter": HDCA_7_BATCH}},
+            {"parameter": {"data_parameter": {"src": "dce", "id": 21}}},
+            id="input mapped inside a section",
+        ),
+        pytest.param(
+            "gx_repeat_data",
+            ["parameter_0|data_parameter"],
+            {"parameter": [{"__index__": 0, "data_parameter": {"src": "hdca", "id": 7}}]},
+            {"parameter": [{"__index__": 0, "data_parameter": {"src": "dce", "id": 21}}]},
+            {"parameter": [{"data_parameter": HDCA_7_BATCH}]},
+            {"parameter": [{"data_parameter": {"src": "dce", "id": 21}}]},
+            id="input mapped inside a repeat",
+        ),
+    ],
+)
+def test_capture_validates_workflow_execution_state(
+    tool_id, mapped_paths, template_inputs, job_state, expected_request, expected_job_state
+):
+    """The resolved workflow state is recorded as validated, without the repeat ``__index__`` key."""
+    _, combinations, request = _capture_tool_step(tool_id, mapped_paths, template_inputs, [job_state])
+
+    assert request is not None
+    assert request.request_state == "validated"
+    assert request.request == expected_request
+    assert combinations is not None
+    assert [combination.input_state for combination in combinations] == [expected_job_state]
 
 
 def test_capture_propagates_failure_flushing_unrelated_pending_objects():

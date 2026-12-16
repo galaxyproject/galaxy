@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { faDownload, faEdit, type IconDefinition } from "@fortawesome/free-solid-svg-icons";
+import { faEdit, type IconDefinition } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
 import { computed, onMounted, ref, watch } from "vue";
 
@@ -20,7 +20,6 @@ const props = defineProps<{
     readOnly?: boolean;
     exportLink?: string;
     showIdentifier?: boolean;
-    directDownloadLink?: boolean;
     noHeading?: boolean;
     editButtonConfig?: { tooltip?: string; icon?: IconDefinition; label: string; disabled?: boolean };
 }>();
@@ -66,10 +65,6 @@ function initConfig() {
     }
 }
 
-function onDirectGeneratePDF() {
-    window.location.assign(props.downloadEndpoint);
-}
-
 // Watchers
 watch(() => props.markdownConfig, initConfig);
 
@@ -93,29 +88,15 @@ onMounted(() => {
                     <div>
                         <slot name="extra-actions" />
 
-                        <template v-if="effectiveExportLink">
-                            <GButton
-                                v-if="directDownloadLink"
-                                tooltip
-                                title="Generate PDF"
-                                size="small"
-                                color="blue"
-                                outline
-                                @click="onDirectGeneratePDF">
-                                Generate PDF
-                                <FontAwesomeIcon :icon="faDownload" />
-                            </GButton>
-
-                            <StsDownloadButton
-                                v-else
-                                class="markdown-pdf-export"
-                                :fallback-url="exportLink"
-                                :download-endpoint="downloadEndpoint"
-                                size="small"
-                                title="Generate PDF"
-                                color="blue"
-                                outline />
-                        </template>
+                        <StsDownloadButton
+                            v-if="effectiveExportLink"
+                            class="markdown-pdf-export"
+                            :fallback-url="exportLink"
+                            :download-endpoint="downloadEndpoint"
+                            size="small"
+                            title="Generate PDF"
+                            color="blue"
+                            outline />
 
                         <GButton
                             v-if="!readOnly"

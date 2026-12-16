@@ -72,8 +72,8 @@ export function makeLibraryItem(overrides: Partial<LibraryDatasetUploadItem> = {
         deferred: false,
         libraryId: "lib_1",
         folderId: "folder_1",
-        lddaId: "ldda_1",
-        url: "/api/libraries/lib_1/datasets/ldda_1",
+        libraryDatasetId: "library_dataset_1",
+        url: "/api/libraries/lib_1/datasets/library_dataset_1",
         ...overrides,
     };
 }

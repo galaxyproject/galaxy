@@ -309,7 +309,8 @@ def set_metadata_portable(
 
         job_id_tag = metadata_params["job_id_tag"]
 
-        exit_code_file = default_exit_code_file(".", job_id_tag)
+        # The current directory is not the job directory when this runs as a Celery task.
+        exit_code_file = default_exit_code_file(tool_job_working_directory, job_id_tag)
         tool_exit_code = read_exit_code_from(exit_code_file, job_id_tag)
 
         check_output_detected_state, tool_stdout, tool_stderr, job_messages = check_output(
@@ -326,7 +327,9 @@ def set_metadata_portable(
             final_job_state = Job.states.ERROR
 
         default_version_string_path = os.path.join("outputs", COMMAND_VERSION_FILENAME)
-        version_string_path = metadata_params.get("compute_version_path", default_version_string_path)
+        version_string_path = tool_job_working_directory / metadata_params.get(
+            "compute_version_path", default_version_string_path
+        )
         version_string = collect_shrinked_content_from_path(version_string_path)
         expression_context = ExpressionContext(dict(stdout=tool_stdout[:255], stderr=tool_stderr[:255]))
 
@@ -479,6 +482,7 @@ def set_metadata_portable(
             json.load(open(filename_kwds))
         )  # load kwds; need to ensure our keywords are not unicode
         object_store_update_actions = []
+        job_extra_files_dir_name: str | None = None
         try:
             if output_collection_security_error:
                 raise output_collection_security_error
@@ -545,6 +549,7 @@ def set_metadata_portable(
                         )
                         if os.path.exists(files_path):
                             dataset.dataset.external_extra_files_path = files_path
+                            job_extra_files_dir_name = extra_files_dir_name
                             break
                     else:
                         # extra files dir didn't exist in working or outputs directory
@@ -578,7 +583,15 @@ def set_metadata_portable(
                 object_store_update_actions.append(partial(dataset.set_total_size))
                 object_store_update_actions.append(partial(export_store.add_dataset, dataset))
                 if dataset_instance_id not in unnamed_id_to_path and not dataset.dataset.purged:
-                    object_store_update_actions.append(partial(collect_extra_files, object_store, dataset, "."))
+                    object_store_update_actions.append(
+                        partial(
+                            collect_extra_files,
+                            object_store,
+                            dataset,
+                            str(tool_job_working_directory),
+                            extra_files_dir_name=job_extra_files_dir_name,
+                        )
+                    )
                     dataset_state = "deferred" if (is_deferred and final_job_state == "ok") else final_job_state
                     if not dataset.state == dataset.states.ERROR:
                         # Don't overwrite failed state (for invalid content) here
@@ -648,7 +661,11 @@ def set_metadata_portable(
             # once here so perform_import on the host side picks it up from
             # the jobs attrs file.
             export_store.export_job(job, include_job_data=False)
-    write_job_metadata(tool_job_working_directory, job_metadata, set_meta, tool_provided_metadata)
+    if not extended_metadata_collection:
+        # Galaxy discovers the galaxy.json datasets after the job and reads their metadata from the
+        # rewritten galaxy.json. With extended metadata they were discovered above, and setting metadata
+        # again on a placeholder dataset that is not in the object store fails for metadata files.
+        write_job_metadata(tool_job_working_directory, job_metadata, set_meta, tool_provided_metadata)
 
 
 def validate_and_load_datatypes_config(datatypes_config):

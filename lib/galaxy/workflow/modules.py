@@ -86,6 +86,9 @@ from galaxy.tool_util.parameters import (
     RequestInternalToolState,
     RequestInternalToWorkflowStateError,
     ToolParameterBundleModel,
+    validate_against_model,
+    visit_input_values_with_path,
+    VISITOR_NO_REPLACEMENT,
 )
 from galaxy.tool_util.parser import get_input_source
 from galaxy.tool_util.parser.output_objects import (
@@ -128,6 +131,7 @@ from galaxy.tools.parameters import (
     populate_state,
     ToolInputsT,
     visit_input_values,
+    without_repeat_indexes,
 )
 from galaxy.tools.parameters.basic import (
     BaseDataToolParameter,
@@ -867,6 +871,25 @@ def disconnected_required_subworkflow_inputs(step: WorkflowStep, subworkflow: Wo
 def disconnected_subworkflow_inputs_message(input_steps: list[WorkflowStep]) -> str:
     input_names = ", ".join(f"'{workflow_step_name(input_step)}'" for input_step in input_steps)
     return f"Subworkflow has disconnected required input {input_names}"
+
+
+def _missing_element_failure(
+    step: WorkflowStep, input_name: str, element_identifier: str | None
+) -> InvocationFailureOutputNotFound | InvocationUnexpectedFailure:
+    """Build the failure for a map-over element of ``input_name`` that holds no dataset or collection."""
+    if connections := step.input_connections_by_name.get(input_name):
+        connection = connections[0]
+        return InvocationFailureOutputNotFound(
+            reason=FailureReason.output_not_found,
+            workflow_step_id=step.id,
+            output_name=connection.output_name,
+            dependent_workflow_step_id=connection.output_step_id,
+        )
+    return InvocationUnexpectedFailure(
+        reason=FailureReason.unexpected_failure,
+        workflow_step_id=step.id,
+        details=f"Collection element '{element_identifier}' provided for input '{input_name}' is empty.",
+    )
 
 
 class SubWorkflowModule(WorkflowModule):
@@ -1907,6 +1930,8 @@ class InputParameterModule(WorkflowModule):
         )
         input_source = get_input_source(input_source_dict, trusted=False)
         input = parameter_class(None, input_source)
+        if isinstance(input, SelectToolParameter):
+            input.default_to_first_option = False
         return dict(input=input)
 
     def get_runtime_state(self):
@@ -1941,7 +1966,8 @@ class InputParameterModule(WorkflowModule):
         input_param = self.get_runtime_inputs(self)["input"]
         # TODO: raise DelayedWorkflowEvaluation if replacement not ready ? Need test
         try:
-            if not isinstance(
+            is_unset_optional = input_value is NO_REPLACEMENT and input_param.optional
+            if not is_unset_optional and not isinstance(
                 input_value,
                 (
                     model.DatasetInstance,
@@ -2626,17 +2652,18 @@ def _capture_workflow_tool_request_state(
         # job). Mapped inputs are overwritten by the converter from
         # collection_info, so their resolved value is irrelevant - null them
         # before projection so a parent collection sitting at a data parameter
-        # does not trip state serialization.
+        # does not trip state serialization. collection_info names them by
+        # their flat path, so look them up by path at any depth.
         resolved_state, _, _ = resolve_execution_state(None)
-        template_inputs = resolved_state.inputs
-        for input_name in mapped_inputs:
-            if input_name in template_inputs:
-                template_inputs[input_name] = None
+        template_inputs = visit_input_values_with_path(
+            parameter_bundle,
+            JobInternalToolState(resolved_state.inputs),
+            lambda parameter, value, path: None if path in mapped_inputs else VISITOR_NO_REPLACEMENT,
+        )
         # to_decoded_json maps resolved model objects -> {src, id} (the same
         # projection expand_meta_parameters_async uses to build job_internal);
         # params_to_json_internal would emit the legacy value_to_basic shape.
         template_json = to_decoded_json(template_inputs)
-        template_json.pop("__when_value__", None)
         request_internal = from_workflow_execution_state(template_json, mapped_inputs, parameter_bundle)
         validated_template = RequestInternalDereferencedToolState(request_internal.input_state)
         validated_template.validate(parameter_bundle, f"{tool.id} (request internal model)")
@@ -2644,12 +2671,16 @@ def _capture_workflow_tool_request_state(
         # Per-job leg, in lockstep with the workflow's own param_combinations
         # (zipped by position in execute.py); no re-expansion.
         validated_combinations = []
+        # The model depends only on the tool and can take a second to build, so build it once for all jobs.
+        job_internal_model = JobInternalToolState.lazy_parameter_model_for(
+            parameter_bundle, name=f"{tool.id} (job internal model)"
+        )
         for param_combination in param_combinations:
-            job_json = to_decoded_json(param_combination)
+            job_json = without_repeat_indexes(to_decoded_json(param_combination))
             job_json.pop("__when_value__", None)
             job_json = fill_static_defaults(job_json, parameter_bundle, tool.profile)
             job_internal = JobInternalToolState(job_json)
-            job_internal.validate(parameter_bundle, f"{tool.id} (job internal model)")
+            validate_against_model(job_internal_model(), job_internal.input_state)
             validated_combinations.append(job_internal)
         request_state = WorkflowToolRequestState.VALIDATED
     except SkipWorkflowStepEvaluation:
@@ -3424,6 +3455,12 @@ class ToolModule(WorkflowModule):
                 replacement: StepInputReplacement = NO_REPLACEMENT
                 if iteration_elements and prefixed_name in iteration_elements:
                     replacement = iteration_elements[prefixed_name]
+                    if isinstance(replacement, model.DatasetCollectionElement) and replacement.element_object is None:
+                        # The job that should have created this element filtered the output out.
+                        # Fail before any job of this step is created.
+                        raise FailWorkflowEvaluation(
+                            why=_missing_element_failure(step, prefixed_name, replacement.element_identifier)
+                        )
                     # When mapping flat collections over paired_or_unpaired via
                     # single_datasets, wrap each element in an adapter so the
                     # tool sees a paired_or_unpaired collection.
@@ -3595,7 +3632,26 @@ class ToolModule(WorkflowModule):
         progress.set_step_outputs(invocation_step, step_outputs, already_persisted=not invocation_step.is_new)
 
         if collection_info:
-            step_inputs = mapping_params.param_template
+            # Inputs by prefixed name (``queries_0|input2``) for #{input} in new names, with mapped-over
+            # inputs as their collections.
+            step_inputs: dict[str, Any] = {}
+
+            def add_input(input: ToolParameter, prefixed_name: str, value: Any, **kwargs: Any) -> None:
+                if prefixed_name in collection_info.collections:
+                    # Mapped-over input, named after its collection below.
+                    return
+                if not (isinstance(input, DataToolParameter) and isinstance(value, list)):
+                    step_inputs[prefixed_name] = value
+                    return
+                # Name multiple="true" data inputs like a job's input datasets (galaxy.tools.actions):
+                # ``name`` for the first dataset, and ``name1``, ``name2``, ... for each one.
+                step_inputs[prefixed_name] = value[0] if value else None
+                for i, item in enumerate(value, start=1):
+                    step_inputs[f"{prefixed_name}{i}"] = item
+
+            # Without jobs (empty collection) there are only placeholders in the step's tool state to read.
+            if execution_tracker.param_combinations:
+                visit_input_values(tool_inputs, execution_tracker.param_combinations[0], add_input)
             step_inputs.update(collection_info.collections)
 
             self._handle_mapped_over_post_job_actions(

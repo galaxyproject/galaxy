@@ -41,11 +41,26 @@ from galaxy.util.unittest_utils import is_site_up
 
 
 @dataclass
+class ResponseGate:
+    """Holds back the responses of the routes registered with it until the test releases it.
+
+    Lets a test act while Galaxy is still waiting for a download, instead of guessing how long that takes.
+    """
+
+    # Set once a request for a gated route arrives.
+    requested: threading.Event = field(default_factory=threading.Event)
+    released: threading.Event = field(default_factory=threading.Event)
+    # Respond anyway after this many seconds, so a test that never releases the gate cannot hang the server.
+    timeout: float = 120.0
+
+
+@dataclass
 class Route:
     status: int = 200
     body: bytes = b""
     headers: dict[str, str] = field(default_factory=dict)
     sleep_ms: int = 0
+    gate: ResponseGate | None = None
     method: str = "GET"
     support_head: bool = False
     support_ranges: bool = False
@@ -72,6 +87,9 @@ class TestHTTPRequestHandler(BaseHTTPRequestHandler):
             self.end_headers()
             return
 
+        if route.gate is not None:
+            route.gate.requested.set()
+            route.gate.released.wait(route.gate.timeout)
         if route.sleep_ms > 0:
             time.sleep(route.sleep_ms / 1000.0)
 
@@ -148,6 +166,7 @@ class TestHttpServer:
         file_path: str | None = None,
         content_type: str = "application/octet-stream",
         sleep_ms: int = 0,
+        gate: ResponseGate | None = None,
         response_headers: dict[str, str] | None = None,
         request_method: str = "GET",
         support_head: bool = False,
@@ -163,6 +182,7 @@ class TestHttpServer:
             file_path: Path to a file whose contents will be served as the response body.
             content_type: Content-Type header value.
             sleep_ms: Delay in milliseconds before responding.
+            gate: Hold back the response until the gate is released. Not supported for a remote Galaxy server.
             response_headers: Additional response headers.
             request_method: HTTP method to match (GET, POST, etc.).
             support_head: Whether to also respond to HEAD requests.
@@ -170,6 +190,8 @@ class TestHttpServer:
             redirect_to_self: Whether to add a Location header pointing to this route's own URL.
         """
         if self.is_remote:
+            if gate is not None:
+                pytest.skip("Holding back responses needs the local test HTTP server")
             if not is_site_up(remote_url):
                 pytest.skip(f"Remote site {remote_url} is down")
             return remote_url
@@ -202,6 +224,7 @@ class TestHttpServer:
             body=encoded_body,
             headers=headers,
             sleep_ms=sleep_ms,
+            gate=gate,
             method=request_method,
             support_head=support_head,
             support_ranges=support_ranges,

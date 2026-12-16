@@ -73,6 +73,7 @@ import PageView from "@/components/Page/PageView.vue";
 import PageForm from "@/components/PageDisplay/PageForm.vue";
 import HistoryPageView from "@/components/PageEditor/HistoryPageView.vue";
 import PageEditor from "@/components/PageEditor/PageEditor.vue";
+import PageNotFound from "@/components/PageNotFound.vue";
 import UploadMethodView from "@/components/Panels/Upload/UploadMethodView.vue";
 import UploadPage from "@/components/Panels/Upload/UploadPage.vue";
 import UploadProgress from "@/components/Panels/Upload/UploadProgress.vue";
@@ -283,6 +284,16 @@ export function getRouter(Galaxy) {
                             tab: route.params.tab,
                             displayOnly: route.query.displayOnly === "true",
                         }),
+                    },
+                    {
+                        // Error report emails sent by 26.2 linked here
+                        path: "dataset/details",
+                        redirect: (to) => {
+                            const datasetId = [to.query.dataset_id].flat()[0];
+                            return datasetId
+                                ? { name: "DatasetDetails", params: { datasetId, tab: "details" }, query: {} }
+                                : { name: "PageNotFound", params: { pathMatch: ["dataset", "details"] } };
+                        },
                     },
                     {
                         path: "datatypes",
@@ -918,6 +929,13 @@ export function getRouter(Galaxy) {
                         name: "RecentDownloads",
                         component: RecentDownloads,
                         redirect: redirectAnon(),
+                    },
+                    {
+                        // The server hands every unmatched non-API path to the client,
+                        // so paths the router doesn't know need their own page.
+                        path: ":pathMatch(.*)*",
+                        name: "PageNotFound",
+                        component: PageNotFound,
                     },
                 ],
             },

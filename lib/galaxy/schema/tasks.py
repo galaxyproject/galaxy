@@ -36,8 +36,9 @@ class PrepareDatasetCollectionDownload(Model):
 
 class GeneratePdfDownload(Model):
     short_term_storage_request_id: UUID
-    # basic markdown - Galaxy directives need to be processed before handing off to this task
-    basic_markdown: str
+    # basic markdown - Galaxy directives need to be processed before handing off to this task.
+    # Excluded from repr because galaxy_task logs task arguments on failure and this holds the whole document.
+    basic_markdown: str = Field(repr=False)
     document_type: PdfDocumentType
 
 

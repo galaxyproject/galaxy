@@ -1,0 +1,16 @@
+<tool id="kill_job_script" name="kill_job_script" version="1.0.0">
+    <!-- Kills the job script that runs the tool, which then records no exit code. -->
+    <command detect_errors="exit_code"><![CDATA[
+echo 'Hello' > '$out_file1' &&
+echo 'Killing the job script' >&2 &&
+kill -9 \$PPID
+    ]]></command>
+    <inputs>
+        <param name="input" type="integer" label="Dummy" value="6" />
+    </inputs>
+    <outputs>
+        <data name="out_file1" />
+    </outputs>
+    <help>
+    </help>
+</tool>

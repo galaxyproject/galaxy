@@ -103,6 +103,7 @@ from .visitor import (
     repeat_inputs_to_array,
     validate_explicit_conditional_test_value,
     visit_input_values,
+    visit_input_values_with_path,
     VISITOR_NO_REPLACEMENT,
 )
 
@@ -182,6 +183,7 @@ __all__ = (
     "flat_state_path",
     "keys_starting_with",
     "visit_input_values",
+    "visit_input_values_with_path",
     "repeat_inputs_to_array",
     "VISITOR_NO_REPLACEMENT",
     "decode",

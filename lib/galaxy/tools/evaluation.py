@@ -13,7 +13,6 @@ from typing import (
     TYPE_CHECKING,
 )
 
-from boltons.iterutils import remap
 from cwl_utils.errors import WorkflowException
 from packaging.version import Version
 
@@ -66,6 +65,7 @@ from galaxy.tools.job_parameters import (
 )
 from galaxy.tools.parameters import (
     visit_input_values,
+    without_repeat_indexes,
     wrapped_json,
 )
 from galaxy.tools.parameters.basic import (
@@ -136,14 +136,6 @@ class ToolTemplatingException(Exception):
         self.tool_id = tool_id
         self.tool_version = tool_version
         self.is_latest = is_latest
-
-
-_GROUP_STATE_KEYS = frozenset(("__index__", "__current_case__"))
-
-
-def _is_not_group_state_key(path, key, value) -> bool:
-    """``remap`` visitor dropping repeat ``__index__`` and conditional ``__current_case__`` keys."""
-    return key not in _GROUP_STATE_KEYS
 
 
 def _reports_expression_error(exc: Exception, tool: "Tool") -> bool:
@@ -561,7 +553,8 @@ class ToolEvaluator:
                         do_walk(input.inputs, d)
                 elif isinstance(input, Conditional):
                     values = input_values[input.name]
-                    current = values["__current_case__"]
+                    # Before ``func``, which may wrap the test parameter's value.
+                    current = input.get_current_case_from_state(values)
                     func(values, input.test_param)
                     do_walk(input.cases[current].inputs, values)
                 elif isinstance(input, Section):
@@ -1213,14 +1206,15 @@ class UserToolEvaluator(ToolEvaluator):
             from galaxy.tools.runtime import setup_for_runtimeify
 
             # Get input collections from job for collection parameter support
-            input_dataset_collections: dict[
-                str, model.HistoryDatasetCollectionAssociation | model.DatasetCollectionElement
-            ] = {assoc.name: assoc.dataset_collection for assoc in self.job.input_dataset_collections}
+            input_dataset_collections: list[
+                model.HistoryDatasetCollectionAssociation | model.DatasetCollectionElement
+            ] = [assoc.dataset_collection for assoc in self.job.input_dataset_collections]
             # Also include DCE associations for subcollection mapping
-            for assoc in self.job.input_dataset_collection_elements:
-                input_dataset_collections[assoc.name] = assoc.dataset_collection_element
+            input_dataset_collections.extend(
+                assoc.dataset_collection_element for assoc in self.job.input_dataset_collection_elements
+            )
 
-            hda_references, adapt_datasets, adapt_collections = setup_for_runtimeify(
+            hda_references, adapt_datasets, adapt_collections, adapt_collection_datasets = setup_for_runtimeify(
                 self.app,
                 compute_environment,
                 input_datasets,
@@ -1237,6 +1231,7 @@ class UserToolEvaluator(ToolEvaluator):
                 adapt_datasets,
                 adapt_collections,
                 yaml_origin=self.tool.yaml_origin,
+                adapt_collection_datasets=adapt_collection_datasets,
             )
             cwl_style_inputs = job_runtime_state.input_state
         else:
@@ -1247,7 +1242,7 @@ class UserToolEvaluator(ToolEvaluator):
             )
             hda_references = []
             cwl_style_inputs = to_cwl(
-                remap(incoming, visit=_is_not_group_state_key),
+                without_repeat_indexes(incoming),
                 hda_references=hda_references,
                 compute_environment=compute_environment,
                 shell_quotable=shell_quotable,

@@ -9,6 +9,7 @@ from galaxy.managers.context import (
     ProvidesUserContext,
 )
 from galaxy.managers.markdown_util import (
+    check_can_convert_to_pdf_or_raise,
     internal_galaxy_markdown_to_pdf,
     to_basic_markdown,
 )
@@ -41,6 +42,7 @@ from galaxy.short_term_storage import ShortTermStorageAllocator
 from galaxy.webapps.galaxy.api.common import PageIdPathParam
 from galaxy.webapps.galaxy.services.base import (
     ensure_celery_tasks_enabled,
+    ensure_synchronous_pdf_allowed,
     ServiceBase,
 )
 from galaxy.webapps.galaxy.services.notifications import NotificationService
@@ -158,21 +160,21 @@ class PagesService(ServiceBase):
         :rtype: dict
         :returns: Dictionary return of the Page.to_dict call with the 'content' field populated by the most recent revision
         """
+        ensure_synchronous_pdf_allowed(trans.app.config, "POST /api/pages/{id}/prepare_download")
         page = base.get_object(trans, id, "Page", check_ownership=False, check_accessible=True)
-        if page.latest_revision.content_format != PageContentFormat.markdown.value:
-            raise exceptions.RequestParameterInvalidException("PDF export only allowed for Markdown based pages")
-        internal_galaxy_markdown = page.latest_revision.content
+        internal_galaxy_markdown = _markdown_for_pdf(page)
         return internal_galaxy_markdown_to_pdf(trans, internal_galaxy_markdown, PdfDocumentType.page)
 
     def prepare_pdf(self, trans: ProvidesHistoryContext, id: DecodedDatabaseIdField) -> AsyncFile:
         ensure_celery_tasks_enabled(trans.app.config)
         page = base.get_object(trans, id, "Page", check_ownership=False, check_accessible=True)
+        internal_galaxy_markdown = _markdown_for_pdf(page)
+        check_can_convert_to_pdf_or_raise()
         short_term_storage_target = self.short_term_storage_allocator.new_target(
             f"{page.title}.pdf",
             "application/pdf",
         )
         request_id = short_term_storage_target.request_id
-        internal_galaxy_markdown = page.latest_revision.content
         basic_markdown = to_basic_markdown(trans, internal_galaxy_markdown)
         pdf_download_request = GeneratePdfDownload(
             basic_markdown=basic_markdown,
@@ -226,3 +228,9 @@ class PagesService(ServiceBase):
         rval["page_id"] = new_revision.page_id
         self.manager.rewrite_content_for_export(trans, rval)
         return PageRevisionDetails(**rval)
+
+
+def _markdown_for_pdf(page):
+    if page.latest_revision.content_format != PageContentFormat.markdown.value:
+        raise exceptions.RequestParameterInvalidException("PDF export only allowed for Markdown based pages")
+    return page.latest_revision.content

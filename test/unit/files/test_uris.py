@@ -59,6 +59,21 @@ def test_validate_non_local_rejects_malformed_host(bad_url):
         validate_non_local(bad_url, [])
 
 
+@pytest.mark.parametrize(
+    "bad_url,shown_url",
+    [
+        ("https://user:secret@..example.com/x", "https://..example.com/x"),
+        ("https://user:secret@example.org:notaport/x", "https://example.org:notaport/x"),
+    ],
+)
+def test_validate_non_local_error_hides_userinfo(bad_url, shown_url):
+    with pytest.raises(RequestParameterInvalidException) as exc_info:
+        validate_non_local(bad_url, [])
+    message = str(exc_info.value)
+    assert "secret" not in message
+    assert f"'{shown_url}'" in message
+
+
 @pytest.mark.usefixtures("fake_public_dns")
 def test_validate_non_local_strips_surrounding_whitespace():
     # Leading whitespace was already tolerated; trailing whitespace used to

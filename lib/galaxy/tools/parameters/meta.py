@@ -204,7 +204,7 @@ def _remove_internal_state_keys(state: Any) -> None:
     """Remove ``__``-prefixed keys from every dict in the nested state.
 
     ``visit_input_values`` injects internal book-keeping entries such as
-    ``__current_case__`` and ``__index__`` as side-effects.  These must not
+    ``__index__`` as side-effects.  These must not
     reach the job-internal Pydantic validation layer, which uses ``extra='forbid'``.
     """
     if isinstance(state, dict):

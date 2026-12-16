@@ -46,7 +46,7 @@ Known limitations of this first implementation:
 - Recursive listing, pagination and server-side search/sorting are not supported; entries are sorted locally.
 - Objects outside Collections, classic Attachments and linked/container DataSets have no dedicated traversal.
 - Per-file sizes are not available cheaply from pyBIS's ``DataSet.file_list`` (only relative paths are
-  returned), so DataSet file entries report a size of 0. AFS file entries do report a real size, since AFS's
+  returned), so DataSet file entries report an unknown size. AFS file entries do report a real size, since AFS's
   ``list`` call returns it directly.
 - Existing DataSets are exposed read-only. openBIS 7 recommends AFS for new files and plans to remove the
   legacy DataSet store in openBIS 8 [3]. Uploads and folder creation both require selecting an existing
@@ -299,7 +299,7 @@ class OpenBisFilesSource(BaseFilesSource[OpenBisFileSourceTemplateConfiguration,
             entry_path = "/" + "/".join(entry_parts)
             if children[name]:
                 # pyBIS file_list contains paths but no sizes.
-                entries.append(RemoteFile(name=name, uri=self.uri_from_path(entry_path), path=entry_path, size=0))
+                entries.append(RemoteFile(name=name, uri=self.uri_from_path(entry_path), path=entry_path))
             else:
                 entries.append(RemoteDirectory(name=name, uri=self.uri_from_path(entry_path), path=entry_path))
         return entries

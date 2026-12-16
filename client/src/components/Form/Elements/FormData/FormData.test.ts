@@ -2,17 +2,21 @@ import "@tests/vitest/mockHelpPopovers";
 import "@/composables/__mocks__/filter";
 
 import { createTestingPinia } from "@pinia/testing";
+import { getFakeHistorySummary } from "@tests/test-data";
 import { dispatchEvent, emittedArg, getLocalVue, nth } from "@tests/vitest/helpers";
 import { mount } from "@vue/test-utils";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { h, type SetupContext } from "vue";
 
 import type { SampleSheetColumnDefinition } from "@/api";
 import { useServerMock } from "@/api/client/__mocks__";
 import { testDatatypesMapper, typesAndMappingResponse } from "@/components/Datatypes/test_fixtures";
 import { useDatatypesMapperStore } from "@/stores/datatypesMapperStore";
 import { type EventData, useEventStore } from "@/stores/eventStore";
+import { useHistoryStore } from "@/stores/historyStore";
 
 import MountTarget from "./FormData.vue";
+import FormDataSampleSheetSummary from "./FormDataSampleSheetSummary.vue";
 
 vi.mock("@/composables/filter");
 
@@ -31,7 +35,7 @@ const localVue = getLocalVue();
 
 let eventStore: ReturnType<typeof useEventStore>;
 
-function createTarget(propsData: Record<string, any>) {
+function createTarget(propsData: Record<string, any>, stubs: Record<string, unknown> = {}) {
     const pinia = createTestingPinia({ createSpy: vi.fn, stubActions: false });
     eventStore = useEventStore();
     const datatypesStore = useDatatypesMapperStore();
@@ -42,6 +46,7 @@ function createTarget(propsData: Record<string, any>) {
         pinia,
         stubs: {
             FontAwesomeIcon: true,
+            ...stubs,
         },
     });
 }
@@ -963,6 +968,53 @@ describe("FormData", () => {
         expect(select_2.length).toBe(3);
         expect(nth(select_2, 2).text()).toContain("3: hdaName3");
     });
+
+    it("drops a created collection from the selection and options once its import fails", async () => {
+        const CollectionCreatorIndexStub = {
+            emits: ["created-collection", "failed-collection"],
+            setup(_props: unknown, { emit, expose }: SetupContext) {
+                expose({ redrawCreator: () => {} });
+                return () =>
+                    h("div", [
+                        h("button", {
+                            class: "stub-created",
+                            onClick: () => emit("created-collection", { id: "importing", name: "my sheet" }),
+                        }),
+                        h("button", { class: "stub-failed", onClick: () => emit("failed-collection", "importing") }),
+                    ]);
+            },
+        };
+        const wrapper = createTarget(
+            {
+                value: null,
+                optional: true,
+                options: { hdca: [{ id: "hdca5", hid: 5, name: "hdcaName5", src: "hdca" }] },
+                type: "data_collection",
+                collectionTypes: ["sample_sheet"],
+                workflowRun: true,
+            },
+            { CollectionCreatorIndex: CollectionCreatorIndexStub },
+        );
+        useHistoryStore().setHistory(getFakeHistorySummary({ id: "history-1" }));
+        await wrapper.find('[data-description="upload"]').trigger("click");
+
+        await wrapper.find(".stub-created").trigger("click");
+        const selected = emittedArg(wrapper, "input", -1);
+        expect(selected).toEqual({
+            batch: false,
+            product: false,
+            values: [expect.objectContaining({ id: "importing" })],
+        });
+        await wrapper.setProps({ value: selected });
+
+        await wrapper.find(".stub-failed").trigger("click");
+
+        expect(emittedArg(wrapper, "input", -1)).toEqual(null);
+        await wrapper.setProps({ value: null });
+        await openMultiselect(wrapper);
+        const optionTexts = wrapper.findAll(SELECT_OPTIONS).map((option) => option.text());
+        expect(optionTexts).toEqual(["Nothing selected", "5: hdcaName5"]);
+    });
 });
 
 describe("FormData batch hint", () => {
@@ -1213,5 +1265,43 @@ describe("FormData batch hint", () => {
         });
         await wrapper.vm.$nextTick();
         expect(batchInfoText(wrapper)).toMatch(MAPPED_OVER);
+    });
+});
+
+describe("FormData sample sheet column summary", () => {
+    beforeEach(() => {
+        server.use(
+            http.get("/api/dataset_collections/{hdca_id}", ({ response }) => {
+                return response(200).json({} as never);
+            }),
+        );
+    });
+
+    const sampleSheetOption = { id: "hdca1", hid: 1, name: "samples", src: "hdca", tags: [] };
+
+    function summaryFor(collectionTypes: string[], value: Record<string, unknown>) {
+        const wrapper = createTarget({
+            value: { values: [value] },
+            options: { hdca: [{ ...sampleSheetOption, map_over_type: value.map_over_type }] },
+            type: "data_collection",
+            collectionTypes,
+        });
+        return wrapper.findComponent(FormDataSampleSheetSummary);
+    }
+
+    it("summarizes a sample sheet selected for a sample sheet input", () => {
+        const summary = summaryFor(["sample_sheet:paired"], { id: "hdca1", src: "hdca" });
+        expect(summary.exists()).toBe(true);
+        expect(summary.props("collectionId")).toBe("hdca1");
+    });
+
+    it("leaves out a collection mapped over a sample sheet input", () => {
+        const summary = summaryFor(["sample_sheet"], { id: "hdca1", src: "hdca", map_over_type: "list" });
+        expect(summary.exists()).toBe(false);
+    });
+
+    it("leaves out collections selected for other inputs", () => {
+        const summary = summaryFor(["list:paired"], { id: "hdca1", src: "hdca" });
+        expect(summary.exists()).toBe(false);
     });
 });

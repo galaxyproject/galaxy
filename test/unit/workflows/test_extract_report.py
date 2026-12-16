@@ -257,11 +257,38 @@ def test_reconcile_label_from_quoted_name_is_directive_safe(monkeypatch):
     validate_galaxy_markdown(f"```galaxy\nhistory_dataset_display({arg})\n```\n")
 
 
-def test_reconcile_labels_referenced_step(monkeypatch):
+def _trans_with_tools(tool_names: dict[str, str]) -> ProvidesHistoryContext:
+    """A trans whose toolbox knows only ``tool_names`` (tool id -> display name)."""
+
+    def get_tool(tool_id, tool_version=None):
+        name = tool_names.get(tool_id)
+        return SimpleNamespace(name=name) if name is not None else None
+
+    toolbox = SimpleNamespace(get_tool=get_tool)
+    return cast(ProvidesHistoryContext, SimpleNamespace(app=SimpleNamespace(toolbox=toolbox)))
+
+
+def test_reconcile_labels_referenced_step_with_tool_name():
+    step = _tool_step()
+    step.tool_id = "Filter1"
+    index = ExtractionLabelIndex(content_to_step={}, job_to_step={9: step}, icj_to_step={})
+    report.reconcile_report_labels(_trans_with_tools({"Filter1": "Filter"}), index, _referenced(job_refs=[9]))
+    assert step.label == "Filter"
+
+
+def test_reconcile_dedupes_steps_of_the_same_tool():
+    first, second = _tool_step(), _tool_step()
+    first.tool_id = second.tool_id = "Filter1"
+    index = ExtractionLabelIndex(content_to_step={}, job_to_step={8: first, 9: second}, icj_to_step={})
+    report.reconcile_report_labels(_trans_with_tools({"Filter1": "Filter"}), index, _referenced(job_refs=[8, 9]))
+    assert (first.label, second.label) == ("Filter", "Filter_2")
+
+
+def test_reconcile_labels_referenced_step_of_missing_tool_with_short_id():
     step = _tool_step()
     step.tool_id = "toolshed.g2.bx.psu.edu/repos/iuc/bwa/bwa_mem/0.7"
     index = ExtractionLabelIndex(content_to_step={}, job_to_step={9: step}, icj_to_step={})
-    report.reconcile_report_labels(_NO_TRANS, index, _referenced(job_refs=[9]))
+    report.reconcile_report_labels(_trans_with_tools({}), index, _referenced(job_refs=[9]))
     assert step.label == "bwa_mem"
 
 

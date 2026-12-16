@@ -1886,7 +1886,7 @@ class DistributedObjectStore(NestedObjectStore):
             rest_of_uri = object_store_id.split("://", 1)[1]
             user_object_store_uuid = rest_of_uri
             for user_object_store in user.object_stores:
-                if str(user_object_store.uuid) == user_object_store_uuid:
+                if str(user_object_store.uuid) == user_object_store_uuid and not user_object_store.purged:
                     return None
             return "Supplied object store id was not found"
         if object_store_id not in self.object_store_ids_allowing_selection():

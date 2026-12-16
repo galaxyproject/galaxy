@@ -376,7 +376,15 @@ def test_import_library_from_dict_unregistered_extension():
     assert ldda.extension == "data"
 
 
-def test_import_edit_dataset_unregistered_extension():
+@pytest.mark.parametrize(
+    "keep_unregistered_extensions, expected_extension",
+    [
+        (False, "data"),
+        # Job output imports leave the replacement, and its job message, to the job wrapper.
+        (True, "not_a_registered_datatype"),
+    ],
+)
+def test_import_edit_dataset_unregistered_extension(keep_unregistered_extensions, expected_extension):
     app, h, temp_directory, import_history = _setup_simple_export({"for_edit": True})
     datasets_metadata_path = os.path.join(temp_directory, store.ATTRS_FILENAME_DATASETS)
     with open(datasets_metadata_path) as f:
@@ -385,9 +393,10 @@ def test_import_edit_dataset_unregistered_extension():
     with open(datasets_metadata_path, "w") as f:
         json.dump(datasets_metadata, f)
 
-    _perform_import_from_directory(temp_directory, app, h.user, import_history, store.ImportOptions(allow_edit=True))
+    import_options = store.ImportOptions(allow_edit=True, keep_unregistered_extensions=keep_unregistered_extensions)
+    _perform_import_from_directory(temp_directory, app, h.user, import_history, import_options)
 
-    assert h.datasets[0].extension == "data"
+    assert h.datasets[0].extension == expected_extension
 
 
 def test_import_allow_discarded():
@@ -597,6 +606,20 @@ def validate_creators(ro_crate: ROCrate):
             assert "url" in creator
 
 
+def validate_based_on(ro_crate: ROCrate):
+    """Upstream works are linked via isBasedOn and credit their own creators, not the workflow's."""
+    based_on = ro_crate.mainEntity.get("isBasedOn")
+    assert based_on
+    assert based_on[0].id == "https://doi.org/10.5281/zenodo.12192442"
+    assert based_on[0].type == "SoftwareSourceCode"
+    assert based_on[0]["name"] == "nf-core/demo"
+    assert based_on[0]["version"] == "1.0.2"
+    assert [creator["name"] for creator in based_on[0]["creator"]] == ["Carol"]
+    assert "Carol" not in [creator["name"] for creator in ro_crate.mainEntity.get("creator")]
+    assert [work["version"] for work in based_on] == ["1.0.2", "1.0.1", "1.0.0"]
+    assert based_on[1].id == "https://github.com/nf-core/demo"
+
+
 def validate_steps(ro_crate: ROCrate):
     """
     Validate that workflow steps (HowToStep) are correctly added.
@@ -781,6 +804,40 @@ def test_export_history_with_missing_hid(tmp_path):
         export_store.export_history(history)
 
 
+def test_export_history_missing_file_fails(tmp_path):
+    app = _mock_app()
+    u, history, d1, d2, j = _setup_simple_cat_job(app)
+    os.remove(d1.get_file_name())
+
+    with pytest.raises(Exception, match="Cannot export history dataset"):
+        with store.DirectoryModelExportStore(tmp_path, app=app, export_files="copy") as export_store:
+            export_store.export_history(history)
+
+
+def test_export_history_ignore_errors_discards_missing_files(tmp_path):
+    app = _mock_app()
+    u, history, d1, d2, j = _setup_simple_cat_job(app)
+    os.remove(d1.get_file_name())
+
+    with store.DirectoryModelExportStore(tmp_path, app=app, export_files="copy", ignore_errors=True) as export_store:
+        export_store.export_history(history)
+
+    datasets_attrs = json.loads((tmp_path / store.ATTRS_FILENAME_DATASETS).read_text())
+    attrs_by_hid = {attrs["hid"]: attrs for attrs in datasets_attrs}
+    assert attrs_by_hid[d1.hid]["state"] == model.Dataset.states.DISCARDED
+    assert "file_name" not in attrs_by_hid[d1.hid]
+    assert attrs_by_hid[d2.hid]["state"] == model.Dataset.states.OK
+    assert "file_name" in attrs_by_hid[d2.hid]
+
+    import_history = model.History(name="Test History for Import", user=u)
+    app.add_and_commit(import_history)
+    _perform_import_from_directory(tmp_path, app, u, import_history)
+    imported_by_hid = {hda.hid: hda for hda in import_history.datasets}
+    assert imported_by_hid[d1.hid].state == model.Dataset.states.DISCARDED
+    assert imported_by_hid[d1.hid].deleted
+    assert imported_by_hid[d2.hid].state == model.Dataset.states.OK
+
+
 def test_export_history_to_ro_crate(tmp_path):
     app = _mock_app()
     u, history, d1, d2, j = _setup_simple_cat_job(app)
@@ -796,6 +853,7 @@ def test_export_invocation_to_ro_crate(tmp_path):
     with store.ROCrateModelExportStore(tmp_path, app=app) as export_store:
         export_store.export_workflow_invocation(workflow_invocation)
     validate_invocation_crate_directory(tmp_path)
+    validate_based_on(open_ro_crate(tmp_path))
 
 
 def test_export_simple_invocation_to_ro_crate(tmp_path):
@@ -1921,6 +1979,28 @@ def _setup_invocation(app):
     workflow.name = "Test Workflow"
     workflow.creator_metadata = [
         {"class": "Person", "name": "Alice", "identifier": "0000-0001-2345-6789", "email": "alice@example.com"},
+    ]
+    workflow.is_based_on = [
+        {
+            "class": "SoftwareSourceCode",
+            "name": "nf-core/demo",
+            "url": "https://github.com/nf-core/demo",
+            "version": "1.0.2",
+            "identifier": "https://doi.org/10.5281/zenodo.12192442",
+            "creator": [{"class": "Person", "name": "Carol", "identifier": "https://orcid.org/0000-0003-4567-8901"}],
+        },
+        {
+            "class": "SoftwareSourceCode",
+            "name": "nf-core/demo",
+            "url": "https://github.com/nf-core/demo",
+            "version": "1.0.1",
+        },
+        {
+            "class": "SoftwareSourceCode",
+            "name": "nf-core/demo",
+            "url": "https://github.com/nf-core/demo",
+            "version": "1.0.0",
+        },
     ]
 
     # Create and associate a data_input step

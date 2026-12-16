@@ -140,7 +140,7 @@ class OneDriveFilesSource(BaseFilesSource[OneDriveFileSourceTemplateConfiguratio
             name=item["name"],
             uri=uri,
             path=relative_path,
-            size=item.get("size", 0),
+            size=item.get("size"),
             ctime=item.get("lastModifiedDateTime"),
         )
 

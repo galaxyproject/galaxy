@@ -1322,7 +1322,12 @@ galaxy:
   #instance_resource_url: null
 
   # URL used to access this Galaxy server. Used outside of web contexts
-  # such as in Galaxy markdown report generation.
+  # such as in Galaxy markdown report generation and as the base of
+  # links in emails. If unset, notifications sent by email for finished
+  # tool, workflow and storage operation runs link to
+  # galaxy_infrastructure_url, and, if smtp_server is set, password
+  # reset and account activation emails contain only the path of the
+  # link.
   # Example value 'https://usegalaxy.org'
   #instance_access_url: null
 
@@ -1972,6 +1977,13 @@ galaxy:
   # mysite.com,google.com,usegalaxy.org,/^[\w\.]*example\.com/ See:
   # https://developer.mozilla.org/en-US/docs/Web/HTTP/CORS
   #allowed_origin_hostnames: null
+
+  # Groups of API routes that web pages on any other site can call, as a
+  # comma-separated list. Galaxy never allows credentials on these
+  # routes. Remove a group to turn it off. Leave the value empty to turn
+  # off all groups. See
+  # https://docs.galaxyproject.org/en/master/admin/security.html#cross-origin-requests-cors
+  #anonymous_cors_routes: landings,dataset_bytes
 
   # Set to true to use Jupyter nbconvert to build HTML from Jupyter
   # notebooks in Galaxy histories.  This process may allow users to
@@ -3084,6 +3096,13 @@ galaxy:
   # Alternative to markdown_export_epilogue that applies just to
   # invocation report exports.
   #markdown_export_epilogue_invocation_reports: ''
+
+  # Maximum time in seconds that a Celery worker spends rendering a
+  # Markdown PDF prepared for download, such as a page PDF. The worker
+  # renders the PDF in a separate process and terminates that process
+  # when the limit is reached, releasing its memory, and the download
+  # fails with an error. Set to 0 for no limit.
+  #markdown_export_pdf_timeout: 30
 
   # Optional file containing job resource data entry fields definition.
   # These fields will be presented to users in the tool forms and allow

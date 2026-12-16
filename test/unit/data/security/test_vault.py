@@ -18,6 +18,7 @@ from galaxy.security.vault import (
     InvalidVaultConfigException,
     InvalidVaultKeyException,
     renew_vault_token_if_needed,
+    UserVaultWrapper,
     Vault,
     VaultFactory,
     VaultKeyPrefixWrapper,
@@ -47,6 +48,24 @@ class AbstractTestCases:
             self.vault.write_secret("my/new/secret", "hello world")
             self.vault.write_secret("my/new/secret", "hello overwritten")
             assert self.vault.read_secret("my/new/secret") == "hello overwritten"
+
+        def test_delete_secret(self):
+            self.vault.write_secret("my/deleted/secret", "hello world")
+            self.vault.delete_secret("my/deleted/secret")
+            assert self.vault.read_secret("my/deleted/secret") is None
+
+        def test_delete_missing_secret(self):
+            self.vault.delete_secret("my/never/written")
+            assert self.vault.read_secret("my/never/written") is None
+
+        def test_delete_user_secret(self):
+            user = MagicMock(id=1)
+            user_vault = UserVaultWrapper(self.vault, user)
+            user_vault.write_secret("preferences/token", "hello world")
+            self.vault.write_secret("user/2/preferences/token", "other user")
+            user_vault.delete_secret("preferences/token")
+            assert user_vault.read_secret("preferences/token") is None
+            assert self.vault.read_secret("user/2/preferences/token") == "other user"
 
         def test_valid_paths(self):
             with self.assertRaises(InvalidVaultKeyException):
@@ -78,7 +97,7 @@ class TestHashicorpVault(AbstractTestCases.VaultTestBase):
             )
             tempconf.write(content)
             self.vault_temp_conf = tempconf.name
-        config = GalaxyDataTestConfig(vault_config_file=self.vault_temp_conf)
+        config = GalaxyDataTestConfig(vault_config_file=self.vault_temp_conf, vault_token_renewal_interval=0)
         app = GalaxyDataTestApp(config=config)
         self.vault = VaultFactory.from_app(app)
 
@@ -91,6 +110,15 @@ class TestHashicorpVault(AbstractTestCases.VaultTestBase):
     def test_renew_vault_token_if_needed(self):
         """Test the full renewal path through renew_vault_token_if_needed with a real Vault."""
         renew_vault_token_if_needed(self.vault)
+
+    def test_delete_secret_removes_earlier_versions(self):
+        self.vault.write_secret("my/versioned/secret", "first")
+        self.vault.write_secret("my/versioned/secret", "second")
+        self.vault.delete_secret("my/versioned/secret")
+        inner = _unwrap_vault(self.vault)
+        assert isinstance(inner, HashicorpVault)
+        with pytest.raises(hvac.exceptions.InvalidPath):
+            inner.client.secrets.kv.v2.read_secret_metadata(path="my_galaxy_instance/my/versioned/secret")
 
     def tearDown(self) -> None:
         os.remove(self.vault_temp_conf)
@@ -224,3 +252,27 @@ def test_hashicorp_vault_read_missing_returns_none_without_rewrite():
 
     assert inner.read_secret("galaxy/user/1/missing") is None
     inner.client.secrets.kv.v2.create_or_update_secret.assert_not_called()
+
+
+def test_hashicorp_vault_delete_removes_all_versions():
+    inner = _make_mocked_hashicorp_vault()
+    vault = VaultKeyValidationWrapper(VaultKeyPrefixWrapper(inner, prefix="/galaxy"))
+
+    UserVaultWrapper(vault, MagicMock(id=1)).delete_secret("preferences/token")
+
+    inner.client.secrets.kv.v2.delete_metadata_and_all_versions.assert_called_once_with(
+        path="galaxy/user/1/preferences/token"
+    )
+    inner.client.secrets.kv.v2.create_or_update_secret.assert_not_called()
+
+
+def test_hashicorp_vault_delete_without_permission_overwrites_secret():
+    inner = _make_mocked_hashicorp_vault()
+    inner.client.secrets.kv.v2.delete_metadata_and_all_versions.side_effect = hvac.exceptions.Forbidden()
+
+    inner.delete_secret("galaxy/user/1/x")
+
+    inner.client.secrets.kv.v2.delete_metadata_and_all_versions.assert_called_once_with(path="galaxy/user/1/x")
+    inner.client.secrets.kv.v2.create_or_update_secret.assert_called_once_with(
+        path="galaxy/user/1/x", secret={"value": ""}
+    )

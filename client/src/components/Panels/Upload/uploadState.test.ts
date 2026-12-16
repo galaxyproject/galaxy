@@ -49,10 +49,7 @@ describe("useUploadState", () => {
             expect(state.activeItems.value).toHaveLength(0);
             expect(state.activeBatches.value).toHaveLength(0);
             expect(state.hasUploads.value).toBe(false);
-            expect(state.isUploading.value).toBe(false);
             expect(state.hasCompleted.value).toBe(false);
-            expect(state.uploadingCount.value).toBe(0);
-            expect(state.completedCount.value).toBe(0);
             expect(state.errorCount.value).toBe(0);
             expect(state.totalProgress.value).toBe(0);
             expect(state.orderedUploadItems.value).toHaveLength(0);
@@ -122,7 +119,7 @@ describe("useUploadState", () => {
     });
 
     describe("computed counts", () => {
-        it("tallies uploading, completed, and errored items independently", () => {
+        it("tallies completed and errored items independently", () => {
             const uploadingId = state.addUploadItem(makePastedItem("uploading.txt"));
             const completedId = state.addUploadItem(makePastedItem("done.txt"));
             const erroredId = state.addUploadItem(makePastedItem("failed.txt"));
@@ -131,28 +128,8 @@ describe("useUploadState", () => {
             state.setStatus(completedId, "completed");
             state.setError(erroredId, "network error");
 
-            expect(state.uploadingCount.value).toBe(1);
-            expect(state.completedCount.value).toBe(1);
             expect(state.errorCount.value).toBe(1);
-            expect(state.isUploading.value).toBe(true);
             expect(state.hasCompleted.value).toBe(true);
-        });
-
-        it("isUploading is false when no items are in uploading or processing state", () => {
-            const id = state.addUploadItem(makePastedItem());
-            state.setStatus(id, "completed");
-
-            expect(state.isUploading.value).toBe(false);
-        });
-
-        it("uploadingCount and isUploading include processing items", () => {
-            const id = state.addUploadItem(makePastedItem());
-            state.setStatus(id, "uploading");
-            state.markProcessing(id, ["ds_1"]);
-
-            expect(state.uploadingCount.value).toBe(1);
-            expect(state.isUploading.value).toBe(true);
-            expect(state.completedCount.value).toBe(0);
         });
     });
 

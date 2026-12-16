@@ -143,7 +143,11 @@ class RemoteFileHash(Model):
 
 class RemoteFile(RemoteEntry):
     class_: Literal["File"] = Field(..., alias="class")
-    size: int = Field(..., title="Size", description="The size of the file in bytes.")
+    size: int | None = Field(
+        ...,
+        title="Size",
+        description="The size of the file in bytes, or null if the file source does not report it.",
+    )
     ctime: datetime | None = Field(
         ...,
         title="Creation time",

@@ -449,6 +449,7 @@ const extendedCollectionType = computed<ExtendedCollectionType>(() => {
                     :display="attrs.display"
                     :options="attrs.options"
                     :optional="attrs.optional"
+                    :default-to-first-option="attrs.default_to_first_option !== false"
                     :multiple="attrs.multiple" />
                 <FormDataUri
                     v-else-if="isUriDataField"

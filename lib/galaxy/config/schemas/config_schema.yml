@@ -1413,7 +1413,11 @@ mapping:
         required: false
         desc: |
           URL used to access this Galaxy server. Used outside of web contexts
-          such as in Galaxy markdown report generation.
+          such as in Galaxy markdown report generation and as the base of links
+          in emails. If unset, notifications sent by email for finished tool,
+          workflow and storage operation runs link to galaxy_infrastructure_url,
+          and, if smtp_server is set, password reset and account activation
+          emails contain only the path of the link.
 
           Example value 'https://usegalaxy.org'
 
@@ -2510,6 +2514,16 @@ mapping:
           strings or regular expressions beginning and ending with /.
           E.g. mysite.com,google.com,usegalaxy.org,/^[\w\.]*example\.com/
           See: https://developer.mozilla.org/en-US/docs/Web/HTTP/CORS
+
+      anonymous_cors_routes:
+        type: str
+        default: landings,dataset_bytes
+        required: false
+        desc: |
+          Groups of API routes that web pages on any other site can call, as a
+          comma-separated list. Galaxy never allows credentials on these routes.
+          Remove a group to turn it off. Leave the value empty to turn off all groups.
+          See https://docs.galaxyproject.org/en/master/admin/security.html#cross-origin-requests-cors
 
       trust_jupyter_notebook_conversion:
         type: bool
@@ -4201,6 +4215,16 @@ mapping:
         desc: |
           Alternative to markdown_export_epilogue that applies just to invocation report
           exports.
+
+      markdown_export_pdf_timeout:
+        type: int
+        default: 30
+        desc: |
+          Maximum time in seconds that a Celery worker spends rendering a Markdown
+          PDF prepared for download, such as a page PDF. The worker renders the PDF
+          in a separate process and terminates that process when the limit is
+          reached, releasing its memory, and the download fails with an error.
+          Set to 0 for no limit.
 
       job_resource_params_file:
         type: str

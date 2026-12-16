@@ -51,6 +51,8 @@ from galaxy.util.hash_util import memory_bound_hexdigest
 
 log = logging.getLogger(__name__)
 
+PURGED_DATATYPE_CHANGE_ERROR = "Cannot change the datatype of a purged dataset."
+
 T = TypeVar("T")
 
 
@@ -104,11 +106,14 @@ class DatasetManager(
         self.error_unless_dataset_purge_allowed()
         for dataset_id in request.dataset_ids:
             dataset: Dataset | None = self.session().get(Dataset, dataset_id)
-            if dataset and dataset.user_can_purge:
-                try:
+            if dataset is None:
+                continue
+            try:
+                if dataset.user_can_purge:
                     dataset.full_delete(user)
-                except Exception:
-                    log.exception(f"Unable to purge dataset ({dataset.id})")
+                dataset.purge_metadata_files(user)
+            except Exception:
+                log.exception(f"Unable to purge dataset ({dataset.id})")
         self.session().commit()
 
     # TODO: this may be more conv. somewhere else
@@ -537,6 +542,10 @@ class DatasetAssociationManager(
                 raise exceptions.RequestParameterInvalidException("The dataset is in error and has no data.")
 
     def ensure_can_change_datatype(self, dataset: U, raiseException: bool = True) -> bool:
+        if dataset.purged or (dataset.dataset is not None and dataset.dataset.purged):
+            if not raiseException:
+                return False
+            raise exceptions.ItemDeletionException(PURGED_DATATYPE_CHANGE_ERROR)
         if not dataset.datatype.is_datatype_change_allowed():
             if not raiseException:
                 return False
@@ -902,6 +911,8 @@ class DatasetAssociationDeserializer(base.ModelDeserializer, deletable.PurgableD
         return returned
 
     def deserialize_datatype(self, item, key, val, **context):
+        if item.purged or item.dataset.purged:
+            raise exceptions.ItemDeletionException(PURGED_DATATYPE_CHANGE_ERROR)
         if not item.datatype.is_datatype_change_allowed():
             raise exceptions.RequestParameterInvalidException("The current datatype does not allow datatype changes.")
         target_datatype = self.app.datatypes_registry.get_datatype_by_extension(val)

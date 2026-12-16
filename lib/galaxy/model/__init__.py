@@ -8,6 +8,7 @@ the relationship cardinalities are obvious (e.g. prefer Dataset to Data)
 import abc
 import base64
 import errno
+import functools
 import json
 import logging
 import numbers
@@ -410,9 +411,10 @@ class Base(DeclarativeBase, _HasTable):
     mapper_registry.metadata = metadata
     registry = mapper_registry
 
-    @classmethod
-    def __declare_last__(cls):
-        cls.table = cls.__table__
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        if not cls.__dict__.get("__abstract__", False):
+            cls.table = cls.__table__
 
 
 class RepresentById:
@@ -1965,6 +1967,11 @@ class Job(Base, JobLike, UsesCreateAndUpdateTime, Dictifiable, Serializable):
     finished_states = terminal_states + [states.DELETING]
     # States a job won't leave without outside action, such as the user resuming a paused job.
     settled_states = (states.OK, states.ERROR, states.DELETED, states.SKIPPED, states.PAUSED, states.STOPPED)
+    #: job states in which the job no longer reads its inputs or writes its outputs, so their metadata can be edited.
+    #: A stopped job that a runner submitted still collects its outputs and moves on to ok or error.
+    metadata_editable_states = (*terminal_states, states.SKIPPED, states.FAILED)
+    #: a paused job reads its inputs only once resumed, so they can be fixed (e.g. failed metadata) while it waits.
+    metadata_editable_input_states = (*metadata_editable_states, states.PAUSED)
     #: job states where the job hasn't finished and the model may still change
     non_ready_states = [
         states.NEW,
@@ -2063,8 +2070,11 @@ class Job(Base, JobLike, UsesCreateAndUpdateTime, Dictifiable, Serializable):
                     ):
                         # A map-over element job hides its outputs, a plain job shows them. The late job
                         # cache search pairs either kind with either kind, so keep this job's visibility.
+                        # Keep the tags this job gave its output when it was created, as the job
+                        # cache search at job creation does: they come from this job's inputs and
+                        # output actions, which may differ from the cached job's.
                         visible = self_output.visible
-                        self_output.copy_from(out_data, include_metadata=True)
+                        self_output.copy_from(out_data, include_tags=False, include_metadata=True)
                         self_output.visible = visible
                 else:
                     assert output_name.startswith("__") and isinstance(out_data, HistoryDatasetAssociation)
@@ -3731,7 +3741,10 @@ class ChatExchange(Base, RepresentById):
     page_id: Mapped[int | None] = mapped_column(ForeignKey("page.id"), index=True, nullable=True)
 
     user: Mapped["User"] = relationship(back_populates="chat_exchanges")
-    messages: Mapped[list["ChatExchangeMessage"]] = relationship(back_populates="chat_exchange")
+    # Routing reads the last turn off this list, so it must not depend on the database's row order.
+    messages: Mapped[list["ChatExchangeMessage"]] = relationship(
+        back_populates="chat_exchange", order_by=lambda: asc(ChatExchangeMessage.id)
+    )
     page: Mapped[Optional["Page"]] = relationship()
 
     def __init__(self, user, job_id=None, page_id=None, message=None, **kwargs):
@@ -5463,9 +5476,37 @@ class Dataset(Base, StorableObject, Serializable):
                     self.object_store.delete(self, entire_dir=True, extra_dir=rel_path, dir_only=True)
                 except galaxy.exceptions.ObjectNotFound:
                     pass
-        # TODO: purge metadata files
+        # Metadata files belong to the dataset's HDAs, purge_metadata_files() removes them.
         self.deleted = True
         self.purged = True
+
+    def purge_metadata_files(self, user=None) -> None:
+        """Remove the metadata files of this dataset's HDAs once no HDA or LDDA uses the dataset any more.
+
+        An HDA's metadata can name the metadata files of another HDA of the same dataset: job cache hits made
+        before each output got its own copies share the source output's. So no file is removed while any HDA of
+        the dataset isn't purged, or while a library uses it.
+        """
+        session = required_object_session(self)
+        session.flush()
+        HDA = HistoryDatasetAssociation
+        in_use = select(HDA.id).where(HDA.dataset_id == self.id, HDA.purged.is_not(true())).limit(1)
+        in_library = (
+            select(LibraryDatasetDatasetAssociation.id)
+            .where(LibraryDatasetDatasetAssociation.dataset_id == self.id)
+            .limit(1)
+        )
+        if session.scalars(in_use).first() is not None or session.scalars(in_library).first() is not None:
+            return
+        stmt = (
+            select(MetadataFile)
+            .join(HDA, MetadataFile.hda_id == HDA.id)
+            .where(HDA.dataset_id == self.id, MetadataFile.purged.is_not(true()))
+            .order_by(MetadataFile.id)
+        )
+        auth = ObjectStoreAuth(user=user) if user else None
+        for metadata_file in session.scalars(stmt).all():
+            metadata_file.purge(auth=auth)
 
     def get_access_roles(self, security_agent):
         return self._roles_for_action(security_agent.permitted_actions.DATASET_ACCESS.action)
@@ -6093,30 +6134,59 @@ class DatasetInstance(RepresentById, UsesCreateAndUpdateTime, _HasTable):
 
     def ok_to_edit_metadata(self):
         """
-        Prevent modifying metadata when dataset is queued or running as input/output:
-        return `False` if there exists an associated job with a non-terminal state.
+        Return `False` while a job that hasn't finished may still read or write this dataset.
+
+        Besides jobs reading or writing this instance, that covers the job creating a copy of it
+        (when the job finishes, it sets its results on every instance of its outputs) and jobs reading
+        one of its implicit conversions (editing the dataset clears them, so the job would lose its input).
         """
 
-        def exists_clause(dataset_id_column):
-            return (
-                select(dataset_id_column)
-                .join(Job)
-                .where(dataset_id_column == self.id)
-                .where(Job.state.not_in(Job.terminal_states))
-                .exists()
-            )
+        def locked_by_job(query, editable_states=Job.metadata_editable_states):
+            return query.where(
+                Job.state.not_in(editable_states),
+                # A job stopped before a runner submitted it never runs, so it reads and writes nothing.
+                or_(Job.state != Job.states.STOPPED, Job.job_runner_external_id.is_not(None)),
+            ).exists()
 
         input_dataset_id, output_dataset_id = self._job_association_dataset_id_columns()
         stmt = select(
             or_(
-                exists_clause(input_dataset_id),
-                exists_clause(output_dataset_id),
+                locked_by_job(
+                    select(input_dataset_id).join(Job).where(input_dataset_id == self.id),
+                    Job.metadata_editable_input_states,
+                ),
+                locked_by_job(select(output_dataset_id).join(Job).where(output_dataset_id == self.id)),
+                # The job creating this dataset's file, found through `Dataset.job_id` so copies don't need a scan.
+                locked_by_job(
+                    select(Job.id).join(Dataset, Dataset.job_id == Job.id).where(Dataset.id == self.dataset_id)
+                ),
+                # Jobs writing library datasets don't set `Dataset.job_id`, so match them through the library copies.
+                locked_by_job(
+                    select(Job.id)
+                    .join(JobToOutputLibraryDatasetAssociation)
+                    .join(LibraryDatasetDatasetAssociation)
+                    .where(LibraryDatasetDatasetAssociation.dataset_id == self.dataset_id)
+                ),
+                # Jobs reading an implicit conversion; paused ones count, as they can't start once it is cleared.
+                locked_by_job(
+                    select(Job.id)
+                    .join(JobToInputDatasetAssociation)
+                    .join(
+                        ImplicitlyConvertedDatasetAssociation,
+                        ImplicitlyConvertedDatasetAssociation.hda_id == JobToInputDatasetAssociation.dataset_id,
+                    )
+                    .where(self._implicit_conversion_parent_id_column() == self.id)
+                    .where(ImplicitlyConvertedDatasetAssociation.deleted.is_not(true()))
+                ),
             )
         )
         return not required_object_session(self).scalar(stmt)
 
     def _job_association_dataset_id_columns(self):
         return JobToInputDatasetAssociation.dataset_id, JobToOutputDatasetAssociation.dataset_id
+
+    def _implicit_conversion_parent_id_column(self):
+        return ImplicitlyConvertedDatasetAssociation.hda_parent_id
 
     def change_datatype(self, new_ext):
         self.clear_associated_files()
@@ -7455,6 +7525,9 @@ class LibraryDatasetDatasetAssociation(DatasetInstance, HasName, Serializable):
 
     def _job_association_dataset_id_columns(self):
         return JobToInputLibraryDatasetAssociation.ldda_id, JobToOutputLibraryDatasetAssociation.ldda_id
+
+    def _implicit_conversion_parent_id_column(self):
+        return ImplicitlyConvertedDatasetAssociation.ldda_parent_id
 
     def to_history_dataset_association(
         self, target_history, parent_id=None, add_to_history=False, visible=None, commit=True
@@ -9515,6 +9588,9 @@ class Workflow(Base, Dictifiable, RepresentById):
     help: Mapped[str | None] = mapped_column(Text)
     uuid: Mapped[UUID | str | None] = mapped_column(UUIDType)
     doi: Mapped[list[str] | None] = mapped_column(JSON)
+    # Upstream works (e.g. an nf-core pipeline) this workflow was adapted from, as
+    # schema.org isBasedOn entries - their authors are credited there, not in creator_metadata.
+    is_based_on: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
 
     steps: Mapped[list["WorkflowStep"]] = relationship(
         "WorkflowStep",
@@ -9667,6 +9743,7 @@ class Workflow(Base, Dictifiable, RepresentById):
         copied_workflow.help = self.help
         copied_workflow.logo_url = self.logo_url
         copied_workflow.doi = self.doi
+        copied_workflow.is_based_on = self.is_based_on
         # uuid identifies a single revision and __init__ mints a fresh one, and
         # source_metadata records where this exact content was fetched from and is
         # dropped whenever a workflow is modified (see test_trs_import) - so neither
@@ -11799,6 +11876,50 @@ class MetadataFile(Base, StorableObject, Serializable):
             self.flush()  # type: ignore[unreachable]
         identifier = getattr(self, store_by)
         return object_store, f"metadata_{identifier}.dat"
+
+    def purge(self, auth: ObjectStoreAuth | None = None) -> None:
+        """Remove this metadata file from the object store and mark it purged.
+
+        A missing file still marks the row purged. If the file can't be removed the row is left as it was, so a
+        later purge retries it.
+        """
+        previous_flags = (self.deleted, self.purged)
+        self.deleted = True
+        self.purged = True
+        session = required_object_session(self)
+        # Flush now so that a row sharing this file, purged after this one, sees this one purged.
+        session.flush([self])
+        object_store, alt_name = self._object_store_and_alt_name()
+        if alt_name == f"metadata_{self.uuid}.dat":
+            # The file is named by uuid, and importing a model store can give several rows the same uuid.
+            # Rows in other object stores are counted too, to keep the file rather than risk a shared one.
+            stmt = (
+                select(MetadataFile.id)
+                .where(
+                    MetadataFile.uuid == self.uuid,
+                    MetadataFile.id != self.id,
+                    MetadataFile.purged.is_not(true()),
+                )
+                .limit(1)
+            )
+            if session.scalars(stmt).first() is not None:
+                log.debug("Keeping file of purged metadata file %s, another metadata file uses it", self.id)
+                return
+        try:
+            removed = object_store.delete(
+                self, extra_dir="_metadata_files", extra_dir_at_root=True, alt_name=alt_name, auth=auth
+            )
+            # Some object stores report a missing file as False rather than raising ObjectNotFound.
+            if not removed and object_store.exists(
+                self, extra_dir="_metadata_files", extra_dir_at_root=True, alt_name=alt_name
+            ):
+                log.error("Unable to remove the file of metadata file %s", self.id)
+                self.deleted, self.purged = previous_flags
+        except galaxy.exceptions.ObjectNotFound:
+            log.debug("File of metadata file %s is already gone", self.id)
+        except Exception:
+            log.exception("Unable to remove the file of metadata file %s", self.id)
+            self.deleted, self.purged = previous_flags
 
     def get_file_name(self, sync_cache: bool = True, auth: ObjectStoreAuth | None = None) -> str:
         # Ensure the directory structure and the metadata file object exist
@@ -13946,21 +14067,34 @@ Workflow.step_count = column_property(  # type: ignore[assignment]
 # <user_obj>.preferences[pref_name] = pref_value
 User.preferences = association_proxy("_preferences", "value", creator=UserPreference)
 
+
 # Optimized version of getting the current Galaxy session.
 # See https://github.com/sqlalchemy/sqlalchemy/discussions/7638 for approach
-session_partition = select(
-    GalaxySession,
-    func.row_number()
-    .over(
-        order_by=(GalaxySession.update_time.desc().nulls_last(), GalaxySession.id.desc()),
-        partition_by=GalaxySession.user_id,
-    )
-    .label("index"),
-).alias()
-partitioned_session = aliased(GalaxySession, session_partition)
+@functools.cache
+def _partitioned_galaxy_session():
+    # aliased() configures every mapper, which takes about half a second. The
+    # relationship calls this when mappers are configured, so that importing
+    # this module does not pay for it.
+    session_partition = select(
+        GalaxySession,
+        func.row_number()
+        .over(
+            order_by=(GalaxySession.update_time.desc().nulls_last(), GalaxySession.id.desc()),
+            partition_by=GalaxySession.user_id,
+        )
+        .label("index"),
+    ).alias()
+    return session_partition, aliased(GalaxySession, session_partition)
+
+
+def _current_galaxy_session_primaryjoin():
+    session_partition, partitioned_session = _partitioned_galaxy_session()
+    return and_(partitioned_session.user_id == User.id, session_partition.c.index < 2)
+
+
 User.current_galaxy_session = relationship(
-    partitioned_session,
-    primaryjoin=and_(partitioned_session.user_id == User.id, session_partition.c.index < 2),
+    lambda: _partitioned_galaxy_session()[1],
+    primaryjoin=_current_galaxy_session_primaryjoin,
     uselist=False,
     viewonly=True,
 )

@@ -1,4 +1,5 @@
 import os
+from typing import Any
 
 from fsspec import AbstractFileSystem
 
@@ -64,10 +65,15 @@ class IIIFFilesSource(FsspecFilesSource[IIIFFileSourceTemplateConfiguration, III
         if info.get("type") == "directory":
             return RemoteDirectory(name=entry_name, uri=uri, path=entry_path)
 
-        size = int(info.get("size", 0))
         ctime = self._extract_timestamp(info)
         hashes = self._get_file_hashes(info)
-        return RemoteFile(name=entry_name, size=size, ctime=ctime, uri=uri, path=entry_path, hashes=hashes)
+        return RemoteFile(
+            name=entry_name, size=self._get_file_size(info), ctime=ctime, uri=uri, path=entry_path, hashes=hashes
+        )
+
+    def _get_file_size(self, info: dict) -> Any:
+        # iiif-fsspec lists a canvas with neither a known size nor dimensions to estimate it from as 0
+        return info.get("size") or None
 
     def _entry_name_from_info(self, info: dict, filesystem_path: str) -> str:
         iiif_label = info.get("iiif_label")

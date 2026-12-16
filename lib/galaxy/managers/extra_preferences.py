@@ -86,8 +86,7 @@ class ExtraPreferencesManager:
             user_vault = UserVaultWrapper(self.vault, user)
             for section in self.definition():
                 for field in section.inputs:
-                    # Deleting writes an empty value, so only keys the user set are touched.
-                    if field.in_vault and user_vault.read_secret(_vault_key(section, field)):
+                    if field.in_vault:
                         user_vault.delete_secret(_vault_key(section, field))
         if commit:
             session.commit()

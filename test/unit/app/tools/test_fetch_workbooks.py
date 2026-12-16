@@ -135,6 +135,23 @@ def test_parse_datasets_tsv():
     assert_is_simple_example_parsed(parsed)
 
 
+def test_parse_skips_columns_with_unrecognized_titles():
+    tsv = "\n".join(
+        [
+            "Notes\tURI\tSample notes\tGenome",
+            "first\thttps://example.org/a.fastq.gz\tlow coverage\thg38",
+            "second\thttps://example.org/b.fastq.gz\t\tmm10",
+        ]
+    )
+    parse_request = ParseFetchWorkbook(content=base64.b64encode(tsv.encode("utf-8")).decode("utf-8"))
+    parsed = parse(parse_request)
+    assert [column.type for column in parsed.columns] == ["url", "dbkey"]
+    assert parsed.rows == [
+        {"url": "https://example.org/a.fastq.gz", "dbkey": "hg38"},
+        {"url": "https://example.org/b.fastq.gz", "dbkey": "mm10"},
+    ]
+
+
 def test_parse_paired_list():
     # workbook has URI 1 and URI 2 columns - make sure they are broken out and have a paired_indicator column
     # for the rule builder.

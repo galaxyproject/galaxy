@@ -19,7 +19,7 @@ certifi==2026.10.19
 cffi==2.1.1 ; (implementation_name != 'pypy' and os_name == 'nt') or platform_python_implementation != 'PyPy'
 charset-normalizer==3.5.2
 click==8.5.0
-cloudbridge==4.4.2
+cloudbridge==4.6.1
 colorama==0.4.6 ; sys_platform == 'win32'
 colorlog==6.12.0
 contourpy==1.3.3 ; python_full_version < '3.12'
@@ -172,7 +172,7 @@ types-cachetools==7.0.0.20260713
 types-requests==2.33.0.20261006
 typing-extensions==4.16.0
 typing-inspection==0.4.4
-tzdata==2026.5 ; sys_platform == 'win32'
+tzdata==2026.6 ; sys_platform == 'win32'
 url-normalize==3.0.1
 urllib3==2.8.0
 watchdog==6.0.0

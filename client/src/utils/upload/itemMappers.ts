@@ -85,7 +85,7 @@ export function mapToRemoteFileUpload(item: RemoteFileItem, targetHistoryId: str
     return {
         uploadMode: "remote-files" as const,
         name: item.name,
-        size: item.size,
+        size: item.size ?? 0,
         targetHistoryId,
         dbkey: item.dbkey,
         extension: item.extension,
@@ -114,7 +114,7 @@ export function mapToLibraryDatasetUpload(item: LibraryDatasetItem, targetHistor
         autoDecompress: false, // Not applicable to library imports
         libraryId: item.libraryId,
         folderId: item.folderId,
-        lddaId: item.lddaId,
+        libraryDatasetId: item.libraryDatasetId,
         url: item.url,
         deferred: false,
     };

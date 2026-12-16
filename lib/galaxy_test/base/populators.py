@@ -920,8 +920,15 @@ class BaseDatasetPopulator(BasePopulator):
             delete_response = self._delete(dataset_url, {"purge": purge, "stop_job": stop_job}, json=True)
         delete_response.raise_for_status()
         if wait_for_purge and delete_response.status_code == 202:
+            # Servers without purge task reporting answer 202 with an empty body.
+            self.wait_on_purge_tasks(delete_response.json() if delete_response.content else {})
             return self.wait_for_purge(history_id, content_id)
         return delete_response
+
+    def wait_on_purge_tasks(self, purge_result: dict) -> None:
+        """Wait for the purge tasks of a delete or bulk purge response, which finish after the dataset is marked purged."""
+        for purge_task in purge_result.get("purge_tasks", []):
+            assert self.wait_on_task_id(purge_task["id"]), f"Purge task {purge_task['id']} failed"
 
     def wait_for_purge(self, history_id, content_id):
         dataset_url = f"histories/{history_id}/contents/{content_id}"
@@ -2415,14 +2422,20 @@ class BaseDatasetPopulator(BasePopulator):
         return response.json()
 
     def export_history_to_uri_async(
-        self, history_id: str, target_uri: str, model_store_format: str = "tgz", include_files: bool = True
+        self,
+        history_id: str,
+        target_uri: str,
+        model_store_format: str = "tgz",
+        include_files: bool = True,
+        ignore_errors: bool | None = None,
     ):
         url = f"histories/{history_id}/write_store"
-        download_response = self._post(
-            url,
-            dict(target_uri=target_uri, include_files=include_files, model_store_format=model_store_format),
-            json=True,
+        payload: dict[str, Any] = dict(
+            target_uri=target_uri, include_files=include_files, model_store_format=model_store_format
         )
+        if ignore_errors is not None:
+            payload["ignore_errors"] = ignore_errors
+        download_response = self._post(url, payload, json=True)
         api_asserts.assert_status_code_is_ok(download_response)
         task_ok = self.wait_on_task(download_response)
         assert task_ok, f"Task: Writing history to {target_uri} task failed"
@@ -3046,8 +3059,11 @@ steps: []
         api_asserts.assert_status_code_is(response, 200)
         return response.json()
 
-    def workflow_report_pdf(self, workflow_id: str, invocation_id: str) -> Response:
-        response = self._get(f"workflows/{workflow_id}/invocations/{invocation_id}/report.pdf")
+    def workflow_report_pdf(self, invocation_id: str) -> Response:
+        prepare_response = self._post(f"invocations/{invocation_id}/report/prepare_pdf_download")
+        storage_request_id = self.dataset_populator.assert_download_request_ok(prepare_response)
+        self.dataset_populator.wait_for_download_ready(storage_request_id)
+        response = self._get(f"short_term_storage/{storage_request_id}")
         api_asserts.assert_status_code_is(response, 200)
         return response
 
@@ -3949,6 +3965,32 @@ class LibraryPopulator:
             "modify_ids[]": perm_list,
         }
         self._set_permissions(library_id, permissions)
+
+    def set_item_permissions(self, library_id, role_id):
+        """Grant add, manage and modify permissions and leave the library accessible to everyone."""
+        permissions = {
+            "action": "set_permissions",
+            "add_ids[]": role_id,
+            "manage_ids[]": role_id,
+            "modify_ids[]": role_id,
+        }
+        self._set_permissions(library_id, permissions)
+
+    def new_folder_with_item_permissions(self, library_name: str) -> tuple[dict[str, Any], str]:
+        """Create a library the user may add to, manage and modify, and a folder in it as the user."""
+        library = self.new_library(library_name)
+        self.set_item_permissions(library["id"], self.user_private_role_id())
+        create_data = dict(folder_id=library["root_folder_id"], create_type="folder", name="New Folder")
+        response = self.galaxy_interactor.post(f"libraries/{library['id']}/contents", data=create_data, json=True)
+        api_asserts.assert_status_code_is(response, 200)
+        return library, response.json()[0]["id"]
+
+    def get_library_dataset_role_ids(self, library_dataset_id: str) -> dict[str, list[str]]:
+        response = self.galaxy_interactor.get(
+            f"libraries/datasets/{library_dataset_id}/permissions?scope=current", admin=True
+        )
+        api_asserts.assert_status_code_is(response, 200)
+        return {permission: [role[1] for role in roles] for permission, roles in response.json().items()}
 
     def set_access_permission(self, library_id, role_id, action=None):
         self._set_single_permission(library_id, role_id, permission="access_ids[]", action=action)

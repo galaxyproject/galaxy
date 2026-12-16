@@ -1,8 +1,8 @@
 <tool id="filter_multiple_splitter" name="filter_multiple_splitter" version="0.1.0">
     <description>Filter input with the multiple value splitter</description>
     <command><![CDATA[
-        echo $index > '$output' && 
-        echo $index2 >> '$output'
+        echo '$index' > '$output' && 
+        echo '$index2' >> '$output'
     ]]></command>
     <inputs>
         <param format="tabular" name="inputs" type="data" label="Inputs" help="" multiple="true" />

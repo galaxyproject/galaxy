@@ -26,6 +26,8 @@ from pydantic import (
     BaseModel,
     Field,
     SerializerFunctionWrapHandler,
+    TypeAdapter,
+    ValidationError,
     WrapSerializer,
 )
 from sqlalchemy import (
@@ -97,6 +99,7 @@ from galaxy.model.index_filter_util import (
 from galaxy.model.item_attrs import UsesAnnotations
 from galaxy.schema.invocation import InvocationCancellationUserRequest
 from galaxy.schema.schema import (
+    BasedOnWork,
     CuratedWorkflowsQueryPayload,
     WorkflowIndexQueryPayload,
 )
@@ -127,7 +130,10 @@ from galaxy.util.search import (
     parse_filters_structured,
     RawTextTerm,
 )
-from galaxy.work.context import WorkRequestContext
+from galaxy.work.context import (
+    proxy_work_context_for_history,
+    WorkRequestContext,
+)
 from galaxy.workflow.curated import parse_curated_search
 from galaxy.workflow.modules import (
     ConnectedInputName,
@@ -161,6 +167,7 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 MAX_SUBWORKFLOW_URL_DEPTH = 10
+BASED_ON_ADAPTER = TypeAdapter(list[BasedOnWork])
 
 INDEX_SEARCH_FILTERS = {
     "name": "name",
@@ -1093,6 +1100,12 @@ class WorkflowContentsManager(UsesAnnotations):
                 if not util.validate_doi(doi):
                     raise exceptions.RequestParameterInvalidException(f"Invalid DOI format: {doi}")
             workflow.doi = data["doi"]
+        if is_based_on := data.get("is_based_on"):
+            try:
+                BASED_ON_ADAPTER.validate_python(is_based_on)
+            except ValidationError as e:
+                raise exceptions.RequestParameterInvalidException(f"Invalid is_based_on: {e}")
+            workflow.is_based_on = is_based_on
         try:
             if "help" in data:
                 workflow.help = data["help"]
@@ -1380,6 +1393,9 @@ class WorkflowContentsManager(UsesAnnotations):
         for step in workflow.steps:
             step_order_indices[step.id] = step.order_index
         step_models = []
+        history_context = proxy_work_context_for_history(
+            trans, history, workflow_building_mode=workflow_building_modes.USE_HISTORY
+        )
         for step in workflow.steps:
             assert step.module is not None
             step_model = None
@@ -1412,7 +1428,7 @@ class WorkflowContentsManager(UsesAnnotations):
                 inputs = step.module.get_runtime_inputs(step, connections=step.output_connections)
                 input_dicts = []
                 for input in inputs.values():
-                    input_dict = input.to_dict(trans)
+                    input_dict = input.to_dict(history_context)
                     # Frontend paginates ``data`` / ``data_collection`` workflow
                     # input dropdowns directly against ``/api/histories/{id}/contents``;
                     # ship the precomputed accept-set (formats ∪ implicit-conversion
@@ -1517,17 +1533,18 @@ class WorkflowContentsManager(UsesAnnotations):
                         input_dict["inputs"] = nested_input_dicts
                 elif input.type == "conditional":
                     group_values = values[input.name]
-                    current_case = group_values["__current_case__"]
                     new_prefix = f"{prefix + input.name}|"
                     row_for_param(
                         input_dict, input.test_param, group_values[input.test_param.name], other_values, prefix, step
                     )
-                    try:
-                        input_dict["inputs"] = do_inputs(
-                            input.cases[current_case].inputs, group_values, new_prefix, step, other_values
-                        )
-                    except KeyError:
-                        continue
+                    current_case = input.find_current_case_from_state(group_values)
+                    if current_case is not None:
+                        try:
+                            input_dict["inputs"] = do_inputs(
+                                input.cases[current_case].inputs, group_values, new_prefix, step, other_values
+                            )
+                        except KeyError:
+                            continue
                 elif input.type == "section":
                     new_prefix = f"{prefix + input.name}|"
                     group_values = values[input.name]
@@ -1624,6 +1641,7 @@ class WorkflowContentsManager(UsesAnnotations):
         data["help"] = workflow.help
         data["logo_url"] = workflow.logo_url
         data["doi"] = workflow.doi
+        data["is_based_on"] = workflow.is_based_on
         data["source_metadata"] = workflow.source_metadata
         data["annotation"] = self.get_item_annotation_str(trans.sa_session, trans.user, stored) or ""
         data["comments"] = [comment.to_dict() for comment in workflow.comments]
@@ -1909,6 +1927,8 @@ class WorkflowContentsManager(UsesAnnotations):
             data["logo_url"] = workflow.logo_url
         if workflow.doi is not None:
             data["doi"] = workflow.doi
+        if workflow.is_based_on:
+            data["is_based_on"] = workflow.is_based_on
 
         # For each step, rebuild the form and encode the state
         for step in workflow.steps:
@@ -2137,6 +2157,7 @@ class WorkflowContentsManager(UsesAnnotations):
         item["help"] = workflow.help
         item["logo_url"] = workflow.logo_url
         item["doi"] = workflow.doi
+        item["is_based_on"] = workflow.is_based_on
 
         steps = {}
         steps_to_order_index = {}

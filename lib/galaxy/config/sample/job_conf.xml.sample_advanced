@@ -415,7 +415,7 @@
              For documentation on handler assignment methods, see the documentation under:
              https://docs.galaxyproject.org/en/latest/admin/scaling.html#job-handler-assignment-methods
 
-             The <handlers> container tag takes four optional attributes:
+             The <handlers> container tag takes these optional attributes:
 
                <handlers assign_with="method" max_grab="count" ready_window_size="100" default="id_or_tag"/>
 
@@ -441,6 +441,12 @@
                  have their own limit. This setting does not apply to SQLite or in-memory job queues.
 
                  See https://docs.galaxyproject.org/en/latest/admin/jobs.html#ready-window-size for details.
+
+               - `unassigned_job_recovery_min_age`, `unassigned_job_recovery_max_age` - Enqueue new jobs again that
+                 have no handler and are older than the minimum and younger than the maximum age, in seconds.
+                 Disabled unless the minimum age is set. The maximum age defaults to 86400 (one day).
+
+                 See https://docs.galaxyproject.org/en/latest/admin/jobs.html#jobs-without-a-handler for details.
 
                - `default` - An ID or tag of the handler(s) that should handle any jobs not assigned to a specific
                  handler (which is probably most of them). If unset, the default is any untagged handlers plus any

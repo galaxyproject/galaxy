@@ -222,7 +222,6 @@ class TestConditionalState(tools_support.UsesTools):
 
         assert module.get_state()["conditional_parameter"] == {
             "test_parameter": False,
-            "__current_case__": 1,
             "boolean_parameter": False,
         }
 
@@ -265,7 +264,7 @@ class TestConditionalState(tools_support.UsesTools):
         assert saved["conditional_parameter"] == {"integer_parameter": 5}
         assert saved["section"] == {"number": "7"}
         assert saved["repeat"] == [{"__index__": 0, "number": "8"}]
-        assert saved["unaffected"] == {"test_parameter": False, "__current_case__": 1, "boolean_parameter": False}
+        assert saved["unaffected"] == {"test_parameter": False, "boolean_parameter": False}
 
     def test_explicit_form_correction_clears_warning(self):
         self._init_inputs()

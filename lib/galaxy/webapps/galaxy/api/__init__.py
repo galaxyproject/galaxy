@@ -7,6 +7,7 @@ from collections.abc import (
     AsyncGenerator,
     Callable,
 )
+from contextlib import aclosing
 from enum import StrEnum
 from string import Template
 from typing import (
@@ -90,6 +91,10 @@ from galaxy.tool_util.parameters import (
     ToolState,
 )
 from galaxy.web.framework.decorators import require_admin_message
+from galaxy.webapps.base.api import (
+    acquire_request_session_slot,
+    long_request_turn,
+)
 from galaxy.webapps.base.controller import BaseAPIController
 from galaxy.webapps.galaxy.api.cbv import cbv
 from galaxy.work.context import (
@@ -110,19 +115,36 @@ def get_app() -> StructuredApp:
     return cast(StructuredApp, galaxy_app.app)
 
 
-async def get_app_with_request_session() -> AsyncGenerator[StructuredApp, None]:
+async def get_app_with_request_session(request: Request) -> AsyncGenerator[StructuredApp, None]:
     app = get_app()
     request_id = request_context.data["X-Request-ID"]
+    # Wait for a session slot before anything can check a connection out, see RequestSessionLimiter.
+    slot = await acquire_request_session_slot(app.model.engine, request)
     app.model.set_request_id(request_id)
     app.install_model.set_request_id(request_id)
     try:
         yield app
     finally:
-        app.model.unset_request_id(request_id)
-        app.install_model.unset_request_id(request_id)
+        try:
+            app.model.unset_request_id(request_id)
+            app.install_model.unset_request_id(request_id)
+        finally:
+            # Nothing waits on a slot with a timeout, so a slot that is not given back is never recovered.
+            if slot is not None:
+                slot.release()
 
 
 DependsOnApp = cast(StructuredApp, Depends(get_app_with_request_session))
+
+
+async def wait_for_long_request_turn(request: Request) -> AsyncGenerator[None, None]:
+    async with long_request_turn(get_app().model.engine, request):
+        yield
+
+
+#: For the ``dependencies`` of a route that holds its session while it waits on something slow,
+#: see ``long_request_turn``. Route dependencies run before the ones that take the session slot.
+LongRequest = Depends(wait_for_long_request_turn)
 
 
 T = TypeVar("T")
@@ -138,8 +160,11 @@ class GalaxyTypeDepends(Depends):
 
 def depends(dep_type: type[T], app=get_app_with_request_session) -> T:
     async def _do_resolve(request: Request):
-        async for _dep in app():
-            yield _dep.resolve(dep_type)
+        # An exception thrown in at the yield leaves the loop. aclosing runs the teardown of app()
+        # right then, not when the generator is garbage collected.
+        async with aclosing(app(request)) as app_generator:
+            async for _dep in app_generator:
+                yield _dep.resolve(dep_type)
 
     return cast(T, GalaxyTypeDepends(_do_resolve, dep_type))
 
@@ -417,18 +442,6 @@ def get_admin_user(trans: SessionRequestContext = DependsOnTrans):
 AdminUserRequired = Depends(get_admin_user)
 
 
-def cors_preflight(response: Response):
-    response.headers["Access-Control-Allow-Origin"] = "*"
-    # Only allow CORS safe-listed headers for now (https://developer.mozilla.org/en-US/docs/Glossary/CORS-safelisted_request_header)
-    response.headers["Access-Control-Allow-Headers"] = "Accept,Accept-Language,Content-Language,Content-Type,Range"
-    response.headers["Access-Control-Max-Age"] = "600"
-    response.status_code = 200
-    return response
-
-
-CORSPreflightRequired = Depends(cors_preflight)
-
-
 class BaseGalaxyAPIController(BaseAPIController):
     app: StructuredApp
 
@@ -463,12 +476,14 @@ class FrameworkRouter(APIRouter):
         kwd = self._handle_galaxy_kwd(kwd)
         include_in_schema = kwd.pop("include_in_schema", True)
 
+        # True, or an APICorsRoute subclass such as DatasetBytesCorsRoute that the deployment can turn off.
         allow_cors = kwd.pop("allow_cors", False)
+        cors_route_class: type[APICorsRoute] = APICorsRoute if allow_cors is True else allow_cors
         if allow_cors:
             assert (
                 "route_class_override" not in kwd
-            ), "Cannot use allow_cors=True on route and specify `route_class_override`"
-            kwd["route_class_override"] = APICorsRoute
+            ), "Cannot use allow_cors on route and specify `route_class_override`"
+            kwd["route_class_override"] = cors_route_class
 
         def decorate_route(route, include_in_schema=include_in_schema):
             # Decorator solely exists to allow passing `route_class_override` to add_api_route
@@ -482,17 +497,7 @@ class FrameworkRouter(APIRouter):
                 )
 
                 if allow_cors:
-                    dependencies = kwd.pop("dependencies", [])
-                    dependencies.append(CORSPreflightRequired)
-
-                    self.add_api_route(
-                        route,
-                        endpoint=lambda: None,
-                        methods=[RestVerb.options],
-                        include_in_schema=False,
-                        dependencies=dependencies,
-                        **kwd,
-                    )
+                    self._add_cors_preflight_route(route, cors_route_class)
 
                 return func
 
@@ -511,6 +516,26 @@ class FrameworkRouter(APIRouter):
             return f
 
         return dec
+
+    def _add_cors_preflight_route(self, path: str, route_class: type["APICorsRoute"]) -> None:
+        # Several verbs on one path may set allow_cors (e.g. GET and HEAD); one OPTIONS route serves them all.
+        # It takes none of the verb route's kwargs: a preflight carries no credentials, and its empty body
+        # can't be rendered by the verb's response_class (e.g. GalaxyFileResponse).
+        full_path = self.prefix + path
+        for existing in self.routes:
+            if (
+                isinstance(existing, APIRoute)
+                and existing.path == full_path
+                and RestVerb.options in (existing.methods or ())
+            ):
+                return
+        self.add_api_route(
+            path,
+            endpoint=lambda: None,
+            methods=[RestVerb.options],
+            include_in_schema=False,
+            route_class_override=route_class,
+        )
 
     @staticmethod
     def construct_aliases(path: str, alias: str | None):
@@ -590,13 +615,24 @@ class Router(FrameworkRouter):
 
 class APICorsRoute(APIRoute):
     """
-    Sends CORS headers
+    Sends CORS headers, allowing any origin but never credentials.
+
+    Also exposes the headers that browser-side readers of byte ranges (igv.js, JBrowse) need.
     """
+
+    # Only CORS safe-listed request headers (https://developer.mozilla.org/en-US/docs/Glossary/CORS-safelisted_request_header)
+    allow_headers = "Accept,Accept-Language,Content-Language,Content-Type,Range"
+    expose_headers = "Content-Range, Accept-Ranges, Content-Length"
+
+    def cors_enabled(self) -> bool:
+        return True
 
     def get_route_handler(self) -> Callable:
         original_route_handler = super().get_route_handler()
 
         async def custom_route_handler(request: Request) -> Response:
+            if not self.cors_enabled():
+                return await original_route_handler(request)
             try:
                 response: Response = await original_route_handler(request)
             except Exception as exc:
@@ -612,11 +648,32 @@ class APICorsRoute(APIRoute):
 
                 # Call the handler - it's already a callable that takes (request, exc)
                 response = await handler(request, exc)
-            response.headers["Access-Control-Allow-Origin"] = request.headers.get("Origin", "*")
+            # Credentials are never allowed, so the wildcard is enough and the response is the same for every origin.
+            response.headers["Access-Control-Allow-Origin"] = "*"
             response.headers["Access-Control-Max-Age"] = "600"
+            response.headers["Access-Control-Expose-Headers"] = self.expose_headers
+            if request.method == RestVerb.options:
+                response.headers["Access-Control-Allow-Headers"] = self.allow_headers
             return response
 
         return custom_route_handler
+
+
+class AnonymousCorsRoute(APICorsRoute):
+    """Sends CORS headers while its group is listed in the `anonymous_cors_routes` config option."""
+
+    cors_group: str
+
+    def cors_enabled(self) -> bool:
+        return self.cors_group in get_app().config.anonymous_cors_route_groups
+
+
+class LandingCorsRoute(AnonymousCorsRoute):
+    cors_group = "landings"
+
+
+class DatasetBytesCorsRoute(AnonymousCorsRoute):
+    cors_group = "dataset_bytes"
 
 
 class APIContentTypeRoute(APIRoute):

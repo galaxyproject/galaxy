@@ -630,7 +630,7 @@ class HasPlaywrightDriver(TimeoutMessageMixin, WaitMethodsMixin, Generic[WaitTyp
             locator = all_locator.first
             self._frame_or_page.wait_for_selector(selector, state="visible", timeout=timeout_ms)
 
-            # Wait for element to be enabled
+            # Wait for element to be enabled; wait_on polls until the result is not None.
             def is_enabled() -> bool | None:
                 return True if locator.is_enabled() else None
 

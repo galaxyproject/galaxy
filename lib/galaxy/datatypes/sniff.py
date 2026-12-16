@@ -3,6 +3,7 @@ File format detector
 """
 
 import bz2
+import codecs
 import gzip
 import io
 import logging
@@ -620,6 +621,8 @@ def guess_ext_from_file_name(fname, registry, requested_ext="auto"):
 
 
 class FilePrefix:
+    contents_header_bytes: bytes
+
     def __init__(self, filename, auto_decompress=True):
         non_utf8_error = None
         compressed_format = None
@@ -636,7 +639,10 @@ class FilePrefix:
             try:
                 contents_header_bytes = f.read(SNIFF_PREFIX_BYTES)
                 truncated = len(contents_header_bytes) == SNIFF_PREFIX_BYTES
-                contents_header = contents_header_bytes.decode("utf-8")
+                # A truncated prefix may end inside a multibyte character: leave that partial character out.
+                contents_header = codecs.getincrementaldecoder("utf-8")().decode(
+                    contents_header_bytes, final=not truncated
+                )
             finally:
                 f.close()
         except UnicodeDecodeError as e:
@@ -721,7 +727,7 @@ class FilePrefix:
             return None
         return struct.unpack(pattern, header_bytes)[0]
 
-    def startswith_bytes(self, test_bytes):
+    def startswith_bytes(self, test_bytes: bytes | tuple[bytes, ...]) -> bool:
         return self.contents_header_bytes.startswith(test_bytes)
 
 

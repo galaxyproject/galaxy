@@ -1,6 +1,11 @@
+import json
+
 from sqlalchemy import select
 
-from galaxy.model import HistoryDatasetAssociation
+from galaxy.model import (
+    HistoryDatasetAssociation,
+    JobParameter,
+)
 from galaxy_test.base.populators import (
     DatasetCollectionPopulator,
     DatasetPopulator,
@@ -172,3 +177,54 @@ class TestJobCacheFiltering(integration_util.IntegrationTestCase):
             self._run_and_verify_cache_hit("cat_list", inputs, history_id)
             self._set_hda_to_failed_metadata(first_element_hda_id)
             self._verify_cache_excluded_with_failed_metadata("cat_list", inputs, history_id)
+
+    def _save_current_cases(self, job_id: str, current_cases: dict) -> None:
+        """Add ``__current_case__`` to a job's saved conditional values, as Galaxy releases before 26.2 saved them."""
+
+        def merge(value: dict, cases: dict) -> dict:
+            return {
+                **value,
+                **{key: merge(value[key], case) if isinstance(case, dict) else case for key, case in cases.items()},
+            }
+
+        database_id = self._get(f"configuration/decode/{job_id}").json()["decoded_id"]
+        parameters = self.sa_session.scalars(
+            select(JobParameter).where(JobParameter.job_id == database_id, JobParameter.name.in_(current_cases))
+        ).all()
+        assert {parameter.name for parameter in parameters} == set(current_cases)
+        for parameter in parameters:
+            parameter.value = json.dumps(
+                merge(json.loads(parameter.value), current_cases[parameter.name]), sort_keys=True
+            )
+        self.sa_session.commit()
+
+    def test_job_cache_matches_job_saved_with_current_case(self):
+        with self.dataset_populator.test_history() as history_id:
+            hda = self.dataset_populator.new_dataset(history_id, content="attached\n", wait=True)
+            inputs = {
+                "p1|use": True,
+                "p2|use": False,
+                "p3|use": False,
+                "files|attach_files": True,
+                "files|p4|use": True,
+                "files|p4|file": {"src": "hda", "id": hda["id"]},
+            }
+            first_run = self.dataset_populator.run_tool("disambiguate_cond", inputs, history_id)
+            first_job_id = first_run["jobs"][0]["id"]
+            self.dataset_populator.wait_for_job(first_job_id, assert_ok=True)
+            self._save_current_cases(
+                first_job_id,
+                {
+                    "p1": {"__current_case__": 0},
+                    "p2": {"__current_case__": 1},
+                    "p3": {"__current_case__": 1},
+                    "files": {"__current_case__": 0, "p4": {"__current_case__": 0}},
+                },
+            )
+
+            cached_run = self.dataset_populator.run_tool("disambiguate_cond", inputs, history_id, use_cached_job=True)
+            cached_job_id = cached_run["jobs"][0]["id"]
+            self.dataset_populator.wait_for_job(cached_job_id, assert_ok=True)
+
+            cached_job = self.dataset_populator.get_job_details(cached_job_id, full=True).json()
+            assert cached_job["copied_from_job_id"] == first_job_id

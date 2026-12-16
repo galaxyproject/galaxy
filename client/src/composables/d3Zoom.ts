@@ -1,3 +1,4 @@
+import { createEventHook } from "@vueuse/core";
 import { select } from "d3-selection";
 import { type D3ZoomEvent, zoom, zoomIdentity } from "d3-zoom";
 import { type Ref, ref, watch } from "vue";
@@ -29,6 +30,11 @@ const filter = (event: D3ZoomEvent<HTMLElement, unknown>["sourceEvent"]) => {
     return true;
 };
 
+export interface UserTransform {
+    start: WorkflowTransform;
+    current: WorkflowTransform;
+}
+
 export function useD3Zoom(
     k: number,
     minZoom: number,
@@ -38,6 +44,8 @@ export function useD3Zoom(
 ) {
     const transform = ref<WorkflowTransform>({ x: initialPan.x, y: initialPan.y, k: k });
     const d3Zoom = zoom<HTMLElement, unknown>().filter(filter).scaleExtent([minZoom, maxZoom]);
+    const userTransform = createEventHook<UserTransform>();
+    let gestureStart: WorkflowTransform | null = null;
 
     watch(targetRef, () => {
         if (targetRef.value) {
@@ -50,14 +58,19 @@ export function useD3Zoom(
 
         d3Zoom.on("zoom", (event: D3ZoomEvent<HTMLElement, unknown>) => {
             transform.value = event.transform;
+            if (gestureStart && event.sourceEvent) {
+                userTransform.trigger({ start: gestureStart, current: event.transform });
+            }
         });
 
         d3Zoom.on("start", (event: D3ZoomEvent<HTMLElement, unknown>) => {
             transform.value = event.transform;
+            gestureStart = event.sourceEvent ? event.transform : null;
         });
 
         d3Zoom.on("end", (event: D3ZoomEvent<HTMLElement, unknown>) => {
             transform.value = event.transform;
+            gestureStart = null;
         });
     });
 
@@ -91,5 +104,5 @@ export function useD3Zoom(
         }
     }
 
-    return { transform, setZoom, panBy, moveTo, setTransform };
+    return { transform, setZoom, panBy, moveTo, setTransform, onUserTransform: userTransform.on };
 }

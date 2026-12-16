@@ -61,6 +61,7 @@ from galaxy.tool_util.parameters import (
 )
 from galaxy.tools.parameters.meta import validate_matched_batch_lengths
 from galaxy.webapps.galaxy.services.base import (
+    ensure_celery_tasks_enabled,
     ServiceBase,
 )
 from .tools import validate_tool_for_running
@@ -253,6 +254,8 @@ class JobsService(ServiceBase):
         return output_associations
 
     def create(self, trans: ProvidesHistoryContext, job_request: JobRequest) -> JobCreateResponse:
+        # Tool requests are processed by the queue_jobs Celery task; without Celery the request would stay NEW forever.
+        ensure_celery_tasks_enabled(trans.app.config)
         tool_run_reference = ToolRunReference(job_request.tool_id, job_request.tool_uuid, job_request.tool_version)
         tool = validate_tool_for_running(trans, tool_run_reference)
         if preferred_object_store_id := job_request.preferred_object_store_id:

@@ -42,7 +42,6 @@ from typing import (
     Protocol,
 )
 
-from kombu.connection import Connection
 from kombu.entity import Queue
 from kombu.pools import producers
 from sqlalchemy import create_engine
@@ -55,6 +54,7 @@ from galaxy.model import (
     set_datatypes_registry,
 )
 from galaxy.queues import (
+    connection_from_url,
     control_queues_for_session,
     galaxy_exchange,
 )
@@ -185,7 +185,7 @@ def send_reload_notification(config: _ReloadNotificationConfig) -> bool:
             log.warning("No amqp_internal_connection configured, cannot send reload notification")
             return False
 
-        connection = Connection(amqp_url)
+        connection = connection_from_url(amqp_url)
         payload = {
             "task": "reload_tool_source_cache",
             "kwargs": {},

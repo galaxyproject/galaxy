@@ -351,17 +351,21 @@ class LibraryDatasetsController(BaseGalaxyAPIController, UsesVisualizationMixin,
 
         :returns:   dict containing information about the dataset
         :rtype:     dictionary
+        :raises ItemDeletionException:  if ``undelete`` is requested for a purged library dataset
         """
         undelete = util.string_as_bool(kwd.get("undelete", False))
-        library_dataset = self.ld_manager.get(trans, managers_base.decode_id(self.app, encoded_dataset_id))
-        current_user_roles = trans.get_current_user_roles()
-        allowed = trans.app.security_agent.can_modify_library_item(current_user_roles, library_dataset)
-        if (not allowed) and (not trans.user_is_admin):
-            raise exceptions.InsufficientPermissionsException(
-                "You do not have proper permissions to delete this dataset."
-            )
+        library_dataset = self.ld_manager.get(
+            trans, managers_base.decode_id(self.app, encoded_dataset_id), check_accessible=False
+        )
+        self.ld_manager.check_deletable(trans, library_dataset)
 
         if undelete:
+            # Purging is irreversible, so refuse the undelete (as for purged history items).
+            ldda = library_dataset.library_dataset_dataset_association
+            if library_dataset.purged or (ldda and ldda.purged):
+                raise exceptions.ItemDeletionException(
+                    "This item has been permanently deleted and cannot be recovered."
+                )
             library_dataset.deleted = False
         else:
             library_dataset.deleted = True

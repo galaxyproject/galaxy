@@ -300,7 +300,11 @@ class FileSourceInstancesManager:
             )
 
     def index(self, trans: ProvidesUserContext) -> list[UserFileSourceModel]:
-        stores = self._sa_session.query(UserFileSource).filter(UserFileSource.user_id == trans.user.id).all()
+        stores = (
+            self._sa_session.query(UserFileSource)
+            .filter(UserFileSource.user_id == trans.user.id, UserFileSource.purged.is_(False))
+            .all()
+        )
         return [self._to_model(trans, s) for s in stores]
 
     def show(self, trans: ProvidesUserContext, uuid: UUID4) -> UserFileSourceModel:
@@ -698,7 +702,7 @@ class UserDefinedFileSourcesImpl(UserDefinedFileSources):
         referenced_ids = None if referenced_uris is None else referenced_user_file_source_ids(referenced_uris)
         all_file_source_properties: list[dict[str, Any]] = []
         for user_file_source in user.file_sources:
-            if user_file_source.hidden:
+            if user_file_source.hidden or user_file_source.purged:
                 continue
             # Filter before resolving properties because resolution can access the vault or mint
             # an OAuth access token.

@@ -243,6 +243,13 @@ class FsspecFilesSource(BaseFilesSource[FsspecTemplateConfigType, FsspecResolved
         """
         return info.get("mtime") or info.get("modified") or info.get("LastModified")
 
+    def _get_file_size(self, info: dict) -> Any:
+        """Get the file size from the fsspec info, ``None`` if the filesystem does not report it.
+
+        Subclasses can override this when their filesystem reports an unknown size as a placeholder value.
+        """
+        return info.get("size")
+
     def _get_file_hashes(self, info: dict) -> list[RemoteFileHash] | None:
         """Get optional file hashes provided by the remote filesystem for the RemoteFile entry.
 
@@ -261,10 +268,11 @@ class FsspecFilesSource(BaseFilesSource[FsspecTemplateConfigType, FsspecResolved
         if info.get("type") == "directory":
             return RemoteDirectory(name=name, uri=uri, path=entry_path)
         else:
-            size = int(info.get("size", 0))
             ctime = self._extract_timestamp(info)
             hashes = self._get_file_hashes(info)
-            return RemoteFile(name=name, size=size, ctime=ctime, uri=uri, path=entry_path, hashes=hashes)
+            return RemoteFile(
+                name=name, size=self._get_file_size(info), ctime=ctime, uri=uri, path=entry_path, hashes=hashes
+            )
 
     def _list_recursive(
         self, fs: AbstractFileSystem, path: str, config: FsspecResolvedConfigurationType

@@ -49,10 +49,28 @@ from galaxy.util import ready_name_for_url
 log = logging.getLogger(__name__)
 
 
+def public_galaxy_url(trans) -> str | None:
+    """Galaxy base URL for emailed links, preferring the configured ``instance_access_url``."""
+    if instance_access_url := trans.app.config.instance_access_url:
+        return instance_access_url.rstrip("/")
+    return str(trans.url_builder("/", qualified=True)).rstrip("/") if trans.url_builder else None
+
+
 def ensure_celery_tasks_enabled(config):
     if not config.enable_celery_tasks:
         raise ConfigDoesNotAllowException(
             "This operation requires asynchronous tasks to be enabled on the Galaxy server and they are not, please contact the server admin."
+        )
+
+
+def ensure_synchronous_pdf_allowed(config, prepare_route: str):
+    """Reject rendering a PDF in the web process when Celery tasks are enabled.
+
+    With Celery tasks enabled, a Celery worker renders PDFs, and ``prepare_route`` starts that render.
+    """
+    if config.enable_celery_tasks:
+        raise ConfigDoesNotAllowException(
+            f"This Galaxy server renders PDFs in background tasks. Use {prepare_route} to prepare the PDF for download."
         )
 
 

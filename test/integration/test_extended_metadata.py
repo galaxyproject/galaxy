@@ -168,6 +168,23 @@ class TestExtendedMetadataIntegration(integration_util.IntegrationTestCase):
         self.dataset_populator.wait_for_job(response["jobs"][0]["id"], assert_ok=True)
         self.dataset_populator.assert_history_datasets_permissions(history_id, expected_count=6, access_private=True)
 
+    def test_unknown_output_extension_job_message(self, history_id):
+        self._assert_unknown_datatype_job_message("discover_unknown_ext", history_id, "2 output datasets")
+
+    def test_unknown_unnamed_output_extension_job_message(self, history_id):
+        self._assert_unknown_datatype_job_message("unnamed_output_unknown_ext", history_id, "1 output dataset")
+        (unnamed,) = self.dataset_populator.get_history_contents(history_id)
+        assert unnamed["extension"] == "data"
+
+    def _assert_unknown_datatype_job_message(self, tool_id: str, history_id: str, datasets: str) -> None:
+        response = self.dataset_populator.run_tool(tool_id, {}, history_id)
+        job_id = response["jobs"][0]["id"]
+        self.dataset_populator.wait_for_job(job_id, assert_ok=True)
+        job_messages = self.dataset_populator.get_job_details(job_id, full=True).json()["job_messages"]
+        assert [message["desc"] for message in job_messages if message["type"] == "unknown_datatype"] == [
+            f"Extension 'notadatatype' is not a datatype on this Galaxy server, {datasets} set to 'data'"
+        ]
+
     def test_fetch_data_library(self):
         history_id, library, destination = self.library_populator.setup_fetch_to_folder("extended_metadata")
         items = [{"src": "files", "dbkey": "hg19", "info": "my cool bed", "created_from_basename": "4.bed"}]
@@ -376,6 +393,29 @@ class TestExtendedMetadataIntegration(integration_util.IntegrationTestCase):
             assert "Galaxy failed to prepare this job, so the tool was not run" in output["misc_info"]
             assert "Error occurred while building command line" in output["misc_info"]
             assert "NotFound: cannot find 'out_file2'" in output["misc_info"]
+
+    def test_fetch_to_library_folder_gets_folder_and_default_permissions(self):
+        library, folder_id = self.library_populator.new_folder_with_item_permissions("ExtendedMetadataPermissions")
+        item = {"src": "pasted", "paste_content": "1 2 3", "ext": "txt", "name": "a.txt"}
+        nested = {"name": "Nested", "description": "Nested folder", "elements": [dict(item, name="b.txt")]}
+        self.library_populator.fetch_to_folder(folder_id, [item, nested])
+        role_id = self.library_populator.user_private_role_id()
+        for path in ("/New Folder/a.txt", "/New Folder/Nested/b.txt"):
+            library_dataset = self.library_populator.get_library_contents_with_path(library["id"], path)
+            role_ids = self.library_populator.get_library_dataset_role_ids(library_dataset["id"])
+            assert role_ids == {
+                "access_dataset_roles": [role_id],
+                "manage_dataset_roles": [role_id],
+                "modify_item_roles": [role_id],
+            }
+        nested_folder = self.library_populator.get_library_contents_with_path(library["id"], "/New Folder/Nested")
+        permissions_response = self._get(f"folders/{nested_folder['id']}/permissions?scope=current", admin=True)
+        self._assert_status_code_is(permissions_response, 200)
+        for roles in permissions_response.json().values():
+            assert [role[1] for role in roles] == [role_id]
+
+        delete_response = self._delete(f"libraries/datasets/{library_dataset['id']}")
+        self._assert_status_code_is(delete_response, 200)
 
     def test_purge_while_job_running(self):
         # The longer sleep keeps the job running while all outputs are purged.

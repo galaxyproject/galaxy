@@ -30,6 +30,8 @@ jobs:
       || github.ref_name == 'dev'
       || startsWith(github.ref_name, 'release_')
     name: Test
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -58,7 +60,8 @@ jobs:
       - name: Run tests
         run: tox -e "$TOX_ENV"
         env:
-          PYTEST_ADDOPTS: -n 4
+          # GitHub gives private repositories 2-vCPU runners (4 for public ones).
+          PYTEST_ADDOPTS: -n ${{ github.event.repository.private && 2 || 4 }}
           # Coverage slows the tests down; collect it for pushes and scheduled runs only.
           TOX_ENV: ${{ github.event_name == 'pull_request' && 'unit' || 'unit-coverage' }}
         working-directory: 'galaxy root'

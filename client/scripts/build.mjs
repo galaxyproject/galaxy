@@ -26,6 +26,12 @@ const clientDir = path.resolve(__dirname, "..");
 // Check if visualization steps should be skipped
 const SKIP_VIZ = process.env.SKIP_VIZ === "true" || process.env.SKIP_VIZ === "1";
 
+// Visualization plugin installation
+const HASH_FILENAME = "plugin_build_hash.txt";
+const INSTALL_PREFIX = ".install-";
+const OLD_PREFIX = ".old-";
+const REMOVE_PREFIX = ".remove-";
+
 const pluginBaseDir =
     (process.env.GALAXY_PLUGIN_PATH && process.env.GALAXY_PLUGIN_PATH !== "None"
         ? process.env.GALAXY_PLUGIN_PATH
@@ -111,6 +117,84 @@ async function stagePlugins() {
     console.log("Plugin staging completed successfully");
 }
 
+function removeQuietly(dir) {
+    try {
+        fs.removeSync(dir);
+    } catch (err) {
+        console.warn(`Warning: Failed to remove ${dir}:`, err);
+    }
+}
+
+/**
+ * Remove a previous install that was moved aside as `.old-*`. It is renamed to `.remove-*`
+ * first, so that if the removal is interrupted, what is left isn't taken for a complete copy
+ * of the plugin and restored by cleanUpInterruptedInstalls().
+ */
+function removeOldInstall(oldDir) {
+    const removeDir = path.join(path.dirname(oldDir), REMOVE_PREFIX + path.basename(oldDir).slice(OLD_PREFIX.length));
+    try {
+        fs.renameSync(oldDir, removeDir);
+    } catch (err) {
+        console.warn(`Warning: Failed to rename ${oldDir} to ${removeDir}:`, err);
+        return;
+    }
+    removeQuietly(removeDir);
+}
+
+function isProcessRunning(pid) {
+    // A leftover with this run's pid comes from an earlier run that had the same pid, as
+    // happens in containers
+    if (pid === process.pid) {
+        return false;
+    }
+    try {
+        process.kill(pid, 0);
+        return true;
+    } catch (err) {
+        // EPERM: the process exists but belongs to another user
+        return err.code === "EPERM";
+    }
+}
+
+/**
+ * Deal with the directories that installVisualizations() of a run which has since died left
+ * behind, named `<prefix><pluginName>-<pid>-<timestamp>`. Those of a run that is still going
+ * are left alone, because removing its install directory while it copies into it would leave
+ * it with a partial plugin. The pid can only be checked on this host and in this container,
+ * so builds elsewhere must not share the plugin directory with this one.
+ */
+function cleanUpInterruptedInstalls(visualizationsDir) {
+    for (const entry of fs.readdirSync(visualizationsDir)) {
+        const prefix = [INSTALL_PREFIX, OLD_PREFIX, REMOVE_PREFIX].find((p) => entry.startsWith(p));
+        if (!prefix) {
+            continue;
+        }
+        const entryPath = path.join(visualizationsDir, entry);
+        const match = entry.slice(prefix.length).match(/^(.+)-(\d+)-\d+$/);
+        if (match && isProcessRunning(Number(match[2]))) {
+            console.log(`Leaving ${entryPath} alone, as its build (pid ${match[2]}) is still running`);
+            continue;
+        }
+        if (match && prefix === OLD_PREFIX) {
+            const pluginDir = path.join(visualizationsDir, match[1]);
+            if (!fs.existsSync(pluginDir)) {
+                // The run died between moving the previous install aside and moving the new one
+                // into place, so this is the only complete copy of the plugin: put it back.
+                try {
+                    fs.renameSync(entryPath, pluginDir);
+                    console.log(`Restored ${pluginDir} from ${entryPath}`);
+                } catch (err) {
+                    console.warn(`Warning: Failed to restore ${pluginDir} from ${entryPath}:`, err);
+                }
+                continue;
+            }
+            removeOldInstall(entryPath);
+            continue;
+        }
+        removeQuietly(entryPath);
+    }
+}
+
 async function installVisualizations(forceReinstall = false) {
     if (SKIP_VIZ) {
         console.log("Skipping visualization installation (SKIP_VIZ is set)");
@@ -119,6 +203,7 @@ async function installVisualizations(forceReinstall = false) {
 
     const visualizationsDir = path.join(pluginBaseDir, "visualizations");
     fs.ensureDirSync(visualizationsDir);
+    cleanUpInterruptedInstalls(visualizationsDir);
 
     for (const pluginName of Object.keys(VISUALIZATION_PLUGINS)) {
         const pluginConfig = VISUALIZATION_PLUGINS[pluginName];
@@ -133,14 +218,18 @@ async function installVisualizations(forceReinstall = false) {
         const pluginDir = path.join(visualizationsDir, pluginName);
         const staticDir = path.join(pluginDir, "static");
         const xmlPath = path.join(staticDir, `${pluginName}.xml`);
-        const hashFilePath = path.join(staticDir, "plugin_build_hash.txt");
+        const hashFilePath = path.join(staticDir, HASH_FILENAME);
         const currentHash = `${pluginPackage}@${version}`;
         let tempDir = null;
+        let installDir = null;
+        let oldDir = null;
 
         try {
             if (!forceReinstall && fs.existsSync(hashFilePath)) {
                 const storedHash = fs.readFileSync(hashFilePath, "utf8").trim();
-                if (storedHash === currentHash) {
+                // Also check for the XML file, which an install interrupted by an older
+                // version of this script may have removed while keeping the hash file
+                if (storedHash === currentHash && fs.existsSync(xmlPath)) {
                     console.log(`Package ${currentHash} already installed for ${pluginName}, skipping.`);
                     continue;
                 }
@@ -157,15 +246,46 @@ async function installVisualizations(forceReinstall = false) {
             if (!fs.existsSync(pkgDir)) {
                 throw new Error(`Package directory not found: ${pkgDir}`);
             }
-            fs.emptyDirSync(pluginDir);
-            fs.copySync(pkgDir, pluginDir, { overwrite: true });
-            if (!fs.existsSync(xmlPath)) {
-                throw new Error(`Expected XML file not found after install: ${xmlPath}`);
+            // Build the new plugin directory next to the old one and swap it in with renames, so
+            // that a run interrupted at any point never leaves a partial plugin directory with
+            // a hash file, which later runs would skip as already installed. The directory is
+            // dot-prefixed, so neither stagePlugins() nor Galaxy's plugin registry picks it up.
+            // mkdirSync(), unlike mkdtempSync(), creates it with the umask's permissions, which
+            // the plugin directory keeps.
+            const suffix = `${pluginName}-${process.pid}-${Date.now()}`;
+            installDir = path.join(visualizationsDir, `${INSTALL_PREFIX}${suffix}`);
+            fs.mkdirSync(installDir);
+            fs.copySync(pkgDir, installDir);
+            const installedXmlPath = path.join(installDir, "static", `${pluginName}.xml`);
+            if (!fs.existsSync(installedXmlPath)) {
+                throw new Error(`Expected XML file not found after install: ${installedXmlPath}`);
             }
-            fs.writeFileSync(hashFilePath, currentHash);
+            fs.writeFileSync(path.join(installDir, "static", HASH_FILENAME), currentHash);
+            if (fs.existsSync(pluginDir)) {
+                oldDir = path.join(visualizationsDir, `${OLD_PREFIX}${suffix}`);
+                fs.renameSync(pluginDir, oldDir);
+            }
+            fs.renameSync(installDir, pluginDir);
+            installDir = null;
             console.log(`Installed ${currentHash} into ${pluginDir}`);
+            if (oldDir) {
+                removeOldInstall(oldDir);
+                oldDir = null;
+            }
         } catch (err) {
             console.error(`Failed to install ${pluginPackage}@${version} for ${pluginName}:`, err);
+            // Put the previous install back if it was moved aside but the new one didn't
+            // take its place
+            if (oldDir && !fs.existsSync(pluginDir)) {
+                try {
+                    fs.renameSync(oldDir, pluginDir);
+                } catch (restoreErr) {
+                    console.warn(`Warning: Failed to restore ${pluginDir} from ${oldDir}:`, restoreErr);
+                }
+            }
+            if (installDir) {
+                removeQuietly(installDir);
+            }
         } finally {
             if (tempDir && fs.existsSync(tempDir)) {
                 try {

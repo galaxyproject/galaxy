@@ -31,6 +31,8 @@ jobs:
       || github.ref_name == 'dev'
       || startsWith(github.ref_name, 'release_')
     name: Test
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -86,8 +88,10 @@ jobs:
           playwright install
         working-directory: 'galaxy root'
       - name: Run tests
-        run: ./run_tests.sh -toolshed ./lib/tool_shed/test/functional -- -n 3 --dist loadscope
+        run: ./run_tests.sh -toolshed ./lib/tool_shed/test/functional -- -n "$XDIST_WORKERS" --dist loadscope
         env:
+          # GitHub gives private repositories 2-vCPU runners (4 for public ones).
+          XDIST_WORKERS: ${{ github.event.repository.private && 2 || 3 }}
           TOOL_SHED_TEST_INSTALL_CLIENT: ${{ matrix.test-install-client }}
         working-directory: 'galaxy root'
       - uses: actions/upload-artifact@v7

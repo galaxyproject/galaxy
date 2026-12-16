@@ -45,13 +45,18 @@ Template begins here >>>>>>
       Hello {{ name }},<br><br>
 
       A user has submitted a request to install
-      {% if content['tools'] | length == 1 %}a new tool{% else %}new tools{% endif %}
+      {% if content['tools'] | length == 1 %}a new tool{% else %}{{ content['tools'] | length }} new tools{% endif %}
       on <b>{{ hostname }}</b> on <b>{{ date }}</b>.
     </p>
 
-    {% include "mail/notifications/_tool_installation_request_fields.html" %}
-
-    <table style="font-size: 12pt; border-collapse: collapse; width: 100%;">
+    {# Who asked and for which workflow come before the tools, so the request can be placed at a glance. #}
+    <table style="font-size: 12pt; border-collapse: collapse; width: 100%; margin-bottom: 8px;">
+      {% if content['requester_email'] %}
+      <tr>
+        <td style="padding: 4px 8px; font-weight: bold; white-space: nowrap;">Requested by</td>
+        <td style="padding: 4px 8px;">{{ content['requester_email'] }}</td>
+      </tr>
+      {% endif %}
       {% if content['workflow_id'] %}
       <tr>
         <td style="padding: 4px 8px; font-weight: bold; white-space: nowrap;">Workflow</td>
@@ -66,13 +71,9 @@ Template begins here >>>>>>
         </td>
       </tr>
       {% endif %}
-      {% if content['requester_email'] %}
-      <tr>
-        <td style="padding: 4px 8px; font-weight: bold; white-space: nowrap;">Requested by</td>
-        <td style="padding: 4px 8px;">{{ content['requester_email'] }}</td>
-      </tr>
-      {% endif %}
     </table>
+
+    {% include "mail/notifications/_tool_installation_request_fields.html" %}
 
     <p style="font-size: 12pt;">
       {% if galaxy_url %}

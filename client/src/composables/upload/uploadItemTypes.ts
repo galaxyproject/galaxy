@@ -98,8 +98,8 @@ export interface LibraryDatasetUploadItem extends UploadItemCommon {
     libraryId: string;
     /** ID of the folder containing this dataset */
     folderId: string;
-    /** LibraryDatasetDatasetAssociation ID */
-    lddaId: string;
+    /** Library dataset ID: what `source: "library"` copies expect */
+    libraryDatasetId: string;
     /** API URL for dataset retrieval */
     url: string;
 }
@@ -144,12 +144,6 @@ export function isCancellableBatchStatus(status: string): boolean {
     return status === "uploading" || status === "creating-collection";
 }
 
-const ACTIVE_UPLOAD_STATUSES: UploadStatus[] = ["uploading", "processing"];
-
-export function isActiveUpload(status: UploadStatus): boolean {
-    return ACTIVE_UPLOAD_STATUSES.includes(status);
-}
-
 /** Sources returned for uploaded history contents. */
 export type UploadedDatasetSource = Extract<HistoryContentSource, "hda" | "hdca">;
 
@@ -182,7 +176,7 @@ export function validateUploadItem(item: NewUploadItem): string | undefined {
             break;
 
         case "data-library":
-            if (!item.lddaId) {
+            if (!item.libraryDatasetId) {
                 return `No library dataset ID provided for "${item.name}"`;
             }
             break;

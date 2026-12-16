@@ -3,6 +3,8 @@ from typing import (
     Any,
 )
 
+import requests
+
 from galaxy.model.unittest_utils.store_fixtures import one_hda_model_store_dict
 from galaxy.util.wait import wait_on
 from galaxy_test.api._framework import ApiTestCase
@@ -535,6 +537,58 @@ class TestHistoryContentsApi(ApiTestCase):
         self._assert_status_code_is(columns_response, 200)
         assert columns_response.json()["data"] == [["y"]]
 
+    @requires_new_user
+    def test_edit_form_only_editable_from_anonymous_owner_session(self):
+        with self._different_user(anon=True):
+            history_id = self._get(urllib.parse.urljoin(self.url, "history/current_history_json")).json()["id"]
+            hda = self.dataset_populator.new_dataset(history_id, content="abc", wait=True)
+            owner_cookies = self.galaxy_interactor.cookies
+        set_edit_url = urllib.parse.urljoin(self.url, "dataset/set_edit")
+        rename = {"dataset_id": hda["id"], "operation": "attributes", "name": "renamed", "info": "", "dbkey": "?"}
+        with self._different_user(anon=True):
+            other_history_id = self._get(urllib.parse.urljoin(self.url, "history/current_history_json")).json()["id"]
+            assert other_history_id != history_id
+            self._assert_status_code_is(self._get_edit(hda["id"]), 400)
+            self._assert_status_code_is(self._set_edit_update(rename), 400)
+        with self._browser_session("anon-dataset-edit@test.galaxyproject.org") as other_user:
+            self._assert_status_code_is(other_user.put(set_edit_url, json=rename), 400)
+        with requests.Session() as owner:
+            owner.cookies = owner_cookies
+            dataset_url = urllib.parse.urljoin(self.url, f"api/datasets/{hda['id']}")
+            assert owner.get(dataset_url).json()["name"] == hda["name"]
+            self._assert_status_code_is(owner.put(set_edit_url, json=rename), 200)
+            assert owner.get(dataset_url).json()["name"] == "renamed"
+
+    @requires_new_user
+    def test_edit_form_refuses_purged_dataset(self):
+        email = "purged-dataset-edit@test.galaxyproject.org"
+        with self._different_user(email):
+            history_id = self.dataset_populator.new_history()
+            hda = self.dataset_populator.new_dataset(history_id, wait=True)
+            self.dataset_populator.delete_dataset(history_id, hda["id"], purge=True, wait_for_purge=True)
+        set_edit_url = urllib.parse.urljoin(self.url, "dataset/set_edit")
+        rename = {"dataset_id": hda["id"], "operation": "attributes", "name": "renamed", "info": "", "dbkey": "?"}
+        with self._browser_session(email) as session:
+            get_edit_response = session.get(
+                urllib.parse.urljoin(self.url, "dataset/get_edit"), params={"dataset_id": hda["id"]}
+            )
+            rename_response = session.put(set_edit_url, json=rename)
+        purged_error = (400, "The dataset you are attempting to edit has been purged.")
+        assert (get_edit_response.status_code, get_edit_response.json().get("err_msg")) == purged_error
+        assert (rename_response.status_code, rename_response.json().get("err_msg")) == purged_error
+        with self._different_user(email):
+            details = self.dataset_populator.get_history_dataset_details(history_id, content_id=hda["id"])
+        assert details["name"] == hda["name"]
+
+    def test_update_refuses_datatype_change_of_purged_dataset(self, history_id):
+        hda = self.dataset_populator.new_dataset(history_id, wait=True)
+        self.dataset_populator.delete_dataset(history_id, hda["id"], purge=True, wait_for_purge=True)
+        update_response = self._update(history_id, hda["id"], {"datatype": "tabular"})
+        self._assert_status_code_is(update_response, 400)
+        assert update_response.json()["err_msg"] == "Cannot change the datatype of a purged dataset."
+        details = self.dataset_populator.get_history_dataset_details(history_id, content_id=hda["id"])
+        assert details["extension"] == "txt"
+
     def test_rename_dataset(self, history_id):
         dataset = self.dataset_populator.new_dataset(history_id, wait=True)
         self.dataset_populator.rename_dataset(dataset["id"])
@@ -629,6 +683,9 @@ class TestHistoryContentsApi(ApiTestCase):
         hda1 = self.dataset_populator.new_dataset(history_id)
         self.dataset_populator.wait_for_history(history_id)
         return hda1
+
+    def _get_edit(self, dataset_id):
+        return self._get(urllib.parse.urljoin(self.url, "dataset/get_edit"), data={"dataset_id": dataset_id})
 
     def _set_edit_update(self, data):
         update_response = self._put(urllib.parse.urljoin(self.url, "dataset/set_edit"), data=data, json=True)
@@ -725,16 +782,21 @@ class TestHistoryContentsApi(ApiTestCase):
 
     def _check_pair_creation(self, history_id: str, endpoint, payload):
         pre_collection_count = self.__count_contents(history_id, type="dataset_collection")
-        pre_dataset_count = self.__count_contents(history_id, type="dataset")
-        pre_combined_count = self.__count_contents(history_id, type="dataset,dataset_collection")
+        pre_dataset_count = self.__count_contents(history_id, type="dataset", visible=True)
+        pre_combined_count = self.__count_contents(history_id, type="dataset,dataset_collection", visible=True)
+        pre_hidden_dataset_count = self.__count_contents(history_id, type="dataset", visible=False)
 
         dataset_collection_response = self._post(endpoint, payload, json=True)
 
         dataset_collection = self.__check_create_collection_response(dataset_collection_response)
+        # The fetch job creates the (hidden) element datasets asynchronously; wait for it so the
+        # counts below don't depend on whether the job has run yet.
+        self.dataset_collection_populator.wait_for_fetched_collection(dataset_collection_response)
 
         post_collection_count = self.__count_contents(history_id, type="dataset_collection")
-        post_dataset_count = self.__count_contents(history_id, type="dataset")
-        post_combined_count = self.__count_contents(history_id, type="dataset,dataset_collection")
+        post_dataset_count = self.__count_contents(history_id, type="dataset", visible=True)
+        post_combined_count = self.__count_contents(history_id, type="dataset,dataset_collection", visible=True)
+        post_hidden_dataset_count = self.__count_contents(history_id, type="dataset", visible=False)
 
         # Test filtering types with index.
         assert pre_collection_count == 0
@@ -742,6 +804,8 @@ class TestHistoryContentsApi(ApiTestCase):
         assert post_combined_count == pre_dataset_count + 1
         assert post_combined_count == pre_combined_count + 1
         assert pre_dataset_count == post_dataset_count
+        # The pair's forward and reverse datasets are hidden.
+        assert post_hidden_dataset_count == pre_hidden_dataset_count + 2
 
         # Test show dataset collection.
         collection_url = f"histories/{history_id}/contents/dataset_collections/{dataset_collection['id']}"
@@ -1814,6 +1878,64 @@ class TestHistoryContentsApiBulkOperation(ApiTestCase):
             assert len(bulk_operation_result["errors"]) == 2
             for error in bulk_operation_result["errors"]:
                 assert error["item"]["id"] in dataset_ids_in_use
+
+    def test_bulk_datatype_change_refused_for_purged_dataset(self):
+        with self.dataset_populator.test_history() as history_id:
+            hda = self.dataset_populator.new_dataset(history_id, wait=True)
+            self.dataset_populator.delete_dataset(history_id, hda["id"], purge=True, wait_for_purge=True)
+            payload = {
+                "operation": "change_datatype",
+                "items": [{"id": hda["id"], "history_content_type": "dataset"}],
+                "params": {"type": "change_datatype", "datatype": "tabular"},
+            }
+            bulk_operation_result = self._apply_bulk_operation(history_id, payload)
+            assert bulk_operation_result["success_count"] == 0
+            assert bulk_operation_result["errors"] == [
+                {
+                    "item": {"id": hda["id"], "history_content_type": "dataset"},
+                    "error": "Cannot change the datatype of a purged dataset.",
+                }
+            ]
+            details = self.dataset_populator.get_history_dataset_details(history_id, content_id=hda["id"])
+            assert details["extension"] == "txt"
+
+    def test_bulk_datatype_change_collection_skips_purged_element(self):
+        with self.dataset_populator.test_history() as history_id:
+            collection_id = self._create_collection_in_history(history_id)[0]
+            collection = self.dataset_populator.get_history_collection_details(history_id, content_id=collection_id)
+            forward_id, reverse_id = (element["object"]["id"] for element in collection["elements"])
+            self.dataset_populator.delete_dataset(history_id, reverse_id, purge=True, wait_for_purge=True)
+            payload = {
+                "operation": "change_datatype",
+                "items": [{"id": collection_id, "history_content_type": "dataset_collection"}],
+                "params": {"type": "change_datatype", "datatype": "tabular"},
+            }
+            bulk_operation_result = self._apply_bulk_operation(history_id, payload)
+            self._assert_bulk_success(bulk_operation_result, expected_success_count=1)
+            self.dataset_populator.wait_for_history(history_id)
+            forward = self.dataset_populator.get_history_dataset_details(history_id, content_id=forward_id)
+            reverse = self.dataset_populator.get_history_dataset_details(history_id, content_id=reverse_id, wait=False)
+            assert (forward["state"], forward["extension"]) == ("ok", "tabular")
+            assert (reverse["state"], reverse["extension"]) == ("ok", "txt")
+
+    def test_bulk_datatype_change_collection_with_element_in_use_changes_no_element(self):
+        with self.dataset_populator.test_history() as history_id:
+            collection_id = self._create_collection_in_history(history_id)[0]
+            collection = self.dataset_populator.get_history_collection_details(history_id, content_id=collection_id)
+            forward_id, reverse_id = (element["object"]["id"] for element in collection["elements"])
+            self.dataset_populator.run_tool_raw(
+                "cat_data_and_sleep", {"input1": {"src": "hda", "id": reverse_id}, "sleep_time": 10}, history_id
+            )
+            payload = {
+                "operation": "change_datatype",
+                "items": [{"id": collection_id, "history_content_type": "dataset_collection"}],
+                "params": {"type": "change_datatype", "datatype": "tabular"},
+            }
+            bulk_operation_result = self._apply_bulk_operation(history_id, payload)
+            assert bulk_operation_result["success_count"] == 0
+            assert [error["item"]["id"] for error in bulk_operation_result["errors"]] == [collection_id]
+            forward = self.dataset_populator.get_history_dataset_details(history_id, content_id=forward_id, wait=False)
+            assert (forward["state"], forward["extension"]) == ("ok", "txt")
 
     def test_bulk_datatype_change_auto(self):
         with self.dataset_populator.test_history() as history_id:

@@ -159,6 +159,12 @@ class TestTestParsing(TestCase):
         test_dicts = self._parse_tests()
         self._verify_each(test_dicts[0].to_dict(), COLLECTION_TYPE_SOURCE_EXPECTATIONS)
 
+    def test_conditional_defaults_to_selected_option(self):
+        self._init_tool_for_path(functional_test_tool_path("parameters/gx_conditional_select_selected.xml"))
+        test_dict = self._parse_tests()[1].to_dict()
+        assert test_dict["error"] is False, test_dict.get("exception")
+        assert test_dict["inputs"] == {"conditional_parameter|boolean_parameter": [True]}
+
     def test_unqualified_access_disabled_in_24_2(self):
         self._init_tool_for_path(functional_test_tool_path("deprecated/simple_constructs_24_2.xml"))
         test_dicts = self._parse_tests()
@@ -223,3 +229,18 @@ class TestTestParsing(TestCase):
         exception = target_dict.get("exception")
         assert not exception, f"Test failed to generate with exception {exception}"
         dict_verify_each(target_dict, expectations)
+
+
+FTPFILE_TOOL = """<tool id="ftpfile_test" name="ftpfile_test" version="1.0.0">
+    <command>echo '$files' > '$out'</command>
+    <inputs><param name="files" type="ftpfile"/></inputs>
+    <outputs><data name="out" format="txt"/></outputs>
+    <tests><test><param name="files" value="a.txt,b.txt"/></test></tests>
+</tool>
+"""
+
+
+def test_ftpfile_value_split_on_commas():
+    tool_source = get_tool_source(tool_source_class="XmlToolSource", raw_tool_source=FTPFILE_TOOL)
+    test_dicts = list(parse_tool_test_descriptions(tool_source))
+    assert test_dicts[0].to_dict()["inputs"]["files"] == ["a.txt", "b.txt"]

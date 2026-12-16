@@ -10,6 +10,7 @@ WARC, WET, or WAT files that can be imported into Galaxy histories.
 """
 
 import logging
+from typing import Any
 
 from fsspec import AbstractFileSystem
 
@@ -67,6 +68,10 @@ class CommonCrawlFilesSource(
         """Common Crawl is a public read-only dataset."""
         return False
 
+    def _get_file_size(self, info: dict[str, Any]) -> Any:
+        # commoncrawl-fsspec lists every file as 0 and falls back to 0 when it cannot fetch the size
+        return info.get("size") or None
+
     def _enrich_entries(
         self,
         fs: AbstractFileSystem,
@@ -88,7 +93,7 @@ class CommonCrawlFilesSource(
             except Exception:
                 log.warning("Could not fetch metadata for '%s'", entry.path, exc_info=True)
                 continue
-            entry.size = int(info.get("size", entry.size))
+            entry.size = self._get_file_size(info) or entry.size
             entry.ctime = to_utc_datetime(self._extract_timestamp(info))
 
     def _open_fs(

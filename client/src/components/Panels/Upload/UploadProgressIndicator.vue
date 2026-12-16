@@ -1,68 +1,22 @@
 <script setup lang="ts">
-import { faCheck, faSpinner, faStop, faTimes } from "@fortawesome/free-solid-svg-icons";
+import { faStop } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
 import { computed } from "vue";
 
 import { useUploadBatchOperations } from "@/composables/upload/useUploadBatchOperations";
 
+import { getUploadSummaryUi } from "./uploadProgressUi";
 import { useUploadState } from "./uploadState";
 
 const { cancelAll } = useUploadBatchOperations();
 
-const {
-    activeItems: uploads,
-    completedCount,
-    errorCount,
-    cancelledCount,
-    hasActiveUploads,
-    hasUploadingItems,
-    hasProcessingItems,
-    isUploading,
-    totalProgress,
-} = useUploadState();
+const { activeItems: uploads, errorCount, hasActiveUploads, totalProgress } = useUploadState();
 
 const emit = defineEmits<{
     (e: "show-details"): void;
 }>();
 
-const statusIcon = computed(() => {
-    if (errorCount.value > 0) {
-        return faTimes;
-    }
-    if (isUploading.value) {
-        return faSpinner;
-    }
-    return faCheck;
-});
-
-const statusClass = computed(() => {
-    if (errorCount.value > 0) {
-        return "text-danger";
-    }
-    if (isUploading.value) {
-        return "text-primary";
-    }
-    return "text-success";
-});
-
-const statusText = computed(() => {
-    if (hasUploadingItems.value) {
-        return hasProcessingItems.value ? "Uploading & Finalizing" : "Uploading";
-    }
-    if (hasProcessingItems.value) {
-        return "Finalizing";
-    }
-    if (uploads.value.length > 0 && completedCount.value === uploads.value.length) {
-        return "Upload Complete";
-    }
-    if (errorCount.value > 0) {
-        return "Upload Issues";
-    }
-    if (cancelledCount.value > 0) {
-        return "Uploads Cancelled";
-    }
-    return uploads.value.length === 0 ? "No Uploads" : "Idle";
-});
+const summary = computed(() => getUploadSummaryUi(uploads.value));
 
 function showDetails() {
     emit("show-details");
@@ -86,12 +40,14 @@ function stopAll(event: Event) {
                 @keydown.space.prevent="showDetails">
                 <div class="progress-header">
                     <div class="d-flex align-items-center flex-grow-1">
-                        <FontAwesomeIcon :icon="statusIcon" :class="statusClass" :spin="isUploading" class="mr-2" />
+                        <FontAwesomeIcon
+                            :icon="summary.icon"
+                            :class="summary.textClass"
+                            :spin="summary.spin"
+                            class="mr-2" />
                         <div class="progress-summary">
-                            <span class="font-weight-bold status-text">{{ statusText }}</span>
-                            <span class="text-muted small ml-2 file-info">
-                                {{ completedCount }}/{{ uploads.length }} files
-                            </span>
+                            <span class="font-weight-bold status-text">{{ summary.label }}</span>
+                            <span class="text-muted small ml-2 file-info">{{ summary.countsLabel }}</span>
                         </div>
                     </div>
                 </div>

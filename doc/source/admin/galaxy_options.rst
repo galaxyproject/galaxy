@@ -1958,7 +1958,12 @@
 
 :Description:
     URL used to access this Galaxy server. Used outside of web
-    contexts such as in Galaxy markdown report generation.
+    contexts such as in Galaxy markdown report generation and as the
+    base of links in emails. If unset, notifications sent by email for
+    finished tool, workflow and storage operation runs link to
+    galaxy_infrastructure_url, and, if smtp_server is set, password
+    reset and account activation emails contain only the path of the
+    link.
     Example value 'https://usegalaxy.org'
 :Default: ``None``
 :Type: str
@@ -3373,6 +3378,20 @@
     mysite.com,google.com,usegalaxy.org,/^[\w\.]*example\.com/ See:
     https://developer.mozilla.org/en-US/docs/Web/HTTP/CORS
 :Default: ``None``
+:Type: str
+
+
+~~~~~~~~~~~~~~~~~~~~~~~~~
+``anonymous_cors_routes``
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+:Description:
+    Groups of API routes that web pages on any other site can call, as
+    a comma-separated list. Galaxy never allows credentials on these
+    routes. Remove a group to turn it off. Leave the value empty to
+    turn off all groups. See
+    https://docs.galaxyproject.org/en/master/admin/security.html#cross-origin-requests-cors
+:Default: ``landings,dataset_bytes``
 :Type: str
 
 
@@ -5608,6 +5627,20 @@
     invocation report exports.
 :Default: ``""``
 :Type: str
+
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+``markdown_export_pdf_timeout``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+:Description:
+    Maximum time in seconds that a Celery worker spends rendering a
+    Markdown PDF prepared for download, such as a page PDF. The worker
+    renders the PDF in a separate process and terminates that process
+    when the limit is reached, releasing its memory, and the download
+    fails with an error. Set to 0 for no limit.
+:Default: ``30``
+:Type: int
 
 
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~

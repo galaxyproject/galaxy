@@ -1,0 +1,4 @@
+source name	characteristics[organism]	characteristics[organism part]	assay name	technology type	comment[instrument]	comment[label]	comment[cleavage agent details]	comment[modification parameters]	comment[data file]	factor value[phenotype]
+Sample 1	Homo sapiens	liver	run 1	proteomic profiling by mass spectrometry	NT=Orbitrap;AC=MS:1000449	AC=MS:1002038;NT=label free sample	NT=Trypsin;AC=MS:1001251	NT=Oxidation;MT=variable;TA=M;AC=UNIMOD:35	example_1.raw	normal
+Sample 2	Homo sapiens	liver	run 2	proteomic profiling by mass spectrometry	NT=Orbitrap;AC=MS:1000449	AC=MS:1002038;NT=label free sample	NT=Trypsin;AC=MS:1001251	NT=Oxidation;MT=variable;TA=M;AC=UNIMOD:35	example_2.raw	tumor
+Sample 3	Homo sapiens	liver	run 3	proteomic profiling by mass spectrometry	NT=Orbitrap;AC=MS:1000449	AC=MS:1002038;NT=label free sample	NT=Trypsin;AC=MS:1001251	NT=Oxidation;MT=variable;TA=M;AC=UNIMOD:35	example_3.raw	normal

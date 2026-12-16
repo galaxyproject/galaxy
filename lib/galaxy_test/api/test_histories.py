@@ -78,6 +78,11 @@ class TestHistoriesApi(ApiTestCase, BaseHistories):
         self._assert_has_keys(create_response, "name", "id")
         assert create_response["name"] == name
 
+    def test_create_history_json_invalid_field(self):
+        post_data = dict(name="TestHistoryJsonInvalid", all_datasets="neither")
+        create_response = self._post("histories", data=post_data, json=True)
+        self._assert_status_code_is(create_response, 400)
+
     def test_show_history(self):
         history_id = self._create_history("TestHistoryForShow")["id"]
         show_response = self._show(history_id)

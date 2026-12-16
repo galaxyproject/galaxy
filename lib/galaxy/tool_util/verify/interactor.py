@@ -361,7 +361,20 @@ class GalaxyInteractorApi:
 
         self._target_galaxy_version = None
 
-        self.uploads = {}
+        # Per thread: test cases run concurrently on one interactor (``--parallel-tests``),
+        # and a shared mapping let one case submit with another case's staged inputs.
+        self._uploads = threading.local()
+
+    @property
+    def uploads(self) -> dict:
+        """Test input filenames mapped to the datasets staged for them by the current thread."""
+        if not hasattr(self._uploads, "value"):
+            self._uploads.value = {}
+        return self._uploads.value
+
+    @uploads.setter
+    def uploads(self, value: dict) -> None:
+        self._uploads.value = value
 
     @property
     def target_galaxy_version(self):

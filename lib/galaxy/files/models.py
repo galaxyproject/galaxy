@@ -376,11 +376,33 @@ def to_utc_datetime(value: Any) -> datetime | None:
     return parsed.astimezone(UTC)
 
 
+def to_file_size(value: Any) -> int | None:
+    """Parse a file size in bytes reported by a file source.
+
+    A missing or empty value means the file source does not know the size. A value that cannot be parsed is
+    dropped instead of failing the listing.
+    """
+    if value is None or value == "":
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError, OverflowError):
+        log.warning("Ignoring unparseable file source size %r", value)
+        return None
+
+
 class RemoteFile(RemoteEntry):
     model_config = ConfigDict(validate_assignment=True)
 
     class_: Annotated[Literal["File"], Field(..., serialization_alias="class")] = "File"
-    size: Annotated[int, Field(..., title="Size", description="The size of the file in bytes.")] = 0
+    size: Annotated[
+        int | None,
+        BeforeValidator(to_file_size),
+        Field(
+            title="Size",
+            description="The size of the file in bytes, or null if the file source does not report it.",
+        ),
+    ] = None
     ctime: Annotated[
         datetime | None,
         BeforeValidator(to_utc_datetime),
