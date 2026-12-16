@@ -62,11 +62,11 @@ NO_BOTO_ERROR_MESSAGE = (
     "Please install and properly configure boto or modify object store configuration."
 )
 
-# XML 1.0 forbids these characters; CR is also unsafe because XML normalizes it to LF.
 # S3 limits: a part carries at most 5 GiB, and a multipart upload has at most 10,000 parts.
 MAX_PART_SIZE = 5 * 1024**3
 MAX_PARTS = 10000
 
+# XML 1.0 forbids these characters; CR is also unsafe because XML normalizes it to LF.
 _UNSAFE_XML_KEY_CHARACTERS = re.compile(r"[\x00-\x08\x0b-\x1f\ud800-\udfff\ufffe\uffff]")
 
 log = logging.getLogger(__name__)
