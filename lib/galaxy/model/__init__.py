@@ -13231,7 +13231,9 @@ class HasConfigEnvironment(RepresentById):
             return TemplateEnvironment.model_validate(environment)
 
 
-T = TypeVar("T", bound=ConfigTemplate, covariant=True)
+# A string bound, so that defining the TypeVar does not import the configuration
+# templates (and with them jinja2 and pydantic) when imports are lazy.
+T = TypeVar("T", bound="ConfigTemplate", covariant=True)
 
 
 class HasConfigTemplate(HasConfigSecrets, HasConfigEnvironment, RepresentById, Generic[T]):
