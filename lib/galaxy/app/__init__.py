@@ -1124,11 +1124,14 @@ class UniverseApplication(StructuredApp, GalaxyManagerApplication, InstallationT
             ),
         )
         # Tours registry
-        tour_registry = build_tours_registry(self.config.tour_config_dir)
+        tour_registry = build_tours_registry(self.config.tour_config_dir, galaxy_root=self.config.root)
         self.tour_registry = tour_registry
         self[ToursRegistry] = tour_registry  # type: ignore[type-abstract]
         # Webhooks registry
-        self.webhooks_registry = self._register_singleton(WebhooksRegistry, WebhooksRegistry(self.config.webhooks_dir))
+        self.webhooks_registry = self._register_singleton(
+            WebhooksRegistry,
+            WebhooksRegistry(self.config.webhooks_dir, galaxy_root=self.config.root),
+        )
         self._register_singleton(AdminExtensionsManager)
         # Heartbeat for thread profiling
         self.heartbeat = None
