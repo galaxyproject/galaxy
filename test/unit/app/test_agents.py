@@ -3869,6 +3869,61 @@ class TestCustomToolAgentReflection:
         assert response.metadata["validation_errors"] == [BIOCONTAINERS_ONLY.rejection("ubuntu:latest")]
 
     @pytest.mark.asyncio
+    async def test_generate_hands_back_the_tool_it_refused(self):
+        agent = CustomToolAgent(self._restricted())
+        broken = _valid_tool().model_copy(update={"shell_command": BAD_COMMAND})
+        with mock.patch.object(agent.agent, "run", side_effect=[_mock_run_result(OFF_LIST), _mock_run_result(broken)]):
+            response = await agent.process("Create a tool")
+        assert response.metadata["error"] == "validation_failed"
+        (error,) = response.metadata["validation_errors"]
+        assert "Unterminated expression in tool shell_command at line 1, column 7" in error
+        # The retry's draft, which is the one the errors describe, and not under the key that means ready to save.
+        assert yaml.safe_load(response.metadata["rejected_tool_yaml"])["shell_command"] == BAD_COMMAND
+        assert "tool_yaml" not in response.metadata
+
+    @pytest.mark.asyncio
+    async def test_generate_hands_back_the_first_draft_when_the_retry_is_off(self):
+        self.mock_config.inference_services = {"custom_tool": {"validator_retry_enabled": False}}
+        agent = CustomToolAgent(self._restricted())
+        with mock.patch.object(agent.agent, "run", return_value=_mock_run_result(OFF_LIST)) as mock_run:
+            response = await agent.process("Create a tool")
+        assert mock_run.call_count == 1
+        assert response.metadata["error"] == "validation_failed"
+        assert yaml.safe_load(response.metadata["rejected_tool_yaml"])["container"] == "ubuntu:latest"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("retry", [True, False])
+    async def test_generate_lists_an_off_list_image_with_a_tool_it_hands_back(self, retry):
+        # A draft's gate leaves the image to the container stage, which a draft refused here never reaches.
+        self.mock_config.inference_services = {
+            "custom_tool": {"container_recommendation_enabled": True, "validator_retry_enabled": retry},
+        }
+        agent = CustomToolAgent(self._restricted())
+        broken = OFF_LIST.model_copy(update={"shell_command": BAD_COMMAND})
+        with mock.patch.object(agent.agent, "run", return_value=_mock_run_result(broken)) as mock_run:
+            response = await agent.process("Create a tool")
+        assert mock_run.call_count == (2 if retry else 1)
+        # The producer is only asked for what its gate holds it to.
+        assert all("is not allowed" not in call[0][0] for call in mock_run.call_args_list)
+        assert response.metadata["error"] == "validation_failed"
+        allowlist_error, template_error = response.metadata["validation_errors"]
+        assert allowlist_error == BIOCONTAINERS_ONLY.rejection("ubuntu:latest")
+        assert "Unterminated expression in tool shell_command at line 1, column 7" in template_error
+        assert yaml.safe_load(response.metadata["rejected_tool_yaml"])["container"] == "ubuntu:latest"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("recovered", ["id: Bad-ID-Caps\n", None])
+    async def test_generate_hands_back_what_it_can_read_of_a_draft_the_schema_refused(self, recovered):
+        # No tool was built, so all there is to return is the model's own arguments, when they can be read.
+        agent = CustomToolAgent(self._restricted())
+        failures = [_producer_validation_failure(), _producer_validation_failure()]
+        with mock.patch.object(agent.agent, "run", side_effect=failures):
+            with mock.patch("galaxy.agents.custom_tool._invalid_attempt_yaml", return_value=recovered):
+                response = await agent.process("Create a tool")
+        assert response.metadata["error"] == "validation_failed"
+        assert response.metadata.get("rejected_tool_yaml") == recovered
+
+    @pytest.mark.asyncio
     async def test_generate_retries_a_template_error(self):
         agent = CustomToolAgent(self._restricted())
         broken = _valid_tool().model_copy(update={"shell_command": BAD_COMMAND})
@@ -3932,6 +3987,7 @@ class TestCustomToolAgentReflection:
         assert mock_run.call_count == 1
         assert response.metadata["error"] == "validation_failed"
         assert response.metadata["validation_errors"] == [BIOCONTAINERS_ONLY.rejection("ubuntu:latest")]
+        assert yaml.safe_load(response.metadata["rejected_tool_yaml"])["container"] == "ubuntu:latest"
 
     @pytest.mark.asyncio
     async def test_generate_keeps_an_allowed_container_over_an_off_list_recommendation(self):

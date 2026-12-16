@@ -256,6 +256,8 @@ class _ProducerFailure:
 
     errors: list[str]
     prior_yaml: str | None = None
+    # The draft itself when it got past the schema, for telling its author everything wrong with it.
+    tool: UserToolSource | None = None
 
 
 class CustomToolAgent(BaseGalaxyAgent):
@@ -431,7 +433,7 @@ class CustomToolAgent(BaseGalaxyAgent):
                 # otherwise surface the issues to the user.
                 if not self._validator_retry_enabled():
                     log.debug("CustomTool: validator retry disabled; failing with issues: %s", produced.errors)
-                    return self._validation_failed_response(produced.errors, query, attempts=attempts)
+                    return self._refused_draft_response(produced, query, attempts)
                 attempts = 2
                 log.info("CustomTool: model failed validation (%d issue(s)); retrying once", len(produced.errors))
                 log.debug(
@@ -460,7 +462,7 @@ class CustomToolAgent(BaseGalaxyAgent):
                         sorted(first & again) or "none",
                         sorted(again - first) or "none",
                     )
-                    return self._validation_failed_response(retried.errors, query, attempts=attempts)
+                    return self._refused_draft_response(retried, query, attempts)
                 log.info("CustomTool: retry recovered after %d first-attempt issue(s)", len(produced.errors))
                 tool, tool_yaml, result = retried
             else:
@@ -518,14 +520,11 @@ class CustomToolAgent(BaseGalaxyAgent):
             # it, and none of them looks at a check that did not run.
             final_check = check_user_tool_source_for_agent(tool, self.deps.container_allowlist)
             if not passes_all_checks(final_check):
-                messages = [format_user_tool_problem(problem) for problem in final_check.problems]
-                messages.extend(
-                    f"The '{name}' check did not run, so this tool cannot be confirmed." for name in final_check.not_run
-                )
+                messages = self._check_messages(final_check)
                 draft_check = check_user_tool_source_for_agent(draft[0], self.deps.container_allowlist)
                 if not passes_all_checks(draft_check):
                     # No version passed.
-                    return self._validation_failed_response(messages, query, attempts=attempts)
+                    return self._validation_failed_response(messages, query, attempts=attempts, rejected_yaml=tool_yaml)
                 log.warning(
                     "CustomTool: refined tool failed the checker (%d issue(s)); returning the draft that passed",
                     len(messages),
@@ -587,7 +586,7 @@ class CustomToolAgent(BaseGalaxyAgent):
                     log.debug("CustomToolAgent check failure: %s", issues)
                     # The tool validated, so we have its rendered YAML -- carry it so a
                     # retry can show the model exactly what to fix in place.
-                    return _ProducerFailure(issues, prior_yaml=tool_yaml)
+                    return _ProducerFailure(issues, prior_yaml=tool_yaml, tool=tool)
                 return tool, tool_yaml, result
             except UnexpectedModelBehavior as e:
                 pydantic_error = _find_validation_error(e)
@@ -599,6 +598,12 @@ class CustomToolAgent(BaseGalaxyAgent):
                         prior_yaml=_invalid_attempt_yaml(messages),
                     )
                 raise e
+
+    @staticmethod
+    def _check_messages(result: UserToolCheckResult) -> list[str]:
+        messages = [format_user_tool_problem(problem) for problem in result.problems]
+        messages.extend(f"The '{name}' check did not run, so this tool cannot be confirmed." for name in result.not_run)
+        return messages
 
     def _draft_problem_messages(self, tool: UserToolSource) -> list[str]:
         """One message per problem a draft is held to at its gate; none means the draft goes on.
@@ -926,11 +931,22 @@ class CustomToolAgent(BaseGalaxyAgent):
             error="invalid_structured_output",
         )
 
+    def _refused_draft_response(self, failure: _ProducerFailure, query: str, attempts: int) -> AgentResponse:
+        """Hand a draft that failed back to its author, with everything that is wrong with it."""
+        errors = failure.errors
+        if failure.tool is not None:
+            # A retry is told what it is held to. The author gets the tool to fix by hand, so they hear
+            # about all of it, an image the gates were leaving to the container stage included.
+            check = check_user_tool_source_for_agent(failure.tool, self.deps.container_allowlist)
+            errors = self._check_messages(check)
+        return self._validation_failed_response(errors, query, attempts=attempts, rejected_yaml=failure.prior_yaml)
+
     def _validation_failed_response(
         self,
         validation_errors: list[str],
         query: str,
         attempts: int = 1,
+        rejected_yaml: str | None = None,
     ) -> AgentResponse:
         log.warning(
             "CustomToolAgent produced a UserToolSource that failed validation: %s",
@@ -942,18 +958,23 @@ class CustomToolAgent(BaseGalaxyAgent):
             "that need to be fixed before it can be saved:\n\n"
             f"{bullet_list}"
         )
+        agent_data: dict[str, Any] = {
+            "validation_errors": validation_errors,
+            # Number of producer calls made (1 = first attempt, 2 = a retry was
+            # spent). Surfaced for offline benchmarking of schema/model quality.
+            "attempts": attempts,
+        }
+        if rejected_yaml:
+            # What the errors are about, so its author can fix it by hand. Not ``tool_yaml``: that key
+            # means a tool ready to save. There is none when the model's output could not be read back.
+            agent_data["rejected_tool_yaml"] = rejected_yaml
         return self._build_response(
             content=content,
             confidence=ConfidenceLevel.LOW,
             method="validation_error",
             query=query,
             error="validation_failed",
-            agent_data={
-                "validation_errors": validation_errors,
-                # Number of producer calls made (1 = first attempt, 2 = a retry was
-                # spent). Surfaced for offline benchmarking of schema/model quality.
-                "attempts": attempts,
-            },
+            agent_data=agent_data,
         )
 
     def _success_response(
