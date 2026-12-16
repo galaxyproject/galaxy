@@ -364,6 +364,15 @@ def test_production_coscine_s3():
     assert configuration_obj.secret == "s3cr3t"
     assert configuration_obj.writable is False
 
+    configuration_obj = template_to_configuration(
+        coscine_template,
+        {"bucket": "my-resource", "access_key": "abc", "writable": True},
+        {"secret_key": "s3cr3t"},
+        user_details={},
+        environment={},
+    )
+    assert configuration_obj.writable is True
+
 
 def test_production_github_oauth():
     github_template = _get_example_template("production_github.yml")
