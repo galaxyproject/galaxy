@@ -6921,6 +6921,104 @@ steps:
             assert message["workflow_step_index_path"] == [1]
             assert message["workflow_step_id"] == 0
 
+    @skip_without_tool("param_text_option")
+    def test_optional_parameter_validators_unset(self):
+        workflow_id = self.workflow_populator.upload_yaml_workflow("""
+class: GalaxyWorkflow
+inputs:
+  model_coef:
+    type: text
+    optional: true
+    validators:
+      - type: regex
+        expression: '^\\s*([a-zA-Z.][a-zA-Z0-9_.]*)?\\s*$'
+        message: Invalid model coefficient
+  bounded_int:
+    type: int
+    optional: true
+    min: 1
+    max: 10
+steps:
+  echo_param:
+    tool_id: param_text_option
+    in:
+      text_param: model_coef
+""")
+        with self.dataset_populator.test_history() as history_id:
+            # Leaving both optional parameters unset schedules cleanly and preserves the tool default ("foo 1")
+            unset_invocation_id = self.workflow_populator.invoke_workflow_and_assert_ok(
+                workflow_id, history_id=history_id, inputs={}
+            )
+            self.workflow_populator.wait_for_invocation_and_jobs(history_id, workflow_id, unset_invocation_id)
+            assert self.dataset_populator.get_history_dataset_content(history_id).strip() == "foo 1"
+
+        with self.dataset_populator.test_history() as history_id:
+            # Valid values schedule cleanly and pass through to the downstream tool
+            ok_invocation_id = self.workflow_populator.invoke_workflow_and_assert_ok(
+                workflow_id, history_id=history_id, inputs={"0": "coef_1", "1": 5}
+            )
+            self.workflow_populator.wait_for_invocation_and_jobs(history_id, workflow_id, ok_invocation_id)
+            assert self.dataset_populator.get_history_dataset_content(history_id).strip() == "coef_1"
+
+            # Invalid text and out-of-range integer are rejected at invocation creation
+            invalid_text = self.workflow_populator.invoke_workflow(
+                workflow_id, history_id=history_id, inputs={"0": "1invalid!"}
+            )
+            self._assert_status_code_is(invalid_text, 400)
+            assert "Invalid model coefficient" in invalid_text.json()["err_msg"]
+
+            invalid_int = self.workflow_populator.invoke_workflow(workflow_id, history_id=history_id, inputs={"1": 100})
+            self._assert_status_code_is(invalid_int, 400)
+
+    def test_subworkflow_parameter_validator_unset(self):
+        workflow_id = self.workflow_populator.upload_yaml_workflow("""
+class: GalaxyWorkflow
+inputs:
+  outer_text:
+    type: text
+    optional: true
+steps:
+  nested:
+    run:
+      class: GalaxyWorkflow
+      inputs:
+        inner_text:
+          type: text
+          optional: true
+          validators:
+            - type: regex
+              expression: '^\\s*([a-zA-Z.][a-zA-Z0-9_.]*)?\\s*$'
+              message: Invalid model coefficient
+      steps: {}
+    in:
+      inner_text: outer_text
+""")
+        with self.dataset_populator.test_history() as history_id:
+            # Unset schedules cleanly
+            unset_ok_id = self.workflow_populator.invoke_workflow_and_assert_ok(
+                workflow_id, history_id=history_id, inputs={}
+            )
+            self.workflow_populator.wait_for_invocation(workflow_id, unset_ok_id, assert_ok=False)
+            unset_ok = self.workflow_populator.get_invocation(unset_ok_id)
+            assert unset_ok["state"] == "scheduled", unset_ok
+
+            # Matching value schedules cleanly
+            match_id = self.workflow_populator.invoke_workflow_and_assert_ok(
+                workflow_id, history_id=history_id, inputs={"0": "coef_1"}
+            )
+            self.workflow_populator.wait_for_invocation(workflow_id, match_id)
+            assert self.workflow_populator.get_invocation(match_id)["state"] == "scheduled"
+
+            # Non-matching value fails scheduling with workflow_parameter_invalid
+            bad_id = self.workflow_populator.invoke_workflow_and_assert_ok(
+                workflow_id, history_id=history_id, inputs={"0": "1invalid!"}
+            )
+            self.workflow_populator.wait_for_invocation(workflow_id, bad_id, assert_ok=False)
+            bad = self.workflow_populator.get_invocation(bad_id)
+            assert bad["state"] == "failed", bad
+            assert len(bad["messages"]) == 1
+            assert bad["messages"][0]["reason"] == "workflow_parameter_invalid"
+
     def test_workflow_request(self):
         workflow = self.workflow_populator.load_workflow(name="test_for_queue")
         workflow_request, history_id, workflow_id = self._setup_workflow_run(workflow)

@@ -83,8 +83,10 @@ jobs:
       - name: Install Python
         run: uv python install
       - name: Run tests
-        run: ./run_tests.sh --skip_flakey_fails -api lib/galaxy_test/api -- -n 4
+        run: ./run_tests.sh --skip_flakey_fails -api lib/galaxy_test/api -- -n "$XDIST_WORKERS"
         env:
+          # GitHub gives private repositories 2-vCPU runners (4 for public ones).
+          XDIST_WORKERS: ${{ github.event.repository.private && 2 || 4 }}
           # Coverage slows the tests down; collect it for pushes and scheduled runs only.
           GALAXY_TEST_COVERAGE: ${{ github.event_name != 'pull_request' && '1' || '' }}
         working-directory: 'galaxy root'

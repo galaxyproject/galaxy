@@ -85,9 +85,11 @@ jobs:
       - name: Install Python
         run: uv python install
       - name: Run tests
-        run: ./run_tests.sh --framework-tools -- -n 4
+        run: ./run_tests.sh --framework-tools -- -n "$XDIST_WORKERS"
         env:
           GALAXY_TEST_USE_LEGACY_TOOL_API: ${{ matrix.use-legacy-api }}
+          # GitHub gives private repositories 2-vCPU runners (4 for public ones).
+          XDIST_WORKERS: ${{ github.event.repository.private && 2 || 4 }}
           # Coverage slows the tests down; collect it for pushes only, so nightly runs don't skew dev coverage.
           GALAXY_TEST_COVERAGE: ${{ github.event_name == 'push' && '1' || '' }}
           # Each xdist worker has its own conda prefix, so a tool's first run builds its conda
