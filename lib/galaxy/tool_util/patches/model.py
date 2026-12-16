@@ -206,7 +206,8 @@ class FormatModel(BaseModel):
 
     An optional key is left out or given a value: an explicit null on a field with a default fails with
     ``NULL_MESSAGE``, unless the field is ``nullable``. A null on a required field fails as a value of the wrong type.
-    The entries of list and mapping fields are ``Entry``: a null entry fails with ``NULL_ENTRY_MESSAGE``.
+    The entries of list and mapping fields are ``Entry``: a null entry fails with ``NULL_ENTRY_MESSAGE``. A patch
+    file's ``provenance`` and ``fixes`` are the exception: their contents aren't validated, nulls included.
     So a plain ``model_dump()``, which writes absent optional fields as null, doesn't validate back: dump with
     ``exclude_none=True`` for the form a file writes.
     """
@@ -235,7 +236,8 @@ class _MetadataModel(FormatModel):
 
     model_config = ConfigDict(extra="ignore")
 
-    # field -> (the values this Galaxy knows, what any other value of the same type is read as)
+    # field -> (the values this Galaxy knows, what any other value of the same type is read as); a list field lists
+    # a value read twice once
     fallbacks: ClassVar[Dict[str, Tuple[Tuple[Any, ...], Any]]] = {}
 
     @classmethod
@@ -256,16 +258,23 @@ class _MetadataModel(FormatModel):
             if get_origin(cls.model_fields[name].annotation) is not list:
                 data[name] = _known_value(value, known, fallback, f"{where}{name}", ignored)
             elif isinstance(value, list):
-                # a value read twice is listed once, except in a list holding a null, whose entries keep their
-                # indexes so that the null fails at its own
-                keep_indexes = None in value
-                values: List[Any] = []
-                for i, item in enumerate(value):
-                    read = _known_value(item, known, fallback, f"{where}{name}[{i}]", ignored)
-                    if keep_indexes or read not in values:
-                        values.append(read)
-                data[name] = values
+                # every entry keeps its index, so that an entry failing validation fails at its own
+                data[name] = [
+                    _known_value(item, known, fallback, f"{where}{name}[{i}]", ignored) for i, item in enumerate(value)
+                ]
         return data
+
+    @field_validator("*", mode="after")
+    @classmethod
+    def _list_each_value_once(cls, value: Any, info: ValidationInfo) -> Any:
+        # after validation, so that duplicates removed don't shift the index an entry's error is reported at
+        if info.field_name not in cls.fallbacks or not isinstance(value, list):
+            return value
+        values: List[Any] = []
+        for item in value:
+            if item not in values:
+                values.append(item)
+        return values
 
 
 def _known_value(value: Any, known: Tuple[Any, ...], fallback: Any, where: str, ignored: List[str]) -> Any:

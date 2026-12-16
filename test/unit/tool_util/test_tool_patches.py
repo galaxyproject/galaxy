@@ -2193,6 +2193,9 @@ def test_a_code_without_a_url_says_so_with_null() -> None:
 CODE_ENTRY = {"level": "info", "message": "m", "url": None, "actions": ["info"]}
 
 
+NOT_AN_ACTION = "Input should be 'upgrade', 'update_revision', 'info' or 'enable_policy'"
+
+
 # A wrongly typed entry of a metadata list or of codes.yml's codes is left out, and the rest of the file loads.
 @pytest.mark.parametrize(
     "doc,dropped",
@@ -2225,6 +2228,17 @@ def test_a_wrongly_typed_entry_of_a_metadata_list_is_left_out(doc: Dict[str, Any
             {**CODE_ENTRY, "actions": ["info", 5]},
             "codes.broken dropped (actions[1]: Input should be 'upgrade', 'update_revision', 'info' or 'enable_policy')",
             id="action",
+        ),
+        # an action is named at its index as written, values read twice or not
+        pytest.param(
+            {**CODE_ENTRY, "actions": ["zzz", "info", 5]},
+            f"codes.broken dropped (actions[2]: {NOT_AN_ACTION})",
+            id="action_after_a_value_read_twice",
+        ),
+        pytest.param(
+            {**CODE_ENTRY, "actions": [5, "info", "info", 6]},
+            f"codes.broken dropped (actions[0]: {NOT_AN_ACTION}; actions[3]: {NOT_AN_ACTION})",
+            id="actions_around_a_value_written_twice",
         ),
     ],
 )
@@ -2312,12 +2326,19 @@ def codes_file(codes: Dict[str, Any]) -> Dict[str, Any]:
             ("codes", "partial_fix", "actions", 1),
             id="code_actions",
         ),
-        # unknown actions still read as their fallback, and a value read twice is kept, so the null keeps its index
+        # unknown actions still read as their fallback, and a value read twice keeps its place, so the null keeps
+        # its index
         pytest.param(
             CodesFile,
             codes_file({"partial_fix": {**CODE_ENTRY, "actions": ["escalate", "notify", None]}}),
             ("codes", "partial_fix", "actions", 2),
             id="code_actions_after_unknown_values",
+        ),
+        pytest.param(
+            CodesFile,
+            codes_file({"partial_fix": {**CODE_ENTRY, "actions": ["info", "info", None]}}),
+            ("codes", "partial_fix", "actions", 2),
+            id="code_actions_after_a_value_written_twice",
         ),
     ],
 )
@@ -2356,6 +2377,17 @@ def test_every_null_code_and_action_is_named() -> None:
         ("codes", "partial_fix", "actions", 0),
         ("codes", "partial_fix", "actions", 2),
         ("codes", "b"),
+    ]
+
+
+# A null action and a wrongly typed one after a value read twice are both named at their indexes as written.
+def test_a_null_and_a_wrongly_typed_action_are_named_where_they_are() -> None:
+    codes = codes_file({"partial_fix": {**CODE_ENTRY, "actions": ["zzz", "info", 5, None]}})
+    with pytest.raises(ValidationError) as e:
+        CodesFile.model_validate(codes)
+    assert [(x["loc"], x["type"]) for x in e.value.errors()] == [
+        (("codes", "partial_fix", "actions", 2), "literal_error"),
+        (("codes", "partial_fix", "actions", 3), "null_value"),
     ]
 
 
