@@ -85,6 +85,29 @@ async function buildWrapperWithError(error: string) {
     return wrapper;
 }
 
+/** Update datasets in the store, as the history does when their state changes. */
+function setDatasetStates(states: Record<string, string>) {
+    useDatasetStore().saveDatasets(
+        Object.entries(states).map(
+            ([id, state]) => ({ id, history_content_type: "dataset", state }) as unknown as HistoryContentItemBase,
+        ),
+    );
+}
+
+/** Serve the form as get_edit returns it once the jobs using the dataset have finished. */
+function serveFormOfFinishedJobs(attribute_inputs: object[]) {
+    server.use(
+        http.untyped.get("/dataset/get_edit", () =>
+            HttpResponse.json({
+                attribute_inputs,
+                datatype_inputs: [{ name: "datatype_text", type: "text" }],
+                permission_inputs: [{ name: "permission_text", type: "text" }],
+                in_use: false,
+            }),
+        ),
+    );
+}
+
 describe("DatasetAttributes", () => {
     it("check rendering", async () => {
         const wrapper = await mountDatasetAttributes();
@@ -198,33 +221,15 @@ describe("DatasetAttributes", () => {
                 job_output_ids,
                 metadata_disable: true,
             });
-            const datasetStore = useDatasetStore();
-            const setDatasetState = (state: string) =>
-                datasetStore.saveDatasets([
-                    {
-                        id: watchedDatasetId,
-                        history_content_type: "dataset",
-                        state,
-                    } as unknown as HistoryContentItemBase,
-                ]);
-            setDatasetState("running");
+            setDatasetStates({ [watchedDatasetId]: "running" });
             await wrapper.find("#attribute_text").setValue("renamed while running");
-            server.use(
-                http.untyped.get("/dataset/get_edit", () =>
-                    HttpResponse.json({
-                        attribute_inputs: [
-                            { name: "attribute_text", type: "text", value: "name from the server" },
-                            { name: "info_text", type: "text", value: "info at load with job output" },
-                            { name: "metadata_text", type: "text" },
-                        ],
-                        datatype_inputs: [{ name: "datatype_text", type: "text" }],
-                        permission_inputs: [{ name: "permission_text", type: "text" }],
-                        in_use: false,
-                    }),
-                ),
-            );
+            serveFormOfFinishedJobs([
+                { name: "attribute_text", type: "text", value: "name from the server" },
+                { name: "info_text", type: "text", value: "info at load with job output" },
+                { name: "metadata_text", type: "text" },
+            ]);
 
-            setDatasetState("ok");
+            setDatasetStates({ [watchedDatasetId]: "ok" });
             await flushPromises();
 
             expect(wrapper.find(".dataset-attributes-in-use").exists()).toBe(false);
@@ -242,26 +247,9 @@ describe("DatasetAttributes", () => {
             job_output_ids: ["running_job_output_id", "paused_job_output_id"],
             metadata_disable: true,
         });
-        const datasetStore = useDatasetStore();
-        const setDatasetStates = (states: Record<string, string>) =>
-            datasetStore.saveDatasets(
-                Object.entries(states).map(
-                    ([id, state]) =>
-                        ({ id, history_content_type: "dataset", state }) as unknown as HistoryContentItemBase,
-                ),
-            );
         setDatasetStates({ running_job_output_id: "running", paused_job_output_id: "paused" });
         await flushPromises();
-        server.use(
-            http.untyped.get("/dataset/get_edit", () =>
-                HttpResponse.json({
-                    attribute_inputs: [{ name: "attribute_text", type: "text" }],
-                    datatype_inputs: [{ name: "datatype_text", type: "text" }],
-                    permission_inputs: [{ name: "permission_text", type: "text" }],
-                    in_use: false,
-                }),
-            ),
-        );
+        serveFormOfFinishedJobs([{ name: "attribute_text", type: "text" }]);
 
         setDatasetStates({ running_job_output_id: "ok" });
         await flushPromises();
@@ -275,27 +263,13 @@ describe("DatasetAttributes", () => {
             in_use: true,
             metadata_disable: true,
         });
-        const datasetStore = useDatasetStore();
-        const setDatasetState = (state: string) =>
-            datasetStore.saveDatasets([
-                { id: DATASET_ID, history_content_type: "dataset", state } as unknown as HistoryContentItemBase,
-            ]);
-        setDatasetState("running");
+        setDatasetStates({ [DATASET_ID]: "running" });
         await wrapper.find("#info_text").setValue("my info");
         await wrapper.find("#dataset-attributes-default-save").trigger("click");
         await flushPromises();
-        server.use(
-            http.untyped.get("/dataset/get_edit", () =>
-                HttpResponse.json({
-                    attribute_inputs: [{ name: "info_text", type: "text", value: "my info, job output" }],
-                    datatype_inputs: [{ name: "datatype_text", type: "text" }],
-                    permission_inputs: [{ name: "permission_text", type: "text" }],
-                    in_use: false,
-                }),
-            ),
-        );
+        serveFormOfFinishedJobs([{ name: "info_text", type: "text", value: "my info, job output" }]);
 
-        setDatasetState("ok");
+        setDatasetStates({ [DATASET_ID]: "ok" });
         await flushPromises();
 
         expect((wrapper.find("#info_text").element as HTMLInputElement).value).toBe("my info, job output");
