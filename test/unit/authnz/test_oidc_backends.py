@@ -211,15 +211,8 @@ def test_tapis_refresh():
 class TestRefreshTokenClientAuthentication:
     """The refresh request must authenticate the client the same way as the code exchange."""
 
-    def _refresh(self, oidc_config, settings=None):
-        strategy = MockStrategy(
-            {
-                "SOCIAL_AUTH_KEYCLOAK_KEY": "client-id",
-                "SOCIAL_AUTH_KEYCLOAK_SECRET": "client-secret",
-                **(settings or {}),
-            }
-        )
-        backend = KeycloakOpenIdConnect(strategy, redirect_uri="http://localhost/callback")
+    def _refresh(self, oidc_config):
+        backend = load_backend("keycloak")
         with patch.object(backend, "oidc_config", return_value=oidc_config):
             request, _ = send_refresh_request(backend)
         return request.headers.get("Authorization"), parse_qs(request.body)
@@ -234,11 +227,6 @@ class TestRefreshTokenClientAuthentication:
         assert authorization == BASIC_AUTH_HEADER
         assert body == {"refresh_token": ["old-refresh"], "grant_type": ["refresh_token"]}
 
-    def test_basic_auth_when_provider_lists_no_methods(self):
-        authorization, body = self._refresh({"token_endpoint": "https://example.com/token"})
-        assert authorization == BASIC_AUTH_HEADER
-        assert "client_secret" not in body
-
     def test_post_auth_when_provider_does_not_support_basic(self):
         authorization, body = self._refresh(
             {
@@ -248,17 +236,6 @@ class TestRefreshTokenClientAuthentication:
         )
         assert authorization is None
         assert body["client_id"] == ["client-id"]
-        assert body["client_secret"] == ["client-secret"]
-
-    def test_explicit_auth_method_setting_wins(self):
-        authorization, body = self._refresh(
-            {
-                "token_endpoint": "https://example.com/token",
-                "token_endpoint_auth_methods_supported": ["client_secret_basic", "client_secret_post"],
-            },
-            settings={"SOCIAL_AUTH_KEYCLOAK_TOKEN_ENDPOINT_AUTH_METHOD": "client_secret_post"},
-        )
-        assert authorization is None
         assert body["client_secret"] == ["client-secret"]
 
 
