@@ -1604,6 +1604,14 @@ steps:
             response = self.workflow_populator.invoke_workflow_raw(workflow_id, request)
             self._assert_status_code_is(response, 400)
             assert "upgrade messages" in response.json()["err_msg"]
+            parameters = {
+                "conditional_parameter|test_parameter": True,
+                "conditional_parameter|integer_parameter": 8,
+            }
+            invocation = self.workflow_populator.invoke_workflow_raw(
+                workflow_id, {**request, "parameters": {"0": parameters}}, assert_ok=True
+            ).json()
+            self.workflow_populator.wait_for_invocation_and_completion(invocation["id"])
             request["allow_tool_state_corrections"] = True
             invocation = self.workflow_populator.invoke_workflow_raw(workflow_id, request, assert_ok=True).json()
             self.workflow_populator.wait_for_invocation_and_completion(invocation["id"])

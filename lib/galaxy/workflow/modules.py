@@ -3346,6 +3346,12 @@ class ToolModule(WorkflowModule):
                 trans, step, step_updates, replace_default_values=replace_default_values
             )
             if step_updates:
+                # Values that the request supplies together with their selector are used, so they are not reported.
+                self.dropped_case_values = {
+                    selector: dropped
+                    for selector, dropped in (self.dropped_case_values or {}).items()
+                    if not step_updates.keys() >= {selector, *dropped.names}
+                }
                 self.runtime_post_job_actions = step_updates.get(RUNTIME_POST_JOB_ACTIONS_KEY, {})
                 step_metadata_runtime_state = self.__step_meta_runtime_state()
                 if step_metadata_runtime_state:

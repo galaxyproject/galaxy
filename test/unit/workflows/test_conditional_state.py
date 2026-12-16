@@ -281,6 +281,24 @@ class TestConditionalState(tools_support.UsesTools):
         assert saved["repeat"] == [{"__index__": 0, "number": "8"}]
         assert saved["unaffected"] == {"test_parameter": False, "boolean_parameter": False}
 
+    @pytest.mark.parametrize(
+        "parameters,reported",
+        [
+            ({"test_parameter": True, "integer_parameter": 8}, False),
+            ({"test_parameter": True}, True),
+            ({"integer_parameter": 8}, True),
+        ],
+    )
+    def test_run_parameters_replace_dropped_values(self, parameters, reported):
+        self._init_inputs()
+        module = self._module({"conditional_parameter": {"integer_parameter": 5}})
+
+        module.compute_runtime_state(
+            self.trans, step_updates={f"conditional_parameter|{name}": value for name, value in parameters.items()}
+        )
+
+        assert bool(module.check_and_update_state()) is reported
+
     def test_explicit_form_correction_clears_warning(self):
         self._init_inputs()
         module = self._module({"conditional_parameter": {"integer_parameter": 5}})
