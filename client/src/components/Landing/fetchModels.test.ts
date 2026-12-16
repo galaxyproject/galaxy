@@ -324,6 +324,60 @@ describe("fetchModels", () => {
         expect(request.elements[0]).toMatchObject({ src: "url", name: "a.bed", url: "https://example.com/a.bed" });
     });
 
+    describe("nested collections after an edit", () => {
+        function urlElement(name: string, extra: Record<string, unknown> = {}) {
+            return { src: "url", name, url: `https://example.com/${name}`, ...extra };
+        }
+
+        it.each([
+            [
+                "list:paired",
+                {
+                    destination: { type: "hdca" },
+                    collection_type: "list:paired",
+                    name: "reads",
+                    elements: [
+                        {
+                            name: "sample1",
+                            elements: [
+                                urlElement("forward", { MD5: "aa11", deferred: true, info: "drs://example/aa11" }),
+                                urlElement("reverse", { MD5: "aa22", deferred: true, info: "drs://example/aa22" }),
+                            ],
+                        },
+                        {
+                            name: "sample2",
+                            elements: [urlElement("forward", { MD5: "bb11" }), urlElement("reverse", { MD5: "bb22" })],
+                        },
+                    ],
+                },
+            ],
+            [
+                "list:list",
+                {
+                    destination: { type: "hdca" },
+                    collection_type: "list:list",
+                    name: "runs",
+                    elements: [
+                        { name: "run1", elements: [urlElement("a.bed", { deferred: true }), urlElement("b.bed")] },
+                        { name: "run2", elements: [urlElement("c.bed")] },
+                    ],
+                },
+            ],
+            [
+                "list:paired without a name",
+                {
+                    destination: { type: "hdca" },
+                    collection_type: "list:paired",
+                    elements: [{ name: "sample1", elements: [urlElement("forward"), urlElement("reverse")] }],
+                },
+            ],
+        ])("rebuilds a %s target as it was", (_description, target) => {
+            const restored = tableToRequest(fetchTargetToTable(target as unknown as AnyFetchTarget));
+
+            expect(restored).toMatchObject(target);
+        });
+    });
+
     describe("sample sheets", () => {
         function sheetTarget(): AnyFetchTarget {
             return {
