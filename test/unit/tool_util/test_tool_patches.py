@@ -3363,10 +3363,10 @@ def test_units_touching_disjoint_elements_apply(tmp_path: Path, probe: XmlToolSo
     assert len(patched_root(patched).findall(".//param[@type='integer']/validator")) == 3
 
 
-def test_a_later_unit_that_changes_what_an_earlier_selector_matches_mismatches(
+def test_a_later_unit_that_changes_what_an_earlier_selector_matches_applies(
     tmp_path: Path, probe: XmlToolSource
 ) -> None:
-    # the earlier op still reads as applied, but its selector now matches another element
+    # the earlier op still reads as applied, though its selector now matches another element too
     security = {"replace_element": {**DIGITS_VALID["replace_element"], "path": ".//param[@name='label']/sanitizer/*"}}
     add_mapping = {
         "add_element": {
@@ -3377,9 +3377,69 @@ def test_a_later_unit_that_changes_what_an_earlier_selector_matches_mismatches(
     }
     patched = load_doc(tmp_path, probe, security_and_compat_doc([security], [add_mapping]))
     states = patch_states(patched)
+    assert [(s.kind, s.state) for s in states] == [("security", "applied"), ("compat", "applied")]
+    assert states[1].detail is None
+    assert label_valid(patched) == ["string.digits"]
+    assert patched_root(patched).find(".//param[@name='label']/sanitizer/mapping") is not None
+
+
+TWO_OUTPUTS_TOOL = PROBE_TOOL.replace(
+    '<data name="output1" format="txt"/>',
+    '<data name="output1" format="txt"/>\n        <data name="log" format="txt"/>',
+)
+TABULAR_OUTPUT = {
+    "replace_element": {
+        "path": "outputs/data",
+        "old": '<data name="output1" format="txt"/>',
+        "new": '<data name="output1" format="tabular"/>',
+        "occurrences": 1,
+    }
+}
+
+
+@pytest.mark.parametrize(
+    "compat,outputs",
+    [
+        pytest.param(
+            {"add_element": {"parent": "outputs", "new": '<data name="extra" format="txt"/>', "occurrences": 1}},
+            ["output1", "log", "extra"],
+            id="adds_a_matched_element",
+        ),
+        pytest.param(
+            {
+                "remove_element": {
+                    "path": "outputs/data[@name='log']",
+                    "old": '<data name="log" format="txt"/>',
+                    "occurrences": 1,
+                }
+            },
+            ["output1"],
+            id="removes_a_matched_element",
+        ),
+    ],
+)
+def test_a_later_unit_may_change_how_many_elements_an_earlier_selector_matches(
+    tmp_path: Path, compat: Dict[str, Any], outputs: List[str]
+) -> None:
+    tool = write_tool(tmp_path / "two_outputs.xml", TWO_OUTPUTS_TOOL)
+    patched = load_doc(tmp_path, tool, security_and_compat_doc([TABULAR_OUTPUT], [compat]))
+    assert [(s.kind, s.state) for s in patch_states(patched)] == [("security", "applied"), ("compat", "applied")]
+    data = patched_root(patched).findall("outputs/data")
+    assert [d.get("name") for d in data] == outputs and data[0].get("format") == "tabular"
+
+
+def test_a_later_unit_that_adds_a_second_copy_of_the_fixed_text_mismatches(
+    tmp_path: Path, probe: XmlToolSource
+) -> None:
+    # the earlier op wrote its new text once (occurrences: 1); twice, it no longer reads as applied
+    second_copy = text_op(
+        "cat '$input1' > '$output1' &&", "cat '$input1' > '$output1' && echo '$label' >> '$output1' &&"
+    )
+    patched = load_doc(tmp_path, probe, security_and_compat_doc([QUOTE_LABEL], [second_copy]))
+    states = patch_states(patched)
     assert [(s.kind, s.state) for s in states] == [("security", "applied"), ("compat", "mismatch")]
-    assert states[1].detail == "undoes the earlier security unit's op 0: selector matched 1 elements before and 2 after"
-    assert patched_root(patched).find(".//param[@name='label']/sanitizer/mapping") is None
+    assert states[1].detail == "undoes the earlier security unit's op 0: neither"
+    assert command_text(patched.parse_command()).count("echo '$label' >>") == 1
 
 
 @pytest.mark.parametrize(
@@ -3490,19 +3550,30 @@ def test_evaluate_unit_checks_the_earlier_units(probe: XmlToolSource, op: Dict[s
     first = [PatchOp.model_validate(o).body for o in (QUOTE_LABEL, DIGITS_VALID)]
     result = evaluate_unit(probe.xml_tree, first)
     assert result.state == APPLIED and result.tree is not None
-    earlier = [patch_engine.earlier_unit("first", result.tree, first)]
+    earlier = [patch_engine.EarlierUnit("first", tuple(first))]
     later = evaluate_unit(result.tree, [PatchOp.model_validate(op).body], earlier)
     assert (later.state, later.tree, later.detail) == (MISMATCH, None, detail)
     # without the earlier units the same op applies, as before
     assert evaluate_unit(result.tree, [PatchOp.model_validate(op).body]).state == APPLIED
 
 
+def test_evaluate_unit_ignores_how_many_elements_an_earlier_selector_matches(probe: XmlToolSource) -> None:
+    sanitizer = ".//param[@name='label']/sanitizer"
+    digits = {"replace_element": {**DIGITS_VALID["replace_element"], "path": f"{sanitizer}/*"}}
+    first = [PatchOp.model_validate(digits).body]
+    result = evaluate_unit(probe.xml_tree, first)
+    assert result.state == APPLIED and result.tree is not None
+    add = {"add_element": {"parent": sanitizer, "new": '<mapping initial="none"/>', "occurrences": 1}}
+    earlier = [patch_engine.EarlierUnit("first", tuple(first))]
+    later = evaluate_unit(result.tree, [PatchOp.model_validate(add).body], earlier)
+    assert (later.state, later.detail) == (APPLIED, None)
+
+
 def test_an_earlier_remove_element_is_undone_by_putting_it_back(probe: XmlToolSource) -> None:
     remove = [PatchOp.model_validate({"remove_element": {"path": LABEL_VALID, "old": LETTERS, "occurrences": 1}}).body]
     result = evaluate_unit(probe.xml_tree, remove)
     assert result.state == APPLIED and result.tree is not None
-    earlier = [patch_engine.earlier_unit("security", result.tree, remove)]
-    assert earlier[0].counts == (0,)
+    earlier = [patch_engine.EarlierUnit("security", tuple(remove))]
     put_back = {"add_element": {"parent": ".//param[@name='label']/sanitizer", "new": LETTERS, "occurrences": 1}}
     later = evaluate_unit(result.tree, [PatchOp.model_validate(put_back).body], earlier)
     assert (later.state, later.detail) == (MISMATCH, "undoes the earlier security unit's op 0: pre")

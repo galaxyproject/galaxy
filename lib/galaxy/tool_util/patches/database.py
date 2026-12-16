@@ -49,7 +49,6 @@ from .collection import (
 from .engine import (
     ALREADY_APPLIED,
     APPLIED,
-    earlier_unit,
     EarlierUnit,
     evaluate_unit,
     MISMATCH,
@@ -509,12 +508,12 @@ class ToolPatchDatabase:
             advisory = file_advisory if patch.advisory_kind == unit.kind else None
             demotion = self._demotion(patch, unit) if result.state == APPLIED else None
             if result.state == ALREADY_APPLIED:
-                earlier.append(earlier_unit(unit.kind, tree, bodies))
+                earlier.append(EarlierUnit(unit.kind, tuple(bodies)))
                 states.append(state(unit.kind, ALREADY_APPLIED))
             elif result.state == APPLIED and demotion is None:
                 assert result.tree is not None
                 tree = result.tree
-                earlier.append(earlier_unit(unit.kind, tree, bodies))
+                earlier.append(EarlierUnit(unit.kind, tuple(bodies)))
                 states.append(state(unit.kind, APPLIED, advisory=advisory))
             else:
                 # Demoted or mismatched: the generated advisory, then the file's own.

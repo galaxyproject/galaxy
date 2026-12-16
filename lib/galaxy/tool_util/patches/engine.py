@@ -289,30 +289,19 @@ class EarlierUnit(NamedTuple):
 
     name: str
     bodies: Tuple[OpBody, ...]
-    # what each op's selector matched in the tree that first held the unit's change
-    counts: Tuple[int, ...]
-
-
-def earlier_unit(name: str, tree: ElementTree, bodies: Sequence[OpBody]) -> EarlierUnit:
-    """Record a unit whose change ``tree`` holds, for :func:`evaluate_unit` to check later units against."""
-    return EarlierUnit(name, tuple(bodies), tuple(selector_counts(tree.getroot(), bodies)))
 
 
 def undone_detail(root: etree._Element, earlier: Sequence[EarlierUnit]) -> Optional[str]:
     """Why ``root`` no longer holds an earlier unit's change, or None when it holds every one.
 
-    Each earlier op must still classify as POST, and its selector must match what it matched when its unit's change
-    was first in the tree.
+    Each earlier op must still classify as POST. How many elements its selector matches may change: a later unit may
+    add or remove elements the selector also matches, as long as the earlier op still reads as applied.
     """
     for unit in earlier:
         for i, body in enumerate(unit.bodies):
-            prefix = f"undoes the earlier {unit.name} unit's op {i}"
             classification = classify(root, body)
             if classification != POST:
-                return f"{prefix}: {classification}"
-            count = len(find(root, body.selector))
-            if count != unit.counts[i]:
-                return f"{prefix}: selector matched {unit.counts[i]} elements before and {count} after"
+                return f"undoes the earlier {unit.name} unit's op {i}: {classification}"
     return None
 
 
@@ -320,8 +309,7 @@ def evaluate_unit(tree: ElementTree, bodies: Sequence[OpBody], earlier: Sequence
     """Evaluate one atomic unit of ops; the input tree is never mutated.
 
     ``earlier`` are the file's units whose change ``tree`` holds; a unit mismatches when, once applied, one of their
-    ops no longer classifies as POST or its selector matches a different number of elements (see
-    :func:`undone_detail`).
+    ops no longer classifies as POST (see :func:`undone_detail`).
     """
     root = tree.getroot()
     classes = [classify(root, body) for body in bodies]
