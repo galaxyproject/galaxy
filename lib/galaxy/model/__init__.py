@@ -393,7 +393,7 @@ else:
     _HasTable = object
 
 
-# Size of the info column of datasets.
+# Size of the info column of history and library datasets.
 DATASET_INFO_MAX_LENGTH = 255
 
 
@@ -14005,7 +14005,7 @@ HistoryDatasetAssociation.table = Table(
         nullable=True,
     ),
     Column("name", TrimmedString(255)),
-    Column("info", TrimmedString(255)),
+    Column("info", TrimmedString(DATASET_INFO_MAX_LENGTH)),
     Column("blurb", TrimmedString(255)),
     Column("peek", TEXT, key="_peek"),
     Column("tool_version", TEXT),
@@ -14053,7 +14053,7 @@ LibraryDatasetDatasetAssociation.table = Table(
         nullable=True,
     ),
     Column("name", TrimmedString(255), index=True),
-    Column("info", TrimmedString(255)),
+    Column("info", TrimmedString(DATASET_INFO_MAX_LENGTH)),
     Column("blurb", TrimmedString(255)),
     Column("peek", TEXT, key="_peek"),
     Column("tool_version", TEXT),
