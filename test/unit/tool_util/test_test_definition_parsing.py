@@ -244,3 +244,36 @@ def test_ftpfile_value_split_on_commas():
     tool_source = get_tool_source(tool_source_class="XmlToolSource", raw_tool_source=FTPFILE_TOOL)
     test_dicts = list(parse_tool_test_descriptions(tool_source))
     assert test_dicts[0].to_dict()["inputs"]["files"] == ["a.txt", "b.txt"]
+
+
+# The tool loader supplies an empty false branch for this conditional.
+MISSING_WHEN_TOOL = """<tool id="missing_when" name="missing_when" version="1.0.0" profile="24.2">
+    <command>echo</command>
+    <inputs>
+        <param name="input" type="data" format="txt"/>
+        <conditional name="cond">
+            <param name="use" type="boolean" checked="false"/>
+            <when value="true">
+                <param name="extra" type="integer" value="1"/>
+            </when>
+        </conditional>
+    </inputs>
+    <outputs><data name="out" format="txt"/></outputs>
+    <tests>
+        <test><param name="input" value="simple_line.txt"/></test>
+        <test>
+            <param name="input" value="simple_line.txt"/>
+            <conditional name="cond"><param name="use" value="false"/></conditional>
+        </test>
+    </tests>
+</tool>
+"""
+
+
+def test_conditional_value_without_when_has_no_case_inputs():
+    tool_source = get_tool_source(tool_source_class="XmlToolSource", raw_tool_source=MISSING_WHEN_TOOL)
+    implicit, declared = (test.to_dict() for test in parse_tool_test_descriptions(tool_source))
+    assert implicit["error"] is False, implicit.get("exception")
+    assert implicit["inputs"] == {"input": ["simple_line.txt"]}
+    assert declared["error"] is False, declared.get("exception")
+    assert declared["inputs"] == {"input": ["simple_line.txt"], "cond|use": [False]}
