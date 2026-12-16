@@ -780,6 +780,17 @@ def test_failed_job_without_a_job_directory_fails_without_staging(tmp_path, monk
     assert job_state.job_wrapper.fail.call_args.args == (FAILED_REMOTE_ERROR,)
 
 
+def test_interactive_tool_at_walltime_without_job_files_is_failed(tmp_path, monkeypatch):
+    runner, job_state, _ = _staged_failure(tmp_path, monkeypatch)
+    job_state.job_wrapper.tool.produces_entry_points = True
+    # What Pulsar's Kubernetes client reports for a job that exceeded its deadline.
+    full_status = {"complete": "true", "status": "failed", "runner_state": JobState.runner_states.WALLTIME_REACHED}
+    PulsarJobRunner._update_job_state_for_status(runner, job_state, "failed", full_status=full_status)
+    assert runner.work_queue.empty()
+    message = RUNNER_STATE_DEFINITIONS[JobState.runner_states.WALLTIME_REACHED].fail_message
+    assert job_state.job_wrapper.fail.call_args.args == (message,)
+
+
 def test_lost_job_fails_without_staging(tmp_path, monkeypatch):
     runner, job_state, staged = _staged_failure(tmp_path, monkeypatch)
     full_status = {**FAILED_JOB_FULL_STATUS, "status": "lost"}

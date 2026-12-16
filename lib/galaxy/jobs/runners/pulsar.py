@@ -561,11 +561,12 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
             else:
                 message = LOST_REMOTE_ERROR
             if not job_state.job_wrapper.get_job().finished:
-                if stop_interactive_tool_at_walltime(job_state):
-                    # Pulsar has already ended the job, so finish it like a user stop without killing it.
-                    self.mark_as_finished(job_state)
-                elif pulsar_status == "failed" and _reports_job_files(full_status):
-                    self._queue_staged_failure(job_state, message, full_status)
+                if pulsar_status == "failed" and _reports_job_files(full_status):
+                    if stop_interactive_tool_at_walltime(job_state):
+                        # Pulsar has already ended the job, so finish it like a user stop without killing it.
+                        self.mark_as_finished(job_state)
+                    else:
+                        self._queue_staged_failure(job_state, message, full_status)
                 else:
                     self.fail_job(job_state, message=message, full_status=full_status)
             return None
