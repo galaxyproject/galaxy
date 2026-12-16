@@ -22,7 +22,10 @@ from rocrate_validator import (
     models,
     services,
 )
-from sqlalchemy import select
+from sqlalchemy import (
+    event,
+    select,
+)
 
 from galaxy import model
 from galaxy.exceptions import MalformedContents
@@ -1920,6 +1923,30 @@ def test_import_refuses_new_dataset_the_uuid_of_another_dataset(tmp_path, cat_jo
     with pytest.raises(MalformedContents, match="may not give a new dataset the uuid of another dataset"):
         _import_job_outputs(tmp_path, cat_job)
     assert object_store.get_data(other) == other_content
+
+
+def test_import_looks_up_the_uuids_of_its_new_datasets_at_once(tmp_path, cat_job):
+    # A job can discover many datasets, looking up each one's uuid on its own makes the import slow.
+    _export_for_edit(tmp_path, cat_job, cat_job.output)
+    _rewrite_export_as_new_datasets(tmp_path)
+    attrs_path = tmp_path / store.ATTRS_FILENAME_DATASETS
+    [dataset_attrs] = json.loads(attrs_path.read_text())
+    new_datasets = [{**dataset_attrs, "encoded_id": f"new{i}", "dataset": {"uuid": str(uuid4())}} for i in range(5)]
+    attrs_path.write_text(json.dumps(new_datasets))
+    statements: list[str] = []
+
+    def record(conn, cursor, statement, *args):
+        statements.append(statement)
+
+    engine = cat_job.app.model.engine
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        _import_job_outputs(tmp_path, cat_job)
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
+
+    assert len([s for s in statements if "FROM dataset" in s and "WHERE dataset.uuid" in s]) == 1
+    assert len(cat_job.history.datasets) == 2 + len(new_datasets)
 
 
 def test_import_refuses_changing_an_outputs_uuid_for_any_tool(tmp_path, cat_job):
