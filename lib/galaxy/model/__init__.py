@@ -4551,7 +4551,8 @@ class History(Base, HasTags, UsesAnnotations, HasName, Serializable, UsesCreateA
 
     @property
     def paused_jobs(self):
-        stmt = select(Job).where(Job.history_id == self.id, Job.state == Job.states.PAUSED)
+        # Ordered, so resuming them locks their rows in the same order as a concurrent resume.
+        stmt = select(Job).where(Job.history_id == self.id, Job.state == Job.states.PAUSED).order_by(Job.id)
         return required_object_session(self).scalars(stmt).all()
 
     @hybrid.hybrid_property
