@@ -2832,9 +2832,10 @@ class Job(Base, JobLike, UsesCreateAndUpdateTime, Dictifiable, Serializable):
             stmt = (
                 select(instance_class, columns.info)
                 .where(columns.dataset_id.in_(dataset_ids))
-                # Locked in a fixed order, so jobs locking the same copies can't deadlock.
+                # Locked in a fixed order, so jobs locking the same copies can't deadlock. Only info changes, so
+                # rows referencing these (e.g. new job inputs or copies) can still be inserted meanwhile.
                 .order_by(columns.id)
-                .with_for_update(of=instance_class)
+                .with_for_update(of=instance_class, key_share=True)
             )
             for instance, stored_info in session.execute(stmt):
                 instances.setdefault(id(instance), instance)
