@@ -173,7 +173,7 @@ def send_refresh_request(backend, token="old-refresh", response=None):
         return mock_endpoint.calls[0].request, refreshed
 
 
-# azure refreshes through msal; tapis is not OIDC.
+# azure refreshes through msal; tapis has its own test below.
 @pytest.mark.parametrize("provider", sorted(set(BACKENDS) - {"azure", "tapis"}))
 def test_refresh_authenticates_client_like_login(provider):
     oidc_config = {
@@ -186,6 +186,26 @@ def test_refresh_authenticates_client_like_login(provider):
         request, _ = send_refresh_request(backend)
     assert parse_qs(request.body) == {"refresh_token": ["old-refresh"], "grant_type": ["refresh_token"]}
     assert request.headers["Authorization"] == BASIC_AUTH_HEADER
+
+
+def test_tapis_refresh():
+    def token_response(prefix):
+        return {
+            "result": {
+                "access_token": {"access_token": f"{prefix}-access", "id_token": f"{prefix}-id", "expires_in": 14400},
+                "refresh_token": {"refresh_token": f"{prefix}-refresh", "expires_in": 31536000},
+            }
+        }
+
+    backend = load_backend("tapis")
+    stored = backend.extra_data(None, "uid", backend.restructure_response(token_response("old")), {}, {})
+    request, refreshed = send_refresh_request(backend, stored["refresh_token"], token_response("new"))
+    assert parse_qs(request.body) == {"refresh_token": ["old-refresh"], "grant_type": ["refresh_token"]}
+    assert request.headers["Authorization"] == BASIC_AUTH_HEADER
+
+    stored = backend.extra_data(None, "uid", refreshed, stored, {})
+    assert stored["access_token"] == "new-access"
+    assert stored["refresh_token"] == {"refresh_token": "new-refresh", "expires_in": 31536000}
 
 
 class TestRefreshTokenClientAuthentication:
