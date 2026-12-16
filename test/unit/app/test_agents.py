@@ -72,8 +72,8 @@ from galaxy.agents.base import (
 )
 from galaxy.agents.custom_tool import (
     check_user_tool_source_for_agent,
+    collect_script_invocation_problems,
     CritiqueReport,
-    script_invocation_problems,
     ToolEdit,
 )
 from galaxy.agents.registry import build_default_registry
@@ -3790,16 +3790,16 @@ class TestCustomToolAgentReflection:
     def test_unmaterialized_script_detected(self):
         """The script-by-name check flags a command running a script no configfile
         provides, and stays quiet otherwise."""
-        (problem,) = script_invocation_problems(self._script_tool(with_configfile=False))
+        (problem,) = collect_script_invocation_problems(self._script_tool(with_configfile=False))
         assert (problem.check, problem.severity, problem.path) == ("script_invocation", "error", ["shell_command"])
         assert problem.message.startswith("shell_command runs 'boxplot.R' but no configfile creates it.")
 
-        assert script_invocation_problems(self._script_tool(with_configfile=True)) == []
+        assert collect_script_invocation_problems(self._script_tool(with_configfile=True)) == []
 
         # Inline interpreter code and commands referencing inputs are not scripts-by-name.
         inline = _valid_tool().model_copy(update={"shell_command": 'python -c "import pandas; print(1)"'})
-        assert script_invocation_problems(inline) == []
-        assert script_invocation_problems(_valid_tool()) == []  # echo > out.txt
+        assert collect_script_invocation_problems(inline) == []
+        assert collect_script_invocation_problems(_valid_tool()) == []  # echo > out.txt
 
     def test_agent_check_adds_the_script_check_to_the_shared_result(self):
         tool = self._script_tool(with_configfile=False)

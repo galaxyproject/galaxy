@@ -80,14 +80,12 @@ _SCRIPT_INVOCATION_RE = re.compile(
 )
 
 
-def script_invocation_problems(tool: UserToolSource) -> list[UserToolProblem]:
-    """Flag scripts the command runs by name that no configfile creates.
+def collect_script_invocation_problems(tool: UserToolSource) -> list[UserToolProblem]:
+    """Report scripts ``shell_command`` hands to an interpreter by name that no configfile writes.
 
-    ``shell_command: Rscript boxplot.R`` with no ``configfiles`` entry naming
-    ``boxplot.R`` is a runtime failure (the file never exists) that the schema
-    validators don't catch. Returns one problem per missing script so the retry
-    loop makes the producer add the configfile (or inline the script). Scripts
-    referenced via ``$(inputs...)`` are real inputs, not missing files.
+    ``Rscript boxplot.R`` with no ``configfiles`` entry for ``boxplot.R`` only runs if the image
+    happens to ship that file, which neither the schema nor lint looks into. A script that comes
+    in as an input (``$(inputs.script.path)``) is not reported.
     """
     command = tool.shell_command or ""
     provided = {
@@ -140,7 +138,7 @@ def check_user_tool_source_for_agent(
     if tool is None:
         result.not_run.append("script_invocation")
     else:
-        result.problems.extend(script_invocation_problems(tool))
+        result.problems.extend(collect_script_invocation_problems(tool))
     return result
 
 
