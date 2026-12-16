@@ -481,8 +481,9 @@ class CustomToolAgent(BaseGalaxyAgent):
             # The critic supplies the fixes, not just the diagnosis:
             #   - field-level ``edits`` are applied deterministically -- no second
             #     producer call, and they can't regress fields the critic didn't name.
-            #   - a structural change (``needs_full_refine``) or a patch that fails to
-            #     apply/validate falls back to a full producer re-roll.
+            #     Edits that fail the checker are dropped, the shell_command ones first.
+            #   - a structural change (``needs_full_refine``), or edits that don't apply
+            #     or fail the schema, fall back to a full producer re-roll.
             # A re-roll is held to the attempt's gate, so it can trade an allowed image for one the
             # container stage then leaves alone. Keep the draft to return if that happens.
             draft = (tool, tool_yaml, result)
@@ -504,18 +505,9 @@ class CustomToolAgent(BaseGalaxyAgent):
                         tool, tool_yaml, result = await self._full_refine(
                             query, critique, tool, tool_yaml, result, dropped_changes
                         )
-                    elif issues := self._draft_problem_messages(patched[0]):
-                        # No full refine here: that is another model call for a change being dropped.
-                        log.warning(
-                            "CustomTool: critic edits failed the checker (%d issue(s)); keeping the unedited tool",
-                            len(issues),
-                        )
-                        dropped_changes.append({"stage": "critic", "errors": issues})
                     else:
-                        tool, tool_yaml = patched
-                        log.info(
-                            "CustomTool: applied %d deterministic critic edit(s); no refine call",
-                            len(critique.edits),
+                        tool, tool_yaml = self._edits_that_pass(
+                            (tool, tool_yaml), patched, critique.edits, dropped_changes
                         )
 
             # Container resolution (opt-in, critic-independent). The producer's own
@@ -784,6 +776,39 @@ class CustomToolAgent(BaseGalaxyAgent):
             log.warning("CustomTool: critic edits failed validation (%s); falling back", e)
             return None
         return patched, self._render_tool_yaml(patched)
+
+    def _edits_that_pass(
+        self,
+        unedited: tuple[UserToolSource, str],
+        patched: tuple[UserToolSource, str],
+        edits: list[ToolEdit],
+        dropped_changes: list[dict[str, Any]],
+    ) -> tuple[UserToolSource, str]:
+        """The tool with all of the critic's edits, without its shell_command edits, or unedited.
+
+        Whichever of those passes the checker first, in that order. No full refine follows a
+        failure here: that is another model call for a change being dropped.
+        """
+        issues = self._draft_problem_messages(patched[0])
+        if not issues:
+            log.info("CustomTool: applied %d deterministic critic edit(s); no refine call", len(edits))
+            return patched
+        dropped_changes.append({"stage": "critic", "errors": issues})
+        # shell_command is the one patchable field the template and script checks read, so a bad edit
+        # to it should not cost the tool the edits to its labels and help.
+        others = [edit for edit in edits if edit.attribute != "shell_command"]
+        if others and len(others) < len(edits):
+            without_command = self._apply_edits(unedited[0], others)
+            if without_command is not None and not self._draft_problem_messages(without_command[0]):
+                log.warning(
+                    "CustomTool: critic's shell_command edit failed the checker (%d issue(s)); "
+                    "applied its %d other edit(s)",
+                    len(issues),
+                    len(others),
+                )
+                return without_command
+        log.warning("CustomTool: critic edits failed the checker (%d issue(s)); keeping the unedited tool", len(issues))
+        return unedited
 
     # (target, attribute) pairs we apply deterministically. All are string-valued;
     # anything outside this set is a structural change the critic must route through

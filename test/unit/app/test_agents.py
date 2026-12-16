@@ -3956,6 +3956,29 @@ class TestCustomToolAgentReflection:
         assert "Unterminated expression in tool shell_command at line 1, column 7" in error
 
     @pytest.mark.asyncio
+    async def test_generate_keeps_the_critic_edits_that_pass_when_its_command_edit_fails(self):
+        self.mock_config.inference_services = {"custom_tool": {"quality_critic_enabled": True}}
+        agent = CustomToolAgent(self._restricted())
+        critique = CritiqueReport(
+            edits=[
+                ToolEdit(target="tool", attribute="description", value="better words"),
+                ToolEdit(target="tool", attribute="shell_command", value=BAD_COMMAND),
+                ToolEdit(target="input", name="message", attribute="label", value="Message"),
+            ]
+        )
+        with mock.patch.object(agent.agent, "run", return_value=_mock_run_result(_valid_tool())) as mock_run:
+            with mock.patch.object(agent, "_run_critic", new_callable=mock.AsyncMock, return_value=critique):
+                response = await agent.process("Create a tool")
+        assert mock_run.call_count == 1
+        assert response.confidence == ConfidenceLevel.HIGH
+        tool = yaml.safe_load(response.metadata["tool_yaml"])
+        assert (tool["description"], tool["inputs"][0]["label"]) == ("better words", "Message")
+        assert tool["shell_command"] == _valid_tool().shell_command
+        (dropped,) = response.metadata["dropped_changes"]
+        assert dropped["stage"] == "critic"
+        assert "Unterminated expression in tool shell_command at line 1, column 7" in dropped["errors"][0]
+
+    @pytest.mark.asyncio
     async def test_generate_drops_a_full_refine_that_fails_the_checker(self):
         self.mock_config.inference_services = {"custom_tool": {"quality_critic_enabled": True}}
         agent = CustomToolAgent(self._restricted())
