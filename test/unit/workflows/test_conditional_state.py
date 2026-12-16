@@ -182,13 +182,12 @@ class TestConditionalState(tools_support.UsesTools):
 
         assert not saved.step_input_defaults_changed_in_form(defaults, [])
 
-    def test_explicit_selector_reports_values_of_other_case(self):
+    @pytest.mark.parametrize("selector", [False, "false", {"__class__": "ConnectedValue"}])
+    def test_explicit_selector_does_not_report_values_of_other_case(self, selector):
         self._init_inputs()
-        module = self._module({"conditional_parameter": {"test_parameter": False, "integer_parameter": 5}})
+        module = self._module({"conditional_parameter": {"test_parameter": selector, "integer_parameter": 5}})
 
-        message = module.check_and_update_state()["conditional_parameter|test_parameter"]
-
-        assert "conditional_parameter|integer_parameter" in message
+        assert not module.check_and_update_state()
 
     def test_repeat_instance_added_for_connection_is_saved(self):
         self._init_inputs(

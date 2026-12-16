@@ -827,7 +827,7 @@ class Conditional(Group):
             raise Exception("Must set 'test_param' attribute to use.")
         rval = {}
         prefix = f"{prefix}{self.name}|"
-        selected_inputs: Mapping[str, Any] = {}
+        selected_inputs: Mapping[str, Any] | None = None
         try:
             rval[self.test_param.name] = self.test_param.value_from_basic(
                 value.get(self.test_param.name), app, ignore_errors
@@ -844,14 +844,19 @@ class Conditional(Group):
         except Exception:
             if not ignore_errors:
                 raise
-        if dropped is not None and isinstance(value, dict):
+        # Without a usable selector Galaxy chooses the case, so the values of the other cases may be the intended ones.
+        if (
+            dropped is not None
+            and isinstance(value, dict)
+            and (selected_inputs is None or value.get(self.test_param.name) is None)
+        ):
             # Runtime placeholders hold no value.
             names = sorted(
                 {
                     f"{prefix}{name}"
                     for case in self.cases
                     for name in case.inputs or {}
-                    if name in value and name not in selected_inputs and not is_runtime_value(value[name])
+                    if name in value and name not in (selected_inputs or {}) and not is_runtime_value(value[name])
                 }
             )
             if names:
