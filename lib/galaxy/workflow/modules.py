@@ -3160,7 +3160,6 @@ class ToolModule(WorkflowModule):
                     else f"No value is stored for this selector, so '{dropped.selected_case}' is used."
                 )
                 messages[selector] = f"{reason} Stored values that are not used: {keys}.".strip()
-                self.filled_defaults.pop(selector, None)
             return messages
 
     def add_dummy_datasets(self, connections: Iterable[InputConnection] | None = None, steps=None):

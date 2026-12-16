@@ -1582,7 +1582,6 @@ steps:
         selector = "conditional_parameter|test_parameter"
         message = editor["upgrade_messages"]["0"][selector]
         assert "conditional_parameter|integer_parameter" in message
-        assert selector not in editor["filled_defaults"].get("0", {})
         with self.dataset_populator.test_history() as history_id:
             assert self._download_workflow(workflow_id, style="run", history_id=history_id)["has_upgrade_messages"]
             request: dict[str, Any] = {"history_id": history_id}

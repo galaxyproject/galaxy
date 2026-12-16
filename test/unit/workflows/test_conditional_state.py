@@ -69,7 +69,6 @@ class TestConditionalState(tools_support.UsesTools):
             "No value is stored for this selector, so 'false' is used."
             " Stored values that are not used: 'conditional_parameter|integer_parameter'."
         )
-        assert "conditional_parameter|test_parameter" not in loaded.filled_defaults
         # Loading the stored definition again must still require review.
         assert self._module(saved).check_and_update_state() == messages
         # Checking warnings must not silently accept the proposed correction on export.
