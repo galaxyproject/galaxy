@@ -1018,6 +1018,8 @@ def stop_interactive_tool_at_walltime(job_state: JobState) -> bool:
     job_wrapper.change_state(
         model.Job.states.STOPPED, info=INTERACTIVE_TOOL_WALLTIME_MESSAGE, job=job, update_output_states=False
     )
+    # An error while finishing the job must not be offered to resubmission rules for the walltime.
+    job_state.runner_state = None
     return True
 
 
