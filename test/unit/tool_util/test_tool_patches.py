@@ -1,5 +1,6 @@
 """Tests for galaxy.tool_util.patches."""
 
+import copy
 import hashlib
 import logging
 import os
@@ -58,6 +59,7 @@ from galaxy.tool_util.patches.keys import (
 from galaxy.tool_util.patches.model import (
     AbsentCheck,
     CodesFile,
+    op_touches_requirements,
     PatchCheck,
     PatchFile,
     PatchOp,
@@ -76,6 +78,7 @@ from galaxy.tool_util.patches.xmlutil import (
     selector_has_brace_outside_quotes,
     selector_has_whitespace_outside_quotes,
     selector_is_valid,
+    selector_mentions_requirements,
     selector_outside_quotes,
     selector_tags,
     selector_uses_not_equal,
@@ -1254,6 +1257,71 @@ def test_selector_uses_not_equal(selector: str, expected: bool) -> None:
     assert selector_uses_not_equal(selector) is expected
 
 
+# Selectors whose steps clearly reach, or clearly don't reach, a requirements, requirement or container element.
+SELECTORS_REACHING_REQUIREMENTS = [
+    "requirements",
+    "requirements/requirement",
+    "requirements/container",
+    ".//requirement",
+    "./requirements/requirement[1]",
+    "requirements/requirement[@type='package']",
+    "requirements/requirement[@type='package'][.='samtools']",
+]
+SELECTORS_NOT_REACHING_REQUIREMENTS = [
+    "command",
+    "inputs/param[@name='label']",
+    ".//param/sanitizer/valid",
+    "configfiles/configfile[@name='script']",
+    "outputs/data[@format='txt']",
+    ".",
+    "",
+]
+
+
+@pytest.mark.parametrize(
+    "selector,expected",
+    [
+        *[pytest.param(s, True, id=f"reaches:{s}") for s in SELECTORS_REACHING_REQUIREMENTS],
+        *[pytest.param(s, False, id=f"doesnt_reach:{s}") for s in SELECTORS_NOT_REACHING_REQUIREMENTS],
+    ],
+)
+def test_selector_reaching_requirements(selector: str, expected: bool) -> None:
+    assert selector_mentions_requirements(selector) is expected
+
+
+@pytest.mark.parametrize(
+    "op,expected",
+    [
+        pytest.param(text_op("probe", "probe2", path="requirements/requirement"), True, id="selector"),
+        pytest.param(
+            {"add_element": {"parent": ".", "new": "<requirements/>", "position": "first", "occurrences": 1}},
+            True,
+            id="fragment",
+        ),
+        pytest.param(
+            {
+                "replace_element": {
+                    "path": "inputs/param[@name='label']",
+                    "old": '<param name="label" type="text"/>',
+                    "new": '<param name="label" type="text"><requirement type="package">x</requirement></param>',
+                    "occurrences": 1,
+                }
+            },
+            True,
+            id="nested_fragment",
+        ),
+        pytest.param(QUOTE_LABEL, False, id="command"),
+        pytest.param(
+            {"add_element": {"parent": "inputs", "new": '<param name="z" type="text"/>', "occurrences": 1}},
+            False,
+            id="other_element",
+        ),
+    ],
+)
+def test_op_touches_requirements(op: Dict[str, Any], expected: bool) -> None:
+    assert op_touches_requirements(PatchOp.model_validate(op).body) is expected
+
+
 @pytest.mark.parametrize(
     "selector,expected",
     [
@@ -1726,6 +1794,186 @@ def test_provenance_fields_are_kept_on_the_model() -> None:
     patch = PatchFile.model_validate(doc)
     assert patch.upstream[0].model_dump(include=set(UPSTREAM_PROVENANCE)) == UPSTREAM_PROVENANCE
     assert patch.provenance == PROVENANCE
+
+
+# --- scalar types and null values ---
+
+Loc = Tuple[Any, ...]
+
+
+def with_value(doc: Dict[str, Any], loc: Loc, value: Any) -> Dict[str, Any]:
+    """A copy of ``doc`` with ``value`` at ``loc`` (a pydantic error location)."""
+    doc = copy.deepcopy(doc)
+    parent: Any = doc
+    for part in loc[:-1]:
+        parent = parent[part]
+    parent[loc[-1]] = value
+    return doc
+
+
+def error_locs(error: ValidationError) -> List[Loc]:
+    return [e["loc"] for e in error.errors()]
+
+
+ADVISORY_FILE = security_doc(QUOTE_LABEL, advisory=ADVISORY)
+GALAXY_CHANGE_FILE = compat_doc(QUOTE_LABEL)
+
+
+# Values of the wrong type that make the file invalid, whatever the pydantic version.
+@pytest.mark.parametrize(
+    "doc,loc,value",
+    [
+        pytest.param(ADVISORY_FILE, ("format_version",), "1", id="format_version_string"),
+        pytest.param(ADVISORY_FILE, ("kind",), 1, id="kind_int"),
+        pytest.param(ADVISORY_FILE, ("kind",), True, id="kind_bool"),
+        pytest.param(ADVISORY_FILE, ("kind",), b"security", id="kind_bytes"),
+        pytest.param(ADVISORY_FILE, ("reproducibility",), 1, id="reproducibility_int"),
+        pytest.param(ADVISORY_FILE, ("reproducibility_doc",), 1, id="reproducibility_doc_int"),
+        pytest.param(ADVISORY_FILE, ("changes_requirements",), 1, id="changes_requirements_int"),
+        pytest.param(ADVISORY_FILE, ("changes_requirements",), "true", id="changes_requirements_string"),
+        pytest.param(ADVISORY_FILE, ("ops", 0, "kind"), True, id="op_kind_bool"),
+        pytest.param(ADVISORY_FILE, ("ops", 0, "replace_text", "path"), 1, id="op_path_int"),
+        pytest.param(ADVISORY_FILE, ("advisory", "vulnerable"), 0, id="vulnerable_zero"),
+        pytest.param(ADVISORY_FILE, ("advisory", "kind"), 1, id="advisory_kind_int"),
+        pytest.param(ADVISORY_FILE, ("advisory", "fixed_in"), 2, id="advisory_fixed_in_int"),
+        pytest.param(GALAXY_CHANGE_FILE, ("ops", 0, "needed_from"), 26.1, id="op_needed_from_float"),
+    ],
+)
+def test_wrongly_typed_values_reject_the_file(doc: Dict[str, Any], loc: Loc, value: Any) -> None:
+    with pytest.raises(ValidationError) as e:
+        PatchFile.model_validate(with_value(doc, loc, value))
+    assert error_locs(e.value) == [loc]
+
+
+# Wrongly typed metadata: the entry is left out, the rest of the file loads.
+@pytest.mark.parametrize(
+    "doc,loc,value,dropped",
+    [
+        pytest.param(
+            ADVISORY_FILE,
+            ("upstream", 0, "subset"),
+            1,
+            "upstream[0] dropped (subset: Input should be a valid boolean)",
+            id="subset_int",
+        ),
+        pytest.param(
+            ADVISORY_FILE,
+            ("upstream", 0, "pr"),
+            True,
+            "upstream[0] dropped (pr: Input should be a valid integer)",
+            id="pr_bool",
+        ),
+        pytest.param(
+            ADVISORY_FILE,
+            ("upstream", 0, "kind"),
+            b"security",
+            "upstream[0] dropped (kind: Input should be 'python2to3', 'security' or 'compat')",
+            id="upstream_kind_bytes",
+        ),
+        pytest.param(
+            GALAXY_CHANGE_FILE,
+            ("galaxy_change", 0, "pr"),
+            1.0,
+            "galaxy_change[0] dropped (pr: Input should be a valid integer)",
+            id="galaxy_change_pr_float",
+        ),
+    ],
+)
+def test_wrongly_typed_metadata_values_are_dropped(doc: Dict[str, Any], loc: Loc, value: Any, dropped: str) -> None:
+    patch = PatchFile.model_validate(with_value(doc, loc, value))
+    assert patch.dropped == [dropped]
+
+
+@pytest.mark.parametrize("value", ["true", "True", "yes"])
+def test_a_vulnerable_string_reads_as_unknown(value: str) -> None:
+    patch = PatchFile.model_validate(with_value(ADVISORY_FILE, ("advisory", "vulnerable"), value))
+    assert patch.advisory is not None and patch.advisory.vulnerable == "unknown"
+    assert patch.ignored == [f"advisory.vulnerable {value!r} (read as 'unknown')"]
+
+
+# Fields Galaxy requires: a null is a value of the wrong type, as it always was.
+@pytest.mark.parametrize(
+    "doc,loc",
+    [
+        pytest.param(ADVISORY_FILE, ("format_version",), id="format_version"),
+        pytest.param(ADVISORY_FILE, ("kind",), id="kind"),
+        pytest.param(ADVISORY_FILE, ("ops", 0, "replace_text", "path"), id="op_path"),
+        pytest.param(ADVISORY_FILE, ("ops", 0, "replace_text", "occurrences"), id="occurrences"),
+        pytest.param(ADVISORY_FILE, ("advisory", "vulnerable"), id="vulnerable"),
+        pytest.param(ADVISORY_FILE, ("advisory", "code"), id="advisory_code"),
+        pytest.param(security_doc(QUOTE_LABEL, checks=CHECKS), ("checks", 0, "absent", "reason"), id="check_reason"),
+    ],
+)
+def test_a_null_required_value_rejects_the_file(doc: Dict[str, Any], loc: Loc) -> None:
+    with pytest.raises(ValidationError) as e:
+        PatchFile.model_validate(with_value(doc, loc, None))
+    assert error_locs(e.value) == [loc]
+
+
+ADD_ELEMENT_FILE = security_doc(
+    {"add_element": {"parent": "inputs", "new": '<param name="z" type="text"/>', "occurrences": 1}}
+)
+NEEDED_FROM_ON_THE_OP = compat_doc({**QUOTE_LABEL, "needed_from": "26.1"}, needed_from=None)
+# Optional keys, each left out of a file that loads: (the file, the key's location).
+OPTIONAL_KEYS = [
+    pytest.param(ADVISORY_FILE, ("ops", 0, "kind"), id="op_kind"),
+    pytest.param(ADVISORY_FILE, ("ops", 0, "replace_element"), id="op_type"),
+    pytest.param(GALAXY_CHANGE_FILE, ("ops", 0, "needed_from"), id="op_needed_from"),
+    pytest.param(ADD_ELEMENT_FILE, ("ops", 0, "add_element", "position"), id="op_position"),
+    pytest.param(NEEDED_FROM_ON_THE_OP, ("needed_from",), id="needed_from"),
+    pytest.param(ADVISORY_FILE, ("galaxy_change",), id="galaxy_change"),
+    pytest.param(ADVISORY_FILE, ("upstream",), id="upstream"),
+    pytest.param(ADVISORY_FILE, ("reproducibility_reason",), id="reproducibility_reason"),
+    pytest.param(ADVISORY_FILE, ("changes_requirements",), id="changes_requirements"),
+    pytest.param(ADVISORY_FILE, ("fixes",), id="fixes"),
+    pytest.param(ADVISORY_FILE, ("script_sha256",), id="script_sha256"),
+    pytest.param(ADVISORY_FILE, ("checks",), id="checks"),
+    pytest.param(ADVISORY_FILE, ("provenance",), id="provenance"),
+    pytest.param(security_doc(QUOTE_LABEL), ("advisory",), id="advisory"),
+    pytest.param(REVIEW_FINDING, ("ops",), id="ops"),
+    pytest.param(REVIEW_FINDING, ("reproducibility",), id="reproducibility"),
+    pytest.param(REVIEW_FINDING, ("reproducibility_doc",), id="reproducibility_doc"),
+    pytest.param(ADVISORY_FILE, ("advisory", "kind"), id="advisory_kind"),
+    pytest.param(ADVISORY_FILE, ("advisory", "expanded_sha256"), id="advisory_expanded_sha256"),
+    pytest.param(security_doc(QUOTE_LABEL, checks=[ABSENT_CHECK]), ("checks", 0, "present"), id="check_type"),
+    pytest.param(
+        security_doc(QUOTE_LABEL, checks=[{"absent": without(ABSENT_BODY, "pattern")}]),
+        ("checks", 0, "absent", "pattern"),
+        id="check_pattern",
+    ),
+    pytest.param(
+        security_doc(QUOTE_LABEL, checks=[{"present": without(PRESENT_BODY, "within")}]),
+        ("checks", 0, "present", "within"),
+        id="check_within",
+    ),
+    *[
+        pytest.param(ADVISORY_FILE, ("upstream", 0, key), id=f"upstream_{key}")
+        for key in ("kind", "subset", "merge_state", "dropped", "variant")
+    ],
+    pytest.param(GALAXY_CHANGE_FILE, ("galaxy_change", 0, "commit"), id="galaxy_change_commit"),
+]
+
+
+def without_key(doc: Dict[str, Any], loc: Loc) -> Dict[str, Any]:
+    doc = copy.deepcopy(doc)
+    parent: Any = doc
+    for part in loc[:-1]:
+        parent = parent[part]
+    parent.pop(loc[-1], None)
+    return doc
+
+
+@pytest.mark.parametrize("doc,loc", OPTIONAL_KEYS)
+def test_leaving_out_an_optional_key_loads(doc: Dict[str, Any], loc: Loc) -> None:
+    patch = PatchFile.model_validate(without_key(doc, loc))
+    assert (patch.ignored, patch.dropped) == ([], [])
+
+
+def test_a_code_without_a_url_says_so_with_null() -> None:
+    entry = {"level": "info", "message": "m", "url": None, "actions": ["info"]}
+    codes = CodesFile.model_validate({"format_version": 1, "codes": {"partial_fix": entry}})
+    assert codes.codes["partial_fix"].url is None
+    assert (codes.ignored, codes.dropped) == ([], [])
 
 
 # --- engine ---
@@ -3779,6 +4027,18 @@ def test_unknown_collection_format_is_skipped(tmp_path: Path, caplog: pytest.Log
     assert len(errors) == 2 and "format_version" in errors[0]
 
 
+@pytest.mark.parametrize("value", [True, 1.0, "1"])
+def test_a_collection_format_version_of_another_type_is_skipped(
+    tmp_path: Path, value: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    bad = write_collection(tmp_path / "bad", {LOCAL_PROBE: security_doc(QUOTE_LABEL)}, extra={"format_version": value})
+    with caplog.at_level(logging.ERROR, logger="galaxy.tool_util.patches"):
+        db = load_db(bad)
+    assert db.collections_summary().collections == []
+    (error,) = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
+    assert "format_version" in error
+
+
 def test_collection_file_with_an_unhashable_key_is_skipped(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     bad = write_collection(tmp_path / "bad", {LOCAL_PROBE: security_doc(QUOTE_LABEL)})
     with open(bad / "collection.yml", "a") as f:
@@ -3830,6 +4090,7 @@ def test_codes_file_with_a_wrongly_typed_entry_leaves_out_only_that_entry(
         pytest.param(yaml.safe_dump({"format_version": 1}), id="no_codes"),
         pytest.param(yaml.safe_dump({"format_version": 1, "codes": ["partial_fix"]}), id="codes_not_a_mapping"),
         pytest.param(yaml.safe_dump({"format_version": 2, "codes": CODES}), id="format_version"),
+        pytest.param(yaml.safe_dump({"format_version": "1", "codes": CODES}), id="format_version_string"),
         pytest.param("format_version: 1\ncodes:\n  ? [partial_fix]\n  : {}\n", id="unhashable_key"),
     ],
 )
