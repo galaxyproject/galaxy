@@ -2,6 +2,7 @@
 Object Store plugin for Cloud storage.
 """
 
+import importlib.metadata
 import logging
 import os
 import os.path
@@ -10,6 +11,8 @@ from typing import (
     Literal,
     Optional,
 )
+
+from packaging.version import Version
 
 from galaxy.exceptions import RequestParameterInvalidException
 from galaxy.util import asbool
@@ -59,6 +62,8 @@ NO_CLOUDBRIDGE_ERROR_MESSAGE = (
     "Cloud ObjectStore is configured, but no CloudBridge dependency available."
     "Please install CloudBridge or modify ObjectStore configuration."
 )
+# Checks each part's size when completing a multipart upload, and shares no Swift connection between threads.
+MINIMUM_CLOUDBRIDGE_VERSION = Version("4.6.1")
 
 TRANSFER_OPTION_KEYS = ("multipart_threshold", "multipart_chunksize", "max_concurrency")
 # Each option may be given bare (applies to both directions) or prefixed with
@@ -137,8 +142,7 @@ class Cloud(CachingConcreteObjectStore):
         self._initialize()
 
     def _initialize(self):
-        if CloudProviderFactory is None:
-            raise Exception(NO_CLOUDBRIDGE_ERROR_MESSAGE)
+        _require_cloudbridge()
 
         self.conn = self._get_connection(self.provider, self.credentials, self.connection_dict)
         self.bucket = self._get_bucket(self.bucket_name)
@@ -466,3 +470,17 @@ class Cloud(CachingConcreteObjectStore):
 
     def shutdown(self):
         self._shutdown_cache_monitor()
+
+
+def _require_cloudbridge() -> None:
+    try:
+        installed = Version(importlib.metadata.version("cloudbridge"))
+    except importlib.metadata.PackageNotFoundError:
+        raise Exception(NO_CLOUDBRIDGE_ERROR_MESSAGE)
+    if installed < MINIMUM_CLOUDBRIDGE_VERSION:
+        # Older versions can lack what the store imports, so this comes before the import's failure.
+        raise Exception(
+            f"Cloud ObjectStore needs CloudBridge {MINIMUM_CLOUDBRIDGE_VERSION} or newer, {installed} is installed."
+        )
+    if CloudProviderFactory is None:
+        raise Exception(NO_CLOUDBRIDGE_ERROR_MESSAGE)

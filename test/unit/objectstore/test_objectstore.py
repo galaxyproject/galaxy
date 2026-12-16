@@ -1,4 +1,5 @@
 import hashlib
+import importlib.metadata
 import io
 import os
 import shutil
@@ -3034,6 +3035,19 @@ transfer:
 
         assert isinstance(target, MultipartUploadTarget)
         assert target.max_concurrency == 3
+
+
+@pytest.mark.parametrize("installed", ["4.4.2", "4.5.0"])
+@patch_object_stores_to_skip_initialize
+def test_cloud_store_refuses_to_start_with_too_old_a_cloudbridge(installed):
+    # 4.4 can't import what the store needs, and 4.5 can't check a part's size when completing an upload.
+    real_version = importlib.metadata.version
+    with TestConfig(CLOUD_DIRECT_UPLOAD_CONFIG_YAML) as (directory, object_store):
+        with patch(
+            "importlib.metadata.version", lambda name: installed if name == "cloudbridge" else real_version(name)
+        ):
+            with pytest.raises(Exception, match=f"CloudBridge 4.6.1 or newer, {installed} is installed"):
+                Cloud._initialize(object_store)
 
 
 @patch_object_stores_to_skip_initialize
