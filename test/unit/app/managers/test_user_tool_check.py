@@ -111,13 +111,20 @@ def test_cross_field_validator_has_no_path_and_is_hidden_by_a_field_error():
     assert [p.code for p in hidden.problems] == ["string_pattern_mismatch"]
 
 
-def test_schema_path_keeps_a_trailing_union_member_name():
-    # A union tag is stripped only when a real key follows it, so a path can end in a member name.
+def test_schema_path_stops_at_a_value_that_fits_no_member_of_a_union():
+    # Pydantic ends such a path with the member's name, which is nowhere in the tool.
     result = check_user_tool_source(_doc(requirements=[5]), BIOCONTAINERS_ONLY)
     assert [(p.code, p.path) for p in result.problems] == [
-        ("model_type", ["requirements", 0, "JavascriptRequirement"]),
-        ("model_type", ["requirements", 0, "ResourceRequirement"]),
+        ("model_type", ["requirements", 0]),
+        ("model_type", ["requirements", 0]),
     ]
+    assert [p.message.rsplit(" ", 1)[-1] for p in result.problems] == ["JavascriptRequirement", "ResourceRequirement"]
+
+
+def test_schema_path_names_a_missing_required_field():
+    doc = _doc(inputs=[{"type": "data", "format": "txt"}], shell_command="echo hi > output.txt")
+    result = check_user_tool_source(doc, BIOCONTAINERS_ONLY)
+    assert [(p.code, p.path) for p in result.problems] == [("missing", ["inputs", 0, "name"])]
 
 
 def test_schema_paths_index_mapping_form_inputs_and_leave_the_input_alone():

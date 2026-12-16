@@ -45,7 +45,7 @@ def validate_user_tool_source(representation: Any) -> tuple[UserToolSource | Non
                 severity="error",
                 message=error["msg"],
                 code=error["type"],
-                path=schema_problem_path(candidate, tuple(error["loc"])),
+                path=schema_problem_path(candidate, tuple(error["loc"]), missing_field=error["type"] == "missing"),
             )
             for error in exc.errors()
         ]

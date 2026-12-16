@@ -37,7 +37,8 @@ class UserToolProblem(BaseModel):
     severity: UserToolProblemSeverity
     message: str
     code: str | None = None
-    # Keys and list indices into the parsed tool; None when the check has no location.
+    # Keys and list indices into the parsed tool; None when the check has no location. Every step is
+    # there to be found, except a last one naming a required field that is missing.
     path: list[str | int] | None = None
     # 1-based. With a path they count inside the string at that path, without one in the document text.
     line: int | None = None
@@ -74,16 +75,29 @@ def passes_all_checks(result: UserToolCheckResult) -> bool:
     return not result.problems and not result.not_run
 
 
-def schema_problem_path(validated: Any, loc: tuple[str | int, ...]) -> list[str | int] | None:
+def schema_problem_path(
+    validated: Any, loc: tuple[str | int, ...], missing_field: bool = False
+) -> list[str | int] | None:
     """Where in ``validated`` a schema error at ``loc`` is, or None when it has no place there.
 
     ``validated`` is the mapping the model was given, after the model rewrote it, so mapping-form inputs
-    and outputs get their list index.
+    and outputs get their list index. ``missing_field`` says the error is a required field that is not
+    there, and only then may the path end at something ``validated`` does not have.
     """
     if not loc or not isinstance(validated, dict):
         return None
-    _, cleaned = _navigable_path(validated, loc)
+    parent, cleaned = _navigable_path(validated, loc)
+    # Only the steps before the last have been matched against the tool, and for a value that fits no
+    # member of a union the last one is the member's name.
+    if not missing_field and not _holds(parent, cleaned[-1]):
+        cleaned.pop()
     return cleaned or None
+
+
+def _holds(container: Any, step: str | int) -> bool:
+    if isinstance(container, dict):
+        return step in container
+    return isinstance(container, list) and isinstance(step, int) and 0 <= step < len(container)
 
 
 def format_user_tool_problem(problem: UserToolProblem) -> str:
