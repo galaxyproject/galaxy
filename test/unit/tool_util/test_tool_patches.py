@@ -15,8 +15,10 @@ from pathlib import Path
 from typing import (
     Any,
     Dict,
+    get_args,
     List,
     Optional,
+    Set,
     Tuple,
 )
 
@@ -24,7 +26,10 @@ import pytest
 import yaml
 from Cheetah.Template import Template
 from lxml import etree
-from pydantic import ValidationError
+from pydantic import (
+    BaseModel,
+    ValidationError,
+)
 
 from galaxy.tool_util.parser import get_tool_source
 from galaxy.tool_util.parser.interface import ToolSource
@@ -37,7 +42,10 @@ from galaxy.tool_util.patches import (
     load_tool_patch_database,
     patches_as_dicts,
     PatchState,
+    ToolPatchCollectionsSummary,
     ToolPatchDatabase,
+    ToolPatchInfo,
+    UpstreamInfo,
 )
 from galaxy.tool_util.patches.checks import (
     check_passes,
@@ -60,6 +68,7 @@ from galaxy.tool_util.patches.keys import (
 from galaxy.tool_util.patches.model import (
     AbsentCheck,
     CodesFile,
+    FormatModel,
     op_touches_requirements,
     PatchCheck,
     PatchFile,
@@ -5500,6 +5509,56 @@ def test_an_exposed_tool_warns_once_per_exposure(tmp_path: Path, caplog: pytest.
         == [f"tool patches: _local/patch_probe/1.0+galaxy0 security exposed from test-patches:patches/{LOCAL_PROBE}"]
         * 4
     )
+
+
+def test_patch_states_read_back_their_own_dump(tmp_path: Path) -> None:
+    # a dump of the states writes an upstream entry's absent fields as null, and whoever stores the states (a tool
+    # source index, a tool panel entry, a consumer of the package) validates that dump again; a patch file may not
+    # hold those nulls
+    upstream = [UPSTREAM, {**UPSTREAM, "pr": 2, **UPSTREAM_PROVENANCE, "kind": "security"}]
+    collection = write_collection(tmp_path / "c", {LOCAL_PROBE: security_doc(QUOTE_LABEL, upstream=upstream)})
+    recorded = load_db(collection).apply_patches(write_tool(tmp_path / "t" / "probe.xml")).patch_state
+    assert recorded is not None
+    assert all(isinstance(u, UpstreamInfo) for u in recorded.states[0].upstream)
+    dumped = recorded.model_dump(mode="json")
+    assert dumped["states"][0]["upstream"][0]["merge_state"] is None
+    assert dumped["states"][0]["upstream"][1]["merge_state"] == UPSTREAM_PROVENANCE["merge_state"]
+    read_back = ToolPatchInfo.model_validate(dumped)
+    assert read_back == recorded
+    # the nulls read back as written, so a dump of what was set still holds them
+    assert (
+        read_back.model_dump(mode="json", exclude_unset=True)["states"][0]["upstream"]
+        == dumped["states"][0]["upstream"]
+    )
+    assert ToolPatchInfo.model_validate_json(recorded.model_dump_json()) == recorded
+    assert [PatchState.model_validate(state) for state in patches_as_dicts(recorded) or []] == recorded.states
+    with pytest.raises(ValidationError) as e:
+        PatchFile.model_validate(security_doc(QUOTE_LABEL, upstream=[{**UPSTREAM, "merge_state": None}]))
+    assert error_locs(e.value) == [("upstream", 0, "merge_state")]
+
+
+def format_models_reached(model: Any, seen: Optional[Set[Any]] = None) -> List[str]:
+    """The patch file models a model's fields can hold, at any depth."""
+    seen = set() if seen is None else seen
+    if model in seen:
+        return []
+    seen.add(model)
+    found: List[str] = []
+    if isinstance(model, type) and issubclass(model, BaseModel):
+        if issubclass(model, FormatModel):
+            return [model.__name__]
+        for field_info in model.model_fields.values():
+            found += format_models_reached(field_info.annotation, seen)
+    else:
+        for arg in get_args(model):
+            found += format_models_reached(arg, seen)
+    return found
+
+
+@pytest.mark.parametrize("model", [ToolPatchInfo, ToolPatchCollectionsSummary])
+def test_runtime_models_hold_no_patch_file_models(model: Any) -> None:
+    # the runtime state follows its own rules, not the patch file's
+    assert format_models_reached(model) == []
 
 
 def test_summary_counts_exposed_and_shadowed_states(tmp_path: Path, probe: XmlToolSource) -> None:

@@ -22,6 +22,7 @@ from .model import (
     PatchState,
     ToolPatchCollectionsSummary,
     ToolPatchInfo,
+    UpstreamInfo,
 )
 
 __all__ = (
@@ -40,4 +41,5 @@ __all__ = (
     "ToolPatchCollectionsSummary",
     "ToolPatchDatabase",
     "ToolPatchInfo",
+    "UpstreamInfo",
 )
