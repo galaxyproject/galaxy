@@ -16,6 +16,7 @@ from typing import (
 )
 
 from galaxy.managers.export_tracker import StoreExportTracker
+from galaxy.managers.notification import public_galaxy_url
 from galaxy.schema.schema import (
     ExportObjectType,
     ModelStoreFormat,
@@ -112,8 +113,8 @@ class ExportToFileSourceHook(WorkflowCompletionHook):
             )
             return
 
-        # Get galaxy URL for RO-Crate metadata
-        galaxy_url = self.app.config.galaxy_infrastructure_url or ""
+        # BCO exports append API paths to this URL, so it needs the trailing slash.
+        galaxy_url = f"{public_galaxy_url(self.app.config) or ''}/"
 
         # Create export association for tracking in "Recent Exports"
         export_tracker = StoreExportTracker(self.app)

@@ -284,28 +284,35 @@ def test_mask_userinfo_fragments(text, url, expected):
     assert util.mask_userinfo_fragments(text, url) == expected
 
 
-def _best_cpu_seconds(func, *args):
+def _best_cpu_seconds(func, args, number):
     best = float("inf")
     for _ in range(3):
         start = time.process_time()
-        func(*args)
+        for _ in range(number):
+            func(*args)
         best = min(best, time.process_time() - start)
     return best
 
 
 @pytest.mark.parametrize(
-    "text,url",
+    "build,size",
     [
-        ("x" * 100_000, "https://user:secret@example.org/a"),
-        ("a@b " * 25_000, "https://user:secret@example.org/a"),
-        ("a/" * 50_000, "https://user:secret@example.org/a"),
-        ("a" * 100_000, f"https://user:{'a' * 50_000}b@example.org/a"),
-        (f"port: '{':' * 4000}@example.org'", f"https://{':' * 4000}@example.org/a"),
+        (lambda n: ("x" * n, "https://user:secret@example.org/a"), 100_000),
+        (lambda n: ("a@b " * (n // 4), "https://user:secret@example.org/a"), 100_000),
+        (lambda n: ("a/" * (n // 2), "https://user:secret@example.org/a"), 100_000),
+        (lambda n: ("a" * n, f"https://user:{'a' * (n // 2)}b@example.org/a"), 100_000),
+        (lambda n: (f"port: '{':' * n}@example.org'", f"https://{':' * n}@example.org/a"), 40_000),
     ],
     ids=["long-token", "many-at-tokens", "many-slashes", "long-userinfo", "many-colons"],
 )
-def test_mask_userinfo_fragments_is_linear(text, url):
-    assert _best_cpu_seconds(util.mask_userinfo_fragments, text, url) < 0.05
+def test_mask_userinfo_fragments_is_linear(build, size):
+    # Compare CPU times rather than check an absolute one, which a loaded CI runner can exceed. Four times the
+    # input takes about four times as long if the masking is linear and sixteen times as long if it is quadratic.
+    small, large = build(size // 4), build(size)
+    number = 1
+    while (small_seconds := _best_cpu_seconds(util.mask_userinfo_fragments, small, number)) < 0.01:
+        number *= 2
+    assert _best_cpu_seconds(util.mask_userinfo_fragments, large, number) < 8 * small_seconds
 
 
 def test_mask_userinfo_fragments_memory_is_bounded():
