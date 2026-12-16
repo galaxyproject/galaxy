@@ -553,14 +553,10 @@ function fillNestedElementForRow(
     if (collectionTypePart === "list") {
         identifier = cellValue(table, rowIndex, "list_identifiers", currentCollectionTypePartIndex) as string;
     } else if (collectionTypePart === "paired") {
-        identifier = cellValue(table, rowIndex, "paired_identifier", currentCollectionTypePartIndex) as string;
+        // A collection type has at most one paired rank, so its column is always the first of its kind.
+        identifier = cellValue(table, rowIndex, "paired_identifier") as string;
     } else if (collectionTypePart === "paired_or_unpaired") {
-        identifier = cellValue(
-            table,
-            rowIndex,
-            "paired_or_unpaired_identifier",
-            currentCollectionTypePartIndex,
-        ) as string;
+        identifier = cellValue(table, rowIndex, "paired_or_unpaired_identifier") as string;
     } else {
         throw Error(`Unsupported collection type part encountered: ${collectionTypePart}.`);
     }
