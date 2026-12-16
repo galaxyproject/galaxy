@@ -2139,6 +2139,12 @@ def test_every_explicit_null_is_named() -> None:
         ),
         pytest.param(security_doc(QUOTE_LABEL, provenance={"authored_against": None}), [], id="provenance_contents"),
         pytest.param(security_doc(QUOTE_LABEL, fixes=[None, {"rule": None}]), [], id="fixes_contents"),
+        pytest.param(
+            security_doc(QUOTE_LABEL, provenance={"reviews": [None, {"by": None}], "notes": {"a": None}}),
+            [],
+            id="provenance_nested_contents",
+        ),
+        pytest.param(security_doc(QUOTE_LABEL, fixes={"rules": [None]}), [], id="fixes_nested_contents"),
     ],
 )
 def test_a_null_where_galaxy_reads_nothing_loads(doc: Dict[str, Any], ignored: List[str]) -> None:
@@ -2169,6 +2175,71 @@ def test_a_code_without_a_url_says_so_with_null() -> None:
     codes = CodesFile.model_validate({"format_version": 1, "codes": {"partial_fix": entry}})
     assert codes.codes["partial_fix"].url is None
     assert (codes.ignored, codes.dropped) == ([], [])
+
+
+CODE_ENTRY = {"level": "info", "message": "m", "url": None, "actions": ["info"]}
+
+
+# A wrongly typed entry of a metadata list or of codes.yml's codes is left out, and the rest of the file loads.
+@pytest.mark.parametrize(
+    "doc,dropped",
+    [
+        pytest.param(
+            security_doc(QUOTE_LABEL, upstream=[UPSTREAM, 5]),
+            ["upstream[1] dropped (Input should be a valid dictionary or instance of UpstreamRef)"],
+            id="upstream",
+        ),
+        pytest.param(
+            compat_doc(QUOTE_LABEL, galaxy_change=["galaxyproject/galaxy", *GALAXY_CHANGE]),
+            ["galaxy_change[0] dropped (Input should be a valid dictionary or instance of GalaxyChange)"],
+            id="galaxy_change",
+        ),
+    ],
+)
+def test_a_wrongly_typed_entry_of_a_metadata_list_is_left_out(doc: Dict[str, Any], dropped: List[str]) -> None:
+    patch = PatchFile.model_validate(doc)
+    assert patch.dropped == dropped
+    assert len(patch.upstream) + len(patch.galaxy_change or []) == 1
+
+
+@pytest.mark.parametrize(
+    "entry,dropped",
+    [
+        pytest.param(
+            5, "codes.broken dropped (Input should be a valid dictionary or instance of CodeEntry)", id="code"
+        ),
+        pytest.param(
+            {**CODE_ENTRY, "actions": ["info", 5]},
+            "codes.broken dropped (actions[1]: Input should be 'upgrade', 'update_revision', 'info' or 'enable_policy')",
+            id="action",
+        ),
+    ],
+)
+def test_a_wrongly_typed_code_is_left_out(entry: Any, dropped: str) -> None:
+    codes = CodesFile.model_validate({"format_version": 1, "codes": {"broken": entry, "partial_fix": CODE_ENTRY}})
+    assert list(codes.codes) == ["partial_fix"]
+    assert codes.dropped == [dropped]
+
+
+@pytest.mark.parametrize(
+    "doc,loc",
+    [
+        pytest.param({**security_doc(QUOTE_LABEL), "ops": [QUOTE_LABEL, QUOTE_LABEL, None]}, ("ops", 2), id="ops"),
+        pytest.param(security_doc(QUOTE_LABEL, checks=[None, *CHECKS]), ("checks", 0), id="checks"),
+    ],
+)
+def test_a_null_op_or_check_rejects_the_file(doc: Dict[str, Any], loc: Loc) -> None:
+    with pytest.raises(ValidationError) as e:
+        PatchFile.model_validate(doc)
+    assert error_locs(e.value) == [loc]
+
+
+# An empty file is null as a whole: a value of the wrong type.
+@pytest.mark.parametrize("model", [PatchFile, CodesFile])
+def test_an_empty_file_is_refused_as_not_a_mapping(model: Any) -> None:
+    with pytest.raises(ValidationError) as e:
+        model.model_validate(None)
+    assert [(x["loc"], x["type"]) for x in e.value.errors()] == [((), "model_type")]
 
 
 # --- engine ---
@@ -2682,6 +2753,7 @@ MIXED_WITHOUT_SECURITY_OPS = compat_doc(
         pytest.param({**compat_doc(QUOTE_LABEL), "checks": CHECKS}, False, id="compat"),
         pytest.param({**MIXED_WITHOUT_SECURITY_OPS, "checks": CHECKS}, False, id="mixed_without_security_op"),
         pytest.param({**security_doc(QUOTE_LABEL), "checks": [*CHECKS, {"absent": {}}]}, False, id="invalid_check"),
+        pytest.param({**security_doc(QUOTE_LABEL), "checks": [*CHECKS, None]}, False, id="null_check"),
         pytest.param({**security_doc(QUOTE_LABEL), "checks": []}, False, id="empty_checks"),
         pytest.param(security_doc(QUOTE_LABEL), False, id="no_checks"),
         pytest.param(["not", "a", "mapping"], False, id="not_a_mapping"),
