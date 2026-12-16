@@ -3153,8 +3153,13 @@ class ToolModule(WorkflowModule):
             )
             for selector, dropped in (self.dropped_case_values or {}).items():
                 keys = ", ".join(f"'{name}'" for name in dropped.names)
-                message = f"Stored values for {keys} were dropped when the case was selected."
-                messages[selector] = f"{messages.get(selector, '')} {message}".strip()
+                # Galaxy reports a selector that matches no case itself.
+                reason = (
+                    messages.get(selector, "")
+                    if dropped.selected_case is None
+                    else f"No value is stored for this selector, so '{dropped.selected_case}' is used."
+                )
+                messages[selector] = f"{reason} Stored values that are not used: {keys}.".strip()
                 self.filled_defaults.pop(selector, None)
             return messages
 

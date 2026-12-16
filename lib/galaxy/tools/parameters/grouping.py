@@ -48,6 +48,8 @@ class DroppedCaseValues(NamedTuple):
     """Stored conditional values that decoding dropped because their case is not selected."""
 
     names: list[str]
+    # the case decoding selected, None if the stored selector matches no case
+    selected_case: str | None
     # the conditional's value as stored, which encoding writes back
     stored: dict[str, Any]
 
@@ -827,13 +829,13 @@ class Conditional(Group):
             raise Exception("Must set 'test_param' attribute to use.")
         rval = {}
         prefix = f"{prefix}{self.name}|"
-        selected_inputs: Mapping[str, Any] | None = None
+        selected_case: ConditionalWhen | None = None
         try:
             rval[self.test_param.name] = self.test_param.value_from_basic(
                 value.get(self.test_param.name), app, ignore_errors
             )
             current_case = rval["__current_case__"] = self.get_current_case(rval[self.test_param.name])
-            selected_inputs = self.cases[current_case].inputs
+            selected_case = self.cases[current_case]
             # Inputs associated with current case
             for input in self.cases[current_case].inputs.values():
                 # If we do not have a value, and are ignoring errors, we simply
@@ -848,18 +850,21 @@ class Conditional(Group):
         if (
             dropped is not None
             and isinstance(value, dict)
-            and (selected_inputs is None or value.get(self.test_param.name) is None)
+            and (selected_case is None or value.get(self.test_param.name) is None)
         ):
+            selected_inputs: Mapping[str, Any] = (selected_case and selected_case.inputs) or {}
             names = sorted(
                 {
                     f"{prefix}{name}"
                     for case in self.cases
                     for name in case.inputs or {}
-                    if name in value and name not in (selected_inputs or {}) and holds_value(value[name])
+                    if name in value and name not in selected_inputs and holds_value(value[name])
                 }
             )
             if names:
-                dropped[f"{prefix}{self.test_param.name}"] = DroppedCaseValues(names, value)
+                dropped[f"{prefix}{self.test_param.name}"] = DroppedCaseValues(
+                    names, selected_case.value if selected_case else None, value
+                )
         return rval
 
     def get_initial_value(self, trans: "ProvidesHistoryContext | None", context):
