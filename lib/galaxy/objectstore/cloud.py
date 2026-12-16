@@ -41,6 +41,7 @@ from .cloud_auth import (
 from .s3 import parse_config_xml
 
 try:
+    from cloudbridge.base.resources import BaseBucketObject
     from cloudbridge.factory import (
         CloudProviderFactory,
         ProviderList,
@@ -51,6 +52,7 @@ try:
     )
     from cloudbridge.interfaces.resources import TransferConfig
 except ImportError:
+    BaseBucketObject = None  # type: ignore[assignment,misc,unused-ignore]
     CloudProviderFactory = None  # type: ignore[assignment,misc,unused-ignore]
     ProviderList = None  # type: ignore[assignment,misc,unused-ignore]
     TransferConfig = None  # type: ignore[assignment,misc,unused-ignore]
@@ -74,11 +76,8 @@ ALL_TRANSFER_OPTION_KEYS = tuple(
 # Providers reject multipart upload parts smaller than 5 MiB (except the final
 # part); ranged downloads have no minimum.
 MIN_MULTIPART_CHUNKSIZE = 5 * 1024 * 1024
-# The parts of a direct upload, as cloudbridge sizes them when not configured, within every provider's
-# limits: Swift holds 1,000 segments in a large object by default, and Azure 4,000 MiB in a block.
-DEFAULT_DIRECT_UPLOAD_PART_SIZE = 50 * 1024 * 1024
-# How many parts of a direct upload to PUT at once, as cloudbridge uploads them when not configured.
-DEFAULT_DIRECT_UPLOAD_MAX_CONCURRENCY = 5
+# Unless the store configures them, a direct upload's part size and concurrency are cloudbridge's own. Every
+# provider's limits: Swift holds 1,000 segments in a large object by default, and Azure 4,000 MiB in a block.
 MAX_DIRECT_UPLOAD_PARTS = 1000
 MAX_DIRECT_UPLOAD_PART_SIZE = 4000 * 1024 * 1024
 
@@ -424,7 +423,9 @@ class Cloud(CachingConcreteObjectStore):
         """
         transfer_config = self._transfer_config("upload")
         configured_part_size = transfer_config.part_size if transfer_config else None
-        part_size = max(configured_part_size or DEFAULT_DIRECT_UPLOAD_PART_SIZE, -(-size // MAX_DIRECT_UPLOAD_PARTS))
+        part_size = max(
+            configured_part_size or BaseBucketObject.CB_MULTIPART_PART_SIZE, -(-size // MAX_DIRECT_UPLOAD_PARTS)
+        )
         if size <= 0 or part_size > MAX_DIRECT_UPLOAD_PART_SIZE:
             return None
         return [min(part_size, size - offset) for offset in range(0, size, part_size)]
@@ -450,7 +451,7 @@ class Cloud(CachingConcreteObjectStore):
         return MultipartUploadTarget(
             upload_id=upload.id,
             parts=parts,
-            max_concurrency=configured_max_concurrency or DEFAULT_DIRECT_UPLOAD_MAX_CONCURRENCY,
+            max_concurrency=configured_max_concurrency or BaseBucketObject.CB_MULTIPART_MAX_CONCURRENCY,
         )
 
     def _complete_upload(self, obj, upload_id: str, parts: list[CompletedPart], **kwargs) -> None:

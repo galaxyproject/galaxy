@@ -76,6 +76,7 @@ try:
     # Guarded like lib/galaxy/objectstore/cloud.py so this module still imports
     # where cloudbridge is not installed.
     from cloudbridge.base.resources import (
+        BaseBucketObject,
         BasePageableObjectMixin,
         BasePresignedRequest,
         ClientPagedResultList,
@@ -87,7 +88,8 @@ try:
     )
     from cloudbridge.interfaces.subservices import BucketObjectSubService
 except ImportError:
-    BasePageableObjectMixin = BasePresignedRequest = ClientPagedResultList = None  # type: ignore[assignment,misc]
+    BaseBucketObject = BasePageableObjectMixin = None  # type: ignore[assignment,misc]
+    BasePresignedRequest = ClientPagedResultList = None  # type: ignore[assignment,misc]
     InvalidPartException = None  # type: ignore[assignment,misc]
     Bucket = BucketObject = BucketObjectSubService = None  # type: ignore[assignment,misc]
 
@@ -3048,6 +3050,19 @@ def test_cloud_store_refuses_to_start_with_too_old_a_cloudbridge(installed):
         ):
             with pytest.raises(Exception, match=f"CloudBridge 4.6.1 or newer, {installed} is installed"):
                 Cloud._initialize(object_store)
+
+
+@patch_object_stores_to_skip_initialize
+def test_cloud_upload_target_takes_cloudbridges_settings_where_the_store_sets_none():
+    # As cloudbridge uploads itself, after its CB_MULTIPART_PART_SIZE and CB_MULTIPART_MAX_CONCURRENCY variables.
+    with TestConfig(CLOUD_DIRECT_UPLOAD_CONFIG_YAML) as (directory, object_store):
+        _cloud_store_with_upload(object_store, _CloudUpload())
+        with patch.multiple(BaseBucketObject, CB_MULTIPART_PART_SIZE=8 * MiB, CB_MULTIPART_MAX_CONCURRENCY=3):
+            target = object_store.get_upload_target(MockDataset(1), size=20 * MiB)
+
+        assert isinstance(target, MultipartUploadTarget)
+        assert target.max_concurrency == 3
+        assert [part["size"] for part in target.parts] == [8 * MiB, 8 * MiB, 4 * MiB]
 
 
 @patch_object_stores_to_skip_initialize
