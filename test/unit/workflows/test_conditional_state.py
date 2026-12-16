@@ -113,8 +113,8 @@ class TestConditionalState(tools_support.UsesTools):
             ),
             (
                 f'<repeat name="repeat" title="Repeat">{CONDITIONAL}</repeat>',
-                {"repeat": [{"__index__": 4, "conditional_parameter": {"integer_parameter": 5}}]},
-                "repeat_0|conditional_parameter|",
+                {"repeat": [{"__index__": 4}, {"__index__": 7, "conditional_parameter": {"integer_parameter": 5}}]},
+                "repeat_1|conditional_parameter|",
             ),
             (
                 (
