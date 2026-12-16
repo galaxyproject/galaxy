@@ -319,6 +319,7 @@
 
   <tool file="interactivetool_simple.xml" />
   <tool file="interactivetool_two_entry_points.xml" />
+  <tool file="interactivetool_output_and_sleep.xml" />
   <tool file="converter_target_datatype.xml" />
   <tool file="tool_directory_copy.xml" />
   <tool file="directory_listing.xml" />

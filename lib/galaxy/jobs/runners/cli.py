@@ -11,6 +11,7 @@ from galaxy.jobs.job_destination import JobDestination
 from galaxy.jobs.runners import (
     AsynchronousJobRunner,
     AsynchronousJobState,
+    stop_interactive_tool_at_walltime,
 )
 from galaxy.jobs.runners.runner_state_definitions import RUNNER_STATE_DEFINITIONS
 from galaxy.util import asbool
@@ -200,6 +201,10 @@ class ShellJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
                     # Try to find out the reason for exiting - this needs to happen before change_state
                     # otherwise jobs depending on resubmission outputs see that job as failed and pause.
                     self._handle_job_failure_reasons(ajs, external_job_id)
+                    if stop_interactive_tool_at_walltime(ajs):
+                        # Finish the session like a user stop, rather than failing or resubmitting it.
+                        self.work_queue.put((self.finish_job, ajs))
+                        continue
                     self.work_queue.put((self.mark_as_failed, ajs))
                     # Don't add the job to the watched items once it fails, deals with https://github.com/galaxyproject/galaxy/issues/7820
                     continue

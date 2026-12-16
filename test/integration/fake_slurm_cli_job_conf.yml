@@ -1,0 +1,12 @@
+runners:
+  cli:
+    load: galaxy.jobs.runners.cli:ShellJobRunner
+    workers: 1
+
+execution:
+  default: cli
+  environments:
+    cli:
+      runner: cli
+      shell_plugin: LocalShell
+      job_plugin: Slurm
