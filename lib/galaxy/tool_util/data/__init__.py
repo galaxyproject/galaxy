@@ -1431,13 +1431,12 @@ class ToolDataTableManager(Dictifiable):
                             source.filename,
                         )
                     else:
-                        log.error(
+                        log.exception(
                             "Tool data table config source %r does not exist; tables "
                             "defined there will not be available. Check "
                             "tool_data_table_config_path in the Galaxy configuration "
                             "and restore the file.",
                             source.filename,
-                            exc_info=True,
                         )
                     continue
                 raise

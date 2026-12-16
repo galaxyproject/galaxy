@@ -78,7 +78,7 @@ def test_missing_non_optional_source_does_not_block_other_tables(tmp_path, caplo
         tool_data_path=str(tmp_path),
         tool_data_table_config_path=",".join([str(missing), str(tool_data_table_config)]),
     )
-    app = StubApp(config)
+    app = cast(MinimalGalaxyApplication, StubApp(config))
     with caplog.at_level(logging.ERROR, logger="galaxy.tool_util.data"):
         MinimalGalaxyApplication._configure_tool_data_tables(app, from_shed_config=False)
     # Tables from healthy sources are loaded despite the missing non-optional source
@@ -97,6 +97,6 @@ def test_corrupt_source_still_blocks(tmp_path):
         tool_data_path=str(tmp_path),
         tool_data_table_config_path=str(bad_source),
     )
-    app = StubApp(config)
+    app = cast(MinimalGalaxyApplication, StubApp(config))
     with pytest.raises(lxml.etree.XMLSyntaxError):
         MinimalGalaxyApplication._configure_tool_data_tables(app, from_shed_config=False)
