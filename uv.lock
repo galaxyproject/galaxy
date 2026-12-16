@@ -2739,7 +2739,7 @@ requires-dist = [
     { name = "paramiko", specifier = "!=2.9.0,!=2.9.1" },
     { name = "pebble", specifier = "!=5.2.1,!=5.2.2" },
     { name = "pkce", marker = "extra == 'test'" },
-    { name = "pulsar-galaxy-lib", git = "https://github.com/nuwang/pulsar?rev=3169809284dd24a2baf7b6af14e91f67a2ec3caf" },
+    { name = "pulsar-galaxy-lib", specifier = ">=0.16.6" },
     { name = "pydantic", specifier = ">=2.7.4" },
     { name = "pydantic-ai", specifier = ">=1.99.0" },
     { name = "pyjwt" },
@@ -4089,7 +4089,7 @@ requires-dist = [
     { name = "pillow" },
     { name = "pkg-resources-backport" },
     { name = "psutil" },
-    { name = "pulsar-galaxy-lib", git = "https://github.com/nuwang/pulsar?rev=3169809284dd24a2baf7b6af14e91f67a2ec3caf" },
+    { name = "pulsar-galaxy-lib", specifier = ">=0.16.6" },
     { name = "pycryptodome" },
     { name = "pydantic", extras = ["email"], specifier = ">=2.7.4" },
     { name = "pydantic-ai", specifier = ">=1.56.0" },
@@ -7912,8 +7912,8 @@ wheels = [
 
 [[package]]
 name = "pulsar-galaxy-lib"
-version = "0.16.6.dev1"
-source = { git = "https://github.com/nuwang/pulsar?rev=3169809284dd24a2baf7b6af14e91f67a2ec3caf#3169809284dd24a2baf7b6af14e91f67a2ec3caf" }
+version = "0.16.6"
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "google-cloud-batch" },
     { name = "paramiko" },
@@ -7925,6 +7925,10 @@ dependencies = [
     { name = "requests" },
     { name = "typing-extensions" },
     { name = "webob" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/a6/06/9452b6e233c359d6ea24839084ca2cb2652c5976e56c3ebf1dc7fb10ac2c/pulsar_galaxy_lib-0.16.6.tar.gz", hash = "sha256:dd0dba9bc263887b03d32432d37c5e186335ec780167ca59912a1ae50aadf2d2", size = 298174, upload-time = "2026-12-15T10:06:32.303Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/63/8d/acc8662be744b58516d434c90dd61c01c8ce2f65a37c09b2d52c969fd526/pulsar_galaxy_lib-0.16.6-py3-none-any.whl", hash = "sha256:173e0f0bdbe9e04dde2937a4377021ad4ff2b42a6473626cfa4c28e8e4419860", size = 307799, upload-time = "2026-12-15T10:06:29.489Z" },
 ]
 
 [[package]]

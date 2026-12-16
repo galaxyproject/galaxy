@@ -50,8 +50,7 @@ dependencies = [
     "packaging",
     "paramiko!=2.9.0,!=2.9.1",
     "pebble!=5.2.1,!=5.2.2",
-    # Temporary galaxyproject/pulsar#572 source pin; replace with a Pulsar release before merging.
-    "pulsar-galaxy-lib @ git+https://github.com/nuwang/pulsar@3169809284dd24a2baf7b6af14e91f67a2ec3caf",
+    "pulsar-galaxy-lib>=0.16.6",
     "pydantic>=2.7.4",
     "pydantic-ai>=1.99.0",
     "pysam>=0.21",
