@@ -9,7 +9,8 @@ metadata that fails validation (an ``upstream`` or ``galaxy_change`` entry, a ``
 written for a newer Galaxy still loads. Authoring rules live in the collection's own lint.
 
 Values are read with their YAML type: a number is not read as a boolean or a string, nor a boolean or a float as an
-integer.
+integer. An optional key is left out, not given null: an explicit null makes the file invalid, in metadata too, unless
+null is the field's documented value (a code's ``url``).
 
 Because Galaxy ignores metadata it doesn't know, a new field that changes whether or how ops apply needs a
 ``format_version`` bump: older releases would otherwise apply the ops without it.
@@ -45,6 +46,7 @@ from pydantic import (
     StrictStr,
     TypeAdapter,
     ValidationError,
+    ValidationInfo,
     ValidatorFunctionWrapHandler,
 )
 from pydantic_core import PydanticCustomError
@@ -127,6 +129,9 @@ NonEmptyStr = Annotated[str, Field(strict=True, min_length=1)]
 GitSha = Annotated[str, Field(strict=True, pattern=r"^[0-9a-f]{7,40}$")]
 RepoName = Annotated[str, Field(strict=True, pattern=r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")]
 PositiveInt = Annotated[int, Field(strict=True, gt=0)]
+# the error type and message of an explicit null where Galaxy reads the key as absent
+NULL_VALUE = "null_value"
+NULL_MESSAGE = "Input is null; leave the key out"
 
 _OPS_ONLY_FIELDS = frozenset(
     {
@@ -178,13 +183,33 @@ def _check_fragment(text: str, field: str) -> None:
         raise ValueError(f"{field} may not be a <tool> element")
 
 
-class _FileModel(BaseModel):
+class FormatModel(BaseModel):
+    """A model of a collection's files (patch files, ``codes.yml``, ``collection.yml``).
+
+    An optional key is left out or given a value: an explicit null on a field with a default fails with
+    ``NULL_MESSAGE``, unless the field is ``nullable``. A null on a required field fails as a value of the wrong type.
+    """
+
+    # optional fields whose documented values include null
+    nullable: ClassVar[FrozenSet[str]] = frozenset()
+
+    @field_validator("*", mode="before")
+    @classmethod
+    def _refuse_null(cls, value: Any, info: ValidationInfo) -> Any:
+        name = info.field_name
+        assert name is not None
+        if value is None and name not in cls.nullable and not cls.model_fields[name].is_required():
+            raise PydanticCustomError(NULL_VALUE, NULL_MESSAGE)
+        return value
+
+
+class _FileModel(FormatModel):
     """What Galaxy acts on: a key it doesn't know rejects the file."""
 
     model_config = ConfigDict(extra="forbid")
 
 
-class _MetadataModel(BaseModel):
+class _MetadataModel(FormatModel):
     """Metadata Galaxy doesn't act on: a key it doesn't know is ignored."""
 
     model_config = ConfigDict(extra="ignore")
@@ -277,11 +302,12 @@ class _MetadataFile(_MetadataModel):
 
     @classmethod
     def _drop_invalid(cls, data: Dict[Any, Any], error: ValidationError, dropped: List[str]) -> bool:
-        """Leave out of ``data`` the droppable metadata ``error`` is about; False if it is about anything else."""
+        """Leave out of ``data`` the droppable metadata ``error`` is about; False if it is about anything else, or is
+        an explicit null."""
         reasons: Dict[Tuple[Any, ...], List[str]] = {}
         for e in error.errors():
             target = cls._droppable_target(data, e["loc"])
-            if target is None:
+            if target is None or e["type"] == NULL_VALUE:
                 return False
             rest = _dotted(e["loc"][len(target) :])
             reasons.setdefault(target, []).append(f"{rest}: {e['msg']}" if rest else e["msg"])
@@ -466,7 +492,7 @@ class UpstreamRef(_MetadataModel):
     kind: Optional[ChangeKind] = None
     subset: Optional[StrictBool] = None
     # the collection's provenance, carried into patch states and not acted on:
-    # the state the file reads at merge_commit; None means already_applied
+    # the state the file reads at merge_commit; absent means already_applied
     merge_state: Optional[MergeState] = None
     # with subset: what the patch leaves out of the PR
     dropped: Optional[NonEmptyStr] = None
@@ -793,8 +819,11 @@ def standalone_checks(data: Any) -> Optional[List[PatchCheck]]:
 class CodeEntry(_MetadataModel):
     level: AdvisoryLevel
     message: StrictStr
+    # a code without a link says url: null (the collection's lint asks for the key)
     url: Optional[StrictStr] = None
     actions: List[AdvisoryAction]
+
+    nullable = frozenset({"url"})
 
     # An unknown level reads as must_fix, the most urgent; an unknown action as info. Galaxy acts on neither.
     fallbacks = {
