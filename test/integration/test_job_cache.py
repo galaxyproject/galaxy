@@ -4,6 +4,7 @@ from sqlalchemy import select
 
 from galaxy.model import (
     HistoryDatasetAssociation,
+    Job,
     JobParameter,
 )
 from galaxy_test.base.populators import (
@@ -179,7 +180,10 @@ class TestJobCacheFiltering(integration_util.IntegrationTestCase):
             self._verify_cache_excluded_with_failed_metadata("cat_list", inputs, history_id)
 
     def _save_current_cases(self, job_id: str, current_cases: dict) -> None:
-        """Add ``__current_case__`` to a job's saved conditional values, as Galaxy releases before 26.2 saved them."""
+        """Add ``__current_case__`` to a job's saved conditional values, as Galaxy 26.2 and older saved them.
+
+        The job is recorded as run by Galaxy 26.2: the job search only looks for these keys in jobs from 26.2 and older.
+        """
 
         def merge(value: dict, cases: dict) -> dict:
             return {
@@ -196,6 +200,9 @@ class TestJobCacheFiltering(integration_util.IntegrationTestCase):
             parameter.value = json.dumps(
                 merge(json.loads(parameter.value), current_cases[parameter.name]), sort_keys=True
             )
+        job = self.sa_session.get(Job, database_id)
+        assert job
+        job.galaxy_version = "26.2"
         self.sa_session.commit()
 
     def test_job_cache_matches_job_saved_with_current_case(self):
