@@ -2,6 +2,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from galaxy import model
+from galaxy.jobs.job_destination import PERSISTED_RESUBMIT_KEY
 from galaxy.jobs.runners import JobState
 from galaxy.util import now
 from ._safe_eval import safe_eval
@@ -75,6 +76,9 @@ def _handle_resubmit_definitions(
             new_destination = app.job_config.get_destination(destination)
         else:
             new_destination = job_state.job_destination
+            if new_destination.runner is None:
+                # JobDestination(from_job=...) does not restore the runner, e.g. on a Pulsar message queue update.
+                new_destination.runner = job_state.job_wrapper.get_job().job_runner_name
         log.info(
             "%s Job will be resubmitted to '%s' because %s at the '%s' destination",
             job_log_prefix,
@@ -97,6 +101,8 @@ def _handle_resubmit_definitions(
         # dispatcher's params (function, rules_module, type, ...) take
         # precedence on conflicts so the chain re-walk picks up the right rule.
         prior_destination_params = (job_state.job_wrapper.get_job().destination_params or {}).copy()
+        # The new destination's own resubmit rules are persisted with it, not the prior ones.
+        prior_destination_params.pop(PERSISTED_RESUBMIT_KEY, None)
         new_destination.params = {**prior_destination_params, **new_destination.params}
         # Reset job state
         job_state.job_wrapper.clear_working_directory()
