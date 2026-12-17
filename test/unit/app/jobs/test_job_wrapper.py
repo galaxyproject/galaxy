@@ -7,6 +7,7 @@ from typing import (
     cast,
     TYPE_CHECKING,
 )
+from unittest.mock import MagicMock
 from uuid import uuid4
 
 from galaxy.app_unittest_utils.tools_support import (
@@ -14,11 +15,16 @@ from galaxy.app_unittest_utils.tools_support import (
     UsesApp,
 )
 from galaxy.jobs import (
+    JobConfiguration,
     JobWrapper,
     MinimalJobWrapper,
+    ResubmitConfigDict,
     TaskWrapper,
 )
 from galaxy.jobs.handler import BaseJobHandlerQueue
+from galaxy.jobs.job_destination import PERSISTED_RESUBMIT_KEY
+from galaxy.jobs.runners import JobState
+from galaxy.jobs.runners.state_handlers.resubmit import failure
 from galaxy.model import (
     Base,
     Dataset,
@@ -139,6 +145,25 @@ class TestJobWrapper(AbstractTestCases.BaseWrapperTestCase):
             with open(new_path) as f:
                 assert f.read() == "contents"
         assert self._paramfile_values() == [new_path]
+
+    def test_resubmit_to_same_persisted_destination_keeps_runner(self):
+        resubmit: list[ResubmitConfigDict] = [{"condition": "any_failure"}]
+        self.app.job_config = JobConfiguration.__new__(JobConfiguration)
+        self.app.job_config.destinations = {}
+        self.app.job_config.dynamic_params = None
+        self.job.destination_id = "generated"
+        self.job.destination_params = {PERSISTED_RESUBMIT_KEY: resubmit}
+        self.job.job_runner_name = "pulsar_mq"
+        # As built for a Pulsar message queue status update
+        wrapper = JobWrapper(self.job, self.queue, use_persisted_destination=True)
+        wrapper.clear_working_directory = MagicMock()  # type: ignore[method-assign]
+        job_state = JobState(wrapper, wrapper.job_destination)
+
+        failure(self.app, MagicMock(), job_state)
+
+        assert job_state.runner_state_handled
+        assert self.job.job_runner_name == "pulsar_mq"
+        assert self.job.destination_params == {PERSISTED_RESUBMIT_KEY: resubmit}
 
 
 class TestTaskWrapper(AbstractTestCases.BaseWrapperTestCase):
