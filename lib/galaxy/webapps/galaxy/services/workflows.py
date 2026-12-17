@@ -461,11 +461,11 @@ class WorkflowsService(ServiceBase):
         if payload.rerun_of_invocation_id is not None:
             rerun_of_invocation = self._workflows_manager.get_invocation(
                 trans,
-                trans.security.decode_id(payload.rerun_of_invocation_id),
+                payload.rerun_of_invocation_id,
                 check_ownership=False,
                 check_accessible=True,
             )
-            if rerun_of_invocation.workflow.top_level_stored_workflow.id != stored_workflow.id:
+            if rerun_of_invocation.workflow.stored_workflow_id != stored_workflow.id:
                 raise exceptions.RequestParameterInvalidException(
                     "A rerun must run the same workflow as the invocation it reruns."
                 )

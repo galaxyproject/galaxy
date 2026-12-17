@@ -129,6 +129,24 @@ inputs:
 steps: {}
 """
 
+RERUN_LINEAGE_NESTED_WORKFLOW = """
+class: GalaxyWorkflow
+inputs:
+  value:
+    type: int
+    default: 1
+steps:
+  nested:
+    run:
+      class: GalaxyWorkflow
+      inputs:
+        inner_value:
+          type: int
+      steps: {}
+    in:
+      inner_value: value
+"""
+
 NESTED_WORKFLOW_AUTO_LABELS_MODERN_SYNTAX = """
 class: GalaxyWorkflow
 inputs:
@@ -10841,6 +10859,18 @@ input1:
         rerun = self.workflow_populator.get_invocation(newer_version.json()["id"])
         assert rerun["rerun_of_invocation_id"] == original_id
         assert rerun["workflow_id"] != self.workflow_populator.get_invocation(original_id)["workflow_id"]
+
+    def test_workflow_invocation_rerun_rejects_subworkflow_source(self, history_id: str):
+        summary = self.workflow_populator.run_workflow(RERUN_LINEAGE_NESTED_WORKFLOW, history_id=history_id)
+        workflow_id = summary.workflow_id
+        invocation = self.workflow_populator.get_invocation(summary.invocation_id, step_details=True)
+        subworkflow_invocation_id = invocation["steps"][-1]["subworkflow_invocation_id"]
+        assert subworkflow_invocation_id
+        nested_source = self.workflow_populator.invoke_workflow(
+            workflow_id, history_id=history_id, request={"rerun_of_invocation_id": subworkflow_invocation_id}
+        )
+        self._assert_status_code_is(nested_source, 400)
+        assert_error_message_contains(nested_source, "same workflow")
 
     @skip_without_tool("cat1")
     @skip_without_tool("identifier_multiple")
