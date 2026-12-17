@@ -1,6 +1,7 @@
 """A user's figshare file source, created from the shipped template, against a local fake figshare API."""
 
 import hashlib
+from typing import Any
 
 from galaxy.files.templates.examples import get_example
 from galaxy.util.unittest_utils.test_http_server import RecordingHttpServer
@@ -91,7 +92,7 @@ class TestFigshareFileSourceIntegration(
         ]
 
         with self.dataset_populator.test_history() as history_id:
-            payload = {
+            payload: dict[str, Any] = {
                 "history_id": history_id,
                 "targets": [{"destination": {"type": "hdas"}, "elements": [{"src": "url", "url": files[0]["uri"]}]}],
             }
