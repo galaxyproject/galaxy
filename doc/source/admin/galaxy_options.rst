@@ -4383,7 +4383,11 @@
     http_download_max_retry_after; without the header it waits that
     minimum. Set to 1 to never retry. Downloads retry only in jobs,
     Celery tasks and job handler processes that do not also serve web
-    requests; a web request never waits.
+    requests; a web request never waits. Waits are per URL, but once a
+    server refuses every attempt at a URL, or asks for a longer wait,
+    a URL fetch job tries that server's other URLs only once. With the
+    defaults, a server that keeps refusing holds a fetch job for about
+    4 minutes.
 :Default: ``3``
 :Type: int
 

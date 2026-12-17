@@ -59,6 +59,12 @@ class HTTPFileSourceConfiguration(BaseFileSourceConfiguration):
     url_regex: str = r"^https?://|^ftp://"
     http_headers: dict[str, str] = {}
     fetch_url_allowlist: list[IpAllowedListEntryT] = []
+    # Set per request only: the fetch job makes a single attempt at the URLs of a server that already refused it.
+    retry_rate_limited: bool = True
+
+
+class RateLimitedError(requests.exceptions.HTTPError):
+    """The server kept asking to come back later, or asked for a longer wait than Galaxy allows."""
 
 
 class HTTPFilesSource(BaseFilesSource[HTTPFileSourceTemplateConfiguration, HTTPFileSourceConfiguration]):
@@ -120,7 +126,7 @@ class HTTPFilesSource(BaseFilesSource[HTTPFileSourceTemplateConfiguration, HTTPF
             if page.ok:
                 return page
             _release_connection(page)
-            if not self._may_retry(page):
+            if not (config.retry_rate_limited and self._may_retry(page)):
                 page.raise_for_status()
             # Never wait for, or retry, a URL the allowlist refuses.
             validate_non_local(page.url, self._allowlist or config.fetch_url_allowlist)
@@ -141,12 +147,10 @@ class HTTPFilesSource(BaseFilesSource[HTTPFileSourceTemplateConfiguration, HTTPF
         max_retry_after = self._file_sources_config.http_download_max_retry_after
         status = f"{page.status_code} {page.reason}" if page.reason else str(page.status_code)
         if attempt >= max_attempts:
-            raise requests.exceptions.HTTPError(
-                f"{status}: the server still refused after {max_attempts} attempts", response=page
-            )
+            raise RateLimitedError(f"{status}: the server still refused after {max_attempts} attempts", response=page)
         retry_after = _retry_after_seconds(page)
         if retry_after is not None and retry_after > max_retry_after:
-            raise requests.exceptions.HTTPError(
+            raise RateLimitedError(
                 f"{status}: the server asked to wait {round(retry_after)} seconds before trying again, "
                 f"longer than Galaxy waits ({max_retry_after} seconds)",
                 response=page,
@@ -204,4 +208,7 @@ def _retry_after_seconds(response: requests.Response) -> float | None:
         return None
 
 
-__all__ = ("HTTPFilesSource",)
+__all__ = (
+    "HTTPFilesSource",
+    "RateLimitedError",
+)

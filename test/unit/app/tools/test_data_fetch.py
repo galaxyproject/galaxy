@@ -487,6 +487,55 @@ def test_hdas_single_url_error(test_http_server):
         assert url_12_bed in error
 
 
+def test_urls_of_a_host_that_refused_all_attempts_are_tried_once(test_http_server, monkeypatch):
+    sleeps: list[float] = []
+    monkeypatch.setattr(time, "sleep", sleeps.append)
+    first_url, second_url = (
+        test_http_server.get_url(
+            remote_url=f"https://zenodo.org/records/{record}/files/data.bed",
+            status=429,
+            response_headers={"Retry-After": "0"},
+        )
+        for record in (1, 2)
+    )
+    with _execute_context(allow_localhost=True, retry_http_downloads=True) as execute_context:
+        elements = [{"src": "url", "url": url} for url in (first_url, second_url)]
+        execute_context.execute_request({"targets": [{"destination": {"type": "hdas"}, "elements": elements}]})
+        output = _unnamed_output(execute_context)
+
+    assert [element["error_message"] for element in output["elements"]] == [
+        f"Failed to fetch url: 429 Too Many Requests: the server still refused after 3 attempts ({first_url})",
+        f"Failed to fetch url: 429 Client Error: Too Many Requests for url: {second_url} ({second_url})",
+    ]
+    # Only the first URL waited before retrying.
+    assert sleeps == [1, 2]
+
+
+@responses.activate
+def test_drs_uri_on_a_host_that_refused_all_attempts_still_downloads(test_http_server, monkeypatch):
+    monkeypatch.setattr(time, "sleep", lambda seconds: None)
+    # The refused URL and the DRS server share a host the test allowlist accepts.
+    refused_url = "https://127.0.0.1/refused.bed"
+    responses.add(responses.GET, refused_url, status=429, headers={"Retry-After": "0"})
+    content_url = _bed_content_url(test_http_server)
+    responses.add_passthru(content_url)
+    responses.add(
+        responses.GET,
+        f"https://127.0.0.1/ga4gh/drs/v1/objects/{DRS_OBJECT_ID}",
+        json={"id": DRS_OBJECT_ID, "access_methods": [{"type": "https", "access_url": {"url": content_url}}]},
+    )
+    with _execute_context(allow_localhost=True, retry_http_downloads=True) as execute_context:
+        elements = [{"src": "url", "url": url} for url in (refused_url, f"drs://127.0.0.1/{DRS_OBJECT_ID}")]
+        execute_context.execute_request({"targets": [{"destination": {"type": "hdas"}, "elements": elements}]})
+        output = _unnamed_output(execute_context)
+
+    refused, drs = output["elements"]
+    assert refused["error_message"] == (
+        f"Failed to fetch url: 429 Too Many Requests: the server still refused after 3 attempts ({refused_url})"
+    )
+    assert drs["state"] == "ok"
+
+
 def test_hdas_url_error_shows_url_without_userinfo(test_http_server):
     url_12_bed = test_http_server.get_url(
         remote_url="https://raw.githubusercontent.com/galaxyproject/galaxy/dev/test-data/12.bed",
@@ -826,7 +875,7 @@ def test_composite_base_name_cannot_escape_extra_files_directory():
 
 
 @contextmanager
-def _execute_context(allow_localhost=False):
+def _execute_context(allow_localhost=False, retry_http_downloads=False):
     job_directory = mkdtemp()
     execute_context = ExecuteContext(job_directory)
     try:
@@ -849,6 +898,7 @@ def _execute_context(allow_localhost=False):
                             "ftp_upload_purge": True,
                             "tmp_dir": None,
                             "listings_expiry_time": None,
+                            "retry_http_downloads": retry_http_downloads,
                         },
                     },
                     f,
