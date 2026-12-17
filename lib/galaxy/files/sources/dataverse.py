@@ -250,6 +250,10 @@ class DataverseRDMFilesSource(RDMFilesSource):
     def _is_zip_archive(self, file_name: str) -> bool:
         return file_name.endswith(".zip")
 
+    def _exists(self, path: str, context: FilesSourceRuntimeContext[RDMFileSourceConfiguration]) -> bool:
+        # Uploads always add a new file (Dataverse renames duplicates), and listed paths are ids, not names.
+        return False
+
     def _write_from(
         self, target_path: str, native_path: str, context: FilesSourceRuntimeContext[RDMFileSourceConfiguration]
     ):

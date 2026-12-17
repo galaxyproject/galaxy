@@ -195,6 +195,22 @@ class FsspecFilesSource(BaseFilesSource[FsspecTemplateConfigType, FsspecResolved
         path_prefix = path.rstrip("/") if path != "/" else ""
         return f"{path_prefix}/*{escaped_query}*"
 
+    def _exists(self, path: str, context: FilesSourceRuntimeContext[FsspecResolvedConfigurationType]) -> bool:
+        try:
+            fs = self._open_fs(context, self._get_cache_options(context.config))
+            fs.info(self._to_filesystem_path(path, context.config))
+            return True
+        except MessageException:
+            raise
+        except FileNotFoundError:
+            return False
+        except PermissionError as e:
+            raise AuthenticationRequired(
+                f"Permission Denied. Reason: {e}. Please check your credentials in your preferences for {self.label}."
+            )
+        except Exception as e:
+            raise MessageException(f"Problem checking file source path {path}. Reason: {e}") from e
+
     def _realize_to(
         self,
         source_path: str,

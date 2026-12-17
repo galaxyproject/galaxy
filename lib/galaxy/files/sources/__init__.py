@@ -1,6 +1,7 @@
 import abc
 import builtins
 import os
+import posixpath
 from datetime import (
     datetime,
     UTC,
@@ -16,6 +17,7 @@ from typing import (
 from galaxy.exceptions import (
     ConfigurationError,
     ItemAccessibilityException,
+    ObjectNotFound,
     RequestParameterInvalidException,
 )
 from galaxy.files.models import (
@@ -129,6 +131,18 @@ class SingleFileSource(metaclass=abc.ABCMeta):
             realized source that isn't derivable from the URI - currently only a ``name`` key
             reported by the DRS file source. Filesource specific, defaults to None
         :type metadata_out: Optional[RealizedSourceMetadata], optional
+        """
+
+    @abc.abstractmethod
+    def exists(
+        self,
+        path: str,
+        user_context: "OptionalUserContext" = None,
+        opts: FilesSourceOptions | None = None,
+    ) -> bool:
+        """Return whether a file or directory exists at path (relative to uri root).
+
+        Only "not found" counts as missing; any other problem raises, so callers don't overwrite by mistake.
         """
 
     @abc.abstractmethod
@@ -577,6 +591,26 @@ class BaseFilesSource(FilesSource, Generic[TTemplateConfig, TResolvedConfig]):
         """
         raise NotImplementedError()
 
+    def exists(
+        self,
+        path: str,
+        user_context: "OptionalUserContext" = None,
+        opts: FilesSourceOptions | None = None,
+    ) -> bool:
+        self._check_user_access(user_context)
+        self._check_credentials_fresh()
+        context = self._get_runtime_context(opts, user_context)
+        return self._exists(path, context)
+
+    def _exists(self, path: str, context: FilesSourceRuntimeContext[TResolvedConfig]) -> bool:
+        """List the parent directory and look for path. Override where the backend has a direct lookup."""
+        target = _normalize_path(path)
+        try:
+            entries, _ = self._list(context, posixpath.dirname(target), write_intent=True)
+        except ObjectNotFound:
+            return False
+        return any(_normalize_path(entry.path) == target for entry in entries)
+
     def write_from(
         self,
         target_path: str,
@@ -675,6 +709,11 @@ def uri_join(*args: str) -> str:
 def slash_join(*args: str) -> str:
     # https://codereview.stackexchange.com/questions/175421/joining-strings-to-form-a-url
     return "/".join(arg.strip("/") for arg in args)
+
+
+def _normalize_path(path: str) -> str:
+    # one leading slash: posixpath.normpath keeps a leading "//"
+    return posixpath.normpath("/" + path.lstrip("/"))
 
 
 class DefaultBaseFilesSource(BaseFilesSource[BaseFileSourceTemplateConfiguration, BaseFileSourceConfiguration]):

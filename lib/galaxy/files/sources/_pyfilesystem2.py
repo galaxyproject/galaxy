@@ -110,6 +110,17 @@ class PyFilesystem2FilesSource(BaseFilesSource[TTemplateConfig, TResolvedConfig]
             return None
         return [f"*{query}*"]
 
+    def _exists(self, path: str, context: FilesSourceRuntimeContext[TResolvedConfig]) -> bool:
+        try:
+            with self._open_fs(context) as h:
+                return h.exists(path)
+        except fs.errors.PermissionDenied as e:
+            raise AuthenticationRequired(
+                f"Permission Denied. Reason: {e}. Please check your credentials in your preferences for {self.label}."
+            )
+        except fs.errors.FSError as e:
+            raise MessageException(f"Problem checking file source path {path}. Reason: {e}") from e
+
     def _realize_to(self, source_path: str, native_path: str, context: FilesSourceRuntimeContext[TResolvedConfig]):
         with open(native_path, "wb") as write_file:
             with self._open_fs(context) as openfs:

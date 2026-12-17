@@ -81,6 +81,19 @@ def test_posix():
     assert subdir2.class_ == "Directory"
 
 
+def test_posix_exists():
+    file_sources = _configured_file_sources()
+    file_source = file_sources.get_file_source_path("gxfiles://test1").file_source
+    for path, expected in [
+        ("/a", True),
+        ("/subdir1", True),
+        ("/subdir1/c", True),
+        ("/b", False),
+        ("/missing/x", False),
+    ]:
+        assert file_source.exists(path) is expected, path
+
+
 def test_posix_list_ctime_is_utc(non_utc_local_time):
     file_sources, root = _configured_file_sources_with_root()
     file_a = find_file_a(list_root(file_sources, "gxfiles://test1", recursive=False))
