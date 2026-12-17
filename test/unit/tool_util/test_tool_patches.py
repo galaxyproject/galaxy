@@ -72,6 +72,7 @@ from galaxy.tool_util.patches.model import (
     AbsentCheck,
     CodesFile,
     FormatModel,
+    NULL_MESSAGE,
     op_touches_requirements,
     PatchCheck,
     PatchFile,
@@ -79,6 +80,7 @@ from galaxy.tool_util.patches.model import (
     PresentCheck,
     ScriptGuard,
     standalone_checks,
+    UpstreamRef,
 )
 from galaxy.tool_util.patches.xmlutil import (
     find,
@@ -1986,11 +1988,44 @@ def test_wrongly_typed_values_reject_the_file(doc: Dict[str, Any], loc: Loc, val
             "galaxy_change[0] dropped (pr: Input should be a valid integer)",
             id="galaxy_change_pr_float",
         ),
+        # required keys too
+        pytest.param(
+            ADVISORY_FILE,
+            ("upstream", 0, "repo"),
+            5,
+            "upstream[0] dropped (repo: Input should be a valid string)",
+            id="upstream_repo_int",
+        ),
+        pytest.param(
+            ADVISORY_FILE,
+            ("upstream", 0, "merge_commit"),
+            True,
+            "upstream[0] dropped (merge_commit: Input should be a valid string)",
+            id="upstream_merge_commit_bool",
+        ),
+        pytest.param(
+            GALAXY_CHANGE_FILE,
+            ("galaxy_change", 0, "repo"),
+            ["galaxyproject/galaxy"],
+            "galaxy_change[0] dropped (repo: Input should be a valid string)",
+            id="galaxy_change_repo_list",
+        ),
     ],
 )
 def test_wrongly_typed_metadata_values_are_dropped(doc: Dict[str, Any], loc: Loc, value: Any, dropped: str) -> None:
     patch = PatchFile.model_validate(with_value(doc, loc, value))
     assert patch.dropped == [dropped]
+
+
+# An entry with several wrongly typed values is left out once, naming each.
+def test_an_entry_with_several_wrongly_typed_values_is_left_out_once() -> None:
+    patch = PatchFile.model_validate(
+        security_doc(QUOTE_LABEL, upstream=[{**UPSTREAM, "repo": 5, "pr": True}, UPSTREAM])
+    )
+    assert patch.dropped == [
+        "upstream[0] dropped (repo: Input should be a valid string; pr: Input should be a valid integer)"
+    ]
+    assert patch.upstream == [UpstreamRef.model_validate(UPSTREAM)]
 
 
 @pytest.mark.parametrize("value", ["true", "True", "yes"])
@@ -2434,6 +2469,31 @@ def test_every_list_and_mapping_of_the_format_models_refuses_a_null_entry() -> N
         with pytest.raises(ValidationError) as e:
             TypeAdapter(annotation).validate_python(null_entry)
         assert [(x["loc"], x["type"], x["msg"]) for x in e.value.errors()] == [((loc,), "null_value", NULL_ENTRY)]
+
+
+def null_key_errors(model: Any, name: str) -> List[Tuple[str, str]]:
+    """The errors ``model`` reports at its key ``name`` given null: each one's type and message."""
+    try:
+        model.model_validate({name: None})
+    except ValidationError as e:
+        return [(x["type"], x["msg"]) for x in e.errors() if x["loc"] == (name,)]
+    return []
+
+
+# Every optional key of the format models refuses null, unless null is its documented value, so a new one can't read
+# null as absent.
+def test_every_optional_key_of_the_format_models_refuses_null() -> None:
+    nullable = []
+    for model in format_models():
+        for name, field in model.model_fields.items():
+            if field.is_required():
+                continue
+            if name in model.nullable:
+                nullable.append((model.__name__, name))
+                assert null_key_errors(model, name) == []
+            else:
+                assert null_key_errors(model, name) == [("null_value", NULL_MESSAGE)], (model.__name__, name)
+    assert nullable == [("CodeEntry", "url")]
 
 
 # --- engine ---
@@ -4652,6 +4712,7 @@ def test_collection_file_with_an_unhashable_key_is_skipped(tmp_path: Path, caplo
     [
         pytest.param({"partial_fix": {**CODES["partial_fix"], "level": 1}}, id="level_not_a_string"),
         pytest.param({"partial_fix": {**CODES["partial_fix"], "actions": "upgrade"}}, id="actions_not_a_list"),
+        pytest.param({"partial_fix": {**CODES["partial_fix"], "message": 1}}, id="message_not_a_string"),
         pytest.param(
             {"partial_fix": {k: v for k, v in CODES["partial_fix"].items() if k != "message"}}, id="no_message"
         ),
