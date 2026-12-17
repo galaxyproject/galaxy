@@ -1,8 +1,13 @@
 import logging
 import re
+import time
 import urllib.request
 from contextlib import ExitStack
 from urllib.parse import urlparse
+
+from requests import Session as RequestsSession
+from urllib3.exceptions import InvalidHeader
+from urllib3.util.retry import Retry
 
 from galaxy.files.models import (
     BaseFileSourceConfiguration,
@@ -32,6 +37,11 @@ log = logging.getLogger(__name__)
 # same character set http.client refuses in a request line.
 _DISALLOWED_URL_CHARACTERS = re.compile(r"[\x00-\x20\x7f]")
 
+# Statuses servers use to ask clients to come back later, usually with a ``Retry-After`` header.
+_RETRY_STATUSES = frozenset((429, 503))
+# Seconds before the first retry when the server does not say how long to wait; doubles for each retry, up to
+# http_download_max_retry_after.
+_RETRY_BACKOFF = 1
 # Error bodies up to this size (as sent, before decompression) are read, so a reused connection goes back to
 # the pool; a larger body, or one of unknown length, closes the connection instead of being read.
 _MAX_DRAINED_ERROR_BODY = 64 * 1024
@@ -90,17 +100,7 @@ class HTTPFilesSource(BaseFilesSource[HTTPFileSourceTemplateConfiguration, HTTPF
                 page = stack.enter_context(urllib.request.urlopen(req, timeout=DEFAULT_SOCKET_TIMEOUT))
             else:
                 session = get_reusable_http_session() or stack.enter_context(requests.Session())
-                page = stack.enter_context(
-                    session.get(
-                        source_path,
-                        headers=config.http_headers,
-                        stream=True,
-                        timeout=DEFAULT_SOCKET_TIMEOUT,
-                    )
-                )
-                if not page.ok:
-                    _release_connection(page)
-                page.raise_for_status()
+                page = stack.enter_context(self._get(session, source_path, config))
                 page.raw.decode_content = True
             # Verify url post-redirects is still allowlisted
             final_url = page.geturl() if scheme == "ftp" else page.url
@@ -110,6 +110,60 @@ class HTTPFilesSource(BaseFilesSource[HTTPFileSourceTemplateConfiguration, HTTPF
                 native_path,
                 source_encoding=get_charset_from_http_headers(page.headers),
             )
+
+    def _get(self, session: RequestsSession, url: str, config: HTTPFileSourceConfiguration) -> requests.Response:
+        """Request ``url``, retrying when the server asks to come back later and this process may wait."""
+        attempt = 1
+        while True:
+            page = session.get(url, headers=config.http_headers, stream=True, timeout=DEFAULT_SOCKET_TIMEOUT)
+            if page.ok:
+                return page
+            _release_connection(page)
+            if not self._may_retry(page):
+                page.raise_for_status()
+            # Never wait for, or retry, a URL the allowlist refuses.
+            validate_non_local(page.url, self._allowlist or config.fetch_url_allowlist)
+            time.sleep(self._wait_before_retry(page, attempt))
+            attempt += 1
+
+    def _may_retry(self, page: requests.Response) -> bool:
+        """Whether ``page`` asks to come back later and this process retries: never in a web process."""
+        return (
+            self._file_sources_config.retry_http_downloads
+            and page.status_code in _RETRY_STATUSES
+            and self._file_sources_config.http_download_max_attempts > 1
+        )
+
+    def _wait_before_retry(self, page: requests.Response, attempt: int) -> float:
+        """Seconds to wait before retrying ``page``'s request, or raise if Galaxy should not retry."""
+        max_attempts = self._file_sources_config.http_download_max_attempts
+        max_retry_after = self._file_sources_config.http_download_max_retry_after
+        status = f"{page.status_code} {page.reason}" if page.reason else str(page.status_code)
+        if attempt >= max_attempts:
+            raise requests.exceptions.HTTPError(
+                f"{status}: the server still refused after {max_attempts} attempts", response=page
+            )
+        retry_after = _retry_after_seconds(page)
+        if retry_after is not None and retry_after > max_retry_after:
+            raise requests.exceptions.HTTPError(
+                f"{status}: the server asked to wait {retry_after:.0f} seconds before trying again, "
+                f"longer than Galaxy waits ({max_retry_after} seconds)",
+                response=page,
+            )
+        wait: float
+        if retry_after is None:
+            wait = min(_RETRY_BACKOFF * 2 ** (attempt - 1), max(max_retry_after, 0))
+        else:
+            wait = retry_after
+        log.info(
+            "%s answered %s, retrying in %.0f seconds (attempt %d of %d)",
+            urlparse(page.url).hostname,
+            status,
+            wait,
+            attempt + 1,
+            max_attempts,
+        )
+        return wait
 
     def _write_from(
         self, target_path: str, native_path: str, context: FilesSourceRuntimeContext[HTTPFileSourceConfiguration]
@@ -133,6 +187,17 @@ def _release_connection(page: requests.Response) -> None:
         page.raw.release_conn()
     else:
         page.close()
+
+
+def _retry_after_seconds(response: requests.Response) -> float | None:
+    """Seconds the ``Retry-After`` header (seconds or an HTTP date) asks to wait, ``None`` if missing or invalid."""
+    value = response.headers.get("Retry-After")
+    if value is None:
+        return None
+    try:
+        return Retry().parse_retry_after(value)
+    except InvalidHeader:
+        return None
 
 
 __all__ = ("HTTPFilesSource",)

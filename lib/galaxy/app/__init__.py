@@ -882,7 +882,9 @@ class GalaxyManagerApplication(MinimalManagerApp, MinimalGalaxyApplication):
         # ConfiguredFileSources
         vault_configured = is_vault_configured(self.vault)
         templates = ConfiguredFileSourceTemplates.from_app_config(self.config, vault_configured=vault_configured)
-        file_sources_config: FileSourcePluginsConfig = FileSourcePluginsConfig.from_app_config(self.config)
+        file_sources_config: FileSourcePluginsConfig = FileSourcePluginsConfig.from_app_config(
+            self.config, retry_http_downloads=not self.is_webapp
+        )
         self._register_singleton(FileSourcePluginsConfig, file_sources_config)
         file_source_plugin_loader = FileSourcePluginLoader()
         self._register_singleton(FileSourcePluginLoader, file_source_plugin_loader)

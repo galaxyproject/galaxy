@@ -62,9 +62,14 @@ class FileSourcePluginsConfig(BaseModel):
     ftp_upload_purge: bool = True
     tmp_dir: str | None = None
     listings_expiry_time: int | None = None
+    # Whether the http file source retries rate-limited downloads in this process: never while it may serve web
+    # requests, which waiting would hold for minutes.
+    retry_http_downloads: bool = False
+    http_download_max_attempts: int = 3
+    http_download_max_retry_after: int = 120
 
     @staticmethod
-    def from_app_config(config):
+    def from_app_config(config, retry_http_downloads: bool = False):
         # Formalize what we read in from config to create a more clear interface
         # for this component.
         kwds = {}
@@ -76,6 +81,9 @@ class FileSourcePluginsConfig(BaseModel):
         kwds["ftp_upload_purge"] = config.ftp_upload_purge
         kwds["tmp_dir"] = config.file_source_temp_dir
         kwds["listings_expiry_time"] = config.file_source_listings_expiry_time
+        kwds["retry_http_downloads"] = retry_http_downloads
+        kwds["http_download_max_attempts"] = config.http_download_max_attempts
+        kwds["http_download_max_retry_after"] = config.http_download_max_retry_after
 
         return FileSourcePluginsConfig(**kwds)
 
@@ -89,6 +97,10 @@ class FileSourcePluginsConfig(BaseModel):
             "ftp_upload_purge": self.ftp_upload_purge,
             "tmp_dir": self.tmp_dir,
             "listings_expiry_time": self.listings_expiry_time,
+            # Serialized file sources are rebuilt in jobs and Celery tasks, which never serve web requests.
+            "retry_http_downloads": True,
+            "http_download_max_attempts": self.http_download_max_attempts,
+            "http_download_max_retry_after": self.http_download_max_retry_after,
         }
 
     @staticmethod
@@ -103,6 +115,9 @@ class FileSourcePluginsConfig(BaseModel):
             # Always provided for new jobs, remove in 25.0
             tmp_dir=as_dict.get("tmp_dir"),
             listings_expiry_time=as_dict.get("listings_expiry_time"),
+            retry_http_downloads=as_dict.get("retry_http_downloads", False),
+            http_download_max_attempts=as_dict.get("http_download_max_attempts", 3),
+            http_download_max_retry_after=as_dict.get("http_download_max_retry_after", 120),
         )
 
 

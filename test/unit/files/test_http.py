@@ -1,6 +1,7 @@
 import gzip
 import io
 import os
+import time
 import urllib
 from typing import Any
 from unittest import mock
@@ -11,6 +12,7 @@ import responses
 
 from galaxy import exceptions
 from galaxy.files.models import (
+    FileSourcePluginsConfig,
     FilesSourceOptions,
     PartialFilesSourceProperties,
 )
@@ -19,6 +21,7 @@ from ._util import (
     assert_realizes_contains,
     configured_file_sources,
     realize_to_temp_file,
+    serialize_and_recover,
     user_context_fixture,
 )
 
@@ -301,6 +304,131 @@ def test_file_source_http_percent_encodes_unsafe_query_characters(tmp_path):
 def test_file_source_http_keeps_encoded_url_unchanged(tmp_path):
     test_url = "https://www.elsewhere.org/a%20b%2Fc.txt?q=%22x%22&t=00%3A00"
     assert _realize_capturing_request_url(test_url, tmp_path) == test_url
+
+
+RATE_LIMITED_URL = "https://www.elsewhere.org/rate-limited.txt"
+
+
+@pytest.fixture
+def sleeps(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """Record the waits between retries instead of sleeping."""
+    recorded: list[float] = []
+    monkeypatch.setattr(time, "sleep", recorded.append)
+    return recorded
+
+
+def _realize_retrying(url: str, **retry_options) -> str:
+    """Download ``url`` as a job or Celery task would, which retry rate-limited requests."""
+    plugins_config = FileSourcePluginsConfig(retry_http_downloads=True, **retry_options)
+    file_sources = configured_file_sources(FILE_SOURCES_CONF, plugins_config)
+    return realize_to_temp_file(file_sources, url, user_context=user_context_fixture())
+
+
+@pytest.mark.parametrize(
+    ("retry_after", "expected_sleeps"),
+    (
+        pytest.param("60", [60], id="seconds"),
+        pytest.param("Wed, 21 Oct 2015 07:28:00 GMT", [0], id="past-date"),
+        pytest.param("soon", [1], id="invalid"),
+    ),
+)
+@pytest.mark.usefixtures("fake_public_dns")
+@responses.activate
+def test_file_source_http_waits_retry_after_then_retries(retry_after, expected_sleeps, sleeps):
+    responses.add(responses.GET, RATE_LIMITED_URL, status=429, headers={"Retry-After": retry_after})
+    responses.add(responses.GET, RATE_LIMITED_URL, body="finally")
+
+    assert _realize_retrying(RATE_LIMITED_URL) == "finally"
+    assert sleeps == expected_sleeps
+
+
+@pytest.mark.usefixtures("fake_public_dns")
+@responses.activate
+def test_file_source_http_backoff_doubles_up_to_max_retry_after_when_header_missing(sleeps):
+    for _ in range(3):
+        responses.add(responses.GET, RATE_LIMITED_URL, status=503)
+    responses.add(responses.GET, RATE_LIMITED_URL, body="finally")
+
+    assert (
+        _realize_retrying(RATE_LIMITED_URL, http_download_max_attempts=4, http_download_max_retry_after=3) == "finally"
+    )
+    assert sleeps == [1, 2, 3]
+
+
+@pytest.mark.usefixtures("fake_public_dns")
+@responses.activate
+def test_file_source_http_gives_up_after_max_attempts(sleeps):
+    responses.add(responses.GET, RATE_LIMITED_URL, status=429, headers={"Retry-After": "5"})
+
+    with pytest.raises(requests.HTTPError) as error:
+        _realize_retrying(RATE_LIMITED_URL, http_download_max_attempts=4)
+
+    assert str(error.value) == "429 Too Many Requests: the server still refused after 4 attempts"
+    assert len(responses.calls) == 4
+    assert sleeps == [5, 5, 5]
+
+
+@pytest.mark.usefixtures("fake_public_dns")
+@responses.activate
+def test_file_source_http_fails_right_away_when_retry_after_is_too_long(sleeps):
+    responses.add(responses.GET, RATE_LIMITED_URL, status=429, headers={"Retry-After": "60"})
+
+    with pytest.raises(requests.HTTPError) as error:
+        _realize_retrying(RATE_LIMITED_URL, http_download_max_retry_after=30)
+
+    assert str(error.value) == (
+        "429 Too Many Requests: the server asked to wait 60 seconds before trying again, "
+        "longer than Galaxy waits (30 seconds)"
+    )
+    assert len(responses.calls) == 1
+    assert sleeps == []
+
+
+@pytest.mark.usefixtures("fake_public_dns")
+@responses.activate
+@pytest.mark.parametrize(
+    "plugins_config",
+    (
+        pytest.param(FileSourcePluginsConfig(retry_http_downloads=False), id="web-process"),
+        pytest.param(FileSourcePluginsConfig(retry_http_downloads=True, http_download_max_attempts=1), id="disabled"),
+    ),
+)
+def test_file_source_http_does_not_retry_in_web_process_or_when_disabled(plugins_config, sleeps):
+    responses.add(responses.GET, RATE_LIMITED_URL, status=429, headers={"Retry-After": "1"})
+    file_sources = configured_file_sources(FILE_SOURCES_CONF, plugins_config)
+
+    with pytest.raises(requests.HTTPError, match="429 Client Error"):
+        realize_to_temp_file(file_sources, RATE_LIMITED_URL, user_context=user_context_fixture())
+
+    assert len(responses.calls) == 1
+    assert sleeps == []
+
+
+@pytest.mark.usefixtures("fake_public_dns")
+@responses.activate
+def test_file_source_http_retries_in_jobs_queued_by_a_web_process(sleeps):
+    responses.add(responses.GET, RATE_LIMITED_URL, status=429, headers={"Retry-After": "1"})
+    responses.add(responses.GET, RATE_LIMITED_URL, body="finally")
+    web_process_sources = configured_file_sources(
+        FILE_SOURCES_CONF, FileSourcePluginsConfig(retry_http_downloads=False)
+    )
+    user_context = user_context_fixture()
+    job_sources = serialize_and_recover(web_process_sources, user_context)
+
+    assert realize_to_temp_file(job_sources, RATE_LIMITED_URL, user_context=user_context) == "finally"
+    assert sleeps == [1]
+
+
+@responses.activate
+def test_file_source_http_does_not_retry_redirect_target_outside_allowlist(sleeps):
+    private_url = "http://127.0.0.1/private"
+    responses.add(responses.GET, RATE_LIMITED_URL, status=302, headers={"Location": private_url})
+    responses.add(responses.GET, private_url, status=429, headers={"Retry-After": "1"})
+
+    with pytest.raises(exceptions.ConfigDoesNotAllowException):
+        _realize_retrying(RATE_LIMITED_URL)
+
+    assert sleeps == []
 
 
 class _CountingBody(io.BytesIO):
