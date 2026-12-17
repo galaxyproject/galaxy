@@ -293,10 +293,12 @@ class RecordingHttpServer:
         status: int = 200,
         content_type: str = "application/octet-stream",
         request_method: str = "GET",
+        response_headers: dict[str, str] | None = None,
     ) -> None:
         encoded_body = body.encode() if isinstance(body, str) else body
+        headers = {"Content-Type": content_type, **(response_headers or {})}
         self._handler_class.routes[path] = Route(
-            status=status, body=encoded_body, headers={"Content-Type": content_type}, method=request_method
+            status=status, body=encoded_body, headers=headers, method=request_method
         )
 
     def add_json_route(self, path: str, data: Any, *, status: int = 200, request_method: str = "GET") -> None:
