@@ -986,10 +986,12 @@ galaxy:
   # https://galaxyproject.github.io/tool-patches/#/docs/format).
   #tool_patch_reproducibility: ordinary_inputs
 
-  # Apply tool patches that change a tool's requirements (packages or
-  # containers). When false, such patches are reported as advisories and
-  # not applied.
-  #tool_patch_requirement_changes: true
+  # Apply tool patches that change a tool's dependencies: the packages
+  # and containers a tool runs with (the `requirement` and `container`
+  # elements of its `requirements`). Its `resource` and `credentials`
+  # elements are not dependencies. When false, such patches are reported
+  # as advisories and not applied.
+  #tool_patch_dependency_changes: true
 
   # Set this to true to attempt to resolve bio.tools metadata for tools
   # for tool not resovled via biotools_content_directory.

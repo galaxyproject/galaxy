@@ -10,7 +10,7 @@ from typing import (
 from .model import CodeEntry
 
 REPRODUCIBILITY_ABOVE_CAP = "reproducibility_above_cap"
-REQUIREMENT_CHANGES_DISABLED = "requirement_changes_disabled"
+DEPENDENCY_CHANGES_DISABLED = "dependency_changes_disabled"
 REVISION_MISMATCH = "revision_mismatch"
 
 GENERATED_CODES: Dict[str, CodeEntry] = {
@@ -22,12 +22,12 @@ GENERATED_CODES: Dict[str, CodeEntry] = {
             "tool_patch_reproducibility, so it was not applied. Raise the cap to apply it."
         ),
     ),
-    REQUIREMENT_CHANGES_DISABLED: CodeEntry(
+    DEPENDENCY_CHANGES_DISABLED: CodeEntry(
         level="must_fix",
         actions=["enable_policy"],
         message=(
-            "A patch exists but changes this tool's requirements, and this site sets "
-            "tool_patch_requirement_changes to false, so it was not applied."
+            "A patch exists but changes this tool's dependencies, and this site sets "
+            "tool_patch_dependency_changes to false, so it was not applied."
         ),
     ),
     REVISION_MISMATCH: CodeEntry(

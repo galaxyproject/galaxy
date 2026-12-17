@@ -39,16 +39,19 @@ from galaxy.tool_util.parser.interface import ToolSource
 from galaxy.tool_util.parser.xml import XmlToolSource
 from galaxy.tool_util.patches import (
     checks as patch_checks,
+    codes as patch_codes,
     collection as patch_collection,
     database as patch_database,
     engine as patch_engine,
     load_tool_patch_database,
+    model as patch_model,
     patches_as_dicts,
     PatchState,
     ToolPatchCollectionsSummary,
     ToolPatchDatabase,
     ToolPatchInfo,
     UpstreamInfo,
+    xmlutil as patch_xmlutil,
 )
 from galaxy.tool_util.patches.checks import (
     check_passes,
@@ -74,7 +77,7 @@ from galaxy.tool_util.patches.model import (
     FormatModel,
     NULL_MESSAGE,
     NULL_REQUIRED_MESSAGE,
-    op_touches_requirements,
+    op_touches_dependencies,
     PatchCheck,
     PatchFile,
     PatchOp,
@@ -95,7 +98,7 @@ from galaxy.tool_util.patches.xmlutil import (
     selector_has_whitespace_outside_quotes,
     selector_is_valid,
     selector_outside_quotes,
-    selector_reaches_requirements,
+    selector_reaches_dependencies,
     selector_tags,
     selector_uses_not_equal,
     selects_root,
@@ -306,9 +309,9 @@ PROVENANCE = {"authored_against": {"repo": "owner1/tools", "commit": "0123456"},
                 },
                 reproducibility="ordinary_inputs",
             ),
-            id="requirements_op_without_flag",
+            id="dependencies_op_without_flag",
         ),
-        pytest.param(security_doc(QUOTE_LABEL, changes_requirements=True), id="flag_without_requirements_op"),
+        pytest.param(security_doc(QUOTE_LABEL, changes_dependencies=True), id="flag_without_dependencies_op"),
         pytest.param({k: v for k, v in security_doc(QUOTE_LABEL).items() if k != "kind"}, id="missing_kind"),
         pytest.param(security_doc(QUOTE_LABEL, kind="other"), id="unknown_kind"),
         pytest.param(security_doc(QUOTE_LABEL, format_version=2), id="format_version"),
@@ -347,7 +350,7 @@ PROVENANCE = {"authored_against": {"repo": "owner1/tools", "commit": "0123456"},
                 reproducibility=None,
                 reproducibility_doc=None,
                 advisory=ADVISORY,
-                changes_requirements=False,
+                changes_dependencies=False,
             ),
             id="advisory_only_with_explicit_false_flag",
         ),
@@ -435,7 +438,7 @@ PROVENANCE = {"authored_against": {"repo": "owner1/tools", "commit": "0123456"},
                 galaxy_change=GALAXY_CHANGE,
                 upstream=[],
             ),
-            id="mixed_compat_op_touches_requirements",
+            id="mixed_compat_op_touches_dependencies",
         ),
     ],
 )
@@ -1273,7 +1276,7 @@ def test_selector_uses_not_equal(selector: str, expected: bool) -> None:
 
 
 # Selectors whose steps clearly reach, or clearly don't reach, a requirements, requirement or container element.
-SELECTORS_REACHING_REQUIREMENTS = [
+SELECTORS_REACHING_DEPENDENCIES = [
     "requirements",
     "requirements/requirement",
     "requirements/container",
@@ -1308,7 +1311,7 @@ SELECTORS_REACHING_REQUIREMENTS = [
     ".//node()",
     "command/@x",
 ]
-SELECTORS_NOT_REACHING_REQUIREMENTS = [
+SELECTORS_NOT_REACHING_DEPENDENCIES = [
     "command",
     "inputs/param[@name='label']",
     ".//param/sanitizer/valid",
@@ -1347,12 +1350,12 @@ SELECTORS_NOT_REACHING_REQUIREMENTS = [
 @pytest.mark.parametrize(
     "selector,expected",
     [
-        *[pytest.param(s, True, id=f"reaches:{s}") for s in SELECTORS_REACHING_REQUIREMENTS],
-        *[pytest.param(s, False, id=f"doesnt_reach:{s}") for s in SELECTORS_NOT_REACHING_REQUIREMENTS],
+        *[pytest.param(s, True, id=f"reaches:{s}") for s in SELECTORS_REACHING_DEPENDENCIES],
+        *[pytest.param(s, False, id=f"doesnt_reach:{s}") for s in SELECTORS_NOT_REACHING_DEPENDENCIES],
     ],
 )
-def test_selector_reaching_requirements(selector: str, expected: bool) -> None:
-    assert selector_reaches_requirements(selector) is expected
+def test_selector_reaching_dependencies(selector: str, expected: bool) -> None:
+    assert selector_reaches_dependencies(selector) is expected
 
 
 REQUIREMENTS_TOOL = """<tool id="t" name="t" version="1">
@@ -1370,34 +1373,35 @@ REQUIREMENTS_TOOL = """<tool id="t" name="t" version="1">
 </tool>"""
 
 
-def selects_a_requirement_element(selector: str) -> bool:
+def selects_a_dependency_element(selector: str) -> bool:
     tool = etree.fromstring(REQUIREMENTS_TOOL)
     requirements = tool.find("requirements")
     assert requirements is not None
-    # a package or container requirement, or the requirements element holding them (resource requirements don't count)
+    # a dependency: a package or container requirement, or the requirements element holding them (not resource or
+    # credentials elements)
     return any(
         e is requirements or (e.getparent() is requirements and e.tag in ("requirement", "container"))
         for e in find(tool, selector)
     )
 
 
-@pytest.mark.parametrize("selector", SELECTORS_REACHING_REQUIREMENTS + SELECTORS_NOT_REACHING_REQUIREMENTS)
-def test_selector_reaching_requirements_agrees_with_lxml(selector: str) -> None:
+@pytest.mark.parametrize("selector", SELECTORS_REACHING_DEPENDENCIES + SELECTORS_NOT_REACHING_DEPENDENCIES)
+def test_selector_reaching_dependencies_agrees_with_lxml(selector: str) -> None:
     if not selector_is_valid(selector):
         pytest.skip("lxml refuses the selector")
-    if selects_a_requirement_element(selector):
-        assert selector_reaches_requirements(selector)
+    if selects_a_dependency_element(selector):
+        assert selector_reaches_dependencies(selector)
 
 
-def test_selector_reaching_requirements_never_misses_what_lxml_selects() -> None:
+def test_selector_reaching_dependencies_never_misses_what_lxml_selects() -> None:
     steps = ["requirements", "requirement", "container", "resource", "inputs", "param", "when", "*", ".", ".."]
     checked = 0
     for n in (1, 2, 3, 4):
         for parts in itertools.product(steps, repeat=n):
             for separators in itertools.product(["/", "//"], repeat=n - 1):
                 selector = parts[0] + "".join(sep + part for sep, part in zip(separators, parts[1:]))
-                if selector_is_valid(selector) and selects_a_requirement_element(selector):
-                    assert selector_reaches_requirements(selector), selector
+                if selector_is_valid(selector) and selects_a_dependency_element(selector):
+                    assert selector_reaches_dependencies(selector), selector
                     checked += 1
     assert checked > 500
 
@@ -1431,8 +1435,8 @@ def test_selector_reaching_requirements_never_misses_what_lxml_selects() -> None
         ),
     ],
 )
-def test_op_touches_requirements(op: Dict[str, Any], expected: bool) -> None:
-    assert op_touches_requirements(PatchOp.model_validate(op).body) is expected
+def test_op_touches_dependencies(op: Dict[str, Any], expected: bool) -> None:
+    assert op_touches_dependencies(PatchOp.model_validate(op).body) is expected
 
 
 @pytest.mark.parametrize(
@@ -1807,9 +1811,9 @@ def test_unknown_key_in_an_op_rejects_a_file_that_also_has_unknown_metadata(doc:
                     }
                 },
                 reproducibility="ordinary_inputs",
-                changes_requirements=True,
+                changes_dependencies=True,
             ),
-            id="requirements",
+            id="dependencies",
         ),
         pytest.param(
             security_doc(
@@ -1941,8 +1945,8 @@ GALAXY_CHANGE_FILE = compat_doc(QUOTE_LABEL)
         pytest.param(ADVISORY_FILE, ("kind",), b"security", id="kind_bytes"),
         pytest.param(ADVISORY_FILE, ("reproducibility",), 1, id="reproducibility_int"),
         pytest.param(ADVISORY_FILE, ("reproducibility_doc",), 1, id="reproducibility_doc_int"),
-        pytest.param(ADVISORY_FILE, ("changes_requirements",), 1, id="changes_requirements_int"),
-        pytest.param(ADVISORY_FILE, ("changes_requirements",), "true", id="changes_requirements_string"),
+        pytest.param(ADVISORY_FILE, ("changes_dependencies",), 1, id="changes_dependencies_int"),
+        pytest.param(ADVISORY_FILE, ("changes_dependencies",), "true", id="changes_dependencies_string"),
         pytest.param(ADVISORY_FILE, ("ops", 0, "kind"), True, id="op_kind_bool"),
         pytest.param(ADVISORY_FILE, ("ops", 0, "replace_text", "path"), 1, id="op_path_int"),
         pytest.param(ADVISORY_FILE, ("advisory", "vulnerable"), 0, id="vulnerable_zero"),
@@ -2145,7 +2149,7 @@ OPTIONAL_KEYS = [
     pytest.param(ADVISORY_FILE, ("galaxy_change",), id="galaxy_change"),
     pytest.param(ADVISORY_FILE, ("upstream",), id="upstream"),
     pytest.param(ADVISORY_FILE, ("reproducibility_reason",), id="reproducibility_reason"),
-    pytest.param(ADVISORY_FILE, ("changes_requirements",), id="changes_requirements"),
+    pytest.param(ADVISORY_FILE, ("changes_dependencies",), id="changes_dependencies"),
     pytest.param(ADVISORY_FILE, ("fixes",), id="fixes"),
     pytest.param(ADVISORY_FILE, ("script_sha256",), id="script_sha256"),
     pytest.param(ADVISORY_FILE, ("checks",), id="checks"),
@@ -4123,27 +4127,27 @@ def test_reproducibility_cap_demotes_to_advisory(tmp_path: Path, probe: XmlToolS
 
 @pytest.mark.parametrize("enabled", [False, True])
 @pytest.mark.parametrize("path", ["requirements/requirement", "requirements/*", "*/requirement"])
-def test_requirement_changes_policy(tmp_path: Path, enabled: bool, path: str) -> None:
+def test_dependency_changes_policy(tmp_path: Path, enabled: bool, path: str) -> None:
     tool = write_tool(tmp_path / "req.xml", REQUIREMENT_TOOL)
     op = {"replace_element": {**REQUIREMENT_OP["replace_element"], "path": path}}
-    doc = security_doc(op, reproducibility="ordinary_inputs", changes_requirements=True)
-    db = load_db(write_collection(tmp_path / "c", {LOCAL_PROBE: doc}), requirement_changes=enabled)
+    doc = security_doc(op, reproducibility="ordinary_inputs", changes_dependencies=True)
+    db = load_db(write_collection(tmp_path / "c", {LOCAL_PROBE: doc}), dependency_changes=enabled)
     result = db.apply_patches(tool)
     (state,) = patch_states(result)
     if enabled:
-        assert state.state == "applied" and state.changes_requirements
+        assert state.state == "applied" and state.changes_dependencies
         assert 'version="1.1"' in result.to_string()
     else:
         assert result is tool
         assert state.state == "advisory" and state.advisory is not None
-        assert state.advisory.code == "requirement_changes_disabled"
+        assert state.advisory.code == "dependency_changes_disabled"
 
 
 CONTAINER_TYPE_TOOL = PROBE_TOOL.replace(
     '<param name="c" type="integer" value="3"/>',
     '<param name="c" type="integer" value="3"/>\n        <param name="container_type" type="text" value="docker"/>',
 )
-# an op on a parameter whose name holds the word: it doesn't change the tool's requirements
+# an op on a parameter whose name holds a dependency tag: it doesn't change the tool's dependencies
 CONTAINER_TYPE_OP = {
     "replace_element": {
         "path": "inputs/param[@name='container_type']",
@@ -4154,20 +4158,18 @@ CONTAINER_TYPE_OP = {
 }
 
 
-def test_a_selector_naming_requirements_in_a_predicate_doesnt_change_them(tmp_path: Path) -> None:
+def test_a_selector_naming_a_dependency_tag_in_a_predicate_doesnt_change_dependencies(tmp_path: Path) -> None:
     tool = write_tool(tmp_path / "container_type.xml", CONTAINER_TYPE_TOOL)
     doc = security_doc(CONTAINER_TYPE_OP)
-    # the site's refusal of requirement changes doesn't hold it back
-    result = load_db(write_collection(tmp_path / "c", {LOCAL_PROBE: doc}), requirement_changes=False).apply_patches(
-        tool
-    )
+    # the site's refusal of dependency changes doesn't hold it back
+    result = load_db(write_collection(tmp_path / "c", {LOCAL_PROBE: doc}), dependency_changes=False).apply_patches(tool)
     (state,) = patch_states(result)
-    assert (state.state, state.changes_requirements) == ("applied", False)
-    with pytest.raises(ValidationError, match="changes_requirements must be False for these ops"):
-        PatchFile.model_validate(security_doc(CONTAINER_TYPE_OP, changes_requirements=True))
+    assert (state.state, state.changes_dependencies) == ("applied", False)
+    with pytest.raises(ValidationError, match="changes_dependencies must be False for these ops"):
+        PatchFile.model_validate(security_doc(CONTAINER_TYPE_OP, changes_dependencies=True))
 
 
-def test_a_mixed_file_compat_op_may_name_requirements_in_a_predicate() -> None:
+def test_a_mixed_file_compat_op_may_name_a_dependency_tag_in_a_predicate() -> None:
     PatchFile.model_validate(
         security_doc(
             {**QUOTE_LABEL, "kind": "security"},
@@ -4180,10 +4182,10 @@ def test_a_mixed_file_compat_op_may_name_requirements_in_a_predicate() -> None:
     )
 
 
-def test_requirement_changes_apply_by_default(tmp_path: Path) -> None:
-    # Matches the tool_patch_requirement_changes default in Galaxy's config schema.
+def test_dependency_changes_apply_by_default(tmp_path: Path) -> None:
+    # Matches the tool_patch_dependency_changes default in Galaxy's config schema.
     tool = write_tool(tmp_path / "req.xml", REQUIREMENT_TOOL)
-    doc = security_doc(REQUIREMENT_OP, reproducibility="ordinary_inputs", changes_requirements=True)
+    doc = security_doc(REQUIREMENT_OP, reproducibility="ordinary_inputs", changes_dependencies=True)
     root = write_collection(tmp_path / "c", {LOCAL_PROBE: doc})
     for db in (load_db(root), ToolPatchDatabase([patch_collection.PatchCollection(str(root))])):
         assert [s.state for s in patch_states(db.apply_patches(tool))] == ["applied"]
@@ -4194,12 +4196,12 @@ def test_requirement_changes_apply_by_default(tmp_path: Path) -> None:
     [
         pytest.param(
             security_doc(REQUIREMENT_OP, reproducibility="ordinary_inputs"),
-            "changes_requirements must be True for these ops",
+            "changes_dependencies must be True for these ops",
             id="op_without_flag",
         ),
         pytest.param(
-            security_doc(QUOTE_LABEL, changes_requirements=True),
-            "changes_requirements must be False for these ops",
+            security_doc(QUOTE_LABEL, changes_dependencies=True),
+            "changes_dependencies must be False for these ops",
             id="flag_without_op",
         ),
         pytest.param(
@@ -4211,54 +4213,125 @@ def test_requirement_changes_apply_by_default(tmp_path: Path) -> None:
                 galaxy_change=GALAXY_CHANGE,
                 upstream=[],
             ),
-            "compat ops in a mixed file can't touch requirements",
+            "compat ops in a mixed file can't touch dependencies",
             id="mixed_compat_op",
         ),
         pytest.param(
             security_doc(
-                ops=None, reproducibility=None, reproducibility_doc=None, advisory=ADVISORY, changes_requirements=False
+                ops=None, reproducibility=None, reproducibility_doc=None, advisory=ADVISORY, changes_dependencies=False
             ),
-            "an advisory-only file can't carry ['changes_requirements']",
+            "an advisory-only file can't carry ['changes_dependencies']",
             id="advisory_only",
         ),
     ],
 )
-def test_requirement_rules_name_the_flag(doc: Dict[str, Any], message: str) -> None:
+def test_dependency_rules_name_the_flag(doc: Dict[str, Any], message: str) -> None:
     with pytest.raises(ValidationError, match=re.escape(message)):
         PatchFile.model_validate(doc)
 
 
-def test_requirement_changes_disabled_advisory_message_and_log(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
+def test_dependency_changes_disabled_advisory_message_and_log(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     tool = write_tool(tmp_path / "req.xml", REQUIREMENT_TOOL)
-    doc = security_doc(REQUIREMENT_OP, reproducibility="ordinary_inputs", changes_requirements=True)
-    db = load_db(write_collection(tmp_path / "c", {LOCAL_PROBE: doc}), requirement_changes=False)
+    doc = security_doc(REQUIREMENT_OP, reproducibility="ordinary_inputs", changes_dependencies=True)
+    db = load_db(write_collection(tmp_path / "c", {LOCAL_PROBE: doc}), dependency_changes=False)
     with caplog.at_level(logging.WARNING, logger="galaxy.tool_util.patches"):
         (state,) = patch_states(db.apply_patches(tool))
     assert state.advisory is not None
     assert (state.advisory.code, state.advisory.level, state.advisory.action) == (
-        "requirement_changes_disabled",
+        "dependency_changes_disabled",
         "must_fix",
         "enable_policy",
     )
     assert state.advisory.message == (
-        "A patch exists but changes this tool's requirements, and this site sets "
-        "tool_patch_requirement_changes to false, so it was not applied."
+        "A patch exists but changes this tool's dependencies, and this site sets "
+        "tool_patch_dependency_changes to false, so it was not applied."
     )
-    logged = "tool patches: _local/patch_probe/1.0+galaxy0 security advisory requirement_changes_disabled from "
+    logged = "tool patches: _local/patch_probe/1.0+galaxy0 security advisory dependency_changes_disabled from "
     assert any(r.getMessage().startswith(logged) for r in caplog.records)
 
 
-def test_the_requirement_policy_is_in_the_states_and_summary(tmp_path: Path) -> None:
+def test_the_dependency_policy_is_in_the_states_and_summary(tmp_path: Path) -> None:
     tool = write_tool(tmp_path / "req.xml", REQUIREMENT_TOOL)
-    doc = security_doc(REQUIREMENT_OP, reproducibility="ordinary_inputs", changes_requirements=True)
+    doc = security_doc(REQUIREMENT_OP, reproducibility="ordinary_inputs", changes_dependencies=True)
     root = write_collection(tmp_path / "c", {LOCAL_PROBE: doc})
     (as_dict,) = patches_as_dicts(load_db(root).apply_patches(tool).patch_state) or []
-    assert (as_dict["state"], as_dict["changes_requirements"]) == ("applied", True)
+    assert (as_dict["state"], as_dict["changes_dependencies"]) == ("applied", True)
     for enabled in (True, False):
-        summary = load_db(root, requirement_changes=enabled).collections_summary().model_dump(mode="json")
-        assert summary["policy"] == {"reproducibility": "ordinary_inputs", "requirement_changes": enabled}
+        summary = load_db(root, dependency_changes=enabled).collections_summary().model_dump(mode="json")
+        assert summary["policy"] == {"reproducibility": "ordinary_inputs", "dependency_changes": enabled}
+
+
+# "requirements" in the sense of dependencies was renamed with no aliases: nothing with the old names was released.
+@pytest.mark.parametrize(
+    "module,name",
+    [
+        pytest.param(patch_model, "op_touches_requirements", id="op_touches_requirements"),
+        pytest.param(patch_xmlutil, "selector_reaches_requirements", id="selector_reaches_requirements"),
+        pytest.param(patch_xmlutil, "fragment_touches_requirements", id="fragment_touches_requirements"),
+        pytest.param(patch_xmlutil, "REQUIREMENT_TAGS", id="REQUIREMENT_TAGS"),
+        pytest.param(patch_codes, "REQUIREMENT_CHANGES_DISABLED", id="REQUIREMENT_CHANGES_DISABLED"),
+    ],
+)
+def test_the_old_requirement_names_are_gone(module: Any, name: str) -> None:
+    assert not hasattr(module, name)
+
+
+def test_the_old_requirement_fields_and_code_are_gone() -> None:
+    assert "changes_requirements" not in patch_model.PatchFile.model_fields
+    assert "changes_requirements" not in patch_model.PatchState.model_fields
+    assert set(patch_model.PatchPolicy.model_fields) == {"reproducibility", "dependency_changes"}
+    assert set(patch_codes.GENERATED_CODES) == {
+        "reproducibility_above_cap",
+        "dependency_changes_disabled",
+        "revision_mismatch",
+    }
+
+
+def test_the_old_policy_name_is_not_read() -> None:
+    # like any pydantic model by default, the policy ignores a key it doesn't have; the loader has no such keyword
+    assert patch_model.PatchPolicy.model_validate({"requirement_changes": False}).dependency_changes is True
+    with pytest.raises(TypeError, match="requirement_changes"):
+        load_tool_patch_database([], requirement_changes=False)  # type: ignore[call-arg]
+
+
+# A patch file's changes_requirements is a key this Galaxy doesn't know: ignored and named like any other, so
+# changes_dependencies reads False and the file's rules decide.
+def test_the_old_flag_on_ops_that_change_dependencies_rejects_the_file(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    doc = security_doc(REQUIREMENT_OP, reproducibility="ordinary_inputs", changes_requirements=True)
+    with pytest.raises(ValidationError, match=re.escape("changes_dependencies must be True for these ops")):
+        PatchFile.model_validate(doc)
+    db = load_db(write_collection(tmp_path / "c", {LOCAL_PROBE: doc}))
+    with caplog.at_level(logging.ERROR, logger="galaxy.tool_util.patches"):
+        patched = db.apply_patches(write_tool(tmp_path / "req.xml", REQUIREMENT_TOOL))
+    assert states_of(patched) == []
+    (error,) = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
+    assert "is invalid, skipped" in error and "changes_dependencies must be True for these ops" in error
+
+
+@pytest.mark.parametrize(
+    "doc",
+    [
+        pytest.param(security_doc(QUOTE_LABEL, changes_requirements=True), id="true_on_other_ops"),
+        pytest.param(security_doc(QUOTE_LABEL, changes_requirements=False), id="false_on_other_ops"),
+        pytest.param(
+            security_doc(
+                ops=None, reproducibility=None, reproducibility_doc=None, advisory=ADVISORY, changes_requirements=False
+            ),
+            id="advisory_only",
+        ),
+    ],
+)
+def test_the_old_flag_is_otherwise_ignored_and_named(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, doc: Dict[str, Any]
+) -> None:
+    patch = PatchFile.model_validate(doc)
+    assert (patch.changes_dependencies, patch.ignored) == (False, ["changes_requirements"])
+    db = load_db(write_collection(tmp_path / "c", {LOCAL_PROBE: doc}))
+    with caplog.at_level(logging.WARNING, logger="galaxy.tool_util.patches"):
+        db.apply_patches(write_tool(tmp_path / "probe.xml"))
+    assert ignored_warnings(caplog) == [("WARNING", ignored_line(f"patches/{LOCAL_PROBE}", "changes_requirements"))]
 
 
 def test_policy_and_series_change_the_digest(tmp_path: Path) -> None:
@@ -4266,7 +4339,7 @@ def test_policy_and_series_change_the_digest(tmp_path: Path) -> None:
     configs: List[Dict[str, Any]] = [
         {},
         {"reproducibility": "rejects_inputs"},
-        {"requirement_changes": False},
+        {"dependency_changes": False},
         {"galaxy_series": "26.1"},
     ]
     digests = {load_db(root, **config).digest_for(LOCAL_KEY) for config in configs}
@@ -5703,7 +5776,7 @@ def test_failing_checks_give_an_exposed_state(tmp_path: Path, probe: XmlToolSour
         ],
         "reproducibility": "unusual_inputs",
         "reproducibility_doc": DOC,
-        "changes_requirements": False,
+        "changes_dependencies": False,
         "advisory": None,
         "detail": None,
         "shadowed": [],

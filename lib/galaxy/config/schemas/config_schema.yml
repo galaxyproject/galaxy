@@ -949,13 +949,15 @@ mapping:
           patch file declares its level in its `reproducibility` field (see
           https://galaxyproject.github.io/tool-patches/#/docs/format).
 
-      tool_patch_requirement_changes:
+      tool_patch_dependency_changes:
         type: bool
         default: true
         required: false
         desc: |
-          Apply tool patches that change a tool's requirements (packages or
-          containers). When false, such patches are reported as advisories and not
+          Apply tool patches that change a tool's dependencies: the packages and
+          containers a tool runs with (the `requirement` and `container` elements of
+          its `requirements`). Its `resource` and `credentials` elements are not
+          dependencies. When false, such patches are reported as advisories and not
           applied.
 
       biotools_use_api:

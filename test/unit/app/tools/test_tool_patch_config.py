@@ -1,3 +1,4 @@
+import logging
 import os
 from pathlib import Path
 from typing import (
@@ -20,7 +21,7 @@ class _Config:
         self.config_dir = str(config_dir)
         self.tool_patch_paths = paths
         self.tool_patch_reproducibility = "ordinary_inputs"
-        self.tool_patch_requirement_changes = True
+        self.tool_patch_dependency_changes = True
 
 
 def config_for(config_dir: Path, paths: list[str]) -> GalaxyAppConfiguration:
@@ -59,13 +60,28 @@ def test_the_database_cache_keys_by_resolved_paths(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("enabled", [None, True, False])
-def test_the_requirement_changes_option_sets_the_policy(tmp_path: Path, enabled: Optional[bool]) -> None:
+def test_the_dependency_changes_option_sets_the_policy(tmp_path: Path, enabled: Optional[bool]) -> None:
     root = write_collection(tmp_path / "tool-patches", {}, name="site")
-    options = {} if enabled is None else {"tool_patch_requirement_changes": enabled}
+    options = {} if enabled is None else {"tool_patch_dependency_changes": enabled}
     config = GalaxyAppConfiguration(override_tempdir=False, tool_patch_paths=[str(root)], **options)
 
     db = tool_patch_database_from_config(config)
 
     assert db is not None
-    # the schema's default applies requirement changes
-    assert db.policy.requirement_changes is (enabled is not False)
+    # the schema's default applies dependency changes
+    assert db.policy.dependency_changes is (enabled is not False)
+
+
+def test_the_old_requirement_changes_option_is_ignored(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    # Galaxy reads no option outside its schema: it sets no attribute for it and logs nothing about it
+    root = write_collection(tmp_path / "tool-patches", {}, name="site")
+    with caplog.at_level(logging.DEBUG):
+        config = GalaxyAppConfiguration(
+            override_tempdir=False, tool_patch_paths=[str(root)], tool_patch_requirement_changes=False
+        )
+
+    assert not any("tool_patch_requirement_changes" in r.getMessage() for r in caplog.records)
+    assert "tool_patch_requirement_changes" not in config.schema.app_schema
+    assert not hasattr(config, "tool_patch_requirement_changes")
+    db = tool_patch_database_from_config(config)
+    assert db is not None and db.policy.dependency_changes is True

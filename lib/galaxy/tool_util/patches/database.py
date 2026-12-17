@@ -36,10 +36,10 @@ from galaxy.tool_util.parser.xml import XmlToolSource
 from galaxy.util import ElementTree
 from .checks import failed_checks
 from .codes import (
+    DEPENDENCY_CHANGES_DISABLED,
     GENERATED_CODES,
     render_message,
     REPRODUCIBILITY_ABOVE_CAP,
-    REQUIREMENT_CHANGES_DISABLED,
     REVISION_MISMATCH,
 )
 from .collection import (
@@ -75,7 +75,7 @@ from .model import (
     CollectionSummary,
     level_index,
     NEEDED_FROM_PATTERN,
-    op_touches_requirements,
+    op_touches_dependencies,
     PatchCheck,
     PatchFile,
     PatchPolicy,
@@ -292,7 +292,7 @@ class ToolPatchDatabase:
     # --- digests and summaries ---
 
     def _policy_bytes(self) -> bytes:
-        parts = (ENGINE_VERSION, self.policy.reproducibility, self.policy.requirement_changes, self.galaxy_series or "")
+        parts = (ENGINE_VERSION, self.policy.reproducibility, self.policy.dependency_changes, self.galaxy_series or "")
         return "\0".join(map(str, parts)).encode()
 
     def digest_for(
@@ -716,7 +716,7 @@ class ToolPatchDatabase:
             "upstream": upstream,
             "reproducibility": patch.reproducibility,
             "reproducibility_doc": patch.reproducibility_doc,
-            "changes_requirements": patch.changes_requirements,
+            "changes_dependencies": patch.changes_dependencies,
         }
 
     def _demotion(self, patch: PatchFile, unit: PatchUnit) -> Optional[str]:
@@ -726,9 +726,9 @@ class ToolPatchDatabase:
         level = patch.reproducibility
         if level is not None and level_index(level) > level_index(self.policy.reproducibility):
             return REPRODUCIBILITY_ABOVE_CAP
-        touches = any(op_touches_requirements(op.body) for op in unit.ops)
-        if patch.changes_requirements and touches and not self.policy.requirement_changes:
-            return REQUIREMENT_CHANGES_DISABLED
+        touches = any(op_touches_dependencies(op.body) for op in unit.ops)
+        if patch.changes_dependencies and touches and not self.policy.dependency_changes:
+            return DEPENDENCY_CHANGES_DISABLED
         return None
 
     def _generated(self, code: str, kind: ChangeKind, patch: PatchFile, key: PatchKey) -> AdvisoryInfo:
@@ -823,16 +823,14 @@ def _log_state(state: PatchState) -> None:
 def load_tool_patch_database(
     paths: Sequence[str],
     reproducibility: ReproducibilityLevel = "ordinary_inputs",
-    requirement_changes: bool = True,
+    dependency_changes: bool = True,
     galaxy_series: Optional[str] = None,
 ) -> ToolPatchDatabase:
     """Load collections in order; ``builtin`` names the collection shipped with this package.
 
     The order decides which collection supplies a tool's patch: the first with a file for the tool's key.
     """
-    policy = PatchPolicy.model_validate(
-        {"reproducibility": reproducibility, "requirement_changes": requirement_changes}
-    )
+    policy = PatchPolicy.model_validate({"reproducibility": reproducibility, "dependency_changes": dependency_changes})
     collections = []
     for path in paths:
         directory = BUILTIN_COLLECTION_DIR if path == BUILTIN else path

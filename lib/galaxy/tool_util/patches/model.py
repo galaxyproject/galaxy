@@ -1,7 +1,7 @@
 """Pydantic models for tool patch files and the runtime patch state.
 
 Galaxy reads strictly what it acts on: the ops, the checks, the file's kind, the fields that gate the ops
-(``needed_from``, ``reproducibility``, ``reproducibility_doc``, ``changes_requirements``, ``script_sha256``), the
+(``needed_from``, ``reproducibility``, ``reproducibility_doc``, ``changes_dependencies``, ``script_sha256``), the
 advisory and the rules tying them together. The rest of a file, and ``codes.yml``, is metadata: a key this Galaxy
 doesn't know is ignored, an unknown value of a metadata enum is read as a fallback that tells the admin no less, and
 metadata that fails validation (an ``upstream`` or ``galaxy_change`` entry, a ``reproducibility_reason``,
@@ -61,14 +61,14 @@ from .xmlutil import (
     canon_fragment,
     fragment_has_doctype,
     fragment_has_entity_reference,
-    fragment_touches_requirements,
+    fragment_touches_dependencies,
     invalid_selector_attributes,
     invalid_selector_tags,
     parse_fragment,
     selector_has_brace_outside_quotes,
     selector_has_whitespace_outside_quotes,
     selector_is_valid,
-    selector_reaches_requirements,
+    selector_reaches_dependencies,
     selector_uses_not_equal,
     selects_root,
     targets_root_identity,
@@ -144,7 +144,7 @@ _OPS_ONLY_FIELDS = frozenset(
         "reproducibility",
         "reproducibility_doc",
         "reproducibility_reason",
-        "changes_requirements",
+        "changes_dependencies",
         "fixes",
         "script_sha256",
     }
@@ -516,12 +516,12 @@ class PatchOp(_FileModel):
         return body
 
 
-def op_touches_requirements(body: OpBody) -> bool:
-    """Static check: the op's fragments hold a requirement element, or its selector can select one
-    (:func:`selector_reaches_requirements`)."""
-    if selector_reaches_requirements(body.selector):
+def op_touches_dependencies(body: OpBody) -> bool:
+    """Static check: the op's fragments hold a dependency element, or its selector can select one
+    (:func:`selector_reaches_dependencies`)."""
+    if selector_reaches_dependencies(body.selector):
         return True
-    return any(fragment_touches_requirements(f) for f in body.fragments)
+    return any(fragment_touches_dependencies(f) for f in body.fragments)
 
 
 class UpstreamRef(_MetadataModel):
@@ -696,7 +696,7 @@ class PatchFile(_MetadataFile):
     reproducibility: Optional[ReproducibilityLevel] = None
     reproducibility_doc: Optional[StrictStr] = None
     reproducibility_reason: Optional[StrictStr] = None
-    changes_requirements: StrictBool = False
+    changes_dependencies: StrictBool = False
     fixes: Any = None
     # the installed script the ops are written for; a missing or different script makes every unit a mismatch
     script_sha256: Optional[ScriptGuard] = None
@@ -753,7 +753,7 @@ class PatchFile(_MetadataFile):
         return [op for op in self.ops or [] if self.op_kind(op) == kind]
 
     def policy_governs(self, kind: ChangeKind) -> bool:
-        """True when reproducibility and changes_requirements describe ops of this kind.
+        """True when reproducibility and changes_dependencies describe ops of this kind.
 
         In a mixed file they describe the security ops; compat and python2to3 ops are identical. A mixed file
         without security ops is identical throughout.
@@ -763,7 +763,7 @@ class PatchFile(_MetadataFile):
         return kind == SECURITY or not self.ops_of_kind(SECURITY)
 
     def policy_ops(self) -> List[PatchOp]:
-        """Ops that reproducibility and changes_requirements describe."""
+        """Ops that reproducibility and changes_dependencies describe."""
         return [op for op in self.ops or [] if self.policy_governs(self.op_kind(op))]
 
     @model_validator(mode="after")
@@ -822,11 +822,11 @@ class PatchFile(_MetadataFile):
         if not self.ops_of_kind(SECURITY) and self.reproducibility != "identical":
             what = "a mixed file without security ops" if self.kind == "mixed" else f"{self.kind} ops"
             raise ValueError(f"{what} must be reproducibility: identical")
-        if self.kind == "mixed" and any(op_touches_requirements(op.body) for op in self.ops_of_kind(COMPAT)):
-            raise ValueError("compat ops in a mixed file can't touch requirements")
-        touches = any(op_touches_requirements(op.body) for op in self.policy_ops())
-        if touches != self.changes_requirements:
-            raise ValueError(f"changes_requirements must be {touches} for these ops")
+        if self.kind == "mixed" and any(op_touches_dependencies(op.body) for op in self.ops_of_kind(COMPAT)):
+            raise ValueError("compat ops in a mixed file can't touch dependencies")
+        touches = any(op_touches_dependencies(op.body) for op in self.policy_ops())
+        if touches != self.changes_dependencies:
+            raise ValueError(f"changes_dependencies must be {touches} for these ops")
 
 
 _CHECK_LIST: TypeAdapter[List[PatchCheck]] = TypeAdapter(Annotated[List[Entry[PatchCheck]], Field(min_length=1)])
@@ -934,7 +934,7 @@ class PatchState(BaseModel):
     upstream: List[UpstreamInfo] = Field(default_factory=list)
     reproducibility: Optional[ReproducibilityLevel] = None
     reproducibility_doc: Optional[str] = None
-    changes_requirements: bool = False
+    changes_dependencies: bool = False
     advisory: Optional[AdvisoryInfo] = None
     detail: Optional[str] = None
     # later collections with a file for this key, in order, ignored for the tool
@@ -963,7 +963,7 @@ class PatchPolicy(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     reproducibility: ReproducibilityLevel = "ordinary_inputs"
-    requirement_changes: bool = True
+    dependency_changes: bool = True
 
 
 class CollectionSummary(BaseModel):

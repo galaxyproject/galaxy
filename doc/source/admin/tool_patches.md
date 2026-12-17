@@ -40,9 +40,9 @@ Two options limit which patches Galaxy applies. A patch over either limit is not
 | Option | Default | Effect | Advisory code |
 |---|---|---|---|
 | `tool_patch_reproducibility` | `ordinary_inputs` | The highest reproducibility impact allowed, from lowest: `identical`, `rejects_inputs`, `unusual_inputs`, `ordinary_inputs`. Each patch file declares its level. | `reproducibility_above_cap` |
-| `tool_patch_requirement_changes` | `true` | Whether a patch may change a tool's requirements (packages or containers). | `requirement_changes_disabled` |
+| `tool_patch_dependency_changes` | `true` | Whether a patch may change a tool's dependencies (packages or containers). | `dependency_changes_disabled` |
 
-A patch at `identical` leaves job outputs byte-identical, so every setting allows it. A patch changes a tool's requirements when one of its changes selects, adds or removes a `requirements`, `requirement` or `container` element; a change to a parameter named like one (`container_type`, say) doesn't count. The full descriptions are in [Configuration Options](options.rst).
+A patch at `identical` leaves job outputs byte-identical, so every setting allows it. A tool's dependencies are the packages and containers it runs with: the `requirement` and `container` elements of its `requirements`. The `resource` and `credentials` elements there are not dependencies. A patch changes a tool's dependencies when one of its changes selects, adds or removes a `requirements`, `requirement` or `container` element; a change to a parameter named like one (`container_type`, say) doesn't count. The full descriptions are in [Configuration Options](options.rst).
 
 ## Checks
 
@@ -90,4 +90,4 @@ A patched tool keeps its version, so jobs run before and after a patch show the 
 
 - [The tool-patches collection](https://galaxyproject.github.io/tool-patches/#/): what it patches and why, and how to install it.
 - [Patch file format](https://galaxyproject.github.io/tool-patches/#/docs/format): how a patch file is laid out, keyed and evaluated into a patch state.
-- [Configuration Options](options.rst): `tool_patch_paths`, `tool_patch_reproducibility` and `tool_patch_requirement_changes`.
+- [Configuration Options](options.rst): `tool_patch_paths`, `tool_patch_reproducibility` and `tool_patch_dependency_changes`.
