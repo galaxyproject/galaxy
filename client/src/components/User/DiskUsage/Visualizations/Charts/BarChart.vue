@@ -49,7 +49,7 @@ const chartData = computed(() =>
 
 const vegaSpec = computed<VisualizationSpec>(() => {
     const spec: VisualizationSpec = {
-        $schema: "https://vega.github.io/schema/vega-lite/v5.json",
+        $schema: "https://vega.github.io/schema/vega-lite/v6.json",
         data: { values: chartData.value },
         width: "container",
         height: 350,
