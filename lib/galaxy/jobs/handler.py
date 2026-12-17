@@ -361,7 +361,7 @@ class JobHandlerQueue(BaseJobHandlerQueue):
                 job.destination_id,
             )
             return
-        # resubmits are not persisted (it's a good thing)
+        # Destinations in the job config get their resubmit rules, env and tags from the config
         job_destination.resubmit = config_job_destination.resubmit
         job_destination.env = config_job_destination.env
         job_destination.tags = config_job_destination.tags
