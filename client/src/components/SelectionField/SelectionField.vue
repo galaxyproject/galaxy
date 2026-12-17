@@ -3,9 +3,6 @@
     <BAlert v-else-if="!currentHistoryId || isLoading" variant="info" show>
         <LoadingSpan message="Please wait" />
     </BAlert>
-    <BAlert v-else-if="options.length === 0" variant="warning" show>
-        No datasets found in your current history that are compatible. Please upload a compatible dataset.
-    </BAlert>
     <div
         v-else
         :class="droppable && dragState && `ui-dragover-${dragState}`"
@@ -16,6 +13,9 @@
         @dragleave.prevent="onDragLeave"
         @dragover.prevent
         @drop.prevent="onDrop">
+        <BAlert v-if="nothingToSelect" variant="warning" show>
+            No datasets found in your current history that are compatible. Please upload a compatible dataset.
+        </BAlert>
         <label class="form-label font-weight-bold mb-2" for="multiselect">{{ title }}:</label>
         <Multiselect
             id="multiselect"
@@ -84,6 +84,7 @@ const dragTarget: Ref<EventTarget | null> = ref(null);
 const dragState: Ref<"danger" | "success" | "warning" | null> = ref(null);
 const isLoading = ref(true);
 const options: Ref<Array<OptionType>> = ref([]);
+const searchQuery = ref("");
 
 const currentValue = computed({
     get: () => {
@@ -105,6 +106,9 @@ const currentValue = computed({
     },
 });
 
+// Warn only when the history has nothing to offer, not when a search has no match; the selector stays in both cases
+const nothingToSelect = computed(() => options.value.length === 0 && !searchQuery.value);
+
 // Drag-and-drop only when labels are not used
 const droppable = computed(() => ["history_dataset_id", "history_dataset_collection_id"].includes(props.objectType));
 
@@ -116,6 +120,7 @@ const title = computed(
 // Unified search behavior
 const search = debounce(async (query: string = "") => {
     if (!errorMessage.value) {
+        searchQuery.value = query;
         try {
             const data = (await (props.objectQuery ? props.objectQuery(query) : doQuery(query))) as Array<OptionType>;
             isLoading.value = false;
