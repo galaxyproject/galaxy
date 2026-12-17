@@ -217,8 +217,8 @@ async function datasetsProvider(ctx: ItemsProviderContext, selectedHistory: Hist
             params: {
                 query: {
                     history_id: selectedHistory.id,
-                    q: ["name-contains"],
-                    qv: [query],
+                    q: ["name-contains", "history_content_type-eq", "deleted", "purged"],
+                    qv: [query, "dataset", "false", "false"],
                     order: `${querySortBy}${sortPrefix}`,
                     offset: offset,
                     limit: limit,
