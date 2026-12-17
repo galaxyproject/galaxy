@@ -3,8 +3,8 @@ galaxy.job\_metrics package
 
 .. automodule:: galaxy.job_metrics
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
 
 Subpackages
 -----------
@@ -22,13 +22,13 @@ galaxy.job\_metrics.formatting module
 
 .. automodule:: galaxy.job_metrics.formatting
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
 
 galaxy.job\_metrics.safety module
 ---------------------------------
 
 .. automodule:: galaxy.job_metrics.safety
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:

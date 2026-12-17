@@ -13,7 +13,12 @@ only as the entry point of a metadata process; everything else should import
 import gc
 import os
 import sys
-from typing import Any
+from typing import (
+    Any,
+    Literal,
+    TypeAlias,
+    TypeGuard,
+)
 
 LAZY_IMPORTS_ENV = "GALAXY_SET_METADATA_LAZY_IMPORTS"
 CONFIGURE_ALL_MAPPERS_ENV = "GALAXY_SET_METADATA_CONFIGURE_ALL_MAPPERS"
@@ -35,8 +40,16 @@ if sys.version_info >= (3, 15):
     # file source plugins and CWL support. Setting metadata uses almost none of
     # them. Set GALAXY_SET_METADATA_LAZY_IMPORTS=normal in the job environment
     # to import eagerly again.
+    LazyImportMode: TypeAlias = Literal["all", "normal"]
+
+    def is_valid_lazy_import_mode(mode: str) -> TypeGuard[LazyImportMode]:
+        return mode in ("all", "normal")
+
     sys.set_lazy_imports_filter(_defer_galaxy_imports)
-    sys.set_lazy_imports(os.environ.get(LAZY_IMPORTS_ENV, "all"))
+    mode = os.environ.get(LAZY_IMPORTS_ENV, "all")
+    if not is_valid_lazy_import_mode(mode):
+        raise ValueError(f"Invalid lazy import mode: {mode}")
+    sys.set_lazy_imports(mode)
 
 from sqlalchemy import event  # noqa: E402
 from sqlalchemy.orm import (  # noqa: E402

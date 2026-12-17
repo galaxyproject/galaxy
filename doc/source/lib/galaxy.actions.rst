@@ -3,8 +3,8 @@ galaxy.actions package
 
 .. automodule:: galaxy.actions
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
 
 Submodules
 ----------
@@ -14,5 +14,5 @@ galaxy.actions.library module
 
 .. automodule:: galaxy.actions.library
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
