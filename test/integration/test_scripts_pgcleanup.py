@@ -40,6 +40,10 @@ class TestScriptsPgCleanupIntegration(RunsCachedBamJob, BaseScriptsIntegrationTe
         self._skip_unless_postgres()
         self._scripts_check_argparse_help(SCRIPT)
 
+    def test_work_mem(self):
+        self._skip_unless_postgres()
+        self._pgcleanup_check_output(["-w", "64MB", "--dry-run", "--older-than", "0", "delete_userless_histories"])
+
     def test_purge_deleted_histories(self):
         self._skip_unless_postgres()
 

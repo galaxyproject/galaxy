@@ -89,3 +89,17 @@ UNMAPPABLE_RESUBMISSION_MESSAGE = "No destination can run this resubmitted job."
 
 def dynamic_unmappable_resubmission() -> JobDestination:
     raise JobMappingException(UNMAPPABLE_RESUBMISSION_MESSAGE)
+
+
+def fail_first_destination_key() -> JobDestination:
+    """Fail once, then resubmit to a target named with ``destination``, the key TPV uses."""
+    return JobDestination(
+        id="generated_destination_key",
+        runner="failure_runner",
+        resubmit=[
+            dict(
+                condition="attempt < 2",
+                destination="retry_destination_key",
+            )
+        ],
+    )

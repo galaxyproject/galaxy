@@ -52,7 +52,7 @@ function onCancel() {
 /** Performs server request to retrieve data records **/
 function load() {
     optionsShow.value = false;
-    const url = withPrefix(`/api/histories/${props.history}/contents?type=dataset_collection`);
+    const url = withPrefix(`/api/histories/${props.history}/contents?type=dataset_collection&deleted=false`);
     axios
         .get(url)
         .then((response) => {
