@@ -875,7 +875,9 @@ class CodesFile(_MetadataFile):
     format_version: StrictFormatVersion
     codes: Dict[str, Entry[CodeEntry]]
 
-    # an entry that fails validation is left out; its advisories show without a level or message
+    # a code with a wrongly typed value is left out, so its advisories show without a level or message; a null on a
+    # required key of any code, like any other error in codes.yml, makes the whole file unusable, so the patches load
+    # without codes
     droppable_entries = frozenset({"codes"})
 
     @classmethod

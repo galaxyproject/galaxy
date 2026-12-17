@@ -2074,7 +2074,6 @@ def test_a_vulnerable_number_leaves_the_tool_unpatched(tmp_path: Path, caplog: p
 ADD_ELEMENT_FILE = security_doc(
     {"add_element": {"parent": "inputs", "new": '<param name="z" type="text"/>', "occurrences": 1}}
 )
-NULL_REQUIRED = "Input is null; give the key a value"
 
 
 # Keys Galaxy requires: a null makes the file invalid where it is, in metadata too, where a wrongly typed value would
@@ -2107,7 +2106,7 @@ NULL_REQUIRED = "Input is null; give the key a value"
 def test_a_null_required_value_rejects_the_file(doc: Dict[str, Any], loc: Loc) -> None:
     with pytest.raises(ValidationError) as e:
         PatchFile.model_validate(with_value(doc, loc, None))
-    assert [(x["loc"], x["type"], x["msg"]) for x in e.value.errors()] == [(loc, "null_value", NULL_REQUIRED)]
+    assert [(x["loc"], x["type"], x["msg"]) for x in e.value.errors()] == [(loc, "null_value", NULL_REQUIRED_MESSAGE)]
 
 
 # A null on a required key isn't hidden by a wrongly typed value that would be left out on its own, in the same entry
@@ -2233,6 +2232,7 @@ def test_a_null_where_galaxy_reads_nothing_loads(doc: Dict[str, Any], ignored: L
     assert (patch.ignored, patch.dropped) == (ignored, [])
 
 
+# The load log, with each null message written out word for word (NULL_REQUIRED_MESSAGE's wording is pinned here).
 @pytest.mark.parametrize(
     "doc,shown",
     [
@@ -2283,7 +2283,7 @@ def test_a_null_required_value_of_a_code_rejects_the_codes_file(key: str) -> Non
     with pytest.raises(ValidationError) as e:
         CodesFile.model_validate({"format_version": 1, "codes": codes})
     assert [(x["loc"], x["type"], x["msg"]) for x in e.value.errors()] == [
-        (("codes", "partial_fix", key), "null_value", NULL_REQUIRED)
+        (("codes", "partial_fix", key), "null_value", NULL_REQUIRED_MESSAGE)
     ]
 
 
@@ -2291,7 +2291,9 @@ def test_a_null_required_value_of_a_code_rejects_the_codes_file(key: str) -> Non
 def test_a_null_required_key_of_a_codes_file_rejects_it(key: str) -> None:
     with pytest.raises(ValidationError) as e:
         CodesFile.model_validate({"format_version": 1, "codes": {}, key: None})
-    assert [(x["loc"], x["type"], x["msg"]) for x in e.value.errors()] == [((key,), "null_value", NULL_REQUIRED)]
+    assert [(x["loc"], x["type"], x["msg"]) for x in e.value.errors()] == [
+        ((key,), "null_value", NULL_REQUIRED_MESSAGE)
+    ]
 
 
 def test_a_null_required_value_of_a_code_beside_a_wrongly_typed_code_rejects_the_codes_file() -> None:
@@ -2471,16 +2473,16 @@ def test_every_null_entry_and_key_is_named() -> None:
     with pytest.raises(ValidationError) as e:
         PatchFile.model_validate(doc)
     assert [(x["loc"], x["msg"]) for x in e.value.errors()] == [
-        (("format_version",), NULL_REQUIRED),
+        (("format_version",), NULL_REQUIRED_MESSAGE),
         (("upstream", 0), NULL_ENTRY),
-        (("upstream", 1, "repo"), NULL_REQUIRED),
+        (("upstream", 1, "repo"), NULL_REQUIRED_MESSAGE),
         (("upstream", 1, "subset"), "Input is null; leave the key out"),
         (("upstream", 2), NULL_ENTRY),
         (("galaxy_change", 0), NULL_ENTRY),
-        (("galaxy_change", 1, "repo"), NULL_REQUIRED),
+        (("galaxy_change", 1, "repo"), NULL_REQUIRED_MESSAGE),
         (("ops", 0, "kind"), "Input is null; leave the key out"),
         (("ops", 1), NULL_ENTRY),
-        (("advisory", "code"), NULL_REQUIRED),
+        (("advisory", "code"), NULL_REQUIRED_MESSAGE),
         (("advisory", "kind"), "Input is null; leave the key out"),
     ]
 
