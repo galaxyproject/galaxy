@@ -35,7 +35,10 @@ from galaxy import (
     web,
 )
 from galaxy.datatypes.data import get_params_and_input_name
-from galaxy.managers.citations import CitationsManager
+from galaxy.managers.citations import (
+    CitationCollection,
+    CitationsManager,
+)
 from galaxy.managers.collections import DatasetCollectionManager
 from galaxy.managers.context import (
     ProvidesHistoryContext,
@@ -1041,7 +1044,23 @@ class ToolsController(BaseGalaxyAPIController, UsesVisualizationMixin):
 
     @expose_api_anonymous_and_sessionless
     def citations(self, trans: GalaxyWebTransaction, id, **kwds):
-        citations, errors = self.citations_manager.citations_for_tool_ids([id])
+        """
+        GET /api/tools/{tool_id}/citations
+
+        Returns the references of the tool
+
+            parameters:
+
+                tool_uuid - uuid of a dynamic tool, used instead of the tool id if provided
+        """
+        if "tool_uuid" in kwds:
+            tool = self.service._get_dynamic_tool(trans, kwds["tool_uuid"], user=trans.user)
+            citation_collection = CitationCollection()
+            for citation in self.citations_manager.citations_for_tool(tool):
+                citation_collection.add(citation)
+            citations, errors = citation_collection.citations, []
+        else:
+            citations, errors = self.citations_manager.citations_for_tool_ids([id])
         return [citation.to_dict("bibtex").model_dump() for citation in citations] + [
             error.model_dump() for error in errors
         ]

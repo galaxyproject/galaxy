@@ -670,6 +670,23 @@ class ToolsService(ServiceBase):
                 )
         return tool
 
+    def _get_dynamic_tool(self, trans: ProvidesUserContext, tool_uuid: Any, user: User | None) -> Tool:
+        """Find a dynamic tool by its uuid only, as its id may be the id of another tool."""
+        try:
+            # A repeated query parameter arrives as a list
+            if not isinstance(tool_uuid, str):
+                raise ValueError
+            uuid = UUID(tool_uuid)
+        except ValueError:
+            raise exceptions.RequestParameterInvalidException(f"Invalid tool_uuid '{tool_uuid}'.")
+        toolbox = trans.app.toolbox
+        tool = toolbox.get_unprivileged_tool_or_none(user, tool_uuid=uuid) if user else None
+        if tool is None:
+            tool = toolbox.dynamic_tool_to_tool(trans.app.dynamic_tool_manager.get_tool_by_uuid(uuid))
+        if tool is None or not tool.allow_user_access(user):
+            raise exceptions.ObjectNotFound(f"Could not find tool with uuid '{tool_uuid}'.")
+        return tool
+
     def _get_materialized_tool(
         self,
         trans: ProvidesUserContext,

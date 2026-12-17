@@ -280,6 +280,7 @@ onBeforeMount(() => {
 
             <ToolFooter
                 :id="props.id"
+                :tool-uuid="props.options.uuid"
                 :has-citations="props.options.citations"
                 :xrefs="props.options.xrefs"
                 :license="props.options.license"
