@@ -4775,19 +4775,29 @@ def test_an_unsupported_collection_format_version_is_named(
     assert error == f"tool patches: skipping collection {bad}: unsupported format_version {found} (this Galaxy reads 1)"
 
 
+# a null format_version is a null on a required key like name's, not a version this Galaxy doesn't read
 @pytest.mark.parametrize(
-    "key,message", [("version", "Input is null; leave the key out"), ("name", "Input is null; give the key a value")]
+    "nulls",
+    [
+        pytest.param({"version": NULL_MESSAGE}, id="version"),
+        pytest.param({"name": NULL_REQUIRED_MESSAGE}, id="name"),
+        pytest.param({"format_version": NULL_REQUIRED_MESSAGE}, id="format_version"),
+        pytest.param({"name": NULL_REQUIRED_MESSAGE, "format_version": NULL_REQUIRED_MESSAGE}, id="name_and_format"),
+    ],
 )
-def test_a_null_collection_version_or_name_skips_the_collection(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture, key: str, message: str
+def test_a_null_collection_key_skips_the_collection(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, nulls: Dict[str, str]
 ) -> None:
-    bad = write_collection(tmp_path / "bad", {LOCAL_PROBE: security_doc(QUOTE_LABEL)}, extra={key: None})
+    extra: Dict[str, Any] = dict.fromkeys(nulls)
+    bad = write_collection(tmp_path / "bad", {LOCAL_PROBE: security_doc(QUOTE_LABEL)}, extra=extra)
     with caplog.at_level(logging.ERROR, logger="galaxy.tool_util.patches"):
         db = load_db(bad)
     assert db.collections_summary().collections == []
     (error,) = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
-    assert "invalid collection.yml" in error
-    assert f"{key}\n  {message} [type=null_value" in error
+    assert error.startswith(f"tool patches: skipping collection {bad}: invalid collection.yml: ")
+    assert error.count("[type=") == len(nulls)
+    for key, message in nulls.items():
+        assert f"\n{key}\n  {message} [type=null_value" in error
 
 
 @pytest.mark.parametrize("version,read", [(None, ""), ("2026.12.16", "2026.12.16"), (2026.12, "2026.12")])

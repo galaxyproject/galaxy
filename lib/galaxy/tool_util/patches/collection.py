@@ -138,8 +138,10 @@ class PatchCollection:
             raw = _read_yaml(os.path.join(self.root, "collection.yml"))
         except (OSError, yaml.YAMLError) as e:
             raise CollectionError(f"can't read collection.yml: {e}")
-        if not isinstance(raw, dict) or raw.get("format_version") != FORMAT_VERSION:
-            found = raw.get("format_version") if isinstance(raw, dict) else None
+        found = raw.get("format_version") if isinstance(raw, dict) else None
+        # a null goes on to the model, which reports it like any other null on a required key
+        null = isinstance(raw, dict) and "format_version" in raw and found is None
+        if found != FORMAT_VERSION and not null:
             raise CollectionError(f"unsupported format_version {found!r} (this Galaxy reads {FORMAT_VERSION})")
         # a version is shown as written, any YAML scalar as its text; null fails like any other null
         version = raw.get("version", "")
