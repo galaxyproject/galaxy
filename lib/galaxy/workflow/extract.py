@@ -632,7 +632,7 @@ def _walk_data_param_tree(
                     return
                 if input.name in values:
                     group_values = values[input.name]
-                    current_case = group_values["__current_case__"]
+                    current_case = input.get_current_case_from_state(group_values)
                     walk(f"{prefix}{key}|", input.cases[current_case].inputs, group_values)
             elif isinstance(input, Section):
                 if input.name in values:

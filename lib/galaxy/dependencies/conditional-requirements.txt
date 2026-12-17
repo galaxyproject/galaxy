@@ -53,8 +53,8 @@ chronos-python==1.2.1
 pykube-ng==23.6.0
 
 # Cloud object store
-# 4.4.0 makes iter_content take a chunk_size, which the object store sets when streaming.
-cloudbridge>=4.4.2
+# 4.6.1 gives each thread its own Swift connection, which threads shared before (CloudVE/cloudbridge#353).
+cloudbridge>=4.6.1
 
 # Synnefo / Pithos+ object store client
 kamaki
@@ -68,9 +68,6 @@ watchdog
 python-gitlab>=2.10.0
 pygithub
 influxdb
-
-# Deep learning packages for tool recommendation
-tensorflow==2.22.0
 
 # weasyprint has problematic requirements (cairo, Pango, see:
 # https://doc.courtbouillon.org/weasyprint/stable/first_steps.html#linux)

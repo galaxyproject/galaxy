@@ -3,8 +3,8 @@ galaxy.auth package
 
 .. automodule:: galaxy.auth
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
 
 Subpackages
 -----------
@@ -22,5 +22,5 @@ galaxy.auth.util module
 
 .. automodule:: galaxy.auth.util
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:

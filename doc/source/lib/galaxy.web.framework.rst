@@ -3,8 +3,8 @@ galaxy.web.framework package
 
 .. automodule:: galaxy.web.framework
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
 
 Subpackages
 -----------
@@ -23,13 +23,13 @@ galaxy.web.framework.base module
 
 .. automodule:: galaxy.web.framework.base
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
 
 galaxy.web.framework.decorators module
 --------------------------------------
 
 .. automodule:: galaxy.web.framework.decorators
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:

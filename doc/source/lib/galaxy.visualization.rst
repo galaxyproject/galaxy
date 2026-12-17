@@ -3,8 +3,8 @@ galaxy.visualization package
 
 .. automodule:: galaxy.visualization
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
 
 Subpackages
 -----------
@@ -23,5 +23,5 @@ galaxy.visualization.genomes module
 
 .. automodule:: galaxy.visualization.genomes
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:

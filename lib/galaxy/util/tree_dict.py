@@ -58,7 +58,7 @@ class TreeDict(UserDict):
             _item.update(item)
             item = _item
         current_parent_data = self._parent_data
-        while current_parent_data is not None and key != "__current_case__":
+        while current_parent_data is not None:
             if (
                 key not in current_parent_data
                 or key == "input"

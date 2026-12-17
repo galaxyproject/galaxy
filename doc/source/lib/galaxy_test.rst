@@ -3,8 +3,8 @@ galaxy\_test package
 
 .. automodule:: galaxy_test
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
 
 Subpackages
 -----------
@@ -16,6 +16,7 @@ Subpackages
    galaxy_test.base
    galaxy_test.driver
    galaxy_test.selenium
+   galaxy_test.workflow
 
 Submodules
 ----------
@@ -25,5 +26,13 @@ galaxy\_test.conftest module
 
 .. automodule:: galaxy_test.conftest
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
+
+galaxy\_test.shard module
+-------------------------
+
+.. automodule:: galaxy_test.shard
+   :members:
+   :show-inheritance:
+   :undoc-members:
