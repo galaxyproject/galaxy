@@ -1313,8 +1313,8 @@ class BaseDatasetPopulator(BasePopulator):
             tool_id="upload1", inputs=upload_params, history_id=history_id, upload_type="upload_dataset"
         )
 
-    def get_remote_files(self, target: str = "ftp", **params: Any) -> dict:
-        response = self._get("remote_files", data={"target": target, **params})
+    def get_remote_files(self, target: str = "ftp") -> dict:
+        response = self._get("remote_files", data={"target": target})
         response.raise_for_status()
         return response.json()
 
@@ -2240,11 +2240,6 @@ class BaseDatasetPopulator(BasePopulator):
             assert_ok=assert_ok,
             timeout=timeout,
         )
-
-    def create_file_source_instance(self, payload: dict[str, Any]) -> dict[str, Any]:
-        response = self._post("/api/file_source_instances", payload, json=True)
-        api_asserts.assert_status_code_is_ok(response)
-        return response.json()
 
     def create_object_store_raw(self, payload: dict[str, Any]) -> Response:
         response = self._post(
@@ -3918,6 +3913,32 @@ class LibraryPopulator:
             "modify_ids[]": perm_list,
         }
         self._set_permissions(library_id, permissions)
+
+    def set_item_permissions(self, library_id, role_id):
+        """Grant add, manage and modify permissions and leave the library accessible to everyone."""
+        permissions = {
+            "action": "set_permissions",
+            "add_ids[]": role_id,
+            "manage_ids[]": role_id,
+            "modify_ids[]": role_id,
+        }
+        self._set_permissions(library_id, permissions)
+
+    def new_folder_with_item_permissions(self, library_name: str) -> tuple[dict[str, Any], str]:
+        """Create a library the user may add to, manage and modify, and a folder in it as the user."""
+        library = self.new_library(library_name)
+        self.set_item_permissions(library["id"], self.user_private_role_id())
+        create_data = dict(folder_id=library["root_folder_id"], create_type="folder", name="New Folder")
+        response = self.galaxy_interactor.post(f"libraries/{library['id']}/contents", data=create_data, json=True)
+        api_asserts.assert_status_code_is(response, 200)
+        return library, response.json()[0]["id"]
+
+    def get_library_dataset_role_ids(self, library_dataset_id: str) -> dict[str, list[str]]:
+        response = self.galaxy_interactor.get(
+            f"libraries/datasets/{library_dataset_id}/permissions?scope=current", admin=True
+        )
+        api_asserts.assert_status_code_is(response, 200)
+        return {permission: [role[1] for role in roles] for permission, roles in response.json().items()}
 
     def set_access_permission(self, library_id, role_id, action=None):
         self._set_single_permission(library_id, role_id, permission="access_ids[]", action=action)
