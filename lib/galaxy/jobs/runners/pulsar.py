@@ -382,7 +382,10 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
         pulsar_status: Union[str, None],
         full_status: Union[dict[str, Any], None] = None,
     ) -> Union[AsynchronousJobState, None]:
-        log.debug("(%s) Received status update: %s", job_state.job_id, pulsar_status)
+        # Polling runners get here for every job on every monitor iteration
+        if pulsar_status != job_state.old_state:
+            log.debug("(%s) Received status update: %s", job_state.job_id, pulsar_status)
+            job_state.old_state = pulsar_status  # type: ignore[assignment]
         if pulsar_status in ["complete", "cancelled"]:
             self.mark_as_finished(job_state)
             return None
