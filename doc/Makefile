@@ -173,6 +173,25 @@ doctest: $(GENERATED_RST)
 	      "results in $(BUILDDIR)/doctest/output.txt."
 
 # Update Sphinx RST files for lib/ to reflect code structure changes
+# Some top-level packages are implicit namespace packages (no __init__.py),
+# which sphinx-apidoc skips. Temporarily add an __init__.py to them (and
+# remove it afterwards, also on failure or interruption) so they are documented
+# like regular packages. --implicit-namespaces is not used because it would
+# treat lib/ itself as a namespace (prefixing every module name with "lib.")
+# and document also non-package directories like Alembic migrations and test
+# data.
+updaterst: SHELL := /bin/bash
 updaterst:
 	-rm -rf source/lib/
-	$(SPHINXAPIDOC) -M --force -o source/lib/ ../lib/
+	added=(); \
+	trap 'rm -f "$${added[@]}"' EXIT; \
+	for pkgdir in ../lib/*/; do \
+		case "$$pkgdir" in \
+			*.egg-info/|*/__pycache__/) continue ;; \
+		esac; \
+		initpy=$${pkgdir}__init__.py; \
+		if [ ! -e "$$initpy" ]; then \
+			touch "$$initpy" && added+=("$$initpy") || exit 1; \
+		fi; \
+	done; \
+	$(SPHINXAPIDOC) --doc-project Galaxy -M -o source/lib/ ../lib/

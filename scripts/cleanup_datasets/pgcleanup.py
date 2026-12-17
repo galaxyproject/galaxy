@@ -1327,7 +1327,10 @@ class Cleanup:
             self.__conn = engine.connect()
             if self.args.work_mem is not None:
                 log.info("Setting work_mem to %s", self.args.work_mem)
-                self.__conn.execute(text("SET work_mem TO :work_mem"), {"work_mem": self.args.work_mem})
+                self.__conn.execute(
+                    text("SELECT set_config('work_mem', :work_mem, false)"), {"work_mem": self.args.work_mem}
+                )
+                self.__conn.commit()
         return self.__conn
 
     def __parse_args(self):

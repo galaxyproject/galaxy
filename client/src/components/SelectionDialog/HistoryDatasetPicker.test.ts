@@ -49,10 +49,45 @@ const histories = Array.from({ length: 30 }, (_, index) => ({
     update_time: "2026-10-17T09:30:00",
 }));
 
+const datasetDefaults = { tags: [], update_time: "2026-10-17T09:30:00", deleted: false, purged: false };
+
+/** History contents as `/api/datasets` returns them: it lists collections, deleted and purged datasets too. */
 const datasets = [
-    { id: "d1", name: "reads.fastq", url: "/api/datasets/d1", tags: [], update_time: "2026-10-17T09:30:00" },
-    { id: "d2", name: "genome.fasta", url: "/api/datasets/d2", tags: [], update_time: "2026-10-17T09:30:00" },
+    { ...datasetDefaults, id: "d1", name: "reads.fastq", url: "/api/datasets/d1", history_content_type: "dataset" },
+    { ...datasetDefaults, id: "d2", name: "genome.fasta", url: "/api/datasets/d2", history_content_type: "dataset" },
+    {
+        ...datasetDefaults,
+        id: "d3",
+        name: "deleted.fastq",
+        url: "/api/datasets/d3",
+        history_content_type: "dataset",
+        deleted: true,
+    },
+    {
+        ...datasetDefaults,
+        id: "d4",
+        name: "purged.fastq",
+        url: "/api/datasets/d4",
+        history_content_type: "dataset",
+        deleted: true,
+        purged: true,
+    },
+    { ...datasetDefaults, id: "c1", name: "list", url: "/api/datasets/c1", history_content_type: "dataset_collection" },
 ];
+
+/** Applies the content type and `deleted` / `purged` filters from q/qv, like the real endpoint. */
+function matchesFilters(dataset: (typeof datasets)[number], query: URLSearchParams) {
+    const values = query.getAll("qv");
+    return query.getAll("q").every((filter, index) => {
+        if (filter === "history_content_type-eq") {
+            return dataset.history_content_type === values[index];
+        }
+        if (filter === "deleted" || filter === "purged") {
+            return String(dataset[filter]) === values[index];
+        }
+        return true;
+    });
+}
 
 function mockApi() {
     const historyQueries: URLSearchParams[] = [];
@@ -73,7 +108,7 @@ function mockApi() {
             const query = new URL(request.url).searchParams;
             datasetQueries.push(query);
             const name = query.get("qv") ?? "";
-            const matches = datasets.filter((dataset) => dataset.name.includes(name));
+            const matches = datasets.filter((dataset) => dataset.name.includes(name) && matchesFilters(dataset, query));
             return HttpResponse.json(matches, { headers: { total_matches: `${matches.length}` } });
         }),
     );
@@ -184,6 +219,21 @@ describe("HistoryDatasetPicker", () => {
         expect(signals).toHaveLength(2);
         expect(nth(signals, 0).aborted).toBe(true);
         expect(nth(signals, 1).aborted).toBe(false);
+    });
+
+    it("lists only the live datasets of the opened history, without collections", async () => {
+        const { datasetQueries } = mockApi();
+        const wrapper = await mountPicker();
+
+        await nth(wrapper.findAll("button.selection-dialog-folder"), 0).trigger("click");
+        await flushPromises();
+        expect(nth(datasetQueries, -1).getAll("q")).toEqual([
+            "name-contains",
+            "history_content_type-eq",
+            "deleted",
+            "purged",
+        ]);
+        expect(rowLabels(wrapper)).toEqual(["reads.fastq", "genome.fasta"]);
     });
 
     it("opens a history, searches and selects its datasets, and returns them on OK", async () => {

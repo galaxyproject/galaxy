@@ -3,8 +3,8 @@ galaxy.tools.expressions package
 
 .. automodule:: galaxy.tools.expressions
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
 
 Submodules
 ----------
@@ -14,21 +14,29 @@ galaxy.tools.expressions.evaluation module
 
 .. automodule:: galaxy.tools.expressions.evaluation
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
+
+galaxy.tools.expressions.labels module
+--------------------------------------
+
+.. automodule:: galaxy.tools.expressions.labels
+   :members:
+   :show-inheritance:
+   :undoc-members:
 
 galaxy.tools.expressions.script module
 --------------------------------------
 
 .. automodule:: galaxy.tools.expressions.script
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
 
 galaxy.tools.expressions.util module
 ------------------------------------
 
 .. automodule:: galaxy.tools.expressions.util
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:

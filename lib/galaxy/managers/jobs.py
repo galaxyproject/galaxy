@@ -448,6 +448,45 @@ class JobManager:
             return False
 
 
+# Jobs saved by Galaxy 26.2 and older can hold the selected case of each conditional under ``__current_case__``.
+CURRENT_CASE_PATTERN = r'"__current_case__": -?\d+, |, "__current_case__": -?\d+'
+ID_WILDCARD = '"id": "__id_wildcard__"'
+
+
+def _like_pattern_allowing_current_case(value_dump: str) -> str:
+    """Return a LIKE pattern, escaped with backslashes, for ``value_dump`` with ``__current_case__`` keys anywhere.
+
+    Dataset ids given as ``__id_wildcard__`` match any id.
+    """
+    pattern = value_dump.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    pattern = pattern.replace(ID_WILDCARD.replace("_", "\\_"), '"id": %')
+    return pattern.replace("{", "{%").replace("}", "%}").replace(", ", "%, ")
+
+
+def _value_matches(parameter: type[JobParameter], value_dump: str | None) -> "ColumnElement[bool]":
+    """Match a saved parameter value against ``value_dump``, where dataset ids may be ``__id_wildcard__``.
+
+    Values of jobs saved by Galaxy 26.2 and older also match without their ``__current_case__`` keys.
+    """
+    if value_dump is None:
+        return parameter.value.is_(None)
+    wildcard_value = value_dump.replace(ID_WILDCARD, '"id": %')
+
+    def matches(value) -> "ColumnElement[bool]":
+        # Without a wildcard, use an exact match.
+        return value == value_dump if value_dump == wildcard_value else value.like(wildcard_value)
+
+    return or_(
+        matches(parameter.value),
+        and_(
+            or_(Job.galaxy_version.is_(None), Job.galaxy_version <= "26.2"),
+            # Rules out most values before the more expensive regexp_replace.
+            parameter.value.like(_like_pattern_allowing_current_case(value_dump), escape="\\"),
+            matches(func.regexp_replace(parameter.value, CURRENT_CASE_PATTERN, "", "g")),
+        ),
+    )
+
+
 class JobSearch:
     """Search for jobs using tool inputs or other jobs"""
 
@@ -680,7 +719,7 @@ class JobSearch:
                         and_(
                             model.Job.id == a.job_id,
                             a.name == k,
-                            a.value == (None if v is None else json.dumps(v, sort_keys=True)),
+                            _value_matches(a, None if v is None else json.dumps(v, sort_keys=True)),
                         )
                     )
             else:
@@ -784,26 +823,14 @@ class JobSearch:
             elif k in self.IGNORED_NON_JOB_PARAMETERS:
                 # TODO: really need to separate this.
                 continue
-            value_dump = None if v is None else json.dumps(v, sort_keys=True)
-            wildcard_value = value_dump.replace('"id": "__id_wildcard__"', '"id": %') if value_dump else None
             a = aliased(JobParameter)
-            if value_dump == wildcard_value:
-                # No wildcard needed, use exact match
-                stmt = stmt.join(a).where(
-                    and_(
-                        Job.id == a.job_id,
-                        a.name == k,
-                        a.value == value_dump,
-                    )
+            stmt = stmt.join(a).where(
+                and_(
+                    Job.id == a.job_id,
+                    a.name == k,
+                    _value_matches(a, None if v is None else json.dumps(v, sort_keys=True)),
                 )
-            else:
-                stmt = stmt.join(a).where(
-                    and_(
-                        Job.id == a.job_id,
-                        a.name == k,
-                        a.value.like(wildcard_value),
-                    )
-                )
+            )
 
         return stmt
 
@@ -2084,7 +2111,7 @@ def summarize_job_parameters(trans: ProvidesHistoryContext, job: Job) -> dict[st
                     )
                 elif input.type == "conditional":
                     try:
-                        current_case = input_value["__current_case__"]
+                        current_case = input.get_current_case_from_state(input_value)
                         is_valid = True
                     except Exception:
                         current_case = None
