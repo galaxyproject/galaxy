@@ -9,12 +9,14 @@ from typing import (
 )
 
 import pytest
+from pydantic import ValidationError
 
 from galaxy.tool_util.parser.factory import (
     build_xml_tool_source,
     get_tool_source,
 )
 from galaxy.tool_util.parser.output_objects import from_tool_source
+from galaxy.tool_util.parser.util import ParseException
 from galaxy.tool_util.parser.yaml import YamlToolSource
 from galaxy.tool_util.unittest_utils import functional_test_tool_path
 from galaxy.tool_util_models.tool_outputs import (
@@ -1164,6 +1166,77 @@ def test_legacy_doi_prefix_citation_is_normalized():
     assert len(citations) == 1
     assert citations[0].type == "doi"
     assert citations[0].content == "10.1186/1471-2105-11-485"
+
+
+def _yaml_tool_source_with_citations(citations, tool_class="GalaxyUserTool", **kwds) -> YamlToolSource:
+    return YamlToolSource({"class": tool_class, "id": "cited", "name": "Cited", "citations": citations, **kwds})
+
+
+@pytest.mark.parametrize("tool_class", ["GalaxyTool", "GalaxyUserTool"])
+def test_yaml_citations(tool_class):
+    tool_source = _yaml_tool_source_with_citations(
+        [
+            {"type": "doi", "content": "doi:10.1186/1471-2105-11-485"},
+            # A YAML block scalar ends with a newline
+            {"type": "bibtex", "content": "@misc{cited, title = {Cited}}\n"},
+        ],
+        tool_class=tool_class,
+    )
+    assert [(citation.type, citation.content) for citation in tool_source.parse_citations()] == [
+        ("doi", "10.1186/1471-2105-11-485"),
+        ("bibtex", "@misc{cited, title = {Cited}}"),
+    ]
+
+
+@pytest.mark.parametrize("citations", [None, []])
+def test_yaml_without_citations(citations):
+    assert _yaml_tool_source_with_citations(citations).parse_citations() == []
+
+
+@pytest.mark.parametrize(
+    "invalid_citation",
+    [
+        {"type": "doi", "content": "not-a-doi"},
+        {"type": "doi"},
+        {"content": "10.1186/1471-2105-11-485"},
+        "10.1186/1471-2105-11-485",
+    ],
+)
+def test_old_invalid_yaml_citation_is_skipped(invalid_citation):
+    valid_citation = {"type": "doi", "content": "10.1186/1471-2105-11-485"}
+    tool_source = _yaml_tool_source_with_citations([invalid_citation, valid_citation])
+    assert [citation.content for citation in tool_source.parse_citations()] == ["10.1186/1471-2105-11-485"]
+
+
+INVALID_YAML_CITATIONS = [
+    True,
+    False,
+    0,
+    123,
+    "",
+    "10.1186/1471-2105-11-485",
+    {},
+    {"type": "doi", "content": "10.1186/1471-2105-11-485"},
+]
+
+
+@pytest.mark.parametrize("invalid_citations", INVALID_YAML_CITATIONS)
+def test_old_invalid_yaml_citations_are_skipped(invalid_citations, caplog):
+    assert _yaml_tool_source_with_citations(invalid_citations).parse_citations() == []
+    assert "invalid citation" in caplog.text
+
+
+@pytest.mark.parametrize("invalid_citations", INVALID_YAML_CITATIONS)
+def test_invalid_yaml_citations_not_allowed_in_modern_tools(invalid_citations):
+    tool_source = _yaml_tool_source_with_citations(invalid_citations, profile=26.1)
+    with pytest.raises(ParseException, match="must be a list"):
+        tool_source.parse_citations()
+
+
+def test_invalid_yaml_citation_not_allowed_in_modern_tools():
+    tool_source = _yaml_tool_source_with_citations([{"type": "doi", "content": "not-a-doi"}], profile=26.1)
+    with pytest.raises(ValidationError, match="does not match DOI shape"):
+        tool_source.parse_citations()
 
 
 class TestToolProvidedMetadata2(FunctionalTestToolTestCase):
