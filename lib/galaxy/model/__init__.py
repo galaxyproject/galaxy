@@ -25,6 +25,7 @@ from collections import (
 from collections.abc import (
     Callable,
     Iterable,
+    Sequence,
 )
 from dataclasses import dataclass
 from datetime import (
@@ -113,7 +114,10 @@ from sqlalchemy import (
     VARCHAR,
 )
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.engine import CursorResult
+from sqlalchemy.engine import (
+    CursorResult,
+    Row,
+)
 from sqlalchemy.exc import (
     CompileError,
     OperationalError,
@@ -10796,7 +10800,8 @@ class WorkflowInvocation(Base, UsesCreateAndUpdateTime, Dictifiable, Serializabl
         return list(sa_session.scalars(stmt))
 
     @staticmethod
-    def poll_active_workflow_ids(engine, scheduler=None, handler=None):
+    def poll_active_workflows(engine, scheduler=None, handler=None) -> Sequence[Row[tuple[int, int]]]:
+        """Return the id and history id of each active workflow invocation."""
         and_conditions = [
             or_(
                 WorkflowInvocation.state == WorkflowInvocation.states.NEW,
@@ -10810,11 +10815,15 @@ class WorkflowInvocation(Base, UsesCreateAndUpdateTime, Dictifiable, Serializabl
         if handler is not None:
             and_conditions.append(WorkflowInvocation.handler == handler)
 
-        stmt = select(WorkflowInvocation.id).filter(and_(*and_conditions)).order_by(WorkflowInvocation.id.asc())
+        stmt = (
+            select(WorkflowInvocation.id, WorkflowInvocation.history_id)
+            .filter(and_(*and_conditions))
+            .order_by(WorkflowInvocation.id.asc())
+        )
         # Immediately just load all ids into memory so time slicing logic
         # is relatively intutitive.
         with engine.connect() as conn:
-            return conn.scalars(stmt).all()
+            return conn.execute(stmt).all()
 
     def add_output(self, workflow_output, step, output_object):
         if not hasattr(output_object, "history_content_type"):

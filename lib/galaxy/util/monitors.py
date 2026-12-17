@@ -1,11 +1,17 @@
 import logging
 import threading
+import time
 
 from .sleeper import Sleeper
 
 log = logging.getLogger(__name__)
 
 DEFAULT_MONITOR_THREAD_JOIN_TIMEOUT = 5
+# A woken monitor starts its next iteration no sooner than this fraction of its sleep after
+# the end of the previous one, so that it pauses between iterations however long they take,
+# frequent wakes make it poll at most ten times as often as configured, and an admin who
+# lengthens the sleep to spare the database still does.
+WOKEN_MONITOR_MINIMUM_SLEEP_FRACTION = 0.1
 
 
 class Monitors:
@@ -37,8 +43,18 @@ class Monitors:
     def stop_monitoring(self):
         self.monitor_running = False
 
-    def _monitor_sleep(self, sleep_amount):
-        self.sleeper.sleep(sleep_amount)
+    def _monitor_sleep(self, sleep_amount) -> bool:
+        """Sleep until the next iteration and return whether a wake started it early."""
+        minimum_sleep = sleep_amount * WOKEN_MONITOR_MINIMUM_SLEEP_FRACTION
+        # Not cut short by a wake, which the sleeper keeps for the sleep below.
+        time.sleep(minimum_sleep)
+        woken: bool = self.sleeper.sleep(sleep_amount - minimum_sleep)
+        return woken
+
+    def wake_monitor(self):
+        """Start the next monitor iteration now instead of after the rest of the sleep."""
+        if self.sleeper is not None:
+            self.sleeper.wake()
 
     def shutdown_monitor(self):
         self.stop_monitoring()
