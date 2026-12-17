@@ -307,6 +307,8 @@ def test_file_source_http_keeps_encoded_url_unchanged(tmp_path):
 
 
 RATE_LIMITED_URL = "https://www.elsewhere.org/rate-limited.txt"
+# Thu, 01 Jan 2099 00:00:00 GMT
+NOW = 4070908800
 
 
 @pytest.fixture
@@ -330,6 +332,8 @@ def _realize_retrying(url: str, **retry_options) -> str:
         pytest.param("60", [60], id="seconds"),
         pytest.param("Wed, 21 Oct 2015 07:28:00 GMT", [0], id="past-date"),
         pytest.param("soon", [1], id="invalid"),
+        pytest.param("Wed, 31 Dec 10000 00:00:00 GMT", [1], id="date-out-of-range"),
+        pytest.param("Wed, 21 Oct 99999999999 07:28:00 GMT", [1], id="date-overflowing"),
     ),
 )
 @pytest.mark.usefixtures("fake_public_dns")
@@ -368,16 +372,22 @@ def test_file_source_http_gives_up_after_max_attempts(sleeps):
     assert sleeps == [5, 5, 5]
 
 
+# A day, reported as the server asked rather than capped.
+@pytest.mark.parametrize(
+    "retry_after",
+    (pytest.param("86400", id="seconds"), pytest.param("Fri, 02 Jan 2099 00:00:00 GMT", id="date")),
+)
 @pytest.mark.usefixtures("fake_public_dns")
 @responses.activate
-def test_file_source_http_fails_right_away_when_retry_after_is_too_long(sleeps):
-    responses.add(responses.GET, RATE_LIMITED_URL, status=429, headers={"Retry-After": "60"})
+def test_file_source_http_fails_right_away_when_retry_after_is_too_long(retry_after, sleeps, monkeypatch):
+    monkeypatch.setattr(time, "time", lambda: NOW)
+    responses.add(responses.GET, RATE_LIMITED_URL, status=429, headers={"Retry-After": retry_after})
 
     with pytest.raises(requests.HTTPError) as error:
         _realize_retrying(RATE_LIMITED_URL, http_download_max_retry_after=30)
 
     assert str(error.value) == (
-        "429 Too Many Requests: the server asked to wait 60 seconds before trying again, "
+        "429 Too Many Requests: the server asked to wait 86400 seconds before trying again, "
         "longer than Galaxy waits (30 seconds)"
     )
     assert len(responses.calls) == 1

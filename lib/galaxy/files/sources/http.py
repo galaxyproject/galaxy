@@ -1,3 +1,4 @@
+import email.utils
 import logging
 import re
 import time
@@ -6,8 +7,6 @@ from contextlib import ExitStack
 from urllib.parse import urlparse
 
 from requests import Session as RequestsSession
-from urllib3.exceptions import InvalidHeader
-from urllib3.util.retry import Retry
 
 from galaxy.files.models import (
     BaseFileSourceConfiguration,
@@ -45,6 +44,8 @@ _RETRY_BACKOFF = 1
 # Error bodies up to this size (as sent, before decompression) are read, so a reused connection goes back to
 # the pool; a larger body, or one of unknown length, closes the connection instead of being read.
 _MAX_DRAINED_ERROR_BODY = 64 * 1024
+# A Retry-After in seconds rather than an HTTP date.
+_RETRY_AFTER_SECONDS = re.compile(r"\s*[0-9]+\s*")
 
 
 class HTTPFileSourceTemplateConfiguration(BaseFileSourceTemplateConfiguration):
@@ -146,7 +147,7 @@ class HTTPFilesSource(BaseFilesSource[HTTPFileSourceTemplateConfiguration, HTTPF
         retry_after = _retry_after_seconds(page)
         if retry_after is not None and retry_after > max_retry_after:
             raise requests.exceptions.HTTPError(
-                f"{status}: the server asked to wait {retry_after:.0f} seconds before trying again, "
+                f"{status}: the server asked to wait {round(retry_after)} seconds before trying again, "
                 f"longer than Galaxy waits ({max_retry_after} seconds)",
                 response=page,
             )
@@ -194,9 +195,14 @@ def _retry_after_seconds(response: requests.Response) -> float | None:
     value = response.headers.get("Retry-After")
     if value is None:
         return None
+    # Parsed as urllib3 does, without its cap (6 hours), which the error would otherwise report as the server's wait.
     try:
-        return Retry().parse_retry_after(value)
-    except InvalidHeader:
+        if _RETRY_AFTER_SECONDS.fullmatch(value):
+            return int(value)
+        if (date := email.utils.parsedate_tz(value)) is None:
+            return None
+        return max(email.utils.mktime_tz(date) - time.time(), 0)
+    except (ValueError, OverflowError):
         return None
 
 
