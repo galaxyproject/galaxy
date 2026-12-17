@@ -1,7 +1,7 @@
 import { storeToRefs } from "pinia";
-import { computed, type ComputedRef, type Ref } from "vue";
+import { computed, type ComputedRef, type Ref, watch } from "vue";
 
-import type { Tool } from "@/stores/toolStore";
+import { type Tool, useToolStore } from "@/stores/toolStore";
 import { useUserStore } from "@/stores/userStore";
 
 import { usePersistentToggle } from "./persistentToggle";
@@ -22,6 +22,7 @@ export function useToolPanelFavorites(
     panelToolIds?: ComputedRef<Set<string>>,
 ) {
     const { currentFavorites, recentTools } = storeToRefs(useUserStore());
+    const toolStore = useToolStore();
 
     // Collapse state with localStorage persistence (user-specific)
     const { toggled: favoritesCollapsed, toggle: toggleFavorites } = usePersistentToggle(
@@ -42,6 +43,14 @@ export function useToolPanelFavorites(
 
     // Derived recent tools data
     const recentToolIds = computed(() => [...new Set(recentTools.value || [])]);
+
+    // The bulk tool list holds only the newest version of each tool; load the
+    // older versions a favorite or recent tool refers to.
+    watch(
+        () => [favoriteToolIds.value, recentToolIds.value, toolStore.allToolsLoaded] as const,
+        ([favorites, recents]) => toolStore.fetchMissingTools([...favorites, ...recents]),
+        { immediate: true },
+    );
     const panelUniqueToolIds = computed(() => {
         const baseToolIdMap = new Map<string, string>();
         for (const toolId of panelToolIds?.value || []) {

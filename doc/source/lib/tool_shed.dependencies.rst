@@ -3,8 +3,8 @@ tool\_shed.dependencies package
 
 .. automodule:: tool_shed.dependencies
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
 
 Subpackages
 -----------
@@ -23,5 +23,5 @@ tool\_shed.dependencies.attribute\_handlers module
 
 .. automodule:: tool_shed.dependencies.attribute_handlers
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:

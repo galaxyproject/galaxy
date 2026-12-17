@@ -1,4 +1,5 @@
 import logging
+import re
 from collections.abc import Callable
 from datetime import datetime
 from enum import StrEnum
@@ -40,7 +41,10 @@ from galaxy.exceptions import (
     ConfigDoesNotAllowException,
     ObjectNotFound,
 )
-from galaxy.managers.markdown_util import to_html
+from galaxy.managers.markdown_util import (
+    to_html,
+    to_plain_text,
+)
 from galaxy.managers.sse_dispatch import SSEEventDispatcher
 from galaxy.model import (
     DatasetStorageOperationRun,
@@ -90,6 +94,17 @@ from galaxy.util import now
 log = logging.getLogger(__name__)
 
 NOTIFICATION_PREFERENCES_SECTION_NAME = "notifications"
+
+
+def public_galaxy_url(config: GalaxyAppConfiguration) -> str | None:
+    """The URL users reach this Galaxy at, for notifications sent outside a request.
+
+    ``galaxy_infrastructure_url`` is how jobs and containers reach Galaxy, which can be an
+    internal address, so it is only used when ``instance_access_url`` is not set. Email templates
+    append paths to it, so it has no trailing slash.
+    """
+    url = config.instance_access_url or config.galaxy_infrastructure_url
+    return url.rstrip("/") if url else None
 
 
 class CleanupResultSummary(NamedTuple):
@@ -335,9 +350,8 @@ class NotificationManager:
         """Create and send a storage operation notification to a single user."""
         encoded_history_id = encode_id(run.history_id)
         encoded_run_id = encode_id(run.id)
-        relative_run_url = f"/histories/{encoded_history_id}/storage/runs/{encoded_run_id}"
-        galaxy_url = getattr(self.config, "galaxy_infrastructure_url", None)
-        run_url = f"{galaxy_url}{relative_run_url}" if galaxy_url else relative_run_url
+        # Relative, so the in-app link stays on the origin the user is signed in on; the email prefixes galaxy_url.
+        run_url = f"/histories/{encoded_history_id}/storage/runs/{encoded_run_id}"
 
         if execution_result.state == StorageOperationRunState.failed:
             variant = NotificationVariant.urgent
@@ -372,7 +386,7 @@ class NotificationManager:
                     skipped_count=run.skipped_count,
                 ),
             ),
-            galaxy_url=galaxy_url,
+            galaxy_url=public_galaxy_url(self.config),
         )
         return self.send_notification_to_recipients(notification_request)
 
@@ -951,12 +965,11 @@ class EmailNotificationTemplateBuilder(Protocol):
         notification = self.notification
         user = self.user
         notification_date = notification.publication_time if notification.publication_time else notification.create_time
-        hostname = (
-            urlparse(self.notification.galaxy_url).hostname if self.notification.galaxy_url else self.config.server_name
-        )
+        galaxy_url = self.notification.galaxy_url or public_galaxy_url(self.config)
+        hostname = (urlparse(galaxy_url).hostname if galaxy_url else None) or self.config.server_name
         notification_settings_url = (
-            f"{self.notification.galaxy_url}/user/notifications?preferences=true"
-            if self.notification.galaxy_url and not self.notification.email_only
+            f"{galaxy_url}/user/notifications?preferences=true"
+            if galaxy_url and not self.notification.email_only
             else None
         )
         contact_email = self.config.error_email_to or None
@@ -969,7 +982,7 @@ class EmailNotificationTemplateBuilder(Protocol):
             notification_settings_url=notification_settings_url,
             variant=notification.variant,
             content=self.get_content(template_format),
-            galaxy_url=self.notification.galaxy_url,
+            galaxy_url=galaxy_url,
         )
 
     def get_template_path(self, template_format: TemplateFormats) -> str:
@@ -1007,7 +1020,7 @@ class MessageEmailNotificationTemplateBuilder(EmailNotificationTemplateBuilder):
     autoescape_html = True
     markdown_to = {
         TemplateFormats.HTML: to_html,
-        TemplateFormats.TXT: lambda x: x,  # TODO: strip markdown?
+        TemplateFormats.TXT: to_plain_text,
     }
 
     def get_content(self, template_format: TemplateFormats) -> AnyNotificationContent:
@@ -1016,15 +1029,35 @@ class MessageEmailNotificationTemplateBuilder(EmailNotificationTemplateBuilder):
         return content
 
     def get_subject(self) -> str:
-        content = cast(MessageNotificationContent, self.get_content(TemplateFormats.TXT))
+        content = MessageNotificationContent.model_construct(**self.notification.content)  # type: ignore[arg-type]
         return f"[Galaxy] New message: {content.subject}"
 
 
+# The target of a Markdown link to a path on this Galaxy.
+RELATIVE_MARKDOWN_LINK = re.compile(r"\]\((/[^)\s]*)")
+
+
+def absolute_galaxy_url(galaxy_url: str | None, path: str) -> str:
+    """Prefix a path on this Galaxy with its URL, for links that leave the browser session (e.g. in an email)."""
+    if galaxy_url and path.startswith("/") and not path.startswith("//"):
+        return f"{galaxy_url.rstrip('/')}{path}"
+    return path
+
+
 class WorkflowCompletionEmailNotificationTemplateBuilder(MessageEmailNotificationTemplateBuilder):
+    content_model: type[WorkflowCompletionNotificationContent | ToolCompletionNotificationContent] = (
+        WorkflowCompletionNotificationContent
+    )
+
     def get_content(self, template_format: TemplateFormats) -> AnyNotificationContent:
-        content = WorkflowCompletionNotificationContent.model_validate(self.notification.content)
-        content.message = self.markdown_to[template_format](content.message)
+        content = self.content_model.model_validate(self.notification.content)
+        content.message = self.markdown_to[template_format](self._absolute_links(content.message))
         return content
+
+    def _absolute_links(self, message: str) -> str:
+        """Completion messages link to Galaxy pages by path; an email needs the server's URL in front."""
+        galaxy_url = self.notification.galaxy_url
+        return RELATIVE_MARKDOWN_LINK.sub(lambda link: f"]({absolute_galaxy_url(galaxy_url, link[1])}", message)
 
     def get_subject(self) -> str:
         content = cast(WorkflowCompletionNotificationContent, self.get_content(TemplateFormats.TXT))
@@ -1035,10 +1068,7 @@ class WorkflowCompletionEmailNotificationTemplateBuilder(MessageEmailNotificatio
 
 
 class ToolCompletionEmailNotificationTemplateBuilder(WorkflowCompletionEmailNotificationTemplateBuilder):
-    def get_content(self, template_format: TemplateFormats) -> AnyNotificationContent:
-        content = ToolCompletionNotificationContent.model_validate(self.notification.content)
-        content.message = self.markdown_to[template_format](content.message)
-        return content
+    content_model = ToolCompletionNotificationContent
 
 
 class NewSharedItemEmailNotificationTemplateBuilder(EmailNotificationTemplateBuilder):
@@ -1060,12 +1090,13 @@ class StorageOperationEmailNotificationTemplateBuilder(EmailNotificationTemplate
     autoescape_html = False
     markdown_to = {
         TemplateFormats.HTML: to_html,
-        TemplateFormats.TXT: lambda x: x,
+        TemplateFormats.TXT: to_plain_text,
     }
 
     def get_content(self, template_format: TemplateFormats) -> AnyNotificationContent:
         content = StorageOperationNotificationContent.model_construct(**self.notification.content)  # type: ignore[arg-type]
         content.message = self.markdown_to[template_format](content.message)
+        content.run_url = absolute_galaxy_url(self.notification.galaxy_url, content.run_url)
         return content
 
     def get_subject(self) -> str:

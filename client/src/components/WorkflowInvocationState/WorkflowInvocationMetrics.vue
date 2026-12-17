@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { BButtonGroup, BCol, BContainer, BRow } from "bootstrap-vue";
+import { BCol, BContainer, BRow } from "bootstrap-vue";
 import type { VisualizationSpec } from "vega-embed";
 import type { ComputedRef } from "vue";
 import { computed, defineAsyncComponent, ref, watch } from "vue";
@@ -11,6 +11,7 @@ import { capitalizeFirstLetter } from "@/utils/strings";
 
 import LoadingSpan from "../LoadingSpan.vue";
 import GAlert from "@/components/BaseComponents/GAlert.vue";
+import GButtonGroup from "@/components/BaseComponents/GButtonGroup.vue";
 import GDropdown from "@/components/BaseComponents/GDropdown.vue";
 import GDropdownItem from "@/components/BaseComponents/GDropdownItem.vue";
 import HelpText from "@/components/Help/HelpText.vue";
@@ -409,7 +410,7 @@ const groupByInTitles = computed(() => {
         </GAlert>
         <BContainer>
             <BRow align-h="end" class="mb-2">
-                <BButtonGroup>
+                <GButtonGroup>
                     <GDropdown variant="outline-primary" size="sm" right :text="'Timing: ' + timingInTitles">
                         <GDropdownItem @click="timing = 'seconds'">
                             {{ capitalizeFirstLetter("seconds") }}
@@ -425,7 +426,7 @@ const groupByInTitles = computed(() => {
                         <GDropdownItem @click="groupBy = 'tool_id'">Tool</GDropdownItem>
                         <GDropdownItem @click="groupBy = 'step_id'">Workflow Step</GDropdownItem>
                     </GDropdown>
-                </BButtonGroup>
+                </GButtonGroup>
             </BRow>
             <BRow>
                 <BCol v-if="wallclockAggregate && wallclockAggregate.values" class="text-center">

@@ -21,6 +21,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Session
 
 from galaxy.model import WorkerProcess
+from galaxy.queues import sqlalchemy_transport
 from galaxy.util import now
 from galaxy.web_stack import ApplicationStack
 
@@ -95,8 +96,17 @@ def control_queues_from_config(config, app_type: str | None = None):
     return exchange_queue, non_exchange_queue
 
 
+def connection_from_url(url: str) -> Connection:
+    """Connect to the control queue broker at ``url``.
+
+    ``sqlalchemy+`` URLs use Galaxy's SQLAlchemy transport, which ends failed
+    transactions instead of holding their locks and pooled connections.
+    """
+    return Connection(sqlalchemy_transport.kombu_url(url))
+
+
 def connection_from_config(config) -> Connection | None:
     if config.amqp_internal_connection:
-        return Connection(config.amqp_internal_connection)
+        return connection_from_url(config.amqp_internal_connection)
     else:
         return None

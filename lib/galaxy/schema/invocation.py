@@ -720,7 +720,26 @@ class WorkflowInvocationCompletionResponse(Model):
     hooks_executed: list[str] = Field(
         default_factory=list,
         title="Hooks Executed",
-        description="List of completion hook names that have been executed.",
+        description=(
+            "Completion hooks that ran, or that did not apply to the invocation, such as an export of a failed "
+            "or cancelled invocation."
+        ),
+    )
+    hooks_failed: list[str] = Field(
+        default_factory=list,
+        title="Hooks Failed",
+        description=(
+            "Completion hooks that will not be run again, after an error that retrying cannot fix or after "
+            "the last attempt."
+        ),
+    )
+    hook_errors: dict[str, str] = Field(
+        default_factory=dict,
+        title="Hook Errors",
+        description=(
+            "The last error of each completion hook that has not run, by hook name. "
+            "Only shown to the invocation's owner and to admins."
+        ),
     )
 
 

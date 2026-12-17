@@ -24,13 +24,17 @@ async function mountComponent(dsc: object) {
     return wrapper;
 }
 
+function bar(wrapper: Awaited<ReturnType<typeof mountComponent>>, label: string) {
+    return wrapper.get(`[role="progressbar"][aria-label="${label}"]`);
+}
+
 describe("CollectionProgress", () => {
     it("should display the correct number of items", async () => {
         const dsc = { job_state_summary: { all_jobs: 3, running: 3 }, populated_state: {} };
 
         const wrapper = await mountComponent(dsc);
 
-        expect(wrapper.find(".progress").find(".bg-warning").attributes("aria-valuenow")).toBe("3");
+        expect(bar(wrapper, "3 Running").attributes("aria-valuenow")).toBe("3");
     });
 
     it("should correctly display states", async () => {
@@ -38,9 +42,9 @@ describe("CollectionProgress", () => {
 
         const wrapper = await mountComponent(dsc);
 
-        expect(wrapper.find(".progress").find(".bg-warning").attributes("aria-valuenow")).toBe("3");
-        expect(wrapper.find(".progress").find(".bg-success").attributes("aria-valuenow")).toBe("1");
-        expect(wrapper.find(".progress").find(".bg-danger").attributes("aria-valuenow")).toBe("1");
+        expect(bar(wrapper, "3 Running").attributes("aria-valuenow")).toBe("3");
+        expect(bar(wrapper, "1 OK").attributes("aria-valuenow")).toBe("1");
+        expect(bar(wrapper, "1 Error").attributes("aria-valuenow")).toBe("1");
     });
 
     it("should update as dataset states change", async () => {
@@ -48,15 +52,15 @@ describe("CollectionProgress", () => {
 
         const wrapper = await mountComponent(dsc);
 
-        expect(wrapper.find(".progress").find(".bg-warning").attributes("aria-valuenow")).toBe("3");
+        expect(bar(wrapper, "3 Running").attributes("aria-valuenow")).toBe("3");
 
         dsc["job_state_summary"]["ok"] = 2;
         dsc["job_state_summary"]["running"] = 1;
 
         await wrapper.setProps({ summary: new JobStateSummary(dsc) });
 
-        expect(wrapper.find(".progress").find(".bg-warning").attributes("aria-valuenow")).toBe("1");
-        expect(wrapper.find(".progress").find(".bg-success").attributes("aria-valuenow")).toBe("2");
+        expect(bar(wrapper, "1 Running").attributes("aria-valuenow")).toBe("1");
+        expect(bar(wrapper, "2 OK").attributes("aria-valuenow")).toBe("2");
     });
 
     it("should be visible when all jobs are queued", async () => {
@@ -64,6 +68,14 @@ describe("CollectionProgress", () => {
 
         const wrapper = await mountComponent(dsc);
 
-        expect(wrapper.find(".progress").find(".bg-secondary").attributes("aria-valuenow")).toBe("3");
+        expect(bar(wrapper, "3 Waiting").attributes("aria-valuenow")).toBe("3");
+    });
+
+    it("labels the group of bars for assistive technology", async () => {
+        const dsc = { job_state_summary: { all_jobs: 3, running: 3 }, populated_state: {} };
+
+        const wrapper = await mountComponent(dsc);
+
+        expect(wrapper.get('[role="group"]').attributes("aria-label")).toBe("Job states");
     });
 });

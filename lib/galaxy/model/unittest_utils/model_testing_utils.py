@@ -5,6 +5,7 @@ from collections.abc import (
     Iterator,
 )
 from contextlib import contextmanager
+from typing import TypeVar
 
 import pytest
 from sqlalchemy import (
@@ -25,15 +26,38 @@ from galaxy.model.database_utils import (
     is_postgres,
 )
 
-# GALAXY_TEST_CONNECT_POSTGRES_URI='postgresql+psycopg://postgres@localhost:5432/postgres' pytest test/unit/model
-skip_if_not_postgres_uri = pytest.mark.skipif(
-    not os.environ.get("GALAXY_TEST_CONNECT_POSTGRES_URI"), reason="GALAXY_TEST_CONNECT_POSTGRES_URI not set"
-)
+# Marks for tests and parameters that need PostgreSQL. The marker makes the unit tests with PostgreSQL in CI run them:
+# GALAXY_TEST_DBURI='postgresql+psycopg://postgres:postgres@localhost:5432/postgres' pytest -m postgres test/unit
+# To run a test with both SQLite and PostgreSQL, use only `pytest.mark.postgres`, and a database from `url_factory`.
+POSTGRES_MARKS = [
+    pytest.mark.postgres,
+    pytest.mark.skipif(
+        not is_postgres(DbUrl(os.environ.get("GALAXY_TEST_DBURI", ""))),
+        reason="GALAXY_TEST_DBURI is not a PostgreSQL URL",
+    ),
+]
+
+T = TypeVar("T")
 
 # GALAXY_TEST_CONNECT_MYSQL_URI='mysql+mysqldb://root@localhost/mysql' pytest test/unit/model
 skip_if_not_mysql_uri = pytest.mark.skipif(
     not os.environ.get("GALAXY_TEST_CONNECT_MYSQL_URI"), reason="GALAXY_TEST_CONNECT_MYSQL_URI not set"
 )
+
+
+def requires_postgres(test: T) -> T:
+    """Decorator for a test function or class that needs PostgreSQL."""
+    # Marks a function or class in place
+    for mark in POSTGRES_MARKS:
+        mark(test)
+    return test
+
+
+def unique_postgres_url() -> DbUrl:
+    """Return the url of a database that doesn't exist yet on the PostgreSQL server of GALAXY_TEST_DBURI."""
+    connection_url = _get_connection_url()
+    assert connection_url and is_postgres(DbUrl(connection_url))
+    return _make_postgres_db_url(DbUrl(connection_url), _generate_unique_database_name())
 
 
 @contextmanager

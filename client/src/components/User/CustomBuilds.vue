@@ -78,12 +78,12 @@
                             <BFormGroup v-if="selectedDataSource === 'file'" label="Len-file">
                                 <BFormFile placeholder="Choose a file..." @change="readFile" />
 
-                                <BProgress
+                                <GProgress
                                     v-show="fileLoaded !== 0"
                                     animated
-                                    show-progress
-                                    :value="fileLoaded"
-                                    :max="maxFileSize" />
+                                    aria-label="Length file loading progress"
+                                    :max="maxFileSize"
+                                    :value="fileLoaded" />
 
                                 <BFormTextarea v-show="form.file" :value="form.file" />
                             </BFormGroup>
@@ -143,7 +143,7 @@ import "vue-multiselect/dist/vue-multiselect.css";
 import { faSave, faTrash } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
 import axios from "axios";
-import { BCard, BCol, BFormFile, BFormGroup, BFormInput, BFormTextarea, BProgress, BRow } from "bootstrap-vue";
+import { BCard, BCol, BFormFile, BFormGroup, BFormInput, BFormTextarea, BRow } from "bootstrap-vue";
 import Multiselect from "vue-multiselect";
 
 import { getGalaxyInstance } from "@/app";
@@ -153,6 +153,7 @@ import { withPrefix } from "@/utils/redirect";
 import GAlert from "@/components/BaseComponents/GAlert.vue";
 import GButton from "@/components/BaseComponents/GButton.vue";
 import GLink from "@/components/BaseComponents/GLink.vue";
+import GProgress from "@/components/BaseComponents/GProgress.vue";
 import GSelect from "@/components/BaseComponents/GSelect.vue";
 import BreadcrumbHeading from "@/components/Common/BreadcrumbHeading.vue";
 import GTable from "@/components/Common/GTable.vue";
@@ -166,12 +167,12 @@ export default {
         BFormGroup,
         BFormInput,
         BFormTextarea,
-        BProgress,
         BreadcrumbHeading,
         BRow,
         FontAwesomeIcon,
         GButton,
         GLink,
+        GProgress,
         GSelect,
         GTable,
         Multiselect,

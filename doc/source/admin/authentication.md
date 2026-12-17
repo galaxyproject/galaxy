@@ -98,6 +98,46 @@ Open the browser's developer tools before logging in, then inspect the redirect 
 
 The IdP determines how it handles these parameters. In particular, `acr_values` requests an authentication level, but Galaxy does not check the `acr` claim returned by the IdP. To require multi-factor authentication, enforce it for Galaxy's client at the IdP as well.
 
+### Passkeys and two-step login through your identity provider
+
+Galaxy has no passkey or second-factor login of its own. To offer either, delegate login to an OIDC identity provider that supports them and require them there. Galaxy then sees only a completed OIDC login, so what counts as a second factor, which passkeys users may register and how they recover a lost device are decided by the IdP.
+
+Any standards-compliant OIDC provider with passkey or multi-factor support works:
+
+- [Keycloak](https://www.keycloak.org/) has its own `keycloak` backend. It supports [passkeys](https://www.keycloak.org/2025/09/passkeys-support-26-4) as well as TOTP, WebAuthn and recovery-code second factors, and can map `acr_values` to authentication levels for step-up login (see the [Server Administration Guide](https://www.keycloak.org/docs/latest/server_admin/index.html)).
+- Other providers, for example [ZITADEL](https://zitadel.com/docs/guides/manage/console/default-settings) (passkeys and a "Force MFA" login policy) or [authentik](https://docs.goauthentik.io/docs/add-secure-apps/flows-stages/stages/authenticator_webauthn/) (WebAuthn stage), connect through the generic `oidc` backend, with `<oidc_endpoint>` set to the provider's issuer URL (the discovery URL without `/.well-known/openid-configuration`). These two have not been tested with Galaxy.
+
+To set this up:
+
+1. Configure the provider in Galaxy as described [above](#oidc-and-oauth2-0), and enable [PKCE](#pkce) where the backend supports it.
+2. At the IdP, turn on passkeys and/or a second factor for the client Galaxy uses, in the way the IdP documents. Where the IdP supports it, require verified e-mail addresses, because Galaxy matches IdP users to existing accounts by e-mail address.
+3. Optionally request a specific authentication level with `acr_values`, as shown in [Authorization request parameters](#authorization-request-parameters). The IdP has to enforce the result, since Galaxy does not check the `acr` claim.
+
+#### Making two-step login required
+
+Passkeys and second factors are only enforced for users who log in through the IdP. As long as password login is enabled, users can also log in with their Galaxy password and no second factor. To make the IdP the only way to log in, set this in `galaxy.yml`:
+
+```yaml
+galaxy:
+  disable_local_accounts: true
+  prefer_oidc_login: true
+```
+
+And replace the authenticators in `config/auth_conf.xml` with an empty list:
+
+```xml
+<auth></auth>
+```
+
+What each setting does:
+
+- `disable_local_accounts: true` hides the password form on the login page and turns off local registration. It needs at least one configured OIDC provider.
+- `<auth></auth>` configures no authenticators, so the server rejects every password check. This covers `/user/login` and `/api/authenticate/baseauth`. `disable_local_accounts` alone does not do this: the server still accepts passwords at those endpoints, and `/user/reset_password` still sends reset links when SMTP is configured.
+- With exactly one OIDC provider and no authenticators, a first OIDC login is linked automatically to the existing account with the same e-mail address. When `enable_account_interface` is false, e-mail address and public name are also synced from the IdP. With the default `localdb` authenticator, or with several providers, users instead log in to their existing account and confirm the link (see [Removing or replacing an OIDC provider](#removing-or-replacing-an-oidc-provider)). Plan the account linking before you disable local accounts.
+- `prefer_oidc_login: true` moves the OIDC option to the front of the login page. It does not change which logins the server accepts.
+- API keys do not involve the IdP. API requests that send an IdP access token as `Authorization: Bearer <token>` are accepted only if the token's JWT carries the `<oidc_scope_prefix>:*` scope (see `oidc_scope_prefix` in `galaxy.yml`) and the user has logged in through that provider once. Such a token works for as long as it is valid, so the IdP's token lifetimes apply.
+- `enable_idp_logout` is set per provider in `oidc_backends_config_file`. By default, logging out of Galaxy leaves the user's IdP session intact. With `enable_idp_logout`, the IdP session ends too.
+
 ## Sending users back to another site after login
 
 After login, Galaxy sends users back to the page they came from, but only if that page is on Galaxy itself. If another site, such as a portal or a tool, sends its users to Galaxy to log in and needs them back afterwards, list that site's host in `galaxy.yml`:
@@ -359,7 +399,7 @@ Rows in `oidc_user_authnz_tokens` are keyed by the backend name of the provider,
 
 If you remove a provider from `oidc_backends_config_file`, or replace it with a different backend (for example the deprecated `elixir` with `lifescience`), the rows for the old provider stay in the database. They are harmless: Galaxy skips them when refreshing tokens, and nobody can log in through a provider that is not configured. Affected users still see the old entry under _User > Preferences > Manage Third-Party Identities_, labelled with the raw provider name, and cannot disconnect it themselves because there is no configured backend to disconnect from.
 
-The old rows are not migrated to a replacement provider. When a user logs in through the new provider, Galaxy creates a fresh row for that identity. If the user is already logged in, the identity is attached to their account. Otherwise, if an account with the same e-mail address exists, the user is either associated automatically (when the new provider is the only login method configured) or asked to log in to that account first and confirm the connection.
+The old rows are not migrated to a replacement provider. When a user logs in through the new provider, Galaxy creates a fresh row for that identity. If the user is already logged in, the identity is attached to their account. Otherwise, if an account with the same e-mail address exists, the user is either associated automatically (when it is the only OIDC provider and `auth_conf.xml` lists no authenticators) or asked to log in to that account first and confirm the connection.
 
 To remove stale rows for a provider that is gone for good, run for example:
 

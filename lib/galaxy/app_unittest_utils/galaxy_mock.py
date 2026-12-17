@@ -43,6 +43,7 @@ from galaxy.model.base import (
     ModelMapping,
     SharedModelMapping,
 )
+from galaxy.model.database_listener import DatabaseChangeListener
 from galaxy.model.mapping import GalaxyModelMapping
 from galaxy.model.scoped_session import galaxy_scoped_session
 from galaxy.model.unittest_utils import (
@@ -162,6 +163,7 @@ class MockApp(di.Container, GalaxyDataTestApp):
         self.tool_shed_registry = Bunch(tool_sheds={})
         self.genome_builds = GenomeBuilds(self)
         self.job_manager = NoopManager()
+        self.database_change_listener = DatabaseChangeListener(self.model.engine)
         self.application_stack = ApplicationStack()
         self.auth_manager = AuthManager(self.config)
         self.user_manager = UserManager(cast(BasicSharedApp, self))
@@ -256,7 +258,9 @@ class MockAppConfig(GalaxyDataTestConfig, CommonConfigurationMixin):
         self.enable_old_display_applications = True
         self.error_email_to = "admin@email.to"
         self.expose_dataset_path = True
+        self.galaxy_infrastructure_url = "http://localhost:8080"
         self.hostname = "hostname"
+        self.instance_access_url = None
         self.instance_resource_url = "instance_resource_url"
         self.password_expiration_period = 0
         self.pretty_datetime_format = "pretty_datetime_format"

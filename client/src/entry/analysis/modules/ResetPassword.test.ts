@@ -38,6 +38,14 @@ describe("ResetPassword", () => {
         expect(emailValue).toBe(email);
     });
 
+    it("renders the email field as a required GFormInput", () => {
+        const emailField = mountResetPassword().find("#reset-email");
+        expect(emailField.classes()).toContain("g-form-input");
+        expect(emailField.attributes("type")).toBe("email");
+        expect(emailField.attributes("name")).toBe("email");
+        expect(emailField.attributes("required")).toBeDefined();
+    });
+
     it("renders the localized submit label", () => {
         const wrapper = mountResetPassword();
         const submitButton = wrapper.find("#reset-password");

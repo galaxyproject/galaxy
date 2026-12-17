@@ -3485,7 +3485,9 @@ export interface paths {
          *
          *     Returns None if the invocation has not completed yet.
          *     Completion occurs when all jobs have reached terminal states
-         *     (ok, error, deleted, skipped, paused, stopped).
+         *     (ok, error, deleted, skipped, paused, stopped). Invocations that
+         *     requested on_complete actions also complete when they fail or are
+         *     cancelled, once the jobs already created have reached terminal states.
          */
         get: operations["show_invocation_completion_api_invocations__invocation_id__completion_get"];
         put?: never;
@@ -5809,6 +5811,26 @@ export interface paths {
          * @description Covers the tools `GET /api/tools?in_panel=false` lists; tools without data inputs are left out.
          */
         get: operations["tools__data_inputs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tools/entries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Return the flat tool listing entries of the given tool ids.
+         * @description Entries have the shape of `GET /api/tools?in_panel=false`. Ids of tools that are not installed or that the user cannot see are left out. A client that loads the listing with `latest_only=true` uses this to add the older tool versions that favorites or recently used tools refer to.
+         */
+        get: operations["tools__entries"];
         put?: never;
         post?: never;
         delete?: never;
@@ -8840,6 +8862,8 @@ export interface components {
              * @default true
              */
             all_datasets: unknown;
+            /** Annotation */
+            annotation?: unknown;
             /** Archive File */
             archive_file?: unknown;
             /** Archive Source */
@@ -18858,7 +18882,7 @@ export interface components {
             no_add_to_history: boolean | null;
             /**
              * On Complete Actions
-             * @description List of actions to execute when the workflow invocation completes. Each action is an object with the action name as key and configuration as value. Available actions: 'send_notification' (notify user, no config required), 'export_to_file_source' (export results, requires target_uri). Example: [{'send_notification': {}}, {'export_to_file_source': {'target_uri': 'gxfiles://my_storage/exports/', 'format': 'rocrate.zip'}}]
+             * @description List of actions to execute when the workflow invocation completes, fails or is cancelled, once the jobs it created have finished. Each action is an object with the action name as key and configuration as value. Available actions: 'send_notification' (notify user, no config required), 'export_to_file_source' (export results, requires target_uri). Example: [{'send_notification': {}}, {'export_to_file_source': {'target_uri': 'gxfiles://my_storage/exports/', 'format': 'rocrate.zip'}}]
              */
             on_complete?:
                 | {
@@ -29741,10 +29765,22 @@ export interface components {
              */
             completion_time: string;
             /**
+             * Hook Errors
+             * @description The last error of each completion hook that has not run, by hook name. Only shown to the invocation's owner and to admins.
+             */
+            hook_errors?: {
+                [key: string]: string;
+            };
+            /**
              * Hooks Executed
-             * @description List of completion hook names that have been executed.
+             * @description Completion hooks that ran, or that did not apply to the invocation, such as an export of a failed or cancelled invocation.
              */
             hooks_executed?: string[];
+            /**
+             * Hooks Failed
+             * @description Completion hooks that will not be run again, after an error that retrying cannot fix or after the last attempt.
+             */
+            hooks_failed?: string[];
             /**
              * Job State Summary
              * @description Summary of job states, mapping state names to counts.
@@ -52744,6 +52780,52 @@ export interface operations {
                     "application/json": {
                         [key: string]: components["schemas"]["ToolDataInput"][];
                     };
+                };
+            };
+            /** @description Request Error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExceptionModel"];
+                };
+            };
+            /** @description Server Error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExceptionModel"];
+                };
+            };
+        };
+    };
+    tools__entries: {
+        parameters: {
+            query?: {
+                /** @description Full ids of the tools to return, including the version of tool shed tools. */
+                tool_ids?: string[] | null;
+            };
+            header?: {
+                /** @description The user ID that will be used to effectively make this API call. Only admins and designated users can make API calls on behalf of other users. */
+                "run-as"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    }[];
                 };
             };
             /** @description Request Error */

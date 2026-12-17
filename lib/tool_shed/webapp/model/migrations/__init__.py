@@ -6,7 +6,6 @@ from typing import (
 )
 
 import alembic
-from sqlalchemy import create_engine
 from sqlalchemy.exc import OperationalError
 
 from galaxy.model.database_utils import (
@@ -25,6 +24,7 @@ from galaxy.model.migrations.exceptions import (
     OutdatedDatabaseError,
     SAMigrateError,
 )
+from galaxy.model.orm.engine_factory import build_engine
 from tool_shed.webapp.model import Base
 
 SQLALCHEMYMIGRATE_LAST_VERSION = 27
@@ -44,8 +44,7 @@ class RevisionNotFoundError(Exception):
 
 
 def verify_database(url, engine_options=None) -> None:
-    engine_options = engine_options or {}
-    engine = create_engine(url, **engine_options)
+    engine = build_engine(url, engine_options)
     verifier = DatabaseStateVerifier(engine)
     verifier.run()
     engine.dispose()

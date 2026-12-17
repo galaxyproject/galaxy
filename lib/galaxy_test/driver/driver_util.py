@@ -441,13 +441,27 @@ def database_conf(db_path, prefix="GALAXY", prefer_template_database=False):
         "check_migrate_databases": check_migrate_databases,
         "database_connection": database_connection,
         "database_auto_migrate": database_auto_migrate,
+        **database_engine_option_conf(database_connection),
     }
-    if not database_connection.startswith("sqlite://"):
-        config["database_engine_option_max_overflow"] = "20"
-        config["database_engine_option_pool_size"] = "10"
     if template_name:
         config["database_template"] = template_name
     return config
+
+
+def database_engine_option_conf(database_connection: str) -> dict[str, str]:
+    """The ``database_engine_option_*`` settings for a test database at ``database_connection``."""
+    if database_connection.startswith("sqlite://"):
+        # Test databases are thrown away: commits need not wait for the disk, and pooled
+        # connections spare SQLite reading the whole schema for each new connection.
+        return {
+            "database_engine_option_sqlite_pragmas": "synchronous=OFF",
+            "database_engine_option_pool_size": "10",
+            "database_engine_option_max_overflow": "-1",
+        }
+    return {
+        "database_engine_option_max_overflow": "20",
+        "database_engine_option_pool_size": "10",
+    }
 
 
 def _worker_database_connection(database_connection: str, worker_id: str) -> str:

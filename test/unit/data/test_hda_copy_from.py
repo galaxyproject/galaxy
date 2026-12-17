@@ -1,4 +1,3 @@
-import os
 import threading
 import time
 from collections.abc import Iterator
@@ -15,18 +14,12 @@ from galaxy import model
 from galaxy.model.unittest_utils.model_testing_utils import (  # noqa: F401 - url is a fixture we have to import explicitly
     create_and_drop_database,
     disposing_engine,
+    requires_postgres,
     url,
 )
 from .test_galaxy_mapping import MockObjectStore
 
-# GALAXY_TEST_DBURI='postgresql://postgres:postgres@localhost:5432/postgres'
-DB_URI = os.environ.get("GALAXY_TEST_DBURI", "")
-
-IS_POSTGRES = DB_URI.startswith("postgres")
-
-skip_unless_postgres = pytest.mark.skipif(
-    not IS_POSTGRES, reason="needs concurrent transactions, set GALAXY_TEST_DBURI to a postgres URL"
-)
+pytestmark = pytest.mark.postgres
 
 
 class NoFilesObjectStore(MockObjectStore):
@@ -170,7 +163,7 @@ def test_copy_from_reaches_copies_of_copies(engine, queued_and_cached):
         assert not copy.visible
 
 
-@skip_unless_postgres
+@requires_postgres
 def test_copy_committed_after_swap_starts_follows_swap(engine, queued_and_cached):
     queued_id, cached_id = queued_and_cached
     with _session(engine) as copier:
@@ -198,7 +191,7 @@ def test_copy_committed_after_swap_starts_follows_swap(engine, queued_and_cached
     _assert_copy_on_cached_dataset(engine, copy_id, cached_id)
 
 
-@skip_unless_postgres
+@requires_postgres
 @pytest.mark.parametrize("source_state", [model.Dataset.states.QUEUED, model.Dataset.states.PAUSED])
 def test_copy_of_stale_source_after_swap_locked_follows_swap(engine, source_state):
     queued_id, cached_id = _source_and_cached(engine, source_state)
@@ -234,7 +227,7 @@ def test_copy_of_stale_source_after_swap_locked_follows_swap(engine, source_stat
         assert source.name == copy.name == "renamed by copier"
 
 
-@skip_unless_postgres
+@requires_postgres
 def test_open_copy_does_not_block_updates_of_source(engine, queued_and_cached):
     queued_id, _ = queued_and_cached
     with _session(engine) as copier:
@@ -256,7 +249,7 @@ def test_open_copy_does_not_block_updates_of_source(engine, queued_and_cached):
     assert not errors, errors
 
 
-@skip_unless_postgres
+@requires_postgres
 def test_copy_from_job_locks_outputs_in_id_order(engine):
     with _session(engine) as session:
         history = model.History(name="job cache copy race")
@@ -305,7 +298,7 @@ def test_copy_from_job_locks_outputs_in_id_order(engine):
     _assert_copy_on_cached_dataset(engine, copy_high_id, cached_high_id)
 
 
-@skip_unless_postgres
+@requires_postgres
 def test_repeat_copies_lock_source_once_per_transaction(engine, queued_and_cached):
     queued_id, _ = queued_and_cached
     locks: list[str] = []

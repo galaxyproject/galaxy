@@ -39,6 +39,8 @@ jobs:
       || github.ref_name == 'dev'
       || startsWith(github.ref_name, 'release_')
     name: Test
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -47,9 +49,9 @@ jobs:
         # Release branches get no nightly run, so they keep the oldest and newest.
         python-version: >-
           ${{ fromJSON(
-          (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["3.11", "3.12", "3.13", "3.14"]'
-          || startsWith(github.base_ref || github.ref_name, 'release_') && '["3.11", "3.14"]'
-          || '["3.14"]'
+          (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["3.11", "3.12", "3.13", "3.14", "3.15"]'
+          || startsWith(github.base_ref || github.ref_name, 'release_') && '["3.11", "3.15"]'
+          || '["3.15"]'
           ) }}
     steps:
       - uses: actions/checkout@v7.0.1
@@ -57,7 +59,7 @@ jobs:
           path: 'galaxy root'
           persist-credentials: false
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.0
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           version-file: galaxy root/.tool-versions
           python-version: ${{ matrix.python-version }}
@@ -74,7 +76,8 @@ jobs:
       - name: Run tests
         run: tox -e "$TOX_ENV"
         env:
-          PYTEST_ADDOPTS: -n 4
+          # GitHub gives private repositories 2-vCPU runners (4 for public ones).
+          PYTEST_ADDOPTS: -n ${{ github.event.repository.private && 2 || 4 }}
           # Coverage slows the tests down; collect it for pushes only, so nightly runs don't skew dev coverage.
           TOX_ENV: ${{ github.event_name == 'push' && 'unit-coverage' || 'unit' }}
         working-directory: 'galaxy root'

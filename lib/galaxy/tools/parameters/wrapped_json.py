@@ -96,7 +96,9 @@ def _json_wrap_input(input, value_wrapper, profile, handle_files=None):
         json_value = repeat_job_value
     elif input_type == "conditional":
         values = value_wrapper
-        current = values["__current_case__"]
+        test_value = values[input.test_param.name]
+        # The test parameter's value is wrapped when the tool checks its values.
+        current = input.get_current_case(getattr(test_value, "value", test_value))
         conditional_job_value = {}
         json_wrap(input.cases[current].inputs, values, profile, conditional_job_value, handle_files=handle_files)
         test_param = input.test_param

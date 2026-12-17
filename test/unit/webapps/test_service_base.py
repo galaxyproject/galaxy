@@ -2,7 +2,26 @@ import pytest
 
 from galaxy.schema.schema import ModelStoreFormat
 from galaxy.short_term_storage import ShortTermStorageAllocator
-from galaxy.webapps.galaxy.services.base import model_store_storage_target
+from galaxy.util.bunch import Bunch
+from galaxy.webapps.galaxy.services.base import (
+    model_store_storage_target,
+    public_galaxy_url,
+)
+
+
+def _trans(instance_access_url):
+    def url_builder(path, qualified=False):
+        return "http://evil.example.net/"
+
+    return Bunch(app=Bunch(config=Bunch(instance_access_url=instance_access_url)), url_builder=url_builder)
+
+
+def test_public_galaxy_url_prefers_instance_access_url():
+    assert public_galaxy_url(_trans("https://galaxy.example.org/")) == "https://galaxy.example.org"
+
+
+def test_public_galaxy_url_falls_back_to_request():
+    assert public_galaxy_url(_trans(None)) == "http://evil.example.net"
 
 
 class MockShortTermStorageAllocator(ShortTermStorageAllocator):

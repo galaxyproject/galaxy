@@ -765,19 +765,16 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
                 raise Exception(f"Expected list of contents, got {type(contents)} for {contents}")
             return [d["hid"] for d in contents]
 
+        # Return None, not False, while the hid is missing: the Playwright backend polls
+        # until the condition is not None, so a False would end the wait on the first poll.
         def history_has_hid(driver=None):
-            hids = get_hids()
-            # Return True or None (not False) so wait_on keeps polling
-            # wait_on treats any non-None value as success, including False
-            return True if any(h == hid for h in hids) else None
+            return True if hid in get_hids() else None
 
-        timeout = self.wait_length(wait_type=WAIT_TYPES.JOB_COMPLETION)
         try:
-            if self.backend_type == "playwright":
-                wait_on(history_has_hid, f"history {history_id} to have hid {hid}", timeout)
-            else:
-                self.wait(timeout).until(history_has_hid)
-        except SeleniumTimeoutException as e:
+            self._wait_on_custom(
+                history_has_hid, f"history {history_id} to have hid {hid}", wait_type=WAIT_TYPES.JOB_COMPLETION
+            )
+        except (SeleniumTimeoutException, TimeoutAssertionError) as e:
             hids = get_hids()
             message = f"Timeout waiting for history {history_id} to have hid {hid} - have hids {hids}"
             raise self.prepend_timeout_message(e, message)
@@ -927,7 +924,7 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
             target_card.find_element(By.CSS_SELECTOR, '[id^="g-card-extra-actions-history-"]').click()
             action_element = target_card.find_element(By.CSS_SELECTOR, action_selector)
             self._wait_on(
-                lambda *_: action_element.is_displayed(),
+                lambda *_: True if action_element.is_displayed() else None,
                 f"history card action [{action_selector}] to be displayed",
                 wait_type=self.wait_types.UX_TRANSITION,
             )
@@ -2961,9 +2958,12 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         self.components.workflow_extract.workflow_name_input.wait_for_and_clear_and_send_keys(name)
 
     def extract_workflow_submit(self):
-        """Submit the extraction form."""
+        """Submit the extraction form and wait for the new workflow to open in the editor."""
         self.components.workflow_extract.create_button.wait_for_and_click()
-        self.sleep_for(self.wait_types.UX_TRANSITION)
+        editor = self.components.workflow_editor
+        editor.canvas_body.wait_for_visible()
+        # The canvas renders before the workflow loads; let it finish before the test moves on.
+        editor.canvas_loading.wait_for_absent()
 
     def extract_workflow_name_and_submit(self, name: str):
         """Set the workflow name and submit the extraction form."""

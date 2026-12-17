@@ -22,6 +22,8 @@ jobs:
       || github.ref_name == 'dev'
       || startsWith(github.ref_name, 'release_')
     name: Lint and unit test
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -34,7 +36,7 @@ jobs:
         id: node-version
         run: echo "version=$(cat '.node_version')" >> $GITHUB_OUTPUT
       - name: Setup node
-        uses: actions/setup-node@v7.1.0
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: ${{ steps.node-version.outputs.version }}
       - name: Setup pnpm

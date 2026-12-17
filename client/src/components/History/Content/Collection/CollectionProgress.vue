@@ -2,9 +2,10 @@
 at components/JobStates/CollectionJobStates but it relies on the backbone data
 model, so probably has to go eventually.-->
 <script setup lang="ts">
-import { BProgress, BProgressBar } from "bootstrap-vue";
-
 import type { JobStateSummary } from "./JobStateSummary";
+
+import GProgress from "@/components/BaseComponents/GProgress.vue";
+import GProgressBar from "@/components/BaseComponents/GProgressBar.vue";
 
 interface Props {
     summary: JobStateSummary;
@@ -15,27 +16,31 @@ defineProps<Props>();
 
 <template>
     <div class="collection-progress">
-        <BProgress v-if="!summary.isTerminal" :max="summary.jobCount">
-            <BProgressBar
+        <GProgress v-if="!summary.isTerminal" :max="summary.jobCount" :show-progress="false" aria-label="Job states">
+            <GProgressBar
                 v-if="summary.errorCount"
                 v-g-tooltip.hover="summary.errorCountText"
-                :value="summary.errorCount"
-                variant="danger" />
-            <BProgressBar
+                variant="danger"
+                :aria-label="summary.errorCountText"
+                :value="summary.errorCount" />
+            <GProgressBar
                 v-if="summary.okCount"
                 v-g-tooltip.hover="summary.okCountText"
-                :value="summary.okCount"
-                variant="success" />
-            <BProgressBar
+                variant="success"
+                :aria-label="summary.okCountText"
+                :value="summary.okCount" />
+            <GProgressBar
                 v-if="summary.runningCount"
                 v-g-tooltip.hover="summary.runningCountText"
-                :value="summary.runningCount"
-                variant="warning" />
-            <BProgressBar
+                variant="warning"
+                :aria-label="summary.runningCountText"
+                :value="summary.runningCount" />
+            <GProgressBar
                 v-if="summary.waitingCount"
                 v-g-tooltip.hover="summary.waitingCountText"
-                :value="summary.waitingCount"
-                variant="secondary" />
-        </BProgress>
+                variant="secondary"
+                :aria-label="summary.waitingCountText"
+                :value="summary.waitingCount" />
+        </GProgress>
     </div>
 </template>

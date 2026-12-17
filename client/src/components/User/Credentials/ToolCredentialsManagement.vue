@@ -75,7 +75,7 @@ const { userServiceFor, sourceCredentialsDefinition, selectCurrentCredentialsGro
 const okTitle = "Save Group Selection";
 
 /** Display name of the tool. */
-const toolName = getToolNameById(props.toolId);
+const toolName = computed(() => getToolNameById(props.toolId));
 
 /** Unique key for the current tool. */
 const userToolKey = userToolsServiceCredentialsStore.getUserToolKey(props.toolId, props.toolVersion);

@@ -3,8 +3,8 @@ galaxy.webapps package
 
 .. automodule:: galaxy.webapps
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
 
 Subpackages
 -----------
@@ -24,5 +24,5 @@ galaxy.webapps.util module
 
 .. automodule:: galaxy.webapps.util
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:

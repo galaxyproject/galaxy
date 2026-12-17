@@ -31,6 +31,7 @@ from galaxy.util.unittest_utils import (
     skip_if_github_down,
     skip_if_workflowhub_down,
 )
+from galaxy.util.unittest_utils.test_http_server import ResponseGate
 from galaxy_test.base import rules_test_data
 from galaxy_test.base.api_asserts import assert_error_message_contains
 from galaxy_test.base.api_mixins import (
@@ -2089,7 +2090,7 @@ steps:
 
     @skip_without_tool("boolean_conditional")
     def test_wrong_current_case_ignored_on_execution(self):
-        """Prove __current_case__ is redundant: set it wrong, assert output follows test param."""
+        """A wrong __current_case__ in an imported workflow is ignored: output follows the test param."""
         # boolean_conditional tool: boolfalse branch (case 1) outputs "p1notused",
         # booltrue branch (case 0) outputs "p1used". We set test param to boolfalse
         # but __current_case__ to 0 (booltrue) — output must be "p1notused".
@@ -2117,12 +2118,9 @@ steps:
         step["tool_state"] = json.dumps(tool_state)
         native["name"] = "Wrong __current_case__ test"
         tampered_id = self.workflow_populator.create_workflow(native)
-        # Galaxy recomputes __current_case__ from test param on import — verify correction
         reimported = self._download_workflow(tampered_id)
         reimported_state = json.loads(list(reimported["steps"].values())[0]["tool_state"])
-        assert (
-            reimported_state["p1"]["__current_case__"] == 1
-        ), "Galaxy should correct __current_case__ to match test param on import"
+        assert reimported_state["p1"] == {"p1use": False, "p1val": "p1notused"}
         with self.dataset_populator.test_history() as history_id:
             self.workflow_populator.invoke_workflow_and_wait(tampered_id, history_id=history_id)
             content = self.dataset_populator.get_history_dataset_content(history_id)
@@ -2157,15 +2155,15 @@ steps:
         tampered_inv_id = self.workflow_populator.create_workflow(native_inv)
         reimported_inv = self._download_workflow(tampered_inv_id)
         reimported_inv_state = json.loads(list(reimported_inv["steps"].values())[0]["tool_state"])
-        assert reimported_inv_state["p1"]["__current_case__"] == 0, "Galaxy should correct inverse case too"
+        assert reimported_inv_state["p1"] == {"p1use": True, "p1val": "p1used"}
         with self.dataset_populator.test_history() as history_id:
             self.workflow_populator.invoke_workflow_and_wait(tampered_inv_id, history_id=history_id)
             content = self.dataset_populator.get_history_dataset_content(history_id)
             assert content.strip() == "p1used", f"Expected 'p1used' but got: {content!r}"
 
     @skip_without_tool("boolean_conditional")
-    def test_missing_current_case_recomputed_on_execution(self):
-        """Prove __current_case__ can be absent — Galaxy recomputes it from the test param."""
+    def test_current_case_not_exported(self):
+        """Exported conditional state has no __current_case__; the test param selects the case."""
         workflow_id = self.workflow_populator.upload_yaml_workflow(
             """
 class: GalaxyWorkflow
@@ -2183,20 +2181,12 @@ steps:
 """,
         )
         native = self._download_workflow(workflow_id)
-        step = list(native["steps"].values())[0]
-        tool_state = json.loads(step["tool_state"])
-        del tool_state["p1"]["__current_case__"]
-        step["tool_state"] = json.dumps(tool_state)
-        native["name"] = "Missing __current_case__ test"
-        tampered_id = self.workflow_populator.create_workflow(native)
-        # Galaxy recomputes __current_case__ from test param on import — verify it's restored
-        reimported = self._download_workflow(tampered_id)
-        reimported_state = json.loads(list(reimported["steps"].values())[0]["tool_state"])
-        assert (
-            reimported_state["p1"]["__current_case__"] == 0
-        ), "Galaxy should recompute __current_case__ from test param"
+        tool_state = json.loads(list(native["steps"].values())[0]["tool_state"])
+        assert tool_state["p1"] == {"p1use": True, "p1val": "p1used"}
+        native["name"] = "Reimported conditional test"
+        reimported_id = self.workflow_populator.create_workflow(native)
         with self.dataset_populator.test_history() as history_id:
-            self.workflow_populator.invoke_workflow_and_wait(tampered_id, history_id=history_id)
+            self.workflow_populator.invoke_workflow_and_wait(reimported_id, history_id=history_id)
             content = self.dataset_populator.get_history_dataset_content(history_id)
             assert content.strip() == "p1used", f"Expected 'p1used' but got: {content!r}"
 
@@ -6920,6 +6910,104 @@ steps:
             assert message["workflow_step_index_path"] == [1]
             assert message["workflow_step_id"] == 0
 
+    @skip_without_tool("param_text_option")
+    def test_optional_parameter_validators_unset(self):
+        workflow_id = self.workflow_populator.upload_yaml_workflow("""
+class: GalaxyWorkflow
+inputs:
+  model_coef:
+    type: text
+    optional: true
+    validators:
+      - type: regex
+        expression: '^\\s*([a-zA-Z.][a-zA-Z0-9_.]*)?\\s*$'
+        message: Invalid model coefficient
+  bounded_int:
+    type: int
+    optional: true
+    min: 1
+    max: 10
+steps:
+  echo_param:
+    tool_id: param_text_option
+    in:
+      text_param: model_coef
+""")
+        with self.dataset_populator.test_history() as history_id:
+            # Leaving both optional parameters unset schedules cleanly and preserves the tool default ("foo 1")
+            unset_invocation_id = self.workflow_populator.invoke_workflow_and_assert_ok(
+                workflow_id, history_id=history_id, inputs={}
+            )
+            self.workflow_populator.wait_for_invocation_and_jobs(history_id, workflow_id, unset_invocation_id)
+            assert self.dataset_populator.get_history_dataset_content(history_id).strip() == "foo 1"
+
+        with self.dataset_populator.test_history() as history_id:
+            # Valid values schedule cleanly and pass through to the downstream tool
+            ok_invocation_id = self.workflow_populator.invoke_workflow_and_assert_ok(
+                workflow_id, history_id=history_id, inputs={"0": "coef_1", "1": 5}
+            )
+            self.workflow_populator.wait_for_invocation_and_jobs(history_id, workflow_id, ok_invocation_id)
+            assert self.dataset_populator.get_history_dataset_content(history_id).strip() == "coef_1"
+
+            # Invalid text and out-of-range integer are rejected at invocation creation
+            invalid_text = self.workflow_populator.invoke_workflow(
+                workflow_id, history_id=history_id, inputs={"0": "1invalid!"}
+            )
+            self._assert_status_code_is(invalid_text, 400)
+            assert "Invalid model coefficient" in invalid_text.json()["err_msg"]
+
+            invalid_int = self.workflow_populator.invoke_workflow(workflow_id, history_id=history_id, inputs={"1": 100})
+            self._assert_status_code_is(invalid_int, 400)
+
+    def test_subworkflow_parameter_validator_unset(self):
+        workflow_id = self.workflow_populator.upload_yaml_workflow("""
+class: GalaxyWorkflow
+inputs:
+  outer_text:
+    type: text
+    optional: true
+steps:
+  nested:
+    run:
+      class: GalaxyWorkflow
+      inputs:
+        inner_text:
+          type: text
+          optional: true
+          validators:
+            - type: regex
+              expression: '^\\s*([a-zA-Z.][a-zA-Z0-9_.]*)?\\s*$'
+              message: Invalid model coefficient
+      steps: {}
+    in:
+      inner_text: outer_text
+""")
+        with self.dataset_populator.test_history() as history_id:
+            # Unset schedules cleanly
+            unset_ok_id = self.workflow_populator.invoke_workflow_and_assert_ok(
+                workflow_id, history_id=history_id, inputs={}
+            )
+            self.workflow_populator.wait_for_invocation(workflow_id, unset_ok_id, assert_ok=False)
+            unset_ok = self.workflow_populator.get_invocation(unset_ok_id)
+            assert unset_ok["state"] == "scheduled", unset_ok
+
+            # Matching value schedules cleanly
+            match_id = self.workflow_populator.invoke_workflow_and_assert_ok(
+                workflow_id, history_id=history_id, inputs={"0": "coef_1"}
+            )
+            self.workflow_populator.wait_for_invocation(workflow_id, match_id)
+            assert self.workflow_populator.get_invocation(match_id)["state"] == "scheduled"
+
+            # Non-matching value fails scheduling with workflow_parameter_invalid
+            bad_id = self.workflow_populator.invoke_workflow_and_assert_ok(
+                workflow_id, history_id=history_id, inputs={"0": "1invalid!"}
+            )
+            self.workflow_populator.wait_for_invocation(workflow_id, bad_id, assert_ok=False)
+            bad = self.workflow_populator.get_invocation(bad_id)
+            assert bad["state"] == "failed", bad
+            assert len(bad["messages"]) == 1
+            assert bad["messages"][0]["reason"] == "workflow_parameter_invalid"
+
     def test_workflow_request(self):
         workflow = self.workflow_populator.load_workflow(name="test_for_queue")
         workflow_request, history_id, workflow_id = self._setup_workflow_run(workflow)
@@ -8877,6 +8965,18 @@ steps:
         assert self.workflow_populator.workflow_invocations(workflow_id) == []
         assert not [h for h in self.dataset_populator.get_histories() if h["name"].startswith(history_name)]
 
+    def test_run_with_repeated_on_complete_action_creates_no_history(self):
+        workflow_id = self._upload_yaml_workflow(WORKFLOW_OPTIONAL_TRUE_INPUT_DATA)
+        history_name = f"repeated completion action history {uuid4()}"
+        response = self.workflow_populator.invoke_workflow_raw(
+            workflow_id,
+            {"new_history_name": history_name, "on_complete": [{"send_notification": {}}, {"send_notification": {}}]},
+        )
+        self._assert_status_code_is(response, 400)
+        assert_error_message_contains(response, "on_complete action 'send_notification' is requested more than once")
+        assert self.workflow_populator.workflow_invocations(workflow_id) == []
+        assert not [h for h in self.dataset_populator.get_histories() if h["name"].startswith(history_name)]
+
     @pytest.mark.parametrize("config", [None, {}])
     def test_run_with_notification_completion_config(self, config):
         workflow_id = self._upload_yaml_workflow(WORKFLOW_OPTIONAL_TRUE_INPUT_DATA)
@@ -9915,13 +10015,19 @@ test_data:
             assert [job["state"] for job in tool_step["jobs"]] == ["ok", "ok"], tool_step
 
     def _fetch_slow_auto_hdas(
-        self, history_id: str, test_http_server, body: str = "chr1\t147962192\t147962580\n"
+        self,
+        history_id: str,
+        test_http_server,
+        body: str = "chr1\t147962192\t147962580\n",
+        gate: ResponseGate | None = None,
     ) -> list[dict[str, Any]]:
+        # Without a gate, the uploads take a few seconds.
         urls = [
             test_http_server.get_url(
                 remote_url="https://raw.githubusercontent.com/galaxyproject/galaxy/release_26.0/test-data/1.bed",
                 body=body,
-                sleep_ms=3000,
+                sleep_ms=3000 if gate is None else 0,
+                gate=gate,
             )
             for _ in range(2)
         ]
@@ -10983,23 +11089,29 @@ test_data:
         # The step creates its output collections and is then delayed, because the datatypes of
         # the collection input are not resolved yet. Its jobs are created once they are, and get
         # tabular inputs. The collection of out_tabular must not be filtered out on 'auto'.
+        gate = ResponseGate()
         with self.dataset_populator.test_history() as history_id:
-            slow_hdas = self._fetch_slow_auto_hdas(history_id, test_http_server, body="a\tb\nc\td\n")
-            create_response = self._post(
-                "dataset_collections",
-                {
-                    "history_id": history_id,
-                    "instance_type": "history",
-                    "collection_type": "list",
-                    "copy_elements": True,
-                    "element_identifiers": [
-                        {"name": f"element{i}", "src": "hda", "id": hda["id"]} for i, hda in enumerate(slow_hdas)
-                    ],
-                },
-                json=True,
-            )
-            self._assert_status_code_is(create_response, 200)
-            workflow_id = self.workflow_populator.upload_yaml_workflow("""
+            try:
+                slow_hdas = self._fetch_slow_auto_hdas(history_id, test_http_server, body="a\tb\nc\td\n", gate=gate)
+                # Copy the uploads while their job downloads them, so after the job is set up.
+                assert gate.requested.wait(60), "The upload job did not request its source"
+                create_response = self._post(
+                    "dataset_collections",
+                    {
+                        "history_id": history_id,
+                        "instance_type": "history",
+                        "collection_type": "list",
+                        "copy_elements": True,
+                        "element_identifiers": [
+                            {"name": f"element{i}", "src": "hda", "id": hda["id"]} for i, hda in enumerate(slow_hdas)
+                        ],
+                    },
+                    json=True,
+                )
+                self._assert_status_code_is(create_response, 200)
+                input_hdca = create_response.json()
+                assert [element["object"]["file_ext"] for element in input_hdca["elements"]] == ["auto", "auto"]
+                workflow_id = self.workflow_populator.upload_yaml_workflow("""
 class: GalaxyWorkflow
 inputs:
   input_list:
@@ -11012,11 +11124,26 @@ steps:
       input_1: input_list
       input_2: input_list
 """)
-            invocation_response = self.workflow_populator.invoke_workflow(
-                workflow_id, history_id=history_id, inputs={"0": {"src": "hdca", "id": create_response.json()["id"]}}
-            )
-            self._assert_status_code_is(invocation_response, 200)
-            invocation_id = invocation_response.json()["id"]
+                invocation_response = self.workflow_populator.invoke_workflow(
+                    workflow_id, history_id=history_id, inputs={"0": {"src": "hdca", "id": input_hdca["id"]}}
+                )
+                self._assert_status_code_is(invocation_response, 200)
+                invocation_id = invocation_response.json()["id"]
+
+                def tool_step_with_outputs():
+                    invocation = self.workflow_populator.get_invocation(invocation_id, step_details=True)
+                    for step in invocation["steps"]:
+                        if step["order_index"] == 1 and step["output_collections"]:
+                            return step
+                    return None
+
+                # The step is scheduled while its inputs are still 'auto', creates its output
+                # collections and is delayed until they are resolved.
+                tool_step = wait_on(tool_step_with_outputs, "the tool step to create its output collections")
+                assert tool_step["jobs"] == [], tool_step
+                assert sorted(tool_step["output_collections"]) == ["out_tabular", "out_txt"], tool_step
+            finally:
+                gate.released.set()
             self.workflow_populator.wait_for_invocation(workflow_id, invocation_id)
             invocation = self.workflow_populator.get_invocation(invocation_id, step_details=True)
             tool_step = next(step for step in invocation["steps"] if step["order_index"] == 1)
@@ -11029,6 +11156,10 @@ steps:
                 history_id, content_id=out_tabular_id, assert_ok=False
             )
             assert all(element["object"] for element in out_tabular["elements"]), out_tabular
+            # The copies made while the upload ran get the datatype it found.
+            input_hdca = self._get(f"histories/{history_id}/contents/dataset_collections/{input_hdca['id']}").json()
+            input_exts = [element["object"]["file_ext"] for element in input_hdca["elements"]]
+            assert input_exts == ["tabular", "tabular"], input_hdca
 
     @skip_without_tool("cat")
     def test_run_rename_on_mapped_over_collection(self):
@@ -13067,6 +13198,66 @@ steps:
         r = self._post("workflows", files={"archive_file": io.StringIO(invalid_collection_type)})
         assert r.status_code == 400
         assert "Invalid collection type:" in r.json()["err_msg"]
+
+    @skip_without_tool("__SAMPLE_SHEET_TO_TABULAR__")
+    def test_run_workflow_with_sample_sheet_still_being_fetched(self, history_id, test_http_server):
+        if test_http_server.is_remote:
+            pytest.skip("needs the local test HTTP server to hold the fetch open")
+        wf = """class: GalaxyWorkflow
+inputs:
+  sample_sheet_input:
+    type: collection
+    collection_type: sample_sheet
+steps:
+  sample_sheet_to_tabular:
+    tool_id: __SAMPLE_SHEET_TO_TABULAR__
+    in:
+      input: sample_sheet_input
+"""
+        workflow_id = self.workflow_populator.upload_yaml_workflow(wf)
+        elements = [
+            {
+                "src": "url",
+                "url": test_http_server.get_url(
+                    remote_url=f"https://example.org/{identifier}.txt",
+                    body=f"{identifier} content\n",
+                    sleep_ms=10000,
+                ),
+                "name": identifier,
+                "ext": "txt",
+            }
+            for identifier in ("sample1", "sample2")
+        ]
+        payload = {
+            "history_id": history_id,
+            "targets": [
+                {
+                    "destination": {"type": "hdca"},
+                    "collection_type": "sample_sheet",
+                    "name": "fetched sample sheet",
+                    "column_definitions": [{"type": "int", "name": "replicate", "optional": False}],
+                    "rows": {"sample1": [1], "sample2": [2]},
+                    "elements": elements,
+                }
+            ],
+        }
+        fetch_response = self.dataset_populator.fetch(payload, wait=False)
+        self._assert_status_code_is(fetch_response, 200)
+        hdca_id = fetch_response.json()["output_collections"][0]["id"]
+        hdca = self.dataset_populator.get_history_collection_details(history_id, content_id=hdca_id)
+        assert hdca["populated_state"] == "new"
+
+        invocation_id = self.workflow_populator.invoke_workflow_and_assert_ok(
+            workflow_id,
+            history_id=history_id,
+            inputs={"sample_sheet_input": {"src": "hdca", "id": hdca_id}},
+            inputs_by="name",
+        )
+        self.workflow_populator.wait_for_invocation_and_jobs(history_id, workflow_id, invocation_id)
+        invocation = self.workflow_populator.get_invocation(invocation_id, step_details=True)
+        tabular_output = invocation["steps"][1]["outputs"]["output"]
+        content = self.dataset_populator.get_history_dataset_content(history_id, dataset_id=tabular_output["id"])
+        assert content == "sample1\t1\nsample2\t2\n"
 
     @skip_without_tool("multi_data_optional")
     def test_invalid_sample_sheet_definitions_rejected(self):

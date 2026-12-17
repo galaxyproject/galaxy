@@ -1958,7 +1958,12 @@
 
 :Description:
     URL used to access this Galaxy server. Used outside of web
-    contexts such as in Galaxy markdown report generation.
+    contexts such as in Galaxy markdown report generation and as the
+    base of links in emails. If unset, notifications sent by email for
+    finished tool, workflow and storage operation runs link to
+    galaxy_infrastructure_url, and, if smtp_server is set, password
+    reset and account activation emails contain only the path of the
+    link.
     Example value 'https://usegalaxy.org'
 :Default: ``None``
 :Type: str
@@ -4336,6 +4341,33 @@
     10.10.10.10,10.0.1.0/24,fd00::/8
 :Default: ``None``
 :Type: str
+
+
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+``fetch_url_max_parallel_downloads``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+:Description:
+    Maximum number of http(s) and ftp URLs of one fetch request target
+    (for example the elements of a collection uploaded from URLs) that
+    a data fetch job downloads at the same time. URLs uploaded as
+    separate datasets from the upload dialog each get their own job,
+    which this option does not affect. The default of 1 downloads them
+    one after another. Values above 8 are treated as 8. Parallel
+    downloads shorten the wait when the remote host is not the
+    bottleneck. Most services discourage parallel downloads from one
+    client and may slow it down or block it. All users of a server
+    share its IP address, so a block affects all of them. The option
+    applies to every host, so keep the default on public servers. Only
+    raise it on development instances, or when your users fetch from
+    hosts you control or that allow parallel downloads, such as your
+    institution's storage. Each fetch job opens up to this many
+    connections, so the total is this value multiplied by the number
+    of fetch jobs running at once; limit those with job concurrency
+    limits for the __DATA_FETCH__ tool or, when fetches run in Celery,
+    with celery_user_concurrency_limit.
+:Default: ``1``
+:Type: int
 
 
 ~~~~~~~~~~~~~~~~~~~~

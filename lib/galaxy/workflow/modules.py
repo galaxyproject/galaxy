@@ -86,6 +86,9 @@ from galaxy.tool_util.parameters import (
     RequestInternalToolState,
     RequestInternalToWorkflowStateError,
     ToolParameterBundleModel,
+    validate_against_model,
+    visit_input_values_with_path,
+    VISITOR_NO_REPLACEMENT,
 )
 from galaxy.tool_util.parser import get_input_source
 from galaxy.tool_util.parser.output_objects import (
@@ -128,6 +131,7 @@ from galaxy.tools.parameters import (
     populate_state,
     ToolInputsT,
     visit_input_values,
+    without_repeat_indexes,
 )
 from galaxy.tools.parameters.basic import (
     BaseDataToolParameter,
@@ -1998,7 +2002,8 @@ class InputParameterModule(WorkflowModule):
         input_param = self.get_runtime_inputs(self)["input"]
         # TODO: raise DelayedWorkflowEvaluation if replacement not ready ? Need test
         try:
-            if not isinstance(
+            is_unset_optional = input_value is NO_REPLACEMENT and input_param.optional
+            if not is_unset_optional and not isinstance(
                 input_value,
                 (
                     model.DatasetInstance,
@@ -2683,17 +2688,18 @@ def _capture_workflow_tool_request_state(
         # job). Mapped inputs are overwritten by the converter from
         # collection_info, so their resolved value is irrelevant - null them
         # before projection so a parent collection sitting at a data parameter
-        # does not trip state serialization.
+        # does not trip state serialization. collection_info names them by
+        # their flat path, so look them up by path at any depth.
         resolved_state, _, _ = resolve_execution_state(None)
-        template_inputs = resolved_state.inputs
-        for input_name in mapped_inputs:
-            if input_name in template_inputs:
-                template_inputs[input_name] = None
+        template_inputs = visit_input_values_with_path(
+            parameter_bundle,
+            JobInternalToolState(resolved_state.inputs),
+            lambda parameter, value, path: None if path in mapped_inputs else VISITOR_NO_REPLACEMENT,
+        )
         # to_decoded_json maps resolved model objects -> {src, id} (the same
         # projection expand_meta_parameters_async uses to build job_internal);
         # params_to_json_internal would emit the legacy value_to_basic shape.
         template_json = to_decoded_json(template_inputs)
-        template_json.pop("__when_value__", None)
         request_internal = from_workflow_execution_state(template_json, mapped_inputs, parameter_bundle)
         validated_template = RequestInternalDereferencedToolState(request_internal.input_state)
         validated_template.validate(parameter_bundle, f"{tool.id} (request internal model)")
@@ -2701,12 +2707,16 @@ def _capture_workflow_tool_request_state(
         # Per-job leg, in lockstep with the workflow's own param_combinations
         # (zipped by position in execute.py); no re-expansion.
         validated_combinations = []
+        # The model depends only on the tool and can take a second to build, so build it once for all jobs.
+        job_internal_model = JobInternalToolState.lazy_parameter_model_for(
+            parameter_bundle, name=f"{tool.id} (job internal model)"
+        )
         for param_combination in param_combinations:
-            job_json = to_decoded_json(param_combination)
+            job_json = without_repeat_indexes(to_decoded_json(param_combination))
             job_json.pop("__when_value__", None)
             job_json = fill_static_defaults(job_json, parameter_bundle, tool.profile)
             job_internal = JobInternalToolState(job_json)
-            job_internal.validate(parameter_bundle, f"{tool.id} (job internal model)")
+            validate_against_model(job_internal_model(), job_internal.input_state)
             validated_combinations.append(job_internal)
         request_state = WorkflowToolRequestState.VALIDATED
     except SkipWorkflowStepEvaluation:

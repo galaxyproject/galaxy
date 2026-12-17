@@ -49,6 +49,7 @@ from pulsar.client.staging.models import (
 from pulsar.client.staging.up import submit_job as pulsar_submit_job
 from pulsar.managers.stateful import ACTIVE_STATUS_DIRECTORIES
 from sqlalchemy import select
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import scoped_session
 
 from galaxy import model
@@ -61,6 +62,7 @@ from galaxy.job_execution.compute_environment import (
     dataset_path_to_extra_path,
 )
 from galaxy.job_execution.datasets import DatasetPath
+from galaxy.job_metrics.instrumenters import INSTRUMENT_FILE_PREFIX
 from galaxy.job_metrics.instrumenters.pulsar import PulsarPlugin
 from galaxy.jobs.command_factory import build_command
 from galaxy.jobs.handler import JobHandlerQueue
@@ -70,13 +72,13 @@ from galaxy.jobs.runners import (
     AsynchronousJobState,
     ContainerRequiredException,
     JobState,
+    stop_interactive_tool_at_walltime,
 )
 from galaxy.jobs.runners.runner_state_definitions import RUNNER_STATE_DEFINITIONS
 from galaxy.managers.job_object_staging import (
     input_url,
     INPUT_URL_LIFETIME_SECONDS,
 )
-from galaxy.model.base import check_database_connection
 from galaxy.model.store.discover import safe_path_from_directory
 from galaxy.tool_util.deps import dependencies
 from galaxy.tool_util.deps.container_classes import (
@@ -131,6 +133,9 @@ MISSING_EXIT_CODE_REMOTE_ERROR = (
     "Remote job server did not report an exit code for this job, "
     "the job script probably failed before or while running the tool."
 )
+
+# The files a job script writes its metrics to, in the job's metadata directory.
+JOB_METRICS_FILE_PATTERN = f"{re.escape(INSTRUMENT_FILE_PREFIX)}_.*"
 
 UPGRADE_PULSAR_ERROR = "Galaxy is misconfigured, please contact administrator. The target Pulsar server is unsupported, this version of Galaxy requires Pulsar version %s or newer."
 
@@ -572,7 +577,11 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
                 message = LOST_REMOTE_ERROR
             if not job_state.job_wrapper.get_job().finished:
                 if pulsar_status == "failed" and _reports_job_files(full_status):
-                    self._queue_staged_failure(job_state, message, full_status)
+                    if stop_interactive_tool_at_walltime(job_state):
+                        # Pulsar has already ended the job, so finish it like a user stop without killing it.
+                        self.mark_as_finished(job_state)
+                    else:
+                        self._queue_staged_failure(job_state, message, full_status)
                 else:
                     self.fail_job(job_state, message=message, full_status=full_status)
             return None
@@ -1409,8 +1418,9 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
 
         if metadata_strategy == "extended" and PulsarJobRunner.__remote_metadata(client):
             # if Pulsar is doing remote metadata and the remote metadata is extended,
-            # we only need to recover the final model store.
-            dynamic_outputs = EXTENDED_METADATA_DYNAMIC_COLLECTION_PATTERN
+            # we only need to recover the final model store, and the job's metrics, which
+            # the model store doesn't carry.
+            dynamic_outputs = [*EXTENDED_METADATA_DYNAMIC_COLLECTION_PATTERN, JOB_METRICS_FILE_PATTERN]
             output_files = []
             work_dir_outputs = []
         else:
@@ -1660,21 +1670,29 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
         galaxy_job_id = None
         remote_job_id = None
         try:
-            check_database_connection(self.sa_session)
             remote_job_id = full_status["job_id"]
-            if len(remote_job_id) == 32:
-                # It is a UUID - assign_ids = uuid in destination params...
-                stmt = select(model.Job.id).filter(model.Job.job_runner_external_id == remote_job_id)
-                galaxy_job_id = self.app.model.session.execute(stmt).scalar_one()
-            else:
-                galaxy_job_id = remote_job_id
+            job = self.__job_for_update(remote_job_id)
+            galaxy_job_id = job.id
             job_queue = self.app.job_manager.job_handler.job_queue
             assert isinstance(job_queue, JobHandlerQueue)
-            job = self.sa_session.get(model.Job, galaxy_job_id)
-            assert job is not None
             # Decide before building the JobWrapper, which recreates the job's working directory,
             # and before claiming the job: pulsar-relay delivers every message to every handler.
             if self._ignores_update_for(job):
+                return
+            if full_status["status"] in ("complete", "cancelled") and job.state in (
+                model.Job.states.OK,
+                model.Job.states.ERROR,
+            ):
+                # Pulsar publishes a status update again until Galaxy acknowledges it, so a job can be
+                # finished already. Finishing it again would collect the outputs of an ok job a second
+                # time, and report the error of a failed one again and possibly replace its message.
+                # A deleted job is finished to clean up after it, its first update arrives in that state.
+                log.debug(
+                    "(%s) Ignoring repeated '%s' status update for job in state '%s'",
+                    job.id,
+                    full_status["status"],
+                    job.state,
+                )
                 return
             if full_status["status"] in ("complete", "cancelled") and job.handler != self.app.config.server_name:
                 # Claim the job: startup recovery only picks up jobs whose handler is this
@@ -1689,6 +1707,34 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
             log.exception(f"Failed to update Pulsar job status for job_id ({galaxy_job_id}/{remote_job_id})")
             raise
             # Nothing else to do? - Attempt to fail the job?
+        finally:
+            # Status updates can be hours apart. Release the connection, which the database
+            # may close in the meantime, rather than keep it in an open transaction.
+            self.sa_session.remove()
+
+    def __job_for_update(self, remote_job_id: str) -> model.Job:
+        try:
+            return self.__load_job(remote_job_id)
+        except DBAPIError as e:
+            if not e.connection_invalidated:
+                raise
+            # The database closed the connection, e.g. when it restarted. SQLAlchemy has invalidated the
+            # pool's other connections too, so the job can be loaded on a new one. Nothing was done yet.
+            log.warning("Database connection lost while handling a Pulsar status update, retrying: %s", e)
+            self.sa_session.remove()
+            return self.__load_job(remote_job_id)
+
+    def __load_job(self, remote_job_id: str) -> model.Job:
+        galaxy_job_id: int | str
+        if len(remote_job_id) == 32:
+            # It is a UUID - assign_ids = uuid in destination params...
+            stmt = select(model.Job.id).filter(model.Job.job_runner_external_id == remote_job_id)
+            galaxy_job_id = self.app.model.session.execute(stmt).scalar_one()
+        else:
+            galaxy_job_id = remote_job_id
+        job = self.sa_session.get(model.Job, galaxy_job_id)
+        assert job is not None
+        return job
 
     def _ignores_update_for(self, job: model.Job) -> bool:
         """Whether this handler leaves a status update to the handler that owns the job.

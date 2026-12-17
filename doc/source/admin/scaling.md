@@ -148,7 +148,7 @@ The preferred assignment method is *Database SKIP LOCKED* or *Database Transacti
 
 ### Gunicorn
 
-We will only outline a few of Gunicorn's options, consult the [Gunicorn documentation](https://docs.gunicorn.org/en/latest/settings.html) for more.
+We will only outline a few of Gunicorn's options, consult the [Gunicorn documentation](https://gunicorn.org/reference/settings/) for more.
 
 Note that by default Galaxy will use [gravity](https://github.com/galaxyproject/gravity/) to create a [supervisor](http://supervisord.org/) configuration in Gravity's state directory.
 Gravity's state directory is located in `database/gravity`, and you can find the generated supervisor configuration in
@@ -269,7 +269,7 @@ Gunicorn can be configured to serve HTTPS directly:
     certfile: server.crt
 ```
 
-See [Gunicorn's SSL documentation](https://docs.gunicorn.org/en/latest/settings.html#ssl) for more details.
+See [Gunicorn's SSL documentation](https://gunicorn.org/reference/settings/#ssl) for more details.
 
 To bind to ports < 1024 (e.g. if you want to bind to the standard HTTP/HTTPS ports 80/443), you must bind as the `root`
 user and drop privileges to the Galaxy user. However you are strongly encouraged to setup a proxy server

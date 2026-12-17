@@ -28,7 +28,7 @@ const modalShow = ref(true);
 
 const provider: SelectItemsProvider<CollectionEntry> = {
     async load({ signal }) {
-        const url = withPrefix(`/api/histories/${props.history}/contents?type=dataset_collection`);
+        const url = withPrefix(`/api/histories/${props.history}/contents?type=dataset_collection&deleted=false`);
         const { data } = await axios.get<CollectionEntry[]>(url, { signal });
         let collections = data.sort((a, b) => b.hid - a.hid);
         if (props.collectionTypes?.length) {

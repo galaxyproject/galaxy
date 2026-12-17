@@ -3,8 +3,8 @@ galaxy.web.framework.helpers package
 
 .. automodule:: galaxy.web.framework.helpers
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
 
 Submodules
 ----------
@@ -14,13 +14,13 @@ galaxy.web.framework.helpers.grids module
 
 .. automodule:: galaxy.web.framework.helpers.grids
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
 
 galaxy.web.framework.helpers.tags module
 ----------------------------------------
 
 .. automodule:: galaxy.web.framework.helpers.tags
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:

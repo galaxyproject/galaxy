@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import axios from "axios";
-import { BCard, BCardBody, BCardFooter, BCardHeader, BFormGroup, BFormInput, BFormText } from "bootstrap-vue";
+import { BCard, BCardBody, BCardFooter, BCardHeader, BFormGroup, BFormText } from "bootstrap-vue";
 import { computed, type Ref, ref } from "vue";
 
 import { SKIP_PENDING_REQUESTS_HEADER } from "@/api/pendingRequests";
@@ -11,6 +11,7 @@ import localize from "@/utils/localization";
 import { withPrefix } from "@/utils/redirect";
 import { errorMessageAsString } from "@/utils/simple-error";
 
+import GFormInput from "../BaseComponents/Form/GFormInput.vue";
 import GButton from "../BaseComponents/GButton.vue";
 import GCheckbox from "../BaseComponents/GCheckbox.vue";
 import GLink from "../BaseComponents/GLink.vue";
@@ -136,7 +137,7 @@ async function submit() {
                             <BCardBody :class="{ 'd-flex w-100': !registerColumnDisplay }">
                                 <div v-if="!disableLocalAccounts">
                                     <BFormGroup :label="labelEmailAddress" label-for="register-form-email">
-                                        <BFormInput
+                                        <GFormInput
                                             id="register-form-email"
                                             v-model="email"
                                             name="email"
@@ -145,7 +146,7 @@ async function submit() {
                                     </BFormGroup>
 
                                     <BFormGroup :label="labelPassword" label-for="register-form-password">
-                                        <BFormInput
+                                        <GFormInput
                                             id="register-form-password"
                                             v-model="password"
                                             name="password"
@@ -155,7 +156,7 @@ async function submit() {
                                     </BFormGroup>
 
                                     <BFormGroup :label="labelConfirmPassword" label-for="register-form-confirm">
-                                        <BFormInput
+                                        <GFormInput
                                             id="register-form-confirm"
                                             v-model="confirm"
                                             name="confirm"
@@ -165,7 +166,7 @@ async function submit() {
                                     </BFormGroup>
 
                                     <BFormGroup :label="labelPublicName" label-for="register-form-username">
-                                        <BFormInput
+                                        <GFormInput
                                             id="register-form-username"
                                             v-model="username"
                                             name="username"

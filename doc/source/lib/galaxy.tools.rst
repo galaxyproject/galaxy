@@ -3,8 +3,8 @@ galaxy.tools package
 
 .. automodule:: galaxy.tools
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
 
 Subpackages
 -----------
@@ -18,10 +18,12 @@ Subpackages
    galaxy.tools.data_manager
    galaxy.tools.error_reports
    galaxy.tools.expressions
+   galaxy.tools.fetch
    galaxy.tools.filters
    galaxy.tools.imp_exp
    galaxy.tools.parameters
    galaxy.tools.search
+   galaxy.tools.source_store
    galaxy.tools.util
 
 Submodules
@@ -32,101 +34,141 @@ galaxy.tools.biotools module
 
 .. automodule:: galaxy.tools.biotools
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
 
 galaxy.tools.cache module
 -------------------------
 
 .. automodule:: galaxy.tools.cache
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
+
+galaxy.tools.cached\_toolbox module
+-----------------------------------
+
+.. automodule:: galaxy.tools.cached_toolbox
+   :members:
+   :show-inheritance:
+   :undoc-members:
 
 galaxy.tools.data\_fetch module
 -------------------------------
 
 .. automodule:: galaxy.tools.data_fetch
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
+
+galaxy.tools.data\_fetch\_utils module
+--------------------------------------
+
+.. automodule:: galaxy.tools.data_fetch_utils
+   :members:
+   :show-inheritance:
+   :undoc-members:
 
 galaxy.tools.errors module
 --------------------------
 
 .. automodule:: galaxy.tools.errors
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
 
 galaxy.tools.evaluation module
 ------------------------------
 
 .. automodule:: galaxy.tools.evaluation
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
 
 galaxy.tools.exception\_handling module
 ---------------------------------------
 
 .. automodule:: galaxy.tools.exception_handling
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
 
 galaxy.tools.execute module
 ---------------------------
 
 .. automodule:: galaxy.tools.execute
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
+
+galaxy.tools.execution\_helpers module
+--------------------------------------
+
+.. automodule:: galaxy.tools.execution_helpers
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
+galaxy.tools.job\_parameters module
+-----------------------------------
+
+.. automodule:: galaxy.tools.job_parameters
+   :members:
+   :show-inheritance:
+   :undoc-members:
 
 galaxy.tools.recommendations module
 -----------------------------------
 
 .. automodule:: galaxy.tools.recommendations
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
 
 galaxy.tools.remote\_tool\_eval module
 --------------------------------------
 
 .. automodule:: galaxy.tools.remote_tool_eval
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
 
 galaxy.tools.repositories module
 --------------------------------
 
 .. automodule:: galaxy.tools.repositories
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
+
+galaxy.tools.runtime module
+---------------------------
+
+.. automodule:: galaxy.tools.runtime
+   :members:
+   :show-inheritance:
+   :undoc-members:
 
 galaxy.tools.special\_tools module
 ----------------------------------
 
 .. automodule:: galaxy.tools.special_tools
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
 
-galaxy.tools.test module
-------------------------
+galaxy.tools.stock module
+-------------------------
 
-.. automodule:: galaxy.tools.test
+.. automodule:: galaxy.tools.stock
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
 
 galaxy.tools.wrappers module
 ----------------------------
 
 .. automodule:: galaxy.tools.wrappers
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:

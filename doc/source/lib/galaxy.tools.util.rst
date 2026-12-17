@@ -3,8 +3,8 @@ galaxy.tools.util package
 
 .. automodule:: galaxy.tools.util
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
 
 Subpackages
 -----------
@@ -22,5 +22,5 @@ galaxy.tools.util.maf\_utilities module
 
 .. automodule:: galaxy.tools.util.maf_utilities
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:

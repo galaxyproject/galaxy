@@ -57,9 +57,10 @@ def populate_model(
                     request_context.app,
                 )
                 test_param["text_value"] = input.test_param.value_to_display_text(test_param["value"])
+                current_case = input.find_current_case_from_state(group_state)
                 for i in range(len(tool_dict["cases"])):
                     current_state = {}
-                    if i == group_state.get("__current_case__"):
+                    if i == current_case:
                         current_state = group_state
                     populate_model(
                         request_context,

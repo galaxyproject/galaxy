@@ -89,7 +89,7 @@ const linkElementRef = useResolveElement(linkRef);
         :type="baseComponent === 'button' ? ($attrs.type ?? 'button') : undefined"
         :aria-disabled="props.disabled || undefined"
         @click="onClick">
-        <slot></slot>
+        <slot />
 
         <!-- TODO: make tooltip a sibling in Vue 3 -->
         <GTooltip
@@ -111,6 +111,8 @@ const linkElementRef = useResolveElement(linkRef);
     display: inline;
     line-height: unset;
     vertical-align: unset;
+    // A <button> root defaults to centered text, which would center wrapped lines
+    text-align: inherit;
     user-select: text;
     font-weight: bold;
     text-decoration: none;
