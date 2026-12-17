@@ -10741,9 +10741,10 @@ input1:
         exported_request = self.workflow_populator.invocation_to_request(rerun_id)
         assert "rerun_of_invocation_id" not in exported_request
         assert "is_rerun" not in exported_request
-        independent = self.workflow_populator.invoke_workflow(workflow_id, request=exported_request)
+        independent = self.workflow_populator.invoke_workflow(exported_request["workflow_id"], request=exported_request)
         self._assert_status_code_is(independent, 200)
         assert independent.json()["is_rerun"] is False
+        assert independent.json()["workflow_id"] == details["workflow_id"]
         invocations = self.workflow_populator.history_invocations(history_id)
         assert next(inv for inv in invocations if inv["id"] == rerun_id)["is_rerun"] is True
         element_invocations = self._get("invocations", data={"history_id": history_id, "view": "element"}).json()
