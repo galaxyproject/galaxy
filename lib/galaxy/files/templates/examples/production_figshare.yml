@@ -1,0 +1,26 @@
+- id: figshare
+  version: 0
+  name: figshare
+  description: |
+    Browse, search and import the files of items on [figshare](https://figshare.com), including items from
+    institutional figshare portals. Each item's licence applies to its files.
+  variables:
+    api_url:
+      label: figshare API URL
+      type: string
+      default: https://api.figshare.com/v3
+      help: |
+        Keep the default for figshare.com. If items from your institution's figshare portal do not show up, use
+        https://api.figshare.com/v2.
+  secrets:
+    token:
+      label: figshare personal token
+      optional: true
+      help: |
+        Optional. Public items need no token. With a token, My items lists your own items too, including
+        private and draft ones. Create one in figshare from your user menu, under
+        Applications, Personal tokens.
+  configuration:
+    type: figshare
+    api_url: "{{ variables.api_url }}"
+    token: "{{ secrets.token }}"

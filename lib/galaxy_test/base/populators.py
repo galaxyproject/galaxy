@@ -1313,8 +1313,8 @@ class BaseDatasetPopulator(BasePopulator):
             tool_id="upload1", inputs=upload_params, history_id=history_id, upload_type="upload_dataset"
         )
 
-    def get_remote_files(self, target: str = "ftp") -> dict:
-        response = self._get("remote_files", data={"target": target})
+    def get_remote_files(self, target: str = "ftp", **params: Any) -> dict:
+        response = self._get("remote_files", data={"target": target, **params})
         response.raise_for_status()
         return response.json()
 
@@ -2240,6 +2240,11 @@ class BaseDatasetPopulator(BasePopulator):
             assert_ok=assert_ok,
             timeout=timeout,
         )
+
+    def create_file_source_instance(self, payload: dict[str, Any]) -> dict[str, Any]:
+        response = self._post("/api/file_source_instances", payload, json=True)
+        api_asserts.assert_status_code_is_ok(response)
+        return response.json()
 
     def create_object_store_raw(self, payload: dict[str, Any]) -> Response:
         response = self._post(
