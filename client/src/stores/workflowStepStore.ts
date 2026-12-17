@@ -78,6 +78,7 @@ export interface DataStepInput extends BaseStepInput {
 export interface DataCollectionStepInput extends BaseStepInput {
     input_type: "dataset_collection";
     collection_types: string[];
+    accepts_null_elements?: boolean;
     fields: FieldDict[];
     column_definitions: SampleSheetColumnDefinitions;
 }
