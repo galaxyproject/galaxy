@@ -290,7 +290,10 @@ def stage_request_in_history(
                 "elements": [adapt_element(e) for e in collection_element.get("elements") or []],
             }
         dataset_element = cast(JsonTestCollectionDefDatasetElementDict, element)
-        return {**staging_value(cast(str, dataset_element["path"])), "identifier": dataset_element["identifier"]}
+        value = {**staging_value(cast(str, dataset_element["path"])), "identifier": dataset_element["identifier"]}
+        if tags := dataset_element.get("tags"):
+            value["tags"] = tags
+        return value
 
     def adapt_collection(test_collection: JsonTestCollectionDefDict) -> dict[str, Any]:
         return {

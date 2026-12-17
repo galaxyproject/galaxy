@@ -25,6 +25,7 @@ from requests.exceptions import (
     HTTPError,
 )
 
+from galaxy.tool_util.parser.factory import get_tool_source
 from galaxy.tool_util.verify.interactor import (
     compare_expected_metadata_to_api_response,
     GalaxyInteractorApi,
@@ -35,7 +36,9 @@ from galaxy.tool_util.verify.interactor import (
     POLLING_DELTA,
     RunToolException,
     split_declared_job_outputs,
+    stage_request_in_history,
 )
+from galaxy.tool_util.verify.parse import parse_tool_test_descriptions
 from galaxy.tool_util.verify.wait import DEFAULT_POLLING_DELTA
 
 
@@ -204,6 +207,54 @@ def test_remote_to_input_forwards_force_path_paste_for_composite_data(force_path
     )
     assert len(interactor.calls) == 2
     assert all(call["force_path_paste"] is force_path_paste for call in interactor.calls)
+
+
+COLLECTION_WITH_A_REPEATED_FILE_TOOL = """
+<tool id="repeated_file" name="repeated_file" version="1.0" profile="24.2">
+    <command>echo</command>
+    <inputs>
+        <param name="input" type="data_collection" collection_type="paired" format="txt" />
+    </inputs>
+    <outputs>
+        <data name="output" format="txt" />
+    </outputs>
+    <tests>
+        <test>
+            <param name="input">
+                <collection type="paired">
+                    <element name="forward" value="1.txt" tags="group:type:single" />
+                    <element name="reverse" value="1.txt" tags="group:type:split" />
+                </collection>
+            </param>
+            <output name="output" file="1.txt" />
+        </test>
+    </tests>
+</tool>
+"""
+
+
+class _FetchRecordingInteractor(GalaxyInteractorApi):
+    def __init__(self):
+        super().__init__(galaxy_url="http://galaxy.example", master_api_key="admin", api_key="key")
+        self.fetched_elements: list[dict[str, Any]] = []
+
+    def _get_path_or_location(self, fname, *args, **kwds) -> PathOrLocation:
+        return PathOrLocation(name=fname, location=f"https://example.org/{fname}", path=None)
+
+    def _post(self, path, data=None, *args, **kwds):
+        if path == "tools/fetch":
+            self.fetched_elements.extend(data["targets"][0]["elements"])
+            return _FakeResponse(200, {"outputs": [{"id": f"hda{len(self.fetched_elements)}"}], "jobs": []})
+        return _FakeResponse(200, {"id": "hdca1"})
+
+
+def test_collection_elements_sharing_a_file_keep_their_own_tags(tmp_path):
+    tool_path = tmp_path / "tool.xml"
+    tool_path.write_text(COLLECTION_WITH_A_REPEATED_FILE_TOOL)
+    [testdef] = parse_tool_test_descriptions(get_tool_source(str(tool_path)))
+    interactor = _FetchRecordingInteractor()
+    stage_request_in_history(interactor, testdef, "hist1")
+    assert [element["tags"] for element in interactor.fetched_elements] == [["group:type:single"], ["group:type:split"]]
 
 
 GALAXY_URL = "http://galaxy.example"
