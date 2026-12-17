@@ -4,9 +4,12 @@ from unittest.mock import Mock
 import pytest
 
 from galaxy.jobs import (
+    JobConfiguration,
     JobConfigurationLimits,
     MinimalJobWrapper,
+    ResubmitConfigDict,
 )
+from galaxy.jobs.job_destination import JobDestination
 from galaxy.model import (
     GalaxySession,
     Job,
@@ -16,9 +19,11 @@ from galaxy.model.unittest_utils.data_app import GalaxyDataTestConfig
 
 
 class MockJobConfig:
+    destination_params_to_persist = JobConfiguration.destination_params_to_persist
 
     def __init__(self) -> None:
         self.limits = JobConfigurationLimits()
+        self.destinations = {"one": [create_mock_destination()]}
 
     def get_destinations(self, tag):
         return [create_mock_destination()]
@@ -202,3 +207,17 @@ def test_more_resubmitted_jobs_than_destination_user_limit():
     app.model.session.commit()
     last_job = job_wrappers[2].get_job()
     assert job_wrappers[2].queue_with_limit(last_job, job_destination_mock) is True
+
+
+def test_queued_job_stores_resubmit_rules_of_unconfigured_destination():
+    app = create_mock_app()
+    job_wrapper = create_job_wrapper(app, user_id=1)
+    job = job_wrapper.get_job()
+    resubmit: list[ResubmitConfigDict] = [{"condition": "memory_limit_reached", "environment": "tpv_dispatcher"}]
+    destination = JobDestination(id="generated", runner="condor", params={"request_memory": "8G"}, resubmit=resubmit)
+
+    assert job_wrapper.queue_with_limit(job, destination) is True
+
+    recovered = JobDestination(runner=job.job_runner_name, from_job=job)
+    assert recovered.resubmit == resubmit
+    assert recovered.params == {"request_memory": "8G"}

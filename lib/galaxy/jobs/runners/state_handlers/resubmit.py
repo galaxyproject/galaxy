@@ -73,6 +73,9 @@ def _handle_resubmit_definitions(
             new_destination = app.job_config.get_destination(destination)
         else:
             new_destination = job_state.job_destination
+            if new_destination.runner is None:
+                # JobDestination(from_job=...) does not restore the runner, e.g. on a Pulsar message queue update.
+                new_destination.runner = job_state.job_wrapper.get_job().job_runner_name
         log.info(
             "%s Job will be resubmitted to '%s' because %s at the '%s' destination",
             job_log_prefix,
