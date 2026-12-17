@@ -3802,7 +3802,7 @@ class CwlPopulator:
                 job = yaml.safe_load(f)
         elif job is None:
             job = {}
-        _, datasets = stage_inputs(
+        job, datasets = stage_inputs(
             self.dataset_populator.galaxy_interactor,
             history_id,
             job,
