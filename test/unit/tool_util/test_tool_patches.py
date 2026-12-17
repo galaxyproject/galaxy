@@ -4752,6 +4752,29 @@ def test_unknown_collection_format_is_skipped(tmp_path: Path, caplog: pytest.Log
     assert len(errors) == 2 and "format_version" in errors[0]
 
 
+# collection.yml's format_version is read before the rest of the file: another version, or none, skips the collection
+# saying which version it found
+@pytest.mark.parametrize(
+    "metadata,found",
+    [
+        pytest.param({"name": "bad", "format_version": 2}, "2", id="other_version"),
+        pytest.param({"name": "bad", "format_version": "2"}, "'2'", id="other_version_text"),
+        pytest.param({"name": "bad"}, "None", id="missing"),
+        pytest.param(["name", "format_version"], "None", id="not_a_mapping"),
+    ],
+)
+def test_an_unsupported_collection_format_version_is_named(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, metadata: Any, found: str
+) -> None:
+    bad = write_collection(tmp_path / "bad", {LOCAL_PROBE: security_doc(QUOTE_LABEL)})
+    (bad / "collection.yml").write_text(yaml.safe_dump(metadata))
+    with caplog.at_level(logging.ERROR, logger="galaxy.tool_util.patches"):
+        db = load_db(bad)
+    assert db.collections_summary().collections == []
+    (error,) = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
+    assert error == f"tool patches: skipping collection {bad}: unsupported format_version {found} (this Galaxy reads 1)"
+
+
 @pytest.mark.parametrize(
     "key,message", [("version", "Input is null; leave the key out"), ("name", "Input is null; give the key a value")]
 )
