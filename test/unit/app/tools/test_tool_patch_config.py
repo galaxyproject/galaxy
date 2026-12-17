@@ -1,6 +1,9 @@
 import os
 from pathlib import Path
-from typing import cast
+from typing import (
+    cast,
+    Optional,
+)
 
 import pytest
 
@@ -53,3 +56,16 @@ def test_the_database_cache_keys_by_resolved_paths(tmp_path: Path) -> None:
     raw.config_dir = str(tmp_path / "second")
     moved = tool_patch_database_from_config(config)
     assert moved is not None and [c.name for c in moved.collections] == ["second"]
+
+
+@pytest.mark.parametrize("enabled", [None, True, False])
+def test_the_requirement_changes_option_sets_the_policy(tmp_path: Path, enabled: Optional[bool]) -> None:
+    root = write_collection(tmp_path / "tool-patches", {}, name="site")
+    options = {} if enabled is None else {"tool_patch_requirement_changes": enabled}
+    config = GalaxyAppConfiguration(override_tempdir=False, tool_patch_paths=[str(root)], **options)
+
+    db = tool_patch_database_from_config(config)
+
+    assert db is not None
+    # the schema's default applies requirement changes
+    assert db.policy.requirement_changes is (enabled is not False)

@@ -4189,6 +4189,78 @@ def test_requirement_changes_apply_by_default(tmp_path: Path) -> None:
         assert [s.state for s in patch_states(db.apply_patches(tool))] == ["applied"]
 
 
+@pytest.mark.parametrize(
+    "doc,message",
+    [
+        pytest.param(
+            security_doc(REQUIREMENT_OP, reproducibility="ordinary_inputs"),
+            "changes_requirements must be True for these ops",
+            id="op_without_flag",
+        ),
+        pytest.param(
+            security_doc(QUOTE_LABEL, changes_requirements=True),
+            "changes_requirements must be False for these ops",
+            id="flag_without_op",
+        ),
+        pytest.param(
+            security_doc(
+                {**QUOTE_LABEL, "kind": "security"},
+                {**REQUIREMENT_OP, "kind": "compat"},
+                kind="mixed",
+                needed_from="26.1",
+                galaxy_change=GALAXY_CHANGE,
+                upstream=[],
+            ),
+            "compat ops in a mixed file can't touch requirements",
+            id="mixed_compat_op",
+        ),
+        pytest.param(
+            security_doc(
+                ops=None, reproducibility=None, reproducibility_doc=None, advisory=ADVISORY, changes_requirements=False
+            ),
+            "an advisory-only file can't carry ['changes_requirements']",
+            id="advisory_only",
+        ),
+    ],
+)
+def test_requirement_rules_name_the_flag(doc: Dict[str, Any], message: str) -> None:
+    with pytest.raises(ValidationError, match=re.escape(message)):
+        PatchFile.model_validate(doc)
+
+
+def test_requirement_changes_disabled_advisory_message_and_log(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    tool = write_tool(tmp_path / "req.xml", REQUIREMENT_TOOL)
+    doc = security_doc(REQUIREMENT_OP, reproducibility="ordinary_inputs", changes_requirements=True)
+    db = load_db(write_collection(tmp_path / "c", {LOCAL_PROBE: doc}), requirement_changes=False)
+    with caplog.at_level(logging.WARNING, logger="galaxy.tool_util.patches"):
+        (state,) = patch_states(db.apply_patches(tool))
+    assert state.advisory is not None
+    assert (state.advisory.code, state.advisory.level, state.advisory.action) == (
+        "requirement_changes_disabled",
+        "must_fix",
+        "enable_policy",
+    )
+    assert state.advisory.message == (
+        "A patch exists but changes this tool's requirements, and this site sets "
+        "tool_patch_requirement_changes to false, so it was not applied."
+    )
+    logged = "tool patches: _local/patch_probe/1.0+galaxy0 security advisory requirement_changes_disabled from "
+    assert any(r.getMessage().startswith(logged) for r in caplog.records)
+
+
+def test_the_requirement_policy_is_in_the_states_and_summary(tmp_path: Path) -> None:
+    tool = write_tool(tmp_path / "req.xml", REQUIREMENT_TOOL)
+    doc = security_doc(REQUIREMENT_OP, reproducibility="ordinary_inputs", changes_requirements=True)
+    root = write_collection(tmp_path / "c", {LOCAL_PROBE: doc})
+    (as_dict,) = patches_as_dicts(load_db(root).apply_patches(tool).patch_state) or []
+    assert (as_dict["state"], as_dict["changes_requirements"]) == ("applied", True)
+    for enabled in (True, False):
+        summary = load_db(root, requirement_changes=enabled).collections_summary().model_dump(mode="json")
+        assert summary["policy"] == {"reproducibility": "ordinary_inputs", "requirement_changes": enabled}
+
+
 def test_policy_and_series_change_the_digest(tmp_path: Path) -> None:
     root = write_collection(tmp_path / "c", {LOCAL_PROBE: security_doc(QUOTE_LABEL)})
     configs: List[Dict[str, Any]] = [
