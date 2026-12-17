@@ -160,6 +160,15 @@ class TestJobResubmissionIntegration(_BaseResubmissionIntegrationTestCase):
             }
         )
 
+    def test_generated_environment_keeps_resubmit_rules(self):
+        self._assert_job_passes(
+            resource_parameters={
+                "test_name": "test_generated_environment_keeps_resubmit_rules",
+                "initial_target_environment": "generate_fail_twice",
+                "failure_state": "memory_limit_reached",
+            }
+        )
+
     def test_condition_seconds_running(self):
         self._assert_job_passes(
             resource_parameters={
