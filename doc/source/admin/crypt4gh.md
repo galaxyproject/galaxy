@@ -262,7 +262,9 @@ keep in mind that such a deployment is a single trust domain.
 ## Installation
 
 The `crypt4gh` Python package is needed by the job script and the metadata step
-on the compute hosts.
+on the compute hosts. It is not available for Python 3.15 yet (no wheels, and its
+source distribution does not build), so use Python 3.14 or older for Galaxy and
+for jobs.
 
 - When jobs run with Galaxy's own virtualenv, `crypt4gh` is installed as a
   conditional dependency once `crypt4gh_enabled` is set (by `run.sh`, or

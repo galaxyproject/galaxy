@@ -3023,18 +3023,18 @@ dependencies = [
 
 [package.optional-dependencies]
 crypt4gh = [
-    { name = "crypt4gh" },
+    { name = "crypt4gh", marker = "python_full_version < '3.15'" },
 ]
 test = [
-    { name = "crypt4gh" },
+    { name = "crypt4gh", marker = "python_full_version < '3.15'" },
     { name = "galaxy-test-base" },
     { name = "pytest" },
 ]
 
 [package.metadata]
 requires-dist = [
-    { name = "crypt4gh", marker = "extra == 'crypt4gh'" },
-    { name = "crypt4gh", marker = "extra == 'test'" },
+    { name = "crypt4gh", marker = "python_full_version < '3.15' and extra == 'crypt4gh'" },
+    { name = "crypt4gh", marker = "python_full_version < '3.15' and extra == 'test'" },
     { name = "galaxy-config", editable = "packages/config" },
     { name = "galaxy-data", editable = "packages/data" },
     { name = "galaxy-files", editable = "packages/files" },
@@ -3974,7 +3974,7 @@ dev = [
     { name = "boto3" },
     { name = "cloudbridge" },
     { name = "codespell" },
-    { name = "crypt4gh" },
+    { name = "crypt4gh", marker = "python_full_version < '3.15'" },
     { name = "cwltest" },
     { name = "darker" },
     { name = "fluent-logger" },
@@ -4026,7 +4026,7 @@ test = [
     { name = "axe-selenium-python", version = "3.0.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "boto3" },
     { name = "cloudbridge" },
-    { name = "crypt4gh" },
+    { name = "crypt4gh", marker = "python_full_version < '3.15'" },
     { name = "cwltest" },
     { name = "fluent-logger" },
     { name = "gcsfs" },
@@ -4203,7 +4203,7 @@ dev = [
     { name = "boto3" },
     { name = "cloudbridge", specifier = ">=4.6.1" },
     { name = "codespell" },
-    { name = "crypt4gh" },
+    { name = "crypt4gh", marker = "python_full_version < '3.15'" },
     { name = "cwltest", specifier = ">=2.5.20240906231108" },
     { name = "darker" },
     { name = "fluent-logger" },
@@ -4252,7 +4252,7 @@ test = [
     { name = "axe-selenium-python" },
     { name = "boto3" },
     { name = "cloudbridge", specifier = ">=4.6.1" },
-    { name = "crypt4gh" },
+    { name = "crypt4gh", marker = "python_full_version < '3.15'" },
     { name = "cwltest", specifier = ">=2.5.20240906231108" },
     { name = "fluent-logger" },
     { name = "gcsfs" },

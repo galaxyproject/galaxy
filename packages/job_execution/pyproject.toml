@@ -45,10 +45,10 @@ keywords = ["Galaxy"]
 
 [project.optional-dependencies]
 crypt4gh = [
-    "crypt4gh",
+    "crypt4gh ; python_version < '3.15'",  # No wheels for Python 3.15 yet, and its sdist does not build
 ]
 test = [
-    "crypt4gh",
+    "crypt4gh ; python_version < '3.15'",  # No wheels for Python 3.15 yet, and its sdist does not build
     "galaxy-test-base",
     "pytest",
 ]

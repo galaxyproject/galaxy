@@ -133,7 +133,7 @@ test = [
     "axe-selenium-python",
     "boto3",
     "cloudbridge>=4.6.1",
-    "crypt4gh",
+    "crypt4gh ; python_version < '3.15'",  # No wheels for Python 3.15 yet, and its sdist does not build
     "cwltest>=2.5.20240906231108",  # Python 3.13 support
     "fluent-logger",
     "gcsfs",

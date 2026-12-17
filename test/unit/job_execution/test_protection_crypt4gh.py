@@ -9,6 +9,10 @@ import uuid
 from datetime import timedelta
 
 import pytest
+
+# crypt4gh is not installed on Python 3.15 yet.
+pytest.importorskip("crypt4gh")
+
 from crypt4gh import SEGMENT_SIZE
 
 from galaxy.datatypes.data import Data
