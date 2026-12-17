@@ -121,6 +121,11 @@ decrypts and encrypts the data. The following are **outside** the protection:
   files they write, which can come from the data, for example sample names read
   from the input. Consider this when vetting tools. Info and metadata provided by
   tools are ignored for encrypted outputs, like their stdout and stderr.
+- **Integrity of the stored files.** Crypt4GH keeps the data confidential, but
+  doesn't bind an encrypted file to a dataset. Someone who can write to the object
+  store can swap the files of one dataset, or whole files between datasets of the
+  same user, without breaking decryption, just as they can alter unencrypted
+  datasets. Rely on dataset hashes or the object store for integrity.
 - **Administrators of the compute hosts**, and anyone else with access to the job
   directories while jobs run.
 - **A shared filesystem.** When the compute hosts share the job directories with
