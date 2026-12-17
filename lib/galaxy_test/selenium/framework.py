@@ -44,6 +44,7 @@ from galaxy.selenium.navigates_galaxy import (
     NavigatesGalaxy,
     retry_during_transitions,
 )
+from galaxy.tool_util.parser.interface import TestCollectionDef
 from galaxy.tool_util.verify import (
     verify,
     verify_job_metadata,
@@ -52,6 +53,7 @@ from galaxy.tool_util.verify._types import ToolTestDescriptionDict
 from galaxy.tool_util.verify.interactor import (
     discovered_output_name,
     prepare_request_params,
+    stage_data_in_history,
     stage_request_in_history,
     ToolTestDescription,
 )
@@ -907,7 +909,24 @@ class RunsToolTests(NavigatesGalaxyMixin):
         - collection_hid_map maps flat param keys (``cond|param``, ``repeat_0|param``) to collection HIDs
         """
         required_filenames = {f[0] for f in test_def.get("required_files", [])}
-        staged_request = stage_request_in_history(galaxy_interactor, ToolTestDescription(test_def), history_id)
+        test = ToolTestDescription(test_def)
+        if test.request is None:
+            # The form is filled from the test's inputs, which a test without a request still has.
+            stage_data_in_history(
+                galaxy_interactor, test.tool_id, test.test_data(), history_id, tool_version=test.tool_version
+            )
+            collection_ids = {
+                key: galaxy_interactor._create_collection(history_id, value)
+                for key, value in test.inputs.items()
+                if isinstance(value, TestCollectionDef)
+            }
+        else:
+            staged_request = stage_request_in_history(galaxy_interactor, test, history_id)
+            collection_ids = {
+                key: value["id"]
+                for key, value in _flat_state(staged_request).items()
+                if isinstance(value, dict) and value.get("src") == "hdca"
+            }
 
         contents = self.api_get(f"histories/{history_id}/contents")
         hids = {(item["history_content_type"], item["id"]): item["hid"] for item in contents}
@@ -916,11 +935,7 @@ class RunsToolTests(NavigatesGalaxyMixin):
             reference = galaxy_interactor.uploads.get(filename)
             if reference is not None:
                 hid_map[filename] = hids[("dataset", reference["id"])]
-        collection_hid_map = {
-            key: hids[("dataset_collection", value["id"])]
-            for key, value in _flat_state(staged_request).items()
-            if isinstance(value, dict) and value.get("src") == "hdca"
-        }
+        collection_hid_map = {key: hids[("dataset_collection", id_)] for key, id_ in collection_ids.items()}
 
         for hid in hid_map.values():
             self.history_panel_wait_for_hid_ok(hid)
