@@ -37,6 +37,31 @@ function interceptHistories() {
     return queries;
 }
 
+/** History contents as `/api/datasets` returns them: it lists collections too. */
+const CONTENTS = [
+    { id: "live", name: "live.fastq", history_content_type: "dataset", deleted: false, purged: false },
+    { id: "deleted", name: "deleted.fastq", history_content_type: "dataset", deleted: true, purged: false },
+    { id: "purged", name: "purged.fastq", history_content_type: "dataset", deleted: true, purged: true },
+    { id: "list", name: "list", history_content_type: "dataset_collection", deleted: false, purged: false },
+];
+
+/** Answers like the real endpoint: apply the content type and `deleted` / `purged` filters from q/qv. */
+function filterLikeServer(params: URLSearchParams) {
+    const filters = params.getAll("q");
+    const values = params.getAll("qv");
+    return CONTENTS.filter((dataset) =>
+        filters.every((filter, index) => {
+            if (filter === "history_content_type-eq") {
+                return dataset.history_content_type === values[index];
+            }
+            if (filter === "deleted" || filter === "purged") {
+                return String(dataset[filter]) === values[index];
+            }
+            return true;
+        }),
+    );
+}
+
 async function mountPicker() {
     const wrapper = mount(HistoryDatasetPicker as object, { global: getLocalVue() });
     await flushPromises();
@@ -63,5 +88,23 @@ describe("HistoryDatasetPicker", () => {
             show_archived: "false",
         });
         expect(wrapper.text()).toContain("Recent History");
+    });
+
+    it("lists only the live datasets of the opened history, without collections", async () => {
+        interceptHistories();
+        server.use(
+            http.get("/api/datasets", ({ request, response }) => {
+                return response(200).json(filterLikeServer(new URL(request.url).searchParams) as any);
+            }),
+        );
+
+        const wrapper = await mountPicker();
+        await wrapper.find(".selection-dialog-folder").trigger("click");
+        await flushPromises();
+
+        const listed = wrapper
+            .findAll(".selection-dialog-table tbody tr span[title^='label-']")
+            .map((label) => label.text());
+        expect(listed).toEqual(["live.fastq"]);
     });
 });
