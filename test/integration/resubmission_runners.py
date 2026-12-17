@@ -50,6 +50,8 @@ class AssertionJobRunner(LocalJobRunner):
             assert job_dest_params["dest_name"] == "retry_test_more_mem"
         elif test_name == "test_unknown_error":
             assert job_dest_params["dest_name"] == "retry_unknown_error"
+        elif test_name == "test_resubmit_target_named_destination":
+            assert job_dest_params["dest_name"] == "retry_destination_key"
         elif test_name == "test_resubmission_after_delay":
             assert job_dest_params["dest_name"] == "retry_after_delay"
             job = job_wrapper.get_job()

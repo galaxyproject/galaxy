@@ -82,3 +82,17 @@ def dynamic_resubmit_tertiary(job) -> JobDestination:
     """
     _expected_chain_attempt(job, 2)
     return JobDestination(runner="local")
+
+
+def fail_first_destination_key() -> JobDestination:
+    """Fail once, then resubmit to a target named with ``destination``, the key TPV uses."""
+    return JobDestination(
+        id="generated_destination_key",
+        runner="failure_runner",
+        resubmit=[
+            dict(
+                condition="attempt < 2",
+                destination="retry_destination_key",
+            )
+        ],
+    )
