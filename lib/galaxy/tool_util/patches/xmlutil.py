@@ -17,8 +17,8 @@ SINGLETON_TAGS = frozenset(
     {"configfiles", "command", "inputs", "outputs", "tests", "requirements", "stdio", "help", "sanitizer", "valid"}
 )
 # Dependencies: the packages and containers a tool runs with. Galaxy reads them from the root's ``requirements``
-# element, as its ``requirement`` and ``container`` children. The ``resource`` and ``credentials`` children it also
-# reads there are outside this definition.
+# element, as its ``requirement`` and ``container`` children. The ``resource`` and ``credentials`` children of
+# ``requirements``, which Galaxy also reads, are not dependencies.
 DEPENDENCY_TAGS = frozenset({"requirements", "requirement", "container"})
 ROOT_PATHS = (".", "")
 
