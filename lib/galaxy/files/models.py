@@ -69,7 +69,7 @@ class FileSourcePluginsConfig(BaseModel):
     http_download_max_retry_after: int = 120
 
     @staticmethod
-    def from_app_config(config, retry_http_downloads: bool = False):
+    def from_app_config(config, is_webapp: bool = True):
         # Formalize what we read in from config to create a more clear interface
         # for this component.
         kwds = {}
@@ -81,7 +81,7 @@ class FileSourcePluginsConfig(BaseModel):
         kwds["ftp_upload_purge"] = config.ftp_upload_purge
         kwds["tmp_dir"] = config.file_source_temp_dir
         kwds["listings_expiry_time"] = config.file_source_listings_expiry_time
-        kwds["retry_http_downloads"] = retry_http_downloads
+        kwds["retry_http_downloads"] = not is_webapp
         kwds["http_download_max_attempts"] = config.http_download_max_attempts
         kwds["http_download_max_retry_after"] = config.http_download_max_retry_after
 

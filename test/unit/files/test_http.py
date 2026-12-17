@@ -3,6 +3,10 @@ import io
 import os
 import time
 import urllib
+from dataclasses import (
+    dataclass,
+    field,
+)
 from typing import Any
 from unittest import mock
 
@@ -413,6 +417,38 @@ def test_file_source_http_does_not_retry_in_web_process_or_when_disabled(plugins
 
     assert len(responses.calls) == 1
     assert sleeps == []
+
+
+@dataclass
+class AppConfig:
+    """The Galaxy config options ``FileSourcePluginsConfig.from_app_config`` reads."""
+
+    http_download_max_attempts: int
+    http_download_max_retry_after: int
+    user_library_import_symlink_allowlist: list[str] = field(default_factory=list)
+    fetch_url_allowlist_ips: list[str] = field(default_factory=list)
+    library_import_dir: str | None = None
+    user_library_import_dir: str | None = None
+    ftp_upload_dir: str | None = None
+    ftp_upload_purge: bool = True
+    file_source_temp_dir: str | None = None
+    file_source_listings_expiry_time: int | None = None
+
+
+@pytest.mark.parametrize(
+    ("is_webapp", "retries"),
+    (pytest.param(True, False, id="web-process"), pytest.param(False, True, id="other-process")),
+)
+def test_file_sources_config_reads_retry_options_and_retries_only_outside_web_processes(is_webapp, retries):
+    app_config = AppConfig(http_download_max_attempts=5, http_download_max_retry_after=30)
+
+    plugins_config = FileSourcePluginsConfig.from_app_config(app_config, is_webapp=is_webapp)
+
+    assert (
+        plugins_config.retry_http_downloads,
+        plugins_config.http_download_max_attempts,
+        plugins_config.http_download_max_retry_after,
+    ) == (retries, 5, 30)
 
 
 @pytest.mark.usefixtures("fake_public_dns")
