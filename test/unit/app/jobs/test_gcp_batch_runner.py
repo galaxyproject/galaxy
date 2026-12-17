@@ -854,6 +854,52 @@ class TestCreateBatchJobSpecGpuType:
         with pytest.raises(ValueError, match=r"3 T4 GPU\(s\) is not supported"):
             _build_spec({**self.REQUEST, "gpus": "3", "machine_type": "n1-standard-8", "gpu_type": "t4"})
 
+    @pytest.mark.parametrize(
+        "gpu_type,machine_type,gpus",
+        [
+            ("a100", "a2-highgpu-1g", "2"),
+            ("l4", "g2-standard-4", "2"),
+            # N1 machines with more than 48 vCPUs need 4 T4s.
+            ("t4", "n1-standard-64", "1"),
+        ],
+    )
+    def test_pinned_machine_type_rejects_a_gpu_count_it_cannot_have(self, gpu_type, machine_type, gpus):
+        with pytest.raises(ValueError, match=f"{machine_type} cannot provide {gpus} {gpu_type.upper()}"):
+            _build_spec({**self.REQUEST, "gpus": gpus, "machine_type": machine_type, "gpu_type": gpu_type})
+
+    def test_pinned_machine_type_can_have_more_gpus_than_requested(self):
+        job = _build_spec({**self.REQUEST, "gpus": "1", "machine_type": "a2-highgpu-2g", "gpu_type": "a100"})
+        assert self._instance(job).policy.machine_type == "a2-highgpu-2g"
+
+    @pytest.mark.parametrize(
+        "gpu_type,machine_type,mem,vcpus",
+        [
+            ("a100", "a2-highgpu-1g", "80", 12),
+            ("l4", "g2-standard-8", "32", 8),
+            ("t4", "n1-standard-4", "15", 4),
+        ],
+    )
+    def test_pinned_machine_type_reduces_the_cores(self, gpu_type, machine_type, mem, vcpus):
+        job = _build_spec({"gpus": "1", "cores": "32", "mem": mem, "machine_type": machine_type, "gpu_type": gpu_type})
+
+        assert self._instance(job).policy.machine_type == machine_type
+        assert job.task_groups[0].task_spec.compute_resource.cpu_milli == vcpus * 1000
+        assert f"export GALAXY_SLOTS={vcpus}\n" in self._script(job)
+
+    @pytest.mark.parametrize(
+        "gpu_type,machine_type,mem",
+        [("a100", "a2-highgpu-1g", "100"), ("l4", "g2-standard-8", "33"), ("t4", "n1-standard-4", "16")],
+    )
+    def test_pinned_machine_type_rejects_too_much_memory(self, gpu_type, machine_type, mem):
+        with pytest.raises(ValueError, match=f"{machine_type} has .* less than the requested"):
+            _build_spec({**self.REQUEST, "mem": mem, "machine_type": machine_type, "gpu_type": gpu_type})
+
+    def test_unknown_pinned_machine_type_is_used_unchecked(self):
+        job = _build_spec({"gpus": "1", "cores": "32", "mem": "200", "machine_type": "a2-ultragpu-1g"})
+
+        assert self._instance(job).policy.machine_type == "a2-ultragpu-1g"
+        assert job.task_groups[0].task_spec.compute_resource.cpu_milli == 32000
+
 
 class TestProvisioningModel:
     """provisioning_model decides how Compute Engine provides the VM."""

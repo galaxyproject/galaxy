@@ -516,6 +516,43 @@ def compute_gpu_machine_type(gpu_type: str, gpu_count: int, cpu_milli: int, memo
     )
 
 
+def check_gpu_machine_type(gpu_type: str, machine_type: str, gpu_count: int, memory_mib: int) -> GpuMachineShape | None:
+    """
+    Check that an explicitly configured machine type can satisfy a GPU job.
+
+    As in ``compute_gpu_machine_type``, the vCPU request is a preference that the caller
+    must lower to what the returned shape offers.
+
+    Returns:
+        The shape of ``machine_type``, or None if it is not in ``GPU_MACHINE_SHAPES`` (a
+        custom machine type, for example) and so cannot be checked.
+
+    Raises:
+        ValueError: if the machine type cannot have ``gpu_count`` GPUs or has less than
+            ``memory_mib`` of memory.
+    """
+    shapes = [shape for shape in GPU_MACHINE_SHAPES[gpu_type] if shape.machine_type == machine_type]
+    if not shapes:
+        return None
+    gpu_counts = [shape.gpu_count for shape in shapes]
+    if gpu_type in ATTACHED_GPU_ACCELERATORS:
+        shape = next((shape for shape in shapes if shape.gpu_count == gpu_count), None)
+    else:
+        # Bundled GPUs all come with the VM, so a job can ask for fewer than there are.
+        shape = next((shape for shape in shapes if shape.gpu_count >= gpu_count), None)
+    if shape is None:
+        raise ValueError(
+            f"Machine type {machine_type} cannot provide {gpu_count} {gpu_type.upper()} GPU(s); "
+            f"available GPU counts are {gpu_counts}."
+        )
+    if memory_mib > shape.memory_mib:
+        raise ValueError(
+            f"Machine type {machine_type} has {shape.memory_mib} MiB of memory, less than the requested "
+            f"{memory_mib} MiB. Reduce mem or use a larger machine type."
+        )
+    return shape
+
+
 PROVISIONING_MODELS = ("standard", "spot", "flex_start")
 DEFAULT_PROVISIONING_MODEL = "standard"
 

@@ -26,6 +26,7 @@ from galaxy.jobs.runners.util.gcp_batch import (
     bundled_gpu_type,
     check_flex_start_duration,
     check_gpu_count,
+    check_gpu_machine_type,
     compute_gpu_machine_type,
     compute_machine_type,
     CONTAINER_SCRIPT_TEMPLATE,
@@ -669,38 +670,50 @@ class GoogleCloudBatchJobRunner(AsynchronousJobRunner):
         machine has fewer vCPUs than ``cpu_milli``), and the accelerator to attach, which
         is None when the GPUs come with the machine type.
 
-        Raises ValueError if the GPU type is invalid or cannot satisfy the request.
+        Raises ValueError if the GPU type is invalid, or if it or the configured machine type
+        cannot satisfy the request.
         """
         configured_machine_type = params.get("machine_type")
         # A blank destination value falls back to the runner's type, not to the default.
         gpu_type = resolve_gpu_type(params.get("gpu_type") or self.runner_params["gpu_type"])
 
-        if pinned_gpu_type := bundled_gpu_type(configured_machine_type):
-            if pinned_gpu_type != gpu_type:
-                log.warning(
-                    "Job %s: machine_type %s provides %s GPUs, ignoring gpu_type %s",
-                    job_wrapper.get_id_tag(),
-                    configured_machine_type,
-                    pinned_gpu_type,
-                    gpu_type,
-                )
-            return configured_machine_type, cpu_milli, None
+        pinned_gpu_type = bundled_gpu_type(configured_machine_type)
+        if pinned_gpu_type and pinned_gpu_type != gpu_type:
+            log.warning(
+                "Job %s: machine_type %s provides %s GPUs, ignoring gpu_type %s",
+                job_wrapper.get_id_tag(),
+                configured_machine_type,
+                pinned_gpu_type,
+                gpu_type,
+            )
+            gpu_type = pinned_gpu_type
 
         accelerator = None
+        is_pinned = pinned_gpu_type is not None
         if accelerator_type := ATTACHED_GPU_ACCELERATORS.get(gpu_type):
             check_gpu_count(gpu_type, gpus)
             accelerator = batch_v1.AllocationPolicy.Accelerator(type_=accelerator_type, count=gpus)
-            if configured_machine_type and configured_machine_type.startswith("n1-"):
-                return configured_machine_type, cpu_milli, accelerator
+            is_pinned = bool(configured_machine_type) and configured_machine_type.startswith("n1-")
 
-        shape = compute_gpu_machine_type(gpu_type, gpus, cpu_milli, memory_mib)
+        if is_pinned:
+            shape = check_gpu_machine_type(gpu_type, configured_machine_type, gpus, memory_mib)
+            if shape is None:
+                log.warning(
+                    "Job %s: the GPUs, vCPUs and memory of machine_type %s are not known, not checking the request",
+                    job_wrapper.get_id_tag(),
+                    configured_machine_type,
+                )
+                return configured_machine_type, cpu_milli, accelerator
+        else:
+            shape = compute_gpu_machine_type(gpu_type, gpus, cpu_milli, memory_mib)
+
         if cpu_milli > shape.vcpus * 1000:
             log.warning(
                 "Job %s requested %d mCPU but %s with %d %s GPU(s) has %d vCPUs, reducing the request",
                 job_wrapper.get_id_tag(),
                 cpu_milli,
                 shape.machine_type,
-                gpus,
+                shape.gpu_count,
                 gpu_type,
                 shape.vcpus,
             )
