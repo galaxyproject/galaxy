@@ -599,9 +599,6 @@ class WorkflowInvocationElementView(WorkflowInvocationCollectionView):
     rerun_of_invocation_id: EncodedDatabaseIdField | None = Field(
         None, description="The invocation being rerun, if it is still accessible to the current user."
     )
-    latest_rerun_invocation_id: EncodedDatabaseIdField | None = Field(
-        None, description="The latest accessible direct rerun of this invocation."
-    )
     steps: list[InvocationStep] = Field(default=..., title="Steps", description="Steps of the workflow invocation.")
     inputs: dict[str, InvocationInput] = Field(
         default=..., title="Inputs", description="Input datasets/dataset collections of the workflow invocation."

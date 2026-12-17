@@ -38,6 +38,7 @@ from galaxy_test.base.api_mixins import (
     ChangeDatatypeTests,
     RunsWorkflowFixtures,
 )
+from galaxy_test.base.api_util import OTHER_USER
 from galaxy_test.base.decorators import (
     requires_admin,
     requires_new_library,
@@ -10718,8 +10719,7 @@ input1:
         assert rerun.json()["is_rerun"] is True
         details = self.workflow_populator.get_invocation(rerun_id)
         assert details["rerun_of_invocation_id"] == original_id
-        assert details["latest_rerun_invocation_id"] is None
-        assert self.workflow_populator.get_invocation(original_id)["latest_rerun_invocation_id"] == rerun_id
+        assert "latest_rerun_invocation_id" not in details
         exported_request = self.workflow_populator.invocation_to_request(rerun_id)
         assert "rerun_of_invocation_id" not in exported_request
         assert "is_rerun" not in exported_request
@@ -10749,10 +10749,6 @@ input1:
         for invocation in batch_invocations:
             assert invocation["is_rerun"] is True
             assert self.workflow_populator.get_invocation(invocation["id"])["rerun_of_invocation_id"] == original_id
-        assert (
-            self.workflow_populator.get_invocation(original_id)["latest_rerun_invocation_id"]
-            == batch_invocations[-1]["id"]
-        )
 
     @requires_admin
     def test_workflow_invocation_rerun_invalid_source(self, history_id: str):
@@ -10771,6 +10767,7 @@ input1:
         # Neither request created an invocation.
         assert self.workflow_populator.history_invocations(history_id) == []
 
+    @requires_admin
     def test_workflow_invocation_rerun_access(self, history_id: str):
         workflow_id = self.workflow_populator.upload_yaml_workflow(yaml_content=RERUN_LINEAGE_WORKFLOW)
         # Publish the workflow so the other user's requests are decided by access to the source invocation.
@@ -10789,11 +10786,6 @@ input1:
         # Making only the source history public permits a rerun while preserving
         # independent access checks on the new invocation's destination history.
         self.dataset_populator.make_public(history_id)
-        visible_rerun = self.workflow_populator.invoke_workflow(
-            workflow_id, history_id=history_id, request={"rerun_of_invocation_id": original_id}
-        )
-        self._assert_status_code_is(visible_rerun, 200)
-        visible_rerun_id = visible_rerun.json()["id"]
         with self._different_user():
             with self.dataset_populator.test_history() as other_history_id:
                 rerun = self.workflow_populator.invoke_workflow(
@@ -10804,8 +10796,6 @@ input1:
                 self._assert_status_code_is(rerun, 200)
                 rerun_id = rerun.json()["id"]
                 assert self.workflow_populator.get_invocation(rerun_id)["rerun_of_invocation_id"] == original_id
-        # A newer private rerun must not hide the older accessible successor.
-        assert self.workflow_populator.get_invocation(original_id)["latest_rerun_invocation_id"] == visible_rerun_id
         # Revoking access to the source must also remove the link in existing reruns.
         response = self.dataset_populator.update_history(history_id, {"importable": False})
         self._assert_status_code_is(response, 200)
@@ -10813,6 +10803,19 @@ input1:
             details = self.workflow_populator.get_invocation(rerun_id)
             assert details["is_rerun"] is True
             assert details["rerun_of_invocation_id"] is None
+        admin_details = self._get(f"invocations/{rerun_id}", admin=True).json()
+        assert admin_details["rerun_of_invocation_id"] == original_id
+        # Empty histories cannot be shared.
+        self.dataset_populator.new_dataset(history_id, wait=True)
+        response = self._put(
+            f"histories/{history_id}/share_with_users",
+            {"user_ids": [OTHER_USER], "share_option": "make_accessible_to_shared"},
+            json=True,
+        )
+        self._assert_status_code_is(response, 200)
+        assert [user["email"] for user in response.json()["users_shared_with"]] == [OTHER_USER]
+        with self._different_user():
+            assert self.workflow_populator.get_invocation(rerun_id)["rerun_of_invocation_id"] == original_id
 
     def test_workflow_invocation_rerun_same_workflow(self, history_id: str):
         workflow_id = self.workflow_populator.upload_yaml_workflow(yaml_content=RERUN_LINEAGE_WORKFLOW)
@@ -10826,7 +10829,6 @@ input1:
         )
         self._assert_status_code_is(other_workflow, 400)
         assert_error_message_contains(other_workflow, "same workflow")
-        assert self.workflow_populator.get_invocation(original_id)["latest_rerun_invocation_id"] is None
         # A newer version of the same workflow is still a rerun.
         refactor_response = self.workflow_populator.refactor_workflow(
             workflow_id, [{"action_type": "update_step_label", "step": {"order_index": 0}, "label": "renamed"}]

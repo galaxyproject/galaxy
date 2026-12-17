@@ -29848,11 +29848,6 @@ export interface components {
              */
             landing_uuid?: string | null;
             /**
-             * Latest Rerun Invocation Id
-             * @description The latest accessible direct rerun of this invocation.
-             */
-            latest_rerun_invocation_id?: string | null;
-            /**
              * Messages
              * @description A list of messages about why the invocation did not succeed.
              */
