@@ -38,8 +38,8 @@ _DISALLOWED_URL_CHARACTERS = re.compile(r"[\x00-\x20\x7f]")
 
 # Statuses servers use to ask clients to come back later, usually with a ``Retry-After`` header.
 _RETRY_STATUSES = frozenset((429, 503))
-# Seconds before the first retry when the server does not say how long to wait; doubles for each retry, up to
-# http_download_max_retry_after.
+# Seconds before the first retry when the server does not say how long to wait, and the least Galaxy waits when
+# it does; doubles for each retry, up to http_download_max_retry_after.
 _RETRY_BACKOFF = 1
 # Error bodies up to this size (as sent, before decompression) are read, so a reused connection goes back to
 # the pool; a larger body, or one of unknown length, closes the connection instead of being read.
@@ -151,11 +151,9 @@ class HTTPFilesSource(BaseFilesSource[HTTPFileSourceTemplateConfiguration, HTTPF
                 f"longer than Galaxy waits ({max_retry_after} seconds)",
                 response=page,
             )
-        wait: float
-        if retry_after is None:
-            wait = min(_RETRY_BACKOFF * 2 ** (attempt - 1), max(max_retry_after, 0))
-        else:
-            wait = retry_after
+        backoff: float = min(_RETRY_BACKOFF * 2 ** (attempt - 1), max(max_retry_after, 0))
+        # Back off even when the server asks for no wait, or its clock is behind ours.
+        wait = backoff if retry_after is None else max(retry_after, backoff)
         log.info(
             "%s answered %s, retrying in %.0f seconds (attempt %d of %d)",
             urlparse(page.url).hostname,

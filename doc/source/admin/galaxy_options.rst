@@ -4378,11 +4378,12 @@
     Maximum number of times Galaxy requests an http(s) URL when the
     server answers 429 (Too Many Requests) or 503 (Service
     Unavailable), which servers use to ask clients to come back later.
-    Galaxy waits as long as the server's Retry-After header asks or,
-    when there is none, 1 second doubling with each retry up to
-    http_download_max_retry_after. Set to 1 to never retry. Downloads
-    retry only in jobs, Celery tasks and job handler processes that do
-    not also serve web requests; a web request never waits.
+    Galaxy waits as long as the server's Retry-After header asks, and
+    at least 1 second, doubling with each retry up to
+    http_download_max_retry_after; without the header it waits that
+    minimum. Set to 1 to never retry. Downloads retry only in jobs,
+    Celery tasks and job handler processes that do not also serve web
+    requests; a web request never waits.
 :Default: ``3``
 :Type: int
 

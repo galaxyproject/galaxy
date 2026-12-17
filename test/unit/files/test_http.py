@@ -330,7 +330,8 @@ def _realize_retrying(url: str, **retry_options) -> str:
     ("retry_after", "expected_sleeps"),
     (
         pytest.param("60", [60], id="seconds"),
-        pytest.param("Wed, 21 Oct 2015 07:28:00 GMT", [0], id="past-date"),
+        pytest.param("0", [1], id="zero"),
+        pytest.param("Wed, 21 Oct 2015 07:28:00 GMT", [1], id="past-date"),
         pytest.param("soon", [1], id="invalid"),
         pytest.param("Wed, 31 Dec 10000 00:00:00 GMT", [1], id="date-out-of-range"),
         pytest.param("Wed, 21 Oct 99999999999 07:28:00 GMT", [1], id="date-overflowing"),
