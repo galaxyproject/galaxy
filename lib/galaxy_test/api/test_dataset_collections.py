@@ -1030,6 +1030,26 @@ class TestDatasetCollectionsApi(ApiTestCase):
     def test_upload_flat_sample_sheet(self):
         upload_flat_sample_sheet(self.dataset_populator)
 
+    def test_upload_collection_with_null_sample_sheet_fields(self):
+        # A claimed file landing writes rows and column_definitions out as null for every collection.
+        with self.dataset_populator.test_history() as history_id:
+            targets = [
+                {
+                    "destination": {"type": "hdca"},
+                    "collection_type": "list",
+                    "name": "null sheet fields",
+                    "column_definitions": None,
+                    "rows": None,
+                    "elements": [
+                        {"src": "url", "url": self.dataset_populator.base64_url_for_string("a\n"), "name": "a.txt"}
+                    ],
+                }
+            ]
+            self.dataset_populator.fetch({"history_id": history_id, "targets": targets}, timeout=30)
+            hdca = assert_one_collection_created_in_history(self.dataset_populator, history_id)
+            assert hdca["populated_state"] == "ok", hdca
+            assert [element["element_identifier"] for element in hdca["elements"]] == ["a.txt"], hdca
+
     def test_upload_sample_sheet_paired(self):
         column_definitions = [{"type": "int", "name": "replicate", "optional": False, "default_value": 0}]
         with self.dataset_populator.test_history(require_new=False) as history_id:
