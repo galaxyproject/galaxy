@@ -69,3 +69,8 @@ def check_resource_params(resource_params):
 
 def check_workflow_invocation_uuid(workflow_invocation_uuid):
     return workflow_invocation_uuid
+
+
+def generated_destination():
+    # Rules such as the TPV dispatcher build the destination themselves.
+    return JobDestination(id="local_runner", runner="condor")
