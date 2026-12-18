@@ -12,6 +12,15 @@ def test_rst_to_html_basic():
     assert "<strong>bold</strong>" in html
 
 
+@pytest.mark.parametrize("directive", ["image", "figure"])
+def test_rst_to_html_renders_svg_as_img(directive):
+    html = rst_to_html(f".. {directive}:: static/images/a.svg\n   :alt: Adapters\n   :width: 50\n")
+    assert 'src="static/images/a.svg"' in html
+    assert 'alt="Adapters"' in html
+    assert "width: 50px" in html
+    assert "<object" not in html
+
+
 def test_rst_to_html_concurrent_conversions():
     documents = [f"Section {i}\n=========={'=' * len(str(i))}\n\nParagraph *{i}* with ``code``.\n" for i in range(50)]
     with ThreadPoolExecutor(max_workers=8) as executor:
