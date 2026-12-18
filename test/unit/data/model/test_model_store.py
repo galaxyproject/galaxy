@@ -807,15 +807,18 @@ def test_export_history_with_missing_hid(tmp_path):
         export_store.export_history(history)
 
 
-def _export_history_statement_count(tmp_path, n, copy_levels=0):
+def _export_history_statement_count(tmp_path, n, copy_levels=0, job_per_dataset=False):
     app = _mock_app()
     u = model.User(email="export@example.com", password="password")
     history = model.History(name="Test History", user=u)
     datasets = _create_datasets(app.model.context, history, n)
-    job = model.Job()
-    job.user = u
-    job.tool_id = "cat1"
+    jobs = []
     for i, dataset in enumerate(datasets):
+        if job_per_dataset or not jobs:
+            job = model.Job()
+            job.user = u
+            job.tool_id = "cat1"
+            jobs.append(job)
         dataset.state = model.Dataset.states.OK
         dataset.tags.append(
             model.HistoryDatasetAssociationTagAssociation(
@@ -828,7 +831,7 @@ def _export_history_statement_count(tmp_path, n, copy_levels=0):
         source.hashes.append(model.DatasetSourceHash(hash_function="MD5", hash_value="abc"))
         dataset.dataset.sources.append(source)
         job.add_output_dataset(f"out{i}", dataset)
-    app.add_and_commit(history, job, *datasets)
+    app.add_and_commit(history, *jobs, *datasets)
     for dataset in datasets:
         app.write_primary_file(dataset, "hello world")
 
@@ -864,6 +867,14 @@ def test_export_history_statement_count_does_not_grow_with_datasets(tmp_path, co
     # not lazily one dataset at a time: https://github.com/galaxyproject/galaxy/issues/23038
     assert _export_history_statement_count(tmp_path / "3", 3, copy_levels) == _export_history_statement_count(
         tmp_path / "30", 30, copy_levels
+    )
+
+
+def test_export_history_statement_count_does_not_grow_with_creating_jobs(tmp_path):
+    # Every dataset has its own creating job, so the jobs and their inputs,
+    # outputs and parameters are exported once per dataset.
+    assert _export_history_statement_count(tmp_path / "3", 3, job_per_dataset=True) == _export_history_statement_count(
+        tmp_path / "30", 30, job_per_dataset=True
     )
 
 
