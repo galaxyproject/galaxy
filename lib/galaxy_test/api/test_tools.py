@@ -357,7 +357,7 @@ class TestToolsApi(ApiTestCase, TestsTools):
         self._assert_status_code_is(response, 200)
         assert response.headers["Content-Type"].startswith("image/svg+xml")
         assert response.headers.get("Content-Security-Policy") == HELP_IMAGE_CSP
-        for path in ["missing.png", "help_images_markdown.xml", "../../../../test-data/im3_a.png"]:
+        for path in ["missing.png", "null\0byte.png", "help_images_markdown.xml", "../../../../test-data/im3_a.png"]:
             response = self._get_tool_help_image("help_images_markdown", path)
             self._assert_status_code_is(response, 404)
         response = self._get_tool_help_image("not_a_tool", "help_image.png")

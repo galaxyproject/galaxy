@@ -44,6 +44,10 @@ def test_escaping_paths_and_directories_not_found(tool_dir, outside_png):
     assert find_tool_asset(tool_dir, "static") is None
 
 
+def test_null_byte_in_path_not_found(tool_dir):
+    assert find_tool_asset(tool_dir, "both\0.png") is None
+
+
 def test_symlink_out_of_tool_dir_not_found(tool_dir, outside_png):
     os.symlink(outside_png, os.path.join(tool_dir, "link.png"))
     assert find_tool_asset(tool_dir, "link.png") is None

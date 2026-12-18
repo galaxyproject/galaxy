@@ -22,8 +22,12 @@ def find_tool_file(base_dir: StrPath, file_path: str) -> str | None:
     # safe_contains resolves symlinks in the candidate, so compare against the resolved base.
     base_dir = os.path.realpath(base_dir)
     candidate = os.path.abspath(os.path.join(base_dir, file_path))
-    if safe_contains(base_dir, candidate) and os.path.isfile(candidate):
-        return candidate
+    try:
+        if safe_contains(base_dir, candidate) and os.path.isfile(candidate):
+            return candidate
+    except ValueError:
+        # The path can't name a file, e.g. it has an embedded null byte.
+        pass
     return None
 
 
