@@ -26,6 +26,8 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+          # HEAD^1 is the base tip of a pull request's merge checkout, for check-ui-legacy.
+          fetch-depth: 2
       - name: Read Node.js version
         id: node-version
         run: echo "version=$(cat 'client/.node_version')" >> $GITHUB_OUTPUT
@@ -44,6 +46,11 @@ jobs:
         working-directory: client
       - name: Check component style imports
         run: pnpm run check-style-imports
+        working-directory: client
+      - name: Check legacy UI uses
+        # Forward merges carry other people's reviewed changes and have no base tip to diff against.
+        if: github.event_name == 'pull_request' && !startsWith(github.head_ref, 'merge-release_')
+        run: node scripts/check-ui-legacy.mjs --changed-from HEAD^1
         working-directory: client
       - name: Run prettier checks
         run: pnpm run format-check
