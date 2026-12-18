@@ -497,14 +497,6 @@ function fillUrlElementForRow(element: UrlDataElement, table: FetchTable, rowInd
             element.name = cellValue(table, rowIndex, "name") ?? undefined;
         } else if (column.type === "url") {
             element.url = cellValue(table, rowIndex, "url") as string;
-        } else if (column.type === "hash_md5") {
-            element.MD5 = cellValue(table, rowIndex, "hash_md5") as string | null;
-        } else if (column.type === "hash_sha1") {
-            element["SHA-1"] = cellValue(table, rowIndex, "hash_sha1") as string | null;
-        } else if (column.type === "hash_sha256") {
-            element["SHA-256"] = cellValue(table, rowIndex, "hash_sha256") as string | null;
-        } else if (column.type === "hash_sha512") {
-            element["SHA-512"] = cellValue(table, rowIndex, "hash_sha512") as string | null;
         } else if (column.type === "file_type") {
             element.ext = cellValue(table, rowIndex, "file_type")?.toString() || "auto";
         } else if (column.type === "dbkey") {
@@ -539,6 +531,30 @@ function fillUrlElementForRow(element: UrlDataElement, table: FetchTable, rowInd
             }
         }
     }
+    const hashes = rowHashes(table, rowIndex);
+    if (hashes.length) {
+        element.hashes = hashes;
+    }
+}
+
+const HASH_COLUMNS: [ParsedFetchWorkbookColumnType, HashFunctionName][] = [
+    ["hash_md5", "MD5"],
+    ["hash_sha1", "SHA-1"],
+    ["hash_sha256", "SHA-256"],
+    ["hash_sha512", "SHA-512"],
+];
+
+function rowHashes(table: FetchTable, rowIndex: number): FetchDatasetHash[] {
+    const hashes: FetchDatasetHash[] = [];
+    for (const [columnType, hashFunction] of HASH_COLUMNS) {
+        if (table.columns.some((column) => column.type === columnType)) {
+            const hashValue = cellValue(table, rowIndex, columnType);
+            if (hashValue) {
+                hashes.push({ hash_function: hashFunction, hash_value: String(hashValue) });
+            }
+        }
+    }
+    return hashes;
 }
 
 function fillNestedElementForRow(
