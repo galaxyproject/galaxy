@@ -5,9 +5,10 @@ import { rethrowSimple } from "@/utils/simple-error";
 
 import type { CitationsResult } from ".";
 
-export async function getCitations(source: string, id: string): Promise<CitationsResult> {
+export async function getCitations(source: string, id: string, toolUuid?: string): Promise<CitationsResult> {
     try {
-        const request = await axios.get(`${getAppRoot()}api/${source}/${id}/citations`);
+        const params = toolUuid ? { tool_uuid: toolUuid } : {};
+        const request = await axios.get(`${getAppRoot()}api/${source}/${id}/citations`, { params });
         const rawCitations = request.data;
         const citations = [];
         const warnings: string[] = [];
