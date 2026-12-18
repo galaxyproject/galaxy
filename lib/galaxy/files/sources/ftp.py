@@ -71,6 +71,9 @@ class FtpFilesSource(PyFilesystem2FilesSource[FTPFileSourceTemplateConfiguration
         path = self._parse_url_and_get_path(source_path, context.config)
         super()._realize_to(path, native_path, context)
 
+    def _exists(self, path: str, context: FilesSourceRuntimeContext[FTPFileSourceConfiguration]) -> bool:
+        return super()._exists(self._parse_url_and_get_path(path, context.config), context)
+
     def _write_from(
         self, target_path: str, native_path: str, context: FilesSourceRuntimeContext[FTPFileSourceConfiguration]
     ):

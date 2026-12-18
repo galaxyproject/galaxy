@@ -154,3 +154,21 @@ def test_file_source_ftp_host_specific_not_matched_by_port_prefix():
     assert file_sources.get_file_source_path("ftp://ftp.example.org/README").file_source.id == "test1"
     # The credentials configured for port 21 must not be sent to another port on the same host.
     assert file_sources.get_file_source_path("ftp://ftp.example.org:2121/README").file_source.id == "test2"
+
+
+def test_exists_accepts_every_form_of_the_path(ftp_server: FtpServerFixture):
+    (ftp_server.root / "dir1").mkdir()
+    (ftp_server.root / "dir1" / "a").write_text("a\n")
+    server = {"type": "ftp", "id": "test1", "host": ftp_server.host, "port": ftp_server.port}
+    ftp_url = f"ftp://{ftp_server.host}:{ftp_server.port}"
+    for config, directory in [
+        (server, "gxfiles://test1/dir1"),
+        (server, f"{ftp_url}/dir1"),
+        ({"type": "ftp", "id": "test1"}, f"{ftp_url}/dir1"),
+        ({**server, "root": "/dir1"}, "gxfiles://test1"),
+        ({**server, "root": "/dir1"}, f"ftp://{ftp_server.host}/dir1"),
+    ]:
+        file_sources = configured_file_sources([config])
+        for name, expected in [("a", True), ("b", False)]:
+            path = file_sources.get_file_source_path(f"{directory}/{name}")
+            assert path.file_source.exists(path.path) is expected, path.path
