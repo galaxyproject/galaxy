@@ -386,6 +386,9 @@ export function fetchTargetToTable(target: AnyFetchTarget): FetchTable {
     const isCollection = "collection_type" in target;
     const collectionType: string | undefined = isCollection ? target.collection_type || undefined : undefined;
     const columns = fetchTargetToTableColumns(target, isCollection);
+    if (isCollection && "elements" in target) {
+        checkCollectionElements(target.elements as SupportedElementType[]);
+    }
     const rows: RowsType = fetchTargetToRows(target, columns, []);
     const collectionName = isCollection && "name" in target && target.name ? String(target.name) : undefined;
     const table: FetchTable = {
@@ -408,6 +411,24 @@ export function fetchTargetToTable(target: AnyFetchTarget): FetchTable {
         });
     }
     return table;
+}
+
+/**
+ * Throws -- which shows the raw request instead of the table -- for a collection the rebuild after
+ * an edit would change. It finds elements by identifier, so unnamed or repeated ones would merge.
+ */
+function checkCollectionElements(elements: SupportedElementType[]) {
+    const names = new Set<string>();
+    for (const element of elements) {
+        const name = element.name?.toString();
+        if (!name || names.has(name)) {
+            throw Error("A collection whose elements are not uniquely named.");
+        }
+        names.add(name);
+        if ("elements" in element) {
+            checkCollectionElements(element.elements as SupportedElementType[]);
+        }
+    }
 }
 
 type SampleSheetRowValues = CellValueType[];
