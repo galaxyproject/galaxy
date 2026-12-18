@@ -277,3 +277,37 @@ def test_conditional_value_without_when_has_no_case_inputs():
     assert implicit["inputs"] == {"input": ["simple_line.txt"]}
     assert declared["error"] is False, declared.get("exception")
     assert declared["inputs"] == {"input": ["simple_line.txt"], "cond|use": [False]}
+
+
+SELECT_LABEL_TOOL = """<tool id="select_label" name="select_label" version="1.0.0" profile="21.05">
+    <command>echo</command>
+    <inputs>
+        <conditional name="cond">
+            <param name="mode" type="select">
+                <option value="basic">Basic mode</option>
+                <option value="adv">Advanced mode</option>
+            </param>
+            <when value="basic"/>
+            <when value="adv">
+                <param name="extra" type="integer" value="1"/>
+            </when>
+        </conditional>
+    </inputs>
+    <outputs><data name="out" format="txt"/></outputs>
+    <tests>
+        <test>
+            <conditional name="cond">
+                <param name="mode" value="Advanced mode"/>
+                <param name="extra" value="7"/>
+            </conditional>
+        </test>
+    </tests>
+</tool>
+"""
+
+
+def test_conditional_select_label_keeps_case_inputs():
+    tool_source = get_tool_source(tool_source_class="XmlToolSource", raw_tool_source=SELECT_LABEL_TOOL)
+    test = list(parse_tool_test_descriptions(tool_source))[0].to_dict()
+    assert test["error"] is False, test.get("exception")
+    assert test["inputs"] == {"cond|mode": ["adv"], "cond|extra": ["7"]}

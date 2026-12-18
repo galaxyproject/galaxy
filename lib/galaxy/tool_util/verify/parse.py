@@ -611,10 +611,13 @@ def _matching_case_for_value(
     elif test_param_type == "select":
         static_options = test_param.parse_static_options()
         if declared_value is not None:
-            # Test case supplied explicit value to check against.
+            # Test case supplied explicit value to check against. Legacy tests may
+            # name an option by its label, while cases are keyed on its value.
+            query_value = _process_simple_value(test_param, declared_value, [], [], allow_legacy_test_case_parameters)
+            effective_value = query_value
 
             def matches_declared_value(case_value):
-                return case_value == declared_value
+                return case_value == query_value
 
         elif static_options:
             # No explicit value in test case, not much to do if options are dynamic but
