@@ -475,6 +475,58 @@ describe("fetchModels", () => {
         ])("leaves a collection with %s to the raw request view", (_, target) => {
             expect(() => fetchTargetToTable(target)).toThrow(/elements the table can't show/);
         });
+
+        // The rebuild writes only the fields the table has columns for.
+        it.each([
+            [
+                "URL headers",
+                listTarget([
+                    {
+                        src: "url",
+                        name: "a.bam",
+                        url: "https://example.com/a.bam",
+                        headers: { Authorization: "Bearer x" },
+                    },
+                ]),
+            ],
+            [
+                "a created_from_basename",
+                listTarget([
+                    { src: "url", name: "a.bam", url: "https://example.com/a.zip", created_from_basename: "a.zip" },
+                ]),
+            ],
+            [
+                "tags on a nested element",
+                listTarget(
+                    [{ name: "run1", tags: ["group:run1"], elements: [{ src: "url", name: "a", url: "https://e/a" }] }],
+                    "list:list",
+                ),
+            ],
+        ])("leaves a collection with %s to the raw request view", (_, target) => {
+            expect(() => fetchTargetToTable(target)).toThrow(/fields the table can't show/);
+        });
+
+        it("still shows a collection whose unmodeled fields are empty, as a file landing's are", () => {
+            const target = {
+                ...listTarget([
+                    {
+                        src: "url",
+                        name: "a.bam",
+                        url: "https://example.com/a.bam",
+                        ext: "bam",
+                        dbkey: "?",
+                        info: null,
+                        tags: null,
+                        created_from_basename: null,
+                        hashes: [],
+                    },
+                ]),
+                column_definitions: null,
+                rows: null,
+            } as unknown as AnyFetchTarget;
+
+            expect(fetchTargetToTable(target).rows).toHaveLength(1);
+        });
     });
 
     describe("sample sheets", () => {
