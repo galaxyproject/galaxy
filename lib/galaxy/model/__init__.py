@@ -2499,6 +2499,20 @@ class Job(Base, JobLike, UsesCreateAndUpdateTime, Dictifiable, Serializable):
             or_(cls.state != cls.states.STOPPED, cls.job_runner_external_id.is_not(None)),
         )
 
+    @classmethod
+    def locks_inputs_clause(cls) -> ColumnElement[bool]:
+        """SQL condition for a job that may still read its inputs, so their metadata can't be edited yet.
+
+        A job being deleted whose outputs are already discarded, as when the user cancels it, keeps nothing it reads.
+        """
+        discarded_output = (
+            select(Dataset.id).where(Dataset.job_id == cls.id, Dataset.state == Dataset.states.DISCARDED).exists()
+        )
+        return and_(
+            cls.locks_metadata_clause(cls.metadata_editable_input_states),
+            not_(and_(cls.state == cls.states.DELETING, discarded_output)),
+        )
+
     def locks_metadata(self) -> bool:
         """Return whether the job may still read or write its datasets, so their metadata can't be edited yet."""
         # A job stopped before a runner submitted it never runs, so it reads and writes nothing.
@@ -6281,15 +6295,14 @@ class DatasetInstance(RepresentById, UsesCreateAndUpdateTime, _HasTable):
         one of its implicit conversions (editing the dataset clears them, so the job would lose its input).
         """
 
-        def locked_by_job(query, editable_states=Job.metadata_editable_states):
-            return query.where(Job.locks_metadata_clause(editable_states)).exists()
+        def locked_by_job(query, job_locks=Job.locks_metadata_clause()):
+            return query.where(job_locks).exists()
 
         input_dataset_id, output_dataset_id = self._job_association_dataset_id_columns()
         stmt = select(
             or_(
                 locked_by_job(
-                    select(input_dataset_id).join(Job).where(input_dataset_id == self.id),
-                    Job.metadata_editable_input_states,
+                    select(input_dataset_id).join(Job).where(input_dataset_id == self.id), Job.locks_inputs_clause()
                 ),
                 locked_by_job(select(output_dataset_id).join(Job).where(output_dataset_id == self.id)),
                 # The job creating this dataset's file, found through `Dataset.job_id` so copies don't need a scan.
@@ -7196,7 +7209,7 @@ class HistoryDatasetAssociation(DatasetInstance, HasTags, UsesAnnotations, HasNa
             .where(
                 JobToInputDatasetAssociation.dataset_id == self.id,
                 Job.history_id == self.history_id,
-                Job.locks_metadata_clause(Job.metadata_editable_input_states),
+                Job.locks_inputs_clause(),
             )
             .group_by(JobToOutputDatasetAssociation.job_id)
         )
