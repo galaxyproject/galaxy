@@ -90,6 +90,17 @@ class TestUserDefinedToolContainerAllowlist(BaseUserDefinedToolContainerAllowlis
             created = self.dataset_populator.create_unprivileged_tool(BIOCONTAINERS_TOOL)
             assert created["active"]
 
+    def test_validate_reports_container_outside_allowlist(self):
+        with self.dataset_populator.user_tool_execute_permissions():
+            result = self.dataset_populator.validate_unprivileged_tool(TOOL_WITH_SHELL_COMMAND)
+            assert result["stage"] == "rest"
+            assert [(p["check"], p["severity"], p["path"]) for p in result["problems"]] == [
+                ("container_allowlist", "error", ["container"])
+            ]
+            assert "Container 'busybox' is not allowed" in result["problems"][0]["message"]
+            allowed = self.dataset_populator.validate_unprivileged_tool(BIOCONTAINERS_TOOL)
+            assert allowed == {"stage": "rest", "problems": [], "not_run": []}
+
     def test_job_of_stored_tool_with_disallowed_container_fails(self):
         self._run_stored_disallowed_tool()
 

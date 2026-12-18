@@ -30,6 +30,16 @@ TOOL_WITH_REFERENCE_DATA = {
     "inputs": [{"name": "reference", "type": "reference_data", "table": "test_fasta_indexes"}],
     "outputs": [{"name": "output", "type": "data", "format": "txt", "from_work_dir": "output.txt"}],
 }
+TOOL_WITH_TWO_BROKEN_TEMPLATES = {
+    **TOOL_WITH_SHELL_COMMAND,
+    "shell_command": 'n="$(wc -l < "$INPUT)"\ncat out.txt > output.fastq\n',
+    "configfiles": [{"name": "script", "content": 'echo ok\nx="$(broken\n'}],
+}
+TOOL_WITH_TWO_SCHEMA_ERRORS = {
+    **TOOL_WITH_SHELL_COMMAND,
+    "version": 5,
+    "outputs": [{"type": "data", "name": "output", "from_work_dir": "output.fastq", "format": 5}],
+}
 
 
 class TestUnprivilegedToolsApi(ApiTestCase, TestsTools):
@@ -129,6 +139,74 @@ class TestUnprivilegedToolsApi(ApiTestCase, TestsTools):
             UserToolSource(**TOOL_WITH_SHELL_COMMAND), assert_ok=False
         )
         assert response["err_msg"] == "User is not allowed to run unprivileged tools"
+
+    def test_validate_accepts_valid_tool(self):
+        with self.dataset_populator.user_tool_execute_permissions():
+            result = self.dataset_populator.validate_unprivileged_tool(TOOL_WITH_SHELL_COMMAND)
+        assert result == {"stage": "rest", "problems": [], "not_run": []}
+
+    def test_validate_reports_every_template_problem(self):
+        with self.dataset_populator.user_tool_execute_permissions():
+            result = self.dataset_populator.validate_unprivileged_tool(TOOL_WITH_TWO_BROKEN_TEMPLATES)
+        assert result["stage"] == "rest"
+        assert result["not_run"] == []
+        assert [(p["check"], p["severity"], p["path"], p["line"], p["column"]) for p in result["problems"]] == [
+            ("templates", "error", ["shell_command"], 1, 4),
+            ("templates", "error", ["configfiles", 0, "content"], 2, 4),
+        ]
+        assert all("Unterminated expression" in p["message"] for p in result["problems"])
+
+    def test_validate_reports_schema_problems_and_not_run_checks(self):
+        with self.dataset_populator.user_tool_execute_permissions():
+            result = self.dataset_populator.validate_unprivileged_tool(TOOL_WITH_TWO_SCHEMA_ERRORS)
+        assert result["stage"] == "schema"
+        # The tag pydantic puts in the loc ("outputs", 0, "data", "format") is stripped.
+        assert [(p["check"], p["path"], p["code"]) for p in result["problems"]] == [
+            ("schema", ["version"], "string_type"),
+            ("schema", ["outputs", 0, "format"], "string_type"),
+        ]
+        assert set(result["not_run"]) == {"lint", "templates", "container_allowlist"}
+
+    def test_validate_indexes_mapping_form_outputs(self):
+        # The model turns a mapping keyed by name into a list, so the path carries an index
+        # the editor resolves as the nth entry.
+        outputs = {"output": {"type": "data", "from_work_dir": "output.fastq", "format": 5}}
+        with self.dataset_populator.user_tool_execute_permissions():
+            result = self.dataset_populator.validate_unprivileged_tool({**TOOL_WITH_SHELL_COMMAND, "outputs": outputs})
+        assert [(p["check"], p["path"]) for p in result["problems"]] == [("schema", ["outputs", 0, "format"])]
+
+    def test_validate_non_mapping_representation(self):
+        # None is what the editor's YAML parser returns for an empty buffer.
+        with self.dataset_populator.user_tool_execute_permissions():
+            for representation in ("just a string", None):
+                result = self.dataset_populator.validate_unprivileged_tool(representation)
+                assert result["stage"] == "schema"
+                assert [(p["check"], p["path"]) for p in result["problems"]] == [("schema", None)]
+
+    def test_validate_does_not_run_the_script_check(self):
+        # boxplot.R is not a configfile; only the agent objects to that.
+        tool = {**TOOL_WITH_SHELL_COMMAND, "shell_command": "Rscript boxplot.R '$(inputs.input.path)' > output.fastq"}
+        with self.dataset_populator.user_tool_execute_permissions():
+            result = self.dataset_populator.validate_unprivileged_tool(tool)
+        assert result == {"stage": "rest", "problems": [], "not_run": []}
+
+    def test_validate_stores_nothing(self):
+        with self.dataset_populator.user_tool_execute_permissions():
+            tools_before = self.dataset_populator.get_unprivileged_tools()
+            result = self.dataset_populator.validate_unprivileged_tool(TOOL_WITH_SHELL_COMMAND)
+            assert "uuid" not in result
+            assert self.dataset_populator.get_unprivileged_tools() == tools_before
+
+    def test_validate_requires_execute_role(self):
+        response = self.dataset_populator.validate_unprivileged_tool_raw(TOOL_WITH_SHELL_COMMAND)
+        assert response.status_code == 403, response.text
+        assert response.json()["err_msg"] == "User is not allowed to run unprivileged tools"
+
+    def test_validate_requires_authenticated_user(self):
+        with self._different_user(anon=True):
+            response = self.dataset_populator.validate_unprivileged_tool_raw(TOOL_WITH_SHELL_COMMAND)
+        assert response.status_code == 403, response.text
+        assert response.json()["err_msg"] == "Action requires user authentication."
 
     def test_run(self):
         with (
