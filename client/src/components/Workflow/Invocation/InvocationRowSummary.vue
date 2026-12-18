@@ -182,7 +182,7 @@ const jobCounts = computed(() => {
 
     // Make the progress bar slim
     .invocation-row-summary-progress {
-        :deep(.progress) {
+        :deep(.g-progress) {
             height: 0.5rem;
         }
     }
