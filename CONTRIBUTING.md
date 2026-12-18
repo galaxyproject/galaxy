@@ -121,6 +121,14 @@ https://help.github.com/en/github/getting-started-with-github/git-and-github-lea
 
    * How to test the changes, if you haven't included specific tests already.
 
+   * If this is your first contribution, a few sentences in your own words about
+     how you use or plan to use Galaxy and what led you to this change. Review
+     time is limited, and this helps us understand the need behind the change.
+     Using an LLM to translate or check grammar and tone is fine.
+
+   Please keep the sections of the pull request template, including when opening
+   the pull request from the command line or with an agent.
+
 9. The pull request should pass all the continuous integration tests which are
    automatically started by GitHub.
 
