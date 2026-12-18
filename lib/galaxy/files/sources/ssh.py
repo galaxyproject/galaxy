@@ -1,7 +1,7 @@
 import base64
 import hashlib
-import ipaddress
 import re
+import socket
 from dataclasses import dataclass
 from io import StringIO
 from typing import (
@@ -49,7 +49,6 @@ from galaxy.util.config_templates import TemplateExpansion
 
 # as printed by ssh-keygen -l and by ssh when it meets a new host
 FINGERPRINT = re.compile(r"SHA256:[A-Za-z0-9+/]{43}")
-HOSTNAME = re.compile(r"[A-Za-z0-9._-]+")
 
 
 def _parse_private_key(private_key: str, password: str | None):
@@ -136,13 +135,7 @@ class SshFilesSource(FsspecFilesSource[SshFileSourceTemplateConfiguration, SshFi
         host = config.host.strip()
         if self.get_scheme() == USER_FILE_SOURCES_SCHEME:
             # an admin-configured server is trusted; one a user typed into a template is checked
-            url = f"https://{host}"
-            if not HOSTNAME.fullmatch(host):
-                try:
-                    url = f"https://[{ipaddress.IPv6Address(host)}]"
-                except ValueError:
-                    raise MessageException(f"The SSH host must be a host name or IP address, not {host}.")
-            refuse_a_private_address(url, self._file_sources_config.fetch_url_allowlist or [], self.label, url)
+            host = self._checked_address(host, config.port)
         host_key_policy = None
         if config.host_key:
             fingerprints = tuple(FINGERPRINT.findall(config.host_key))
@@ -165,6 +158,21 @@ class SshFilesSource(FsspecFilesSource[SshFileSourceTemplateConfiguration, SshFi
             host_key_policy=host_key_policy,
         )
         return fs
+
+    def _checked_address(self, host: str, port: int) -> str:
+        """Resolve ``host`` once, refuse it if any address is on this server's network, and return one to connect to.
+
+        Connecting to the checked address, not the name, keeps a second DNS answer from pointing elsewhere.
+        """
+        try:
+            infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except (socket.gaierror, UnicodeError):
+            raise MessageException(f"Could not find {host}, the address of {self.label}.")
+        addresses = list(dict.fromkeys(str(info[4][0]) for info in infos))
+        for address in addresses:
+            url = f"https://[{address}]" if ":" in address else f"https://{address}"
+            refuse_a_private_address(url, self._file_sources_config.fetch_url_allowlist or [], self.label, url)
+        return addresses[0]
 
     def _to_filesystem_path(self, path: str, config: SshFileSourceConfiguration) -> str:
         base = config.path.rstrip("/")
