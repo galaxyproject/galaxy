@@ -1,8 +1,11 @@
-from social_core.backends.oauth import BaseOAuth2
+from typing import Any
+
 from social_core.utils import handle_http_errors
 
+from galaxy.authnz.oauth import RefreshTokenClientAuthMixin
 
-class TapisOAuth2(BaseOAuth2):
+
+class TapisOAuth2(RefreshTokenClientAuthMixin):
     name = "tapis"
 
     DEFAULT_TENANT_ID = "tacc"
@@ -109,6 +112,14 @@ class TapisOAuth2(BaseOAuth2):
             raise ValueError("No access token found in Tapis authentication response")
         # ignore B026, we keep the same signature as the base class
         return self.do_auth(token, response=response, *args, **kwargs)  # noqa: B026
+
+    def refresh_token_params(self, token: str | dict[str, Any], *args: Any, **kwargs: Any) -> dict[str, str]:
+        """Send the token string; Galaxy stores Tapis's whole refresh token object, with its expiration."""
+        token_string = token["refresh_token"] if isinstance(token, dict) else token
+        return super().refresh_token_params(token_string, *args, **kwargs)
+
+    def process_refresh_token_response(self, response, *args, **kwargs):
+        return self.restructure_response(super().process_refresh_token_response(response, *args, **kwargs))
 
     def restructure_response(self, response):
         # For compatibility we pull several keys up to the top to match the expected payload

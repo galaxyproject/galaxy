@@ -12,15 +12,11 @@ Specific providers (Keycloak, CILogon, etc.) should inherit from this class.
 """
 
 import logging
-from typing import Any
 
 from pkce import generate_pkce_pair
-from requests.auth import (
-    AuthBase,
-    HTTPBasicAuth,
-)
 from social_core.backends.open_id_connect import OpenIdConnectAuth
 
+from .oauth import RefreshTokenClientAuthMixin
 from .oidc_utils import (
     PKCE_CODE_VERIFIER_SESSION_KEY,
     PKCECodeVerifierMissing,
@@ -29,7 +25,7 @@ from .oidc_utils import (
 log = logging.getLogger(__name__)
 
 
-class GalaxyOpenIdConnect(OpenIdConnectAuth):
+class GalaxyOpenIdConnect(RefreshTokenClientAuthMixin, OpenIdConnectAuth):
     """
     Base OIDC backend for Galaxy with common enhancements.
 
@@ -73,26 +69,6 @@ class GalaxyOpenIdConnect(OpenIdConnectAuth):
             self.strategy.session_set(PKCE_CODE_VERIFIER_SESSION_KEY, code_verifier)
 
         return params
-
-    def refresh_token_params(self, token: str, *args: Any, **kwargs: Any) -> dict[str, str]:
-        """
-        Authenticate the refresh request the same way as the authorization code exchange.
-
-        PSA's base implementation always sends the client credentials in the request body
-        (``client_secret_post``), even when the code exchange used HTTP Basic
-        (``client_secret_basic``). Providers that expect a client to use one token endpoint
-        authentication method consistently (e.g. CAS) then reject the refresh.
-        """
-        params = super().refresh_token_params(token, *args, **kwargs)
-        if self.use_basic_auth():
-            params.pop("client_id", None)
-            params.pop("client_secret", None)
-        return params
-
-    def refresh_token_auth(self) -> AuthBase | None:
-        if self.use_basic_auth():
-            return HTTPBasicAuth(*self.get_key_and_secret())
-        return super().refresh_token_auth()
 
     def auth_complete_params(self, state=None):
         """
