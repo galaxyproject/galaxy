@@ -49,6 +49,7 @@ import HelpText from "@/components/Help/HelpText.vue";
 import LoadingSpan from "@/components/LoadingSpan.vue";
 import CompletionNotification from "@/components/Notifications/CompletionNotification.vue";
 import WorkflowCredentials from "@/components/Workflow/Run/WorkflowCredentials.vue";
+import WorkflowProtectedInputsAlert from "@/components/Workflow/Run/WorkflowProtectedInputsAlert.vue";
 
 interface Props {
     sendNotification?: boolean;
@@ -710,6 +711,7 @@ onBeforeMount(() => {
             :hide-hr="Boolean(showRightPanel)" />
 
         <WorkflowCredentials v-if="credentialTools?.length" :tool-identifiers="credentialTools" />
+        <WorkflowProtectedInputsAlert :inputs="formData" />
 
         <div class="overflow-auto h-100">
             <div class="d-flex h-100">

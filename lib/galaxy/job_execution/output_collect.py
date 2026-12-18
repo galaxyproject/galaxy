@@ -463,7 +463,8 @@ def collect_primary_datasets(job_context: BaseJobContext, output: dict[str, Data
                 dbkey = job_context.input_dbkey
             if filename_index == 0 and extra_file_collector.assign_primary_output:
                 new_outdata_name = fields_match.name or f"{outdata.name} ({designation})"
-                outdata.change_datatype(ext)
+                # The job wrote the file, the datatype describes what it wrote.
+                outdata.change_datatype(ext, detected=True)
                 outdata.dbkey = dbkey
                 outdata.designation = designation
                 outdata.dataset.external_filename = None  # resets filename_override
@@ -471,6 +472,7 @@ def collect_primary_datasets(job_context: BaseJobContext, output: dict[str, Data
                 if not outdata.dataset.purged:
                     assert job_context.object_store
                     ensure_path_in_directory(filename, job_working_directory)
+                    job_context.output_persistence.before_storing(outdata, filename)
                     job_context.object_store.update_from_file(outdata.dataset, file_name=filename, create=True)
                 primary_output_assigned = True
                 continue

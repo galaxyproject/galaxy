@@ -6,6 +6,7 @@ import tempfile
 import time
 
 from galaxy import model
+from galaxy.job_execution.protection import NO_JOB_PROTECTION
 from galaxy.jobs.job_destination import JobDestination
 from galaxy.util import bunch
 
@@ -67,6 +68,7 @@ class MockJobWrapper:
         self.user = None
         # Read by BaseJobRunner._ensure_db_session() when a worker thread runs the job.
         self._job_io = None
+        self.protection_plan_path = None
 
         self.external_output_metadata: bunch.Bunch | None = bunch.Bunch()
         self.app.datatypes_registry.set_external_metadata_tool = bunch.Bunch(
@@ -89,8 +91,12 @@ class MockJobWrapper:
     def enqueue(self):
         return True
 
-    def prepare(self):
+    def prepare(self, compute_environment=None, protection_destination=None):
         self.prepare_called = True
+
+    @property
+    def protection(self):
+        return NO_JOB_PROTECTION
 
     def set_external_id(self, external_id, **kwd):
         self.job.job_runner_external_id = external_id

@@ -51,6 +51,7 @@
         </GAlert>
 
         <WorkflowCredentials v-if="credentialTools.length" :tool-identifiers="credentialTools" />
+        <WorkflowProtectedInputsAlert :inputs="inputs" />
 
         <FormCard v-if="wpInputsAvailable" title="Workflow Parameters">
             <template v-slot:body>
@@ -100,7 +101,7 @@
 <script setup lang="ts">
 import { useVModel } from "@vueuse/core";
 import { storeToRefs } from "pinia";
-import { computed, ref } from "vue";
+import { computed, reactive, ref } from "vue";
 
 import type { WorkflowInvocation } from "@/api/invocations";
 import type { ServiceCredentialsDefinition } from "@/api/userCredentials";
@@ -126,6 +127,7 @@ import FormElement from "@/components/Form/FormElement.vue";
 import CompletionNotification from "@/components/Notifications/CompletionNotification.vue";
 import OnCompleteActions from "@/components/Workflow/Run/OnCompleteActions.vue";
 import WorkflowCredentials from "@/components/Workflow/Run/WorkflowCredentials.vue";
+import WorkflowProtectedInputsAlert from "@/components/Workflow/Run/WorkflowProtectedInputsAlert.vue";
 
 type ValidationScrollTo = [string, string] | [];
 
@@ -185,7 +187,8 @@ const onCompleteActions = ref<Record<string, unknown>[]>([]);
 // Not render state: step updates must not re-render the whole form.
 const stepData: Record<string, FormData> = {};
 const stepValidations: Record<string, [string, string] | null> = {};
-const inputs: Record<string, unknown> = {};
+// Rendered only by the encrypted inputs alert.
+const inputs = reactive<Record<string, unknown>>({});
 let resourceData: FormData | undefined;
 
 const historyInputs = [

@@ -858,9 +858,11 @@ class ExecutionTracker:
             set_job_params(example_params)
         example_params.pop("__when_value__", None)
         self._replace_data_inputs_with_job_datasets(example_params, history, convert=set_job_params is not None)
+        # Filters see inputs as the jobs' tool reads them, as when the jobs are created.
+        input_extensions = trans.app.dataset_protection.tool_input_extensions(self.tool, example_params)
         plans = {}
         for output_name, output in self.tool.outputs.items():
-            if filter_output(self.tool, output, example_params):
+            if filter_output(self.tool, output, example_params, input_extensions):
                 continue
             plans[output_name] = ImplicitOutputPlan(
                 output=output,

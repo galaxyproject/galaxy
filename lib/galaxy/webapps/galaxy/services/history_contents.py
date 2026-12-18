@@ -1661,7 +1661,7 @@ class HistoryItemOperator:
         self, item: "HistoryItem", params: ChangeDatatypeOperationParams, trans: ProvidesHistoryContext
     ):
         if isinstance(item, HistoryDatasetAssociation):
-            self._ensure_can_change_item_datatype(item)
+            self._ensure_can_change_item_datatype(item, params, trans)
             wrapped_task = self._change_item_datatype(item, params, trans)
             trans.sa_session.commit()
             if wrapped_task:
@@ -1676,7 +1676,7 @@ class HistoryItemOperator:
             ]
             # Check every element first, so a refused element leaves none of the others half-changed.
             for dataset_instance in dataset_instances:
-                self._ensure_can_change_item_datatype(dataset_instance)
+                self._ensure_can_change_item_datatype(dataset_instance, params, trans)
             wrapped_tasks = []
             for dataset_instance in dataset_instances:
                 wrapped_task = self._change_item_datatype(dataset_instance, params, trans)
@@ -1693,9 +1693,13 @@ class HistoryItemOperator:
                 ),
             ).delay()
 
-    def _ensure_can_change_item_datatype(self, item: HistoryDatasetAssociation):
+    def _ensure_can_change_item_datatype(
+        self, item: HistoryDatasetAssociation, params: ChangeDatatypeOperationParams, trans: ProvidesHistoryContext
+    ):
         self.hda_manager.ensure_can_change_datatype(item)
         self.hda_manager.ensure_can_set_metadata(item)
+        if params.datatype != "auto":
+            trans.app.datatypes_registry.ensure_datatype_change_allowed(item, params.datatype)
 
     def _change_item_datatype(
         self, item: HistoryDatasetAssociation, params: ChangeDatatypeOperationParams, trans: ProvidesHistoryContext

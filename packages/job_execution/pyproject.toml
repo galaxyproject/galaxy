@@ -44,13 +44,19 @@ classifiers = [
 keywords = ["Galaxy"]
 
 [project.optional-dependencies]
+crypt4gh = [
+    "crypt4gh ; python_version < '3.15'",  # No wheels for Python 3.15 yet, and its sdist does not build
+]
 test = [
+    "crypt4gh ; python_version < '3.15'",  # No wheels for Python 3.15 yet, and its sdist does not build
+    "galaxy-test-base",
     "pytest",
 ]
 
 [project.scripts]
 galaxy-set-metadata = "galaxy.job_execution.set_metadata:set_metadata"
 galaxy-container-monitor = "galaxy.job_execution.container_monitor:main"
+galaxy-protected-stage = "galaxy.job_execution.protection.stage:main"
 
 [project.urls]
 Homepage = "https://github.com/galaxyproject/galaxy"

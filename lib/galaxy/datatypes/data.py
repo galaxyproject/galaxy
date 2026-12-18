@@ -247,6 +247,9 @@ class Data(metaclass=DataMeta):
     # Allow user to change between this datatype and others. If left to None,
     # datatype change is allowed if the datatype is not composite.
     allow_datatype_change: bool | None = None
+    # Whether data of this datatype is stored encrypted (e.g. Crypt4GH). Galaxy knows a dataset is encrypted
+    # only from its datatype, changing the datatype can't change that.
+    encrypted = False
     # A per datatype setting (inherited): max file size (in bytes) for setting optional metadata
     _max_optional_metadata_filesize: int | None = None
 
@@ -281,6 +284,23 @@ class Data(metaclass=DataMeta):
         if cls.allow_datatype_change is not None:
             return cls.allow_datatype_change
         return cls.composite_type is None
+
+    def datatype_change_refusal(self, target: "Data | None") -> str | None:
+        """Why datasets of this datatype can't be relabelled as ``target``, ``None`` if they can.
+
+        ``target`` is ``None`` for an unknown datatype. Relabelling plain data as encrypted would make
+        jobs try to decrypt it.
+        """
+        if target is not None and target.encrypted:
+            return "This dataset is not encrypted, its datatype can't be changed to an encrypted datatype."
+        return None
+
+    def ext_for_requested_datatype(self, ext: str) -> str:
+        """The extension datasets of this datatype get for a requested datatype ``ext``.
+
+        See ``Registry.requested_datatype``.
+        """
+        return ext
 
     @classmethod
     def get_display_behavior(cls) -> str:
