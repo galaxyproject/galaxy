@@ -8,11 +8,13 @@ from datetime import (
     timedelta,
     UTC,
 )
+from types import SimpleNamespace
 from typing import (
     Any,
     cast,
 )
 from unittest.mock import MagicMock
+from uuid import uuid4
 
 import pytest
 from cachetools import LRUCache
@@ -21,7 +23,10 @@ import galaxy.queue_worker as queue_worker_mod
 import galaxy.tools.cached_toolbox as mod
 from galaxy.app_unittest_utils.galaxy_mock import MockApp
 from galaxy.app_unittest_utils.tool_source_support import populate_config
-from galaxy.exceptions import ConfigurationError
+from galaxy.exceptions import (
+    ConfigurationError,
+    ObjectNotFound,
+)
 from galaxy.model.tool_shed_install import (
     mapping as install_mapping,
     ToolShedRepository,
@@ -1131,6 +1136,48 @@ def test_get_tool_all_versions_of_shed_guid_includes_sibling_versions():
     for version in ("1.0", "2.0"):
         tools = box.get_tool(f"{prefix}/{version}", get_all_versions=True)
         assert [tool.id for tool in tools] == [f"{prefix}/1.0", f"{prefix}/2.0"]
+
+
+def _box_with_dynamic_tool_sharing_installed_id():
+    """An installed ``cat1`` in the index plus a public dynamic tool also named ``cat1``."""
+    box = _registry_box()
+    box._guid_sibling_versions_cache = None
+    installed = _entry(id="cat1", version="1.0")
+    box._tool_index.add_entry(installed)
+    box._register_cached_entry(installed)
+    dynamic_tool = SimpleNamespace(id="cat1", version="0.1")
+    tool_uuid = uuid4()
+    # ``load_dynamic_tool`` registers public dynamic tools here.
+    box._tools_by_uuid[tool_uuid] = dynamic_tool
+    box.app.dynamic_tool_manager.get_tool_by_uuid.return_value = None
+    return box, dynamic_tool, tool_uuid
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {},
+        {"tool_id": "cat1"},
+        {"tool_id": "cat1", "tool_version": "0.1", "exact": True},
+        {"tool_id": "cat1", "tool_version": "1.0"},
+        {"get_all_versions": True},
+    ],
+)
+def test_get_tool_by_uuid_returns_dynamic_tool_not_installed_tool_with_same_id(kwargs):
+    box, dynamic_tool, tool_uuid = _box_with_dynamic_tool_sharing_installed_id()
+    # A uuid names one tool, as in the eager toolbox.
+    assert box.get_tool(tool_uuid=tool_uuid, **kwargs) is dynamic_tool
+    assert box.get_tool(tool_uuid=str(tool_uuid), **kwargs) is dynamic_tool
+    assert box.get_tool("cat1").version == "1.0"
+
+
+def test_has_tool_by_uuid_answers_for_dynamic_tool_not_installed_tool_with_same_id():
+    box, _, tool_uuid = _box_with_dynamic_tool_sharing_installed_id()
+    assert box.has_tool("cat1", tool_version="0.1", tool_uuid=tool_uuid, exact=True)
+    # An unknown uuid raises as in the eager toolbox, even though the id and
+    # version name an installed tool.
+    with pytest.raises(ObjectNotFound):
+        box.has_tool("cat1", tool_version="1.0", tool_uuid=uuid4(), exact=True)
 
 
 def _materialising_box(source_hash):

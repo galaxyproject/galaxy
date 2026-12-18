@@ -1103,7 +1103,9 @@ class CachedToolBox(ToolBox):
             tool_from_uuid = self._get_tool_by_uuid(tool_uuid)
             if tool_from_uuid is None:
                 raise ObjectNotFound(f"Failed to find a tool with uuid [{tool_uuid}]")
-            tool_id = tool_from_uuid.id
+            # A uuid names one tool: looking it up again by its id could
+            # return an indexed tool that shares the id.
+            return tool_from_uuid
 
         assert tool_id
 
@@ -1187,7 +1189,6 @@ class CachedToolBox(ToolBox):
             return super().get_tool(
                 tool_id=tool_id,
                 tool_version=tool_version,
-                tool_uuid=tool_uuid,
                 get_all_versions=True,
                 exact=exact,
                 user=user,
@@ -1195,7 +1196,6 @@ class CachedToolBox(ToolBox):
         return super().get_tool(
             tool_id=tool_id,
             tool_version=tool_version,
-            tool_uuid=tool_uuid,
             get_all_versions=False,
             exact=exact,
             user=user,
@@ -2047,6 +2047,11 @@ class CachedToolBox(ToolBox):
         the index doesn't configure for ``tool_id`` answers ``False``
         instead of walking lineage to another version.
         """
+        if tool_uuid:
+            # Answer for the tool the uuid names, not an indexed tool sharing its id.
+            return super().has_tool(
+                tool_id=tool_id, tool_version=tool_version, tool_uuid=tool_uuid, exact=exact, user=user
+            )
         if tool_id and self._tool_index:
             entries = self._tool_index.entries_by_version.get(tool_id)
             if entries is not None:
@@ -2077,11 +2082,10 @@ class CachedToolBox(ToolBox):
                         return True
             if exact:
                 return False
-        # Fall back to parent for UUID lookups and edge cases
+        # Fall back to parent for edge cases
         return super().has_tool(
             tool_id=tool_id,
             tool_version=tool_version,
-            tool_uuid=tool_uuid,
             exact=exact,
             user=user,
         )
