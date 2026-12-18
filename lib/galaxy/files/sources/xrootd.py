@@ -4,7 +4,10 @@ import shutil
 from fsspec import AbstractFileSystem
 from pydantic import field_validator
 
-from galaxy.exceptions import MessageException
+from galaxy.exceptions import (
+    AuthenticationRequired,
+    MessageException,
+)
 from galaxy.files.models import FilesSourceRuntimeContext
 from galaxy.files.sources._defaults import DEFAULT_SCHEME
 from galaxy.files.sources._fsspec import (
@@ -22,6 +25,11 @@ try:
     XRootDFileSystem: type[AbstractFileSystem] | None = fsspec_xrootd.XRootDFileSystem
 except ImportError:
     XRootDFileSystem = None
+
+
+# Error numbers of the XRootD protocol (kXR_NotAuthorized and kXR_NotFound).
+NOT_AUTHORIZED = 3010
+NOT_FOUND = 3011
 
 
 def _normalize_root(value: str) -> str:
@@ -90,6 +98,18 @@ class XRootDFilesSource(FsspecFilesSource[XRootDFileSourceTemplateConfiguration,
             raise MessageException(f"Unexpected XRootD listing entry outside configured root: {filesystem_path!r}")
         relative_path = normalize_rooted_relative_path(normalized_path[len(root_prefix) :], "XRootD")
         return f"/{relative_path}"
+
+    def _exists(self, path: str, context: FilesSourceRuntimeContext[XRootDFileSourceConfiguration]) -> bool:
+        # fsspec-xrootd raises the same OSError for a missing path as for any other failure, and lists
+        # a directory it may not open as empty. Only the server's own error number tells them apart.
+        fs = self._open_fs(context, self._get_cache_options(context.config))
+        status, _ = fs._myclient.stat(self._to_filesystem_path(path, context.config), timeout=context.config.timeout)
+        if status.ok:
+            return True
+        if status.errno == NOT_FOUND:
+            return False
+        error = AuthenticationRequired if status.errno == NOT_AUTHORIZED else MessageException
+        raise error(f"Problem checking file source path {path}. Reason: {status.message.strip()}")
 
     def _write_from(
         self,
