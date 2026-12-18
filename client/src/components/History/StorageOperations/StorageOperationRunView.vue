@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { BBadge } from "bootstrap-vue";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 import {
@@ -17,6 +16,7 @@ import { getIneligibleReasonDescription, toTrackedStorageRun } from "@/utils/sto
 import { bytesToString } from "@/utils/utils";
 
 import GAlert from "@/components/BaseComponents/GAlert.vue";
+import GBadge from "@/components/BaseComponents/GBadge.vue";
 import GPagination from "@/components/BaseComponents/GPagination.vue";
 import BreadcrumbHeading from "@/components/Common/BreadcrumbHeading.vue";
 import DatasetPopoverLink from "@/components/Common/DatasetPopoverLink.vue";
@@ -282,7 +282,7 @@ onBeforeUnmount(() => {
                     </template>
 
                     <template v-slot:cell(state)="slot">
-                        <BBadge :variant="getItemStateVariant(slot.item.state)">{{ slot.item.state }}</BBadge>
+                        <GBadge :variant="getItemStateVariant(slot.item.state)">{{ slot.item.state }}</GBadge>
                     </template>
 
                     <template v-slot:cell(reason_code)="slot">

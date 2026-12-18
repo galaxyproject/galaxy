@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { BBadge } from "bootstrap-vue";
 import { storeToRefs } from "pinia";
 import { computed, ref, watch } from "vue";
 
@@ -130,9 +129,9 @@ initializePanel();
             </GAlert>
         </div>
         <div v-else>
-            <BBadge class="alert-info w-100">
+            <GAlert show class="m-2" variant="info">
                 <LoadingSpan message="Loading Toolbox" />
-            </BBadge>
+            </GAlert>
         </div>
     </ActivityPanel>
     <GAlert v-else-if="currentToolSections" class="m-2" variant="info" show>

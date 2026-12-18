@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { faArchive, faBurn, faUsers } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
-import { BBadge } from "bootstrap-vue";
 import { computed } from "vue";
 import { useRouter } from "vue-router";
 
@@ -12,6 +11,7 @@ import { useHistoryStore } from "@/stores/historyStore";
 import { useUserStore } from "@/stores/userStore";
 import { errorMessageAsString } from "@/utils/simple-error";
 
+import GBadge from "@/components/BaseComponents/GBadge.vue";
 import GLink from "@/components/BaseComponents/GLink.vue";
 import LoadingSpan from "@/components/LoadingSpan.vue";
 
@@ -110,13 +110,13 @@ const linkClass = computed(() => {
 
 <template>
     <component :is="tag">
-        <BBadge
+        <GBadge
             v-if="historyStore.getHistoryLoadError(props.historyId)"
             v-g-tooltip
             :title="errorMessageAsString(historyStore.getHistoryLoadError(props.historyId))"
             variant="danger">
             Error loading history
-        </BBadge>
+        </GBadge>
         <LoadingSpan v-else-if="!history" />
         <component :is="tag" v-else :class="linkClass" data-description="switch to history link">
             <GLink

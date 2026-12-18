@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { faWrench, type IconDefinition } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
-import { BBadge } from "bootstrap-vue";
 
 import { absPath } from "@/utils/redirect";
 
 import GAlert from "@/components/BaseComponents/GAlert.vue";
+import GBadge from "@/components/BaseComponents/GBadge.vue";
 import Heading from "@/components/Common/Heading.vue";
 import LoadingSpan from "@/components/LoadingSpan.vue";
 
@@ -52,19 +52,17 @@ const emit = defineEmits<{
                             (Galaxy Version {{ version }})
                         </span>
 
-                        <BBadge
+                        <GBadge
                             v-if="isNotLatestVersion"
                             v-g-tooltip.hover.focus
-                            tag="button"
-                            type="button"
-                            class="border-0 cursor-pointer"
+                            button
                             pill
                             variant="warning"
                             title="Switch to the latest available tool version"
                             data-description="newer tool version"
                             @click="emit('newer-version-click')">
                             Newer version available
-                        </BBadge>
+                        </GBadge>
                     </div>
 
                     <div class="d-flex flex-nowrap align-items-start flex-gapx-1">

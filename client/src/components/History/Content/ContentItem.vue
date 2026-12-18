@@ -8,7 +8,6 @@ import {
     faExchangeAlt,
 } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
-import { BBadge } from "bootstrap-vue";
 import { computed, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
@@ -26,6 +25,7 @@ import CollectionDescription from "./Collection/CollectionDescription.vue";
 import ContentExpirationIndicator from "./ContentExpirationIndicator.vue";
 import ContentOptions from "./ContentOptions.vue";
 import DatasetDetails from "./Dataset/DatasetDetails.vue";
+import GBadge from "@/components/BaseComponents/GBadge.vue";
 import GButton from "@/components/BaseComponents/GButton.vue";
 import GCollapse from "@/components/BaseComponents/GCollapse.vue";
 import StatelessTags from "@/components/TagsMultiselect/StatelessTags.vue";
@@ -396,9 +396,9 @@ function unexpandedClick(event: Event) {
                     <span class="content-title name font-weight-bold">{{ name }}</span>
                 </span>
                 <span v-if="isPurged" class="content-purged ml-auto align-self-start btn-group p-1">
-                    <BBadge variant="secondary" :title="purgedTitle">
+                    <GBadge variant="secondary" :title="purgedTitle">
                         <FontAwesomeIcon :icon="faBurn" /> Purged
-                    </BBadge>
+                    </GBadge>
                 </span>
                 <span class="align-self-start btn-group">
                     <GButton

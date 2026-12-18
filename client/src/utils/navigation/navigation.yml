@@ -340,7 +340,7 @@ history_panel:
 
       dataset_operations: '${_} .dataset-actions'
 
-      expiration_indicator_badge: '${_} .expiration-indicator .badge'
+      expiration_indicator_badge: '${_} .expiration-indicator .g-badge'
 
   # re-usable history editor, scoped for use in different layout scenarios (multi, etc.)
   editor:
@@ -1728,7 +1728,7 @@ admin:
     selectors:
       repo_search: '#toolshed-repo-search'
       search_results: '#g-table-shed-search-results'
-      upgrade_notification: '#g-table-repository-table .badge'
+      upgrade_notification: '#g-table-repository-table .g-badge'
       installed_only:
         type: xpath
         selector: '//label[normalize-space(.)="Installed Only"]/input[@type="radio"]'
