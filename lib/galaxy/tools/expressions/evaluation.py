@@ -29,6 +29,20 @@ TEMPLATE_SNIPPET_LENGTH = 80
 class ExpressionTemplateError(MessageException):
     """A ``$(...)``/``${...}`` block in a tool template does not parse or failed, with a message for the user."""
 
+    def __init__(
+        self,
+        err_msg: str | None = None,
+        type="info",
+        *,
+        line: int | None = None,
+        column: int | None = None,
+        **extra_error_info,
+    ):
+        super().__init__(err_msg, type, **extra_error_info)
+        # 1-based, within the template text. Kept off extra_error_info, which is copied into API error bodies.
+        self.line = line
+        self.column = column
+
 
 def validate_expression_template(expression: str, description: str = "command template") -> None:
     """Reject a template the expression scanner cannot read before evaluating it."""
@@ -40,7 +54,7 @@ def validate_expression_template(expression: str, description: str = "command te
         try:
             window = scanner(scan)
         except SubstitutionError as exc:
-            raise ExpressionTemplateError(_unterminated_message(expression, scan, consumed, description)) from exc
+            raise _unterminated_error(expression, scan, consumed, description) from exc
         if window is None:
             return
         start, end = window
@@ -51,7 +65,7 @@ def validate_expression_template(expression: str, description: str = "command te
         scan = scan[end:]
 
 
-def _unterminated_message(expression: str, scan: str, consumed: int, description: str) -> str:
+def _unterminated_error(expression: str, scan: str, consumed: int, description: str) -> ExpressionTemplateError:
     offsets = [offset for offset in (scan.find("$("), scan.find("${")) if offset >= 0]
     position = consumed + (min(offsets) if offsets else 0)
     line = expression.count("\n", 0, position) + 1
@@ -59,10 +73,12 @@ def _unterminated_message(expression: str, scan: str, consumed: int, description
     snippet = expression[position : position + TEMPLATE_SNIPPET_LENGTH]
     if len(expression) > position + TEMPLATE_SNIPPET_LENGTH:
         snippet += "..."
-    return (
+    return ExpressionTemplateError(
         f"Unterminated expression in tool {description} at line {line}, column {column}: {snippet!r}. "
         "'$(' opens a Galaxy expression, so the parentheses and quotes inside it have to balance; "
-        "write '\\$(' to pass a literal shell command substitution through to the shell."
+        "write '\\$(' to pass a literal shell command substitution through to the shell.",
+        line=line,
+        column=column,
     )
 
 

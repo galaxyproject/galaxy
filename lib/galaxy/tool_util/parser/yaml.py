@@ -209,6 +209,12 @@ class YamlToolSource(ToolSource):
                 raise ParseException(
                     "Container requirements are not supported for user-defined tools; set the top-level container field."
                 )
+            # A stored tool carries the key with a null value and loads; only the key going missing is refused.
+            if any(
+                requirement.get("type") == "javascript" and "expression_lib" not in requirement
+                for requirement in mixed_requirements
+            ):
+                raise ParseException("A javascript requirement of a user-defined tool must set expression_lib.")
         container = self.root_dict.get("container")
         containers = self.root_dict.get("containers")
         if container:
