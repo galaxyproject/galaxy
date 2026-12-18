@@ -170,8 +170,8 @@ def _fetch_target(upload_config: "UploadConfig", target: dict[str, Any]):
         assert items is not None, f"No element definition found for destination [{destination}]"
 
         # If rows are specified at the collection level, add them to individual elements
-        if "rows" in target:
-            rows_dict = target["rows"]
+        # File landings write rows out as null.
+        if rows_dict := target.get("rows"):
             for item in items:
                 item_name = item.get("name")
                 if item_name and item_name in rows_dict:
