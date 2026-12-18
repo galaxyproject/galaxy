@@ -1,0 +1,54 @@
+import ipaddress
+
+import pytest
+
+from galaxy.exceptions import ConfigDoesNotAllowException
+from galaxy.files.models import FileSourcePluginsConfig
+from ._util import configured_file_sources
+
+INTERNAL = "169.254.169.254"
+# optional packages some plugins need before they can be built
+REQUIRED_MODULES = {"webdav": "webdavfs", "rspace": "rspace_client", "huggingface": "huggingface_hub"}
+
+
+@pytest.mark.parametrize(
+    "conf",
+    [
+        {"type": "ftp", "host": INTERNAL},
+        {"type": "s3fs", "endpoint_url": f"http://{INTERNAL}", "anon": True, "bucket": "b"},
+        {"type": "webdav", "url": f"http://{INTERNAL}", "root": "/"},
+        {"type": "dataverse", "url": f"http://{INTERNAL}"},
+        {"type": "inveniordm", "url": f"http://{INTERNAL}"},
+        {"type": "elabftw", "endpoint": f"http://{INTERNAL}", "api_key": "key"},
+        {"type": "rspace", "endpoint": f"http://{INTERNAL}", "api_key": "key"},
+        {"type": "huggingface", "endpoint": f"http://{INTERNAL}"},
+    ],
+    ids=lambda conf: conf["type"],
+)
+def test_user_template_source_refuses_this_servers_network(conf):
+    if module := REQUIRED_MODULES.get(conf["type"]):
+        pytest.importorskip(module)
+    file_sources = configured_file_sources([{"id": "mine", "doc": "user source", "scheme": "gxuserfiles", **conf}])
+    file_source = file_sources.get_file_source_path("gxuserfiles://mine/").file_source
+    with pytest.raises(ConfigDoesNotAllowException):
+        file_source.list("/")
+
+
+def test_allowlisted_user_source_and_admin_source_connect(ftp_server):
+    (ftp_server.root / "a.txt").write_text("a")
+    conf = {"type": "ftp", "host": ftp_server.host, "port": ftp_server.port, "doc": "ftp"}
+    allowlisted = FileSourcePluginsConfig(fetch_url_allowlist=[ipaddress.ip_address(ftp_server.host)])
+
+    user_source = {"id": "mine", "scheme": "gxuserfiles", **conf}
+    with pytest.raises(ConfigDoesNotAllowException):
+        configured_file_sources([user_source]).get_file_source_path("gxuserfiles://mine/").file_source.list("/")
+    entries, _ = (
+        configured_file_sources([user_source], allowlisted)
+        .get_file_source_path("gxuserfiles://mine/")
+        .file_source.list("/")
+    )
+    assert [entry.name for entry in entries] == ["a.txt"]
+
+    admin_source = {"id": "shared", **conf}
+    entries, _ = configured_file_sources([admin_source]).get_file_source_path("gxfiles://shared/").file_source.list("/")
+    assert [entry.name for entry in entries] == ["a.txt"]

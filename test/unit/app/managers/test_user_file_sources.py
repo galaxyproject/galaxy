@@ -12,11 +12,13 @@ try:
     from fs.dropboxfs import DropboxFS
 except ImportError:
     DropboxFS = None
+import pytest
 from pydantic import UUID4
 from requests.exceptions import HTTPError
 from yaml import safe_load
 
 from galaxy.exceptions import (
+    ConfigDoesNotAllowException,
     RequestParameterInvalidException,
     RequestParameterMissingException,
 )
@@ -221,6 +223,21 @@ class TestFileSourcesTestCase(BaseTestCase):
         assert file_source.doc == SIMPLE_FILE_SOURCE_DESCRIPTION
         assert file_source.get_scheme() == USER_FILE_SOURCES_SCHEME
         assert file_source.get_uri_root() == uri_root
+
+    def test_template_host_on_this_servers_network_refused(self, tmp_path):
+        self._init_managers(tmp_path, safe_load(get_example("production_ftp.yml")))
+        create_payload = CreateInstancePayload(
+            name=SIMPLE_FILE_SOURCE_NAME,
+            template_id="ftp",
+            template_version=0,
+            variables={"host": "169.254.169.254", "user": "", "writable": False, "port": 21},
+            secrets={"password": ""},
+        )
+        user_file_source = self._create_instance(create_payload)
+        match = self.file_sources.find_best_match(user_file_source.uri_root)
+        assert match
+        with pytest.raises(ConfigDoesNotAllowException):
+            match.file_source.list("/")
 
     def test_oauth2_flow(self, tmp_path, monkeypatch):
 

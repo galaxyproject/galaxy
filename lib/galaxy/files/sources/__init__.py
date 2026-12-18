@@ -46,6 +46,12 @@ if TYPE_CHECKING:
     )
 
 
+# USER_FILE_SOURCES_SCHEME in galaxy.managers.file_source_instances; importing it here would be circular
+USER_TEMPLATE_SCHEME = "gxuserfiles"
+# configuration fields through which a user template can name the server a file source connects to
+ADDRESS_FIELDS = ("host", "url", "base_url", "endpoint", "endpoint_url", "api_url", "hostid", "onezone_domain")
+
+
 class PluginKind(str, Enum):
     """Enum to distinguish between different kinds or categories of plugins."""
 
@@ -475,6 +481,7 @@ class BaseFilesSource(FilesSource, Generic[TTemplateConfig, TResolvedConfig]):
                 raise RequestParameterInvalidException("Offset must be greater than or equal to 0.")
 
         resolved_config = self._get_runtime_context(opts, user_context)
+        self._refuse_private_addresses(resolved_config)
         write_intent = opts.write_intent if opts else False
         return self._list(resolved_config, path, recursive, write_intent, limit, offset, query)
 
@@ -500,6 +507,7 @@ class BaseFilesSource(FilesSource, Generic[TTemplateConfig, TResolvedConfig]):
         self._ensure_writeable()
         self._check_user_access(user_context)
         context = self._get_runtime_context(opts, user_context)
+        self._refuse_private_addresses(context)
         return self._create_entry(entry_data, context)
 
     def _create_entry(self, entry_data: EntryData, context: FilesSourceRuntimeContext[TResolvedConfig]) -> Entry:
@@ -520,6 +528,7 @@ class BaseFilesSource(FilesSource, Generic[TTemplateConfig, TResolvedConfig]):
         self._ensure_writeable()
         self._check_user_access(user_context)
         resolved_config = self._get_runtime_context(opts, user_context)
+        self._refuse_private_addresses(resolved_config)
         return self._write_from(target_path, native_path, resolved_config) or target_path
 
     @abc.abstractmethod
@@ -540,6 +549,7 @@ class BaseFilesSource(FilesSource, Generic[TTemplateConfig, TResolvedConfig]):
     ):
         self._check_user_access(user_context)
         resolved_config = self._get_runtime_context(opts, user_context)
+        self._refuse_private_addresses(resolved_config)
         self._realize_to(source_path, native_path, resolved_config)
 
     @abc.abstractmethod
@@ -554,6 +564,17 @@ class BaseFilesSource(FilesSource, Generic[TTemplateConfig, TResolvedConfig]):
     def _ensure_writeable(self):
         if not self.get_writable():
             raise Exception("Cannot write to a non-writable file source.")
+
+    def _refuse_private_addresses(self, context: FilesSourceRuntimeContext[TResolvedConfig]) -> None:
+        # a server an admin configured is trusted; one a user typed into a template is checked
+        if self.get_scheme() != USER_TEMPLATE_SCHEME:
+            return
+        # galaxy.files.uris imports galaxy.files, which imports this module
+        from galaxy.files.uris import refuse_private_addresses
+
+        config = context.config
+        addresses = [getattr(config, name) for name in ADDRESS_FIELDS if isinstance(getattr(config, name, None), str)]
+        refuse_private_addresses(addresses, self._file_sources_config.fetch_url_allowlist or [])
 
     def _check_user_access(self, user_context):
         """Raises an exception if the given user doesn't have the rights to access this file source.

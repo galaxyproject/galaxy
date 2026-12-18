@@ -3,8 +3,14 @@ import logging
 import os
 import socket
 import tempfile
-from typing import Optional
-from urllib.parse import urlparse
+from typing import (
+    Iterable,
+    Optional,
+)
+from urllib.parse import (
+    urlparse,
+    urlsplit,
+)
 
 from galaxy.exceptions import (
     AdminRequiredException,
@@ -90,6 +96,15 @@ def split_port(parsed_url: str, url: str) -> tuple[str, int]:
         return (parsed_url, port)
     except Exception:
         raise RequestParameterInvalidException(f"Could not verify url '{url}'.")
+
+
+def refuse_private_addresses(addresses: Iterable[str], ip_allowlist: list[IpAllowedListEntryT]) -> None:
+    """Refuse URLs or host names (``host``, ``host:port`` or ``host/path``) that resolve to this server's own network."""
+    for address in addresses:
+        address = address.strip()
+        host = urlsplit(address if "://" in address else f"//{address}").hostname
+        if host:
+            validate_non_local(f"http://[{host}]" if ":" in host else f"http://{host}", ip_allowlist)
 
 
 def validate_non_local(uri: str, ip_allowlist: list[IpAllowedListEntryT]) -> str:
