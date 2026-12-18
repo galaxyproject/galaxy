@@ -505,11 +505,19 @@ def test_ok_to_edit_metadata_copy_of_running_input_is_editable(session, make_hda
 
 @pytest.mark.parametrize("parent_type", ["hda", "ldda"])
 @pytest.mark.parametrize(
-    "job_state, editable",
-    [(m.Job.states.RUNNING, False), (m.Job.states.PAUSED, False), (m.Job.states.OK, True)],
+    "job_state, output_state, editable",
+    [
+        (m.Job.states.RUNNING, m.Dataset.states.RUNNING, False),
+        (m.Job.states.PAUSED, m.Dataset.states.PAUSED, False),
+        (m.Job.states.OK, m.Dataset.states.OK, True),
+        # Cancelled by the user
+        (m.Job.states.DELETING, m.Dataset.states.DISCARDED, True),
+        # Deleted with its workflow invocation, so it keeps its outputs and may still finish
+        (m.Job.states.DELETING, m.Dataset.states.RUNNING, False),
+    ],
 )
 def test_ok_to_edit_metadata_conversion_read_by_job(
-    session, make_hda, make_ldda, make_job, parent_type, job_state, editable
+    session, make_hda, make_ldda, make_job, parent_type, job_state, output_state, editable
 ):
     make_parent = {"hda": make_hda, "ldda": make_ldda}[parent_type]
     parent = make_parent(create_dataset=True, sa_session=session)
@@ -518,6 +526,9 @@ def test_ok_to_edit_metadata_conversion_read_by_job(
     job = make_job()
     job.state = job_state
     job.add_input_dataset("input", converted)
+    output = make_hda(create_dataset=True, sa_session=session)
+    output.state = output_state
+    job.add_output_dataset("output", output)
     session.commit()
 
     assert parent.ok_to_edit_metadata() is editable

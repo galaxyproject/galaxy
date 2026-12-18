@@ -2500,7 +2500,7 @@ class Job(Base, JobLike, UsesCreateAndUpdateTime, Dictifiable, Serializable):
         )
 
     @classmethod
-    def locks_inputs_clause(cls) -> ColumnElement[bool]:
+    def locks_inputs_clause(cls, editable_states=metadata_editable_input_states) -> ColumnElement[bool]:
         """SQL condition for a job that may still read its inputs, so their metadata can't be edited yet.
 
         A job being deleted whose outputs are already discarded, as when the user cancels it, keeps nothing it reads.
@@ -2509,7 +2509,7 @@ class Job(Base, JobLike, UsesCreateAndUpdateTime, Dictifiable, Serializable):
             select(Dataset.id).where(Dataset.job_id == cls.id, Dataset.state == Dataset.states.DISCARDED).exists()
         )
         return and_(
-            cls.locks_metadata_clause(cls.metadata_editable_input_states),
+            cls.locks_metadata_clause(editable_states),
             not_(and_(cls.state == cls.states.DELETING, discarded_output)),
         )
 
@@ -6325,7 +6325,8 @@ class DatasetInstance(RepresentById, UsesCreateAndUpdateTime, _HasTable):
                         ImplicitlyConvertedDatasetAssociation.hda_id == JobToInputDatasetAssociation.dataset_id,
                     )
                     .where(self._implicit_conversion_parent_id_column() == self.id)
-                    .where(ImplicitlyConvertedDatasetAssociation.deleted.is_not(true()))
+                    .where(ImplicitlyConvertedDatasetAssociation.deleted.is_not(true())),
+                    Job.locks_inputs_clause(Job.metadata_editable_states),
                 ),
             )
         )
