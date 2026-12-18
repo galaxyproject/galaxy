@@ -137,6 +137,42 @@ describe("FetchGrid", () => {
         wrapper.unmount();
     });
 
+    // The rebuild finds nested elements by identifier and the server drops paired elements not named
+    // forward/reverse, so an edit there could merge or lose datasets without an error.
+    it.each([
+        ["list:paired", ["list_identifiers", "paired_identifier"]],
+        ["list:list", ["list_identifiers", "list_identifiers_1"]],
+        ["paired", ["paired_identifier"]],
+    ])("makes the identifier columns of a %s read-only", async (collectionType, identifierFields) => {
+        const pinia = createTestingPinia({ createSpy: vi.fn, stubActions: false });
+        setActivePinia(pinia);
+        const leaves = [
+            { src: "url", name: "forward", url: "https://example.com/f.fq" },
+            { src: "url", name: "reverse", url: "https://example.com/r.fq" },
+        ];
+        const elements = collectionType === "paired" ? leaves : [{ name: "sample1", elements: leaves }];
+        const target = {
+            destination: { type: "hdca" },
+            collection_type: collectionType,
+            name: "reads",
+            elements,
+        } as unknown as AnyFetchTarget;
+        const wrapper = mount(FetchGrid, {
+            props: { target },
+            global: withPlugins(localVue, pinia),
+            attachTo: document.body,
+        });
+        await flushPromises();
+        await vi.waitFor(() => expect(wrapper.findComponent({ name: "AgGridVue" }).exists()).toBe(true));
+
+        const columnDefs = wrapper.findComponent({ name: "AgGridVue" }).props("columnDefs") as any[];
+        const identifierColumns = columnDefs.filter((column) => identifierFields.includes(column.field));
+        expect(identifierColumns).toHaveLength(identifierFields.length);
+        identifierColumns.forEach((column) => expect(column.editable).toBe(false));
+        expect(columnDefs.find((column) => column.field === "url").editable).not.toBe(false);
+        wrapper.unmount();
+    });
+
     it("keeps a sample sheet's columns, rows and collection tags once the table is edited", async () => {
         const pinia = createTestingPinia({ createSpy: vi.fn, stubActions: false });
         setActivePinia(pinia);
