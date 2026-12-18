@@ -214,6 +214,7 @@ class TestToolsApi(ApiTestCase, TestsTools):
         assert tool["help_format"] == "restructuredtext"
         assert 'src="help_image.png"' in tool["help"]
         assert 'src="static/images/help_image.png"' in tool["help"]
+        assert 'src="help_image.svg"' in tool["help"]
 
     @skip_without_tool("help_images_rst")
     def test_build_tool_help_rst_strips_path_to_images(self, history_id):
