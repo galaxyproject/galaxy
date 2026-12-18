@@ -63,7 +63,7 @@ The outcome for each patched tool is its **patch state**:
 | State | Meaning | What to do |
 |---|---|---|
 | `applied` | Galaxy applied the patch. | Nothing. |
-| `already_applied` | The installed tool already contains the fix. | Nothing. |
+| `already_applied` | The installed tool already contains the fix (for a removal, see below). | Nothing. |
 | `mismatch` | The installed tool's content differs from what the patch was written for, so it loads unpatched. | Update the repository to its latest installable revision at that version. If it persists, report it to the collection. |
 | `skipped` | Every compat change in the file is for a later Galaxy release (see [Release gating](#release-gating)). | Nothing. |
 | `advisory` | Nothing was applied. Either a policy limit held the patch back, or the collection has an advisory for this tool version instead of a patch. | Follow the advisory's message, which may ask you to raise a limit or upgrade the tool. |
