@@ -411,6 +411,52 @@ describe("fetchModels", () => {
         });
     });
 
+    describe("collections the rebuild can't reproduce", () => {
+        function listTarget(elements: unknown[], collectionType = "list"): AnyFetchTarget {
+            return {
+                destination: { type: "hdca" },
+                collection_type: collectionType,
+                name: "beds",
+                elements,
+            } as unknown as AnyFetchTarget;
+        }
+
+        // The rebuild finds elements by identifier, so these would be merged into one element on edit.
+        it.each([
+            [
+                "unnamed elements",
+                listTarget([
+                    { src: "url", url: "https://example.com/a.bed" },
+                    { src: "url", url: "https://example.com/b.bed" },
+                ]),
+            ],
+            [
+                "repeated identifiers",
+                listTarget([
+                    { src: "url", name: "a.bed", url: "https://example.com/a.bed" },
+                    { src: "url", name: "a.bed", url: "https://example.com/b.bed" },
+                ]),
+            ],
+            [
+                "repeated inner identifiers",
+                listTarget(
+                    [
+                        {
+                            name: "run1",
+                            elements: [
+                                { src: "url", name: "a.bed", url: "https://example.com/a.bed" },
+                                { src: "url", name: "a.bed", url: "https://example.com/b.bed" },
+                            ],
+                        },
+                    ],
+                    "list:list",
+                ),
+            ],
+        ])("leaves a collection with %s to the raw request view", (_, target) => {
+            expect(() => fetchTargetToTable(target)).toThrow(/not uniquely named/);
+        });
+    });
+
     describe("sample sheets", () => {
         function sheetTarget(): AnyFetchTarget {
             return {
