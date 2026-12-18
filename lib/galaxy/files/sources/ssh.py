@@ -1,3 +1,8 @@
+import base64
+import hashlib
+import ipaddress
+import re
+from dataclasses import dataclass
 from io import StringIO
 from typing import (
     TYPE_CHECKING,
@@ -5,17 +10,33 @@ from typing import (
 
 try:
     from fsspec.implementations.sftp import SFTPFileSystem
+    from paramiko import (
+        MissingHostKeyPolicy,
+        PKey,
+        SSHClient,
+        SSHException,
+    )
     from paramiko.ecdsakey import ECDSAKey
     from paramiko.ed25519key import Ed25519Key
     from paramiko.rsakey import RSAKey
 except ImportError:
     SFTPFileSystem = None
+    MissingHostKeyPolicy = object  # type: ignore[assignment, misc]
     if TYPE_CHECKING:
+        from paramiko import (
+            PKey,
+            SSHClient,
+            SSHException,
+        )
         from paramiko.ecdsakey import ECDSAKey
         from paramiko.ed25519key import Ed25519Key
         from paramiko.rsakey import RSAKey
 
-from galaxy.exceptions import AuthenticationFailed
+from galaxy.exceptions import (
+    AuthenticationFailed,
+    MessageException,
+)
+from galaxy.files import USER_FILE_SOURCES_SCHEME
 from galaxy.files.models import FilesSourceRuntimeContext
 from galaxy.files.sources._fsspec import (
     CacheOptionsDictType,
@@ -23,7 +44,12 @@ from galaxy.files.sources._fsspec import (
     FsspecBaseFileSourceTemplateConfiguration,
     FsspecFilesSource,
 )
+from galaxy.files.uris import refuse_a_private_address
 from galaxy.util.config_templates import TemplateExpansion
+
+# as printed by ssh-keygen -l and by ssh when it meets a new host
+FINGERPRINT = re.compile(r"SHA256:[A-Za-z0-9+/]{43}")
+HOSTNAME = re.compile(r"[A-Za-z0-9._-]+")
 
 
 def _parse_private_key(private_key: str, password: str | None):
@@ -38,6 +64,26 @@ def _parse_private_key(private_key: str, password: str | None):
     return None
 
 
+def _fingerprint(key: "PKey") -> str:
+    digest = hashlib.sha256(key.asbytes()).digest()
+    return "SHA256:" + base64.b64encode(digest).decode().rstrip("=")
+
+
+@dataclass(frozen=True)
+class ExpectedHostKeys(MissingHostKeyPolicy):
+    """Accept the server only if its key has one of the given fingerprints; a dataclass, so fsspec caches by them."""
+
+    fingerprints: tuple[str, ...]
+
+    def missing_host_key(self, client: "SSHClient", hostname: str, key: "PKey") -> None:
+        fingerprint = _fingerprint(key)
+        if fingerprint not in self.fingerprints:
+            raise SSHException(
+                f"The SSH server {hostname} sent a {key.get_name()} host key with fingerprint {fingerprint}, "
+                "which is not the host key given for this file source."
+            )
+
+
 class SshFileSourceTemplateConfiguration(FsspecBaseFileSourceTemplateConfiguration):
     host: str | TemplateExpansion
     user: str | TemplateExpansion | None = None
@@ -47,6 +93,7 @@ class SshFileSourceTemplateConfiguration(FsspecBaseFileSourceTemplateConfigurati
     port: int | TemplateExpansion = 22
     compress: bool | TemplateExpansion = False
     path: str | TemplateExpansion
+    host_key: str | TemplateExpansion | None = None
 
 
 class SshFileSourceConfiguration(FsspecBaseFileSourceConfiguration):
@@ -58,6 +105,7 @@ class SshFileSourceConfiguration(FsspecBaseFileSourceConfiguration):
     port: int = 22
     compress: bool = False
     path: str
+    host_key: str | None = None
 
 
 class SshFilesSource(FsspecFilesSource[SshFileSourceTemplateConfiguration, SshFileSourceConfiguration]):
@@ -85,8 +133,27 @@ class SshFilesSource(FsspecFilesSource[SshFileSourceTemplateConfiguration, SshFi
                 raise AuthenticationFailed("Invalid or unsupported SSH private key provided.")
             password = None
 
+        host = config.host.strip()
+        if self.get_scheme() == USER_FILE_SOURCES_SCHEME:
+            # an admin-configured server is trusted; one a user typed into a template is checked
+            url = f"https://{host}"
+            if not HOSTNAME.fullmatch(host):
+                try:
+                    url = f"https://[{ipaddress.IPv6Address(host)}]"
+                except ValueError:
+                    raise MessageException(f"The SSH host must be a host name or IP address, not {host}.")
+            refuse_a_private_address(url, self._file_sources_config.fetch_url_allowlist or [], self.label, url)
+        host_key_policy = None
+        if config.host_key:
+            fingerprints = tuple(FINGERPRINT.findall(config.host_key))
+            if not fingerprints:
+                raise MessageException(
+                    "The SSH host key must be a fingerprint like SHA256:..., as ssh-keygen -l prints."
+                )
+            host_key_policy = ExpectedHostKeys(fingerprints)
+
         fs = SFTPFileSystem(
-            host=config.host,
+            host=host,
             username=config.user,
             password=password,
             pkey=pkey,
@@ -95,6 +162,7 @@ class SshFilesSource(FsspecFilesSource[SshFileSourceTemplateConfiguration, SshFi
             allow_agent=False,
             look_for_keys=False,
             compress=config.compress,
+            host_key_policy=host_key_policy,
         )
         return fs
 

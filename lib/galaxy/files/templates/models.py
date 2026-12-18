@@ -239,6 +239,7 @@ class SshFileSourceTemplateConfiguration(StrictModel):
     compress: bool | TemplateExpansion = False
     path: str | TemplateExpansion
     writable: bool | TemplateExpansion = False
+    host_key: str | TemplateExpansion | None = None
     template_start: str | None = None
     template_end: str | None = None
 
@@ -254,6 +255,7 @@ class SshFileSourceConfiguration(StrictModel):
     compress: bool = False
     path: str
     writable: bool = False
+    host_key: str | None = None
 
 
 class AzureFileSourceTemplateConfiguration(StrictModel):
