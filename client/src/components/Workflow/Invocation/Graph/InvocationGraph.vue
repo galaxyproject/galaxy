@@ -119,6 +119,11 @@ watch(
 const stateStore = useWorkflowStateStore(storeId.value);
 const { activeNodeId } = storeToRefs(stateStore);
 
+// The store keeps the step selected on the invocation's own page, which would open the modal without a click
+if (props.stepModal) {
+    activeNodeId.value = null;
+}
+
 /** Whether the step details show in the modal, instead of the card below the graph */
 const stepInModal = computed(() => props.stepModal || stepExpanded.value);
 
