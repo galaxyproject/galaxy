@@ -19,7 +19,7 @@ vi.mock("vue-router/composables", () => ({
     useRoute: vi.fn(() => ({})),
 }));
 
-const JOB_ID = "test_id";
+const JOB_ID = jobResponse.id;
 
 const localVue = getLocalVue();
 
@@ -80,7 +80,7 @@ describe("JobInformation/JobInformation.vue", () => {
         expect(jobInfoTable).toBeTruthy();
         const rows = jobInfoTable.findAll("tr");
         // should contain 7 rows
-        expect(rows.length).toBe(6);
+        expect(rows.length).toBe(7);
         const codeRows = wrapper.findAll(".code-row");
         // should contain 3 code rows
         expect(codeRows.length).toBe(3);
@@ -143,6 +143,8 @@ describe("JobInformation/JobInformation.vue", () => {
         verifyValues(rendered_entries, jobInfoTable, jobResponse);
         expect(wrapper.find('td[data-description="galaxy-job-state"]').exists()).toBe(true);
         expect(wrapper.find("#encoded-job-id").text()).toContain(JOB_ID);
+        expect(wrapper.find("#encoded-job-id button").attributes("title")).toBe("Copy Job API ID");
+        expect(wrapper.find("#encoded-copied-from-job-id button").attributes("title")).toBe("Copy Source Job API ID");
     });
 });
 
