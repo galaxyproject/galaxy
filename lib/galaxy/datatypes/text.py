@@ -1630,7 +1630,9 @@ class Topas(Text):
         comments introduced by ``#`` and ``includeFile = ...`` lines).
         Lines not containing ``=`` are treated as comments, as are text
         following ``#``. TOPAS also accepts untyped parameter lines for
-        parameters in its standard namespaces (e.g. ``Ge/...``).
+        parameters in its standard namespaces (e.g. ``Ge/...``). Types and
+        names are case-insensitive. At least one parameter name has to contain
+        a ``/``, as the names in the standard namespaces do.
 
         >>> from galaxy.datatypes.sniff import get_test_fname
         >>> fname = get_test_fname("OneBox.topas")
@@ -1644,10 +1646,9 @@ class Topas(Text):
         False
         """
         name = r"[^\s=+\-*\"'`]+"
-        typed_parameter_line = re.compile(rf"^(?:[duibsv]v?c?):{name}\s*=\s*\S.*$")
-        untyped_parameter_line = re.compile(rf"^(?:Ma|El|Is|Ge|So|Ph|Vr|Sc|Gr|Tf|Ts)/{name}\s*=\s*\S.*$")
-        include_line = re.compile(r"^includeFile\s*=\s*\S.*$")
-        parameter_count = 0
+        typed_parameter_line = re.compile(rf"^[duibs]v?c?:{name}\s*=\s*\S.*$", re.IGNORECASE)
+        untyped_parameter_line = re.compile(rf"^(?:Ma|El|Is|Ge|So|Ph|Vr|Sc|Gr|Tf|Ts)/{name}\s*=\s*\S.*$", re.IGNORECASE)
+        include_line = re.compile(r"^includeFile\s*=\s*\S.*$", re.IGNORECASE)
         has_slashed_name = False
         for raw_line in file_prefix.line_iterator():
             line = raw_line.split("#", 1)[0].strip()
@@ -1655,15 +1656,11 @@ class Topas(Text):
                 continue
             if include_line.match(line):
                 continue
-            is_untyped = bool(untyped_parameter_line.match(line))
-            if not typed_parameter_line.match(line) and not is_untyped:
+            if not typed_parameter_line.match(line) and not untyped_parameter_line.match(line):
                 return False
-            parameter_count += 1
-            if is_untyped or "/" in line.split("=", 1)[0]:
+            if "/" in line.split("=", 1)[0]:
                 has_slashed_name = True
-        # Require either multiple parameter lines or a single one using the
-        # conventional TOPAS namespace prefix (e.g. Ge/... or Ts/...).
-        return parameter_count >= 2 or (parameter_count == 1 and has_slashed_name)
+        return has_slashed_name
 
 
 @build_sniff_from_prefix
