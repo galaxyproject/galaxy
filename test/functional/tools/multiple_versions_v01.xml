@@ -18,4 +18,7 @@
             </output>
         </test>
     </tests>
+    <citations>
+        <citation type="bibtex">@misc{multiple_versions_0.1, title = {Multiple versions 0.1}}</citation>
+    </citations>
 </tool>

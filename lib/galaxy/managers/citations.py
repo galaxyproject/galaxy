@@ -1,10 +1,19 @@
 import functools
 import logging
+from collections.abc import Iterable
 from typing import Union
 
 from beaker.cache import CacheManager
 from beaker.util import parse_cache_config_options
 
+from galaxy.exceptions import (
+    InsufficientPermissionsException,
+    ItemAccessibilityException,
+)
+from galaxy.model import (
+    Job,
+    User,
+)
 from galaxy.schema.citations import (
     BibtexCitationResponse,
     CitationErrorResponse,
@@ -31,22 +40,26 @@ class CitationsManager:
         return tool.citations
 
     def citations_for_tool_ids(self, tool_ids):
+        return self._collect_citations((tool_id, self._get_tool(tool_id)) for tool_id in tool_ids)
+
+    def citations_for_jobs(self, jobs: Iterable[Job], user: User | None):
+        """Return the citations of the tools that ran the jobs, at the versions that ran them."""
+        return self._collect_citations((job.tool_id, self._get_tool_for_job(job, user)) for job in jobs)
+
+    def _collect_citations(self, tools):
         citation_collection = CitationCollection()
-        errors: list[CitationErrorResponse] = []
-        for tool_id in tool_ids:
-            tool = self._get_tool(tool_id)
+        errors: dict[str, CitationErrorResponse] = {}
+        for tool_id, tool in tools:
             if not tool:
                 log.warning("Tool '%s' not found, citations may be missing.", tool_id)
-                errors.append(
-                    CitationErrorResponse(
-                        error=f"Tool '{tool_id}' not found. Citations for this tool may be missing.",
-                        tool_id=tool_id,
-                    )
+                errors[tool_id] = CitationErrorResponse(
+                    error=f"Tool '{tool_id}' not found. Citations for this tool may be missing.",
+                    tool_id=tool_id,
                 )
                 continue
             for citation in self.citations_for_tool(tool):
                 citation_collection.add(citation)
-        return citation_collection.citations, errors
+        return citation_collection.citations, list(errors.values())
 
     def parse_citation(self, citation_model: Citation) -> OptionalCitationT:
         return parse_citation(citation_model, self)
@@ -54,6 +67,13 @@ class CitationsManager:
     def _get_tool(self, tool_id):
         tool = self.app.toolbox.get_tool(tool_id)
         return self.app.toolbox.materialize_tool(tool, reason="serialization") if tool else None
+
+    def _get_tool_for_job(self, job: Job, user: User | None):
+        try:
+            return self.app.toolbox.tool_for_job(job, exact=False, user=user)
+        except (ItemAccessibilityException, InsufficientPermissionsException):
+            # e.g. a user-defined tool the user may no longer use, which leaves the references of the other tools
+            return None
 
 
 class DoiCache:

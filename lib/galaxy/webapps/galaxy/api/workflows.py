@@ -50,6 +50,7 @@ from galaxy.managers.workflows import (
 )
 from galaxy.model import WorkflowInvocationCompletion
 from galaxy.model.item_attrs import UsesAnnotations
+from galaxy.schema.citations import CitationItem
 from galaxy.schema.fields import DecodedDatabaseIdField
 from galaxy.schema.invocation import (
     CreateInvocationFromStore,
@@ -1982,6 +1983,20 @@ class FastAPIInvocations:
         trans: ProvidesHistoryContext = DependsOnTrans,
     ) -> list[WorkflowJobMetric]:
         return self.invocations_service.show_invocation_metrics(trans=trans, invocation_id=invocation_id)
+
+    @router.get(
+        "/api/invocations/{invocation_id}/citations",
+        summary="Return all the references for the tools used by the workflow invocation.",
+    )
+    def get_invocation_citations(
+        self,
+        invocation_id: InvocationIDPathParam,
+        trans: ProvidesUserContext = DependsOnTrans,
+    ) -> list[CitationItem]:
+        """
+        Includes the tools of subworkflows and of steps that reused cached results, but not those of skipped steps.
+        """
+        return self.invocations_service.citations(trans, invocation_id)
 
     @router.get(
         "/api/invocations/{invocation_id}/completion",
