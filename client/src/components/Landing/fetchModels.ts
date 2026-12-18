@@ -385,6 +385,9 @@ export function fetchTargetToRows(
 export function fetchTargetToTable(target: AnyFetchTarget): FetchTable {
     const isCollection = "collection_type" in target;
     const collectionType: string | undefined = isCollection ? target.collection_type || undefined : undefined;
+    if (target.destination.type === "hdca" && !collectionType) {
+        throw Error("A collection target without a collection type.");
+    }
     const columns = fetchTargetToTableColumns(target, isCollection);
     if (isCollection && "elements" in target) {
         checkCollectionElements(target.elements as SupportedElementType[]);
