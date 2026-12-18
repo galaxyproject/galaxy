@@ -9366,10 +9366,6 @@ export interface components {
             max_tokens?: number | null;
             /** Messages */
             messages: components["schemas"]["ChatMessage"][];
-            /** Parallel Tool Calls */
-            parallel_tool_calls?: boolean | null;
-            /** Reasoning Effort */
-            reasoning_effort?: ("none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max") | null;
             /**
              * Stream
              * @default false
