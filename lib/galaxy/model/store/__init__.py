@@ -2171,6 +2171,34 @@ class BagArchiveImportModelStore(DirectoryImportModelStoreLatest):
         super().__init__(archive_dir, **kwd)
 
 
+def _load_jobs_for_export(jobs: Iterable[model.Job]) -> None:
+    """Load what ``export_jobs()`` reads from each job with one query per relationship.
+
+    Without this, every exported job loads its parameters, inputs, outputs and
+    implicit collection job association lazily, one job at a time.
+    """
+    persisted = [job for job in jobs if job.id is not None]
+    if len(persisted) < 2:
+        return
+    sa_session = get_object_session(persisted[0])
+    Job = model.Job
+    stmt = (
+        select(Job)
+        .where(Job.id.in_([job.id for job in persisted]))
+        .options(
+            selectinload(Job.parameters),
+            selectinload(Job.input_datasets),
+            selectinload(Job.output_datasets),
+            selectinload(Job.input_dataset_collections),
+            selectinload(Job.input_dataset_collection_elements),
+            selectinload(Job.output_dataset_collection_instances),
+            selectinload(Job.output_dataset_collections),
+            selectinload(Job.implicit_collection_jobs_association),
+        )
+    )
+    sa_session.scalars(stmt).all()
+
+
 class ModelExportStore(metaclass=abc.ABCMeta):
     @abc.abstractmethod
     def export_history(
@@ -2803,7 +2831,9 @@ class DirectoryModelExportStore(ModelExportStore):
                     return
 
                 jobs_dict[job.id] = job
-                if icja := job.implicit_collection_jobs_association:
+
+            def record_implicit_collection_jobs(job):
+                if job and (icja := job.implicit_collection_jobs_association):
                     implicit_collection_jobs = icja.implicit_collection_jobs
                     implicit_collection_jobs_dict[implicit_collection_jobs.id] = implicit_collection_jobs
 
@@ -2836,12 +2866,16 @@ class DirectoryModelExportStore(ModelExportStore):
             for hdca in self.included_collections:
                 record_associated_jobs(hdca)
 
+            _load_jobs_for_export(jobs_dict.values())
+            for job in jobs_dict.values():
+                record_implicit_collection_jobs(job)
             self.export_jobs(jobs_dict.values(), jobs_attrs=jobs_attrs)
 
             for invocation in self.included_invocations:
                 for step in invocation.steps:
                     for job in step.jobs:
                         record_job(job)
+                        record_implicit_collection_jobs(job)
                     if step.implicit_collection_jobs:
                         implicit_collection_jobs = step.implicit_collection_jobs
                         implicit_collection_jobs_dict[implicit_collection_jobs.id] = implicit_collection_jobs
