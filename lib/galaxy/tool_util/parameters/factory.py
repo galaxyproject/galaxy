@@ -36,6 +36,7 @@ from galaxy.tool_util_models.parameters import (
     DataColumnParameterModel,
     DataParameterModel,
     DirectoryUriParameterModel,
+    DiscriminatorType,
     DrillDownParameterModel,
     FloatParameterModel,
     GenomeBuildParameterModel,
@@ -382,18 +383,22 @@ def _from_input_source_galaxy(input_source: InputSource, profile: float) -> Tool
                     discriminator=typed_value, parameters=tool_parameter_models, is_default_when=is_default_when
                 )
             )
+        # Tool.parse_input_elem supplies empty cases for legal values without a
+        # <when>. Model those execution states as well as declared whens.
+        legal_values: list[DiscriminatorType]
         if isinstance(test_parameter, BooleanParameterModel):
-            # Tool.parse_input_elem supplies empty cases for omitted boolean
-            # branches. Model those execution states as well as declared whens.
-            for boolean_value in (True, False):
-                if not any(when.discriminator == boolean_value for when in whens):
-                    whens.append(
-                        ConditionalWhen(
-                            discriminator=boolean_value,
-                            parameters=[],
-                            is_default_when=boolean_value == default_test_value,
-                        )
+            legal_values = [True, False]
+        else:
+            legal_values = [option.value for option in test_parameter.options or []]
+        for legal_value in legal_values:
+            if not any(when.discriminator == legal_value for when in whens):
+                whens.append(
+                    ConditionalWhen(
+                        discriminator=legal_value,
+                        parameters=[],
+                        is_default_when=legal_value == default_test_value,
                     )
+                )
         return ConditionalParameterModel(
             type="conditional",
             name=input_source.parse_name(),

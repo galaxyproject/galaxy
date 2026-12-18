@@ -5,7 +5,10 @@ from typing import (
     Any,
 )
 
-from pytest import skip
+from pytest import (
+    mark,
+    skip,
+)
 
 from galaxy.tool_util.parser.factory import get_tool_source
 from galaxy.tool_util.unittest_utils import functional_test_tool_path
@@ -311,3 +314,39 @@ def test_conditional_select_label_keeps_case_inputs():
     test = list(parse_tool_test_descriptions(tool_source))[0].to_dict()
     assert test["error"] is False, test.get("exception")
     assert test["inputs"] == {"cond|mode": ["adv"], "cond|extra": ["7"]}
+
+
+MISSING_SELECT_WHEN_TOOL = """<tool id="missing_select_when" name="missing_select_when" version="1.0.0" profile="{profile}">
+    <command>echo</command>
+    <inputs>
+        <conditional name="cond">
+            <param name="mode" type="select">
+                <option value="basic">Basic mode</option>
+                <option value="adv">Advanced mode</option>
+            </param>
+            <when value="adv">
+                <param name="extra" type="integer" value="1"/>
+            </when>
+        </conditional>
+    </inputs>
+    <outputs><data name="out" format="txt"/></outputs>
+    <tests>
+        <test/>
+        <test>
+            <conditional name="cond"><param name="mode" value="basic"/></conditional>
+        </test>
+    </tests>
+</tool>
+"""
+
+
+@mark.parametrize("profile", ["21.05", "24.2"])
+def test_conditional_select_value_without_when_has_no_case_inputs(profile):
+    raw_tool_source = MISSING_SELECT_WHEN_TOOL.format(profile=profile)
+    tool_source = get_tool_source(tool_source_class="XmlToolSource", raw_tool_source=raw_tool_source)
+    implicit, declared = (test.to_dict() for test in parse_tool_test_descriptions(tool_source))
+    assert implicit["error"] is False, implicit.get("exception")
+    assert implicit["inputs"] == {}
+    assert declared["error"] is False, declared.get("exception")
+    assert declared["inputs"] == {"cond|mode": ["basic"]}
+    assert implicit["request"] == declared["request"] == {"cond": {"mode": "basic"}}
