@@ -8,7 +8,6 @@ import { useInvocationStore } from "@/stores/invocationStore";
 import GLink from "@/components/BaseComponents/GLink.vue";
 import CopyToClipboard from "@/components/CopyToClipboard.vue";
 import ProgressBar from "@/components/ProgressBar.vue";
-import UtcDate from "@/components/UtcDate.vue";
 
 const props = defineProps<{
     /** The invocation in the expanded row */
@@ -72,119 +71,111 @@ const jobCounts = computed(() => {
 </script>
 
 <template>
-    <div class="invocation-row-summary d-flex flex-column" :data-invocation-id="props.invocation.id">
-        <table class="tabletip invocation-row-summary-table">
-            <tbody>
-                <tr>
-                    <td>Invocation ID</td>
-                    <td>
-                        <code>{{ props.invocation.id }}</code>
-                        <CopyToClipboard
-                            :text="props.invocation.id"
-                            message="Invocation ID copied to clipboard"
-                            title="Copy invocation ID"
-                            size="small" />
-                    </td>
-                </tr>
-                <tr>
-                    <td>Last updated</td>
-                    <td><UtcDate :date="props.invocation.update_time" mode="elapsed" /></td>
-                </tr>
-                <tr v-if="dataLinks.length">
-                    <td>Data</td>
-                    <td>
-                        <template v-for="({ tab, count, noun, title }, index) in dataLinks" :key="tab">
-                            <span v-if="index"> · </span>
-                            <GLink :to="`/workflows/invocations/${props.invocation.id}/${tab}`" :title="title" tooltip>
-                                {{ count }} {{ noun }}
-                            </GLink>
-                        </template>
-                    </td>
-                </tr>
-                <tr v-if="stepCount">
-                    <td>Steps</td>
-                    <td>
-                        <ProgressBar
-                            v-if="schedulingStopped"
-                            class="invocation-row-summary-progress"
-                            :error-count="1" />
-                        <ProgressBar
-                            v-else
-                            class="invocation-row-summary-progress"
-                            :total="stepCount"
-                            :ok-count="stepStates.scheduled" />
-                        <small>{{ stepsText }}</small>
-                    </td>
-                </tr>
-                <tr v-if="stateCounts">
-                    <td>Jobs</td>
-                    <td>
-                        <ProgressBar
-                            class="invocation-row-summary-progress"
-                            :total="jobCount"
-                            :ok-count="stateCounts.okCount"
-                            :running-count="stateCounts.runningCount"
-                            :new-count="stateCounts.newCount"
-                            :error-count="stateCounts.errorCount" />
-                        <small v-if="jobCounts.length">
-                            <template v-for="({ label, count, failed }, index) in jobCounts" :key="label">
-                                <span v-if="index"> · </span>
-                                <span :class="{ 'text-danger': failed }">{{ count }} {{ label }}</span>
-                            </template>
-                        </small>
-                        <small v-else>No jobs</small>
-                    </td>
-                </tr>
-            </tbody>
-        </table>
+    <div class="invocation-row-summary" :data-invocation-id="props.invocation.id">
+        <dl class="invocation-row-summary-facts">
+            <div v-if="stepCount" class="invocation-row-summary-progress">
+                <dt>Steps</dt>
+                <dd>{{ stepsText }}</dd>
+                <ProgressBar v-if="schedulingStopped" :error-count="1" />
+                <ProgressBar v-else :total="stepCount" :ok-count="stepStates.scheduled" />
+            </div>
+            <div v-if="stateCounts" class="invocation-row-summary-progress">
+                <dt>Jobs</dt>
+                <dd v-if="jobCounts.length">
+                    <template v-for="({ label, count, failed }, index) in jobCounts" :key="label">
+                        <span v-if="index"> · </span>
+                        <span :class="{ 'text-danger': failed }">{{ count }} {{ label }}</span>
+                    </template>
+                </dd>
+                <dd v-else>none</dd>
+                <ProgressBar
+                    :total="jobCount"
+                    :ok-count="stateCounts.okCount"
+                    :running-count="stateCounts.runningCount"
+                    :new-count="stateCounts.newCount"
+                    :error-count="stateCounts.errorCount" />
+            </div>
+            <div v-if="dataLinks.length">
+                <dt>Data</dt>
+                <dd>
+                    <template v-for="({ tab, count, noun, title }, index) in dataLinks" :key="tab">
+                        <span v-if="index"> · </span>
+                        <GLink :to="`/workflows/invocations/${props.invocation.id}/${tab}`" :title="title" tooltip>
+                            {{ count }} {{ noun }}
+                        </GLink>
+                    </template>
+                </dd>
+            </div>
+            <div>
+                <dt>ID</dt>
+                <dd>
+                    <code>{{ props.invocation.id }}</code>
+                    <CopyToClipboard
+                        :text="props.invocation.id"
+                        message="Invocation ID copied to clipboard"
+                        title="Copy invocation ID"
+                        size="small" />
+                </dd>
+            </div>
+        </dl>
 
-        <div class="invocation-row-summary-actions d-flex flex-wrap flex-gapx-1 flex-gapy-1 mt-auto pt-2">
+        <div class="invocation-row-summary-actions">
             <slot name="actions" />
         </div>
     </div>
 </template>
 
 <style scoped lang="scss">
+// one line of facts above the graph, wrapping when the row is narrow
 .invocation-row-summary {
-    padding: 0.75rem;
-    border: 1px solid var(--color-grey-300);
-    border-radius: 0.25rem;
-    background: var(--color-grey-100);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1.25rem;
 }
 
-// the same label / value table look as `JobInformation`
-.invocation-row-summary-table {
-    tr {
-        // the expanded row sits in GTable, whose striping would reach these rows
-        background-color: transparent;
+.invocation-row-summary-facts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 1.25rem;
+    margin: 0;
+    font-size: 0.85rem;
 
-        td {
-            padding: 0.25rem 0.5rem;
-            vertical-align: top;
-            border-bottom: none;
-        }
-
-        &:hover td {
-            background-color: var(--color-blue-100);
-        }
-
-        td:first-child {
-            font-size: 0.78rem;
-            font-weight: 700;
-            white-space: nowrap;
-            color: var(--color-grey-600);
-        }
-
-        td:last-child {
-            color: var(--color-blue-700);
-        }
+    > div {
+        display: grid;
+        grid-template-columns: auto 1fr;
+        column-gap: 0.4rem;
+        align-content: start;
     }
 
-    // Make the progress bar slim
-    .invocation-row-summary-progress {
-        :deep(.g-progress) {
-            height: 0.5rem;
-        }
+    dt {
+        color: var(--color-grey-600);
     }
+
+    dd {
+        margin: 0;
+        white-space: nowrap;
+    }
+}
+
+.invocation-row-summary-progress {
+    min-width: 9rem;
+
+    // the bar sits under its label and count
+    :deep(.progress-container) {
+        grid-column: 1 / -1;
+        margin: 0.15rem 0 0 !important;
+    }
+
+    :deep(.g-progress) {
+        height: 0.4rem;
+    }
+}
+
+.invocation-row-summary-actions {
+    display: flex;
+    gap: 0.25rem;
+    margin-left: auto;
 }
 </style>

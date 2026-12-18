@@ -15,7 +15,6 @@ import { useWorkflowStateStore } from "@/stores/workflowEditorStateStore";
 
 import InvocationStepNavigation from "./InvocationStepNavigation.vue";
 import GAlert from "@/components/BaseComponents/GAlert.vue";
-import GBadge from "@/components/BaseComponents/GBadge.vue";
 import GButton from "@/components/BaseComponents/GButton.vue";
 import GModal from "@/components/BaseComponents/GModal.vue";
 import LoadingSpan from "@/components/LoadingSpan.vue";
@@ -247,10 +246,6 @@ function toggleDetailedView() {
                             class="graph-scroll-overlay overlay-right" />
                     </BCard>
 
-                    <!-- with `stepModal`, a small hint in place of the alert below the graph -->
-                    <GBadge v-if="props.stepModal && activeNodeId === null" class="graph-step-hint" variant="info">
-                        Click a step to view its details
-                    </GBadge>
                     <GButton
                         v-if="activeNodeId !== null"
                         class="detailed-view-button"
@@ -425,14 +420,6 @@ function toggleDetailedView() {
             overflow-x: hidden;
         }
     }
-}
-
-.graph-step-hint {
-    position: absolute;
-    top: 0.5rem;
-    right: 0.75rem;
-    z-index: 150;
-    pointer-events: none;
 }
 
 .detailed-view-button {

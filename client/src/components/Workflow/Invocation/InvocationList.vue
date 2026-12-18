@@ -631,7 +631,7 @@ watch([currentPage, filterText, sortBy, sortDesc], ([page], [oldPage]) => {
                                     </GButton>
                                 </template>
                             </InvocationRowSummary>
-                            <WorkflowInvocationState class="invocation-row-graph" :invocation-id="item.id" />
+                            <WorkflowInvocationState :invocation-id="item.id" />
                         </div>
                     </div>
                 </template>
@@ -719,31 +719,10 @@ watch([currentPage, filterText, sortBy, sortDesc], ([page], [oldPage]) => {
     text-align: left;
 }
 
-.invocation-row-details {
-    container-type: inline-size;
-}
-
-// summary beside the graph when the row is wide enough, above it otherwise
 .invocation-row-layout {
     display: flex;
     flex-direction: column;
-    gap: 0.75rem;
-}
-
-@container (min-width: 48rem) {
-    .invocation-row-layout {
-        flex-direction: row;
-        align-items: stretch;
-
-        .invocation-row-summary {
-            flex: 0 0 20rem;
-        }
-
-        .invocation-row-graph {
-            flex: 1 1 0;
-            min-width: 0;
-        }
-    }
+    gap: 0.5rem;
 }
 
 // as wide as the workflow list's preview modal
