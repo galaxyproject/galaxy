@@ -397,6 +397,24 @@ else:
 DATASET_INFO_MAX_LENGTH = 255
 
 
+def _lock_and_refresh_states(session: Session, model: type["Job"] | type["Dataset"], items: Iterable[Any]) -> None:
+    """Lock the rows of ``items`` in id order and set the ``state`` read under the lock on the items not changed since.
+
+    The fixed order lets transactions locking overlapping rows wait for each other instead of deadlocking.
+    """
+    items = list(items)
+    stmt = (
+        select(model.id, model.state)
+        .where(model.id.in_({item.id for item in items}))
+        .order_by(model.id)
+        .with_for_update(key_share=True)
+    )
+    states = dict(session.execute(stmt).tuples().all())
+    for item in items:
+        if item.id in states and "state" in inspect(item).unmodified:
+            set_committed_value(item, "state", states[item.id])
+
+
 def _with_job_message(info: str | None, message: str) -> str:
     """Return ``info`` with a job's message on a line after it, if both fit in the info column."""
     message = message[:DATASET_INFO_MAX_LENGTH]
@@ -2575,31 +2593,50 @@ class Job(Base, JobLike, UsesCreateAndUpdateTime, Dictifiable, Serializable):
     def resume_jobs(jobs: Iterable["Job"], flush: bool = True) -> None:
         """Resume the paused jobs among ``jobs`` and the jobs waiting for their outputs.
 
-        The rows of all these jobs are locked in id order before anything changes, so resumes of overlapping jobs
-        wait for each other instead of deadlocking on the rows of the outputs they unpause.
+        The rows of all these jobs and their outputs are locked in id order before anything changes, so resumes of
+        overlapping jobs wait for each other instead of deadlocking.
         """
         paused_jobs = [job for job in jobs if job.state == Job.states.PAUSED]
         if not paused_jobs:
             return
         session = required_object_session(paused_jobs[0])
-        jobs_to_resume = set(paused_jobs)
-        # The outputs unpaused here are written only once the jobs' rows are locked.
         with session.no_autoflush:
-            for job in paused_jobs:
-                for jtod in job.output_datasets:
-                    jobs_to_resume.update(jtod.dataset.unpause_dependent_jobs(jobs_to_resume))
-            job_ids = sorted(job.id for job in jobs_to_resume if job.id is not None)
-            session.execute(select(Job.id).where(Job.id.in_(job_ids)).order_by(Job.id).with_for_update(key_share=True))
-        for job in sorted(jobs_to_resume, key=lambda job: job.id or 0):
+            jobs_to_lock = Job._with_dependent_jobs(paused_jobs)
+            # Jobs, then their outputs: a resume that waited for another one finds its jobs resumed and their outputs
+            # maybe already queued or running.
+            _lock_and_refresh_states(session, Job, jobs_to_lock)
+            _lock_and_refresh_states(
+                session,
+                Dataset,
+                [jtod.dataset.dataset for job in jobs_to_lock for jtod in job.output_datasets if jtod.dataset.dataset],
+            )
+        jobs_to_resume = Job._with_dependent_jobs(job for job in paused_jobs if job.state == Job.states.PAUSED)
+        for job in sorted(jobs_to_resume, key=lambda job: job.id):
+            for jtod in job.output_datasets:
+                if jtod.dataset.state == jtod.dataset.states.PAUSED:
+                    jtod.dataset.state = jtod.dataset.states.NEW
             job._resume_paused()
         if flush:
             session.commit()
 
+    @staticmethod
+    def _with_dependent_jobs(jobs: Iterable["Job"]) -> set["Job"]:
+        """Return the jobs and, recursively, the jobs reading their outputs."""
+        found = set(jobs)
+        pending = list(found)
+        while pending:
+            for jtod in pending.pop().output_datasets:
+                for jtida in jtod.dataset.dependent_jobs:
+                    if jtida.job not in found:
+                        found.add(jtida.job)
+                        pending.append(jtida.job)
+        return found
+
     def _resume_paused(self) -> None:
+        """Move this job, if paused, back to new and remove its pause message."""
         if self.state != self.states.PAUSED:
             return
         self.set_state(self.states.NEW)
-        required_object_session(self).add(self)
         if self.info:
             self.clear_info()
         else:
@@ -7210,17 +7247,6 @@ class HistoryDatasetAssociation(DatasetInstance, HasTags, UsesAnnotations, HasNa
             .group_by(JobToOutputDatasetAssociation.job_id)
         )
         return list(required_object_session(self).scalars(stmt))
-
-    def unpause_dependent_jobs(self, jobs=None):
-        if self.state == self.states.PAUSED:
-            self.state = self.states.NEW
-        jobs_to_unpause = jobs or set()
-        for jtida in self.dependent_jobs:
-            if jtida.job not in jobs_to_unpause:
-                jobs_to_unpause.add(jtida.job)
-                for jtoda in jtida.job.output_datasets:
-                    jobs_to_unpause.update(jtoda.dataset.unpause_dependent_jobs(jobs=jobs_to_unpause))
-        return jobs_to_unpause
 
     @property
     def history_content_type(self):
