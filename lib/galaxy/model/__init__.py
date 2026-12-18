@@ -8253,6 +8253,11 @@ class DatasetCollection(Base, Dictifiable, UsesAnnotations, Serializable):
             )
         return self._dataset_states_and_extensions_summary
 
+    def refresh_dataset_states_and_extensions_summary(self):
+        """Query the summary again, replacing the one cached for this session."""
+        self.__dict__.pop("_dataset_states_and_extensions_summary", None)
+        return self.dataset_states_and_extensions_summary
+
     @property
     def has_deferred_data(self):
         if not hasattr(self, "_has_deferred_data"):
