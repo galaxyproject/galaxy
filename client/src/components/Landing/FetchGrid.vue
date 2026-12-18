@@ -76,6 +76,12 @@ const BOOLEAN_COLUMNS: ParsedFetchWorkbookColumnType[] = [
     "deferred",
 ];
 
+const IDENTIFIER_COLUMNS: ParsedFetchWorkbookColumnType[] = [
+    "list_identifiers",
+    "paired_identifier",
+    "paired_or_unpaired_identifier",
+];
+
 function derivedColumnToAgColumnDefinition(column: DerivedColumn): ColDef {
     const colDef: ColDef = {
         headerName: column.title,
@@ -91,6 +97,10 @@ function derivedColumnToAgColumnDefinition(column: DerivedColumn): ColDef {
     } else if (column.type == "list_identifiers" && tableRef.value?.collectionType?.indexOf(":") === -1) {
         // flat list-like structure - lets make sure element names are unique.
         enforceColumnUniqueness(colDef);
+    } else if (IDENTIFIER_COLUMNS.includes(column.type)) {
+        // Nested and paired identifiers aren't checked, and the rebuild would merge or drop elements
+        // whose identifiers collide or aren't forward/reverse.
+        colDef.editable = false;
     } else if (BOOLEAN_COLUMNS.indexOf(column.type) >= 0) {
         colDef.cellRenderer = "agCheckboxCellRenderer";
         colDef.cellEditor = "agCheckboxCellEditor";
