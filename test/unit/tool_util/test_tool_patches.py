@@ -4109,6 +4109,103 @@ def test_an_earlier_remove_element_is_undone_by_putting_it_back(probe: XmlToolSo
     assert (later.state, later.detail) == (MISMATCH, "undoes the earlier security unit's op 0: pre")
 
 
+# --- remove_element states ---
+
+SEMICOLON = '<add value=";"/>'
+SEMICOLON_VALID = f'<valid initial="string.ascii_letters">{SEMICOLON}</valid>'
+SEMICOLON_TOOL = PROBE_TOOL.replace(LETTERS, SEMICOLON_VALID)
+LABEL_ADD = f"{LABEL_VALID}/add"
+# a second text parameter allowing ";" the same way, for ops on both
+TWO_SEMICOLONS_TOOL = SEMICOLON_TOOL.replace(
+    '<param name="a" type="integer" value="1"/>',
+    f'<param name="label2" type="text" value="y"><sanitizer>{SEMICOLON_VALID}</sanitizer></param>\n'
+    '        <param name="a" type="integer" value="1"/>',
+)
+EVERY_ADD = ".//param/sanitizer/valid/add"
+
+
+def remove_op(path: str, old: str = SEMICOLON, occurrences: int = 1) -> Dict[str, Any]:
+    return {"remove_element": {"path": path, "old": old, "occurrences": occurrences}}
+
+
+def remove_element_states(
+    tmp_path: Path, content: str, op: Dict[str, Any]
+) -> Tuple[str, UnitResult, List[PatchState], ToolSource]:
+    """The op's classification and unit result on a tool with ``content``, and its states loaded from a database."""
+    tool = write_tool(tmp_path / "remove" / "tool.xml", content)
+    classification = patch_engine.classify(tool.xml_tree.getroot(), PatchOp.model_validate(op).body)
+    patched = load_doc(tmp_path, tool, security_doc(op))
+    return classification, run(tool, op), patch_states(patched), patched
+
+
+@pytest.mark.parametrize(
+    "content,op,classification,state,detail",
+    [
+        pytest.param(SEMICOLON_TOOL, remove_op(LABEL_ADD), "pre", "applied", None, id="present"),
+        pytest.param(
+            SEMICOLON_TOOL.replace(SEMICOLON, ""), remove_op(LABEL_ADD), "post", "already_applied", None, id="removed"
+        ),
+        pytest.param(
+            TWO_SEMICOLONS_TOOL, remove_op(EVERY_ADD, occurrences=2), "pre", "applied", None, id="present_twice"
+        ),
+        pytest.param(
+            TWO_SEMICOLONS_TOOL.replace(SEMICOLON, ""),
+            remove_op(EVERY_ADD, occurrences=2),
+            "post",
+            "already_applied",
+            None,
+            id="removed_twice",
+        ),
+        pytest.param(
+            TWO_SEMICOLONS_TOOL,
+            remove_op(EVERY_ADD, occurrences=1),
+            "neither",
+            "mismatch",
+            "op 0: neither",
+            id="present_more_often_than_occurrences",
+        ),
+        pytest.param(
+            SEMICOLON_TOOL,
+            remove_op(EVERY_ADD, occurrences=2),
+            "neither",
+            "mismatch",
+            "op 0: neither",
+            id="present_less_often_than_occurrences",
+        ),
+    ],
+)
+def test_remove_element_states(
+    tmp_path: Path, content: str, op: Dict[str, Any], classification: str, state: str, detail: Optional[str]
+) -> None:
+    got, unit, states, patched = remove_element_states(tmp_path, content, op)
+    assert got == classification
+    assert (unit.state, unit.detail) == (state, detail)
+    (patch_state,) = states
+    assert (patch_state.state, patch_state.detail) == (state, detail)
+    if state == "mismatch":
+        assert patch_state.advisory is not None and patch_state.advisory.code == "revision_mismatch"
+    expected_adds = content.count(SEMICOLON) if state == "mismatch" else 0
+    assert len(patched_root(patched).findall(EVERY_ADD)) == expected_adds
+
+
+# Selectors that select the tool root in lxml ("././.[1]" reads as selecting it but selects nothing there)
+REMOVE_SELECTORS_OF_THE_ROOT = [".", *[s for s in SELECTORS_OF_THE_ROOT if s != "././.[1]"]]
+
+
+@pytest.mark.parametrize("selector", REMOVE_SELECTORS_OF_THE_ROOT)
+def test_remove_element_never_removes_the_tool_root(probe: XmlToolSource, selector: str) -> None:
+    # PatchFile refuses such a selector (test_selectors_of_the_root_are_refused_where_the_root_is); built without
+    # validation, with old equal to the root itself, the op still reads as neither
+    root = probe.xml_tree.getroot()
+    assert any(e is root for e in find(root, selector))
+    body = patch_model.RemoveElement.model_construct(
+        path=selector, old=etree.tostring(root, encoding="unicode", with_tail=False), occurrences=1
+    )
+    assert patch_engine.classify(root, body) == "neither"
+    result = evaluate_unit(probe.xml_tree, [body])
+    assert (result.state, result.detail) == (MISMATCH, "op 0: neither")
+
+
 def test_reproducibility_cap_demotes_to_advisory(tmp_path: Path, probe: XmlToolSource) -> None:
     db = load_db(
         write_collection(tmp_path / "c", {LOCAL_PROBE: security_doc(QUOTE_LABEL)}), reproducibility="rejects_inputs"
