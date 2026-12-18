@@ -272,6 +272,41 @@ class TestAgentsApiFakeProvider(UsesFakeAIProvider, AgentIntegrationTestCase):
         assert any("exit code 137" in str(message.get("content")) for message in sent["messages"])
         assert [tool["function"]["name"] for tool in sent["tools"]] == ["final_result"]
 
+    def _provider_rate_limits(self, retry_after: str | None = "1"):
+        headers = {"Retry-After": retry_after} if retry_after else None
+        self.fake_ai_provider.respond_error(
+            429, {"message": "Rate limit reached", "type": "rate_limit_error"}, headers=headers
+        )
+
+    def _assert_provider_rate_limit(self, response, retry_after: str | None = "1"):
+        self._assert_status_code_is(response, 429)
+        assert "busy" in response.json()["err_msg"]
+        assert response.headers.get("Retry-After") == retry_after
+        # The OpenAI client already retries a 429 twice; Galaxy must not retry on top of that.
+        assert len(self.fake_ai_provider.requests) == 3
+
+    def test_provider_rate_limit_returns_429(self):
+        self._provider_rate_limits()
+        response = self._post("ai/agents/error-analysis", data={"query": "My job failed"}, json=True)
+        self._assert_provider_rate_limit(response)
+
+    def test_unknown_agent_returns_provider_rate_limit(self):
+        self._provider_rate_limits()
+        response = self._post("ai/agents/query", data={"query": "Hello", "agent_type": "no_such_agent"}, json=True)
+        self._assert_provider_rate_limit(response)
+
+    def test_chat_returns_provider_rate_limit(self):
+        self._provider_rate_limits()
+        response = self._post("chat", data={"query": "Hello"}, json=True)
+        self._assert_provider_rate_limit(response)
+
+    def test_workflow_report_returns_provider_rate_limit(self):
+        workflow_id = self.workflow_populator.simple_workflow("test_workflow_report_provider_rate_limit")
+        # The test client would retry a GET that has Retry-After itself.
+        self._provider_rate_limits(retry_after=None)
+        response = self._get(f"chat/{workflow_id}/generate_report")
+        self._assert_provider_rate_limit(response, retry_after=None)
+
 
 # ============================================================================
 # AgentOperationsManager ID Encoding Tests
