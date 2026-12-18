@@ -279,9 +279,9 @@ export function fetchTargetToRows(
             if (column.type == "list_identifiers") {
                 row[column.key()] = parentIdentifiers[column.type_index] ?? item.name?.toString() ?? "";
             } else if (column.type === "paired_identifier") {
-                row[column.key()] = parentIdentifiers[-1] ?? item.name?.toString() ?? "";
+                row[column.key()] = item.name?.toString() ?? "";
             } else if (column.type === "paired_or_unpaired_identifier") {
-                row[column.key()] = parentIdentifiers[-1] ?? item.name?.toString() ?? "";
+                row[column.key()] = item.name?.toString() ?? "";
             } else if (column.type === "name") {
                 if (item.name) {
                     row[column.key()] = item.name.toString();
