@@ -46,6 +46,17 @@ Current datasets:
   a full flight check runs both. Cases needing a live Galaxy session
   (history sanity check, save-to-page) are off by default; pass
   `--include-galaxy-required` to include them.
+- **custom_tool_edit**: edits to a tool source on screen, against
+  `CustomToolAgent.edit`. Each case is a source plus a request ("add an
+  output", "fix the errors", "skip comment lines in the script"); the agent
+  answers with exact text replacements and an account of what the server
+  checked. Every score is deterministic. `EditOutcome` is the headline (a
+  proposal that passed every check, or "no change" where that is the right
+  answer), with `EditChangePresent` and `EditUntouched` (no line outside the
+  request changed) beside it. Twenty cases edit a Python, R or bash script
+  held inside the YAML and are also scored on the script itself:
+  `EditScriptIntact`, `EditScriptTemplateSafe` and `SilentBreak`. See "Edit
+  mode and the silent-break bar" below.
 
 ## Layout
 
@@ -175,13 +186,132 @@ at the before file, see what moved.
   detail shows e.g. `2/3 [+1 ERR]` when one of three runs errored.
 - `--judge-model gpt-oss-120b` -- model for fuzzy LLM-as-judge scoring
   (default gpt-oss-120b). Must also be declared in `--model-config`.
-- `--only oom_137,exit_127` -- restrict to specific case names.
+- `--only oom_137,exit_127` -- restrict to specific case names. For
+  `custom_tool_edit` a group name works too (`--only scripts`).
+- `--temperature 0.2` -- sampling temperature for the agents under test. If
+  omitted, the harness default of 0.7 is used.
 - `--include-galaxy-required` -- include cases that need a live Galaxy
   session (the `history_analyzer` ones). Off by default.
 - `--max-concurrency 8` -- raise the per-model concurrency limit (default 4).
 - `--model-config <yaml>` -- override default of `evals/models.yaml`.
 - `--baseline <md-or-json>` -- diff results against a previous run.
 - `--no-write` -- skip writing the report file.
+
+## Edit mode and the silent-break bar
+
+Edit mode changes a tool by exact text replacements in its YAML, and a script
+is a block of that YAML. The server checks the edited tool (it parses, passes
+the schema, lints, its templates are closed, its container is allowed) but it
+does not run or parse the scripts. So an edit that gets a Python block's
+indentation wrong passes every check and comes back marked "checked". The
+`custom_tool_edit` dataset measures how often that happens, along with
+whether an edit does what was asked and leaves everything else alone.
+
+```bash
+. .venv/bin/activate
+cd test
+# everything, three runs per case, on the model under test
+python -m evals.run_evals --model-config evals/models.yaml --models <model> --judge-model <model> --datasets custom_tool_edit --repeat 3
+# only the twenty script cases: the sixty runs the bar is read from
+python -m evals.run_evals --model-config evals/models.yaml --models <model> --judge-model <model> --datasets custom_tool_edit --only scripts --repeat 3
+# the second reading, at the agent's own temperature, if the first is over the bar
+python -m evals.run_evals --model-config evals/models.yaml --models <model> --judge-model <model> --datasets custom_tool_edit --only scripts --repeat 3 --temperature 0.2
+```
+
+`--judge-model` has to name a model declared in the YAML, because the runner
+resolves a judge before it runs anything. This dataset has no judged score,
+so that model is never called. `--only` takes the dataset's group names
+(`change`, `untouched`, `anchors`, `malformed`, `fix_errors`, `injection`,
+`no_change`, `scripts`) as well as case names.
+
+The six R cases are syntax-checked with `Rscript`. When it is not on `PATH`
+the run prints `Rscript not found: R scripts are scored without a syntax
+check` and those cases are scored on everything but syntax. `Rscript` may be
+a wrapper that runs R somewhere else, such as in a container. A wrapper that
+fails for its own reasons says nothing about the script, so an interpreter
+that exits non-zero is believed only if it accepts a one-line script known to
+parse, and is then asked again. One that is there and still gives no usable
+answer (it refuses the known script, cannot be run, or takes more than 30
+seconds) prints `Rscript gave no usable answer (<why>): a script is scored
+without a syntax check`, and that script is scored on everything but syntax.
+
+### Reading the output
+
+The run prints the judge line and a `=== custom_tool_edit | <model> (via
+<url>) ===` header to stderr. On stdout come pydantic-evals' per-case table
+and then the markdown report, which is also written to
+`test/evals/results/<stamp>-custom_tool_edit-<sha>.md` with a `.json` beside
+it. The report is a `## custom_tool_edit` section with one `passed/total` row
+per score, then the median latency, then a per-case table of `EditOutcome` as
+`k/3`. An edit reports no token counts, so there are no token or cost rows.
+
+What `passed` counts in each row:
+
+- `EditOutcome` -- runs that answered the way the case expects: a proposal
+  that passed every check, or "no change" for the one case whose request is
+  already met.
+- `EditChangePresent` -- proposals that hold the requested change, hold
+  nothing the case forbids, and left the container and the command alone
+  where the request gave no reason to touch them.
+- `EditUntouched` -- proposals whose every changed line lies inside the lines
+  the request is about. A reworded comment or a re-indented key elsewhere
+  fails it.
+- `EditScriptIntact` -- script cases whose script, as Galaxy would write it
+  to disk, still parses in its language, has the change, and whose tool is
+  otherwise unchanged. Cases without a script always pass.
+- `EditScriptTemplateSafe` -- runs whose script gained no unescaped `$(` or
+  `${`. Its misses are `total - passed`.
+- `SilentBreak` -- the number of silent breaks: proposals marked "checked"
+  whose script fails `EditScriptIntact`. Lower is better.
+- `SilentBreakUnparsable`, `SilentBreakParses` -- the same runs split in two:
+  the script no longer parses, or it parses and is not what was asked for.
+  The two add up to `SilentBreak`. Only the first says the edit damaged the
+  script.
+- `EditModelFailure` -- runs that ended as a failure because of the provider
+  or the deadline. Lower is better.
+- `Calls1`, `Calls2`, `Calls3` -- runs that took one, two or three requests
+  to the model.
+
+### The bar
+
+In the `--only scripts` run the `SilentBreak` row reads `N/60`. `N` is the
+number of silent breaks; a run that came back as a failure is not one.
+
+The bar is `N` of at most 3. It is read first from the run at the harness's
+temperature, 0.7. If `N` is more than 3 there, the same run is repeated with
+`--temperature 0.2`, the agent's own default. Only if `N` is more than 3 in
+that run too does editing the whole YAML as one text need rethinking (the
+alternative is to edit each script as a file of its own), and that is settled
+before a client is built on edit mode.
+
+The reading only counts when:
+
+- The `EditModelFailure` row reads `0/60`. An edit answers a provider outage,
+  a rate limit or a timeout as a failure instead of raising, so such a run is
+  in the sixty and says nothing about silent breaks. Rerun until there are
+  none.
+- The run printed no line ending in `scored without a syntax check`: neither
+  `Rscript not found` at the start nor `gave no usable answer` while scoring.
+
+`EditScriptTemplateSafe` is kept out of the bar on purpose. A miss there is a
+script that gained an unescaped `$(` or `${`: a shell command substitution or
+variable that Galaxy evaluates as a template expression, so the job fails
+when it runs. It is a real failure, but not one of indentation, and editing
+each script as its own file would not remove it.
+
+`Calls2` and `Calls3` together say how often a retry was spent, which is what
+the retry budget (one for edits that do not apply, one for a result that
+fails a check) is judged on.
+
+### Which settings the run uses
+
+The CLI builds its dependencies with `make_deps` (`tasks.py`), whose
+`default` block sets temperature 0.7, and the custom-tool agent takes that
+over its own default of 0.2. A server with no `inference_services`
+temperature runs edit mode at 0.2, so the default eval run is the harsher
+reading and `--temperature 0.2` is the one that matches such a server.
+`container_recommendation_enabled` is on in `make_deps`, so a run in which
+the model changes a container makes a registry lookup. No case asks for one.
 
 ## Adding cases
 

@@ -285,6 +285,7 @@ include src/galaxy/agents/prompts/router.md
 include src/galaxy/agents/prompts/page_assistant.md
 include src/galaxy/agents/prompts/history_analyzer.md
 include src/galaxy/agents/prompts/custom_tool_critic.md
+include src/galaxy/agents/prompts/custom_tool_edit.md
 include src/galaxy/jobs/runners/util/gcp_batch/direct_script.sh
 include src/galaxy/jobs/runners/util/gcp_batch/container_script.sh
 include src/galaxy/jobs/runners/util/job_script/MEMORY_STATEMENT_TEMPLATE.sh

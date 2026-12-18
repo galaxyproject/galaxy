@@ -8,13 +8,22 @@ from typing import (
 
 import anyio
 
-from galaxy.agents import GalaxyAgentDependencies
+from galaxy.agents import (
+    AgentType,
+    CustomToolAgent,
+    GalaxyAgentDependencies,
+)
 from galaxy.agents.registry import AgentRegistry
 from galaxy.agents.router import QueryRouterAgent
 from galaxy.config import GalaxyAppConfiguration
+from galaxy.exceptions import ConfigDoesNotAllowException
 from galaxy.managers.jobs import JobManager
 from galaxy.model import User
-from galaxy.schema.agents import AgentResponse
+from galaxy.schema.agents import (
+    AgentResponse,
+    CustomToolEditRequest,
+    CustomToolEditResponse,
+)
 from galaxy.work.context import SessionRequestContext
 
 log = logging.getLogger(__name__)
@@ -129,6 +138,27 @@ class AgentService:
             # Explicit agent request - execute directly
             log.info(f"User explicitly requested agent: {agent_type}")
             return await self.execute_agent(agent_type, query, trans, user, context)
+
+    async def edit_custom_tool(
+        self, request: CustomToolEditRequest, trans: SessionRequestContext, user: User
+    ) -> CustomToolEditResponse:
+        """Have the custom tool agent edit the tool source in ``request``.
+
+        Refused when this server has no custom tool agent that can edit. Nothing from the request is logged.
+        """
+        unavailable = "Editing custom tools with AI is not available on this Galaxy server."
+        deps = self.create_dependencies(trans, user)
+        # A disabled agent is never registered, and asking for it would raise the ValueError that a
+        # misconfigured model raises too. That one is the server's fault and is left to surface.
+        if not self.registry.is_registered(AgentType.CUSTOM_TOOL):
+            raise ConfigDoesNotAllowException(unavailable)
+        # Agent setup reads prompts/capabilities and initializes provider
+        # clients. Only inference belongs on the event loop.
+        agent = await anyio.to_thread.run_sync(partial(self.registry.get_agent, AgentType.CUSTOM_TOOL, deps))
+        # A registry of canned answers hands out an agent that cannot edit.
+        if not isinstance(agent, CustomToolAgent):
+            raise ConfigDoesNotAllowException(unavailable)
+        return await agent.edit(request)
 
     def list_agents(self) -> list[str]:
         return self.registry.list_agents()

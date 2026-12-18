@@ -13,12 +13,17 @@ from pydantic import (
 
 from ._models import _navigable_path
 
-UserToolCheckName = Literal["schema", "lint", "templates", "container_allowlist", "script_invocation"]
-UserToolCheckStage = Literal["schema", "rest"]
+UserToolCheckName = Literal["yaml_parse", "schema", "lint", "templates", "container_allowlist", "script_invocation"]
+UserToolCheckStage = Literal["parse", "schema", "rest"]
 UserToolProblemSeverity = Literal["error", "warning"]
 
+# In the order they run; each stage is only reached by a tool that got through the one before.
+USER_TOOL_CHECK_STAGES: tuple[UserToolCheckStage, ...] = ("parse", "schema", "rest")
+
 # Saving never runs the script check: a script the command names can ship inside the container.
-SAVE_CHECKS: frozenset[UserToolCheckName] = frozenset({"schema", "lint", "templates", "container_allowlist"})
+SAVE_CHECKS: frozenset[UserToolCheckName] = frozenset(
+    {"yaml_parse", "schema", "lint", "templates", "container_allowlist"}
+)
 
 
 class UserToolProblem(BaseModel):
@@ -49,6 +54,10 @@ class UserToolCheckResult(BaseModel):
     problems: list[UserToolProblem] = []
     # A check listed here says nothing about the tool; it is never a pass.
     not_run: list[UserToolCheckName] = []
+
+
+def stage_index(stage: UserToolCheckStage) -> int:
+    return USER_TOOL_CHECK_STAGES.index(stage)
 
 
 def save_would_accept(result: UserToolCheckResult) -> bool:

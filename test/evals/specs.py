@@ -3,6 +3,8 @@
 Used by run_evals.py to iterate over datasets without hard-coding any of them.
 """
 
+import shutil
+import sys
 from collections.abc import (
     Awaitable,
     Callable,
@@ -22,6 +24,7 @@ from .datasets import (
     bioinformatics_workflows_dataset,
     capabilities_dataset,
     custom_tool_dataset,
+    custom_tool_edit_dataset,
     error_analysis_dataset,
     orchestrator_planning_dataset,
     router_tool_use_dataset,
@@ -35,16 +38,26 @@ from .datasets import (
 )
 from .evaluators import (
     ContainerVerified,
+    EditCalls,
+    EditChangePresent,
+    EditModelFailure,
+    EditOutcome,
+    EditScriptIntact,
+    EditScriptTemplateSafe,
+    EditUntouched,
     FirstAttemptOk,
     HandoffMatch,
     MustMention,
     MustMentionAny,
     OrchestratorPlanIncludes,
+    SilentBreak,
+    SilentBreakKinds,
     ToolCallMatch,
     ToolProduced,
     ToolYamlContains,
 )
 from .tasks import (
+    make_custom_tool_edit_task,
     make_custom_tool_task,
     make_error_analysis_task,
     make_orchestrator_plan_task,
@@ -280,6 +293,41 @@ def build_custom_tool(
     )
 
 
+def build_custom_tool_edit(
+    deps: GalaxyAgentDependencies,
+    judge_model: Model | None = None,
+    only: list[str] | None = None,
+    include_galaxy_required: bool = False,
+    usage_buffer: list[dict[str, int]] | None = None,
+) -> BuiltDataset:
+    """Edits to a tool source on screen. Every score is deterministic, so there is no judge."""
+    dataset = custom_tool_edit_dataset(only=only)
+    # Headline: the answer is the kind the case expects and a proposal passed every check.
+    dataset.add_evaluator(EditOutcome())
+    # The change is there, and nothing outside the lines the request is about moved.
+    dataset.add_evaluator(EditChangePresent())
+    dataset.add_evaluator(EditUntouched())
+    # Script cases, scored on the script as written to disk. SilentBreak counts the proposals
+    # called checked whose script fails that, and SilentBreakKinds says how many of them no
+    # longer parse; an added unescaped "$(" is counted on its own.
+    dataset.add_evaluator(EditScriptIntact())
+    dataset.add_evaluator(EditScriptTemplateSafe())
+    dataset.add_evaluator(SilentBreak())
+    dataset.add_evaluator(SilentBreakKinds())
+    # Runs that never got an answer from the model, and how many requests each run took.
+    dataset.add_evaluator(EditModelFailure())
+    dataset.add_evaluator(EditCalls())
+    languages = {((case.metadata or {}).get("script") or {}).get("language") for case in dataset.cases}
+    if "r" in languages and shutil.which("Rscript") is None:
+        # Said once, up front: without it a run's R rows look like the others and are weaker.
+        print("Rscript not found: R scripts are scored without a syntax check", file=sys.stderr)
+    return BuiltDataset(
+        dataset=dataset,
+        task=make_custom_tool_edit_task(deps, usage_buffer=usage_buffer),
+        primary_score="EditOutcome",
+    )
+
+
 def build_router_tool_use(
     deps: GalaxyAgentDependencies,
     judge_model: Model | None = None,
@@ -374,6 +422,7 @@ SPECS: dict[str, Callable[..., BuiltDataset]] = {
     "error_analysis": build_error_analysis,
     "tool_recommendation": build_tool_recommendation,
     "custom_tool": build_custom_tool,
+    "custom_tool_edit": build_custom_tool_edit,
     "router_tool_use": build_router_tool_use,
     "bioinformatics_workflows": build_bioinformatics_workflows,
     "capabilities": build_capabilities,

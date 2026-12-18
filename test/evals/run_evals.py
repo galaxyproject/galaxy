@@ -543,7 +543,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--only",
-        help="Comma-separated case names to restrict the run to.",
+        help="Comma-separated case names to restrict the run to. custom_tool_edit also takes its group names.",
     )
     parser.add_argument(
         "--max-concurrency",
@@ -572,7 +572,23 @@ def parse_args() -> argparse.Namespace:
         help="Path to a previous results .md or .json. The .json sibling is "
         "loaded and used to flag regressions / improvements per case.",
     )
+    parser.add_argument(
+        "--temperature",
+        type=float,
+        help="Sampling temperature for the agents under test. If omitted, the harness default (0.7) is used.",
+    )
     return parser.parse_args()
+
+
+def _cli_deps_factory(temperature: float | None) -> DepsFactory:
+    """The CLI's way to build agent dependencies: mocked Galaxy, one model, an optional temperature."""
+
+    def deps_factory(model: str, api_key: str, base_url: str) -> GalaxyAgentDependencies:
+        if temperature is None:
+            return make_deps(model=model, api_key=api_key, base_url=base_url)
+        return make_deps(model=model, api_key=api_key, base_url=base_url, temperature=temperature)
+
+    return deps_factory
 
 
 async def run_eval_suite(
@@ -676,16 +692,13 @@ async def amain() -> int:
     else:
         models = list(model_config.keys())
 
-    def _cli_deps_factory(model: str, api_key: str, base_url: str) -> GalaxyAgentDependencies:
-        return make_deps(model=model, api_key=api_key, base_url=base_url)
-
     try:
         results = await run_eval_suite(
             datasets=datasets,
             models=models,
             model_config=model_config,
             judge_model_name=args.judge_model,
-            deps_factory=_cli_deps_factory,
+            deps_factory=_cli_deps_factory(args.temperature),
             only=only,
             include_galaxy_required=args.include_galaxy_required,
             max_concurrency=args.max_concurrency,
