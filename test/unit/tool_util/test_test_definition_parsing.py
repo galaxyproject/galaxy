@@ -314,6 +314,7 @@ def test_conditional_select_label_keeps_case_inputs():
     test = list(parse_tool_test_descriptions(tool_source))[0].to_dict()
     assert test["error"] is False, test.get("exception")
     assert test["inputs"] == {"cond|mode": ["adv"], "cond|extra": ["7"]}
+    assert test["request"] == {"cond": {"mode": "adv", "extra": 7}}
 
 
 MISSING_SELECT_WHEN_TOOL = """<tool id="missing_select_when" name="missing_select_when" version="1.0.0" profile="{profile}">
