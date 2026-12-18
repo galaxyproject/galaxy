@@ -413,10 +413,37 @@ export function fetchTargetToTable(target: AnyFetchTarget): FetchTable {
     return table;
 }
 
+// The element fields the rebuild writes back; anything else set on an element would be dropped on edit.
+// A nested element's collection_type is dropped too, but the fetch API only reads the target's.
+const URL_ELEMENT_TABLE_FIELDS = new Set([
+    "src",
+    "url",
+    "name",
+    "ext",
+    "dbkey",
+    "info",
+    "deferred",
+    "tags",
+    "space_to_tab",
+    "to_posix_lines",
+    "auto_decompress",
+    "MD5",
+    "SHA-1",
+    "SHA-256",
+    "SHA-512",
+    "hashes",
+    "row",
+]);
+const NESTED_ELEMENT_TABLE_FIELDS = new Set(["name", "elements", "collection_type"]);
+
+function hasFieldOutside(element: SupportedElementType, fields: Set<string>): boolean {
+    return Object.entries(element).some(([key, value]) => value !== null && value !== undefined && !fields.has(key));
+}
+
 /**
  * Throws -- which shows the raw request instead of the table -- for a collection the rebuild after
  * an edit would change. It finds elements by identifier, so unnamed or repeated ones would merge, and
- * it rebuilds only the URL elements the table shows.
+ * it rebuilds only the URL elements and fields the table shows.
  */
 function checkCollectionElements(elements: SupportedElementType[]) {
     const names = new Set<string>();
@@ -426,10 +453,15 @@ function checkCollectionElements(elements: SupportedElementType[]) {
             throw Error("A collection whose elements are not uniquely named.");
         }
         names.add(name);
-        if ("elements" in element) {
-            checkCollectionElements(element.elements as SupportedElementType[]);
-        } else if (!("src" in element) || element.src !== "url") {
+        const isNested = "elements" in element;
+        if (!isNested && (!("src" in element) || element.src !== "url")) {
             throw Error("A collection with elements the table can't show.");
+        }
+        if (hasFieldOutside(element, isNested ? NESTED_ELEMENT_TABLE_FIELDS : URL_ELEMENT_TABLE_FIELDS)) {
+            throw Error("A collection with element fields the table can't show.");
+        }
+        if (isNested) {
+            checkCollectionElements(element.elements as SupportedElementType[]);
         }
     }
 }
