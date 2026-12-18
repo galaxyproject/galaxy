@@ -14102,6 +14102,26 @@ outer_input:
         refactor_response = self.workflow_populator.refactor_workflow(workflow_id, actions, dry_run=True)
         self._assert_status_code_is(refactor_response, 200)
 
+    @pytest.mark.parametrize("exact", [False, True])
+    def test_run_with_deactivated_admin_dynamic_tool_reports_missing_tool(self, exact):
+        tool_id = f"admin_basecommand_{uuid4().hex[:8]}"
+        dynamic_tool = self.dataset_populator.create_tool(
+            dict(TOOL_WITH_SHELL_COMMAND, **{"class": "GalaxyTool", "id": tool_id})
+        )
+        workflow_dict = self._build_user_defined_tool_run_workflow_dict(tool_id, dynamic_tool["uuid"])
+        del workflow_dict["steps"]["1"]["tool_representation"]
+        workflow_id = self.workflow_populator.create_workflow(workflow_dict)
+        self.dataset_populator.deactivate_dynamic_tool(dynamic_tool["uuid"])
+        response = self.workflow_populator.invoke_workflow_raw(
+            workflow_id,
+            {"new_history_name": f"deactivated dynamic tool {uuid4()}", "require_exact_tool_versions": exact},
+        )
+        self._assert_status_code_is(response, 400)
+        expected_tool = f"{tool_id} (version 1.0.0)" if exact else tool_id
+        assert response.json()["err_msg"] == (
+            "Workflow was not invoked; the following required tools are not installed: " + expected_tool
+        )
+
     def _assert_user_defined_tool_step_copied(self, workflow_id: str, unprivileged_tool: dict[str, Any]) -> None:
         step = self.workflow_populator.download_workflow(workflow_id, style="instance")["steps"]["1"]
         assert step["tool_id"] == unprivileged_tool["tool_id"]

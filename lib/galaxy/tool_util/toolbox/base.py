@@ -909,12 +909,12 @@ class AbstractToolBox(ManagesIntegratedToolPanelMixin):
             if user:
                 unprivileged_tool = self.get_unprivileged_tool_or_none(user, tool_uuid=tool_uuid)
                 if unprivileged_tool:
-                    return unprivileged_tool
+                    return [unprivileged_tool] if get_all_versions else unprivileged_tool
             tool_uuid = tool_uuid if isinstance(tool_uuid, UUID) else UUID(tool_uuid)
             tool_from_uuid = self._get_tool_by_uuid(tool_uuid)
             if tool_from_uuid is None:
                 raise ObjectNotFound(f"Failed to find a tool with uuid [{tool_uuid}]")
-            return tool_from_uuid
+            return [tool_from_uuid] if get_all_versions else tool_from_uuid
         assert tool_id
 
         if tool_version:
