@@ -2166,7 +2166,7 @@ def build_url(base_url, port=80, scheme="http", pathspec=None, params=None, dose
         pathspec = []
     parsed_url = urlparse(base_url)
     if scheme != "http":
-        parsed_url.scheme = scheme
+        parsed_url = parsed_url._replace(scheme=scheme)
     assert parsed_url.scheme in ("http", "https", "ftp"), f"Invalid URL scheme: {parsed_url.scheme}"
     if port != 80:
         url = "{}://{}:{}/{}".format(parsed_url.scheme, parsed_url.netloc.rstrip("/"), int(port), parsed_url.path)
