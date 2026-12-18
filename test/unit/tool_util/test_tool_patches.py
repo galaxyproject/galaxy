@@ -4206,6 +4206,181 @@ def test_remove_element_never_removes_the_tool_root(probe: XmlToolSource, select
     assert (result.state, result.detail) == (MISMATCH, "op 0: neither")
 
 
+# The element to remove, edited in the installed tool: ";" is still allowed
+DRIFTED_SEMICOLON = '<add value=";" preset="x"/>'
+PIPE = '<add value="|"/>'
+SEMICOLON_AND_PIPE_TOOL = SEMICOLON_TOOL.replace(SEMICOLON, SEMICOLON + PIPE)
+ONLY_SEMICOLON = f"{LABEL_ADD}[@value=';']"
+
+
+@pytest.mark.parametrize(
+    "content,op,classification,state,detail,left",
+    [
+        pytest.param(
+            SEMICOLON_TOOL.replace(SEMICOLON, DRIFTED_SEMICOLON),
+            remove_op(LABEL_ADD),
+            "neither",
+            "mismatch",
+            "op 0: neither",
+            [";"],
+            id="drifted",
+        ),
+        pytest.param(
+            TWO_SEMICOLONS_TOOL.replace(SEMICOLON, DRIFTED_SEMICOLON),
+            remove_op(EVERY_ADD, occurrences=2),
+            "neither",
+            "mismatch",
+            "op 0: neither",
+            [";", ";"],
+            id="drifted_twice",
+        ),
+        pytest.param(
+            TWO_SEMICOLONS_TOOL.replace(SEMICOLON, DRIFTED_SEMICOLON, 1),
+            remove_op(EVERY_ADD, occurrences=2),
+            "neither",
+            "mismatch",
+            "op 0: neither",
+            [";", ";"],
+            id="one_of_two_drifted",
+        ),
+        pytest.param(
+            TWO_SEMICOLONS_TOOL.replace(SEMICOLON, DRIFTED_SEMICOLON, 1),
+            remove_op(EVERY_ADD, occurrences=1),
+            "pre",
+            "mismatch",
+            "op 0 is not idempotent",
+            [";", ";"],
+            id="one_of_two_drifted_once",
+        ),
+        # the path also selects a sibling: the op removes ";" but still selects "|" once applied
+        pytest.param(
+            SEMICOLON_AND_PIPE_TOOL,
+            remove_op(LABEL_ADD),
+            "pre",
+            "mismatch",
+            "op 0 is not idempotent",
+            [";", "|"],
+            id="broad_path",
+        ),
+        pytest.param(
+            SEMICOLON_AND_PIPE_TOOL, remove_op(ONLY_SEMICOLON), "pre", "applied", None, ["|"], id="precise_path"
+        ),
+        pytest.param(
+            SEMICOLON_AND_PIPE_TOOL.replace(SEMICOLON, ""),
+            remove_op(ONLY_SEMICOLON),
+            "post",
+            "already_applied",
+            None,
+            ["|"],
+            id="precise_path_removed",
+        ),
+        # the limit: a path selecting nothing reads as removed, though here it never matched the tool
+        pytest.param(
+            SEMICOLON_TOOL,
+            remove_op(".//param[@name='lable']/sanitizer/valid/add"),
+            "post",
+            "already_applied",
+            None,
+            [";"],
+            id="path_selects_nothing",
+        ),
+    ],
+)
+def test_remove_element_needs_a_path_selecting_only_what_it_removes(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    content: str,
+    op: Dict[str, Any],
+    classification: str,
+    state: str,
+    detail: Optional[str],
+    left: List[str],
+) -> None:
+    with caplog.at_level(logging.DEBUG, logger="galaxy.tool_util.patches"):
+        got, unit, states, patched = remove_element_states(tmp_path, content, op)
+    assert got == classification
+    assert (unit.state, unit.detail) == (state, detail)
+    (patch_state,) = states
+    assert (patch_state.state, patch_state.detail) == (state, detail)
+    assert [e.get("value") for e in patched_root(patched).findall(EVERY_ADD)] == left
+    logged = [(r.levelname, r.getMessage()) for r in caplog.records if "patch_probe" in r.getMessage()]
+    where = f"test-patches:patches/{LOCAL_PROBE}"
+    if state == "mismatch":
+        assert patch_state.advisory is not None and patch_state.advisory.code == "revision_mismatch"
+        assert (
+            "WARNING",
+            f"tool patches: _local/patch_probe/1.0+galaxy0 security patch mismatch from {where}: {detail}",
+        ) in logged
+    else:
+        assert patch_state.advisory is None
+        assert [level for level, _ in logged] == ["INFO" if state == "applied" else "DEBUG"]
+
+
+def test_remove_element_selector_count_still_counts_what_a_removal_takes_with_it(probe: XmlToolSource) -> None:
+    # the path selects the sanitizer and the element inside it; removing the sanitizer takes both
+    sanitizer = f"<sanitizer>{LETTERS}</sanitizer>"
+    result = run(probe, remove_op(".//param[@name='label']//*", old=sanitizer))
+    assert (result.state, result.detail) == (MISMATCH, "op 0 selector matched 2 elements before and 0 after")
+
+
+@pytest.mark.parametrize(
+    "path,state,detail",
+    [
+        pytest.param(LABEL_ADD, MISMATCH, "op 0 is not idempotent", id="path_selects_the_added_element"),
+        pytest.param(ONLY_SEMICOLON, APPLIED, None, id="precise_path"),
+    ],
+)
+def test_a_unit_adding_what_its_own_removal_path_selects(
+    tmp_path: Path, path: str, state: str, detail: Optional[str]
+) -> None:
+    tool = write_tool(tmp_path / "remove" / "tool.xml", SEMICOLON_TOOL)
+    result = run(tool, remove_op(path), {"add_element": {"parent": LABEL_VALID, "new": PIPE, "occurrences": 1}})
+    assert (result.state, result.detail) == (state, detail)
+
+
+@pytest.mark.parametrize(
+    "content,security,security_state,compat_state,detail,left",
+    [
+        # once the earlier op removed ";", its path selects the added "|": it no longer reads as removed
+        pytest.param(
+            SEMICOLON_TOOL,
+            remove_op(LABEL_ADD),
+            "applied",
+            "mismatch",
+            "undoes the earlier security unit's op 0: neither",
+            [],
+            id="applied",
+        ),
+        pytest.param(
+            SEMICOLON_TOOL.replace(SEMICOLON, ""),
+            remove_op(LABEL_ADD),
+            "already_applied",
+            "mismatch",
+            "undoes the earlier security unit's op 0: neither",
+            [],
+            id="already_applied",
+        ),
+        pytest.param(SEMICOLON_TOOL, remove_op(ONLY_SEMICOLON), "applied", "applied", None, ["|"], id="precise_path"),
+    ],
+)
+def test_a_later_unit_adding_what_an_earlier_removal_path_selects(
+    tmp_path: Path,
+    content: str,
+    security: Dict[str, Any],
+    security_state: str,
+    compat_state: str,
+    detail: Optional[str],
+    left: List[str],
+) -> None:
+    tool = write_tool(tmp_path / "remove" / "tool.xml", content)
+    add_pipe = {"add_element": {"parent": LABEL_VALID, "new": PIPE, "occurrences": 1}}
+    patched = load_doc(tmp_path, tool, security_and_compat_doc([security], [add_pipe]))
+    states = patch_states(patched)
+    assert [(s.kind, s.state) for s in states] == [("security", security_state), ("compat", compat_state)]
+    assert states[1].detail == detail
+    assert [e.get("value") for e in patched_root(patched).findall(EVERY_ADD)] == left
+
+
 def test_reproducibility_cap_demotes_to_advisory(tmp_path: Path, probe: XmlToolSource) -> None:
     db = load_db(
         write_collection(tmp_path / "c", {LOCAL_PROBE: security_doc(QUOTE_LABEL)}), reproducibility="rejects_inputs"

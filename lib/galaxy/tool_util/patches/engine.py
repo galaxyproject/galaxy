@@ -146,11 +146,20 @@ def _classify_add_element(root: etree._Element, body: AddElement) -> Classificat
 
 
 def _classify_remove_element(root: etree._Element, body: RemoveElement) -> Classification:
-    if any(c is root for c in find(root, body.path)):
+    """POST only when ``path`` selects nothing; PRE when ``occurrences`` of what it selects equal ``old``.
+
+    Any other selection is NEITHER: the tool root, or elements fewer or more of which than ``occurrences`` equal
+    ``old``, such as an edited copy of the element (``<add value=";" preset="x"/>`` for ``<add value=";"/>``). So
+    ``path`` must select only the elements to remove: one that also selects another element classifies as PRE, but
+    once applied it still selects that element, so the op is not idempotent and its unit mismatches. A path that
+    selects nothing reads as removed, even when it never matched the tool.
+    """
+    candidates = find(root, body.path)
+    if any(c is root for c in candidates):
         return NEITHER
-    olds = _canon_matches(root, body.path, body.old)
-    if not olds:
+    if not candidates:
         return POST
+    olds = _canon_matches(root, body.path, body.old)
     return PRE if len(olds) == body.occurrences else NEITHER
 
 
@@ -295,7 +304,8 @@ def undone_detail(root: etree._Element, earlier: Sequence[EarlierUnit]) -> Optio
     """Why ``root`` no longer holds an earlier unit's change, or None when it holds every one.
 
     Each earlier op must still classify as POST. How many elements its selector matches may change: a later unit may
-    add or remove elements the selector also matches, as long as the earlier op still reads as applied.
+    add or remove elements the selector also matches, as long as the earlier op still reads as applied. A remove_element
+    op reads as applied only while its path selects nothing, so a later unit may not add an element its path selects.
     """
     for unit in earlier:
         for i, body in enumerate(unit.bodies):
@@ -329,6 +339,8 @@ def evaluate_unit(tree: ElementTree, bodies: Sequence[OpBody], earlier: Sequence
     before = selector_counts(root, bodies)
     after = selector_counts(work_root, bodies)
     for i, body in enumerate(bodies):
+        # an idempotent removal selects nothing after, so this catches a path that also selected elements inside the
+        # removed ones
         expected = before[i] - body.occurrences if isinstance(body, RemoveElement) else before[i]
         if after[i] != expected:
             return UnitResult(
