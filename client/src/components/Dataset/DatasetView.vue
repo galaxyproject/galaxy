@@ -279,7 +279,7 @@ watch(
             </div>
             <DatasetDisplay v-else :dataset-id="datasetId" :is-binary="isBinaryDataset" @load="iframeLoading = false" />
         </div>
-        <div v-else-if="tab === 'visualize'" class="tab-content-panel">
+        <div v-else-if="tab === 'visualize'" class="tab-content-panel p-1">
             <VisualizationsList :dataset-id="datasetId" />
         </div>
         <div v-else-if="tab === 'explore'" class="tab-content-panel">

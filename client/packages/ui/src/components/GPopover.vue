@@ -822,6 +822,10 @@ defineExpose({
         margin: 0;
     }
 
+    .popover-header::before {
+        display: none;
+    }
+
     // Invisible Tab stops that catch focus leaving either end of an interactive hover popover.
     .g-popover-focus-guard {
         position: absolute;

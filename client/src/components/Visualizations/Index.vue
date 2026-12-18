@@ -1,5 +1,5 @@
 <template>
-    <div>
+    <div class="visualizations-list">
         <DisplayApplications v-if="datasetId" :dataset-id="datasetId" />
         <VisualizationPanel :dataset-id="datasetId" />
     </div>
@@ -13,3 +13,12 @@ defineProps<{
     datasetId: string;
 }>();
 </script>
+
+<style scoped>
+.visualizations-list {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 0;
+}
+</style>

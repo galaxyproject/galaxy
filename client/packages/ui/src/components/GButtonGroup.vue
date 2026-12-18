@@ -43,13 +43,13 @@ const styleClasses = computed(() => {
         }
 
         &:deep(> .g-button:not(:first-child)),
-        &:deep(> :not(.g-button):not(:first-child) .g-button) {
+        &:deep(> :not(.g-button):not(:first-child) .g-button:not(.g-button-group dialog *)) {
             border-top-left-radius: 0;
             border-bottom-left-radius: 0;
         }
 
         &:deep(> .g-button:not(:last-child)),
-        &:deep(> :not(.g-button):not(:last-child) .g-button) {
+        &:deep(> :not(.g-button):not(:last-child) .g-button:not(.g-button-group dialog *)) {
             border-top-right-radius: 0;
             border-bottom-right-radius: 0;
             // Width only: the shorthand would also reset the colour to currentcolor
@@ -58,18 +58,20 @@ const styleClasses = computed(() => {
 
         // Keeps the pressed button's own right border, drawn over the next button's left border
         &:deep(> .g-button.g-pressed:not(:last-child)),
-        &:deep(> :not(.g-button):not(:last-child) .g-button.g-pressed) {
+        &:deep(> :not(.g-button):not(:last-child) .g-button.g-pressed:not(.g-button-group dialog *)) {
             margin-right: -1px;
             border-right-width: 1px;
         }
 
         // A GDropdown renders its own .btn-group, so its outer toggles join the neighbours like a GButton does
-        &:deep(> .btn-group:not(:first-child) > .btn:first-of-type) {
+        &:deep(> .btn-group:not(:first-child) > .btn:first-of-type),
+        &:deep(> :not(.g-button):not(:first-child) .btn-group > .btn:first-of-type:not(.g-button-group dialog *)) {
             border-top-left-radius: 0;
             border-bottom-left-radius: 0;
         }
 
-        &:deep(> .btn-group:not(:last-child) > .btn:last-of-type) {
+        &:deep(> .btn-group:not(:last-child) > .btn:last-of-type),
+        &:deep(> :not(.g-button):not(:last-child) .btn-group > .btn:last-of-type:not(.g-button-group dialog *)) {
             border-top-right-radius: 0;
             border-bottom-right-radius: 0;
             border-right-width: 0;
@@ -80,13 +82,17 @@ const styleClasses = computed(() => {
         flex-direction: column;
 
         &:deep(> .g-button:not(:first-child)),
-        &:deep(> :not(.g-button):not(:first-child) .g-button) {
+        &:deep(> :not(.g-button):not(:first-child) .g-button:not(.g-button-group dialog *)),
+        &:deep(> .btn-group:not(:first-child) > .btn),
+        &:deep(> :not(.g-button):not(:first-child) .btn-group > .btn:not(.g-button-group dialog *)) {
             border-top-left-radius: 0;
             border-top-right-radius: 0;
         }
 
         &:deep(> .g-button:not(:last-child)),
-        &:deep(> :not(.g-button):not(:last-child) .g-button) {
+        &:deep(> :not(.g-button):not(:last-child) .g-button:not(.g-button-group dialog *)),
+        &:deep(> .btn-group:not(:last-child) > .btn),
+        &:deep(> :not(.g-button):not(:last-child) .btn-group > .btn:not(.g-button-group dialog *)) {
             border-bottom-left-radius: 0;
             border-bottom-right-radius: 0;
             border-bottom-width: 0;
@@ -94,7 +100,7 @@ const styleClasses = computed(() => {
 
         // Keeps the pressed button's own bottom border, drawn over the next button's top border
         &:deep(> .g-button.g-pressed:not(:last-child)),
-        &:deep(> :not(.g-button):not(:last-child) .g-button.g-pressed) {
+        &:deep(> :not(.g-button):not(:last-child) .g-button.g-pressed:not(.g-button-group dialog *)) {
             margin-bottom: -1px;
             border-bottom-width: 1px;
         }

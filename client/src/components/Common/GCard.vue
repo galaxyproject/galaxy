@@ -769,36 +769,41 @@ function onKeyDown(event: KeyboardEvent) {
                             ref="actionsElement"
                             class="g-card-header-actions align-items-center d-flex flex-shrink-0"
                             :class="{ 'g-card-header-line': hasHeaderControls }">
-                            <slot v-if="props.showBookmark" name="bookmark">
-                                <GButton
-                                    v-if="!bookmarkLoading"
-                                    :id="getElementId(props.id, props.bookmarked ? 'bookmark-remove' : 'bookmark-add')"
-                                    v-g-tooltip.hover
-                                    class="inline-icon-button"
-                                    transparent
-                                    icon-only
-                                    color="blue"
-                                    :title="props.bookmarked ? 'Remove bookmark' : 'Add to bookmarks'"
-                                    @click="toggleBookmark">
-                                    <FontAwesomeIcon :icon="props.bookmarked ? faStar : farStar" fixed-width />
-                                </GButton>
-                                <GButton
-                                    v-else
-                                    :id="getElementId(props.id, 'bookmark-loading')"
-                                    v-g-tooltip.hover
-                                    class="inline-icon-button"
-                                    transparent
-                                    icon-only
-                                    color="blue"
-                                    :title="localize('Bookmarking...')"
-                                    disabled>
-                                    <FontAwesomeIcon :icon="faSpinner" spin fixed-width />
-                                </GButton>
-                            </slot>
+                            <GButtonGroup v-if="props.showBookmark || (hasExtraActions && !$slots['extra-actions'])">
+                                <slot v-if="props.showBookmark" name="bookmark">
+                                    <GButton
+                                        v-if="!bookmarkLoading"
+                                        :id="
+                                            getElementId(
+                                                props.id,
+                                                props.bookmarked ? 'bookmark-remove' : 'bookmark-add',
+                                            )
+                                        "
+                                        v-g-tooltip.hover
+                                        class="inline-icon-button"
+                                        transparent
+                                        icon-only
+                                        color="blue"
+                                        :title="props.bookmarked ? 'Remove bookmark' : 'Add to bookmarks'"
+                                        @click="toggleBookmark">
+                                        <FontAwesomeIcon :icon="props.bookmarked ? faStar : farStar" fixed-width />
+                                    </GButton>
+                                    <GButton
+                                        v-else
+                                        :id="getElementId(props.id, 'bookmark-loading')"
+                                        v-g-tooltip.hover
+                                        class="inline-icon-button"
+                                        transparent
+                                        icon-only
+                                        color="blue"
+                                        :title="localize('Bookmarking...')"
+                                        disabled>
+                                        <FontAwesomeIcon :icon="faSpinner" spin fixed-width />
+                                    </GButton>
+                                </slot>
 
-                            <slot name="extra-actions">
                                 <GDropdown
-                                    v-if="hasExtraActions"
+                                    v-if="hasExtraActions && !$slots['extra-actions']"
                                     :id="getElementId(props.id, 'extra-actions')"
                                     v-g-tooltip.hover
                                     right
@@ -829,7 +834,9 @@ function onKeyDown(event: KeyboardEvent) {
                                         </GDropdownItem>
                                     </template>
                                 </GDropdown>
-                            </slot>
+                            </GButtonGroup>
+
+                            <slot name="extra-actions" />
                         </div>
                     </div>
 

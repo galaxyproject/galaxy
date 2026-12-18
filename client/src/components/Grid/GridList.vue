@@ -433,10 +433,10 @@ watch(operationMessage, () => {
 </script>
 
 <template>
-    <div :id="gridConfig.id" class="d-flex flex-column overflow-auto">
+    <div :id="gridConfig.id" class="d-flex flex-column overflow-auto p-1">
         <GAlert v-if="!!errorMessage" variant="danger" show>{{ errorMessage }}</GAlert>
         <GAlert v-if="!!operationMessage" :variant="operationStatus" fade show>{{ operationMessage }}</GAlert>
-        <div v-if="!embedded || filterClass" class="grid-header d-flex justify-content-between pb-2 flex-column">
+        <div v-if="!embedded || filterClass" class="grid-header d-flex justify-content-between pt-1 pb-2 flex-column">
             <div v-if="!embedded" class="d-flex">
                 <Heading h1 separator inline size="lg" class="flex-grow-1 m-0" data-description="grid title">
                     <span v-localize>{{ gridConfig.title }}</span>
@@ -651,7 +651,7 @@ watch(operationMessage, () => {
             </div>
         </template>
         <div class="flex-grow-1 h-100" />
-        <div class="grid-footer">
+        <div class="grid-footer pb-1">
             <div v-if="isAvailable" class="d-flex justify-content-between pt-3">
                 <div class="d-flex">
                     <div v-for="(batchOperation, batchIndex) in gridConfig.batch" :key="batchIndex">
@@ -692,11 +692,11 @@ watch(operationMessage, () => {
 
 .grid-footer {
     @extend .grid-sticky;
-    bottom: 0;
+    bottom: -0.25rem;
 }
 .grid-header {
     @extend .grid-sticky;
-    top: 0;
+    top: -0.25rem;
 }
 .grid-sticky {
     left: 0;
