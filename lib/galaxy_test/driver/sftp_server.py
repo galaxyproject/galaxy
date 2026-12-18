@@ -1,4 +1,4 @@
-"""In-process SFTP server mixin for Selenium integration tests.
+"""In-process SFTP server mixin for integration and Selenium tests.
 
 Provides :class:`SFTPServerMixin`, a class-level mixin that manages the full
 lifecycle of a paramiko-backed SFTP server:
@@ -42,6 +42,7 @@ class SFTPServerState:
     port: int
     username: str
     password: str
+    host_key: "paramiko.PKey"
     stop_event: threading.Event
     active_transports: list["paramiko.Transport"]
     srv_sock: socket.socket
@@ -261,6 +262,7 @@ class SFTPServerMixin:
             port=port,
             username=username,
             password=password,
+            host_key=host_key,
             stop_event=stop_event,
             active_transports=active_transports,
             srv_sock=srv_sock,

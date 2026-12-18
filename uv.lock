@@ -2940,7 +2940,7 @@ test = [
 [package.metadata]
 requires-dist = [
     { name = "fs" },
-    { name = "fsspec" },
+    { name = "fsspec", specifier = ">=2026.9.0" },
     { name = "galaxy-util", extras = ["config-template", "template"], editable = "packages/util" },
     { name = "gcsfs", marker = "extra == 'test'" },
     { name = "httpx", marker = "extra == 'test'" },
@@ -4053,7 +4053,7 @@ requires-dist = [
     { name = "fastmcp", specifier = ">=4.0.0" },
     { name = "fissix" },
     { name = "fs" },
-    { name = "fsspec", specifier = ">=2025.7.0" },
+    { name = "fsspec", specifier = ">=2026.9.0" },
     { name = "future", specifier = ">=1.0.0" },
     { name = "gravity", specifier = ">=1.2.3" },
     { name = "gunicorn", specifier = "!=25.1.0" },
