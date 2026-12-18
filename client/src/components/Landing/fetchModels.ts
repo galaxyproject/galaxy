@@ -415,7 +415,8 @@ export function fetchTargetToTable(target: AnyFetchTarget): FetchTable {
 
 /**
  * Throws -- which shows the raw request instead of the table -- for a collection the rebuild after
- * an edit would change. It finds elements by identifier, so unnamed or repeated ones would merge.
+ * an edit would change. It finds elements by identifier, so unnamed or repeated ones would merge, and
+ * it rebuilds only the URL elements the table shows.
  */
 function checkCollectionElements(elements: SupportedElementType[]) {
     const names = new Set<string>();
@@ -427,6 +428,8 @@ function checkCollectionElements(elements: SupportedElementType[]) {
         names.add(name);
         if ("elements" in element) {
             checkCollectionElements(element.elements as SupportedElementType[]);
+        } else if (!("src" in element) || element.src !== "url") {
+            throw Error("A collection with elements the table can't show.");
         }
     }
 }
