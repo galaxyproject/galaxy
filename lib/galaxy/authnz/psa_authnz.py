@@ -380,10 +380,17 @@ class PSAAuthnz(IdentityProvider):
         user_authnz_token.set_extra_data(extra_data)
 
     def refresh(self, trans: "GalaxyWebTransaction", user_authnz_token):
+        refreshed = False
+        if self._refresh_due(user_authnz_token):
+            on_the_fly_config(trans.sa_session)
+            refreshed = self._refresh_locked(trans, user_authnz_token)
+        return refreshed
+
+    def _refresh_due(self, user_authnz_token) -> bool:
         if (
             not user_authnz_token
             or not user_authnz_token.extra_data
-            or "refresh_token" not in user_authnz_token.extra_data
+            or not user_authnz_token.extra_data.get("refresh_token")
         ):
             return False
         # refresh tokens if they reached their half lifetime or are already expired
@@ -391,23 +398,37 @@ class PSAAuthnz(IdentityProvider):
         if not expires:
             log.debug("No `expires` or `expires_in` key found in token extra data, cannot refresh")
             return False
-        if int(user_authnz_token.extra_data["auth_time"]) + int(expires) / 2 <= int(time.time()):
-            on_the_fly_config(trans.sa_session)
-            if self.config["provider"] == "azure":
-                self.refresh_azure(user_authnz_token)
-            else:
-                strategy = Strategy(trans.request, trans.session, Storage, self.config)
-                try:
-                    user_authnz_token.refresh_token(strategy)
-                except HTTPError as error:
-                    if is_rejected_grant(error.response):
-                        raise AuthTokenError(
-                            user_authnz_token.get_backend_instance(strategy),
-                            "The identity provider rejected the refresh token",
-                        ) from error
-                    raise
-            return True
-        return False
+        return int(user_authnz_token.extra_data["auth_time"]) + int(expires) / 2 <= int(time.time())
+
+    def _refresh_locked(self, trans: "GalaxyWebTransaction", user_authnz_token) -> bool:
+        sa_session = trans.sa_session
+        try:
+            locked_token = sa_session.get(
+                UserAuthnzToken, user_authnz_token.id, with_for_update=True, populate_existing=True
+            )
+            refreshed = self._refresh_due(locked_token)
+            if refreshed:
+                self._refresh_provider_token(trans, locked_token)
+        except Exception:
+            sa_session.rollback()
+            raise
+        sa_session.commit()
+        return refreshed
+
+    def _refresh_provider_token(self, trans: "GalaxyWebTransaction", user_authnz_token):
+        if self.config["provider"] == "azure":
+            self.refresh_azure(user_authnz_token)
+        else:
+            strategy = Strategy(trans.request, trans.session, Storage, self.config)
+            try:
+                user_authnz_token.refresh_token(strategy)
+            except HTTPError as error:
+                if is_rejected_grant(error.response):
+                    raise AuthTokenError(
+                        user_authnz_token.get_backend_instance(strategy),
+                        "The identity provider rejected the refresh token",
+                    ) from error
+                raise
 
     def _try_to_locate_token_expiration(self, extra_data):
         return locate_token_expiration(extra_data)
