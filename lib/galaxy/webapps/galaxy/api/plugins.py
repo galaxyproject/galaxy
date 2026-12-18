@@ -166,7 +166,7 @@ class FastAPIPlugins:
             plugin_specs = plugin and plugin.config.get("specs")
             plugin_ai_prompt = plugin_specs and plugin_specs.get("ai_prompt")
             if plugin_ai_prompt:
-                return await self._open_ai_adapter(trans, payload, plugin_ai_prompt, plugin_name)
+                return await self._open_ai_adapter(trans, user, payload, plugin_ai_prompt, plugin_name)
             else:
                 return self._create_error("Selected plugin has no AI prompt.")
         else:
@@ -201,6 +201,7 @@ class FastAPIPlugins:
     async def _open_ai_adapter(
         self,
         trans: SessionRequestContext,
+        user: User,
         payload: ChatCompletionRequest,
         prompt: str,
         plugin_name: str,
@@ -276,6 +277,8 @@ class FastAPIPlugins:
             log.debug("Failed to initialize OpenAI client.", exc_info=e)
             return self._create_error("Failed to initialize OpenAI client.", 500)
 
+        encoded_user_id = trans.security.encode_id(user.id)
+
         # Release the request-scoped DB session and its session slot before the
         # (potentially long) upstream call. All DB work for this request is done;
         # proxying to the AI provider and streaming its response back never touches
@@ -300,6 +303,7 @@ class FastAPIPlugins:
                 tool_choice=payload.tool_choice or omit,
                 tools=tools or omit,
                 top_p=top_p,
+                user=encoded_user_id,
             )
         except APIError as e:
             log.debug("Failed to complete OpenAI request.", exc_info=e)
