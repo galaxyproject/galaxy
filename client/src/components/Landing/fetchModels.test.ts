@@ -397,6 +397,18 @@ describe("fetchModels", () => {
                 },
             ],
             [
+                "list:paired_or_unpaired",
+                {
+                    destination: { type: "hdca" },
+                    collection_type: "list:paired_or_unpaired",
+                    name: "reads",
+                    elements: [
+                        { name: "sample1", elements: [urlElement("forward"), urlElement("reverse")] },
+                        { name: "sample2", elements: [urlElement("unpaired", { deferred: true })] },
+                    ],
+                },
+            ],
+            [
                 "list:paired without a name",
                 {
                     destination: { type: "hdca" },
