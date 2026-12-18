@@ -589,6 +589,9 @@ def _select_which_when(
             explicit_test_value = False
         else:
             explicit_test_value = asbool(explicit_test_value)
+    elif isinstance(test_parameter, SelectParameterModel) and isinstance(explicit_test_value, str):
+        if Version(context.profile) < Version("24.2"):
+            explicit_test_value = _legacy_select_label_to_value(test_parameter, explicit_test_value)
     test_value = validate_explicit_conditional_test_value(test_parameter_name, explicit_test_value)
     if test_value is None:
         # Discriminator omitted: infer the active when from the params the test provides (like
