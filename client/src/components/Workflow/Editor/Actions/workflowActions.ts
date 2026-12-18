@@ -1,3 +1,11 @@
+import { InsertStepAction } from "@/components/Workflow/Editor/Actions/stepActions";
+import { boundingBoxOf } from "@/components/Workflow/Editor/composables/workflowBoundingBox";
+import {
+    type InputReconnectionMap,
+    type OutputReconnectionMap,
+    subworkflowOutputLabel,
+} from "@/components/Workflow/Editor/modules/convertOpenConnections";
+import type { PartialWorkflow } from "@/components/Workflow/Editor/modules/extractSubworkflow";
 import { LazyUndoRedoAction, UndoRedoAction, type UndoRedoStore } from "@/stores/undoRedoStore";
 import { useConnectionStore } from "@/stores/workflowConnectionStore";
 import {
@@ -7,7 +15,8 @@ import {
 } from "@/stores/workflowEditorCommentStore";
 import { useWorkflowStateStore, type WorkflowStateStore } from "@/stores/workflowEditorStateStore";
 import { type Step, useWorkflowStepStore, type WorkflowStepStore } from "@/stores/workflowStepStore";
-import { ensureDefined } from "@/utils/assertions";
+import type { Connection, InputTerminal, OutputTerminal } from "@/stores/workflowStoreTypes";
+import { assertDefined, ensureDefined } from "@/utils/assertions";
 import { cloneRaw } from "@/utils/toRawDeep";
 
 import type { defaultPosition } from "../composables/useDefaultStepPosition";
@@ -383,15 +392,24 @@ export class RemoveFromSelectionAction extends ModifySelectionAction {
     }
 }
 
+/** Steps and comments an action works on, when not the current selection */
+export interface SelectionIds {
+    steps: number[];
+    comments: number[];
+}
+
 export class DuplicateSelectionAction extends CopyIntoWorkflowAction {
     /** `uniqueLabels: false` keeps the original labels, for restoring the same steps rather than copying them */
-    constructor(workflowId: string, { uniqueLabels = true }: { uniqueLabels?: boolean } = {}) {
+    constructor(
+        workflowId: string,
+        { uniqueLabels = true, selection }: { uniqueLabels?: boolean; selection?: SelectionIds } = {},
+    ) {
         const stateStore = useWorkflowStateStore(workflowId);
         const commentStore = useWorkflowCommentStore(workflowId);
         const stepStore = useWorkflowStepStore(workflowId);
 
-        const commentIds = [...commentStore.multiSelectedCommentIds];
-        const stepIds = [...stateStore.multiSelectedStepIds];
+        const commentIds = selection?.comments ?? [...commentStore.multiSelectedCommentIds];
+        const stepIds = selection?.steps ?? [...stateStore.multiSelectedStepIds];
 
         const comments = commentIds.map((id) =>
             cloneRaw(ensureDefined(commentStore.commentsRecord[id])),
@@ -417,14 +435,14 @@ export class DeleteSelectionAction extends UndoRedoAction {
     connectionStore;
     storedConnections;
 
-    constructor(workflowId: string) {
+    constructor(workflowId: string, selection?: SelectionIds) {
         super();
 
         this.stateStore = useWorkflowStateStore(workflowId);
         this.connectionStore = useConnectionStore(workflowId);
 
         // undo restores these exact steps, so they keep their labels
-        this.storedSelectionAction = new DuplicateSelectionAction(workflowId, { uniqueLabels: false });
+        this.storedSelectionAction = new DuplicateSelectionAction(workflowId, { uniqueLabels: false, selection });
         this.storedSelectionAction.position = { top: 0, left: 0 };
         this.storedSelectionAction.loadWorkflowOptions = {
             appendData: true,
@@ -473,5 +491,195 @@ export class DeleteSelectionAction extends UndoRedoAction {
     undo() {
         this.storedSelectionAction.redo();
         this.storedConnections.forEach((connection) => this.connectionStore.addConnection(cloneRaw(connection)));
+    }
+}
+
+/** A sub-workflow already stored on the server, and the module data for its step in the parent */
+export interface CreatedSubworkflow {
+    workflow: { name: string; latest_workflow_id: string };
+    module: Pick<Step, "tool_state" | "inputs" | "outputs" | "config_form">;
+}
+
+export class ExtractSubworkflowAction extends UndoRedoAction {
+    // hardcoded offset to improve look of final position
+    subworkflowPositionOffset = {
+        left: 100,
+        top: 80,
+    };
+
+    deleteSelectionSubAction?: DeleteSelectionAction;
+    insertSubworkflowSubAction?: InsertStepAction;
+
+    get name() {
+        return `move selection into sub-workflow "${this.partialWorkflow.name}"`;
+    }
+
+    stateStore;
+    stepStore;
+    commentStore;
+    connectionStore;
+
+    inputReconnectionMap: InputReconnectionMap;
+    outputReconnectionMap: OutputReconnectionMap;
+    partialWorkflow: PartialWorkflow;
+    /** the steps and comments replaced by the sub-workflow step */
+    movedIds: SelectionIds;
+    /** the stored sub-workflow and its module, fetched before the move so it applies all at once */
+    subworkflow: CreatedSubworkflow;
+
+    constructor(
+        partialWorkflow: PartialWorkflow,
+        inputReconnectionMap: InputReconnectionMap,
+        outputReconnectionMap: OutputReconnectionMap,
+        movedIds: SelectionIds,
+        subworkflow: CreatedSubworkflow,
+    ) {
+        super();
+
+        this.partialWorkflow = partialWorkflow;
+        this.movedIds = movedIds;
+        this.subworkflow = subworkflow;
+
+        this.inputReconnectionMap = inputReconnectionMap;
+        this.outputReconnectionMap = outputReconnectionMap;
+
+        this.stateStore = useWorkflowStateStore(partialWorkflow.id);
+        this.stepStore = useWorkflowStepStore(partialWorkflow.id);
+        this.commentStore = useWorkflowCommentStore(partialWorkflow.id);
+        this.connectionStore = useConnectionStore(partialWorkflow.id);
+    }
+
+    reconnect() {
+        const stepId = this.insertSubworkflowSubAction?.stepId;
+        const inputReconnectionMap = this.inputReconnectionMap;
+        const outputReconnectionMap = this.outputReconnectionMap;
+
+        assertDefined(stepId);
+
+        // reconnect inputs
+
+        // Labels are read now, so renames made in the review are picked up
+        const inputConnections = inputReconnectionMap.map(({ stepId: inputStepId, connection }) => {
+            const input: InputTerminal = {
+                connectorType: "input",
+                name: ensureDefined(this.partialWorkflow.steps[inputStepId]?.label),
+                stepId,
+            };
+
+            const output: OutputTerminal = {
+                connectorType: "output",
+                name: connection.output_name,
+                stepId: connection.id,
+            };
+
+            return {
+                input,
+                output,
+            } as Connection;
+        });
+
+        inputConnections.forEach((connection) => {
+            this.connectionStore.addConnection(connection);
+        });
+
+        // reconnect outputs
+
+        const outputConnections = outputReconnectionMap.map(
+            ({ stepId: movedStepId, internalOutputName, name, nodeId }) => {
+                const input: InputTerminal = {
+                    connectorType: "input",
+                    name,
+                    stepId: nodeId,
+                };
+
+                const output: OutputTerminal = {
+                    connectorType: "output",
+                    name: subworkflowOutputLabel(this.partialWorkflow.steps, movedStepId, internalOutputName),
+                    stepId,
+                };
+
+                return {
+                    input,
+                    output,
+                } as Connection;
+            },
+        );
+
+        outputConnections.forEach((connection) => {
+            this.connectionStore.addConnection(connection);
+        });
+    }
+
+    run() {
+        const { steps: stepIds, comments: commentIds } = this.movedIds;
+        const { workflow, module } = this.subworkflow;
+
+        const aabb = boundingBoxOf(
+            stepIds.map((id) => ensureDefined(this.stepStore.getStep(id))),
+            commentIds.map((id) => ensureDefined(this.commentStore.commentsRecord[id])),
+            this.stateStore.stepPosition,
+        );
+
+        // subworkflow outputs are named by their label in the partial workflow, which a rename in the review may
+        // have changed; the parent keeps its own label, so whatever refers to it keeps working
+        const parentWorkflowOutputs = stepIds.flatMap((id) =>
+            (this.stepStore.getStep(id)?.workflow_outputs ?? []).flatMap(({ label, output_name }) => {
+                if (!label) {
+                    return [];
+                }
+                const subworkflowOutputs = this.partialWorkflow.steps[id]?.workflow_outputs;
+                const subworkflowOutput = subworkflowOutputs?.find((output) => output.output_name === output_name);
+                return [{ output_name: subworkflowOutput?.label ?? label, label }];
+            }),
+        );
+
+        this.deleteSelectionSubAction = new DeleteSelectionAction(this.partialWorkflow.id, this.movedIds);
+        this.insertSubworkflowSubAction = new InsertStepAction(this.stepStore, this.stateStore, {
+            contentId: workflow.latest_workflow_id,
+            name: workflow.name,
+            type: "subworkflow",
+            position: {
+                top: aabb.y + aabb.height / 2.0 - this.subworkflowPositionOffset.top,
+                left: aabb.x + aabb.width / 2.0 - this.subworkflowPositionOffset.left,
+            },
+        });
+
+        this.deleteSelectionSubAction.run();
+        this.insertSubworkflowSubAction.run();
+        const stepData = this.insertSubworkflowSubAction.getNewStepData();
+
+        const updatedStep = {
+            ...stepData,
+            tool_state: module.tool_state,
+            inputs: module.inputs,
+            outputs: module.outputs,
+            config_form: module.config_form,
+            workflow_outputs: parentWorkflowOutputs,
+        };
+
+        this.stepStore.updateStep(updatedStep);
+        this.insertSubworkflowSubAction.updateStepData = updatedStep;
+        this.stateStore.activeNodeId = stepData.id;
+
+        this.reconnect();
+    }
+
+    undo() {
+        assertDefined(this.insertSubworkflowSubAction);
+        assertDefined(this.deleteSelectionSubAction);
+
+        this.insertSubworkflowSubAction.undo();
+        this.deleteSelectionSubAction.undo();
+    }
+
+    redo() {
+        assertDefined(this.insertSubworkflowSubAction);
+        assertDefined(this.deleteSelectionSubAction);
+
+        // same order as `run`: the subworkflow step may reuse the id of a deleted selected step
+        this.deleteSelectionSubAction.redo();
+        this.insertSubworkflowSubAction.redo();
+
+        this.reconnect();
     }
 }

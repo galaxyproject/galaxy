@@ -6,7 +6,7 @@ import { useWorkflowStateStore } from "@/stores/workflowEditorStateStore";
 import { useWorkflowStepStore } from "@/stores/workflowStepStore";
 
 import { createTestStep } from "../test_fixtures";
-import { fromSimple } from "./model";
+import { fromSimple, toSimple } from "./model";
 
 type Workflow = Parameters<typeof fromSimple>[1];
 
@@ -55,5 +55,29 @@ describe("fromSimple without positions", () => {
         await fromSimple("wf-laid", workflow([]));
         expect(useWorkflowStateStore("wf-laid").needsInitialLayout).toBe(false);
         expect(useWorkflowStepStore("wf-laid").steps[1]?.position).toEqual({ left: 200, top: 100 });
+    });
+});
+
+describe("toSimple frame resolution", () => {
+    beforeEach(() => {
+        setActivePinia(createPinia());
+    });
+
+    async function countCommentMutations(id: string, resolveFrames?: boolean) {
+        const loaded = workflow([]);
+        await fromSimple(id, loaded);
+        let mutations = 0;
+        useWorkflowCommentStore(id).$subscribe(() => mutations++, { flush: "sync" });
+        const full = loaded as Parameters<typeof toSimple>[1]; // type expected by toSimple
+        toSimple(id, full, resolveFrames === undefined ? undefined : { resolveFrames });
+        return mutations;
+    }
+
+    it("resolves frame children in the editor's comment store by default", async () => {
+        expect(await countCommentMutations("wf-save")).toBeGreaterThan(0);
+    });
+
+    it("leaves the editor's comment store untouched without frame resolution", async () => {
+        expect(await countCommentMutations("wf-partial", false)).toBe(0);
     });
 });

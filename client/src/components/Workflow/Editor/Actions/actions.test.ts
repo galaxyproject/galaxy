@@ -8,6 +8,7 @@ import { useWorkflowCommentStore } from "@/stores/workflowEditorCommentStore";
 import { useWorkflowStateStore } from "@/stores/workflowEditorStateStore";
 import { useWorkflowStepStore } from "@/stores/workflowStepStore";
 
+import type { PartialWorkflow } from "../modules/extractSubworkflow";
 import { fromSimple, type Workflow } from "../modules/model";
 import {
     AddCommentAction,
@@ -35,8 +36,10 @@ import {
     AddToSelectionAction,
     ClearSelectionAction,
     CopyIntoWorkflowAction,
+    type CreatedSubworkflow,
     DeleteSelectionAction,
     DuplicateSelectionAction,
+    ExtractSubworkflowAction,
     LazyMoveMultipleAction,
     LazySetValueAction,
     RemoveFromSelectionAction,
@@ -244,6 +247,81 @@ describe("Workflow Undo Redo Actions", () => {
                 undoRedoStore.undo();
                 expect(stepStore.steps[step.id]?.label).toBe("my_label");
             }
+        });
+
+        describe("ExtractSubworkflowAction", () => {
+            const partialWorkflow = (): PartialWorkflow => ({
+                comments: [],
+                steps: {},
+                name: "Sub",
+                id: workflowId,
+                annotation: "",
+            });
+
+            type SubworkflowModule = CreatedSubworkflow["module"];
+            const emptyModule: SubworkflowModule = { tool_state: {}, inputs: [], outputs: [], config_form: {} };
+
+            function applyExtract(moved = partialWorkflow(), module = emptyModule) {
+                const subworkflow = { workflow: { name: "Sub", latest_workflow_id: "sub-id" }, module };
+                const action = new ExtractSubworkflowAction(moved, [], [], { steps: [2], comments: [] }, subworkflow);
+                undoRedoStore.applyAction(action);
+                return action;
+            }
+
+            beforeEach(() => {
+                addStep();
+                addStep();
+                // the highest id, so the subworkflow step reuses it once the selection is deleted
+                stateStore.setStepMultiSelected(2, true);
+            });
+
+            it("undoes and redoes when the subworkflow reuses a deleted step's id", () => {
+                const before = getWorkflowSnapshot(workflow);
+
+                applyExtract();
+                expect(stepStore.steps[2]?.type).toBe("subworkflow");
+                const after = getWorkflowSnapshot(workflow);
+
+                undoRedoStore.undo();
+                expect(getWorkflowSnapshot(workflow)).toEqual(before);
+                undoRedoStore.redo();
+                expect(getWorkflowSnapshot(workflow)).toEqual(after);
+            });
+
+            it("keeps the parent's workflow outputs of moved steps on the subworkflow step", () => {
+                stepStore.updateStep({
+                    ...stepStore.steps[2]!,
+                    workflow_outputs: [{ output_name: "out_file1", label: "final" }],
+                });
+                const module = { ...emptyModule, outputs: [{ name: "final", extensions: ["input"], optional: false }] };
+
+                applyExtract(partialWorkflow(), module);
+                expect(stepStore.steps[2]?.workflow_outputs).toEqual([{ output_name: "final", label: "final" }]);
+
+                undoRedoStore.undo();
+                undoRedoStore.redo();
+                expect(stepStore.steps[2]?.workflow_outputs).toEqual([{ output_name: "final", label: "final" }]);
+            });
+
+            it("keeps the parent's label for an output renamed in the review", () => {
+                const parentStep = {
+                    ...stepStore.steps[2]!,
+                    workflow_outputs: [{ output_name: "out_file1", label: "final" }],
+                };
+                stepStore.updateStep(parentStep);
+                const module = {
+                    ...emptyModule,
+                    outputs: [{ name: "renamed", extensions: ["input"], optional: false }],
+                };
+                const renamedInReview = {
+                    ...partialWorkflow(),
+                    steps: { 2: { ...parentStep, workflow_outputs: [{ output_name: "out_file1", label: "renamed" }] } },
+                };
+
+                applyExtract(renamedInReview, module);
+
+                expect(stepStore.steps[2]?.workflow_outputs).toEqual([{ output_name: "renamed", label: "final" }]);
+            });
         });
     });
 
