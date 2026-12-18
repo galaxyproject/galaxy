@@ -53,6 +53,20 @@ def test_chained_dynamic_mapping():
     assert mapper.job_config.rule_response == "final_destination"
 
 
+def test_rule_built_destination_is_marked_generated():
+    mapper = __mapper(__dynamic_destination(dict(function="generated_destination")))
+    destination = mapper.get_job_destination({})
+    assert destination.id == "local_runner"
+    assert destination.generated
+
+
+def test_rule_named_config_destination_is_not_marked_generated():
+    mapper = __mapper(__dynamic_destination(dict(function="upload")))
+    destination = mapper.get_job_destination({})
+    assert destination is DYNAMICALLY_GENERATED_DESTINATION
+    assert not destination.generated
+
+
 def test_dynamic_mapping_priorities():
     mapper = __mapper(__dynamic_destination(dict(function="tophat")))
     assert mapper.get_job_destination({}) is DYNAMICALLY_GENERATED_DESTINATION
