@@ -15,6 +15,7 @@ from galaxy.exceptions import (
     InconsistentDatabase,
     ObjectNotFound,
 )
+from galaxy.managers.citations import CitationsManager
 from galaxy.managers.context import (
     ProvidesAppContext,
     ProvidesHistoryContext,
@@ -25,6 +26,7 @@ from galaxy.managers.histories import HistoryManager
 from galaxy.managers.jobs import (
     fetch_job_states,
     get_job_metrics_for_invocation,
+    get_tool_jobs_for_invocation,
     invocation_job_source_iter,
     summarize_metrics,
 )
@@ -38,6 +40,7 @@ from galaxy.model import (
     WorkflowRequestInputParameter,
 )
 from galaxy.schema import PdfDocumentType
+from galaxy.schema.citations import CitationItem
 from galaxy.schema.fields import DecodedDatabaseIdField
 from galaxy.schema.invocation import (
     CreateInvocationFromStore,
@@ -92,12 +95,14 @@ class InvocationsService(ServiceBase, ConsumesModelStores):
         workflows_manager: WorkflowsManager,
         short_term_storage_allocator: ShortTermStorageAllocator,
         export_tracker: StoreExportTracker,
+        citations_manager: CitationsManager,
     ):
         super().__init__(security=security)
         self._histories_manager = histories_manager
         self._workflows_manager = workflows_manager
         self.short_term_storage_allocator = short_term_storage_allocator
         self._export_tracker = export_tracker
+        self._citations_manager = citations_manager
 
     def index(
         self,
@@ -218,6 +223,15 @@ class InvocationsService(ServiceBase, ConsumesModelStores):
             metrics_dict["step_index"] = step_index
             metrics_dict["step_label"] = step_label
         return metrics_dict_list
+
+    def citations(self, trans: ProvidesUserContext, invocation_id: DecodedDatabaseIdField) -> list[CitationItem]:
+        """
+        Return all the references for the tools used by the invocation.
+        """
+        invocation = self.get_invocation(trans, invocation_id)
+        jobs = get_tool_jobs_for_invocation(trans.sa_session, invocation.id)
+        citations, errors = self._citations_manager.citations_for_jobs(jobs, trans.user)
+        return [citation.to_dict("bibtex") for citation in citations] + errors
 
     def update_invocation_step(self, trans: ProvidesHistoryContext, step_id, action) -> InvocationStep:
         wfi_step = self._workflows_manager.update_invocation_step(trans, step_id, action)

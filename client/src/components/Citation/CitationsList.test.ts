@@ -8,8 +8,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { setMockConfig } from "@/composables/__mocks__/config";
 import { sanitizeHtml } from "@/directives/sanitizeHtml";
 
+import { getCitations } from "./services";
+
 import CitationItem from "./CitationItem.vue";
 import MountTarget from "./CitationsList.vue";
+import GAlert from "@/components/BaseComponents/GAlert.vue";
+import BreadcrumbHeading from "@/components/Common/BreadcrumbHeading.vue";
 
 const localVue = getLocalVue(true);
 
@@ -45,7 +49,7 @@ setupMockHistoryBreadcrumbs();
 describe("CitationsList", () => {
     let wrapper: VueWrapper;
 
-    beforeEach(async () => {
+    async function mountCitationsList(source: string) {
         const pinia = createTestingPinia({ createSpy: vi.fn });
 
         const router = createTestRouter();
@@ -54,7 +58,7 @@ describe("CitationsList", () => {
         wrapper = mount(MountTarget as object, {
             props: {
                 id: "test-id",
-                source: "histories",
+                source,
             },
             global: localVue,
             pinia,
@@ -62,6 +66,10 @@ describe("CitationsList", () => {
         });
 
         await flushPromises();
+    }
+
+    beforeEach(async () => {
+        await mountCitationsList("histories");
     });
 
     it("renders the config Galaxy citation and any fetched citations", () => {
@@ -87,5 +95,58 @@ describe("CitationsList", () => {
         const message = 'Please <a href="https://galaxyproject.org/citing-galaxy">cite Galaxy</a>.';
         expect(vi.mocked(sanitizeHtml).mock.calls.map(([html]) => html)).not.toContain(message);
         expect(wrapper.find(".infomessage div").element.innerHTML).toBe(message);
+    });
+
+    it("leads back to the history only from the references of a history", async () => {
+        expect(wrapper.findComponent(BreadcrumbHeading).exists()).toBe(true);
+
+        await mountCitationsList("invocations");
+        expect(getCitations).toHaveBeenLastCalledWith("invocations", "test-id");
+        expect(wrapper.findComponent(BreadcrumbHeading).exists()).toBe(false);
+        expect(wrapper.find(".infomessage").exists()).toBe(true);
+        expect(wrapper.findAllComponents(CitationItem).length).toBe(2);
+    });
+
+    it("shows why the references failed to load, instead of an incomplete list", async () => {
+        vi.mocked(getCitations).mockRejectedValueOnce(new Error("Galaxy is down"));
+        await mountCitationsList("invocations");
+
+        expect(wrapper.findComponent(GAlert).text()).toContain("Failed to load the references: Galaxy is down");
+        expect(wrapper.find(".citation-card").exists()).toBe(false);
+    });
+
+    it("says it is updating the references, and only fetches them again once no more are expected", async () => {
+        await mountCitationsList("invocations");
+        vi.mocked(getCitations).mockClear();
+        await wrapper.setProps({ updating: true });
+        expect(getCitations).not.toHaveBeenCalled();
+
+        let finishFetch = (_result: Awaited<ReturnType<typeof getCitations>>) => {};
+        vi.mocked(getCitations).mockReturnValueOnce(new Promise((resolve) => (finishFetch = resolve)));
+        await wrapper.setProps({ updating: false });
+        expect(getCitations).toHaveBeenCalledTimes(1);
+        expect(wrapper.findComponent(GAlert).text()).toContain("Updating references");
+        expect(wrapper.findAllComponents(CitationItem).length).toBe(2);
+
+        finishFetch({ citations: [], warnings: [] });
+        await flushPromises();
+        expect(wrapper.findComponent(GAlert).exists()).toBe(false);
+        expect(wrapper.findAllComponents(CitationItem).length).toBe(1);
+    });
+
+    it("keeps the loaded references if fetching them again fails", async () => {
+        await mountCitationsList("invocations");
+        await wrapper.setProps({ updating: true });
+        vi.mocked(getCitations).mockRejectedValueOnce(new Error("Galaxy is down"));
+        await wrapper.setProps({ updating: false });
+        await flushPromises();
+        expect(wrapper.findComponent(GAlert).text()).toContain("Failed to update the references");
+        expect(wrapper.findAllComponents(CitationItem).length).toBe(2);
+
+        await wrapper.setProps({ updating: true });
+        await wrapper.setProps({ updating: false });
+        await flushPromises();
+        expect(wrapper.findComponent(GAlert).exists()).toBe(false);
+        expect(wrapper.findAllComponents(CitationItem).length).toBe(2);
     });
 });
