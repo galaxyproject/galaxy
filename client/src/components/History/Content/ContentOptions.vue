@@ -48,9 +48,14 @@ const entryPointStore = useEntryPointStore();
 const errorMessage = ref("");
 const deleteCollectionMenu: Ref<InstanceType<typeof GDropdown> | null> = ref(null);
 
-const editButtonTitle = computed(() => (editDisabled.value ? "This dataset is not yet editable." : "Edit attributes"));
+// A dataset's name and info can be edited while its job runs; a collection's edits change its datasets' metadata.
+const DATASET_EDIT_DISABLED_STATES = ["discarded", "upload"];
+const COLLECTION_EDIT_DISABLED_STATES = [...DATASET_EDIT_DISABLED_STATES, "new", "queued", "running", "waiting"];
 const editDisabled = computed(() =>
-    ["discarded", "new", "upload", "queued", "running", "waiting"].includes(props.state),
+    (props.isDataset ? DATASET_EDIT_DISABLED_STATES : COLLECTION_EDIT_DISABLED_STATES).includes(props.state),
+);
+const editButtonTitle = computed(() =>
+    editDisabled.value ? `This ${props.isDataset ? "dataset" : "collection"} is not yet editable.` : "Edit attributes",
 );
 const editUrl = computed(() => prependPath(props.itemUrls.edit));
 const displayUrl = computed(() => (props.itemUrls.display ? prependPath(props.itemUrls.display) : undefined));

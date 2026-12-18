@@ -1,7 +1,11 @@
 import random
 
 import pytest
-from sqlalchemy import inspect
+from sqlalchemy import (
+    inspect,
+    select,
+    update,
+)
 
 from galaxy import model as m
 from galaxy.model.unittest_utils.db_helpers import get_hdca_by_name
@@ -426,6 +430,45 @@ def test_ok_to_edit_metadata_paused_job_locks_only_outputs(session, make_hda, ma
     assert hda.ok_to_edit_metadata() is editable
 
 
+@pytest.mark.parametrize("external_id", ["4242", None])
+@pytest.mark.parametrize("job_state", list(m.Job.states))
+def test_job_locks_metadata_in_python_as_in_sql(session, make_job, job_state, external_id):
+    job = make_job()
+    job.state = job_state
+    job.job_runner_external_id = external_id
+    session.commit()
+
+    locks_in_sql = session.scalar(select(m.Job.locks_metadata_clause()).where(m.Job.id == job.id))
+
+    assert job.locks_metadata() is locks_in_sql
+
+
+def test_outputs_of_jobs_reading_lists_running_jobs_in_the_dataset_history(session, make_hda, make_history, make_job):
+    history = make_history()
+    hda = make_hda(history=history, create_dataset=True, sa_session=session)
+    outputs = {}
+    for name, job_state, output_state, job_history in [
+        ("running", m.Job.states.RUNNING, m.Dataset.states.RUNNING, history),
+        ("paused", m.Job.states.PAUSED, m.Dataset.states.PAUSED, history),
+        ("cancelled", m.Job.states.DELETING, m.Dataset.states.DISCARDED, history),
+        ("deleted with its invocation", m.Job.states.DELETING, m.Dataset.states.RUNNING, history),
+        ("in another history", m.Job.states.RUNNING, m.Dataset.states.RUNNING, make_history()),
+    ]:
+        job = make_job()
+        job.history, job.state = job_history, job_state
+        job.add_input_dataset("input", hda)
+        outputs[name] = make_hda(history=job_history, create_dataset=True, sa_session=session)
+        outputs[name].state = output_state
+        job.add_output_dataset("output", outputs[name])
+    session.commit()
+
+    # Paused jobs read the dataset only once resumed, and a cancelled job's outputs are discarded, so it can be
+    # edited meanwhile. A job deleted with its workflow invocation keeps its outputs and may still finish.
+    assert sorted(hda.outputs_of_jobs_reading()) == sorted(
+        [outputs["running"].id, outputs["deleted with its invocation"].id]
+    )
+
+
 @pytest.mark.parametrize("output_type", ["hda", "ldda"])
 @pytest.mark.parametrize("copy_type", ["hda", "ldda"])
 def test_ok_to_edit_metadata_copy_of_running_output_is_locked(
@@ -462,11 +505,19 @@ def test_ok_to_edit_metadata_copy_of_running_input_is_editable(session, make_hda
 
 @pytest.mark.parametrize("parent_type", ["hda", "ldda"])
 @pytest.mark.parametrize(
-    "job_state, editable",
-    [(m.Job.states.RUNNING, False), (m.Job.states.PAUSED, False), (m.Job.states.OK, True)],
+    "job_state, output_state, editable",
+    [
+        (m.Job.states.RUNNING, m.Dataset.states.RUNNING, False),
+        (m.Job.states.PAUSED, m.Dataset.states.PAUSED, False),
+        (m.Job.states.OK, m.Dataset.states.OK, True),
+        # Cancelled by the user
+        (m.Job.states.DELETING, m.Dataset.states.DISCARDED, True),
+        # Deleted with its workflow invocation, so it keeps its outputs and may still finish
+        (m.Job.states.DELETING, m.Dataset.states.RUNNING, False),
+    ],
 )
 def test_ok_to_edit_metadata_conversion_read_by_job(
-    session, make_hda, make_ldda, make_job, parent_type, job_state, editable
+    session, make_hda, make_ldda, make_job, parent_type, job_state, output_state, editable
 ):
     make_parent = {"hda": make_hda, "ldda": make_ldda}[parent_type]
     parent = make_parent(create_dataset=True, sa_session=session)
@@ -475,6 +526,9 @@ def test_ok_to_edit_metadata_conversion_read_by_job(
     job = make_job()
     job.state = job_state
     job.add_input_dataset("input", converted)
+    output = make_hda(create_dataset=True, sa_session=session)
+    output.state = output_state
+    job.add_output_dataset("output", output)
     session.commit()
 
     assert parent.ok_to_edit_metadata() is editable
@@ -508,3 +562,208 @@ def test_ok_to_edit_metadata_ldda_in_use(session, make_ldda, make_job, add_assoc
     session.commit()
 
     assert ldda.ok_to_edit_metadata()
+
+
+PAUSE_MESSAGE = "Execution of this dataset's job is paused"
+
+
+def test_job_info_follows_the_info_of_outputs_and_copies(session, make_job, make_history, make_hda, make_ldda):
+    job = make_job()
+    output = make_hda(history=make_history(), create_dataset=True, sa_session=session, info="my info")
+    job.add_output_dataset("out_file1", output)
+    library_output = make_ldda(create_dataset=True, sa_session=session)
+    job.add_output_library_dataset("out_file2", library_output)
+    copy = output.copy()
+    copy.info = "info of the copy"
+
+    job.show_info(PAUSE_MESSAGE)
+
+    assert (job.info, output.info, library_output.info, copy.info) == (
+        PAUSE_MESSAGE,
+        f"my info\n{PAUSE_MESSAGE}",
+        PAUSE_MESSAGE,
+        f"info of the copy\n{PAUSE_MESSAGE}",
+    )
+
+
+def test_job_info_follows_info_edited_since_the_output_was_loaded(session, make_job, make_history, make_hda):
+    job = make_job()
+    output = make_hda(history=make_history(), create_dataset=True, sa_session=session, info="info at load")
+    job.add_output_dataset("out_file1", output)
+    session.commit()
+    assert output.info == "info at load"
+    # Edited by another request
+    session.execute(
+        update(m.HistoryDatasetAssociation)
+        .where(m.HistoryDatasetAssociation.id == output.id)
+        .values(info="my info")
+        .execution_options(synchronize_session=False)
+    )
+
+    job.show_info(PAUSE_MESSAGE)
+
+    assert output.info == f"my info\n{PAUSE_MESSAGE}"
+
+
+def test_job_info_replaces_the_previous_job_info_on_outputs(session, make_job, make_history, make_hda):
+    job = make_job()
+    output = make_hda(history=make_history(), create_dataset=True, sa_session=session, info="my info")
+    job.add_output_dataset("out_file1", output)
+    job.show_info("Resubmitted because the job ran out of memory.")
+
+    job.show_info("Resubmitted because the job ran out of time.")
+
+    assert output.info == "my info\nResubmitted because the job ran out of time."
+
+
+def test_resume_removes_the_pause_message_and_keeps_edited_info(session, make_job, make_history, make_hda, make_ldda):
+    job = make_job()
+    output = make_hda(history=make_history(), create_dataset=True, sa_session=session)
+    job.add_output_dataset("out_file1", output)
+    library_output = make_ldda(create_dataset=True, sa_session=session)
+    job.add_output_library_dataset("out_file2", library_output)
+    copy = output.copy()
+    job.show_info(PAUSE_MESSAGE)
+    job.state = m.Job.states.PAUSED
+    output.state = m.Dataset.states.PAUSED
+    # Edited while the job was paused
+    output.info = f"my info\n{PAUSE_MESSAGE}"
+
+    job.resume()
+
+    assert (job.state, job.info, output.info, library_output.info, copy.info) == (
+        m.Job.states.NEW,
+        None,
+        "my info",
+        None,
+        None,
+    )
+
+
+LONG_INFO = "x" * 220
+
+
+@pytest.mark.parametrize(
+    "info, message, shown, cleared",
+    [
+        pytest.param("my info\n", PAUSE_MESSAGE, f"my info\n{PAUSE_MESSAGE}", "my info", id="trailing newline"),
+        pytest.param(LONG_INFO, PAUSE_MESSAGE, LONG_INFO, LONG_INFO, id="message not fitting after the info"),
+        pytest.param("y" * 255, PAUSE_MESSAGE, "y" * 255, "y" * 255, id="info filling the column"),
+        pytest.param(None, "z" * 300, "z" * 255, None, id="message longer than the column"),
+    ],
+)
+def test_job_info_shown_and_cleared_within_the_info_column(
+    session, make_job, make_history, make_hda, info, message, shown, cleared
+):
+    job = make_job()
+    output = make_hda(history=make_history(), create_dataset=True, sa_session=session, info=info)
+    job.add_output_dataset("out_file1", output)
+
+    job.show_info(message)
+    session.commit()
+    session.refresh(output)
+    info_shown = output.info
+    job.clear_info()
+    session.commit()
+    session.refresh(output)
+
+    assert (info_shown, output.info) == (shown, cleared)
+
+
+def test_clearing_job_info_keeps_text_added_after_it(session, make_job, make_history, make_hda):
+    job = make_job()
+    output = make_hda(history=make_history(), create_dataset=True, sa_session=session, info="my info")
+    job.add_output_dataset("out_file1", output)
+    job.show_info(PAUSE_MESSAGE)
+    output.info = f"my info\n{PAUSE_MESSAGE}\nmore info"
+
+    job.clear_info()
+
+    assert output.info == f"my info\n{PAUSE_MESSAGE}\nmore info"
+
+
+def _loaded_paused_job_and_dependent(session, make_job, make_history, make_hda):
+    """Return a paused job, its output, a paused job reading it and that job's output, all loaded as paused."""
+    history = make_history()
+    root, dependent = make_job(), make_job()
+    root_output = make_hda(history=history, create_dataset=True, sa_session=session)
+    root.add_output_dataset("out_file1", root_output)
+    dependent.add_input_dataset("input1", root_output)
+    dependent_output = make_hda(history=history, create_dataset=True, sa_session=session)
+    dependent.add_output_dataset("out_file1", dependent_output)
+    root.state = dependent.state = m.Job.states.PAUSED
+    root_output.state = dependent_output.state = m.Dataset.states.PAUSED
+    session.commit()
+    assert {root.state, dependent.state, root_output.state, dependent_output.state} == {m.Job.states.PAUSED}
+    return root, dependent, dependent_output
+
+
+def _set_state_behind_the_session(session, model, row_id, state):
+    session.execute(
+        update(model).where(model.id == row_id).values(state=state).execution_options(synchronize_session=False)
+    )
+
+
+def test_resume_leaves_jobs_another_resume_already_moved_on(session, make_job, make_history, make_hda):
+    root, dependent, _ = _loaded_paused_job_and_dependent(session, make_job, make_history, make_hda)
+    # Another resume resumed both, and the handler queued the dependent job.
+    _set_state_behind_the_session(session, m.Job, root.id, m.Job.states.NEW)
+    _set_state_behind_the_session(session, m.Job, dependent.id, m.Job.states.QUEUED)
+
+    root.resume()
+
+    assert session.scalar(select(m.Job.state).where(m.Job.id == dependent.id)) == m.Job.states.QUEUED
+
+
+def test_resume_keeps_the_outputs_of_a_dependent_job_cancelled_meanwhile(session, make_job, make_history, make_hda):
+    root, dependent, dependent_output = _loaded_paused_job_and_dependent(session, make_job, make_history, make_hda)
+    # The user cancelled the dependent job.
+    _set_state_behind_the_session(session, m.Job, dependent.id, m.Job.states.DELETED)
+    _set_state_behind_the_session(session, m.Dataset, dependent_output.dataset_id, m.Dataset.states.DISCARDED)
+
+    root.resume()
+
+    dataset_state = select(m.Dataset.state).where(m.Dataset.id == dependent_output.dataset_id)
+    assert session.scalar(dataset_state) == m.Dataset.states.DISCARDED
+
+
+def test_resume_clears_output_info_equal_to_the_job_info(session, make_job, make_history, make_hda):
+    job = make_job()
+    job.state, job.info = m.Job.states.PAUSED, PAUSE_MESSAGE
+    output = make_hda(history=make_history(), create_dataset=True, sa_session=session, info=PAUSE_MESSAGE)
+    output.state = m.Dataset.states.PAUSED
+    job.add_output_dataset("out_file1", output)
+
+    job.resume()
+
+    assert output.info is None
+
+
+def test_resume_of_job_paused_without_info_clears_the_info_of_outputs(session, make_job, make_history, make_hda):
+    job = make_job()
+    job.state = m.Job.states.PAUSED
+    output = make_hda(history=make_history(), create_dataset=True, sa_session=session, info=PAUSE_MESSAGE)
+    output.state = m.Dataset.states.PAUSED
+    job.add_output_dataset("out_file1", output)
+    copy = output.copy()
+
+    job.resume()
+
+    assert (output.info, copy.info) == (None, None)
+
+
+def test_state_change_keeps_the_info_of_outputs(session, make_job, make_history, make_hda):
+    job = make_job()
+    output = make_hda(history=make_history(), create_dataset=True, sa_session=session, info="my info")
+    job.add_output_dataset("out_file1", output)
+    job.show_info("Resubmitted because the job ran out of memory.")
+    session.commit()
+    output.info = "edited after the resubmission"
+    session.commit()
+
+    job.state = m.Job.states.RUNNING
+    job.update_output_states(supports_skip_locked=False)
+    session.commit()
+    session.refresh(output)
+
+    assert output.info == "edited after the resubmission"

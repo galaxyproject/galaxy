@@ -145,7 +145,10 @@ from sqlalchemy.orm import (
     scoped_session,
     validates,
 )
-from sqlalchemy.orm.attributes import flag_modified
+from sqlalchemy.orm.attributes import (
+    flag_modified,
+    set_committed_value,
+)
 from sqlalchemy.orm.collections import attribute_keyed_dict
 from sqlalchemy.orm.session import (
     Session,
@@ -392,6 +395,50 @@ if TYPE_CHECKING:
 
 else:
     _HasTable = object
+
+
+# Size of the info column of history and library datasets.
+DATASET_INFO_MAX_LENGTH = 255
+
+
+def _lock_and_refresh_states(session: Session, model: type["Job"] | type["Dataset"], items: Iterable[Any]) -> None:
+    """Lock the rows of ``items`` in id order and set the ``state`` read under the lock on the items not changed since.
+
+    The fixed order lets transactions locking overlapping rows wait for each other instead of deadlocking.
+    """
+    items = list(items)
+    stmt = (
+        select(model.id, model.state)
+        .where(model.id.in_({item.id for item in items}))
+        .order_by(model.id)
+        .with_for_update(key_share=True)
+    )
+    states = dict(session.execute(stmt).tuples().all())
+    for item in items:
+        if item.id in states and "state" in inspect(item).unmodified:
+            set_committed_value(item, "state", states[item.id])
+
+
+def _with_job_message(info: str | None, message: str) -> str:
+    """Return ``info`` with a job's message on a line after it, if both fit in the info column."""
+    message = message[:DATASET_INFO_MAX_LENGTH]
+    if not info or not info.strip():
+        return message
+    with_message = f"{info.rstrip()}\n{message}"
+    # The user's info is kept whole rather than cut to make room for the message.
+    return with_message if len(with_message) <= DATASET_INFO_MAX_LENGTH else info
+
+
+def _without_job_message(info: str | None, message: str | None) -> str | None:
+    """Return ``info`` without a job's message that :func:`_with_job_message` added at its end."""
+    if not message or not info:
+        return info
+    message = message[:DATASET_INFO_MAX_LENGTH]
+    if info == message:
+        return None
+    if info.endswith(f"\n{message}"):
+        return info[: -len(message) - 1]
+    return info
 
 
 def get_uuid(uuid: UUID | str | None = None) -> UUID:
@@ -2462,6 +2509,35 @@ class Job(Base, JobLike, UsesCreateAndUpdateTime, Dictifiable, Serializable):
                 return False
         return True
 
+    @classmethod
+    def locks_metadata_clause(cls, editable_states=metadata_editable_states) -> ColumnElement[bool]:
+        """SQL condition matching :meth:`locks_metadata`, with other editable states e.g. for jobs reading a dataset."""
+        return and_(
+            cls.state.not_in(editable_states),
+            or_(cls.state != cls.states.STOPPED, cls.job_runner_external_id.is_not(None)),
+        )
+
+    @classmethod
+    def locks_inputs_clause(cls, editable_states=metadata_editable_input_states) -> ColumnElement[bool]:
+        """SQL condition for a job that may still read its inputs, so their metadata can't be edited yet.
+
+        A job being deleted whose outputs are already discarded, as when the user cancels it, keeps nothing it reads.
+        """
+        discarded_output = (
+            select(Dataset.id).where(Dataset.job_id == cls.id, Dataset.state == Dataset.states.DISCARDED).exists()
+        )
+        return and_(
+            cls.locks_metadata_clause(editable_states),
+            not_(and_(cls.state == cls.states.DELETING, discarded_output)),
+        )
+
+    def locks_metadata(self) -> bool:
+        """Return whether the job may still read or write its datasets, so their metadata can't be edited yet."""
+        # A job stopped before a runner submitted it never runs, so it reads and writes nothing.
+        return self.state not in self.metadata_editable_states and (
+            self.state != self.states.STOPPED or self.job_runner_external_id is not None
+        )
+
     def mark_stopped(self, track_jobs_in_database=False):
         """
         Mark this job as stopped
@@ -2515,17 +2591,62 @@ class Job(Base, JobLike, UsesCreateAndUpdateTime, Dictifiable, Serializable):
                 hda.info = info
 
     def resume(self, flush=True):
-        if self.state == self.states.PAUSED:
-            self.set_state(self.states.NEW)
-            session = required_object_session(self)
-            session.add(self)
-            jobs_to_resume = set()
-            for jtod in self.output_datasets:
-                jobs_to_resume.update(jtod.dataset.unpause_dependent_jobs(jobs_to_resume))
-            for job in jobs_to_resume:
-                job.resume(flush=False)
-            if flush:
-                session.commit()
+        Job.resume_jobs([self], flush=flush)
+
+    @staticmethod
+    def resume_jobs(jobs: Iterable["Job"], flush: bool = True) -> None:
+        """Resume the paused jobs among ``jobs`` and the jobs waiting for their outputs.
+
+        The rows of all these jobs and their outputs are locked in id order before anything changes, so resumes of
+        overlapping jobs wait for each other instead of deadlocking.
+        """
+        paused_jobs = [job for job in jobs if job.state == Job.states.PAUSED]
+        if not paused_jobs:
+            return
+        session = required_object_session(paused_jobs[0])
+        with session.no_autoflush:
+            jobs_to_lock = Job._with_dependent_jobs(paused_jobs)
+            # Jobs, then their outputs: a resume that waited for another one finds its jobs resumed and their outputs
+            # maybe already queued or running.
+            _lock_and_refresh_states(session, Job, jobs_to_lock)
+            _lock_and_refresh_states(
+                session,
+                Dataset,
+                [jtod.dataset.dataset for job in jobs_to_lock for jtod in job.output_datasets if jtod.dataset.dataset],
+            )
+        jobs_to_resume = Job._with_dependent_jobs(job for job in paused_jobs if job.state == Job.states.PAUSED)
+        for job in sorted(jobs_to_resume, key=lambda job: job.id):
+            for jtod in job.output_datasets:
+                if jtod.dataset.state == jtod.dataset.states.PAUSED:
+                    jtod.dataset.state = jtod.dataset.states.NEW
+            job._resume_paused()
+        if flush:
+            session.commit()
+
+    @staticmethod
+    def _with_dependent_jobs(jobs: Iterable["Job"]) -> set["Job"]:
+        """Return the jobs and, recursively, the jobs reading their outputs."""
+        found = set(jobs)
+        pending = list(found)
+        while pending:
+            for jtod in pending.pop().output_datasets:
+                for jtida in jtod.dataset.dependent_jobs:
+                    if jtida.job not in found:
+                        found.add(jtida.job)
+                        pending.append(jtida.job)
+        return found
+
+    def _resume_paused(self) -> None:
+        """Move this job, if paused, back to new and remove its pause message."""
+        if self.state != self.states.PAUSED:
+            return
+        self.set_state(self.states.NEW)
+        if self.info:
+            self.clear_info()
+        else:
+            # A job paused without info has the pause message only on its outputs.
+            for instance in self._output_instances():
+                instance.info = None
 
     def _serialize(self, id_encoder, serialization_options):
         job_attrs = dict_for(self)
@@ -2748,8 +2869,59 @@ class Job(Base, JobLike, UsesCreateAndUpdateTime, Dictifiable, Serializable):
         for dataset_assoc in self.output_datasets:
             return dataset_assoc.dataset.tool_version
 
+    def show_info(self, info: str) -> None:
+        """Set the job's info, e.g. why it was paused, and show it after the info of its outputs and their copies.
+
+        It replaces the job's previous info there; info the user gave the outputs is kept.
+        """
+        for instance in self._output_instances():
+            instance.info = _with_job_message(_without_job_message(instance.info, self.info), info)
+        self.info = info
+
+    def clear_info(self) -> None:
+        """Remove the job's info from the job and from the info of its outputs and their copies."""
+        for instance in self._output_instances():
+            instance.info = _without_job_message(instance.info, self.info)
+        self.info = None
+
+    def _output_instances(self) -> list["DatasetInstance"]:
+        """Return the outputs and their copies, with their info as stored, so edits made meanwhile are kept.
+
+        Their rows stay locked until the transaction ends, so an edit saved meanwhile waits instead of being lost.
+        """
+        outputs: list[DatasetInstance] = [
+            *(assoc.dataset for assoc in self.output_datasets),
+            *(assoc.dataset for assoc in self.output_library_datasets),
+        ]
+        instances = {id(output): output for output in outputs}
+        session = object_session(self)
+        dataset_ids = {output.dataset_id for output in outputs if output.dataset_id}
+        if session is None or not dataset_ids:
+            return outputs
+        # The job's row is locked first, so jobs updating their state and their outputs lock rows in the same order.
+        if self.id is not None:
+            session.execute(select(Job.id).where(Job.id == self.id).with_for_update(key_share=True))
+        # One query per kind of instance, so pausing or resuming many jobs stays cheap.
+        for instance_class in (HistoryDatasetAssociation, LibraryDatasetDatasetAssociation):
+            columns = instance_class.table.c
+            stmt = (
+                select(instance_class, columns.info)
+                .where(columns.dataset_id.in_(dataset_ids))
+                # Locked in a fixed order, so jobs locking the same copies can't deadlock. Only info changes, so
+                # rows referencing these (e.g. new job inputs or copies) can still be inserted meanwhile.
+                .order_by(columns.id)
+                .with_for_update(of=instance_class, key_share=True)
+            )
+            for instance, stored_info in session.execute(stmt):
+                instances.setdefault(id(instance), instance)
+                if "info" in inspect(instance).unmodified:
+                    set_committed_value(instance, "info", stored_info)
+        return list(instances.values())
+
     def update_output_states(self, supports_skip_locked):
         # TODO: migrate to where-in subqueries?
+        # The job's info reaches its outputs through show_info(), so info the user set while the job waited or ran
+        # is kept here.
         statements = [
             text("""
             UPDATE dataset
@@ -2762,7 +2934,6 @@ class Job(Base, JobLike, UsesCreateAndUpdateTime, Dictifiable, Serializable):
             text("""
             UPDATE history_dataset_association
             SET
-                info = :info,
                 update_time = :update_time
             FROM dataset
             WHERE
@@ -2772,7 +2943,6 @@ class Job(Base, JobLike, UsesCreateAndUpdateTime, Dictifiable, Serializable):
             text("""
             UPDATE library_dataset_dataset_association
             SET
-                info = :info,
                 update_time = :update_time
             FROM dataset
             WHERE
@@ -2790,7 +2960,7 @@ class Job(Base, JobLike, UsesCreateAndUpdateTime, Dictifiable, Serializable):
         )
         self.touch_output_collections_update_time(supports_skip_locked=supports_skip_locked)
 
-        params = {"job_id": self.id, "state": self.state, "info": self.info, "update_time": update_time}
+        params = {"job_id": self.id, "state": self.state, "update_time": update_time}
         for statement in statements:
             sa_session.execute(statement, params)
 
@@ -4442,13 +4612,7 @@ class History(Base, HasTags, UsesAnnotations, HasName, Serializable, UsesCreateA
             dataset.mark_unhidden()
 
     def resume_paused_jobs(self):
-        job = None
-        for job in self.paused_jobs:
-            job.resume(flush=False)
-        if job is not None:
-            # We'll flush once if there was a paused job
-            session = required_object_session(job)
-            session.commit()
+        Job.resume_jobs(self.paused_jobs)
 
     @property
     def paused_jobs(self):
@@ -6168,19 +6332,14 @@ class DatasetInstance(RepresentById, UsesCreateAndUpdateTime, _HasTable):
         one of its implicit conversions (editing the dataset clears them, so the job would lose its input).
         """
 
-        def locked_by_job(query, editable_states=Job.metadata_editable_states):
-            return query.where(
-                Job.state.not_in(editable_states),
-                # A job stopped before a runner submitted it never runs, so it reads and writes nothing.
-                or_(Job.state != Job.states.STOPPED, Job.job_runner_external_id.is_not(None)),
-            ).exists()
+        def locked_by_job(query, job_locks=Job.locks_metadata_clause()):
+            return query.where(job_locks).exists()
 
         input_dataset_id, output_dataset_id = self._job_association_dataset_id_columns()
         stmt = select(
             or_(
                 locked_by_job(
-                    select(input_dataset_id).join(Job).where(input_dataset_id == self.id),
-                    Job.metadata_editable_input_states,
+                    select(input_dataset_id).join(Job).where(input_dataset_id == self.id), Job.locks_inputs_clause()
                 ),
                 locked_by_job(select(output_dataset_id).join(Job).where(output_dataset_id == self.id)),
                 # The job creating this dataset's file, found through `Dataset.job_id` so copies don't need a scan.
@@ -6203,7 +6362,8 @@ class DatasetInstance(RepresentById, UsesCreateAndUpdateTime, _HasTable):
                         ImplicitlyConvertedDatasetAssociation.hda_id == JobToInputDatasetAssociation.dataset_id,
                     )
                     .where(self._implicit_conversion_parent_id_column() == self.id)
-                    .where(ImplicitlyConvertedDatasetAssociation.deleted.is_not(true()))
+                    .where(ImplicitlyConvertedDatasetAssociation.deleted.is_not(true())),
+                    Job.locks_inputs_clause(Job.metadata_editable_states),
                 ),
             )
         )
@@ -7072,17 +7232,26 @@ class HistoryDatasetAssociation(DatasetInstance, HasTags, UsesAnnotations, HasNa
             rval[f"metadata_{name}"] = val
         return rval
 
-    def unpause_dependent_jobs(self, jobs=None):
-        if self.state == self.states.PAUSED:
-            self.state = self.states.NEW
-            self.info = None
-        jobs_to_unpause = jobs or set()
-        for jtida in self.dependent_jobs:
-            if jtida.job not in jobs_to_unpause:
-                jobs_to_unpause.add(jtida.job)
-                for jtoda in jtida.job.output_datasets:
-                    jobs_to_unpause.update(jtoda.dataset.unpause_dependent_jobs(jobs=jobs_to_unpause))
-        return jobs_to_unpause
+    def outputs_of_jobs_reading(self) -> list[int]:
+        """Return the id of one output of each job in this dataset's history that keeps it locked by reading it.
+
+        The dataset edit form follows these outputs in the history to tell when the jobs finish.
+        """
+        stmt = (
+            select(func.min(JobToOutputDatasetAssociation.dataset_id))
+            .join(
+                JobToInputDatasetAssociation,
+                JobToInputDatasetAssociation.job_id == JobToOutputDatasetAssociation.job_id,
+            )
+            .join(Job, Job.id == JobToOutputDatasetAssociation.job_id)
+            .where(
+                JobToInputDatasetAssociation.dataset_id == self.id,
+                Job.history_id == self.history_id,
+                Job.locks_inputs_clause(),
+            )
+            .group_by(JobToOutputDatasetAssociation.job_id)
+        )
+        return list(required_object_session(self).scalars(stmt))
 
     @property
     def history_content_type(self):
@@ -13901,7 +14070,7 @@ HistoryDatasetAssociation.table = Table(
         nullable=True,
     ),
     Column("name", TrimmedString(255)),
-    Column("info", TrimmedString(255)),
+    Column("info", TrimmedString(DATASET_INFO_MAX_LENGTH)),
     Column("blurb", TrimmedString(255)),
     Column("peek", TEXT, key="_peek"),
     Column("tool_version", TEXT),
@@ -13949,7 +14118,7 @@ LibraryDatasetDatasetAssociation.table = Table(
         nullable=True,
     ),
     Column("name", TrimmedString(255), index=True),
-    Column("info", TrimmedString(255)),
+    Column("info", TrimmedString(DATASET_INFO_MAX_LENGTH)),
     Column("blurb", TrimmedString(255)),
     Column("peek", TEXT, key="_peek"),
     Column("tool_version", TEXT),
