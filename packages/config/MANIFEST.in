@@ -1,4 +1,3 @@
-include src/galaxy/config/chat_prompts.json
 include src/galaxy/config/sample/object_store_conf.sample.yml
 include src/galaxy/config/sample/tool_destinations.yml.sample
 include src/galaxy/config/sample/disposable_email_blocklist.conf.sample

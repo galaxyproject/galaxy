@@ -273,6 +273,51 @@ class TestAgentsApiFakeProvider(UsesFakeAIProvider, AgentIntegrationTestCase):
         assert [tool["function"]["name"] for tool in sent["tools"]] == ["final_result"]
 
 
+class TestAgentsApiGovernance(UsesFakeAIProvider, AgentIntegrationTestCase):
+    @classmethod
+    def handle_galaxy_config_kwds(cls, config):
+        cls._configure_fake_ai_provider(config)
+        config["inference_services"] = {
+            "error_analysis": {"rate_limit": "1/minute"},
+            "custom_tool": {"enabled": False},
+            "router": {"rate_limit": "1/minute"},
+        }
+
+    def test_rate_limit(self):
+        self.fake_ai_provider.respond_tool_call(
+            "final_result",
+            {
+                "error_category": "resource_limits",
+                "error_severity": "high",
+                "likely_cause": "Out of memory.",
+                "solution_steps": ["Rerun with more memory"],
+                "confidence": "high",
+            },
+        )
+        payload = {"query": "Killed, exit code 137"}
+        self._assert_status_code_is_ok(self._post("ai/agents/error-analysis", data=payload, json=True))
+        response = self._post("ai/agents/error-analysis", data=payload, json=True)
+        self._assert_status_code_is(response, 429)
+        assert 1 <= int(response.headers["Retry-After"]) <= 60
+        response = self._post("chat?agent_type=error_analysis", data=payload, json=True)
+        self._assert_status_code_is(response, 429)
+
+    def test_disabled_agent(self):
+        payload = {"query": "Create a tool that counts lines"}
+        response = self._post("ai/agents/custom-tool", data=payload, json=True)
+        self._assert_status_code_is(response, 403)
+        response = self._post("chat?agent_type=custom_tool", data=payload, json=True)
+        self._assert_status_code_is(response, 403)
+        assert not self.fake_ai_provider.requests
+
+    def test_unknown_agent_counts_as_router(self):
+        self.fake_ai_provider.respond_message("Hello there.")
+        payload = {"query": "Hello"}
+        self._assert_status_code_is_ok(self._post("chat?agent_type=no_such_agent", data=payload, json=True))
+        response = self._post("chat?agent_type=no_such_agent", data=payload, json=True)
+        self._assert_status_code_is(response, 429)
+
+
 # ============================================================================
 # AgentOperationsManager ID Encoding Tests
 # ============================================================================

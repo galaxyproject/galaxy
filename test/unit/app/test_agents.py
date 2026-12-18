@@ -76,6 +76,7 @@ from galaxy.agents.custom_tool import (
 from galaxy.agents.registry import build_default_registry
 from galaxy.agents.tools import SimplifiedToolRecommendationResult
 from galaxy.managers.agents import AgentService
+from galaxy.managers.inference import InferenceGovernance
 from galaxy.tool_util.deps.mulled.recommend import (
     ContainerRecommendation,
     MatchQuality,
@@ -429,6 +430,21 @@ class TestAgentUnitMocked:
         registry = build_default_registry(config)
         assert registry.is_registered("router")
 
+    def test_default_block_disables_agents(self):
+        config = mock.Mock()
+        config.inference_services = {"default": {"enabled": False}, "error_analysis": {"enabled": True}}
+        registry = build_default_registry(config)
+        assert set(registry.list_agents()) == {"router", "error_analysis"}
+
+    def test_router_warning_only_for_its_own_block(self, caplog):
+        config = mock.Mock()
+        config.inference_services = {"default": {"enabled": False}}
+        build_default_registry(config)
+        assert "Router agent cannot be disabled" not in caplog.text
+        config.inference_services = {"router": {"enabled": False}}
+        build_default_registry(config)
+        assert "Router agent cannot be disabled" in caplog.text
+
     def test_build_registry_no_config_registers_all(self):
         """Without config, all agents registered (backwards compat)."""
         registry = build_default_registry()
@@ -473,7 +489,12 @@ class TestAgentUnitMocked:
         Guards against the silent default-None seam: if the wiring is dropped, deps fall
         back to no capability lookups and the router renders an empty list with no error.
         """
-        service = AgentService(config=self.mock_config, job_manager=self.mock_job_manager, registry=agent_registry)
+        service = AgentService(
+            config=self.mock_config,
+            job_manager=self.mock_job_manager,
+            registry=agent_registry,
+            inference_governance=InferenceGovernance(self.mock_config),
+        )
         deps = service.create_dependencies(self.mock_trans, self.mock_user)
         assert deps.get_capability_blurb is not None
         assert deps.get_capability_blurb("history") == HistoryAgent.capability_blurb
@@ -2744,6 +2765,7 @@ class TestAgentUnitMocked:
             config=self.mock_config,
             job_manager=self.mock_job_manager,
             registry=build_default_registry(),
+            inference_governance=InferenceGovernance(self.mock_config),
         )
 
         sentinel = object()
@@ -2767,12 +2789,39 @@ class TestAgentUnitMocked:
         assert result is sentinel
 
     @pytest.mark.asyncio
+    async def test_execute_agent_checks_unknown_agent_types_once_as_the_router(self):
+        governance = mock.Mock()
+        governance.service_config.return_value = True
+        service = AgentService(
+            config=self.mock_config,
+            job_manager=self.mock_job_manager,
+            registry=build_default_registry(),
+            inference_governance=governance,
+        )
+        router_response = mock.Mock(
+            content="Hello",
+            agent_type="router",
+            confidence="medium",
+            suggestions=[],
+            sources=[],
+            metadata={},
+            reasoning=None,
+        )
+        with mock.patch("galaxy.managers.agents.QueryRouterAgent") as router_class:
+            router_class.return_value.process = AsyncMock(return_value=router_response)
+            response = await service.execute_agent("no_such_agent", "Hello", self.mock_trans, self.mock_user)
+
+        governance.check.assert_called_once_with(self.mock_user, "agent", "router")
+        assert response.metadata["fallback"] is True
+
+    @pytest.mark.asyncio
     async def test_route_and_execute_falls_through_to_router_without_page_id(self):
         """Without page_id in context, auto-routing goes to the router, not page_assistant."""
         service = AgentService(
             config=self.mock_config,
             job_manager=self.mock_job_manager,
             registry=build_default_registry(),
+            inference_governance=InferenceGovernance(self.mock_config),
         )
 
         with mock.patch.object(service, "execute_agent", new_callable=AsyncMock) as mock_exec:

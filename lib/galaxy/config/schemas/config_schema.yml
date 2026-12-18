@@ -4566,9 +4566,16 @@ mapping:
           Supports per-agent or per-plugin model, temperature, max_tokens, retries, api_key, api_base_url, and enabled settings.
           Valid keys include agent types (e.g. router, error_analysis) and plugin names (e.g. jupyterlite).
           Agents and plugins inherit from 'default' configuration, which itself falls back to global ai_model/ai_api_key settings.
-          All agents are enabled by default.
+          All agents are enabled by default. A plugin or agent with enabled: false refuses requests with a 403.
+          enabled: false in 'default' turns off every plugin and agent by default, and a service's own enabled: true turns it
+          back on; the router cannot be disabled, so leave inference unconfigured to turn off AI entirely.
           Example: inference_services: { default: { model: gpt-4o-mini, temperature: 0.7 }, custom_tool: { enabled: false }, jupyterlite: { model: gpt-4o } }
           Plugins also accept top_p and timeout, and use max_tokens as an upper limit.
+          Plugins and agents accept rate_limit, the requests each user may send to them (e.g. 30/minute, the plugin default;
+          agents have no default; null disables it). An agent's limit counts the requests addressed to that agent; regular chat
+          is addressed to the router, and its hand-offs to other agents are not counted.
+          Rate limits are counted separately in each web worker process, not across the instance:
+          with several workers a user can send up to the limit to each of them, and counts reset when Galaxy restarts.
           Set static_responses to a YAML file path to replace all LLM calls with
           deterministic responses for testing:
           inference_services: { static_responses: test/integration/static_agents.yml }
