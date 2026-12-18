@@ -55,6 +55,12 @@ from .dereference import get_replacement_dataset
 
 log = logging.getLogger(__name__)
 
+_MATERIALIZATION_FAILED = "Failed to materialize deferred dataset with exception"
+
+
+class MaterializationFailed(Exception):
+    """A deferred dataset could not be materialized."""
+
 
 def _persist_extra_files(object_store: ObjectStore, dataset: Dataset, extra_files_path: str) -> None:
     """Push ``extra_files_path`` to the object store; on failure, remove what was already pushed."""
@@ -110,6 +116,7 @@ class DatasetInstanceMaterializer:
         file_sources: ConfiguredFileSources | None = None,
         sa_session: Session | None = None,
         user_context: OptionalUserContext = None,
+        raise_on_failure: bool = False,
     ):
         """Constructor for DatasetInstanceMaterializer.
 
@@ -123,6 +130,9 @@ class DatasetInstanceMaterializer:
 
         ``datatypes_registry`` enables content sniffing for deferred datasets whose
         extension is ``"auto"``.
+
+        With ``raise_on_failure``, a dataset that cannot be materialized raises instead
+        of being returned in the error state, so callers stop at the first failure.
         """
         self._attached = attached
         self._transient_path_mapper = transient_path_mapper
@@ -132,6 +142,7 @@ class DatasetInstanceMaterializer:
         self._user_context = user_context
         self._datatypes_registry = datatypes_registry
         self._previously_materialized: dict[int, HistoryDatasetAssociation] = {}
+        self._raise_on_failure = raise_on_failure
 
     def ensure_materialized(
         self,
@@ -255,6 +266,13 @@ class DatasetInstanceMaterializer:
             except Exception as e:
                 exception_materializing = e
 
+        if exception_materializing is not None and self._raise_on_failure:
+            # An attached dataset may already be committed in the ok state.
+            materialized_dataset.state = Dataset.states.ERROR
+            raise MaterializationFailed(
+                f"{_MATERIALIZATION_FAILED}: {exception_materializing}"
+            ) from exception_materializing
+
         materialized_dataset_instance: HistoryDatasetAssociation
         if not in_place:
             materialized_dataset_instance = HistoryDatasetAssociation(
@@ -292,7 +310,7 @@ class DatasetInstanceMaterializer:
             materialized_dataset_instance.metadata = replacement_dataset.metadata
         if exception_materializing is not None:
             # Set after copy_from, which would otherwise replace it with the source's info.
-            error_msg = f"Failed to materialize deferred dataset with exception: {exception_materializing}"
+            error_msg = f"{_MATERIALIZATION_FAILED}: {exception_materializing}"
             materialized_dataset_instance.info = error_msg
             log.error(error_msg)
         if replacement_dataset:
@@ -514,6 +532,7 @@ def materializer_factory(
     file_sources: ConfiguredFileSources | None = None,
     sa_session: Session | None = None,
     user_context: OptionalUserContext = None,
+    raise_on_failure: bool = False,
 ) -> DatasetInstanceMaterializer:
     if object_store_populator is None and object_store is not None:
         object_store_populator = ObjectStorePopulator(object_store, None)
@@ -527,6 +546,7 @@ def materializer_factory(
         file_sources=file_sources,
         sa_session=sa_session,
         user_context=user_context,
+        raise_on_failure=raise_on_failure,
     )
 
 

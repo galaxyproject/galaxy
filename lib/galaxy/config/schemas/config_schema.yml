@@ -3266,6 +3266,33 @@ mapping:
           with job concurrency limits for the __DATA_FETCH__ tool or, when fetches
           run in Celery, with celery_user_concurrency_limit.
 
+      http_download_max_attempts:
+        type: int
+        default: 3
+        required: false
+        desc: |
+          Maximum number of times Galaxy requests an http(s) URL when the server
+          answers 429 (Too Many Requests) or 503 (Service Unavailable), which servers
+          use to ask clients to come back later. Galaxy waits as long as the server's
+          Retry-After header asks, and at least 1 second, doubling with each retry
+          up to http_download_max_retry_after; without the header it waits that
+          minimum. Set to 1 to never retry.
+          Downloads retry only in jobs, Celery tasks and job handler processes that
+          do not also serve web requests; a web request never waits.
+          Waits are per URL, but once a server refuses every attempt at a URL, or
+          asks for a longer wait, a URL fetch job tries that server's other URLs
+          only once. With the defaults, a server that keeps refusing holds a fetch
+          job for about 4 minutes.
+
+      http_download_max_retry_after:
+        type: int
+        default: 120
+        required: false
+        desc: |
+          Longest Retry-After, in seconds, that Galaxy waits before requesting a
+          URL again (see http_download_max_attempts). A server asking for a longer
+          wait fails the download right away.
+
       enable_beta_gdpr:
         type: bool
         default: false

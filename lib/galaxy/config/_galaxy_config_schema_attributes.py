@@ -335,6 +335,8 @@ class GalaxyAppConfigurationAttributes:
     expose_user_email: bool
     fetch_url_allowlist: str | None
     fetch_url_max_parallel_downloads: int
+    http_download_max_attempts: int
+    http_download_max_retry_after: int
     enable_beta_gdpr: bool
     edam_panel_views: str
     edam_toolbox_ontology_path: str

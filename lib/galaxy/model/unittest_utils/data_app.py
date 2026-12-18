@@ -91,6 +91,8 @@ class GalaxyDataTestConfig(Bunch):
         self.file_source_temp_dir = None
         self.file_source_webdav_use_temp_files = False
         self.file_source_listings_expiry_time = 60
+        self.http_download_max_attempts = 3
+        self.http_download_max_retry_after = 120
 
     def __del__(self):
         if self._remove_root:
