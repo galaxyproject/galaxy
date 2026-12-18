@@ -1,5 +1,6 @@
 import logging
 import threading
+import uuid
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -55,6 +56,7 @@ from galaxy.tools.source_store.index import (
 from galaxy.tools.source_store.sqlalchemy import SqlAlchemyToolSourceStore
 from galaxy.tools.source_store.unavailable import UnavailableToolSourceStore
 from galaxy.util.hash_util import md5_hash_file
+from galaxy.webapps.galaxy.services.tools import ToolsService
 
 
 def _entry(**overrides):
@@ -1656,3 +1658,25 @@ def test_toolbox_waits_for_a_peer_populating_the_store(tmp_path, monkeypatch):
     assert needs_population.call_count == 1
     assert box._tool_index is not None
     assert "bowtie2" in box._tool_index.entries
+
+
+def test_tools_service_finds_dynamic_tool_by_uuid_not_installed_tool_with_same_id():
+    box = _registry_box()
+    box._guid_sibling_versions_cache = None
+    installed = _entry(id="cat1", version="1.0")
+    box._tool_index.add_entry(installed)
+    box._register_cached_entry(installed)
+    dynamic_tool = MagicMock(id="cat1", version="0.1")
+    tool_uuid = uuid.uuid4()
+    # ``load_dynamic_tool`` registers public dynamic tools here.
+    box._tools_by_uuid[tool_uuid] = dynamic_tool
+    service = ToolsService(
+        config=MagicMock(),
+        toolbox_search=cast(Any, None),
+        security=MagicMock(),
+        history_manager=cast(Any, None),
+    )
+    trans = cast(Any, MagicMock(app=MagicMock(toolbox=box)))
+
+    assert service._get_tool(trans, "cat1").version == "1.0"
+    assert service._get_tool(trans, "cat1", tool_uuid=str(tool_uuid)) is dynamic_tool

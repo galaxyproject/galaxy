@@ -680,6 +680,110 @@ class TestToolBox(BaseToolBoxTestCase):
             with pytest.raises(exceptions.ObjectNotFound):
                 exact_version(tool_id, tool_version)
 
+    def test_tools_service_lookup_by_uuid_ignores_tool_id(self):
+        # A dynamic tool may have the id of an installed tool; its uuid names only the dynamic tool.
+        self._init_tool()
+        self._add_config("""<toolbox><tool file="tool.xml" /></toolbox>""")
+        installed = self.toolbox.get_tool("test_tool")
+        self.app.config.enable_beta_tool_formats = True
+        manager = DynamicToolManager(self.app)
+        self.app.dynamic_tool_manager = manager
+        public_tool = manager.create_tool(
+            DynamicToolCreatePayload(
+                representation={
+                    "class": "GalaxyTool",
+                    "id": "test_tool",
+                    "name": "Public Dynamic Tool",
+                    "version": "0.1",
+                    "shell_command": "echo 42",
+                }
+            )
+        )
+        owner = self._persist_user(with_user_tool_execute_role=True)
+        user_tool = model.DynamicTool(
+            tool_format="GalaxyUserTool",
+            tool_id="test_tool",
+            tool_version="0.1",
+            uuid=uuid4(),
+            value={
+                "class": "GalaxyUserTool",
+                "id": "test_tool",
+                "name": "User Defined Tool",
+                "version": "0.1",
+                "container": "busybox",
+                "shell_command": "echo 42",
+            },
+            public=False,
+            active=True,
+        )
+        session = self.app.model.context
+        session.add(user_tool)
+        session.flush()
+        session.add(model.UserDynamicToolAssociation(user_id=owner.id, dynamic_tool_id=user_tool.id))
+        session.commit()
+        service = ToolsService(
+            config=self.app.config,
+            toolbox_search=cast(Any, None),
+            security=self.app.security,
+            history_manager=cast(Any, None),
+        )
+        trans = cast(Any, MagicMock(app=self.app))
+
+        assert service._get_tool(trans, "test_tool") is installed
+        tool = service._get_tool(trans, "test_tool", tool_uuid=str(public_tool.uuid))
+        assert tool.name == "Public Dynamic Tool"
+        tool = service._get_tool(trans, "test_tool", tool_uuid=str(user_tool.uuid), user=owner)
+        assert tool.name == "User Defined Tool"
+        # Only the owner may use a user-defined tool, whatever the id says.
+        for user in (None, self._persist_user(with_user_tool_execute_role=True)):
+            with pytest.raises(exceptions.ObjectNotFound):
+                service._get_tool(trans, "test_tool", tool_uuid=str(user_tool.uuid), user=user)
+        with pytest.raises(exceptions.ObjectNotFound):
+            service._get_tool(trans, "test_tool", tool_uuid=str(uuid4()))
+
+    def test_tools_service_lookup_by_uuid_keeps_lookup_by_id(self):
+        # A public dynamic tool read from the database by uuid must not take over its id.
+        self._init_tool()
+        self._add_config("""<toolbox><tool file="tool.xml" /></toolbox>""")
+        installed = self.toolbox.get_tool("test_tool")
+        assert installed.version == "1.0"
+        self.app.dynamic_tool_manager = DynamicToolManager(self.app)
+        session = self.app.model.context
+        dynamic_tools = []
+        for version in ("2.0", "1.0"):
+            dynamic_tool = model.DynamicTool(
+                tool_format="GalaxyTool",
+                tool_id="test_tool",
+                tool_version=version,
+                uuid=uuid4(),
+                value={
+                    "class": "GalaxyTool",
+                    "id": "test_tool",
+                    "name": f"Dynamic Tool {version}",
+                    "version": version,
+                    "shell_command": "echo 42",
+                },
+                public=True,
+                active=True,
+            )
+            session.add(dynamic_tool)
+            dynamic_tools.append(dynamic_tool)
+        session.commit()
+        service = ToolsService(
+            config=self.app.config,
+            toolbox_search=cast(Any, None),
+            security=self.app.security,
+            history_manager=cast(Any, None),
+        )
+        trans = cast(Any, MagicMock(app=self.app))
+
+        assert service._get_tool(trans, "test_tool") is installed
+        for dynamic_tool in dynamic_tools:
+            tool = service._get_tool(trans, "test_tool", tool_uuid=str(dynamic_tool.uuid))
+            assert tool.name == f"Dynamic Tool {dynamic_tool.tool_version}"
+        assert service._get_tool(trans, "test_tool") is installed
+        assert service._get_tool(trans, "test_tool", tool_version="1.0") is installed
+
     def test_exact_lookup_matches_tool_id_not_version(self):
         self._init_tool()
         self._setup_two_versions_in_config(section=False)
