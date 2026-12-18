@@ -89,7 +89,10 @@ from galaxy.jobs.environment import (
     EnvironmentStatement,
     normalize_environment_entry,
 )
-from galaxy.jobs.job_destination import JobDestination
+from galaxy.jobs.job_destination import (
+    JobDestination,
+    PERSISTED_RESUBMIT_KEY,
+)
 from galaxy.jobs.mapper import (
     JobMappingException,
     JobRunnerMapper,
@@ -923,6 +926,18 @@ class JobConfiguration(ConfiguresHandlers):
         anything which might modify them.
         """
         return self.destinations.get(id_or_tag, [])
+
+    def destination_params_to_persist(self, job_destination: JobDestination) -> dict[str, Any]:
+        """Return the params to store on a job sent to ``job_destination``.
+
+        When a job is recovered, the resubmit rules of its destination are read back from
+        this config. A destination missing from it, such as one made by a dynamic rule, has
+        its resubmit rules stored with the params instead. Destinations without an id are
+        left out: their jobs are recovered without reading the stored params back.
+        """
+        if job_destination.resubmit and job_destination.id is not None and job_destination.id not in self.destinations:
+            return {**job_destination.params, PERSISTED_RESUBMIT_KEY: job_destination.resubmit}
+        return job_destination.params
 
     def get_job_runner_plugins(self, handler_id: str):
         """Load all configured job runner plugins
@@ -2020,7 +2035,7 @@ class MinimalJobWrapper(HasResourceParameters):
             .values(
                 state=Job.states.QUEUED,
                 destination_id=job_destination.id,
-                destination_params=job_destination.params,
+                destination_params=self.app.job_config.destination_params_to_persist(job_destination),
                 job_runner_name=job_destination.runner,
             )
         )
@@ -3399,7 +3414,7 @@ class JobWrapper(MinimalJobWrapper):
             job = self.get_job()
         log.debug(f"({job.id}) Persisting job destination (destination id: {job_destination.id})")
         job.destination_id = job_destination.id
-        job.destination_params = job_destination.params
+        job.destination_params = self.app.job_config.destination_params_to_persist(job_destination)
         job.job_runner_name = job_destination.runner
         job.job_runner_external_id = external_id
         self.sa_session.add(job)
