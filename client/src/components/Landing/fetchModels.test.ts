@@ -618,24 +618,53 @@ describe("fetchModels", () => {
             expect((tableToRequest(table) as any).elements[1].row).toEqual([null, 2, false, null]);
         });
 
+        it("keeps the row of an element named like an Object property", () => {
+            const target = sheetTarget() as any;
+            target.elements[1].name = "constructor";
+            target.elements[1].row = target.rows["b.bam"];
+            delete target.rows["b.bam"];
+
+            const table = fetchTargetToTable(target);
+
+            expect((tableToRequest(table) as any).elements[1]).toMatchObject({
+                name: "constructor",
+                row: [null, 2, false, null],
+            });
+        });
+
         // Anything the table can't show would still be imported, so these show the raw request instead.
         it.each([
-            ["a column referring to other elements", (t: any) => (t.column_definitions[0].type = "element_identifier")],
-            ["a missing row", (t: any) => delete t.rows["b.bam"]],
-            ["a row of the wrong length", (t: any) => t.rows["b.bam"].pop()],
-            ["a row for an element the target doesn't have", (t: any) => (t.rows["c.bam"] = [null, 3, true, null])],
-            ["a row named like an Object property", (t: any) => (t.rows["constructor"] = [null, 3, true, null])],
-            ["duplicate element names", (t: any) => (t.elements[1].name = "a.bam")],
+            [
+                "a column referring to other elements",
+                (t: any) => (t.column_definitions[0].type = "element_identifier"),
+                /refer to other elements/,
+            ],
+            ["a missing row", (t: any) => delete t.rows["b.bam"], /missing or has the wrong number/],
+            ["a row of the wrong length", (t: any) => t.rows["b.bam"].pop(), /missing or has the wrong number/],
+            [
+                "a row for an element the target doesn't have",
+                (t: any) => (t.rows["c.bam"] = [null, 3, true, null]),
+                /elements the target doesn't have/,
+            ],
+            [
+                "duplicate element names",
+                (t: any) => {
+                    t.elements[1].name = "a.bam";
+                    delete t.rows["b.bam"];
+                },
+                /A collection whose elements are not uniquely named/,
+            ],
             [
                 "an element that is not a URL",
                 (t: any) => (t.elements[1] = { src: "pasted", name: "b.bam", paste_content: "x" }),
+                /elements the table can't show/,
             ],
-            ["no column definitions", (t: any) => delete t.column_definitions],
-            ["sheet rows on a plain list", (t: any) => (t.collection_type = "list")],
-        ])("leaves a sample sheet with %s to the raw request view", (_, change) => {
+            ["no column definitions", (t: any) => delete t.column_definitions, /without column definitions/],
+            ["sheet rows on a plain list", (t: any) => (t.collection_type = "list"), /not a sample sheet/],
+        ])("leaves a sample sheet with %s to the raw request view", (_, change, message) => {
             const target = sheetTarget();
             change(target);
-            expect(() => fetchTargetToTable(target)).toThrow();
+            expect(() => fetchTargetToTable(target)).toThrow(message);
         });
     });
 });
