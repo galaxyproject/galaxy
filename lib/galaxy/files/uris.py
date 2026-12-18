@@ -18,6 +18,7 @@ from urllib3.util import parse_url
 from galaxy.exceptions import (
     AdminRequiredException,
     ConfigDoesNotAllowException,
+    MessageException,
     RequestParameterInvalidException,
 )
 from galaxy.files import (
@@ -101,7 +102,7 @@ def split_port(parsed_url: str, url: str) -> tuple[str, int]:
         raise RequestParameterInvalidException(f"Could not verify url '{url}'.")
 
 
-def refuse_private_addresses(addresses: Iterable[str], ip_allowlist: list[IpAllowedListEntryT]) -> None:
+def refuse_private_addresses(addresses: Iterable[str], ip_allowlist: list[IpAllowedListEntryT], label: str) -> None:
     """Refuse URLs or host names (``host``, ``host:port`` or ``host/path``) that resolve to this server's own network."""
     for address in addresses:
         address = address.strip()
@@ -118,7 +119,16 @@ def refuse_private_addresses(addresses: Iterable[str], ip_allowlist: list[IpAllo
             except LocationParseError:
                 raise RequestParameterInvalidException(f"Could not verify the address '{address}'.")
         for host in hosts - {""}:
-            validate_non_local(f"http://{host.strip('[]')}", ip_allowlist)
+            host = host.strip("[]")
+            try:
+                validate_non_local(f"http://{host}", ip_allowlist)
+            except ConfigDoesNotAllowException as e:
+                raise ConfigDoesNotAllowException(
+                    f"{label} points to {host}, an address on this server's own network. An administrator can allow "
+                    "it by adding its IP address to fetch_url_allowlist, which applies to every URL Galaxy fetches."
+                ) from e
+            except RequestParameterInvalidException as e:
+                raise MessageException(f"Could not find {host}, the address of {label}.") from e
 
 
 def validate_non_local(uri: str, ip_allowlist: list[IpAllowedListEntryT]) -> str:

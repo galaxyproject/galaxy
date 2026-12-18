@@ -574,7 +574,7 @@ class BaseFilesSource(FilesSource, Generic[TTemplateConfig, TResolvedConfig]):
 
         config = context.config
         addresses = [getattr(config, name) for name in ADDRESS_FIELDS if isinstance(getattr(config, name, None), str)]
-        refuse_private_addresses(addresses, self._file_sources_config.fetch_url_allowlist or [])
+        refuse_private_addresses(addresses, self._file_sources_config.fetch_url_allowlist or [], self.label)
 
     def _check_user_access(self, user_context):
         """Raises an exception if the given user doesn't have the rights to access this file source.

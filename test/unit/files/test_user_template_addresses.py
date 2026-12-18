@@ -31,7 +31,7 @@ def test_user_template_source_refuses_this_servers_network(conf):
         pytest.importorskip(module)
     file_sources = configured_file_sources([{"id": "mine", "doc": "user source", "scheme": "gxuserfiles", **conf}])
     file_source = file_sources.get_file_source_path("gxuserfiles://mine/").file_source
-    with pytest.raises(ConfigDoesNotAllowException):
+    with pytest.raises(ConfigDoesNotAllowException, match="fetch_url_allowlist"):
         file_source.list("/")
 
 
@@ -61,4 +61,4 @@ def test_allowlisted_user_source_and_admin_source_connect(ftp_server, tmp_path):
 @pytest.mark.parametrize("address", [f"http://{INTERNAL}\\@1.1.1.1/", "::1", "[::1]:21"])
 def test_disguised_and_ipv6_addresses_refused(address):
     with pytest.raises(ConfigDoesNotAllowException):
-        refuse_private_addresses([address], [])
+        refuse_private_addresses([address], [], "test source")

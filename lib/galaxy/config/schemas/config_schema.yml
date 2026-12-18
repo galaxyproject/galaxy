@@ -2990,8 +2990,10 @@ mapping:
         type: str
         required: false
         desc: |
-          List of allowed local network addresses for "Upload from URL" dialog.
-          By default, Galaxy will deny access to the local network address space, to
+          List of allowed local network addresses for "Upload from URL" dialog and for
+          file sources that users create from templates, such as an FTP, S3 or WebDAV
+          server on the local network (file sources an administrator configures are not
+          checked). By default, Galaxy will deny access to the local network address space, to
           prevent users making requests to services which the administrator did not
           intend to expose. Previously, you could request any network service that
           Galaxy might have had access to, even if the user could not normally access it.
