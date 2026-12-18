@@ -129,7 +129,11 @@ describe("FetchGrid", () => {
 
         const edited = (wrapper.vm as unknown as { asTarget: () => any }).asTarget();
         expect(edited.name).toEqual("ANVIL_T2T_CHRY");
-        expect(edited.elements[0]).toMatchObject({ url: "https://example.com/a.bam", deferred: true, MD5: "aa11" });
+        expect(edited.elements[0]).toMatchObject({
+            url: "https://example.com/a.bam",
+            deferred: true,
+            hashes: [{ hash_function: "MD5", hash_value: "aa11" }],
+        });
         wrapper.unmount();
     });
 

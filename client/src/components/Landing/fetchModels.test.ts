@@ -266,17 +266,35 @@ describe("fetchModels", () => {
             expectRowToHaveColumnValue(table, 0, "hash_sha256", "sha256hash");
             expectRowToHaveColumnValue(table, 0, "hash_sha512", "sha512hash");
             const restored = tableToRequest(table) as any;
-            expect(restored.elements[0]).toMatchObject({
-                MD5: "md5hash",
-                "SHA-1": "sha1hash",
-                "SHA-256": "sha256hash",
-                "SHA-512": "sha512hash",
-            });
+            // Hashes go back as a hashes list, the form Galaxy stores and upload.ts sends.
+            expect(restored.elements[0].hashes).toEqual([
+                { hash_function: "MD5", hash_value: "md5hash" },
+                { hash_function: "SHA-1", hash_value: "sha1hash" },
+                { hash_function: "SHA-256", hash_value: "sha256hash" },
+                { hash_function: "SHA-512", hash_value: "sha512hash" },
+            ]);
+            expect(restored.elements[0]).not.toHaveProperty("SHA-256");
         });
+
+        const { MD5, "SHA-1": sha1, "SHA-256": sha256, "SHA-512": sha512, ...unhashedElement } = urlDataElement as any;
+        const simpleTargetWithHashList = {
+            ...simpleTarget,
+            elements: [
+                {
+                    ...unhashedElement,
+                    hashes: [
+                        { hash_function: "MD5", hash_value: MD5 },
+                        { hash_function: "SHA-1", hash_value: sha1 },
+                        { hash_function: "SHA-256", hash_value: sha256 },
+                        { hash_function: "SHA-512", hash_value: sha512 },
+                    ],
+                },
+            ],
+        } as AnyFetchTarget;
 
         const targetsForRoundTripCheck: AnyFetchTarget[] = [
             simplestTarget,
-            simpleTarget,
+            simpleTargetWithHashList,
             targetWithDecompressOn,
             targetWithTabToSpaceElement,
             targetWithNoDecompressSpecified,
@@ -329,6 +347,10 @@ describe("fetchModels", () => {
             return { src: "url", name, url: `https://example.com/${name}`, ...extra };
         }
 
+        function md5(hashValue: string) {
+            return [{ hash_function: "MD5", hash_value: hashValue }];
+        }
+
         it.each([
             [
                 "list:paired",
@@ -340,13 +362,24 @@ describe("fetchModels", () => {
                         {
                             name: "sample1",
                             elements: [
-                                urlElement("forward", { MD5: "aa11", deferred: true, info: "drs://example/aa11" }),
-                                urlElement("reverse", { MD5: "aa22", deferred: true, info: "drs://example/aa22" }),
+                                urlElement("forward", {
+                                    hashes: md5("aa11"),
+                                    deferred: true,
+                                    info: "drs://example/aa11",
+                                }),
+                                urlElement("reverse", {
+                                    hashes: md5("aa22"),
+                                    deferred: true,
+                                    info: "drs://example/aa22",
+                                }),
                             ],
                         },
                         {
                             name: "sample2",
-                            elements: [urlElement("forward", { MD5: "bb11" }), urlElement("reverse", { MD5: "bb22" })],
+                            elements: [
+                                urlElement("forward", { hashes: md5("bb11") }),
+                                urlElement("reverse", { hashes: md5("bb22") }),
+                            ],
                         },
                     ],
                 },
