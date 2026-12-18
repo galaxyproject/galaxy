@@ -4195,6 +4195,20 @@ class TestToolsApi(ApiTestCase, TestsTools):
             assert output1_content.strip() == "123\n456\nTestData123\nTestData123\nTestData123"
             assert output2_content.strip() == "123\n456"
 
+    @skip_without_tool("multi_data_param")
+    def test_reduce_sample_sheet_on_multi_data(self):
+        with self.dataset_populator.test_history() as history_id:
+            sheet_id = self._build_sample_sheet(
+                history_id, [{"name": "replicate", "type": "int", "optional": False}], {"s0": [1], "s1": [2]}
+            )
+            inputs = {"f1": {"src": "hdca", "id": sheet_id}, "f2": {"src": "hdca", "id": sheet_id}}
+            create = self._run("multi_data_param", history_id, inputs, assert_ok=True)
+            assert len(create["jobs"]) == 1, create["jobs"]
+            output1_content = self.dataset_populator.get_history_dataset_content(
+                history_id, dataset=create["outputs"][0]
+            )
+            assert output1_content.count("1\t2\t3") == 2, output1_content
+
     def _check_simple_reduce_job(self, history_id, inputs):
         create = self._run("multi_data_param", history_id, inputs, assert_ok=True)
         outputs = create["outputs"]
