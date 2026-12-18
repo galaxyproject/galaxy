@@ -16,6 +16,7 @@ import logging
 from pkce import generate_pkce_pair
 from social_core.backends.open_id_connect import OpenIdConnectAuth
 
+from .oauth import RefreshTokenClientAuthMixin
 from .oidc_utils import (
     PKCE_CODE_VERIFIER_SESSION_KEY,
     PKCECodeVerifierMissing,
@@ -24,7 +25,7 @@ from .oidc_utils import (
 log = logging.getLogger(__name__)
 
 
-class GalaxyOpenIdConnect(OpenIdConnectAuth):
+class GalaxyOpenIdConnect(RefreshTokenClientAuthMixin, OpenIdConnectAuth):
     """
     Base OIDC backend for Galaxy with common enhancements.
 

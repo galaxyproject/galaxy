@@ -8,6 +8,7 @@ This test suite covers additional functionality such as:
 - Token verification
 """
 
+import base64
 import secrets
 import string
 from types import SimpleNamespace
@@ -22,13 +23,18 @@ from urllib.parse import (
 )
 
 import pytest
+import responses
 from social_core.utils import setting_name
 
 from galaxy.authnz.cilogon import CILogonOpenIdConnect
 from galaxy.authnz.keycloak import KeycloakOpenIdConnect
 from galaxy.authnz.psa_authnz import (
     associate_by_email_if_logged_in,
+    BACKENDS,
+    BACKENDS_NAME,
     check_user_creation_confirmation,
+    Storage,
+    Strategy,
 )
 
 
@@ -143,6 +149,94 @@ class TestKeycloakPKCE:
 
         assert "code_verifier" in params
         assert params["code_verifier"] == "verifier123"
+
+
+BASIC_AUTH_HEADER = f"Basic {base64.b64encode(b'client-id:client-secret').decode()}"
+
+
+def load_backend(provider):
+    """Load a backend by name the way Galaxy does for login and refresh."""
+    config = {
+        "KEY": "client-id",
+        "SECRET": "client-secret",
+        "API_URL": "https://example.com/oauth2",  # okta
+        setting_name("AUTHENTICATION_BACKENDS"): (BACKENDS[provider],),
+    }
+    return Strategy(None, {}, Storage, config).get_backend(BACKENDS_NAME[provider])
+
+
+def send_refresh_request(backend, token="old-refresh", response=None):
+    """Refresh a token against a mocked endpoint; return the HTTP request and the parsed response."""
+    with responses.RequestsMock() as mock_endpoint:
+        mock_endpoint.post(backend.refresh_token_url(), json=response or {"access_token": "new-access"})
+        refreshed = backend.refresh_token(token)
+        return mock_endpoint.calls[0].request, refreshed
+
+
+# azure refreshes through msal; tapis has its own test below.
+@pytest.mark.parametrize("provider", sorted(set(BACKENDS) - {"azure", "tapis"}))
+def test_refresh_authenticates_client_like_login(provider):
+    oidc_config = {
+        "token_endpoint": "https://example.com/token",
+        "token_endpoint_auth_methods_supported": ["client_secret_basic", "client_secret_post"],
+    }
+    backend = load_backend(provider)
+    with patch.object(backend, "oidc_config", return_value=oidc_config):
+        assert backend.auth_complete_credentials() == ("client-id", "client-secret")
+        request, _ = send_refresh_request(backend)
+    assert parse_qs(request.body) == {"refresh_token": ["old-refresh"], "grant_type": ["refresh_token"]}
+    assert request.headers["Authorization"] == BASIC_AUTH_HEADER
+
+
+def test_tapis_refresh():
+    def token_response(prefix):
+        return {
+            "result": {
+                "access_token": {"access_token": f"{prefix}-access", "id_token": f"{prefix}-id", "expires_in": 14400},
+                "refresh_token": {"refresh_token": f"{prefix}-refresh", "expires_in": 31536000},
+            }
+        }
+
+    backend = load_backend("tapis")
+    stored = backend.extra_data(None, "uid", backend.restructure_response(token_response("old")), {}, {})
+    request, refreshed = send_refresh_request(backend, stored["refresh_token"], token_response("new"))
+    assert parse_qs(request.body) == {"refresh_token": ["old-refresh"], "grant_type": ["refresh_token"]}
+    assert request.headers["Authorization"] == BASIC_AUTH_HEADER
+
+    stored = backend.extra_data(None, "uid", refreshed, stored, {})
+    assert stored["access_token"] == "new-access"
+    assert stored["refresh_token"] == {"refresh_token": "new-refresh", "expires_in": 31536000}
+
+
+class TestRefreshTokenClientAuthentication:
+    """The refresh request must authenticate the client the same way as the code exchange."""
+
+    def _refresh(self, oidc_config):
+        backend = load_backend("keycloak")
+        with patch.object(backend, "oidc_config", return_value=oidc_config):
+            request, _ = send_refresh_request(backend)
+        return request.headers.get("Authorization"), parse_qs(request.body)
+
+    def test_basic_auth_when_provider_supports_it(self):
+        authorization, body = self._refresh(
+            {
+                "token_endpoint": "https://example.com/token",
+                "token_endpoint_auth_methods_supported": ["client_secret_basic", "client_secret_post"],
+            }
+        )
+        assert authorization == BASIC_AUTH_HEADER
+        assert body == {"refresh_token": ["old-refresh"], "grant_type": ["refresh_token"]}
+
+    def test_post_auth_when_provider_does_not_support_basic(self):
+        authorization, body = self._refresh(
+            {
+                "token_endpoint": "https://example.com/token",
+                "token_endpoint_auth_methods_supported": ["client_secret_post"],
+            }
+        )
+        assert authorization is None
+        assert body["client_id"] == ["client-id"]
+        assert body["client_secret"] == ["client-secret"]
 
 
 class TestKeycloakIDPHint:
