@@ -180,12 +180,14 @@ JsonDictT = dict[str, Any]
 class StoreAppProtocol(Protocol):
     """Define the parts of a Galaxy-like app consumed by model store."""
 
-    datatypes_registry: Registry
-    object_store: BaseObjectStore
-    security: IdEncodingHelper
-    tag_handler: GalaxyTagHandler
-    model: GalaxyModelMapping
-    file_sources: ConfiguredFileSources
+    # Quoted because defining a Protocol evaluates its annotations, and with lazy
+    # imports that would import the file sources in every metadata process.
+    datatypes_registry: "Registry"
+    object_store: "BaseObjectStore"
+    security: "IdEncodingHelper"
+    tag_handler: "GalaxyTagHandler"
+    model: "GalaxyModelMapping"
+    file_sources: "ConfiguredFileSources"
     workflow_contents_manager: "WorkflowContentsManager"
 
 
@@ -3053,7 +3055,9 @@ class BcoExportOptions:
     override_environment_variables: dict[str, str] | None = None
     override_empirical_error: dict[str, str] | None = None
     override_algorithmic_error: dict[str, str] | None = None
-    override_xref: list[XrefItem] | None = None
+    # Quoted so that defining the dataclass does not evaluate the annotation: with
+    # lazy imports that would import the BCO schema in every metadata process.
+    override_xref: "list[XrefItem] | None" = None
 
 
 class FileSourceModelExportStore(abc.ABC, DirectoryModelExportStore):
