@@ -52,6 +52,7 @@ import WorkflowCredentials from "@/components/Workflow/Run/WorkflowCredentials.v
 
 interface Props {
     sendNotification?: boolean;
+    rerunOfInvocationId?: string;
     model: Record<string, any>;
     targetHistory?: string;
     useJobCache?: boolean;
@@ -65,6 +66,7 @@ type PaginatedDataOption = Pick<DataOption, "id" | "src" | "name" | "hid" | "kee
 
 const props = withDefaults(defineProps<Props>(), {
     sendNotification: false,
+    rerunOfInvocationId: undefined,
     targetHistory: "current",
     useJobCache: false,
     requestState: undefined,
@@ -471,6 +473,7 @@ async function onExecute() {
     }
 
     const data: Record<string, any> = {
+        ...(props.rerunOfInvocationId ? { rerun_of_invocation_id: props.rerunOfInvocationId } : {}),
         replacement_dict: replacementParams,
         inputs: inputs,
         inputs_by: "step_index",

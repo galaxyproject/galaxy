@@ -39,6 +39,7 @@ from sqlalchemy import (
     and_,
     delete,
     desc,
+    exists,
     false,
     func,
     or_,
@@ -87,6 +88,7 @@ from galaxy.managers.markdown_parse import validate_galaxy_markdown_fence_types
 from galaxy.managers.tools import DynamicToolManager
 from galaxy.model import (
     History,
+    HistoryUserShareAssociation,
     StoredWorkflow,
     StoredWorkflowAnnotationAssociation,
     StoredWorkflowTagAssociation,
@@ -633,7 +635,7 @@ class WorkflowsManager(sharable.SharableModelManager[model.StoredWorkflow], dele
     def check_security(self, trans: ProvidesUserContext, has_workflow, check_ownership=True, check_accessible=True):
         """check accessibility or ownership of workflows, storedworkflows, and
         workflowinvocations. Throw an exception or returns True if user has
-        needed level of access.
+        needed level of access. ``accessible_invocation_ids`` is the SQL form of the invocation branch.
         """
         if not check_ownership and not check_accessible:
             return True
@@ -665,6 +667,27 @@ class WorkflowsManager(sharable.SharableModelManager[model.StoredWorkflow], dele
                 raise exceptions.ItemAccessibilityException()
 
         return True
+
+    def accessible_invocation_ids(self, trans: ProvidesUserContext, invocation_ids: Collection[int]) -> set[int]:
+        """Return the ids that ``check_security(..., check_accessible=True)`` allows, in one query.
+
+        Keep in step with ``security_check`` on the invocation's history.
+        """
+        if not invocation_ids:
+            return set()
+        stmt = select(WorkflowInvocation.id).where(WorkflowInvocation.id.in_(invocation_ids))
+        if not trans.user_is_admin:
+            history_accessible = [History.importable == true()]
+            if trans.user is not None:
+                history_accessible.append(History.user_id == trans.user.id)
+                history_accessible.append(
+                    exists().where(
+                        HistoryUserShareAssociation.history_id == History.id,
+                        HistoryUserShareAssociation.user_id == trans.user.id,
+                    )
+                )
+            stmt = stmt.where(exists().where(History.id == WorkflowInvocation.history_id, or_(*history_accessible)))
+        return set(trans.sa_session.scalars(stmt))
 
     def get_workflow_svg_from_id(self, trans: ProvidesHistoryContext, id, version=None, for_embed=False) -> bytes:
         stored = self.get_stored_accessible_workflow(trans, id)
