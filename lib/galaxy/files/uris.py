@@ -12,6 +12,9 @@ from urllib.parse import (
     urlsplit,
 )
 
+from urllib3.exceptions import LocationParseError
+from urllib3.util import parse_url
+
 from galaxy.exceptions import (
     AdminRequiredException,
     ConfigDoesNotAllowException,
@@ -102,9 +105,20 @@ def refuse_private_addresses(addresses: Iterable[str], ip_allowlist: list[IpAllo
     """Refuse URLs or host names (``host``, ``host:port`` or ``host/path``) that resolve to this server's own network."""
     for address in addresses:
         address = address.strip()
-        host = urlsplit(address if "://" in address else f"//{address}").hostname
-        if host:
-            validate_non_local(f"http://[{host}]" if ":" in host else f"http://{host}", ip_allowlist)
+        if not address:
+            continue
+        try:
+            hosts = {str(ipaddress.ip_address(address.strip("[]")))}
+        except ValueError:
+            url = address if "://" in address else f"//{address}"
+            # urlsplit and urllib3 (used by requests) disagree on URLs like http://a\@b/, so check both
+            hosts = {urlsplit(url).hostname or ""}
+            try:
+                hosts.add(parse_url(url).host or "")
+            except LocationParseError:
+                raise RequestParameterInvalidException(f"Could not verify the address '{address}'.")
+        for host in hosts - {""}:
+            validate_non_local(f"http://{host.strip('[]')}", ip_allowlist)
 
 
 def validate_non_local(uri: str, ip_allowlist: list[IpAllowedListEntryT]) -> str:

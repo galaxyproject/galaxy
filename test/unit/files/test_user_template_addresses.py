@@ -4,6 +4,7 @@ import pytest
 
 from galaxy.exceptions import ConfigDoesNotAllowException
 from galaxy.files.models import FileSourcePluginsConfig
+from galaxy.files.uris import refuse_private_addresses
 from ._util import configured_file_sources
 
 INTERNAL = "169.254.169.254"
@@ -34,14 +35,17 @@ def test_user_template_source_refuses_this_servers_network(conf):
         file_source.list("/")
 
 
-def test_allowlisted_user_source_and_admin_source_connect(ftp_server):
+def test_allowlisted_user_source_and_admin_source_connect(ftp_server, tmp_path):
     (ftp_server.root / "a.txt").write_text("a")
     conf = {"type": "ftp", "host": ftp_server.host, "port": ftp_server.port, "doc": "ftp"}
     allowlisted = FileSourcePluginsConfig(fetch_url_allowlist=[ipaddress.ip_address(ftp_server.host)])
 
     user_source = {"id": "mine", "scheme": "gxuserfiles", **conf}
+    refused = configured_file_sources([user_source]).get_file_source_path("gxuserfiles://mine/").file_source
     with pytest.raises(ConfigDoesNotAllowException):
-        configured_file_sources([user_source]).get_file_source_path("gxuserfiles://mine/").file_source.list("/")
+        refused.list("/")
+    with pytest.raises(ConfigDoesNotAllowException):
+        refused.realize_to("/a.txt", str(tmp_path / "a.txt"))
     entries, _ = (
         configured_file_sources([user_source], allowlisted)
         .get_file_source_path("gxuserfiles://mine/")
@@ -52,3 +56,9 @@ def test_allowlisted_user_source_and_admin_source_connect(ftp_server):
     admin_source = {"id": "shared", **conf}
     entries, _ = configured_file_sources([admin_source]).get_file_source_path("gxfiles://shared/").file_source.list("/")
     assert [entry.name for entry in entries] == ["a.txt"]
+
+
+@pytest.mark.parametrize("address", [f"http://{INTERNAL}\\@1.1.1.1/", "::1", "[::1]:21"])
+def test_disguised_and_ipv6_addresses_refused(address):
+    with pytest.raises(ConfigDoesNotAllowException):
+        refuse_private_addresses([address], [])
