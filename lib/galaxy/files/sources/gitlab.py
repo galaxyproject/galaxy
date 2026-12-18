@@ -43,7 +43,7 @@ except ImportError:
 # after it so an entry's name is its last segment and a project's path a prefix of the paths in it.
 ROOT_MARKER = ":-:"
 
-Operation = Literal["listing", "reading", "writing to"]
+Operation = Literal["listing", "reading", "checking", "writing to"]
 
 
 class GitLabFileSourceTemplateConfiguration(FsspecBaseFileSourceTemplateConfiguration):
@@ -443,12 +443,24 @@ class GitLabFilesSource(FsspecFilesSource[GitLabFileSourceTemplateConfiguration,
         with self._filesystem(context, "reading", source_path) as (fs, config):
             fs.get_file(self._to_filesystem_path(source_path, config), native_path)
 
+    def _exists(self, path: str, context: FilesSourceRuntimeContext[GitLabFileSourceConfiguration]) -> bool:
+        self._require_an_export_target(path, context)
+        with self._filesystem(context, "checking", path) as (fs, config):
+            return bool(fs.exists(self._to_filesystem_path(path, config)))
+
     def _write_from(
         self,
         target_path: str,
         native_path: str,
         context: FilesSourceRuntimeContext[GitLabFileSourceConfiguration],
     ):
+        self._require_an_export_target(target_path, context)
+        with self._filesystem(context, "writing to", target_path) as (fs, config):
+            fs.put_file(native_path, self._to_filesystem_path(target_path, config))
+
+    def _require_an_export_target(
+        self, target_path: str, context: FilesSourceRuntimeContext[GitLabFileSourceConfiguration]
+    ) -> None:
         self._require_a_file_inside(target_path, "Exports")
         # A push is never anonymous. Caught here because the server's 401 reads as "your token is
         # wrong" when there is no token to be wrong.
@@ -458,8 +470,6 @@ class GitLabFilesSource(FsspecFilesSource[GitLabFileSourceTemplateConfiguration,
                 f"one: a push is never anonymous. Add a token with write access, or turn off "
                 f"writing to browse and import only."
             )
-        with self._filesystem(context, "writing to", target_path) as (fs, config):
-            fs.put_file(native_path, self._to_filesystem_path(target_path, config))
 
     @staticmethod
     def _names_something(part: str) -> bool:

@@ -310,3 +310,7 @@ def test_an_arc_names_a_datahub_not_gitlab_com(fake_fs):
 
     with pytest.raises(RequestParameterInvalidException, match="git.nfdi4plants.org"):
         source.list("/", limit=5, offset=0, user_context=user_context_fixture())
+
+
+def test_an_export_may_name_a_file_the_arc_already_has(fake_fs):
+    assert _arc_source().exists("/group/repo1:-:/README.md", user_context=user_context_fixture()) is False
