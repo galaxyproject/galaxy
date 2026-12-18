@@ -1166,8 +1166,9 @@ def _box_with_dynamic_tool_sharing_installed_id():
 def test_get_tool_by_uuid_returns_dynamic_tool_not_installed_tool_with_same_id(kwargs):
     box, dynamic_tool, tool_uuid = _box_with_dynamic_tool_sharing_installed_id()
     # A uuid names one tool, as in the eager toolbox.
-    assert box.get_tool(tool_uuid=tool_uuid, **kwargs) is dynamic_tool
-    assert box.get_tool(tool_uuid=str(tool_uuid), **kwargs) is dynamic_tool
+    expected = [dynamic_tool] if kwargs.get("get_all_versions") else dynamic_tool
+    assert box.get_tool(tool_uuid=tool_uuid, **kwargs) == expected
+    assert box.get_tool(tool_uuid=str(tool_uuid), **kwargs) == expected
     assert box.get_tool("cat1").version == "1.0"
 
 
