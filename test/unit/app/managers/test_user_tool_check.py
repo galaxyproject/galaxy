@@ -3,6 +3,7 @@ import sys
 from typing import Any
 
 import pytest
+import yaml
 
 from galaxy.managers.user_tool_check import (
     check_user_tool_source,
@@ -20,16 +21,22 @@ from galaxy.tool_util_models.user_tool_check import (
     UserToolCheckResult,
 )
 
-VALID_TOOL = {
-    "class": "GalaxyUserTool",
-    "id": "cat_user_tool",
-    "name": "Cat user tool",
-    "version": "1.0.0",
-    "container": "quay.io/biocontainers/coreutils:9.5",
-    "shell_command": "cat '$(inputs.input.path)' > output.txt",
-    "inputs": [{"type": "data", "name": "input", "format": "txt"}],
-    "outputs": [{"type": "data", "name": "output", "from_work_dir": "output.txt"}],
-}
+VALID_TOOL = yaml.safe_load("""
+class: GalaxyUserTool
+id: cat_user_tool
+name: Cat user tool
+version: "1.0.0"
+container: quay.io/biocontainers/coreutils:9.5
+shell_command: cat '$(inputs.input.path)' > output.txt
+inputs:
+  - type: data
+    name: input
+    format: txt
+outputs:
+  - type: data
+    name: output
+    from_work_dir: output.txt
+""")
 UNTERMINATED_COMMAND = 'n="$(wc -l < "$INPUT)"\ncat out.txt > output.txt\n'  # line 1, column 4
 UNTERMINATED_SCRIPT = 'echo ok\necho "$(date"\n'  # line 2, column 7
 BIOCONTAINERS_ONLY = ContainerAllowlist(["quay.io/biocontainers/*"])  # the config default
@@ -276,40 +283,69 @@ def test_a_tool_nested_too_deeply_to_copy_is_one_schema_problem(placement):
 MALFORMED = [None, 5, "x", [], {}, [None], {"a": 5}, {"a": None}, [{"a": 5}]]
 
 # The sections lint and the template check read, so a bad value can be planted at every nested path of them.
-FULL_TOOL = {
-    **VALID_TOOL,
-    "description": "Concatenate, with configfiles, requirements and a collection output",
-    "shell_command": "bash script.sh '$(inputs.input.path)' $(inputs.n) > output.txt",
-    "configfiles": [{"name": "script", "filename": "script.sh", "content": "echo $(inputs.n)"}],
-    "requirements": [
-        {"type": "javascript", "expression_lib": ["function one() { return 1; }"]},
-        {"type": "resource", "cores_min": 1},
-    ],
-    "inputs": [
-        {"type": "data", "name": "input", "format": "txt"},
-        {"type": "integer", "name": "n", "min": 1, "max": 5, "value": 2},
-        {"type": "select", "name": "mode", "options": [{"value": "a", "label": "A"}]},
-    ],
-    "outputs": [
-        {"type": "data", "name": "output", "format": "txt", "from_work_dir": "output.txt"},
-        {
-            "type": "collection",
-            "name": "parts",
-            "structure": {"collection_type": "list"},
-            "discover_datasets": [{"pattern": "__name__", "directory": "parts"}],
-        },
-    ],
-    "citations": [{"type": "doi", "content": "10.1093/bioinformatics/btx123"}],
-    "help": {"format": "markdown", "content": "Concatenates."},
-    "tests": [
-        {
-            "inputs": {"input": {"class": "File", "path": "1.txt"}, "n": 2},
-            "outputs": {
-                "parts": {"class": "Collection", "collection_type": "list", "attributes": {"collection_type": "list"}}
-            },
-        }
-    ],
-}
+FULL_TOOL = yaml.safe_load("""
+class: GalaxyUserTool
+id: cat_user_tool
+name: Cat user tool
+version: "1.0.0"
+container: quay.io/biocontainers/coreutils:9.5
+shell_command: bash script.sh '$(inputs.input.path)' $(inputs.n) > output.txt
+inputs:
+  - type: data
+    name: input
+    format: txt
+  - type: integer
+    name: n
+    min: 1
+    max: 5
+    value: 2
+  - type: select
+    name: mode
+    options:
+      - value: a
+        label: A
+outputs:
+  - type: data
+    name: output
+    format: txt
+    from_work_dir: output.txt
+  - type: collection
+    name: parts
+    structure:
+      collection_type: list
+    discover_datasets:
+      - pattern: __name__
+        directory: parts
+description: Concatenate, with configfiles, requirements and a collection output
+configfiles:
+  - name: script
+    filename: script.sh
+    content: echo $(inputs.n)
+requirements:
+  - type: javascript
+    expression_lib:
+      - function one() { return 1; }
+  - type: resource
+    cores_min: 1
+citations:
+  - type: doi
+    content: 10.1093/bioinformatics/btx123
+help:
+  format: markdown
+  content: Concatenates.
+tests:
+  - inputs:
+      input:
+        class: File
+        path: 1.txt
+      n: 2
+    outputs:
+      parts:
+        class: Collection
+        collection_type: list
+        attributes:
+          collection_type: list
+""")
 
 
 def _paths(value, prefix=()):

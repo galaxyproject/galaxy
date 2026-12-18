@@ -2,6 +2,8 @@ import json
 from typing import Any
 from uuid import uuid4
 
+import yaml
+
 from galaxy import (
     exceptions,
     model,
@@ -15,16 +17,22 @@ from galaxy.tool_util_models.dynamic_tool_models import (
     DynamicUnprivilegedToolCreatePayload,
 )
 
-VALID_TOOL = {
-    "class": "GalaxyUserTool",
-    "id": "cat_user_tool",
-    "name": "Cat user tool",
-    "version": "1.0.0",
-    "container": "quay.io/biocontainers/coreutils:9.5",
-    "shell_command": "cat '$(inputs.input.path)' > output.txt",
-    "inputs": [{"type": "data", "name": "input", "format": "txt"}],
-    "outputs": [{"type": "data", "name": "output", "from_work_dir": "output.txt"}],
-}
+VALID_TOOL = yaml.safe_load("""
+class: GalaxyUserTool
+id: cat_user_tool
+name: Cat user tool
+version: "1.0.0"
+container: quay.io/biocontainers/coreutils:9.5
+shell_command: cat '$(inputs.input.path)' > output.txt
+inputs:
+  - type: data
+    name: input
+    format: txt
+outputs:
+  - type: data
+    name: output
+    from_work_dir: output.txt
+""")
 UNTERMINATED_COMMAND = 'n="$(wc -l < "$INPUT)"\ncat out.txt > output.txt\n'  # line 1, column 4
 UNTERMINATED_SCRIPT = 'echo ok\necho "$(date"\n'  # line 2, column 7
 
