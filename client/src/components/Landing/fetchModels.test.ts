@@ -488,6 +488,11 @@ describe("fetchModels", () => {
             expect(() => fetchTargetToTable(target)).toThrow(/elements the table can't show/);
         });
 
+        it("leaves a collection target without a collection type to the raw request view", () => {
+            const target = { ...listTarget([{ src: "url", name: "a", url: "https://e/a" }]), collection_type: null };
+            expect(() => fetchTargetToTable(target as unknown as AnyFetchTarget)).toThrow(/without a collection type/);
+        });
+
         // The rebuild writes only the fields the table has columns for.
         it.each([
             [
