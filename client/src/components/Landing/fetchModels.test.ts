@@ -455,6 +455,26 @@ describe("fetchModels", () => {
         ])("leaves a collection with %s to the raw request view", (_, target) => {
             expect(() => fetchTargetToTable(target)).toThrow(/not uniquely named/);
         });
+
+        // The table shows only URL elements, so anything else would be hidden, then dropped on edit.
+        it.each([
+            [
+                "a pasted element",
+                listTarget([
+                    { src: "url", name: "a.bed", url: "https://example.com/a.bed" },
+                    { src: "pasted", name: "b.bed", paste_content: "chr1\t1\t2" },
+                ]),
+            ],
+            [
+                "a nested element from a server path",
+                listTarget(
+                    [{ name: "run1", elements: [{ src: "path", name: "a.bed", path: "/data/a.bed" }] }],
+                    "list:list",
+                ),
+            ],
+        ])("leaves a collection with %s to the raw request view", (_, target) => {
+            expect(() => fetchTargetToTable(target)).toThrow(/elements the table can't show/);
+        });
     });
 
     describe("sample sheets", () => {
