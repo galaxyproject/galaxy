@@ -124,13 +124,15 @@ describe("FetchGrid", () => {
         });
         await flushPromises();
         await vi.waitFor(() => expect(wrapper.findComponent({ name: "AgGridVue" }).exists()).toBe(true));
-        wrapper.findComponent({ name: "AgGridVue" }).vm.$emit("cellValueChanged", {});
+        const grid = wrapper.findComponent({ name: "AgGridVue" });
+        (grid.props("rowData") as any[])[0].url = "https://example.com/moved.bam";
+        grid.vm.$emit("cellValueChanged", {});
         await flushPromises();
 
         const edited = (wrapper.vm as unknown as { asTarget: () => any }).asTarget();
         expect(edited.name).toEqual("ANVIL_T2T_CHRY");
         expect(edited.elements[0]).toMatchObject({
-            url: "https://example.com/a.bam",
+            url: "https://example.com/moved.bam",
             deferred: true,
             hashes: [{ hash_function: "MD5", hash_value: "aa11" }],
         });
@@ -196,6 +198,7 @@ describe("FetchGrid", () => {
         const grid = wrapper.findComponent({ name: "AgGridVue" });
         const sheetColumn = (grid.props("columnDefs") as any[]).find((column) => column.headerName === "drs_uri");
         expect(sheetColumn).toMatchObject({ field: "sample_sheet_column_0", editable: false });
+        (grid.props("rowData") as any[])[0].list_identifiers = "renamed.bam";
         grid.vm.$emit("cellValueChanged", {});
         await flushPromises();
 
@@ -203,7 +206,7 @@ describe("FetchGrid", () => {
         const edited = (wrapper.vm as unknown as { asTarget: () => any }).asTarget();
         expect(edited).toMatchObject({ collection_type: "sample_sheet", name: "ENCORE", tags: ["name:phs003018"] });
         expect(edited.rows).toBeUndefined();
-        expect(edited.elements[0].row).toEqual(["drs://drs.anv0:v2_aa"]);
+        expect(edited.elements[0]).toMatchObject({ name: "renamed.bam", row: ["drs://drs.anv0:v2_aa"] });
         wrapper.unmount();
     });
 });
