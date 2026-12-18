@@ -652,10 +652,12 @@ def _matching_case_for_value(
     for case_when, case_input_sources in cond.parse_when_input_sources():
         if matches_declared_value(case_when):
             return case_when, case_input_sources
-    # The tool loader gives a value without a <when> (often a boolean's false
-    # branch) an empty case, so the test runs with no case inputs. The caller
-    # records the test parameter's value only when the test declares one.
-    msg_template = "%s - No case matches value (%s) for conditional %s, assuming it has no inputs."
+    # The tool loader gives a legal value without a <when> (often a boolean's
+    # false branch) an empty case, so the test runs with no case inputs. A value
+    # that is not an option also ends up here; Galaxy rejects it when the test is
+    # submitted. The caller records the test parameter's value only when the test
+    # declares one.
+    msg_template = "%s - No <when> matches value (%s) for conditional %s, ignoring any case inputs the test declares."
     log.info(msg_template, tool_id, effective_value, cond_name)
     return declared_value, None
 
