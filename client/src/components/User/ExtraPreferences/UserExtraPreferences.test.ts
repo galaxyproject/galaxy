@@ -60,6 +60,10 @@ function serve(definition: Definition = DEFINITION, values: Values = VALUES, put
             userRequests.push(`GET ${new URL(request.url).pathname}`);
             return response(200).json(values);
         }),
+        http.get("/api/users/{user_id}", ({ request, response }) => {
+            userRequests.push(`GET ${new URL(request.url).pathname}`);
+            return response(200).json(getFakeRegisteredUser({ id: "user2", email: "user2@example.org" }));
+        }),
         http.put("/api/users/{user_id}/extra_preferences", async ({ request, response }) => {
             userRequests.push(`PUT ${new URL(request.url).pathname}`);
             const body = (await request.json()) as Record<string, Record<string, unknown>>;
@@ -333,7 +337,7 @@ describe("UserExtraPreferences", () => {
         await field(wrapper, "endpoint").setValue("https://other.example.org");
         await flushPromises();
         await save(wrapper);
-        expect(userRequests).toEqual([
+        expect(userRequests.filter((request) => request.endsWith("/extra_preferences"))).toEqual([
             "GET /api/users/user2/extra_preferences",
             "PUT /api/users/user2/extra_preferences",
         ]);
@@ -350,6 +354,34 @@ describe("UserExtraPreferences", () => {
         const wrapper = await mountPage({ id: "user2" });
         expect(wrapper.text()).toContain("Users");
         expect(wrapper.text()).not.toContain("User Preferences");
+    });
+
+    it("names the other user in the heading, so admins see whose values they edit", async () => {
+        serve();
+        const wrapper = await mountPage({ id: "user2" });
+        expect(wrapper.find("h1").text()).toContain("user2@example.org");
+        expect(userRequests).toContain("GET /api/users/user2");
+    });
+
+    it("names no user in the heading and asks for no user record on the current user's page", async () => {
+        serve();
+        const wrapper = await mountPage();
+        expect(wrapper.find("h1").text()).toMatch(/^User Preferences\s+\/\s+Extra Configurations$/);
+        expect(userRequests).toEqual(["GET /api/users/user1/extra_preferences"]);
+    });
+
+    it("shows the server message when the other user cannot be loaded", async () => {
+        serve();
+        server.use(
+            http.get("/api/users/{user_id}", ({ response }) =>
+                response("4XX").json(
+                    { err_code: 403002, err_msg: "Only admins can look up other users." },
+                    { status: 403 },
+                ),
+            ),
+        );
+        const wrapper = await mountPage({ id: "user2" });
+        expect(wrapper.text()).toContain("Only admins can look up other users.");
     });
 
     it("does not reload after saving a startup section of another user", async () => {

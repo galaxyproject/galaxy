@@ -52,10 +52,18 @@ const currentUserId = computed(() => (isRegisteredUser(currentUser.value) && cur
 const userId = computed(() => props.id || currentUserId.value);
 const isOtherUser = computed(() => Boolean(props.id) && props.id !== currentUserId.value);
 
-const breadcrumbItems = computed(() => [
-    isOtherUser.value ? { title: "Users", to: "/admin/users" } : { title: "User Preferences", to: "/user" },
-    { title: "Extra Configurations" },
-]);
+// The email of the user an admin edits, from the user record loaded with the values.
+const otherUserEmail = ref("");
+
+const breadcrumbItems = computed(() =>
+    isOtherUser.value
+        ? [
+              { title: "Users", to: "/admin/users" },
+              ...(otherUserEmail.value ? [{ title: otherUserEmail.value }] : []),
+              { title: "Extra Configurations" },
+          ]
+        : [{ title: "User Preferences", to: "/user" }, { title: "Extra Configurations" }],
+);
 
 const definition = ref<ExtraPreferenceSection[]>([]);
 const values = ref<ExtraPreferenceValues>({});
@@ -85,19 +93,23 @@ const removeDisabledTitle = computed(() => (hasEdits.value ? "Save your changes 
 async function load(id: string) {
     loading.value = true;
     loadError.value = "";
-    const [definitionResponse, valuesResponse] = await Promise.all([
+    otherUserEmail.value = "";
+    const [definitionResponse, valuesResponse, userResponse] = await Promise.all([
         GalaxyApi().GET("/api/configuration/extra_preferences"),
         GalaxyApi().GET("/api/users/{user_id}/extra_preferences", { params: { path: { user_id: id } } }),
+        // the current user is already in the store, so only another user is looked up
+        isOtherUser.value ? GalaxyApi().GET("/api/users/{user_id}", { params: { path: { user_id: id } } }) : undefined,
     ]);
-    if (definitionResponse.error || valuesResponse.error) {
-        loadError.value = errorMessageAsString(
-            definitionResponse.error ?? valuesResponse.error,
-            "Failed to load the extra configurations.",
-        );
-    } else {
+    const error = definitionResponse.error ?? valuesResponse.error ?? userResponse?.error;
+    if (error) {
+        loadError.value = errorMessageAsString(error, "Failed to load the extra configurations.");
+    } else if (definitionResponse.data && valuesResponse.data) {
         // the generated tuple types of the select options widen to arrays
         definition.value = definitionResponse.data as ExtraPreferenceSection[];
         values.value = valuesResponse.data;
+        if (userResponse?.data && isRegisteredUser(userResponse.data)) {
+            otherUserEmail.value = userResponse.data.email;
+        }
     }
     loading.value = false;
 }
