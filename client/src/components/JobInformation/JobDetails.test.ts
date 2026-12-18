@@ -52,6 +52,50 @@ describe("JobDetails", () => {
         ["JobParameters", "JobMetrics"].forEach((name) => expect(wrapper.findComponent({ name }).exists()).toBe(false));
     });
 
+    it("shows the load error in the header instead of a spinner", async () => {
+        server.use(
+            http.get("/api/jobs/{job_id}", ({ response }) =>
+                response.untyped(HttpResponse.json({ err_msg: "Invalid id" }, { status: 400 })),
+            ),
+        );
+        const wrapper = mount(JobDetails as object, {
+            props: { jobId: "bad-id", showHeader: true },
+            global: {
+                ...localVue,
+                plugins: [createTestingPinia({ createSpy: vi.fn, stubActions: false })],
+                stubs: { JobInformation: true, JobParameters: true, JobMetrics: true },
+            },
+        });
+        const header = wrapper.findComponent({ name: "JobHeader" });
+        expect(header.findComponent({ name: "LoadingSpan" }).exists()).toBe(true);
+        await flushPromises();
+
+        expect(header.text()).toContain("Invalid id");
+        expect(header.findComponent({ name: "LoadingSpan" }).exists()).toBe(false);
+    });
+
+    it("loads the job with one request when the header is shown", async () => {
+        const requestedUrls: string[] = [];
+        server.use(
+            http.get("/api/jobs/{job_id}", ({ request, response }) => {
+                requestedUrls.push(request.url);
+                return response.untyped(HttpResponse.json({ id: "job1", tool_id: "cat1", state: "ok" }));
+            }),
+        );
+        mount(JobDetails as object, {
+            props: { jobId: "job1", showHeader: true },
+            global: {
+                ...localVue,
+                plugins: [createTestingPinia({ createSpy: vi.fn, stubActions: false })],
+                stubs: { JobInformation: true, JobParameters: true, JobMetrics: true, RerunJobButton: true },
+            },
+        });
+        await flushPromises();
+
+        expect(requestedUrls).toHaveLength(1);
+        expect(requestedUrls[0]).toContain("full=true");
+    });
+
     it("keeps the loaded job mounted when a later poll fails", async () => {
         vi.useFakeTimers();
         let calls = 0;

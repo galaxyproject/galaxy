@@ -22,7 +22,8 @@ const id = computed(() => props.job?.id || props.jobId);
 
 // Shares `JobInformation`'s poll; parameters and metrics mount only once the job loads, so an error fetches nothing else
 const { job: fetchedJob } = useJobDetails(id);
-const job = computed(() => fetchedJob.value || props.job || null);
+// `undefined` until the job loads, so `JobHeader` joins the poll itself and can show a load error
+const job = computed(() => fetchedJob.value || props.job);
 
 // `traceback`, `info` and `remote_host` aren't on `JobBaseModel`: they're only present on the
 // `admin_job_list` job objects passed in by the admin jobs table. `JobInformation` can't show the
