@@ -53,6 +53,7 @@ class FakeRecorder:
         self.list_page_error: Exception | None = None
         self.list_page_membership: list = []
         self.put_file_error: Exception | None = None
+        self.exists_error: Exception | None = None
 
 
 def _make_fake_fs_class(recorder: FakeRecorder, tree: dict, files: dict):
@@ -102,6 +103,11 @@ def _make_fake_fs_class(recorder: FakeRecorder, tree: dict, files: dict):
             recorder.get_file_calls.append((key, lpath))
             with open(lpath, "w") as f:
                 f.write(files[key])
+
+        def exists(self, path, **kwargs):
+            if recorder.exists_error is not None:
+                raise recorder.exists_error
+            return self._key(path) in files
 
         def put_file(self, lpath, rpath, **kwargs):
             if recorder.put_file_error is not None:

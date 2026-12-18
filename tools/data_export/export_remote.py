@@ -29,12 +29,12 @@ def check_for_duplicate_name(files_to_export):
 
 def write_if_not_exists(file_sources, target_uri, real_data_path):
     file_source_path = file_sources.get_file_source_path(target_uri)
-    if os.path.exists(file_source_path.path):
-        # stdout becomes the tool's output dataset; errors belong on stderr.
-        print(f'Error: File "{file_source_path.path}" already exists. Skipping.', file=sys.stderr)
-        return 1
     file_source = file_source_path.file_source
     try:
+        if file_source.exists(file_source_path.path):
+            # stdout becomes the tool's output dataset; errors belong on stderr.
+            print(f'Error: "{target_uri}" already exists. Skipping.', file=sys.stderr)
+            return 1
         file_source.write_from(file_source_path.path, real_data_path)
     except MessageException as e:
         # MessageException is already safe and actionable for users.
@@ -70,13 +70,14 @@ def main(argv=None):
         target_uri = f"{directory_uri}{name}"
         if write_if_not_exists(file_sources, target_uri, real_data_path):
             exit_code = 1
+            continue
+        counter += 1
         if export_metadata_files:
             metadata_files = entry.get("metadata_files", [])
             for metadata_file in metadata_files:
                 metadata_file_uri = f"{directory_uri}{metadata_file['staging_path']}"
                 if write_if_not_exists(file_sources, metadata_file_uri, metadata_file["source_path"]):
                     exit_code = 1
-        counter += 1
     print(f"{counter} out of {len(files_to_export)} files have been exported.\n")
     sys.exit(exit_code)
 

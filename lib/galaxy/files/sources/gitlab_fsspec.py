@@ -129,6 +129,16 @@ if GitLabARCFileSystem is not None:
                 )
             return await super().open_async(path, mode=mode, **kwargs)
 
+        async def _exists(self, path, **kwargs):
+            """Whether the default branch has a file at ``path``.
+
+            fsspec's own version asks ``_info``, which arcfs leaves unimplemented, and reads the
+            error as a missing file. A folder is not a file here; ``_put_file`` refuses those.
+            """
+            repo, inside = await self._resolve(path)
+            branch = await self.client.get_default_branch(repo["id"])
+            return await self._existing_file(repo["id"], inside, branch) is not None
+
         async def _existing_file(self, repo_id: int, inside: str, branch: str) -> dict | None:
             """Return what a replacement needs, or ``None`` if the branch has no such path.
 

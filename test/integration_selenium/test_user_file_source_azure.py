@@ -37,7 +37,7 @@ class TestObjectStoreSelectionSeleniumIntegration(BaseUserObjectStoreSeleniumInt
         published_uri = self.dataset_populator.export_dataset_to_remote_file(
             history_id,
             "my file contents",
-            "my_cool_file",
+            self._get_random_name(prefix="my_cool_file_"),
             uri_root,
         )
         self.upload_context("paste-links").stage_paste_link(published_uri).start()

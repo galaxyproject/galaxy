@@ -331,7 +331,7 @@ class TestFileSourcesTestCase(BaseTestCase):
                 return []
 
         monkeypatch.setattr(config_templates, "get_token_from_refresh_raw", mock_get_token_from_refresh_raw)
-        monkeypatch.setattr(dropbox, "DropboxDriveFileSystem", MockDropboxDriveFileSystem)
+        monkeypatch.setattr(dropbox, "GalaxyDropboxDriveFileSystem", MockDropboxDriveFileSystem)
         monkeypatch.setattr(dropbox.DropboxFilesSource, "required_module", MockDropboxDriveFileSystem)
         status = self.manager.plugin_status(self.trans, create_payload)
         assert status.oauth2_access_token_generation

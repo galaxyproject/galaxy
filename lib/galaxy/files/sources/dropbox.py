@@ -1,14 +1,20 @@
 try:
+    from dropbox.exceptions import ApiError
+    from dropbox.files import GetMetadataError
     from dropboxdrivefs import DropboxDriveFileSystem
 except ImportError:
     DropboxDriveFileSystem = None
 
 
+import errno
+import os
 import posixpath
+import re
 from typing import (
     Annotated,
 )
 
+from fsspec import AbstractFileSystem
 from pydantic import (
     AliasChoices,
     Field,
@@ -30,6 +36,26 @@ from ._fsspec import (
     FsspecFilesSource,
 )
 
+GalaxyDropboxDriveFileSystem: type[AbstractFileSystem] | None
+
+if DropboxDriveFileSystem is not None:
+
+    class _GalaxyDropboxDriveFileSystem(DropboxDriveFileSystem):  # type: ignore[misc]  # dropboxdrivefs is untyped
+        def info(self, url, **kwargs):
+            try:
+                return super().info(url, **kwargs)
+            except ApiError as e:
+                # fsspec callers expect FileNotFoundError for a missing path.
+                error = e.error
+                if isinstance(error, GetMetadataError) and error.is_path() and error.get_path().is_not_found():
+                    raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), url) from e
+                raise
+
+    GalaxyDropboxDriveFileSystem = _GalaxyDropboxDriveFileSystem
+
+else:
+    GalaxyDropboxDriveFileSystem = None
+
 AccessTokenField = Field(
     ...,
     title="Access Token",
@@ -48,7 +74,7 @@ class DropboxFilesSourceConfiguration(FsspecBaseFileSourceConfiguration):
 
 class DropboxFilesSource(FsspecFilesSource[DropboxFileSourceTemplateConfiguration, DropboxFilesSourceConfiguration]):
     plugin_type = "dropbox"
-    required_module = DropboxDriveFileSystem
+    required_module = GalaxyDropboxDriveFileSystem
     required_package = "dropboxdrivefs"
 
     template_config_class = DropboxFileSourceTemplateConfiguration
@@ -64,11 +90,11 @@ class DropboxFilesSource(FsspecFilesSource[DropboxFileSourceTemplateConfiguratio
                 f"No Dropbox access token is set for {self.label}. Add one in your user preferences."
             )
 
-        if DropboxDriveFileSystem is None:
+        if GalaxyDropboxDriveFileSystem is None:
             raise self.required_package_exception
 
         try:
-            return DropboxDriveFileSystem(token=context.config.access_token)
+            return GalaxyDropboxDriveFileSystem(token=context.config.access_token)
         except Exception as e:
             if "OAuth2" in str(e):
                 raise AuthenticationRequired(
@@ -79,7 +105,8 @@ class DropboxFilesSource(FsspecFilesSource[DropboxFileSourceTemplateConfiguratio
     def _to_filesystem_path(self, path: str, config: DropboxFilesSourceConfiguration) -> str:
         if path in ("", "/"):
             return ""
-        return f"/{path.lstrip('/')}"
+        # Dropbox refuses a path with an empty segment.
+        return re.sub("/+", "/", f"/{path}")
 
     def _adapt_entry_path(self, filesystem_path: str, config: DropboxFilesSourceConfiguration) -> str:
         if not filesystem_path or filesystem_path == "/":

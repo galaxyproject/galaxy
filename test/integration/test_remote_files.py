@@ -205,6 +205,42 @@ class TestRemoteFilesIntegration(ConfiguresRemoteFilesIntegrationTestCase):
             with open(os.path.join(ftp_dir, "my_cool", "utf8_name_😻.txt")) as f:
                 assert "example content\n" == f.read()
 
+    def test_export_remote_tool_does_not_check_job_host_paths(self):
+        dataset_populator = self.dataset_populator
+        ftp_dir = self.user_ftp_dir
+        _write_file_fixtures(self.root, ftp_dir)
+        with dataset_populator.test_history() as history_id:
+            dataset = dataset_populator.new_dataset(history_id, content="example content", wait=True, name="foo")
+            inputs = {
+                "d_uri": "gxftp://",
+                "export_type|export_type_selector": "datasets_named",
+                "export_type|datasets_0|infile": {"src": "hda", "id": dataset["id"]},
+                "export_type|datasets_0|name": "./etc/passwd",
+            }
+            response = dataset_populator.run_tool("export_remote", inputs, history_id)
+            dataset_populator.wait_for_job(response["jobs"][0]["id"], assert_ok=True)
+            with open(os.path.join(ftp_dir, "etc", "passwd")) as f:
+                assert "example content\n" == f.read()
+
+    def test_export_remote_tool_does_not_overwrite(self):
+        dataset_populator = self.dataset_populator
+        ftp_dir = self.user_ftp_dir
+        _write_file_fixtures(self.root, ftp_dir)
+        with dataset_populator.test_history() as history_id:
+            dataset = dataset_populator.new_dataset(history_id, content="example content", wait=True, name="foo")
+            inputs = {
+                "d_uri": "gxftp://",
+                "export_type|export_type_selector": "datasets_named",
+                "export_type|datasets_0|infile": {"src": "hda", "id": dataset["id"]},
+                "export_type|datasets_0|name": "a",
+            }
+            response = dataset_populator.run_tool("export_remote", inputs, history_id)
+            job_id = response["jobs"][0]["id"]
+            dataset_populator.wait_for_job(job_id)
+            assert dataset_populator.get_job_details(job_id).json()["state"] == "error"
+            with open(os.path.join(ftp_dir, "a")) as f:
+                assert "a\n" == f.read()
+
     def test_export_remote_tool_with_space(self):
         dataset_populator = self.dataset_populator
         ftp_dir = self.user_ftp_dir

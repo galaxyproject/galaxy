@@ -227,3 +227,9 @@ def test_the_execute_bit_is_read_as_a_flag_not_as_a_string(existing, expected):
     fs, _ = _writable_fs(FileNotFoundError("x"), existing=existing)
     answer = asyncio.run(fs._existing_file(1, "assays/x.txt", "main"))
     assert (answer["execute_filemode"] if answer else None) == expected
+
+
+@pytest.mark.parametrize("existing", [None, {"last_commit_id": "abc123"}])
+def test_exists_asks_gitlab_for_the_file(existing):
+    fs, _ = _writable_fs(FileNotFoundError("x"), existing=existing)
+    assert fs.exists("group/repo:-:assays/x.txt") is (existing is not None)
