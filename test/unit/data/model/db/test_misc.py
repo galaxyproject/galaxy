@@ -447,20 +447,26 @@ def test_outputs_of_jobs_reading_lists_running_jobs_in_the_dataset_history(sessi
     history = make_history()
     hda = make_hda(history=history, create_dataset=True, sa_session=session)
     outputs = {}
-    for name, job_state, job_history in [
-        ("running", m.Job.states.RUNNING, history),
-        ("paused", m.Job.states.PAUSED, history),
-        ("in another history", m.Job.states.RUNNING, make_history()),
+    for name, job_state, output_state, job_history in [
+        ("running", m.Job.states.RUNNING, m.Dataset.states.RUNNING, history),
+        ("paused", m.Job.states.PAUSED, m.Dataset.states.PAUSED, history),
+        ("cancelled", m.Job.states.DELETING, m.Dataset.states.DISCARDED, history),
+        ("deleted with its invocation", m.Job.states.DELETING, m.Dataset.states.RUNNING, history),
+        ("in another history", m.Job.states.RUNNING, m.Dataset.states.RUNNING, make_history()),
     ]:
         job = make_job()
         job.history, job.state = job_history, job_state
         job.add_input_dataset("input", hda)
         outputs[name] = make_hda(history=job_history, create_dataset=True, sa_session=session)
+        outputs[name].state = output_state
         job.add_output_dataset("output", outputs[name])
     session.commit()
 
-    # Paused jobs read the dataset only once resumed, so it can be edited meanwhile.
-    assert hda.outputs_of_jobs_reading() == [outputs["running"].id]
+    # Paused jobs read the dataset only once resumed, and a cancelled job's outputs are discarded, so it can be
+    # edited meanwhile. A job deleted with its workflow invocation keeps its outputs and may still finish.
+    assert sorted(hda.outputs_of_jobs_reading()) == sorted(
+        [outputs["running"].id, outputs["deleted with its invocation"].id]
+    )
 
 
 @pytest.mark.parametrize("output_type", ["hda", "ldda"])
