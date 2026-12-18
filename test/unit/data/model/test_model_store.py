@@ -812,7 +812,7 @@ def _export_history_statement_count(tmp_path, n, copy_levels=0, job_per_dataset=
     u = model.User(email="export@example.com", password="password")
     history = model.History(name="Test History", user=u)
     datasets = _create_datasets(app.model.context, history, n)
-    jobs = []
+    jobs: list[model.Job] = []
     for i, dataset in enumerate(datasets):
         if job_per_dataset or not jobs:
             job = model.Job()
