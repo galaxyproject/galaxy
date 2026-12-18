@@ -13,6 +13,10 @@ if TYPE_CHECKING:
     from galaxy.jobs import ResubmitConfigDict
     from galaxy.model import Job
 
+#: Key of a job's ``destination_params`` that stores the resubmit rules of a
+#: destination missing from the job config, such as one made by a dynamic rule.
+PERSISTED_RESUBMIT_KEY = "__resubmit"
+
 
 @dataclass(kw_only=True, eq=False)
 class JobDestination:
@@ -36,4 +40,9 @@ class JobDestination:
         # Use the values persisted in an existing job
         if from_job is not None and from_job.destination_id is not None:
             self.id = from_job.destination_id
-            self.params = from_job.destination_params or {}
+            params = from_job.destination_params or {}
+            if PERSISTED_RESUBMIT_KEY in params:
+                # Runners must not see the key: some pass every param on to the DRM.
+                params = dict(params)
+                self.resubmit = params.pop(PERSISTED_RESUBMIT_KEY)
+            self.params = params
