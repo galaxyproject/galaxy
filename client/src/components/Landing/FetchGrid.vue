@@ -111,7 +111,13 @@ function derivedColumnToAgColumnDefinition(column: DerivedColumn): ColDef {
 // Read-only for now: parseSampleSheetValue (useSampleSheetGrid.ts) holds string columns to the
 // identifier rules, stricter than the server's, and would refuse values portals send, such as DRS URIs.
 function sampleSheetColumnToAgColumnDefinition(column: FetchSampleSheetColumn, index: number): ColDef {
-    return { ...toAgGridColumnDefinition(column), field: sampleSheetColumnKey(index), editable: false };
+    return {
+        ...toAgGridColumnDefinition(column),
+        field: sampleSheetColumnKey(index),
+        editable: false,
+        sortable: false,
+        filter: false,
+    };
 }
 
 function initializeColumns(columns: DerivedColumn[], sampleSheetColumns: FetchSampleSheetColumn[] = []) {
