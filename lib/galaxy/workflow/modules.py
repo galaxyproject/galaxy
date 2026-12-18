@@ -151,6 +151,7 @@ from galaxy.tools.parameters.basic import (
 from galaxy.tools.parameters.grouping import (
     Conditional,
     ConditionalWhen,
+    DroppedCaseValuesT,
     Repeat,
 )
 from galaxy.tools.parameters.meta import to_decoded_json
@@ -544,6 +545,9 @@ class WorkflowModule:
         self.state = DefaultToolState()
         # parameters the step gave no value for that got their default; set by check_and_update_state
         self.filled_defaults: dict[str, Any] = {}
+        # Conditionals whose stored values recovering the state dropped; they are saved as stored until corrected.
+        # None for modules that do not report them, see ``ToolModule``.
+        self.dropped_case_values: DroppedCaseValuesT | None = None
 
     # ---- Creating modules from various representations ---------------------
 
@@ -594,9 +598,14 @@ class WorkflowModule:
         """Return a serializable representation of the persistable state of
         the step.
         """
+        return self._encode_state(nested, self.dropped_case_values)
+
+    def _encode_state(self, nested: bool, dropped_case_values: DroppedCaseValuesT | None = None):
         if inputs := self.get_inputs():
             try:
-                return self.state.encode(Bunch(inputs=inputs), self.trans.app, nested=nested)
+                return self.state.encode(
+                    Bunch(inputs=inputs), self.trans.app, nested=nested, dropped_case_values=dropped_case_values
+                )
             except ValueError:
                 log.warning("Tool state invalid for workflow module", exc_info=True)
                 # Always preferable to save unmodified and continue, I think ... we're explicit about alterations when retrieving any workflow,
@@ -608,7 +617,11 @@ class WorkflowModule:
         return self.get_state(nested=True)
 
     def get_tool_state(self):
-        return self.get_state(nested=False)
+        """Return the state for the workflow editor and refactoring, with the cases selected for dropped values.
+
+        Saving it accepts the corrections that the upgrade messages report.
+        """
+        return self._encode_state(nested=False)
 
     def recover_state(self, state, **kwds):
         """Recover tool state (as self.state and self.state.inputs) from dictionary describing
@@ -633,7 +646,7 @@ class WorkflowModule:
 
         self.state = DefaultToolState()
         if inputs := self.get_inputs():
-            self.state.decode(state, Bunch(inputs=inputs), self.trans.app)
+            self.state.decode(state, Bunch(inputs=inputs), self.trans.app, self.dropped_case_values)
         else:
             inputs = safe_loads(state) or {}
             self.validate_state(inputs)
@@ -3163,12 +3176,22 @@ class ToolModule(WorkflowModule):
             # Parameters that only lacked a value get their default and are not upgrade problems, unless the tool
             # version changed: then they may be new or renamed parameters, so they stay upgrade messages.
             self.filled_defaults = {}
-            return self.tool.check_and_update_param_values(
+            messages = self.tool.check_and_update_param_values(
                 self.state.inputs,
                 self.trans,
                 workflow_building_mode=True,
                 filled_defaults=None if self.version_changes else self.filled_defaults,
             )
+            for selector, dropped in (self.dropped_case_values or {}).items():
+                keys = ", ".join(f"'{name}'" for name in dropped.names)
+                # Galaxy reports a selector that matches no case itself, until the state holds the replacement.
+                reason = (
+                    messages.get(selector, "The stored selector is missing or matches no case.")
+                    if dropped.selected_case is None
+                    else f"No value is stored for this selector, so '{dropped.selected_case}' is used."
+                )
+                messages[selector] = f"{reason} Stored values that are not used: {keys}."
+            return messages
 
     def add_dummy_datasets(self, connections: Iterable[InputConnection] | None = None, steps=None):
         if self.tool:
@@ -3212,6 +3235,7 @@ class ToolModule(WorkflowModule):
         Sub-classes should supply a `default_state` method which contains the
         initial state `dict` with key, value pairs for all available attributes.
         """
+        self.dropped_case_values = {}
         super().recover_state(state, **kwds)
         if kwds.get("fill_defaults", False) and self.tool:
             self.compute_runtime_state(self.trans, step=None, step_updates=None)
@@ -3322,6 +3346,12 @@ class ToolModule(WorkflowModule):
                 trans, step, step_updates, replace_default_values=replace_default_values
             )
             if step_updates:
+                # Values that the request supplies together with their selector are used, so they are not reported.
+                self.dropped_case_values = {
+                    selector: dropped
+                    for selector, dropped in (self.dropped_case_values or {}).items()
+                    if not step_updates.keys() >= {selector, *dropped.names}
+                }
                 self.runtime_post_job_actions = step_updates.get(RUNTIME_POST_JOB_ACTIONS_KEY, {})
                 step_metadata_runtime_state = self.__step_meta_runtime_state()
                 if step_metadata_runtime_state:
