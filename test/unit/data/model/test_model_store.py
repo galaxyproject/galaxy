@@ -1,12 +1,15 @@
 """Unit tests for importing and exporting data from model stores."""
 
+import http.client
+import io
 import json
 import os
 import pathlib
-import re
 import shutil
 import sys
-import time
+import urllib.error
+import urllib.request
+import urllib.response
 from tempfile import (
     mkdtemp,
     NamedTemporaryFile,
@@ -16,8 +19,12 @@ from typing import (
     NamedTuple,
     Optional,
 )
+from unittest import mock
 
 import pytest
+import requests
+import urllib3
+from requests.adapters import HTTPAdapter
 from rocrate.rocrate import ROCrate
 from rocrate_validator import (
     models,
@@ -727,44 +734,74 @@ def validate_invocation_collection_crate_directory(crate_directory):
         assert dataset in root["hasPart"]
 
 
-# roc-validator fetches the crate's remote JSON-LD context (https://w3id.org/ro/crate/1.1/context)
-# and reports a failed request as validation issues: the requests exception message and/or
-# "Unable to retrieve the JSON-LD context ...".
-ROC_VALIDATOR_NETWORK_ISSUE = re.compile(
-    r"Unable to retrieve (the )?JSON-LD|Connection aborted|Connection reset|Max retries exceeded|timed out"
-)
-ROC_VALIDATOR_ATTEMPTS = 3
+# roc-validator fetches the JSON-LD contexts of the crates it validates, through requests and,
+# before 0.13, also through rdflib's urllib loader. A failed request becomes a validation issue,
+# so serve local copies of the published documents and keep validation off the network.
+ROC_VALIDATOR_DOCUMENTS_DIR = pathlib.Path(__file__).parent / "roc_validator"
+ROC_VALIDATOR_DOCUMENTS = {
+    "https://w3id.org/ro/crate/1.1/context": "ro-crate-1.1-context.jsonld",
+    "https://www.researchobject.org/ro-crate/specification/1.1/context.jsonld": "ro-crate-1.1-context.jsonld",
+    "https://w3id.org/ro/terms/workflow-run/context": "workflow-run-context.jsonld",
+    "https://www.researchobject.org/ro-terms/workflow-run/context.jsonld": "workflow-run-context.jsonld",
+}
+_urllib_open = urllib.request.OpenerDirector.open
+
+
+def _roc_validator_document(url: str) -> Optional[bytes]:
+    name = ROC_VALIDATOR_DOCUMENTS.get(url)
+    return (ROC_VALIDATOR_DOCUMENTS_DIR / name).read_bytes() if name else None
+
+
+def _send_roc_validator_document(adapter: HTTPAdapter, request, *args, **kwargs) -> requests.Response:
+    body = _roc_validator_document(request.url)
+    if body is None:
+        raise requests.ConnectionError(f"No local copy of {request.url} in ROC_VALIDATOR_DOCUMENTS", request=request)
+    raw = urllib3.HTTPResponse(
+        body=io.BytesIO(b"" if request.method == "HEAD" else body),
+        headers={"Content-Type": "application/ld+json"},
+        status=200,
+        reason="OK",
+        preload_content=False,
+    )
+    return adapter.build_response(request, raw)
+
+
+def _open_roc_validator_document(opener: urllib.request.OpenerDirector, fullurl, *args, **kwargs):
+    url = fullurl if isinstance(fullurl, str) else fullurl.full_url
+    if not url.startswith(("http://", "https://")):
+        return _urllib_open(opener, fullurl, *args, **kwargs)
+    body = _roc_validator_document(url)
+    if body is None:
+        raise urllib.error.URLError(f"No local copy of {url} in ROC_VALIDATOR_DOCUMENTS")
+    headers = http.client.HTTPMessage()
+    headers["Content-Type"] = "application/ld+json"
+    return urllib.response.addinfourl(io.BytesIO(body), headers, url, 200)
 
 
 def validate_with_roc_validator(crate_directory, profile):
     # roc-validator changed the ValidationSettings argument data_path to rocrate_uri in
     # v5.0.0+, but also dropped support for Python 3.9
     if sys.version_info >= (3, 10):
-        settings = services.ValidationSettings(
-            rocrate_uri=crate_directory,
-            profile_identifier=profile,
-            requirement_severity=models.Severity.REQUIRED,
-            abort_on_first=False,  # do not stop on first issue
-        )
+        settings_kwds: dict[str, Any] = {"rocrate_uri": crate_directory}
     else:
+        settings_kwds = {"data_path": crate_directory, "http_cache_timeout": 0}  # do not use cache
+    # ROCRATE_VALIDATOR_AUTO_WARM=0 stops roc-validator 0.14+ from fetching the profile's web pages
+    # when the settings are created. Validation does not use them.
+    with (
+        mock.patch.dict(os.environ, {"ROCRATE_VALIDATOR_AUTO_WARM": "0"}),
+        mock.patch.object(HTTPAdapter, "send", _send_roc_validator_document),
+        mock.patch.object(urllib.request.OpenerDirector, "open", _open_roc_validator_document),
+    ):
         settings = services.ValidationSettings(
-            data_path=crate_directory,
             profile_identifier=profile,
             requirement_severity=models.Severity.REQUIRED,
             abort_on_first=False,  # do not stop on first issue
-            http_cache_timeout=0,  # do not use cache
+            **settings_kwds,
         )
+        result = services.validate(settings)
 
-    # Retry when every issue is a network error, skip if they persist, and fail on any real issue.
-    for attempt in range(1, ROC_VALIDATOR_ATTEMPTS + 1):
-        messages = [issue.message or "" for issue in services.validate(settings).get_issues()]
-        if not messages or not all(ROC_VALIDATOR_NETWORK_ISSUE.search(message) for message in messages):
-            break
-        if attempt < ROC_VALIDATOR_ATTEMPTS:
-            time.sleep(attempt)
-    else:
-        pytest.skip(f"roc-validator could not fetch remote JSON-LD resources: {messages}")
-    assert not messages, f"RO-Crate is invalid: {messages}"
+    issues = result.get_issues()
+    assert len(issues) == 0, f"RO-Crate is invalid: {[issue.message for issue in issues]}"
 
 
 def test_export_history_with_missing_hid(tmp_path):
