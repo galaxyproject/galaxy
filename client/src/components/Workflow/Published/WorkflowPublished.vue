@@ -9,6 +9,7 @@ import { getWorkflowInfo, type StoredWorkflowDetailed } from "@/api/workflows";
 import { fromSimple } from "@/components/Workflow/Editor/modules/model";
 import { getWorkflowFull } from "@/components/Workflow/workflows.services";
 import { useDatatypesMapper } from "@/composables/datatypesMapper";
+import { useCompactShell } from "@/composables/useCompactShell";
 import { provideScopedWorkflowStores } from "@/composables/workflowStores";
 import type { Steps } from "@/stores/workflowStepStore";
 import { assertDefined } from "@/utils/assertions";
@@ -51,6 +52,9 @@ const props = withDefaults(defineProps<Props>(), {
 });
 
 const { datatypesMapper } = useDatatypesMapper();
+
+const showActivityBar = computed(() => !props.embed && !props.quickView);
+const { isCompact } = useCompactShell();
 
 const { stateStore } = provideScopedWorkflowStores(props.id);
 
@@ -117,8 +121,8 @@ defineExpose({
 </script>
 
 <template>
-    <div id="columns" class="workflow-published">
-        <ActivityBar v-if="!props.embed && !props.quickView" />
+    <div id="columns" class="workflow-published" :class="{ 'compact-shell': isCompact && showActivityBar }">
+        <ActivityBar v-if="showActivityBar" />
 
         <div id="center" class="container-root" :class="{ 'p-3': !props.quickView }">
             <div v-if="loading">

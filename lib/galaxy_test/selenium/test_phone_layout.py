@@ -42,6 +42,19 @@ class TestPhoneLayout(SeleniumTestCase):
         history_panel._.wait_for_absent_or_hidden()
         self._assert_center_panel_fills_screen()
 
+    @selenium_test
+    def test_published_history(self):
+        history_id = self.current_history_id()
+        self.dataset_populator.new_dataset(history_id, content="1\t2\n", name="phone published", wait=True)
+        self.dataset_populator.make_public(history_id)
+        self.get(f"published/history?id={history_id}")
+
+        # A published item has the same shell, with what the side panel says about it below the item.
+        self.wait_for_selector_visible("#center .history-layout")
+        self._assert_center_panel_fills_screen()
+        about = self.wait_for_selector_visible("#center .published-item-about")
+        assert "About this History" in about.text
+
     def _assert_center_panel_fills_screen(self):
         widths = self.execute_script(WIDTHS_JS)
         # Without a viewport meta tag a phone lays the page out about 980px wide and shrinks it.
