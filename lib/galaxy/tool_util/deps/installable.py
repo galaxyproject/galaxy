@@ -3,6 +3,8 @@
 import abc
 import logging
 import os
+from collections.abc import Callable
+from typing import TypeVar
 
 from galaxy.util.filelock import (
     FileLock,
@@ -16,30 +18,37 @@ class InstallableContext(metaclass=abc.ABCMeta):
     """Represent a directory/configuration of something that can be installed."""
 
     @abc.abstractmethod
-    def is_installed(self):
+    def is_installed(self) -> bool:
         """Return bool indicating if the configured software is installed."""
 
     @abc.abstractmethod
-    def can_install(self):
+    def can_install(self) -> bool:
         """Check preconditions for installation."""
 
     @property
     @abc.abstractmethod
-    def installable_description(self):
+    def installable_description(self) -> str:
         """Short description of thing being installed for log statements."""
 
     @property
     @abc.abstractmethod
-    def parent_path(self):
+    def parent_path(self) -> str:
         """Return parent path of the location the installable will be created within."""
 
 
-def ensure_installed(installable_context: InstallableContext, install_func, auto_init):
+_I = TypeVar("_I", bound=InstallableContext)
+
+
+def ensure_installed(
+    installable_context: _I,
+    install_func: Callable[[_I], int | bool],
+    auto_init: bool,
+) -> bool:
     """Make sure target is installed - handle multiple processes potentially attempting installation."""
     parent_path = installable_context.parent_path
     desc = installable_context.installable_description
 
-    def _check():
+    def _check() -> bool:
         if not installable_context.is_installed():
             if auto_init:
                 if installable_context.can_install():

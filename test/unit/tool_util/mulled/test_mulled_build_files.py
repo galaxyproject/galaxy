@@ -1,4 +1,5 @@
 import tempfile
+from typing import Any
 
 import pytest
 import yaml
@@ -59,14 +60,14 @@ TEST_IDS = [next(iter(k.keys())) for k in TESTCASES]
 @pytest.mark.parametrize(
     "content, equals", [(d[k]["content"], d[k]["equals"]) for k, d in zip(TEST_IDS, TESTCASES)], ids=TEST_IDS
 )
-def test_generate_targets(content, equals):
+def test_generate_targets(content: str, equals: dict[str, Any]) -> None:
     equals["targets"] = target_str_to_targets(equals["targets"])
-    equals = Target(**equals)
+    expected = Target(**equals)
     with tempfile.NamedTemporaryFile(mode="w") as tmpfile:
         tmpfile.write(content)
         tmpfile.flush()
         generated_target = next(generate_targets(tmpfile.name))
-    assert generated_target.targets == equals.targets
-    assert generated_target.image_build == equals.image_build
-    assert generated_target.name_override == equals.name_override
-    assert generated_target.base_image == equals.base_image
+    assert generated_target.targets == expected.targets
+    assert generated_target.image_build == expected.image_build
+    assert generated_target.name_override == expected.name_override
+    assert generated_target.base_image == expected.base_image

@@ -20,7 +20,7 @@ from ..util import external_dependency_management
 @external_dependency_management
 @skip_if_quay_down
 @skip_on_network_error
-def test_quay_search():
+def test_quay_search() -> None:
     t = QuaySearch("biocontainers")
     t.build_index()
     search1 = t.search_repository("adsfasdf", True)
@@ -31,7 +31,7 @@ def test_quay_search():
 
 @external_dependency_management
 @skip_unless_executable("conda")
-def test_conda_search():
+def test_conda_search() -> None:
     t = CondaSearch("bioconda")
     search = t.get_json("asdfasdf")
     assert search == []
@@ -42,7 +42,7 @@ def test_conda_search():
 @external_dependency_management
 @skip_if_github_down
 @skip_on_network_error
-def test_github_recipe_present():
+def test_github_recipe_present() -> None:
     t = GitHubSearch()
 
     search_string2expected = {
@@ -62,7 +62,7 @@ def test_github_recipe_present():
 @external_dependency_management
 @skip_if_quay_down
 @skip_on_network_error
-def test_get_package_hash():
+def test_get_package_hash() -> None:
     package_hash1 = get_package_hash(["bamtools", "samtools"], {})
     package_hash2 = get_package_hash(["bamtools", "samtools"], {"bamtools": "2.4.0", "samtools": "1.3.1"})
     package_hash3 = get_package_hash(["abricate", "abyss"], {"abricate": "0.4", "abyss": "2.0.1"})
@@ -76,7 +76,7 @@ def test_get_package_hash():
 @external_dependency_management
 @skip_if_galaxy_depot_down
 @skip_on_network_error
-def test_singularity_search():
+def test_singularity_search() -> None:
     sing1 = singularity_search("mulled-v2-0560a8046fc82aa4338588eca29ff18edab2c5aa")
     sing1_versions = {result["version"] for result in sing1}
     assert {
