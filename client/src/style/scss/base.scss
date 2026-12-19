@@ -6,6 +6,7 @@
 
 // Bootstrap-related style overrides
 @import "overrides.scss";
+@import "breakpoints";
 @import "mixins.scss";
 
 // Fontawesome configuration.
@@ -275,3 +276,22 @@ a.btn {
 }
 
 @import "unsorted.scss";
+
+// A row of justified pills wraps into two or three rows on a phone: keep one row and let it scroll sideways.
+@include compact-viewport {
+    .nav-pills.nav-justified {
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        scrollbar-width: none;
+
+        > .nav-item {
+            flex: 1 0 auto;
+            white-space: nowrap;
+        }
+
+        .nav-link {
+            padding-right: 0.5rem;
+            padding-left: 0.5rem;
+        }
+    }
+}
