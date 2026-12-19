@@ -172,7 +172,7 @@ def reload_toolbox(app: "UniverseApplication", save_integrated_tool_panel: bool 
     log.debug("Executing toolbox reload on '%s'", app.config.server_name)
     reload_count = app.toolbox._reload_count
     if hasattr(app, "tool_cache"):
-        app.tool_cache.cleanup()
+        app.tool_cache.cleanup(app.tool_patches)
     _get_new_toolbox(app, save_integrated_tool_panel)
     app.toolbox._reload_count = reload_count + 1
     send_local_control_task(app, "rebuild_toolbox_search_index")
