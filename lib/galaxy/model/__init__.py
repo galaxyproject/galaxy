@@ -9864,7 +9864,7 @@ class WorkflowStep(Base, RepresentById, UsesCreateAndUpdateTime):
     position: Mapped[bytes | None] = mapped_column(MutableJSONType)
     config: Mapped[bytes | None] = mapped_column(JSONType)
     order_index: Mapped[int]
-    when_expression: Mapped[bytes | None] = mapped_column(JSONType)
+    when_expression: Mapped[str | None] = mapped_column(JSONType)
     uuid: Mapped[UUID | str | None] = mapped_column(UUIDType)
     label: Mapped[str | None] = mapped_column(Unicode(255))
     temp_input_connections = None
@@ -9962,13 +9962,17 @@ class WorkflowStep(Base, RepresentById, UsesCreateAndUpdateTime):
                     break
         return default_value
 
-    def input_defaults_dict(self) -> dict[str, dict[str, Any]]:
-        """Step-level input defaults, as serialized in a step's ``in`` block."""
-        return {
-            step_input.name: {"default": step_input.default_value}
-            for step_input in self.inputs
-            if step_input.name is not None and step_input.default_value_set
-        }
+    def step_in_dict(self) -> dict[str, dict[str, Any]]:
+        """Step-level input defaults and ``value_from`` expressions, as serialized in a step's ``in`` block."""
+        step_in: dict[str, dict[str, Any]] = {}
+        for step_input in self.inputs:
+            if step_input.name is None:
+                continue
+            if step_input.default_value_set:
+                step_in.setdefault(step_input.name, {})["default"] = step_input.default_value
+            if step_input.value_from is not None:
+                step_in.setdefault(step_input.name, {})["value_from"] = step_input.value_from
+        return step_in
 
     @property
     def input_defaults(self) -> dict[str, Any]:
@@ -10246,6 +10250,8 @@ class WorkflowStepInput(Base, RepresentById):
         copied_step_input.default_value_set = self.default_value_set
         copied_step_input.merge_type = self.merge_type
         copied_step_input.scatter_type = self.scatter_type
+        copied_step_input.value_from = self.value_from
+        copied_step_input.value_from_type = self.value_from_type
 
         copied_step_input.connections = copy_list(self.connections)
         return copied_step_input

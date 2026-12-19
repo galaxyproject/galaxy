@@ -1,0 +1,114 @@
+class: GalaxyWorkflow
+doc: |
+  valueFrom on the inputs of tool and subworkflow steps.
+inputs:
+  n: int
+  files:
+    type: collection
+    collection_type: list
+outputs:
+  tool_connection:
+    outputSource: tool_connection/output
+  tool_default:
+    outputSource: tool_default/output
+  tool_mapped:
+    outputSource: tool_mapped/output
+  connection:
+    outputSource: subworkflow/a
+  default:
+    outputSource: subworkflow/b
+  mapped:
+    outputSource: mapped/a
+  nested:
+    outputSource: nested/a
+steps:
+  tool_connection:
+    doc: The condition sees the result.
+    tool_id: gx_int
+    in:
+      parameter:
+        source: n
+        valueFrom: $(self + 1)
+    when: $(inputs.parameter == 5)
+  tool_default:
+    tool_id: gx_int
+    in:
+      parameter:
+        default: 4
+        valueFrom: $(self * 2)
+  tool_mapped:
+    doc: The value differs between the elements.
+    tool_id: gx_int
+    in:
+      file: files
+      parameter:
+        default: 0
+        valueFrom: '$(inputs.file.element_identifier == "el2" ? self + 1 : self)'
+    when: $(inputs.file !== null)
+  subworkflow:
+    doc: The expressions see the connected values and defaults, not each other's results.
+    in:
+      a:
+        source: n
+        valueFrom: $(self + inputs.b)
+      b:
+        default: 2
+        valueFrom: $(inputs.a * 10)
+    run: &echo
+      class: GalaxyWorkflow
+      inputs:
+        a: int
+        b: int
+      outputs:
+        a:
+          outputSource: echo_a/output
+        b:
+          outputSource: echo_b/output
+      steps:
+        echo_a:
+          tool_id: gx_int
+          in:
+            parameter: a
+        echo_b:
+          tool_id: gx_int
+          in:
+            parameter: b
+  mapped:
+    in:
+      file: files
+      a:
+        default: 4
+        valueFrom: $(self + 1)
+    run:
+      class: GalaxyWorkflow
+      inputs:
+        file: data
+        a: int
+      outputs:
+        a:
+          outputSource: echo/output
+      steps:
+        cat:
+          tool_id: cat1
+          in:
+            input1: file
+        echo:
+          tool_id: gx_int
+          in:
+            parameter: a
+  nested:
+    run:
+      class: GalaxyWorkflow
+      inputs: {}
+      outputs:
+        a:
+          outputSource: inner/a
+      steps:
+        inner:
+          in:
+            a:
+              default: 3
+              valueFrom: $(self * 3)
+            b:
+              default: 0
+          run: *echo

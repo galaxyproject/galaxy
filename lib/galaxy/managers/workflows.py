@@ -158,6 +158,7 @@ from galaxy.workflow.modules import (
     PickValueModule,
     SubWorkflowModule,
     ToolModule,
+    workflow_step_name,
     WorkflowModule,
     WorkflowModuleInjector,
 )
@@ -930,6 +931,24 @@ class WorkflowSerializer(sharable.SharableModelSerializer):
     def add_serializers(self):
         super().add_serializers()
         self.serializers.update({})
+
+
+def _check_step_input_value_from(module: WorkflowModule, step: model.WorkflowStep, input_name: str) -> None:
+    """Refuse a step input ``value_from`` that the scheduler would not apply."""
+    where = f"Step {workflow_step_name(step)}, input '{input_name}'"
+    if not isinstance(module, (ToolModule, SubWorkflowModule)):
+        raise exceptions.RequestParameterInvalidException(
+            f"{where}: valueFrom (value_from) is supported on tool and subworkflow steps only."
+        )
+    if "|" in input_name:
+        raise exceptions.RequestParameterInvalidException(
+            f"{where}: valueFrom (value_from) is not supported on a parameter inside a conditional, repeat or section."
+        )
+    input_types = {input_dict["name"]: input_dict["input_type"] for input_dict in module.get_all_inputs()}
+    if input_types.get(input_name) in ("dataset", "dataset_collection"):
+        raise exceptions.RequestParameterInvalidException(
+            f"{where}: valueFrom (value_from) is supported on parameter inputs only, not on data or collection inputs."
+        )
 
 
 def _step_pja_dict(step):
@@ -1809,8 +1828,8 @@ class WorkflowContentsManager(UsesAnnotations):
                 "when": step.when_expression,
                 "workflow_outputs": [],
             }
-            if step_defaults := step.input_defaults_dict():
-                step_dict["in"] = step_defaults
+            if step_in := step.step_in_dict():
+                step_dict["in"] = step_in
             if tooltip:
                 step_dict["tooltip"] = module.get_tooltip(static_path="/static")
             # Connections
@@ -2177,7 +2196,7 @@ class WorkflowContentsManager(UsesAnnotations):
                 for output in module.get_data_outputs():
                     step_dict["outputs"].append({"name": output["name"], "type": output["extensions"][0]})
 
-            if step_in := step.input_defaults_dict():
+            if step_in := step.step_in_dict():
                 step_dict["in"] = step_in
 
             # Connections
@@ -2495,6 +2514,9 @@ class WorkflowContentsManager(UsesAnnotations):
                 if default is not NO_DEFAULT_DEFINED:
                     step_input.default_value = default
                     step_input.default_value_set = True
+                if (value_from := input_dict.get("value_from")) is not None:
+                    _check_step_input_value_from(module, step, input_name)
+                    step_input.value_from = value_from
 
         if "when" in step_dict:
             step.when_expression = step_dict["when"]

@@ -97,8 +97,8 @@ interface WorkflowOutput {
     uuid?: string | null;
 }
 
-/** Step-level input defaults, keyed by input name (the `in` block of a gxformat2 step). */
-export type StepInputDefaults = Record<string, { default?: unknown }>;
+/** Step-level input defaults and value_from expressions, keyed by input name (the `in` block of a step). */
+export type StepInputDefaults = Record<string, { default?: unknown; value_from?: string }>;
 
 export interface NewStep {
     annotation?: string;
