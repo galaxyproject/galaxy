@@ -56,6 +56,8 @@
 
         .nav-title {
             margin-top: 0.25rem;
+            // the labels of the bar are the navigation here: not below 12px
+            font-size: 0.75rem;
             line-height: 1.15;
             text-align: center;
         }
