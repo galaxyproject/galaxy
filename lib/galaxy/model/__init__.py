@@ -6056,6 +6056,27 @@ class DatasetInstance(RepresentById, UsesCreateAndUpdateTime, _HasTable):
         """
         return self.extension == "expression.json" and self.blurb == "skipped"
 
+    @property
+    def is_unfilled_loop_output(self) -> bool:
+        """Whether this is an output of a loop, created before the loop ended, that no job writes to."""
+        return bool(
+            self.dataset
+            and self.dataset.state == Dataset.states.NEW
+            and self.dataset.job_id is None
+            and not self.creating_job_associations
+        )
+
+    def abandon_unfilled_loop_output(self, state: "DatasetState", info: str) -> None:
+        """End the wait for an output of a loop that will not be filled in anymore. Does nothing for other datasets."""
+        if not self.is_unfilled_loop_output:
+            return
+        assert self.dataset
+        self.state = state
+        self.info = info
+        # It has no file, and a dataset in a terminal state needs a size.
+        self.dataset.file_size = Decimal(0)
+        self.dataset.total_size = Decimal(0)
+
     def set_skipped(self, object_store_populator: "ObjectStorePopulator", replace_dataset: bool) -> None:
         assert self.dataset
         if replace_dataset:
@@ -9865,6 +9886,7 @@ class WorkflowStep(Base, RepresentById, UsesCreateAndUpdateTime):
     config: Mapped[bytes | None] = mapped_column(JSONType)
     order_index: Mapped[int]
     when_expression: Mapped[str | None] = mapped_column(JSONType)
+    loop: Mapped[dict[str, Any] | None] = mapped_column(JSONType)
     uuid: Mapped[UUID | str | None] = mapped_column(UUIDType)
     label: Mapped[str | None] = mapped_column(Unicode(255))
     temp_input_connections = None
@@ -10135,6 +10157,7 @@ class WorkflowStep(Base, RepresentById, UsesCreateAndUpdateTime):
         copied_step.config = self.config
         copied_step.label = self.label
         copied_step.when_expression = self.when_expression
+        copied_step.loop = self.loop
         copied_step.inputs = copy_list(self.inputs, copied_step)
 
         subworkflow_step_mapping = {}
@@ -10520,7 +10543,21 @@ class WorkflowInvocation(Base, UsesCreateAndUpdateTime, Dictifiable, Serializabl
         back_populates="workflow_invocation",
     )
     output_datasets = relationship("WorkflowInvocationOutputDatasetAssociation", back_populates="workflow_invocation")
-    output_values = relationship("WorkflowInvocationOutputValue", back_populates="workflow_invocation")
+    # Values of the rounds of a loop are read through their round.
+    output_values = relationship(
+        "WorkflowInvocationOutputValue",
+        primaryjoin=(
+            lambda: and_(
+                WorkflowInvocationOutputValue.workflow_invocation_id == WorkflowInvocation.id,
+                WorkflowInvocationOutputValue.loop_round_id.is_(None),
+            )
+        ),
+        back_populates="workflow_invocation",
+    )
+    loop_rounds: Mapped[list["WorkflowInvocationLoopRound"]] = relationship(
+        back_populates="workflow_invocation",
+        order_by=lambda: WorkflowInvocationLoopRound.id,
+    )
     messages = relationship("WorkflowInvocationMessage", back_populates="workflow_invocation")
     landing_request: Mapped[Optional["LandingRequestToWorkflowInvocationAssociation"]] = relationship(
         "LandingRequestToWorkflowInvocationAssociation",
@@ -10606,12 +10643,57 @@ class WorkflowInvocation(Base, UsesCreateAndUpdateTime, Dictifiable, Serializabl
 
     def get_subworkflow_invocation_association_for_step(self, step):
         assert step.type == "subworkflow"
-        assoc = None
-        for subworkflow_invocation in self.subworkflow_invocations:
-            if subworkflow_invocation.workflow_step == step:
-                assoc = subworkflow_invocation
+        subworkflow_invocation_association = None
+        for assoc in self.subworkflow_invocations:
+            if assoc.workflow_step_id == step.id:
+                subworkflow_invocation_association = assoc
                 break
-        return assoc
+        return subworkflow_invocation_association
+
+    @property
+    def scheduled_by_parent(self) -> bool:
+        """Whether this is a subworkflow invocation that only its parent schedules, and never the monitor.
+
+        The body of a loop runs round by round, which only the loop step can do. A subworkflow whose step has not
+        been reached yet has no scheduler either, but no handler too.
+        """
+        return self.scheduler is None and self.handler is not None
+
+    @property
+    def parent_invocation(self) -> Optional["WorkflowInvocation"]:
+        """The invocation that this is a subworkflow invocation of."""
+        association = WorkflowInvocationToSubworkflowInvocationAssociation
+        return required_object_session(self).scalar(
+            select(WorkflowInvocation)
+            .join(association, association.workflow_invocation_id == WorkflowInvocation.id)
+            .where(association.subworkflow_invocation_id == self.id)
+        )
+
+    @property
+    def current_steps(self) -> list["WorkflowInvocationStep"]:
+        """One step record per workflow step: in the body of a loop, the one of the newest round."""
+        session = required_object_session(self)
+        has_rounds = session.scalar(
+            select(WorkflowInvocationStep.id)
+            .where(
+                WorkflowInvocationStep.workflow_invocation_id == self.id,
+                WorkflowInvocationStep.loop_round_id.is_not(None),
+            )
+            .limit(1)
+        )
+        if has_rounds is None:
+            return self.steps
+        newest = (
+            select(func.max(WorkflowInvocationStep.id))
+            .where(WorkflowInvocationStep.workflow_invocation_id == self.id)
+            .group_by(WorkflowInvocationStep.workflow_step_id)
+        )
+        statement = (
+            select(WorkflowInvocationStep)
+            .where(WorkflowInvocationStep.id.in_(newest))
+            .order_by(WorkflowInvocationStep.order_index)
+        )
+        return list(session.scalars(statement))
 
     @property
     def active(self):
@@ -10648,15 +10730,16 @@ class WorkflowInvocation(Base, UsesCreateAndUpdateTime, Dictifiable, Serializabl
         summary: dict[str, int] = {}
 
         def collect_jobs(inv: "WorkflowInvocation") -> None:
+            # In the body of a loop, a subworkflow step has a record per round but one invocation.
+            subworkflow_step_ids = {
+                step.workflow_step_id for step in inv.steps if step.workflow_step.type == "subworkflow"
+            }
+            for subworkflow_assoc in inv.subworkflow_invocations:
+                if subworkflow_assoc.workflow_step_id in subworkflow_step_ids:
+                    collect_jobs(subworkflow_assoc.subworkflow_invocation)
             for step in inv.steps:
                 if step.workflow_step.type == "subworkflow":
-                    # Recursively collect from subworkflow
-                    subworkflow_assoc = next(
-                        (s for s in inv.subworkflow_invocations if s.workflow_step_id == step.workflow_step_id),
-                        None,
-                    )
-                    if subworkflow_assoc:
-                        collect_jobs(subworkflow_assoc.subworkflow_invocation)
+                    continue
                 elif step.implicit_collection_jobs:
                     for state, count in step.implicit_collection_jobs.job_state_counts().items():
                         summary[state] = summary.get(state, 0) + count
@@ -10734,7 +10817,17 @@ class WorkflowInvocation(Base, UsesCreateAndUpdateTime, Dictifiable, Serializabl
             if cancelled:
                 subworkflow_invocation.add_message(InvocationCancellationUserRequest(reason="user_request"))
             sa_session.add(subworkflow_invocation)
+            if subworkflow_invocation.scheduled_by_parent:
+                # The monitor never sees it, so its jobs are cancelled here.
+                subworkflow_invocation.cancel_invocation_steps()
+                subworkflow_invocation.mark_cancelled()
+        self._abandon_loop_outputs(Dataset.states.DISCARDED, "The workflow was cancelled before the loop ended.")
         sa_session.commit()
+
+    def _abandon_loop_outputs(self, state: "DatasetState", info: str) -> None:
+        """End the wait for loop outputs that were created up front and will not be filled in anymore."""
+        for step in self.steps:
+            step.abandon_loop_outputs(state, info)
 
     @staticmethod
     def _delete_jobs(sa_session: Session, condition: ColumnElement[bool]) -> None:
@@ -10765,6 +10858,18 @@ class WorkflowInvocation(Base, UsesCreateAndUpdateTime, Dictifiable, Serializabl
 
     def fail(self):
         self.state = WorkflowInvocation.states.FAILED
+        self.fail_loops()
+
+    def fail_loops(self) -> None:
+        """End the loops of a failed invocation, which are not scheduled any further."""
+        for association in self.subworkflow_invocations:
+            child = association.subworkflow_invocation
+            if child.scheduled_by_parent:
+                if child.state in self.non_terminal_states:
+                    child.state = WorkflowInvocation.states.FAILED
+                child.fail_loops()
+        # Jobs that wait for these would otherwise wait forever.
+        self._abandon_loop_outputs(Dataset.states.ERROR, "The workflow failed before the loop ended.")
 
     def step_states_by_step_id(self):
         step_states = {}
@@ -10993,6 +11098,7 @@ class WorkflowInvocation(Base, UsesCreateAndUpdateTime, Dictifiable, Serializabl
                 }
             )
         invocation_attrs["subworkflow_invocations"] = subworkflow_invocations
+        invocation_attrs["loop_rounds"] = [loop_round.serialize_round() for loop_round in self.loop_rounds]
 
         serialization_options.attach_identifier(id_encoder, self, invocation_attrs)
         return invocation_attrs
@@ -11015,7 +11121,7 @@ class WorkflowInvocation(Base, UsesCreateAndUpdateTime, Dictifiable, Serializabl
 
         if view == "element":
             steps = []
-            for step in self.steps:
+            for step in self.current_steps:
                 if step_details:
                     v = step.to_dict(view="element")
                 else:
@@ -11268,6 +11374,81 @@ class WorkflowInvocationToSubworkflowInvocationAssociation(Base, Dictifiable, Re
     dict_element_visible_keys = ["id", "workflow_step_id", "workflow_invocation_id", "subworkflow_invocation_id"]
 
 
+class WorkflowInvocationLoopRound(Base, UsesCreateAndUpdateTime, RepresentById):
+    """One round of a workflow loop, of one sample when the loop is mapped over a collection.
+
+    All rounds of a loop step belong to the one invocation of its subworkflow, the loop's body. The
+    step records of a round, also those of subworkflows inside the body, point at their round.
+    """
+
+    __tablename__ = "workflow_invocation_loop_round"
+    # A NULL parent_round_id never conflicts in a unique index, so loops that aren't nested need their own.
+    __table_args__ = (
+        Index(
+            "ix_wfi_loop_round_outer",
+            "workflow_invocation_id",
+            "element_index",
+            "iteration",
+            unique=True,
+            postgresql_where=text("parent_round_id IS NULL"),
+            sqlite_where=text("parent_round_id IS NULL"),
+        ),
+        Index(
+            "ix_wfi_loop_round_nested",
+            "workflow_invocation_id",
+            "parent_round_id",
+            "element_index",
+            "iteration",
+            unique=True,
+            postgresql_where=text("parent_round_id IS NOT NULL"),
+            sqlite_where=text("parent_round_id IS NOT NULL"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    uuid: Mapped[UUID] = mapped_column(UUIDType())
+    create_time: Mapped[datetime] = mapped_column(default=now)
+    update_time: Mapped[datetime] = mapped_column(default=now, onupdate=now)
+    # The invocation of the loop's body, the same for all its rounds.
+    workflow_invocation_id: Mapped[int] = mapped_column(ForeignKey("workflow_invocation.id"), index=True)
+    # The round of the enclosing loop, for a loop inside the body of another one.
+    parent_round_id: Mapped[int | None] = mapped_column(ForeignKey("workflow_invocation_loop_round.id"), index=True)
+    # Position of the sample in the mapped-over collection, 0 for a loop that isn't mapped.
+    element_index: Mapped[int] = mapped_column(default=0)
+    # The element identifiers that lead to the sample, outermost first.
+    element_identifiers: Mapped[list[str] | None] = mapped_column(JSON)
+    iteration: Mapped[int]
+    state: Mapped[str] = mapped_column(TrimmedString(64), default="new")
+    loop_outcome: Mapped[str | None] = mapped_column(TrimmedString(64))
+    # Where the looped inputs of this round come from: an output or input of the previous round, or a value.
+    inputs: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+
+    workflow_invocation: Mapped["WorkflowInvocation"] = relationship(back_populates="loop_rounds")
+    parent_round: Mapped[Optional["WorkflowInvocationLoopRound"]] = relationship(remote_side=[id])
+
+    class states(StrEnum):
+        # The test before the first round hasn't been passed yet.
+        NEW = "new"
+        # Not all steps of the round are scheduled yet.
+        READY = "ready"
+        # Nothing is left to schedule in this round.
+        SCHEDULED = "scheduled"
+        # As SCHEDULED, and this last round's outputs became those of the loop.
+        FINISHED = "finished"
+
+    def serialize_round(self) -> dict[str, Any]:
+        return {
+            "uuid": str(self.uuid),
+            "parent_round": str(self.parent_round.uuid) if self.parent_round else None,
+            "element_index": self.element_index,
+            "element_identifiers": self.element_identifiers,
+            "iteration": self.iteration,
+            "state": self.state,
+            "loop_outcome": self.loop_outcome,
+            "inputs": self.inputs,
+        }
+
+
 class WorkflowInvocationMessage(Base, Dictifiable, Serializable):
     __tablename__ = "workflow_invocation_message"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -11393,7 +11574,9 @@ class WorkflowInvocationStep(Base, Dictifiable, Serializable):
         ForeignKey("implicit_collection_jobs.id"), index=True
     )
     action: Mapped[bytes | None] = mapped_column(MutableJSONType)
+    loop_round_id: Mapped[int | None] = mapped_column(ForeignKey("workflow_invocation_loop_round.id"), index=True)
 
+    loop_round: Mapped[Optional["WorkflowInvocationLoopRound"]] = relationship()
     workflow_step: Mapped[WorkflowStep] = relationship("WorkflowStep")
     job: Mapped[Optional["Job"]] = relationship(back_populates="workflow_invocation_step", uselist=False)
     implicit_collection_jobs = relationship("ImplicitCollectionJobs", uselist=False)
@@ -11495,6 +11678,10 @@ class WorkflowInvocationStep(Base, Dictifiable, Serializable):
         if self.workflow_step.type == "subworkflow":
             return self._is_subworkflow_step_complete()
 
+        if not self.job and not self.implicit_collection_jobs and self.loop_round and self.loop_round.loop_outcome:
+            # A round that was given up, with the rest of the loop going on, leaves steps that never ran.
+            return True
+
         if self.implicit_collection_jobs:
             # Check once per monitor poll without materializing mapped Job objects.
             collection_jobs = self.implicit_collection_jobs
@@ -11510,24 +11697,18 @@ class WorkflowInvocationStep(Base, Dictifiable, Serializable):
 
     def _is_subworkflow_step_complete(self) -> bool:
         """Check if a subworkflow step is complete."""
-        # Find the subworkflow invocation associated with this step
-        subworkflow_assoc = next(
-            (
-                s
-                for s in self.workflow_invocation.subworkflow_invocations
-                if s.workflow_step_id == self.workflow_step_id
-            ),
-            None,
-        )
+        sub_invocations = [
+            s.subworkflow_invocation
+            for s in self.workflow_invocation.subworkflow_invocations
+            if s.workflow_step_id == self.workflow_step_id
+        ]
 
-        if not subworkflow_assoc:
+        if not sub_invocations:
             # No subworkflow invocation found - step may not have been executed yet
             return False
 
-        sub_invocation = subworkflow_assoc.subworkflow_invocation
-
-        # The child must have its completion recorded before the parent can complete.
-        return sub_invocation.state == InvocationState.COMPLETED.value
+        # Every child must have its completion recorded before the parent can complete.
+        return all(sub_invocation.state == InvocationState.COMPLETED.value for sub_invocation in sub_invocations)
 
     @property
     def preferred_object_stores(self) -> WorkflowInvocationStepObjectStores:
@@ -11566,6 +11747,7 @@ class WorkflowInvocationStep(Base, Dictifiable, Serializable):
         step_attrs["update_time"] = self.update_time.__str__()
         step_attrs["order_index"] = self.workflow_step.order_index
         step_attrs["action"] = self.action
+        step_attrs["loop_round"] = str(self.loop_round.uuid) if self.loop_round else None
         if self.job:
             step_attrs["job"] = self.job.serialize(id_encoder, serialization_options, for_link=True)
         elif self.implicit_collection_jobs:
@@ -11642,7 +11824,42 @@ class WorkflowInvocationStep(Base, Dictifiable, Serializable):
             rval["outputs"] = outputs
             rval["output_collections"] = output_collections
             rval["jobs"] = jobs
+        if self.workflow_step.loop is not None:
+            rval["iterations"] = [
+                {
+                    "iteration": loop_round.iteration,
+                    "element_index": loop_round.element_index,
+                    "element_identifiers": loop_round.element_identifiers,
+                    "subworkflow_invocation_id": loop_round.workflow_invocation_id,
+                    "loop_outcome": loop_round.loop_outcome,
+                }
+                for loop_round in self.loop_step_rounds()
+            ]
         return rval
+
+    def abandon_loop_outputs(self, state: "DatasetState", info: str) -> None:
+        """End the wait for outputs of a loop step that were created up front and will not be filled in anymore."""
+        if self.workflow_step.loop is None or self.state == self.states.SCHEDULED:
+            return
+        hdas = [assoc.dataset for assoc in self.output_datasets]
+        for collection_assoc in self.output_dataset_collections:
+            hdas.extend(collection_assoc.dataset_collection.dataset_instances)
+        for hda in hdas:
+            hda.abandon_unfilled_loop_output(state, info)
+
+    def loop_step_rounds(self) -> list["WorkflowInvocationLoopRound"]:
+        """The rounds that this record of a loop step ran, by sample and number."""
+        if self.subworkflow_invocation_id is None:
+            return []
+        statement = (
+            select(WorkflowInvocationLoopRound)
+            .where(
+                WorkflowInvocationLoopRound.workflow_invocation_id == self.subworkflow_invocation_id,
+                WorkflowInvocationLoopRound.parent_round_id == self.loop_round_id,
+            )
+            .order_by(WorkflowInvocationLoopRound.element_index, WorkflowInvocationLoopRound.iteration)
+        )
+        return list(required_object_session(self).scalars(statement))
 
 
 class WorkflowRequestInputParameter(Base, Dictifiable, Serializable):
@@ -11856,6 +12073,8 @@ class WorkflowInvocationOutputValue(Base, Dictifiable, Serializable):
     workflow_invocation_id: Mapped[int | None] = mapped_column(ForeignKey("workflow_invocation.id"), index=True)
     workflow_step_id: Mapped[int | None] = mapped_column(ForeignKey("workflow_step.id"))
     workflow_output_id: Mapped[int | None] = mapped_column(ForeignKey("workflow_output.id"), index=True)
+    # Set for a value of one round of a loop, as opposed to a value of the whole invocation.
+    loop_round_id: Mapped[int | None] = mapped_column(ForeignKey("workflow_invocation_loop_round.id"), index=True)
     value: Mapped[bytes | None] = mapped_column(MutableJSONType)
 
     workflow_invocation: Mapped[Optional["WorkflowInvocation"]] = relationship(back_populates="output_values")

@@ -3538,6 +3538,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/invocations/{invocation_id}/loop_rounds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the rounds of the loop that a workflow invocation is the body of. */
+        get: operations["loop_rounds_api_invocations__invocation_id__loop_rounds_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/invocations/{invocation_id}/metrics": {
         parameters: {
             query?: never;
@@ -18269,6 +18286,29 @@ export interface components {
              */
             workflow_step_index_path?: number[] | null;
         };
+        /** InvocationFailureLoopFailedResponse */
+        InvocationFailureLoopFailedResponse: {
+            /**
+             * Details
+             * @description Why the workflow loop of this step failed.
+             */
+            details: string;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            reason: "loop_failed";
+            /**
+             * Workflow Step Id
+             * @description Workflow step id of step that failed.
+             */
+            workflow_step_id: number;
+            /**
+             * Workflow Step Index Path
+             * @description Path of workflow step IDs from parent workflow through subworkflows (excludes the failing step itself).
+             */
+            workflow_step_index_path?: number[] | null;
+        };
         /** InvocationFailureOutputNotFoundResponse */
         InvocationFailureOutputNotFoundResponse: {
             /**
@@ -18439,6 +18479,62 @@ export interface components {
                 [key: string]: number;
             };
         };
+        /**
+         * InvocationLoopRound
+         * @description One round of the loop that a workflow invocation is the body of.
+         */
+        InvocationLoopRound: {
+            /**
+             * Element identifiers
+             * @description The identifiers of the element that this round is of, outermost first. Null when the loop is not mapped over a collection.
+             */
+            element_identifiers?: string[] | null;
+            /**
+             * Element index
+             * @description The position of the element that this round is of, when the loop is mapped over a collection.
+             */
+            element_index: number;
+            /**
+             * ID
+             * @description The encoded ID of the round.
+             * @example 0123456789ABCDEF
+             */
+            id: string;
+            /**
+             * Iteration
+             * @description The number of the round, starting at 0.
+             */
+            iteration: number;
+            /**
+             * Loop outcome
+             * @description What the loop decided after this round. Null until then.
+             */
+            loop_outcome?: components["schemas"]["LoopOutcome"] | null;
+            /**
+             * Output values
+             * @description The workflow outputs of this round that are parameter values.
+             * @default {}
+             */
+            output_values: {
+                [key: string]: unknown;
+            };
+            /**
+             * Parent round ID
+             * @description The encoded ID of the round of the enclosing loop, for a loop inside another one.
+             */
+            parent_round_id?: string | null;
+            /**
+             * State
+             * @description How far this round is scheduled.
+             */
+            state: string;
+            /**
+             * Steps
+             * @description The steps of this round.
+             * @default []
+             */
+            steps: components["schemas"]["InvocationStep"][];
+        };
         InvocationMessageResponseUnion:
             | components["schemas"]["InvocationCancellationReviewFailedResponse"]
             | components["schemas"]["InvocationCancellationHistoryDeletedResponse"]
@@ -18452,7 +18548,8 @@ export interface components {
             | components["schemas"]["InvocationUnexpectedFailureResponse"]
             | components["schemas"]["InvocationEvaluationWarningWorkflowOutputNotFoundResponse"]
             | components["schemas"]["InvocationFailureWorkflowParameterInvalidResponse"]
-            | components["schemas"]["InvocationFailureStepInputDeletedResponse"];
+            | components["schemas"]["InvocationFailureStepInputDeletedResponse"]
+            | components["schemas"]["InvocationFailureLoopFailedResponse"];
         /** InvocationOutput */
         InvocationOutput: {
             /**
@@ -18601,6 +18698,12 @@ export interface components {
              */
             implicit_collection_jobs_id?: string | null;
             /**
+             * Iterations
+             * @description The iterations of a workflow loop step, in order. Empty for other steps.
+             * @default []
+             */
+            iterations: components["schemas"]["InvocationStepIteration"][];
+            /**
              * Job ID
              * @description The encoded ID of the job associated with this workflow invocation step.
              */
@@ -18685,6 +18788,39 @@ export interface components {
              * @constant
              */
             src: "hdca";
+        };
+        /**
+         * InvocationStepIteration
+         * @description One iteration of a workflow loop step
+         */
+        InvocationStepIteration: {
+            /**
+             * Element identifiers
+             * @description The identifiers of the element that this iteration is of, outermost first. Null when the loop is not mapped over a collection.
+             */
+            element_identifiers?: string[] | null;
+            /**
+             * Element index
+             * @description The position of the element that this iteration is of, when the loop is mapped over a collection.
+             * @default 0
+             */
+            element_index: number;
+            /**
+             * Iteration
+             * @description The number of the iteration, starting at 0.
+             */
+            iteration: number;
+            /**
+             * Loop outcome
+             * @description What the loop decided after this iteration. Null while the iteration runs.
+             */
+            loop_outcome?: components["schemas"]["LoopOutcome"] | null;
+            /**
+             * Subworkflow invocation ID
+             * @description The encoded ID of the subworkflow invocation that runs the iterations, the same for all of them.
+             * @example 0123456789ABCDEF
+             */
+            subworkflow_invocation_id: string;
         };
         /** InvocationStepJobsResponseCollectionJobsModel */
         InvocationStepJobsResponseCollectionJobsModel: {
@@ -20766,6 +20902,12 @@ export interface components {
              */
             system_logs?: string[] | null;
         };
+        /**
+         * LoopOutcome
+         * @description What a workflow loop decided after one of its iterations.
+         * @enum {string}
+         */
+        LoopOutcome: "continue" | "stop" | "skipped" | "failed" | "limit";
         /**
          * MandatoryNotificationCategory
          * @description These notification categories cannot be opt-out by the user.
@@ -45836,6 +45978,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InvocationJobsResponse"];
+                };
+            };
+            /** @description Request Error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExceptionModel"];
+                };
+            };
+            /** @description Server Error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExceptionModel"];
+                };
+            };
+        };
+    };
+    loop_rounds_api_invocations__invocation_id__loop_rounds_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: {
+                /** @description The user ID that will be used to effectively make this API call. Only admins and designated users can make API calls on behalf of other users. */
+                "run-as"?: string | null;
+            };
+            path: {
+                /** @description The encoded database identifier of the Invocation. */
+                invocation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InvocationLoopRound"][];
                 };
             };
             /** @description Request Error */

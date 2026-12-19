@@ -138,6 +138,53 @@ def test_drop_annotation_indexes(url_factory, legacy_index_names):  # noqa: F811
                 assert LONG_ANNOTATION in session.scalars(select(annotation_model.annotation)).all()
 
 
+WORKFLOW_LOOP_PARENT_REVISION = "ee1d1a3bdc65"
+
+
+def _column_names(engine, table_name) -> set[str]:
+    return {column["name"] for column in inspect(engine).get_columns(table_name)}
+
+
+def _column_types(engine, table_name) -> dict[str, str]:
+    return {column["name"]: str(column["type"]) for column in inspect(engine).get_columns(table_name)}
+
+
+def _index_definitions(engine, table_name) -> set[tuple[str, tuple[str, ...], bool]]:
+    indexes = inspect(engine).get_indexes(table_name)
+    return {(index["name"], tuple(index["column_names"]), bool(index["unique"])) for index in indexes}
+
+
+def test_workflow_loop_rounds(url_factory):  # noqa: F811
+    """Downgrade below the loop revision and upgrade again: the schema is the one of the model again."""
+    db_url = url_factory()
+    with create_and_drop_database(db_url), disposing_engine(db_url) as engine:
+        model.Base.metadata.create_all(engine)
+        table = "workflow_invocation_loop_round"
+        columns = _column_types(engine, table)
+        indexes = _index_definitions(engine, table)
+        assert {(name, unique) for name, _, unique in indexes} >= {
+            ("ix_wfi_loop_round_outer", True),
+            ("ix_wfi_loop_round_nested", True),
+        }
+        loop_type = _column_types(engine, "workflow_step")["loop"]
+        manager = AlembicManager(engine)
+        manager.stamp_model_head(GXY)
+        alembic.command.downgrade(manager.alembic_cfg, WORKFLOW_LOOP_PARENT_REVISION)
+
+        assert not inspect(engine).has_table(table)
+        assert "loop" not in _column_names(engine, "workflow_step")
+        for step_table in ("workflow_invocation_step", "workflow_invocation_output_value"):
+            assert "loop_round_id" not in _column_names(engine, step_table)
+
+        manager.upgrade(GXY)
+
+        assert _column_types(engine, table) == columns
+        assert _index_definitions(engine, table) == indexes
+        assert _column_types(engine, "workflow_step")["loop"] == loop_type
+        for step_table in ("workflow_invocation_step", "workflow_invocation_output_value"):
+            assert "loop_round_id" in _column_names(engine, step_table)
+
+
 class TestAlembicManager:
     def test_is_at_revision__one_head_one_revision(self, url_factory):  # noqa: F811
         # Use case: Check if separate tsi database is at a given revision.

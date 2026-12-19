@@ -151,6 +151,11 @@ from galaxy.work.context import (
     WorkRequestContext,
 )
 from galaxy.workflow.curated import parse_curated_search
+from galaxy.workflow.loop import (
+    check_loops_enabled,
+    parse_loop,
+    validate_workflow_loops,
+)
 from galaxy.workflow.modules import (
     ConnectedInputName,
     InputParameterModule,
@@ -736,15 +741,27 @@ class WorkflowsManager(sharable.SharableModelManager[model.StoredWorkflow], dele
 
     def request_invocation_cancellation(self, trans: ProvidesUserContext, decoded_invocation_id: int):
         workflow_invocation = self.get_invocation(trans, decoded_invocation_id, check_ownership=True)
-        cancelled = workflow_invocation.cancel()
-
-        if cancelled:
-            workflow_invocation.add_message(InvocationCancellationUserRequest(reason="user_request"))
-            trans.sa_session.add(workflow_invocation)
-
+        self._cancel_invocation(trans, workflow_invocation)
         trans.sa_session.commit()
 
         return workflow_invocation
+
+    def _cancel_invocation(self, trans: ProvidesUserContext, workflow_invocation: WorkflowInvocation) -> None:
+        being_scheduled = workflow_invocation.active
+        if not workflow_invocation.cancel():
+            return
+        workflow_invocation.add_message(InvocationCancellationUserRequest(reason="user_request"))
+        trans.sa_session.add(workflow_invocation)
+        if not workflow_invocation.scheduled_by_parent:
+            # The monitor goes on from here.
+            return
+        if being_scheduled:
+            # With the invocation that the monitor schedules, to not interfere with it while it creates jobs.
+            if parent := workflow_invocation.parent_invocation:
+                self._cancel_invocation(trans, parent)
+        else:
+            workflow_invocation.cancel_invocation_steps()
+            workflow_invocation.mark_cancelled()
 
     def get_invocation_step(
         self,
@@ -1319,6 +1336,8 @@ class WorkflowContentsManager(UsesAnnotations):
 
         workflow.has_cycles = True
         workflow.steps = steps
+        if not is_subworkflow:
+            validate_workflow_loops(workflow, trans.app.config.enable_beta_workflow_loop)
         # Safeguard: workflow was implicitly merged into this Session prior to SQLAlchemy 2.0.
         # when AT LEAST ONE step in steps belonged to a session.
         for step in steps:
@@ -1826,6 +1845,7 @@ class WorkflowContentsManager(UsesAnnotations):
                 "post_job_actions": module.get_post_job_actions({}),
                 "uuid": str(step.uuid) if step.uuid else None,
                 "when": step.when_expression,
+                "loop": step.loop,
                 "workflow_outputs": [],
             }
             if step_in := step.step_in_dict():
@@ -2103,6 +2123,8 @@ class WorkflowContentsManager(UsesAnnotations):
                 "annotation": annotation_str,
                 "when": step.when_expression,
             }
+            if step.loop is not None:
+                step_dict["loop"] = step.loop
             if step.type == "tool":
                 step_dict["tool_id"] = content_id if allow_upgrade else step.effective_tool_id
                 step_dict["tool_uuid"] = str(step.tool_uuid) if step.tool_uuid else None
@@ -2315,6 +2337,7 @@ class WorkflowContentsManager(UsesAnnotations):
                 "tool_inputs": step.tool_inputs,
                 "input_steps": {},
                 "when": step.when_expression,
+                "loop": step.loop,
             }
 
             if step_type == "subworkflow":
@@ -2520,6 +2543,9 @@ class WorkflowContentsManager(UsesAnnotations):
 
         if "when" in step_dict:
             step.when_expression = step_dict["when"]
+        if step_dict.get("loop") is not None:
+            check_loops_enabled(trans.app.config.enable_beta_workflow_loop)
+            step.loop = parse_loop(step_dict["loop"]).model_dump(mode="json", exclude_none=True)
         if dry_run:
             # expunging doesn't cascade to the step's children, which may have followed it
             # into the session (e.g. a subworkflow step's workflow outputs)

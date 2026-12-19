@@ -565,6 +565,108 @@ def test_import_export_invocation():
     import_model_store.perform_import(history=h2)
 
 
+@pytest.mark.parametrize("archive_has_rounds", [True, False])
+def test_import_export_invocation_loop_rounds(tmp_path, archive_has_rounds):
+    app = _mock_app()
+    sa_session = app.model.context
+    workflow_invocation = _setup_invocation_with_loop_rounds(app)
+    with store.DirectoryModelExportStore(tmp_path, app=app) as export_store:
+        export_store.export_workflow_invocation(workflow_invocation)
+
+    invocations_attrs_path = tmp_path / store.ATTRS_FILENAME_INVOCATIONS
+    invocations_attrs = json.loads(invocations_attrs_path.read_text())
+    (child_attrs,) = (attrs for attrs in invocations_attrs if attrs["loop_rounds"])
+    assert [(each["iteration"], each["loop_outcome"]) for each in child_attrs["loop_rounds"]] == [
+        (0, "continue"),
+        (1, "continue"),
+        (2, "stop"),
+        (0, "stop"),
+    ]
+    if not archive_has_rounds:
+        # As written by a Galaxy without loops.
+        for attrs in invocations_attrs:
+            del attrs["loop_rounds"]
+            for step_attrs in attrs["steps"]:
+                del step_attrs["loop_round"]
+        invocations_attrs_path.write_text(json.dumps(invocations_attrs))
+
+    h2 = model.History(user=workflow_invocation.history.user)
+    sa_session.add(h2)
+    app.commit()
+    import_model_store = store.get_import_model_store_for_directory(
+        tmp_path, app=app, user=workflow_invocation.history.user, import_options=store.ImportOptions()
+    )
+    import_model_store.perform_import(history=h2)
+    app.commit()
+
+    imported_invocations = sa_session.scalars(
+        select(model.WorkflowInvocation).where(model.WorkflowInvocation.history_id == h2.id)
+    ).all()
+    (child,) = (invocation for invocation in imported_invocations if not invocation.subworkflow_invocations)
+    assert len(child.steps) == 4
+    if archive_has_rounds:
+        rounds = [step.loop_round for step in sorted(child.steps, key=lambda step: step.id)]
+        assert [(each.iteration, each.loop_outcome) for each in rounds] == [
+            (0, "continue"),
+            (1, "continue"),
+            (2, "stop"),
+            (0, "stop"),
+        ]
+        assert rounds[3].parent_round is rounds[0]
+        assert {each.workflow_invocation_id for each in rounds} == {child.id}
+    else:
+        assert child.loop_rounds == []
+
+
+def test_import_export_invocation_of_an_inner_loop(tmp_path):
+    """The archive of an inner loop's body lacks the rounds of the loop around it, which tell its own apart."""
+    app = _mock_app()
+    sa_session = app.model.context
+    outer_child = _setup_invocation_with_loop_rounds(app).subworkflow_invocations[0].subworkflow_invocation
+    outer_rounds = [loop_round for loop_round in outer_child.loop_rounds if loop_round.parent_round is None]
+    body_step = model.WorkflowStep()
+    body_step.order_index = 0
+    body_step.type = "tool"
+    body_step.tool_id = "cat1"
+    workflow = _workflow_from_steps(outer_child.history.user, [body_step])
+    inner_child = _invocation_for_workflow(outer_child.history.user, workflow)
+    inner_child.history = outer_child.history
+    inner_child.state = "scheduled"
+    for parent_round in outer_rounds[:2]:
+        for element_index, iteration in [(0, 0), (0, 1), (1, 0)]:
+            inner_step = model.WorkflowInvocationStep()
+            inner_step.workflow_step = body_step
+            inner_step.loop_round = model.WorkflowInvocationLoopRound(
+                uuid=uuid4(),
+                workflow_invocation=inner_child,
+                parent_round=parent_round,
+                element_index=element_index,
+                iteration=iteration,
+                state="finished",
+                loop_outcome="stop",
+            )
+            inner_child.steps.append(inner_step)
+    app.add_and_commit(inner_child)
+    with store.DirectoryModelExportStore(tmp_path, app=app) as export_store:
+        export_store.export_workflow_invocation(inner_child)
+
+    h2 = model.History(user=inner_child.history.user)
+    sa_session.add(h2)
+    app.commit()
+    import_model_store = store.get_import_model_store_for_directory(
+        tmp_path, app=app, user=inner_child.history.user, import_options=store.ImportOptions()
+    )
+    import_model_store.perform_import(history=h2)
+    app.commit()
+
+    imported = sa_session.scalars(
+        select(model.WorkflowInvocation).where(model.WorkflowInvocation.history_id == h2.id)
+    ).one()
+    rounds = [step.loop_round for step in sorted(imported.steps, key=lambda step: step.id)]
+    assert [(each.element_index, each.iteration) for each in rounds] == [(0, 0), (0, 1), (1, 0), (2, 0), (2, 1), (3, 0)]
+    assert not any(each.parent_round for each in rounds)
+
+
 def validate_crate_metadata(as_dict):
     assert as_dict["@context"] == "https://w3id.org/ro/crate/1.1/context"
 
@@ -2112,6 +2214,51 @@ def _setup_invocation(app):
     # Commit the workflow and invocation
     app.add_and_commit(workflow_invocation)
 
+    return workflow_invocation
+
+
+def _setup_invocation_with_loop_rounds(app):
+    u, h, _, _, _ = _setup_simple_cat_job(app)
+
+    body_workflow = model.Workflow()
+    body_step = model.WorkflowStep()
+    body_step.order_index = 0
+    body_step.type = "tool"
+    body_step.tool_id = "cat1"
+    body_workflow.steps.append(body_step)
+
+    loop_step = model.WorkflowStep()
+    loop_step.order_index = 0
+    loop_step.type = "subworkflow"
+    loop_step.subworkflow = body_workflow
+    workflow = _workflow_from_steps(u, [loop_step])
+
+    workflow_invocation = _invocation_for_workflow(u, workflow)
+    workflow_invocation.history = h
+    loop_invocation_step = model.WorkflowInvocationStep()
+    loop_invocation_step.workflow_step = loop_step
+    workflow_invocation.steps = [loop_invocation_step]
+    child = model.WorkflowInvocation()
+    child.state = "scheduled"
+    workflow_invocation.attach_subworkflow_invocation_for_step(loop_step, child)
+    rounds: list[model.WorkflowInvocationLoopRound] = []
+    for iteration, loop_outcome in [(0, "continue"), (1, "continue"), (2, "stop"), (0, "stop")]:
+        # The last one is a round of a loop inside the first round.
+        loop_round = model.WorkflowInvocationLoopRound(
+            uuid=uuid4(),
+            workflow_invocation=child,
+            parent_round=rounds[0] if len(rounds) == 3 else None,
+            element_index=0,
+            iteration=iteration,
+            state="scheduled",
+            loop_outcome=loop_outcome,
+        )
+        rounds.append(loop_round)
+        child_step = model.WorkflowInvocationStep()
+        child_step.workflow_step = body_step
+        child_step.loop_round = loop_round
+        child.steps.append(child_step)
+    app.add_and_commit(workflow_invocation)
     return workflow_invocation
 
 

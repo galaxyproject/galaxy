@@ -1,6 +1,7 @@
 import hashlib
 import json
 import logging
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import (
@@ -1686,21 +1687,31 @@ def invocation_job_source_iter(sa_session, invocation_id):
         )
         .select_from(join)
         .where(model.WorkflowInvocation.id == invocation_id)
+        .order_by(model.WorkflowInvocationStep.id)
     )
+    subworkflow_invocation_ids = set()
     for row in sa_session.execute(statement):
         if row[0]:  # job_id
             yield ("Job", row[0], row[2])
         if row[1]:  # implicit_collection_jobs_id
             yield ("ImplicitCollectionJobs", row[1], row[2])
-        if row[3]:  # subworkflow_invocation_id
-            # Recursively handle subworkflow
+        if row[3] and row[3] not in subworkflow_invocation_ids:
+            # Recursively handle subworkflow. In a loop body, a step of every round is of the same subworkflow.
+            subworkflow_invocation_ids.add(row[3])
             yield from invocation_job_source_iter(sa_session, row[3])
 
 
 def _get_direct_job_metrics(sa_session: galaxy_scoped_session, invocation_id: int):
     """Get job metrics for direct jobs in this invocation (not subworkflows)."""
     single_job_stmnt = (
-        select(WorkflowStep.order_index, Job.id, Job.tool_id, WorkflowStep.label, JobMetricNumeric)
+        select(
+            WorkflowStep.order_index,
+            Job.id,
+            Job.tool_id,
+            WorkflowStep.label,
+            JobMetricNumeric,
+            WorkflowInvocationStep.loop_round_id,
+        )
         .join(Job, JobMetricNumeric.job_id == Job.id)
         .join(
             WorkflowInvocationStep,
@@ -1711,7 +1722,14 @@ def _get_direct_job_metrics(sa_session: galaxy_scoped_session, invocation_id: in
         .join(WorkflowStep, WorkflowStep.id == WorkflowInvocationStep.workflow_step_id)
     )
     collection_job_stmnt = (
-        select(WorkflowStep.order_index, Job.id, Job.tool_id, WorkflowStep.label, JobMetricNumeric)
+        select(
+            WorkflowStep.order_index,
+            Job.id,
+            Job.tool_id,
+            WorkflowStep.label,
+            JobMetricNumeric,
+            WorkflowInvocationStep.loop_round_id,
+        )
         .join(Job, JobMetricNumeric.job_id == Job.id)
         .join(ImplicitCollectionJobsJobAssociation, Job.id == ImplicitCollectionJobsJobAssociation.job_id)
         .join(
@@ -1732,6 +1750,15 @@ def _get_direct_job_metrics(sa_session: galaxy_scoped_session, invocation_id: in
     return [*sa_session.execute(single_job_stmnt).all(), *sa_session.execute(collection_job_stmnt).all()]
 
 
+def _loop_round_prefix(sa_session: galaxy_scoped_session, loop_round_id: int) -> str:
+    """Name a round of a loop, e.g. "[3]", and with the rounds of the loops around it "[0][3]"."""
+    loop_round = sa_session.get_one(model.WorkflowInvocationLoopRound, loop_round_id)
+    outer = _loop_round_prefix(sa_session, loop_round.parent_round_id) if loop_round.parent_round_id else ""
+    if loop_round.element_identifiers:
+        return f"{outer}[{loop_round.element_index}.{loop_round.iteration}]"
+    return f"{outer}[{loop_round.iteration}]"
+
+
 def _get_job_metrics_recursive(
     sa_session: galaxy_scoped_session,
     invocation_id: int,
@@ -1743,7 +1770,7 @@ def _get_job_metrics_recursive(
     Args:
         sa_session: Database session
         invocation_id: Invocation to get metrics for
-        parent_step_prefix: String prefix for hierarchical indexing (e.g., "1" or "1.2") or None
+        parent_step_prefix: String prefix for hierarchical indexing (e.g., "1", "1.2" or "1[3].2") or None
 
     Returns:
         List of tuples: (step_index, job_id, tool_id, step_label, JobMetricNumeric)
@@ -1753,13 +1780,14 @@ def _get_job_metrics_recursive(
     direct_metrics = _get_direct_job_metrics(sa_session, invocation_id)
 
     # If we're processing a subworkflow, apply hierarchical indexing
-    if parent_step_prefix is not None:
-        direct_metrics = [
-            (f"{parent_step_prefix}.{step_order_index}", job_id, tool_id, step_label, metric)
-            for (step_order_index, job_id, tool_id, step_label, metric) in direct_metrics
-        ]
-
-    all_metrics = list(direct_metrics)
+    all_metrics = []
+    round_prefixes: dict[int | None, str] = {None: ""}
+    for step_order_index, job_id, tool_id, step_label, metric, loop_round_id in direct_metrics:
+        if parent_step_prefix is not None:
+            if loop_round_id not in round_prefixes:
+                round_prefixes[loop_round_id] = _loop_round_prefix(sa_session, loop_round_id)
+            step_order_index = f"{parent_step_prefix}{round_prefixes[loop_round_id]}.{step_order_index}"
+        all_metrics.append((step_order_index, job_id, tool_id, step_label, metric))
 
     # Find and process subworkflow invocations
     subworkflow_query = (
@@ -1768,6 +1796,7 @@ def _get_job_metrics_recursive(
             WorkflowStep.label,
             WorkflowInvocationToSubworkflowInvocationAssociation.subworkflow_invocation_id,
         )
+        .distinct()
         .select_from(WorkflowInvocationToSubworkflowInvocationAssociation)
         .join(
             WorkflowInvocationStep,
@@ -1810,15 +1839,15 @@ def _get_job_metrics_recursive(
 def get_job_metrics_for_invocation(sa_session: galaxy_scoped_session, invocation_id: int):
     all_metrics = _get_job_metrics_recursive(sa_session, invocation_id)
     # Sort by step_index with custom key to handle both int and str
-    # For strings like "1.0", split and convert to tuple of ints for proper sorting
+    # For strings like "1.0" or "1[3].0", convert to tuple of ints for proper sorting
 
     def sort_key(row):
         step_index = row[0]
         if isinstance(step_index, int):
             return (step_index,)  # Single-element tuple for top-level
         else:
-            # Convert "1.0" -> (1, 0) for proper hierarchical sorting
-            return tuple(int(x) for x in step_index.split("."))
+            # Convert "1.0" -> (1, 0) and "1[3].0" -> (1, 3, 0) for proper hierarchical sorting
+            return tuple(int(x) for x in re.findall(r"\d+", step_index))
 
     return sorted(all_metrics, key=sort_key)
 

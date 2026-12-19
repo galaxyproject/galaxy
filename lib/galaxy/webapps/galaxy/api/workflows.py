@@ -55,6 +55,7 @@ from galaxy.schema.invocation import (
     CreateInvocationFromStore,
     CreateInvocationsFromStorePayload,
     InvocationJobsResponse,
+    InvocationLoopRound,
     InvocationReport,
     InvocationSerializationParams,
     InvocationStep,
@@ -1818,6 +1819,19 @@ class FastAPIInvocations:
         trans: ProvidesUserContext = DependsOnTrans,
     ) -> InvocationStep:
         return self.invocations_service.show_invocation_step(trans, step_id)
+
+    @router.get(
+        "/api/invocations/{invocation_id}/loop_rounds",
+        summary="List the rounds of the loop that a workflow invocation is the body of.",
+    )
+    def loop_rounds(
+        self,
+        invocation_id: InvocationIDPathParam,
+        limit: Annotated[int, Query(title="Limit", ge=1, le=1000)] = 100,
+        offset: Annotated[int, Query(title="Offset", ge=0)] = 0,
+        trans: ProvidesUserContext = DependsOnTrans,
+    ) -> list[InvocationLoopRound]:
+        return self.invocations_service.index_loop_rounds(trans, invocation_id, limit, offset)
 
     @router.get(
         "/api/invocations/{invocation_id}/steps/{step_id}",

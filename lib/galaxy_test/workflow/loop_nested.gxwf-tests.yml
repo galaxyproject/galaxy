@@ -1,0 +1,53 @@
+- doc: Three outer rounds, with one, two and three inner rounds.
+  job:
+    i1: 1
+    i2: 1
+  outputs:
+    last_of_last: {asserts: [{that: has_line, line: "4"}]}
+    all_of_last:
+      class: Collection
+      collection_type: list
+      element_count: 3
+      elements:
+        "0": {asserts: [{that: has_line, line: "2"}]}
+        "1": {asserts: [{that: has_line, line: "3"}]}
+        "2": {asserts: [{that: has_line, line: "4"}]}
+    last_of_all:
+      class: Collection
+      collection_type: list
+      element_count: 3
+      elements:
+        "0": {asserts: [{that: has_line, line: "2"}]}
+        "1": {asserts: [{that: has_line, line: "3"}]}
+        "2": {asserts: [{that: has_line, line: "4"}]}
+    all_of_all:
+      class: Collection
+      collection_type: list:list
+      element_count: 3
+      elements:
+        "0":
+          class: Collection
+          count: 1
+          elements:
+            "0": {asserts: [{that: has_line, line: "2"}]}
+        "1":
+          class: Collection
+          count: 2
+          elements:
+            "0": {asserts: [{that: has_line, line: "2"}]}
+            "1": {asserts: [{that: has_line, line: "3"}]}
+        "2":
+          class: Collection
+          count: 3
+          elements:
+            "0": {asserts: [{that: has_line, line: "2"}]}
+            "1": {asserts: [{that: has_line, line: "3"}]}
+            "2": {asserts: [{that: has_line, line: "4"}]}
+    inner_value_from:
+      class: Collection
+      collection_type: list
+      element_count: 3
+      elements:
+        "0": {asserts: [{that: has_line, line: "12"}]}
+        "1": {asserts: [{that: has_line, line: "22"}]}
+        "2": {asserts: [{that: has_line, line: "32"}]}

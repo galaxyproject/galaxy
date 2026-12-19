@@ -1,0 +1,112 @@
+class: GalaxyWorkflow
+doc: |
+  Tools in a mapped loop see the identifier of the element in every round, as in any mapped step: also on datasets
+  made in an earlier round, and in subworkflows. An input that all elements share has no identifier.
+inputs:
+  files:
+    type: collection
+    collection_type: list
+  shared: data
+  lists:
+    type: collection
+    collection_type: list:list
+outputs:
+  name:
+    outputSource: loop/name
+  sub_name:
+    outputSource: loop/sub_name
+  sub_next_name:
+    outputSource: loop/sub_next_name
+  sub_shared_name:
+    outputSource: loop/sub_shared_name
+  inner_lists:
+    outputSource: inner_lists/o1
+steps:
+  loop:
+    in:
+      n:
+        default: 0
+      file: files
+      shared: shared
+    when: $(inputs.n < 2)
+    loop:
+      n:
+        valueFrom: $(inputs.n + 1)
+      file: name
+    outputMethod: all_iterations
+    run:
+      class: GalaxyWorkflow
+      inputs:
+        n: int
+        file: data
+        shared: data
+      outputs:
+        name:
+          outputSource: name/output1
+        sub_name:
+          outputSource: sub/name
+        sub_next_name:
+          outputSource: sub/next_name
+        sub_shared_name:
+          outputSource: sub/shared_name
+      steps:
+        name:
+          tool_id: identifier_single
+          in:
+            input1: file
+        sub:
+          in:
+            file: file
+            shared: shared
+          run:
+            class: GalaxyWorkflow
+            inputs:
+              file: data
+              shared: data
+            outputs:
+              name:
+                outputSource: name/output1
+              next_name:
+                outputSource: next_name/output1
+              shared_name:
+                outputSource: shared_name/output1
+            steps:
+              name:
+                tool_id: identifier_single
+                in:
+                  input1: file
+              shared_name:
+                tool_id: identifier_single
+                in:
+                  input1: shared
+              next_name:
+                tool_id: identifier_single
+                in:
+                  input1: shared_name/output1
+  inner_lists:
+    doc: Each element is a list, whose files double in every round.
+    in:
+      n:
+        default: 0
+      list: lists
+    when: $(inputs.n < 2)
+    loop:
+      n:
+        valueFrom: $(inputs.n + 1)
+      list: o1
+    run:
+      class: GalaxyWorkflow
+      inputs:
+        n: int
+        list:
+          type: collection
+          collection_type: list
+      outputs:
+        o1:
+          outputSource: double/out_file1
+      steps:
+        double:
+          tool_id: cat
+          in:
+            input1: list
+            queries_0|input2: list

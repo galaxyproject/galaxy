@@ -1,0 +1,42 @@
+- doc: The first round gets the step's value, and no later one.
+  job:
+    i1: 1
+  outputs:
+    default:
+      class: Collection
+      collection_type: list
+      element_count: 2
+      elements:
+        "0": {asserts: [{that: has_line, line: "6"}]}
+        "1": {asserts: [{that: has_line, line: "7"}]}
+    default_and_rule:
+      class: Collection
+      collection_type: list
+      element_count: 2
+      elements:
+        "0": {asserts: [{that: has_line, line: "6"}]}
+        "1": {asserts: [{that: has_line, line: "11"}]}
+    value_from:
+      class: Collection
+      collection_type: list
+      element_count: 2
+      elements:
+        "0": {asserts: [{that: has_line, line: "12"}]}
+        "1": {asserts: [{that: has_line, line: "13"}]}
+    value_from_stops: {class: Collection, collection_type: list, element_count: 0}
+    condition_default: {asserts: [{that: has_line, line: "7"}]}
+    body_default: {asserts: [{that: has_line, line: "10"}]}
+    constant_text:
+      class: Collection
+      collection_type: list
+      element_count: 2
+      elements:
+        "0": {asserts: [{that: has_line, line: "round 0"}]}
+        "1": {asserts: [{that: has_line, line: "round 0"}]}
+    changing_text:
+      class: Collection
+      collection_type: list
+      element_count: 2
+      elements:
+        "0": {asserts: [{that: has_line, line: "round 0"}]}
+        "1": {asserts: [{that: has_line, line: "round 1"}]}

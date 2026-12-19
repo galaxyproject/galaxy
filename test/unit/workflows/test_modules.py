@@ -1440,7 +1440,10 @@ def _step_with_value_froms(value_froms: dict[str, str], when_expression: str | N
 
 def _expression_progress():
     config = bunch.Bunch(expression_evaluation_isolation_command="")
-    return bunch.Bunch(module_injector=bunch.Bunch(trans=bunch.Bunch(app=bunch.Bunch(config=config))))
+    return bunch.Bunch(
+        module_injector=bunch.Bunch(trans=bunch.Bunch(app=bunch.Bunch(config=config))),
+        expression_worker=None,
+    )
 
 
 def test_value_from_sees_self_and_inputs_before_any_value_from():

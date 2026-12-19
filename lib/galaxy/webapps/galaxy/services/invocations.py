@@ -4,6 +4,8 @@ from typing import (
     Any,
 )
 
+from sqlalchemy import select
+
 from galaxy.celery.helpers import async_task_summary
 from galaxy.celery.tasks import (
     prepare_invocation_download,
@@ -34,6 +36,8 @@ from galaxy.model import (
     HistoryDatasetAssociation,
     HistoryDatasetCollectionAssociation,
     WorkflowInvocation,
+    WorkflowInvocationLoopRound,
+    WorkflowInvocationOutputValue,
     WorkflowInvocationStep,
     WorkflowRequestInputParameter,
 )
@@ -41,6 +45,7 @@ from galaxy.schema import PdfDocumentType
 from galaxy.schema.fields import DecodedDatabaseIdField
 from galaxy.schema.invocation import (
     CreateInvocationFromStore,
+    InvocationLoopRound,
     InvocationSerializationParams,
     InvocationSerializationView,
     InvocationStep,
@@ -218,6 +223,59 @@ class InvocationsService(ServiceBase, ConsumesModelStores):
             metrics_dict["step_index"] = step_index
             metrics_dict["step_label"] = step_label
         return metrics_dict_list
+
+    def index_loop_rounds(
+        self, trans: ProvidesUserContext, invocation_id: DecodedDatabaseIdField, limit: int, offset: int
+    ) -> list[InvocationLoopRound]:
+        invocation = self._workflows_manager.get_invocation(
+            trans, invocation_id, check_ownership=False, check_accessible=True
+        )
+        rounds = trans.sa_session.scalars(
+            select(WorkflowInvocationLoopRound)
+            .where(WorkflowInvocationLoopRound.workflow_invocation_id == invocation.id)
+            .order_by(
+                WorkflowInvocationLoopRound.parent_round_id,
+                WorkflowInvocationLoopRound.element_index,
+                WorkflowInvocationLoopRound.iteration,
+            )
+            .limit(limit)
+            .offset(offset)
+        ).all()
+        round_ids = [loop_round.id for loop_round in rounds]
+        steps: dict[int, list[InvocationStep]] = {round_id: [] for round_id in round_ids}
+        for step in trans.sa_session.scalars(
+            select(WorkflowInvocationStep)
+            .where(
+                WorkflowInvocationStep.workflow_invocation_id == invocation.id,
+                WorkflowInvocationStep.loop_round_id.in_(round_ids),
+            )
+            .order_by(WorkflowInvocationStep.order_index)
+        ):
+            assert step.loop_round_id
+            steps[step.loop_round_id].append(self.serialize_workflow_invocation_step(step))
+        values: dict[int, dict[str, Any]] = {round_id: {} for round_id in round_ids}
+        for output_value in trans.sa_session.scalars(
+            select(WorkflowInvocationOutputValue).where(
+                WorkflowInvocationOutputValue.workflow_invocation_id == invocation.id,
+                WorkflowInvocationOutputValue.loop_round_id.in_(round_ids),
+            )
+        ):
+            if output_value.workflow_output and output_value.workflow_output.label:
+                values[output_value.loop_round_id][output_value.workflow_output.label] = output_value.value
+        return [
+            InvocationLoopRound(
+                id=loop_round.id,
+                parent_round_id=loop_round.parent_round_id,
+                iteration=loop_round.iteration,
+                element_index=loop_round.element_index,
+                element_identifiers=loop_round.element_identifiers,
+                state=loop_round.state,
+                loop_outcome=loop_round.loop_outcome,
+                steps=steps[loop_round.id],
+                output_values=values[loop_round.id],
+            )
+            for loop_round in rounds
+        ]
 
     def update_invocation_step(self, trans: ProvidesHistoryContext, step_id, action) -> InvocationStep:
         wfi_step = self._workflows_manager.update_invocation_step(trans, step_id, action)

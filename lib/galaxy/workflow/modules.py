@@ -485,6 +485,9 @@ def evaluate_step_expressions(
     step: WorkflowStep,
     step_state: dict[str | None, Any],
     known_value_from_values: dict[str | None, Any] | None = None,
+    *,
+    evaluate_value_from: bool = True,
+    evaluate_when: bool = True,
 ) -> tuple[dict[str | None, Any], bool | None]:
     """Evaluate the ``value_from`` expressions of ``step``'s inputs, then its ``when`` expression.
 
@@ -494,15 +497,20 @@ def evaluate_step_expressions(
     values after ``value_from``. ``known_value_from_values`` holds results from an earlier
     scheduling pass, which are used instead of evaluating those expressions again. Returns the
     ``value_from`` results by input name and the ``when`` value, or ``None`` when the step has no
-    ``when``.
+    ``when``. A loop step evaluates its ``value_from`` once, without ``when``
+    (``evaluate_when=False``), and its ``when`` before each iteration on that iteration's
+    inputs, without ``value_from`` (``evaluate_value_from=False``).
     """
     known = known_value_from_values or {}
     value_from_expressions = {
         name: step_input.value_from
         for name in step_state
-        if name not in known and (step_input := step.inputs_by_name.get(name)) and step_input.value_from is not None
+        if evaluate_value_from
+        and name not in known
+        and (step_input := step.inputs_by_name.get(name))
+        and step_input.value_from is not None
     }
-    when_expression = step.when_expression
+    when_expression = step.when_expression if evaluate_when else None
     if not value_from_expressions and when_expression is None:
         return dict(known), None
 
@@ -514,7 +522,13 @@ def evaluate_step_expressions(
 
     def evaluate(expression, jobinput, details=None, context=None):
         try:
-            return do_eval(expression, jobinput, context=context, sandbox_command=isolation_command)
+            return do_eval(
+                expression,
+                jobinput,
+                context=context,
+                sandbox_command=isolation_command,
+                worker=progress.expression_worker,
+            )
         except Exception:
             # Exception contains script and traceback, which could be helpful for debugging workflows,
             # but both could conceivably contain secrets.
@@ -566,6 +580,34 @@ def evaluate_step_expressions(
             )
         )
     return replacements, when_value
+
+
+def evaluate_loop_value_from(
+    progress: "WorkflowProgress", step: WorkflowStep, expression: str, inputs: dict[str, Any], value: Any
+) -> Any:
+    """Evaluate a loop input's ``value_from``, with ``self`` bound to ``value`` as in CWL v1.3 ``LoopInput``."""
+    hda_references: list[model.HistoryDatasetAssociation] = []
+    step_state = {key: to_cwl(item, hda_references=hda_references, step=step) for key, item in inputs.items()}
+    context = to_cwl(value, hda_references=hda_references, step=step)
+    isolation_command = resolve_isolation_command(
+        progress.module_injector.trans.app.config.expression_evaluation_isolation_command
+    )
+    try:
+        as_cwl_value = do_eval(
+            expression,
+            step_state,
+            context=context,
+            sandbox_command=isolation_command,
+            worker=progress.expression_worker,
+        )
+    except Exception:
+        # As for ``when``: the exception may contain the script and secret values, show neither.
+        raise FailWorkflowEvaluation(
+            InvocationFailureExpressionEvaluationFailed(
+                reason=FailureReason.expression_evaluation_failed, workflow_step_id=step.id
+            )
+        )
+    return from_cwl(as_cwl_value, hda_references=hda_references, progress=progress)
 
 
 class WorkflowModule:
@@ -871,6 +913,14 @@ class WorkflowModule:
         return MapOverPlanner(self.trans).plan_map_over(progress, step, all_inputs)
 
 
+def workflow_step_name(step: WorkflowStep) -> str:
+    """Return the step label, a legacy input step's name, or its 1-based position."""
+    name = step.label
+    if not name and step.is_input_type and step.tool_inputs:
+        name = step.tool_inputs.get("name")
+    return str(name or step.order_index + 1)
+
+
 def is_null_or_skipped(value: Any, step: WorkflowStep) -> bool:
     """Whether a replacement is a skipped or null output: no replacement, or an expression.json dataset holding null."""
     if value is NO_REPLACEMENT:
@@ -913,13 +963,27 @@ def wait_for_elements(
     )
 
 
-def subworkflow_step_outputs(step: WorkflowStep, subworkflow_progress: "WorkflowProgress") -> dict[str, Any]:
-    """Return the outputs of a subworkflow step from the progress of its subworkflow invocation."""
+# In place of the outputs of a step, or of one of its outputs, that don't exist yet.
+STEP_OUTPUT_DELAYED = object()
+
+
+def subworkflow_step_outputs(
+    step: WorkflowStep, subworkflow_progress: "WorkflowProgress", partial: bool = False
+) -> dict[str, Any]:
+    """Return the outputs of a subworkflow step from the progress of its subworkflow invocation.
+
+    With ``partial``, an output that doesn't exist yet is ``STEP_OUTPUT_DELAYED``.
+    """
     assert step.subworkflow
     outputs = {}
     for workflow_output in step.subworkflow.workflow_outputs:
+        workflow_output_label = subworkflow_output_label(workflow_output)
         try:
             replacement = subworkflow_progress.get_replacement_workflow_output(workflow_output)
+        except DelayedWorkflowEvaluation:
+            if not partial:
+                raise
+            replacement = STEP_OUTPUT_DELAYED
         except KeyError:
             raise FailWorkflowEvaluation(
                 why=InvocationFailureOutputNotFound(
@@ -929,16 +993,8 @@ def subworkflow_step_outputs(step: WorkflowStep, subworkflow_progress: "Workflow
                     dependent_workflow_step_id=step.id,
                 )
             )
-        outputs[subworkflow_output_label(workflow_output)] = replacement
+        outputs[workflow_output_label] = replacement
     return outputs
-
-
-def workflow_step_name(step: WorkflowStep) -> str:
-    """Return the step label, a legacy input step's name, or its 1-based position."""
-    name = step.label
-    if not name and step.is_input_type and step.tool_inputs:
-        name = step.tool_inputs.get("name")
-    return str(name or step.order_index + 1)
 
 
 def subworkflow_input_default(step: WorkflowStep, input_step: WorkflowStep) -> Any:
@@ -1180,7 +1236,23 @@ class SubWorkflowModule(WorkflowModule):
         all_inputs_by_name: dict[str | None, InputDescription] = {
             input_dict["name"]: input_dict for input_dict in subworkflow_inputs
         }
+        if step.loop is not None:
+            # Only the shape of a list of parameter values is needed here. Each sample of the loop
+            # waits for its own value where it is read, instead of for all of them.
+            all_inputs = [
+                (
+                    cast(InputDescription, {**input_dict, "input_type": "dataset", "multiple": False})
+                    if input_dict["input_type"] == "parameter"
+                    else input_dict
+                )
+                for input_dict in all_inputs
+            ]
         collection_info = self.plan_map_over(progress, step, all_inputs)
+        if step.loop is not None:
+            progress.execute_loop(
+                trans, invocation_step, collection_info, subworkflow_inputs, use_cached_job=use_cached_job
+            )
+            return None
 
         if collection_info:
             iteration_elements_iter = collection_info.slice_collections()
@@ -1246,6 +1318,13 @@ class SubWorkflowModule(WorkflowModule):
         )
         subworkflow_invoker.invoke()
         progress.record_subworkflow_delays(subworkflow_invoker.progress)
+        if subworkflow_invoker.progress.scheduled_by_parent and not subworkflow_invoker.progress.fully_scheduled:
+            # Nothing else schedules the rest of the subworkflow, so come back to this step.
+            raise DelayedWorkflowEvaluation(
+                why=f"subworkflow of step [{step.id}] is being scheduled",
+                inherited=True,
+                step_outputs=subworkflow_step_outputs(step, subworkflow_invoker.progress, partial=True),
+            )
         progress.set_step_outputs(invocation_step, subworkflow_step_outputs(step, subworkflow_invoker.progress))
         return None
 
@@ -1256,7 +1335,8 @@ class SubWorkflowModule(WorkflowModule):
         scheduled; the recorded values keep later passes from evaluating value_from again.
         """
         association = progress.workflow_invocation.get_subworkflow_invocation_association_for_step(step)
-        if association is None:
+        if association is None or progress.loop_scope:
+            # In a loop body, the invocation is that of all rounds, whose values differ.
             return {}
         subworkflow_invocation = association.subworkflow_invocation
         value_from_names = {step_input.name for step_input in step.inputs if step_input.value_from is not None}
@@ -4011,9 +4091,12 @@ class DelayedWorkflowEvaluation(Exception):
         dependencies: Iterable[SchedulingDependency] = (),
         *,
         inherited: bool = False,
+        step_outputs: dict[str, Any] | None = None,
     ):
         self.why = why
         self.dependencies = list(dependencies)
+        # Outputs that the delayed step already created, for the steps after it.
+        self.step_outputs = step_outputs
         # The step is delayed because another step of the invocation is delayed;
         # that step's dependency covers this one.
         self.inherited = inherited

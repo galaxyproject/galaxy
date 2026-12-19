@@ -13,6 +13,7 @@ class ConfigObject:
     @classmethod
     def handle_galaxy_config_kwds(cls, config: dict[str, Any]) -> None:
         UsesCeleryTasks.handle_galaxy_config_kwds(config)
+        config["enable_beta_workflow_loop"] = True
 
 
 @pytest.fixture(scope="session")
