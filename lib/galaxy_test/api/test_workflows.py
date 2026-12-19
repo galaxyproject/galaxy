@@ -14697,6 +14697,22 @@ outer_input:
         r = self._post("workflows", files={"archive_file": io.StringIO(malformated_yaml)})
         assert r.status_code == 400
 
+    @pytest.mark.parametrize(
+        "workflow,message",
+        [
+            ("class: GalaxyWorkflow\ninputs: [a\nsteps: {", "while parsing a flow sequence"),
+            (
+                "class: GalaxyWorkflow\ninputs: {}\nsteps: {cat: {tool_id: cat1, in: {input1: missing}}}",
+                "missing",
+            ),
+        ],
+        ids=["yaml_syntax", "unknown_source"],
+    )
+    def test_import_unconvertible_format2(self, workflow, message):
+        response = self._post("workflows", data={"workflow": json.dumps({"yaml_content": workflow})})
+        self._assert_status_code_is(response, 400)
+        assert message in response.json()["err_msg"]
+
     @skip_without_tool("cat1")
     def test_copy_inputs_to_history_with_tags(self):
         """Test that tags are copied when workflow inputs are copied to a new history."""
