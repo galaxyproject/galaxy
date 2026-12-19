@@ -48,6 +48,8 @@ class TestDataLanding(SeleniumTestCase):
         data_landing = self.components.data_landing
         for column, text in [("name", "edited.txt"), ("url", _base64_url("edited content\n"))]:
             self.ag_grid_edit_cell(data_landing, column, 2, text, clear=True)
+            # The notice appears after the first edit and pushes the grid down; wait for it before the next one.
+            data_landing.modified_notice.wait_for_visible()
         self.screenshot("data_landing_fetch_grid_edited")
         self._import_and_assert_dataset("edited.txt", "edited content\n")
 

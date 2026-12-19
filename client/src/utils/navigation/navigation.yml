@@ -692,6 +692,7 @@ data_landing:
     cell: '[data-description="fetch grid"] [aria-rowindex="${row_index}"] [col-id="${column_identifier}"]'
     cell_input: '[data-description="fetch grid"] [aria-rowindex="${row_index}"] [col-id="${column_identifier}"] input'
     execute: 'button#execute'
+    modified_notice: '[data-description="fetch grid"] .alert-info'
     success: '[data-description="fetch landing success"]'
 
 histories:
