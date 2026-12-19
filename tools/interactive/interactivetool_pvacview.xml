@@ -1,0 +1,163 @@
+<tool id="pvacview" tool_type="interactive" name="pVACview" version="@TOOL_VERSION@+galaxy@VERSION_SUFFIX@" profile="25.1">
+    <description>pVACview</description>
+    <macros>
+        <token name="@TOOL_VERSION@">7.1.7</token>
+        <token name="@IMAGE_VERSION@">0</token>
+        <token name="@VERSION_SUFFIX@">0</token>
+    </macros>
+
+    <requirements>
+        <container type="docker">quay.io/galaxyproteomics/pvacview-galaxy:@TOOL_VERSION@-@IMAGE_VERSION@</container>
+    </requirements>
+
+    <entry_points>
+        <entry_point name="pvacview" requires_domain="True">
+            <port>3333</port>
+            <url>/</url>
+        </entry_point>
+    </entry_points>
+
+    <command><![CDATA[
+        #set $out_dir = '$PWD/pvacview_outputs'
+
+        mkdir "$out_dir" &&
+        Rscript -e "shiny::runApp('/srv/shiny-server')"
+        --output-dir "$out_dir"
+        #if $mode_conditional.mode == "pvactools"
+            --mode pvactools
+            --pvactools-aggregate "$mode_conditional.aggregate_report"
+            --pvactools-metrics "$mode_conditional.metrics_file"
+            --pvactools-hla-class "$mode_conditional.aggregate_report_class"
+            #if $mode_conditional.additional_report_conditional.include_additional == "yes"
+                --pvactools-additional-aggregate "$mode_conditional.additional_report_conditional.additional_aggregate_report"
+                --pvactools-additional-file-label "$mode_conditional.additional_report_conditional.additional_report_label"
+            #end if
+            #if $mode_conditional.gene_of_interest_list
+                --pvactools-gene-of-interest "$mode_conditional.gene_of_interest_list"
+            #end if
+        #elif $mode_conditional.mode == "neofox"
+            --mode neofox
+            --neofox-output "$mode_conditional.neofox_output"
+        #else
+            --mode custom
+            --custom-input "$mode_conditional.custom_input_table"
+        #end if
+    ]]>
+    </command>
+
+    <inputs>
+        <conditional name="mode_conditional">
+            <param name="mode" type="select" label="Visualization Module">
+                <option value="pvactools" selected="true">pVACtools Output</option>
+                <option value="neofox">Neofox Data</option>
+                <option value="custom">Custom Data</option>
+            </param>
+            <when value="pvactools">
+                <param name="aggregate_report" type="data" format="tsv,tabular" label="Neoantigen Candidate Aggregate Report"/>
+                <param name="metrics_file" type="data" format="json" label="Neoantigen Candidate Metrics file"/>
+                <param name="aggregate_report_class" type="select" label="Does this aggregate report file correspond to Class I or Class II prediction data?">
+                    <option value="class_i" selected="true">Class I data (e.g. HLA-A*02:01)</option>
+                    <option value="class_ii">Class II data (e.g. DPA1*01:03)</option>
+                </param>
+                <conditional name="additional_report_conditional">
+                    <param name="include_additional" type="select" label="Include additional aggregate report">
+                        <option value="no" selected="true">No</option>
+                        <option value="yes">Yes</option>
+                    </param>
+                    <when value="no"/>
+                    <when value="yes">
+                        <param name="additional_aggregate_report" type="data" format="tsv,tabular" label="Additional Neoantigen Candidate Aggregate Report"/>
+                        <param name="additional_report_label" type="text" value="" optional="false" label="Please provide a label for the additional file uploaded (e.g. Class I data or Class II data)">
+                            <validator type="regex" message="Invalid label. Must start with an alphanumeric, and may only include alphanumeric, spaces, dashes, and underscores.">^[a-zA-Z0-9][_a-zA-Z0-9 -]*$</validator>
+                            <sanitizer>
+                                <valid initial="string.ascii_letters,string.digits">
+                                    <add value=" " />
+                                    <add value="_" />
+                                    <add value="-" />
+                                </valid>
+                            </sanitizer>
+                        </param>
+                    </when>
+                </conditional>
+                <param name="gene_of_interest_list" type="data" format="tsv,tabular" optional="true" label="Gene-of-interest List"/>
+            </when>
+            <when value="neofox">
+                <param name="neofox_output" type="data" format="tsv,tabular" label="Neoantigen Candidates Labeled"/>
+            </when>
+            <when value="custom">
+                <param name="custom_input_table" type="data" format="tsv,tabular" label="Custom Input Table"/>
+            </when>
+        </conditional>
+    </inputs>
+
+    <outputs>
+        <data name="pvactools_output_excel" format="xlsx" label="pVACview pVACtools-mode Excel Export" from_work_dir="pvacview_outputs/pvactools_output.xlsx">
+            <filter>mode_conditional["mode"] == "pvactools"</filter>
+        </data>
+        <data name="pvactools_output_tsv" format="tsv" label="pVACview pVACtools-mode TSV Export" from_work_dir="pvacview_outputs/pvactools_output.tsv">
+            <filter>mode_conditional["mode"] == "pvactools"</filter>
+        </data>
+        <data name="neofox_output_excel" format="xlsx" label="pVACview Neofox-mode Excel Export" from_work_dir="pvacview_outputs/neofox_output.xlsx">
+            <filter>mode_conditional["mode"] == "neofox"</filter>
+        </data>
+        <data name="neofox_output_tsv" format="tsv" label="pVACview Neofox-mode TSV Export" from_work_dir="pvacview_outputs/neofox_output.tsv">
+            <filter>mode_conditional["mode"] == "neofox"</filter>
+        </data>
+    </outputs>
+
+    <tests>
+    </tests>
+
+    <help> <![CDATA[
+**pVACview**
+
+pVACview, one component of the pVACtools_ software suite, is a Shiny
+visualization application to aid in the prioritization and selection of
+neoantigen candidates for personalized cancer vaccines.
+
+When the pVACview Galaxy interactive tool is run and navigated to via the
+Interactive Tools interface, it will automatically load the visualization for
+the selected module, with the Custom module being an exception, explained below.
+Further analysis and configuration may be performed in the pVACview interface.
+
+To export files from the pVACtools and Neofox modules, navigate to the "Export"
+tab and click the buttons to export TSV and/or Excel files.
+
+The exported files will then appear in your Galaxy history once the "Exit & Save
+Exports to Galaxy" option is invoked.
+
+The Galaxy tool includes the three pVACview modules.
+
+**pVACtools Output**
+
+Inputs are output files from pVACseq, and exports are the
+evaluated aggregate report as a TSV or Excel.
+
+**Neofox Data**
+
+Inputs are output files from Neofox_, with aggregate report
+exports as well.
+
+**Custom**
+
+Takes custom data from other sources. This is the most flexible
+module as there are no required features expected in the input file
+
+The visualization for the Custom module will not load automatically. Instead,
+configuration options in the Custom module are handled in the pVACview
+interactive interface, as the options are dynamically loaded from the input file
+headers.  Once a user has made their selections in the "Configure Visualization"
+tab, clicking "Visualize" will load the visualization.
+
+Further usage details may be found in the pVACview documentation_.
+
+.. _pVACtools: https://pvactools.readthedocs.io/en/latest/index.html
+.. _documentation: https://pvactools.readthedocs.io/en/latest/pvacview.html
+.. _Neofox: https://neofox.readthedocs.io/en/latest/index.html
+    ]]></help>
+
+    <citations>
+        <citation type="doi">10.1158/2326-6066.CIR-19-0401</citation>
+        <citation type="doi">10.1186/s13073-024-01384-7</citation>
+    </citations>
+</tool>
