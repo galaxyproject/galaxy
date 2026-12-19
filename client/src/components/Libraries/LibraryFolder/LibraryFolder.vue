@@ -31,6 +31,7 @@
                     hover
                     selectable
                     show-empty
+                    stacked="sm"
                     show-select-all
                     striped
                     :fields="fields"
