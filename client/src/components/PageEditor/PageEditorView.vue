@@ -231,9 +231,10 @@ function handleRevisionRestore(revisionId: string) {
                             outline
                             size="small"
                             data-description="page permissions button"
+                            title="Permissions"
                             @click="showPermissions = true">
                             <FontAwesomeIcon :icon="faUsers" />
-                            Permissions
+                            <span class="page-toolbar-label">Permissions</span>
                         </GButton>
                     </template>
                     <GButton

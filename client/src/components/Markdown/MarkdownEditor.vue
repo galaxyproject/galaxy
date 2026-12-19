@@ -4,10 +4,23 @@
         <div id="center" class="d-flex flex-column h-100 w-100">
             <div class="unified-panel-header" unselectable="on">
                 <div class="unified-panel-header-inner">
-                    <div class="my-1">
+                    <div
+                        class="markdown-editor-title my-1"
+                        :class="{ 'markdown-editor-title-repeated': mode === 'page' }">
                         {{ title }}
                     </div>
-                    <div>
+                    <div class="markdown-editor-actions">
+                        <GButton
+                            v-if="isCompact && editor === 'text' && !hideToolbox"
+                            class="align-middle"
+                            size="small"
+                            outline
+                            color="blue"
+                            data-description="markdown insert button"
+                            @click="textEditor?.openToolBox()">
+                            <FontAwesomeIcon :icon="faPlus" />
+                            Insert
+                        </GButton>
                         <GRadioGroup
                             v-if="!hasLabels"
                             v-model="editor"
@@ -29,6 +42,7 @@
             <div class="unified-panel-body">
                 <TextEditor
                     v-if="editor === 'text'"
+                    ref="textEditor"
                     :title="title"
                     :markdown-text="markdownText"
                     :steps="steps"
@@ -49,10 +63,11 @@
 </template>
 
 <script setup lang="ts">
-import { faQuestion } from "@fortawesome/free-solid-svg-icons";
+import { faPlus, faQuestion } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
 import { computed, ref } from "vue";
 
+import { useCompactViewport } from "@/composables/useCompactViewport";
 import localize from "@/utils/localization";
 
 import type { DirectiveMode } from "./directives";
@@ -82,6 +97,10 @@ const emit = defineEmits<{
 
 const showHelpModal = ref<boolean>(false);
 
+// On a compact viewport the toolbox of the text editor covers the text, and this opens it.
+const { isCompact } = useCompactViewport();
+const textEditor = ref<InstanceType<typeof TextEditor> | null>(null);
+
 const hasLabels = computed(() => props.labels !== undefined);
 
 const editor = ref("text");
@@ -94,3 +113,34 @@ function onHelp() {
     showHelpModal.value = true;
 }
 </script>
+
+<style scoped lang="scss">
+@import "@/style/scss/_breakpoints.scss";
+
+// A long title takes what the actions leave, on one line.
+@include compact-viewport {
+    .unified-panel-header .unified-panel-header-inner {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+        min-width: 0;
+    }
+
+    .markdown-editor-title {
+        flex: 1 1 0;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    // A page shows its title in the toolbar above the editor.
+    .markdown-editor-title-repeated {
+        visibility: hidden;
+    }
+
+    .markdown-editor-actions {
+        flex: none;
+    }
+}
+</style>
