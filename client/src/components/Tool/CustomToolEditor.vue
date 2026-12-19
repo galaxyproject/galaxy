@@ -216,7 +216,7 @@ async function generateViaLLM() {
 
 <template>
     <div class="custom-tool-editor">
-        <GAlert v-if="errorMsg" variant="danger" show dismissible>
+        <GAlert v-if="errorMsg" class="generation-message" variant="danger" show dismissible>
             {{ errorMsg.err_msg }}
         </GAlert>
         <div class="d-flex flex-gapx-1">
@@ -311,5 +311,10 @@ async function generateViaLLM() {
     flex-direction: column;
     height: 100%;
     min-height: 0;
+}
+
+/* The generation messages are lists, one item to a line. */
+.generation-message {
+    white-space: pre-line;
 }
 </style>

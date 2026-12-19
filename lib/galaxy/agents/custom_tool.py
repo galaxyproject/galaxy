@@ -1052,6 +1052,11 @@ class CustomToolAgent(BaseGalaxyAgent):
             # What the errors are about, so its author can fix it by hand. Not ``tool_yaml``: that key
             # means a tool ready to save. There is none when the model's output could not be read back.
             agent_data["rejected_tool_yaml"] = rejected_yaml
+            # A chat shows this text and nothing else, and it is all a later turn is told of this one.
+            newline = "" if rejected_yaml.endswith("\n") else "\n"
+            # Longer than any run of backticks in the tool, so a fence inside it cannot close this one.
+            fence = "`" * max([3, *(len(run) + 1 for run in re.findall(r"`+", rejected_yaml))])
+            content += f"\n\nThis is the tool as the model wrote it:\n\n{fence}yaml\n{rejected_yaml}{newline}{fence}"
         return self._build_response(
             content=content,
             confidence=ConfidenceLevel.LOW,

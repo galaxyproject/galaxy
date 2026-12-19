@@ -5,6 +5,7 @@ type AgentResponse = components["schemas"]["AgentResponse"];
 interface GenerationMetadata {
     tool_yaml?: string;
     rejected_tool_yaml?: string;
+    validation_errors?: string[];
     error?: string;
 }
 
@@ -25,9 +26,20 @@ export function readGeneratedTool(response?: Pick<AgentResponse, "content" | "me
                 "The configured AI model doesn't support tool generation. Please contact your administrator to configure a compatible model.",
         };
     }
-    // A tool that failed the checks still comes back, so what the message lists can be fixed in the editor.
-    return {
-        yaml: metadata.rejected_tool_yaml || undefined,
-        errorMessage: response?.content || "Failed to generate tool definition",
-    };
+    const content = response?.content || "Failed to generate tool definition";
+    if (metadata.rejected_tool_yaml) {
+        // A tool that failed the checks still comes back, so what the message lists can be fixed in the editor.
+        // The reply's text repeats the tool for a chat to show, so the message here is built from the problems.
+        const problems = metadata.validation_errors ?? [];
+        return {
+            yaml: metadata.rejected_tool_yaml,
+            errorMessage: problems.length ? problemsMessage(problems) : content,
+        };
+    }
+    return { errorMessage: content };
+}
+
+function problemsMessage(problems: string[]): string {
+    const listed = problems.map((problem) => `- ${problem}`).join("\n");
+    return `The generated tool has problems that need to be fixed before it can be saved:\n\n${listed}`;
 }
