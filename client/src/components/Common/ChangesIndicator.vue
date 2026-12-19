@@ -97,8 +97,10 @@ defineExpose({
 <style scoped lang="scss">
 .changes-indicator {
     display: inline-flex;
+    flex-shrink: 0;
     gap: 0.5rem;
     align-items: center;
+    white-space: nowrap;
 
     .changes-unsaved-indicator {
         color: var(--color-orange-700);

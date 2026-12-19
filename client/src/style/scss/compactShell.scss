@@ -2,7 +2,8 @@
 // that puts the activity bar and side panels around a center panel; useCompactShell is its
 // behaviour. The activity bar turns into a bottom bar that scrolls sideways and the side panels
 // cover the center panel, so that each of them gets the full width.
-#columns.compact-shell {
+#columns.compact-shell,
+.workflow-editor.compact-shell {
     --compact-activity-bar-height: 4rem;
     --compact-activity-width: 4.5rem;
 
