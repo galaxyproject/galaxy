@@ -84,6 +84,7 @@ interface ExistingTool {
 }
 const props = defineProps<ExistingTool>();
 const errorMsg = ref<MessageException>();
+const generationNote = ref<string>();
 const persistedTool = ref<UnprivilegedToolResponse>();
 const yamlRepresentation = ref<string>(NEW_TOOL_YAML);
 
@@ -188,6 +189,7 @@ async function generateViaLLM() {
 
     generating.value = true;
     errorMsg.value = undefined;
+    generationNote.value = undefined;
 
     try {
         const response = await GalaxyApi().POST("/api/ai/agents/custom-tool", {
@@ -206,6 +208,7 @@ async function generateViaLLM() {
         if (generated.errorMessage) {
             errorMsg.value = { err_code: -1, err_msg: generated.errorMessage };
         }
+        generationNote.value = generated.note;
     } catch (error) {
         errorMsg.value = { err_code: -1, err_msg: `Couldn't generate YAML: ${error}` };
     } finally {
@@ -218,6 +221,9 @@ async function generateViaLLM() {
     <div class="custom-tool-editor">
         <GAlert v-if="errorMsg" class="generation-message" variant="danger" show dismissible>
             {{ errorMsg.err_msg }}
+        </GAlert>
+        <GAlert v-if="generationNote" class="generation-message" variant="warning" show dismissible>
+            {{ generationNote }}
         </GAlert>
         <div class="d-flex flex-gapx-1">
             <Heading h1 separator inline size="lg" class="flex-grow-1 mb-2">Tool Editor</Heading>

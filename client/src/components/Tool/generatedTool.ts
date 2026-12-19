@@ -6,6 +6,7 @@ interface GenerationMetadata {
     tool_yaml?: string;
     rejected_tool_yaml?: string;
     validation_errors?: string[];
+    notes?: string[];
     error?: string;
 }
 
@@ -13,12 +14,15 @@ interface GenerationMetadata {
 export interface GeneratedTool {
     yaml?: string;
     errorMessage?: string;
+    /** Something to look at in a tool that can be saved as it is. */
+    note?: string;
 }
 
 export function readGeneratedTool(response?: Pick<AgentResponse, "content" | "metadata">): GeneratedTool {
     const metadata = (response?.metadata ?? {}) as GenerationMetadata;
     if (metadata.tool_yaml) {
-        return { yaml: metadata.tool_yaml };
+        const notes = metadata.notes ?? [];
+        return { yaml: metadata.tool_yaml, note: notes.length ? notesMessage(notes) : undefined };
     }
     if (metadata.error === "model_capability") {
         return {
@@ -39,7 +43,14 @@ export function readGeneratedTool(response?: Pick<AgentResponse, "content" | "me
     return { errorMessage: content };
 }
 
+function listed(items: string[]): string {
+    return items.map((item) => `- ${item}`).join("\n");
+}
+
 function problemsMessage(problems: string[]): string {
-    const listed = problems.map((problem) => `- ${problem}`).join("\n");
-    return `The generated tool has problems that need to be fixed before it can be saved:\n\n${listed}`;
+    return `The generated tool has problems that need to be fixed before it can be saved:\n\n${listed(problems)}`;
+}
+
+function notesMessage(notes: string[]): string {
+    return `Before you run this tool, check:\n\n${listed(notes)}`;
 }
