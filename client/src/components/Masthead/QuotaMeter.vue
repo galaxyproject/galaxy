@@ -94,10 +94,10 @@ const variant = computed(() => {
                     :variant="variant" />
             </GProgress>
             <span :class="{ 'quota-text-danger': variant === 'danger' }">
-                <span v-localize>Using</span>{{ " "
+                <span v-localize class="quota-text-detail">Using</span>{{ " "
                 }}<span v-if="hasQuota"
                     ><span>{{ usage.toFixed(0) }}%</span>{{ " "
-                    }}<span v-if="quotaLimit !== null">of {{ quotaLimit }}</span></span
+                    }}<span v-if="quotaLimit !== null" class="quota-text-detail">of {{ quotaLimit }}</span></span
                 ><span v-else>{{ totalUsageString }}</span
                 ><span
                     v-if="otherSourcesOverQuota.length"
@@ -116,6 +116,8 @@ const variant = computed(() => {
 </template>
 
 <style lang="scss" scoped>
+@import "@/style/scss/_breakpoints.scss";
+
 .quota-meter {
     position: relative;
     height: 100%;
@@ -150,6 +152,20 @@ const variant = computed(() => {
     :deep(a) {
         &:focus-visible {
             outline: 2px solid var(--masthead-text-hover);
+        }
+    }
+
+    // A narrow masthead only has room for the number
+    @include compact-viewport {
+        margin-left: 0.25rem;
+        margin-right: 0.25rem;
+
+        .quota-progress {
+            width: 4.5rem;
+        }
+
+        .quota-text-detail {
+            display: none;
         }
     }
 }
