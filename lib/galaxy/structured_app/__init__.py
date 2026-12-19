@@ -62,6 +62,7 @@ if TYPE_CHECKING:
         InstalledRepositoryManager,
     )
     from galaxy.tool_util.data import ToolDataTableManager
+    from galaxy.tool_util.patches import ToolPatchDatabase
     from galaxy.tools import ToolBox
     from galaxy.tools.cache import ToolCache
     from galaxy.tools.error_reports import ErrorReports
@@ -144,6 +145,7 @@ class MinimalManagerApp(MinimalApp):
     job_metrics: JobMetrics
     dynamic_tool_manager: "DynamicToolManager"
     genomes: "Genomes"
+    tool_patches: Optional["ToolPatchDatabase"]
     error_reports: "ErrorReports"
     notification_manager: Any  # 'galaxy.managers.notification.NotificationManager'
     object_store: BaseObjectStore

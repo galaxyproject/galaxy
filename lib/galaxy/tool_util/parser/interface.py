@@ -67,6 +67,7 @@ if TYPE_CHECKING:
         ToolOutputBase,
         ToolOutputCollection,
     )
+    from galaxy.tool_util.patches.model import ToolPatchInfo
 
 
 NOT_IMPLEMENTED_MESSAGE = "Galaxy tool format does not yet support this tool feature."
@@ -149,6 +150,8 @@ class ToolSource(metaclass=ABCMeta):
     """
 
     language: str
+    # set by galaxy.tool_util.patches when a patch file matched this tool
+    patch_state: Optional["ToolPatchInfo"] = None
 
     @abstractmethod
     def parse_id(self) -> Optional[str]:
