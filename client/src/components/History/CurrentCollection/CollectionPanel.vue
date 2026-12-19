@@ -188,7 +188,7 @@ watch(rootCollectionStates, refreshCollectionElements);
                     @update:dsc="updateDsc(dsc, $event)" />
                 <CollectionOperations v-if="canEdit && showControls" :dsc="dsc" />
             </section>
-            <section class="position-relative flex-grow-1 scroller">
+            <section class="collection-panel-items position-relative flex-grow-1 scroller">
                 <div>
                     <GAlert
                         v-if="collectionElements.length === 0"
@@ -230,8 +230,27 @@ watch(rootCollectionStates, refreshCollectionElements);
     </ExpandedItems>
 </template>
 
-<style scoped>
+<style scoped lang="scss">
+@import "@/style/scss/_breakpoints.scss";
+
 .compact-panel {
     max-width: 15rem;
+}
+
+// As in the history panel, the details scroll away with the elements on a phone.
+@include compact-viewport {
+    .dataset-collection-panel {
+        overflow-y: auto;
+    }
+
+    .collection-panel-items {
+        flex: none !important;
+
+        :deep(.listing-layout) {
+            position: static;
+            height: auto;
+            overflow: visible;
+        }
+    }
 }
 </style>
