@@ -1024,7 +1024,11 @@ class WorkflowContentsManager(UsesAnnotations):
                 as_dict = python_to_workflow(
                     as_dict, galaxy_interface, workflow_directory=workflow_directory, import_options=import_options
                 )
-            except yaml.scanner.ScannerError as e:
+            except ValidationError:
+                # A ValueError, too, but one that is already reported with the fields that are wrong.
+                raise
+            except (yaml.YAMLError, ValueError) as e:
+                log.debug("Could not convert Format 2 workflow", exc_info=True)
                 raise exceptions.MalformedContents(str(e))
         return RawWorkflowDescription(as_dict, workflow_path)
 
