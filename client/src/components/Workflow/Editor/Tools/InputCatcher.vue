@@ -54,6 +54,9 @@ const style = computed(() => ({
 
 let lastPosition = [0, 0] as [number, number];
 
+// A touch also sends touch events, which the canvas pans and zooms by. This one draws.
+useEventListener(inputCatcher, "touchstart", (event: TouchEvent) => event.stopPropagation(), { passive: true });
+
 useEventListener(inputCatcher, [...events], (event: PointerEvent) => {
     event.preventDefault();
     event.stopPropagation();
@@ -96,5 +99,7 @@ watch(
     width: 100%;
     height: 100%;
     cursor: crosshair;
+    // without this the browser takes a touch for scrolling and cancels the stroke
+    touch-action: none;
 }
 </style>

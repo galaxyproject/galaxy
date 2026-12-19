@@ -2,6 +2,11 @@
     --size: 11px;
     --offset-extra: 4px;
 
+    // the area around the icon that belongs to the terminal: a finger needs more of it than a mouse
+    @media (pointer: coarse) {
+        --offset-extra: 10px;
+    }
+
     position: absolute;
     #{$side}: calc(var(--offset-extra) * -1 - 0.65rem);
     display: grid;
