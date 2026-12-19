@@ -1,6 +1,7 @@
 import json
 import logging
 import time
+from collections.abc import Sequence
 from typing import (
     Any,
     cast,
@@ -230,7 +231,7 @@ class PSAAuthnz(IdentityProvider):
 
         self.config[setting_name("USER_MODEL")] = "models.User"
         # Use a custom auth pipeline if configured.
-        auth_pipeline = app_config.oidc_auth_pipeline or AUTH_PIPELINE
+        auth_pipeline: Sequence[str] = app_config.oidc_auth_pipeline or AUTH_PIPELINE
         # Add extra steps to the auth pipeline if configured.
         if app_config.oidc_auth_pipeline_extra:
             auth_pipeline = tuple(auth_pipeline) + tuple(app_config.oidc_auth_pipeline_extra)
