@@ -33,23 +33,23 @@ class TestComponent:
 
 
 @pytest.fixture(params=["selenium", "playwright"])
-def has_driver_instance(request, driver, playwright_resources, base_url):
+def has_driver_instance(request, base_url):
     """
     Create a driver instance based on the backend parameter.
 
+    Only the browser the parameter needs is started (``driver`` or ``playwright_resources``).
+
     Args:
         request: Pytest request fixture for parametrization
-        driver: Selenium WebDriver fixture
-        playwright_resources: Playwright resources fixture
         base_url: Base URL for test server
 
     Returns:
         HasDriver or HasPlaywrightDriver instance
     """
     if request.param == "selenium":
-        return TestHasDriverImpl(driver)
+        return TestHasDriverImpl(request.getfixturevalue("driver"))
     else:  # playwright
-        return TestHasPlaywrightDriverImpl(playwright_resources)
+        return TestHasPlaywrightDriverImpl(request.getfixturevalue("playwright_resources"))
 
 
 @pytest.fixture
