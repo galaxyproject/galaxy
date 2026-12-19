@@ -10,6 +10,17 @@ describe("readGeneratedTool", () => {
         expect(readGeneratedTool(response)).toEqual({ yaml: "id: good\n" });
     });
 
+    it("loads a generated tool next to what to check in it", () => {
+        const note = "shell_command runs 'run.py' but no configfile creates it.";
+        const generated = readGeneratedTool({
+            content: "unused",
+            metadata: { tool_yaml: "id: good\n", notes: [note] },
+        });
+        expect(generated.yaml).toBe("id: good\n");
+        expect(generated.errorMessage).toBeUndefined();
+        expect(generated.note).toContain(`- ${note}`);
+    });
+
     it("loads a tool that failed the checks next to what is wrong with it", () => {
         const metadata = {
             error: "validation_failed",

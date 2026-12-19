@@ -3867,6 +3867,163 @@ class TestCustomToolAgentReflection:
         assert "boxplot.R" in retry_prompt
         assert "configfile" in retry_prompt
         assert response.confidence == ConfidenceLevel.HIGH
+        assert "notes" not in response.metadata
+
+    SCRIPT_NOTE = "shell_command runs 'boxplot.R' but no configfile creates it."
+
+    def _assert_a_tool_with_a_script_note(self, response):
+        assert response.confidence == ConfidenceLevel.HIGH
+        assert "rejected_tool_yaml" not in response.metadata
+        assert yaml.safe_load(response.metadata["tool_yaml"])["shell_command"].startswith("Rscript boxplot.R")
+        (note,) = response.metadata["notes"]
+        assert note.startswith(self.SCRIPT_NOTE)
+        assert f"- {note}" in response.content
+        # Not "ready to use" right before asking the user to check it first.
+        assert "ready to be saved and used" not in response.content
+
+    @pytest.mark.asyncio
+    async def test_generate_returns_a_tool_whose_script_is_still_unwritten_after_the_retry(self):
+        # Save takes this tool: the image may ship the script, or the command may put it in place.
+        agent = CustomToolAgent(self.deps)
+        unwritten = _mock_run_result(self._script_tool(with_configfile=False))
+        with mock.patch.object(agent.agent, "run", return_value=unwritten) as mock_run:
+            response = await agent.process("Create a boxplot tool")
+        assert mock_run.call_count == 2
+        # The producer is still asked for the script once.
+        assert self.SCRIPT_NOTE in mock_run.call_args_list[1][0][0]
+        assert response.metadata["attempts"] == 2
+        self._assert_a_tool_with_a_script_note(response)
+
+    @pytest.mark.asyncio
+    async def test_generate_returns_a_tool_with_an_unwritten_script_when_the_retry_is_off(self):
+        self.mock_config.inference_services = {"custom_tool": {"validator_retry_enabled": False}}
+        agent = CustomToolAgent(self.deps)
+        unwritten = _mock_run_result(self._script_tool(with_configfile=False))
+        with mock.patch.object(agent.agent, "run", return_value=unwritten) as mock_run:
+            response = await agent.process("Create a boxplot tool")
+        assert mock_run.call_count == 1
+        self._assert_a_tool_with_a_script_note(response)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "retry", [pytest.param(mock.Mock(output="prose, not a tool"), id="prose"), *FAILED_MODEL_CALLS]
+    )
+    async def test_generate_returns_the_first_draft_with_an_unwritten_script_when_the_retry_writes_no_tool(self, retry):
+        agent = CustomToolAgent(self.deps)
+        unwritten = _mock_run_result(self._script_tool(with_configfile=False))
+        with mock.patch.object(agent.agent, "run", side_effect=[unwritten, retry]) as mock_run:
+            response = await agent.process("Create a boxplot tool")
+        assert mock_run.call_count == 2
+        self._assert_a_tool_with_a_script_note(response)
+
+    @pytest.mark.asyncio
+    async def test_generate_refuses_a_tool_with_an_unwritten_script_and_something_else_wrong(self):
+        agent = CustomToolAgent(self.deps)
+        broken = self._script_tool(with_configfile=False).model_copy(update={"shell_command": "Rscript boxplot.R $("})
+        with mock.patch.object(agent.agent, "run", return_value=_mock_run_result(broken)) as mock_run:
+            response = await agent.process("Create a boxplot tool")
+        assert mock_run.call_count == 2
+        assert response.metadata["error"] == "validation_failed"
+        assert "notes" not in response.metadata
+        # A refusal still lists the script, so the author hears about all of it.
+        template_error, script_error = response.metadata["validation_errors"]
+        assert "Unterminated expression" in template_error
+        assert script_error.startswith(self.SCRIPT_NOTE)
+
+    @pytest.mark.asyncio
+    async def test_generate_keeps_working_on_a_tool_with_an_unwritten_script(self):
+        # The stages after the draft must not drop their own changes over a problem that is only a note.
+        self.mock_config.inference_services = {
+            "custom_tool": {"quality_critic_enabled": True, "container_recommendation_enabled": True},
+        }
+        recommender = _RecordingRecommender(_quay_recommendation(RECOMMENDED_IMAGE))
+        agent = CustomToolAgent(self._restricted(), recommender=recommender)
+        critique = CritiqueReport(edits=[ToolEdit(target="tool", attribute="description", value="better words")])
+        unwritten = _mock_run_result(self._script_tool(with_configfile=False))
+        with mock.patch.object(agent.agent, "run", return_value=unwritten):
+            with mock.patch.object(agent, "_run_critic", new_callable=mock.AsyncMock, return_value=critique):
+                with mock.patch.object(
+                    agent, "_infer_packages", new_callable=mock.AsyncMock, return_value=[CondaPackage(name="samtools")]
+                ):
+                    response = await agent.process("Create a boxplot tool")
+        self._assert_a_tool_with_a_script_note(response)
+        tool = yaml.safe_load(response.metadata["tool_yaml"])
+        assert (tool["description"], tool["container"]) == ("better words", RECOMMENDED_IMAGE)
+        assert "dropped_changes" not in response.metadata
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("retried", [False, True])
+    async def test_generate_drops_a_critic_edit_that_runs_an_unwritten_script(self, retried):
+        # A stage may carry a script problem the draft came with, and may not add one, retry spent or not.
+        self.mock_config.inference_services = {"custom_tool": {"quality_critic_enabled": True}}
+        agent = CustomToolAgent(self.deps)
+        critique = CritiqueReport(edits=[ToolEdit(target="tool", attribute="shell_command", value="Rscript boxplot.R")])
+        drafts = [_mock_run_result(_valid_tool())]
+        if retried:
+            drafts.insert(0, _mock_run_result(_valid_tool().model_copy(update={"shell_command": BAD_COMMAND})))
+        with mock.patch.object(agent.agent, "run", side_effect=drafts) as mock_run:
+            with mock.patch.object(agent, "_run_critic", new_callable=mock.AsyncMock, return_value=critique):
+                response = await agent.process("Create a tool")
+        assert mock_run.call_count == len(drafts)
+        assert yaml.safe_load(response.metadata["tool_yaml"])["shell_command"] == _valid_tool().shell_command
+        assert "notes" not in response.metadata
+        (dropped,) = response.metadata["dropped_changes"]
+        assert dropped["errors"][0].startswith(self.SCRIPT_NOTE)
+
+    async def _process_with_a_full_refine(self, *drafts: UserToolSource):
+        self.mock_config.inference_services = {"custom_tool": {"quality_critic_enabled": True}}
+        agent = CustomToolAgent(self.deps)
+        critique = CritiqueReport(clarity_issues=["the help text is vague"], needs_full_refine=True)
+        with mock.patch.object(agent.agent, "run", side_effect=[_mock_run_result(draft) for draft in drafts]):
+            with mock.patch.object(agent, "_run_critic", new_callable=mock.AsyncMock, return_value=critique):
+                return await agent.process("Create a tool")
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("retried", [False, True])
+    async def test_generate_drops_a_full_refine_that_runs_an_unwritten_script(self, retried):
+        refined = self._script_tool(with_configfile=False).model_copy(update={"container": _valid_tool().container})
+        drafts = [_valid_tool(), refined]
+        if retried:
+            drafts.insert(0, _valid_tool().model_copy(update={"shell_command": BAD_COMMAND}))
+        response = await self._process_with_a_full_refine(*drafts)
+        assert yaml.safe_load(response.metadata["tool_yaml"])["shell_command"] == _valid_tool().shell_command
+        assert "notes" not in response.metadata
+        (dropped,) = response.metadata["dropped_changes"]
+        assert dropped["errors"][0].startswith(self.SCRIPT_NOTE)
+
+    @pytest.mark.asyncio
+    async def test_generate_keeps_a_full_refine_of_a_noted_draft_that_keeps_its_script(self):
+        unwritten = self._script_tool(with_configfile=False)
+        refined = unwritten.model_copy(update={"description": "better words"})
+        response = await self._process_with_a_full_refine(unwritten, unwritten, refined)
+        self._assert_a_tool_with_a_script_note(response)
+        assert yaml.safe_load(response.metadata["tool_yaml"])["description"] == "better words"
+        assert "dropped_changes" not in response.metadata
+
+    @pytest.mark.asyncio
+    async def test_generate_drops_a_full_refine_of_a_noted_draft_that_runs_another_unwritten_script(self):
+        unwritten = self._script_tool(with_configfile=False)
+        refined = unwritten.model_copy(update={"shell_command": "Rscript other.R '$(inputs.table.path)'"})
+        response = await self._process_with_a_full_refine(unwritten, unwritten, refined)
+        self._assert_a_tool_with_a_script_note(response)
+        (dropped,) = response.metadata["dropped_changes"]
+        assert dropped["errors"][0].startswith("shell_command runs 'other.R' but no configfile creates it.")
+
+    @pytest.mark.asyncio
+    async def test_generate_keeps_a_critic_edit_that_names_the_drafts_unwritten_script_another_way(self):
+        # The checker knows a script by its file name, so this is the problem the draft came with.
+        self.mock_config.inference_services = {"custom_tool": {"quality_critic_enabled": True}}
+        agent = CustomToolAgent(self.deps)
+        command = "Rscript ./boxplot.R '$(inputs.table.path)'"
+        critique = CritiqueReport(edits=[ToolEdit(target="tool", attribute="shell_command", value=command)])
+        unwritten = _mock_run_result(self._script_tool(with_configfile=False))
+        with mock.patch.object(agent.agent, "run", return_value=unwritten):
+            with mock.patch.object(agent, "_run_critic", new_callable=mock.AsyncMock, return_value=critique):
+                response = await agent.process("Create a boxplot tool")
+        assert yaml.safe_load(response.metadata["tool_yaml"])["shell_command"] == command
+        assert "dropped_changes" not in response.metadata
+        (note,) = response.metadata["notes"]
+        assert note.startswith("shell_command runs './boxplot.R' but no configfile creates it.")
 
     def _restricted(self, allowlist: ContainerAllowlist | None = BIOCONTAINERS_ONLY) -> GalaxyAgentDependencies:
         return dataclasses.replace(self.deps, container_allowlist=allowlist)
@@ -3979,11 +4136,12 @@ class TestCustomToolAgentReflection:
         agent = CustomToolAgent(self._restricted())
         results = [_producer_validation_failure(), mock.Mock(output="prose, not a tool")]
         with mock.patch.object(agent.agent, "run", side_effect=results):
-            with mock.patch("galaxy.agents.custom_tool._invalid_attempt_yaml", return_value="id: Bad-ID-Caps\n"):
+            with mock.patch("galaxy.agents.custom_tool._invalid_attempt_yaml", return_value="id: Bad-ID-Caps"):
                 response = await agent.process("Create a tool")
         assert response.metadata["error"] == "validation_failed"
         assert response.metadata["validation_errors"]
-        assert response.metadata["rejected_tool_yaml"] == "id: Bad-ID-Caps\n"
+        assert response.metadata["rejected_tool_yaml"] == "id: Bad-ID-Caps"
+        assert response.content.endswith("```yaml\nid: Bad-ID-Caps\n```")
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("answer", NO_TOOL_ANSWERS)
@@ -3993,6 +4151,34 @@ class TestCustomToolAgentReflection:
         with agent.agent.override(model=_answers(_tool_call(broken), answer)):
             response = await agent.process("Create a tool")
         self._assert_the_first_draft_came_back(response)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("answer", NO_TOOL_ANSWERS)
+    async def test_generate_returns_an_unwritten_script_note_when_the_model_answers_the_retry_with_no_tool(
+        self, answer
+    ):
+        agent = CustomToolAgent(self.deps)
+        with agent.agent.override(model=_answers(_tool_call(self._script_tool(with_configfile=False)), answer)):
+            response = await agent.process("Create a boxplot tool")
+        self._assert_a_tool_with_a_script_note(response)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("worse", ["broken_command", "schema"])
+    async def test_generate_returns_the_first_draft_with_an_unwritten_script_when_the_retry_writes_a_worse_tool(
+        self, worse
+    ):
+        # Once the retry is spent the first draft passes, so a retry that breaks something else must not cost it.
+        agent = CustomToolAgent(self.deps)
+        retried = self._script_tool(with_configfile=True)
+        if worse == "broken_command":
+            retry = _tool_call(retried.model_copy(update={"shell_command": "Rscript boxplot.R $("}))
+        else:
+            retry = _tool_call(retried)
+            retry.args = json.dumps({**retry.args_as_dict(), "id": "Bad-ID-Caps"})
+        with agent.agent.override(model=_answers(_tool_call(self._script_tool(with_configfile=False)), retry)):
+            response = await agent.process("Create a boxplot tool")
+        assert response.metadata["attempts"] == 2
+        self._assert_a_tool_with_a_script_note(response)
 
     @pytest.mark.asyncio
     async def test_generate_hands_back_the_first_draft_when_the_retry_is_off(self):
@@ -4138,6 +4324,15 @@ class TestCustomToolAgentReflection:
         assert response.confidence == ConfidenceLevel.HIGH
         assert response.metadata["attempts"] == 2
         assert yaml.safe_load(response.metadata["tool_yaml"])["container"] == _valid_tool().container
+
+    @pytest.mark.asyncio
+    async def test_generate_returns_a_tool_with_an_unwritten_script_from_the_off_list_image_retry(self):
+        # That retry is the last one, so a script problem in what it writes is a note.
+        unwritten = self._script_tool(with_configfile=False).model_copy(update={"container": RECOMMENDED_IMAGE})
+        mock_run, response = await self._process_with_no_image_recommended(OFF_LIST, unwritten)
+        assert mock_run.call_count == 2
+        assert response.metadata["attempts"] == 2
+        self._assert_a_tool_with_a_script_note(response)
 
     @pytest.mark.asyncio
     async def test_generate_refuses_an_off_list_container_the_container_stage_left(self):
@@ -4290,6 +4485,32 @@ class TestCustomToolAgentReflection:
         assert response.metadata["dropped_changes"] == [
             {"stage": "critic", "errors": [BIOCONTAINERS_ONLY.rejection("ubuntu:latest")]}
         ]
+
+    @pytest.mark.asyncio
+    async def test_generate_returns_a_noted_draft_when_a_full_refine_leaves_an_off_list_container(self):
+        self.mock_config.inference_services = {
+            "custom_tool": {
+                "quality_critic_enabled": True,
+                "container_recommendation_enabled": True,
+                "validator_retry_enabled": False,
+            },
+        }
+        agent = CustomToolAgent(self._restricted(), recommender=_RecordingRecommender(_quay_recommendation(None)))
+        critique = CritiqueReport(clarity_issues=["the help text is vague"], needs_full_refine=True)
+        unwritten = self._script_tool(with_configfile=False).model_copy(update={"container": RECOMMENDED_IMAGE})
+        refined = unwritten.model_copy(update={"container": "ubuntu:latest", "description": "refined words"})
+        results = [_mock_run_result(unwritten), _mock_run_result(refined)]
+        with mock.patch.object(agent.agent, "run", side_effect=results):
+            with mock.patch.object(agent, "_run_critic", new_callable=mock.AsyncMock, return_value=critique):
+                with mock.patch.object(
+                    agent, "_infer_packages", new_callable=mock.AsyncMock, return_value=[CondaPackage(name="samtools")]
+                ):
+                    response = await agent.process("Create a samtools tool")
+        self._assert_a_tool_with_a_script_note(response)
+        tool = yaml.safe_load(response.metadata["tool_yaml"])
+        assert (tool["container"], tool["description"]) == (RECOMMENDED_IMAGE, unwritten.description)
+        (dropped,) = response.metadata["dropped_changes"]
+        assert dropped["errors"][0] == BIOCONTAINERS_ONLY.rejection("ubuntu:latest")
 
     @pytest.mark.asyncio
     async def test_generate_lets_the_container_stage_fix_an_off_list_full_refine(self):
