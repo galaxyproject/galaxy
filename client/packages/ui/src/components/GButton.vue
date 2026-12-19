@@ -171,8 +171,11 @@ const buttonElementRef = useResolveElement(buttonRef);
 
 <style scoped lang="scss">
 @use "../styles/focus-ring" as *;
+@use "../styles/touch-target" as *;
 
 .g-button {
+    @include touch-target;
+
     display: inline-flex;
     gap: var(--spacing-1);
     align-items: center;

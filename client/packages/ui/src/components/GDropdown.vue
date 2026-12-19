@@ -461,6 +461,18 @@ defineExpose({
     border-radius: 0.25rem;
 }
 
+// A toggle that is only an icon or a caret is a few pixels wide: on a compact viewport it is at
+// least the minimum touch target (see styles/_touch-target.scss).
+@media (max-width: 767.98px) {
+    .dropdown-toggle.btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 24px;
+        min-height: 24px;
+    }
+}
+
 // Bootstrap only gives enabled buttons the pointer
 :where(.dropdown-toggle.btn:not(:disabled)) {
     cursor: pointer;

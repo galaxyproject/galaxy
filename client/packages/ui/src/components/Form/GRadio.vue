@@ -127,11 +127,14 @@ function onChange(event: Event) {
 
 <style scoped lang="scss">
 @use "../../styles/focus-ring" as *;
+@use "../../styles/touch-target" as *;
 
 .g-radio {
     display: inline-flex;
     align-items: center;
     margin: 0;
+    // the label is the target
+    @include touch-target;
     cursor: pointer;
     user-select: none;
 

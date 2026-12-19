@@ -345,6 +345,7 @@ const {
 
 <style lang="scss" scoped>
 @import "@/style/scss/theme/blue.scss";
+@import "@/style/scss/_breakpoints.scss";
 
 // Styling for the section and ontology tags
 .tool-info-popover,
@@ -389,6 +390,12 @@ const {
         margin-left: 0.125rem;
         padding: 0;
 
+        // the minimum touch target on a compact viewport
+        @include compact-viewport {
+            min-width: 24px;
+            min-height: 24px;
+        }
+
         &.disabled,
         &:disabled {
             cursor: not-allowed;
@@ -403,6 +410,12 @@ const {
         cursor: pointer;
         margin-left: 0.125rem;
         padding: 0;
+
+        // the minimum touch target on a compact viewport
+        @include compact-viewport {
+            min-width: 24px;
+            min-height: 24px;
+        }
 
         &.disabled,
         &:disabled {

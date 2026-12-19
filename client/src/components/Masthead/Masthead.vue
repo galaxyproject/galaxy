@@ -327,6 +327,8 @@ onMounted(() => {
         .masthead-search-button {
             display: flex;
             align-items: center;
+            // the minimum touch target, which the icon alone does not reach on a compact viewport
+            min-height: 24px;
             gap: var(--spacing-1);
             margin: 0 var(--spacing-1);
             padding: var(--spacing-1) var(--spacing-2);
