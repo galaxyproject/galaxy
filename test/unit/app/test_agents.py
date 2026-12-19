@@ -3914,6 +3914,40 @@ class TestCustomToolAgentReflection:
         assert yaml.safe_load(response.metadata["rejected_tool_yaml"])["shell_command"] == BAD_COMMAND
         assert "tool_yaml" not in response.metadata
 
+    @pytest.mark.asyncio
+    async def test_generate_shows_the_tool_it_refused_in_its_reply(self):
+        # A chat shows the reply's text and keeps only that for later turns, so the tool has to be in it.
+        agent = CustomToolAgent(self._restricted())
+        with mock.patch.object(agent.agent, "run", return_value=_mock_run_result(OFF_LIST)):
+            response = await agent.process("Create a tool")
+        problems, shown = response.content.split("```yaml\n")
+        assert f"- {BIOCONTAINERS_ONLY.rejection('ubuntu:latest')}" in problems
+        assert shown.endswith("```")
+        assert shown.removesuffix("```") == response.metadata["rejected_tool_yaml"]
+
+    @pytest.mark.asyncio
+    async def test_generate_keeps_a_refused_tool_with_a_code_fence_in_one_block_of_its_reply(self):
+        # A command that writes markdown can hold a fence of its own, which must not close the one around the tool.
+        agent = CustomToolAgent(self._restricted())
+        command = "cat > out.txt <<'EOF'\n```\n$(inputs.message)\n```\n\n[a link](https://example.org)\nEOF"
+        refused = OFF_LIST.model_copy(update={"shell_command": command})
+        with mock.patch.object(agent.agent, "run", return_value=_mock_run_result(refused)):
+            response = await agent.process("Create a tool")
+        assert "```" in response.metadata["rejected_tool_yaml"]
+        (block,) = [token for token in MarkdownIt("js-default").parse(response.content) if token.type == "fence"]
+        assert block.content == response.metadata["rejected_tool_yaml"]
+        assert _rendered_link_targets(response.content) == []
+
+    @pytest.mark.asyncio
+    async def test_generate_shows_no_tool_in_its_reply_when_none_could_be_read(self):
+        agent = CustomToolAgent(self._restricted())
+        failures = [_producer_validation_failure(), _producer_validation_failure()]
+        with mock.patch.object(agent.agent, "run", side_effect=failures):
+            with mock.patch("galaxy.agents.custom_tool._invalid_attempt_yaml", return_value=None):
+                response = await agent.process("Create a tool")
+        assert response.metadata["error"] == "validation_failed"
+        assert "```" not in response.content
+
     async def _process_with_a_retry_that_writes_no_tool(self, retry: mock.Mock | Exception):
         """A first draft with a broken command, then a retry that leaves nothing to put in its place."""
         agent = CustomToolAgent(self._restricted())
