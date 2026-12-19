@@ -27,12 +27,18 @@ from galaxy.model.tool_shed_install import (
     ToolShedRepository,
 )
 from galaxy.tool_shed.cache import ToolShedRepositoryCache
+from galaxy.tool_util.patches import (
+    load_tool_patch_database,
+    PatchState,
+    ToolPatchInfo,
+)
 from galaxy.tool_util.toolbox.base import NullToolTagManager
 from galaxy.tool_util.toolbox.lineages.factory import CachedLineageMap
 from galaxy.tool_util.toolbox.panel import (
     ToolPanelElements,
     ToolSection,
 )
+from galaxy.tool_util.unittest_utils.tool_patches import write_collection
 from galaxy.tools.cached_toolbox import (
     CachedTool,
     CachedToolBox,
@@ -1619,3 +1625,98 @@ def test_toolbox_waits_for_a_peer_populating_the_store(tmp_path, monkeypatch):
     assert needs_population.call_count == 1
     assert box._tool_index is not None
     assert "bowtie2" in box._tool_index.entries
+
+
+PATCH_INFO = ToolPatchInfo(
+    digest="d" * 64,
+    states=[
+        PatchState(
+            state="applied",
+            kind="security",
+            key="owner1/repo_a/patch_probe/1.0+galaxy0",
+            collection={"name": "test-patches", "version": "2026.11.25"},
+            path="patches/owner1/repo_a/patch_probe/1.0+galaxy0.yml",
+            digest="e" * 64,
+            reproducibility="unusual_inputs",
+            reproducibility_doc="Jobs with quoted names now run differently.",
+        )
+    ],
+)
+
+
+def test_to_panel_entry_reports_patches_without_materialise():
+    entry = _stub(_entry(patch=PATCH_INFO)).to_panel_entry(trans=MagicMock(user_is_admin=True))
+    assert entry["patches"] == [state.model_dump(mode="json") for state in PATCH_INFO.states]
+    assert "patches" not in _stub().to_panel_entry(trans=MagicMock(user_is_admin=True))
+
+
+def test_to_panel_entry_shows_patches_to_admins_only():
+    tool = _stub(_entry(patch=PATCH_INFO))
+    for trans in (None, MagicMock(user_is_admin=False), MagicMock(user_is_admin=False, user=None)):
+        assert "patches" not in tool.to_panel_entry(trans=trans)
+
+
+def test_cached_toolbox_caches_patches_for_admins_only():
+    box = _registry_box()
+    box._guid_sibling_versions_cache = None
+    entry = _entry(id="tool1", version="1.0", source_path="/t/tool1.xml", patch=PATCH_INFO)
+    box._tool_index.add_entry(entry)
+    box._register_cached_entry(entry)
+    user = MagicMock(user_is_admin=False)
+    anonymous = MagicMock(user_is_admin=False, user=None)
+    admin = MagicMock(user_is_admin=True)
+
+    # The toolbox caches admin and non-admin payloads apart; neither leaks into the other.
+    for trans in (user, admin, anonymous, admin, user):
+        assert ("patches" in box.get_tool_to_dict(trans, box.get_tool("tool1"))) is trans.user_is_admin
+
+
+def _exposed_info(tool_id: str) -> ToolPatchInfo:
+    def state(name: str) -> PatchState:
+        return PatchState(
+            state=name,
+            kind="security",
+            key=f"_local/{tool_id}/1.0",
+            collection={"name": "test-patches", "version": "2026.11.25"},
+            path=f"patches/_local/{tool_id}/1.0.yml",
+            digest="e" * 64,
+            checks="failed",
+            failed_checks=["The text reaches the shell unquoted."],
+        )
+
+    return ToolPatchInfo(key=("_local", tool_id, "1.0"), digest="d" * 64, states=[state("advisory"), state("exposed")])
+
+
+def test_cached_toolbox_warns_once_about_stored_exposed_tools(tmp_path, monkeypatch, caplog):
+    # Stored tools aren't patched again in this process; their recorded exposed states still warn, once.
+    collection = write_collection(tmp_path / "patches", {})
+    tool_patches = load_tool_patch_database([str(collection)])
+    index = ToolIndex(
+        entries={
+            "exposed_tool": _entry(id="exposed_tool", version="1.0", patch=_exposed_info("exposed_tool")),
+            "applied_tool": _entry(id="applied_tool", version="1.0", patch=PATCH_INFO),
+            "plain_tool": _entry(id="plain_tool", version="1.0"),
+        }
+    )
+
+    def boot(app_tool_patches):
+        box = _seam_box()
+        box.app.tool_patches = app_tool_patches
+        box._store = _IndexStore(read_only=False, index=index)
+        box._reindex_edited_sources = False
+        monkeypatch.setattr(box, "_index_needs_population", lambda: False)
+        monkeypatch.setattr(box, "_init_tools_from_index", lambda config_filenames: True)
+        box._init_tools_from_configs([])
+
+    with caplog.at_level(logging.WARNING, logger="galaxy.tool_util.patches"):
+        # a toolbox reload builds another toolbox in the same process
+        boot(tool_patches)
+        boot(tool_patches)
+        boot(None)
+
+    assert [r.getMessage() for r in caplog.records if " is exposed: " in r.getMessage()] == [
+        (
+            "tool patches: _local/exposed_tool/1.0 is exposed: test-patches 2026.11.25"
+            ' patches/_local/exposed_tool/1.0.yml fails "The text reaches the shell unquoted."'
+        )
+    ]

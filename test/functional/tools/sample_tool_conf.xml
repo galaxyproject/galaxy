@@ -76,6 +76,8 @@
   <tool file="select_from_dataset.xml" />
   <tool file="select_from_dataset_in_conditional.xml" />
   <tool file="conditional_name_digit_suffix.xml" />
+  <tool file="section_name_digit_suffix.xml" />
+  <tool file="repeat_in_repeat.xml" />
   <tool file="select_from_csvdataset.xml" />
   <tool file="column_assertion_delimiter.xml" />
   <tool file="column_assertion_delimiter_legacy.xml" />
@@ -210,6 +212,8 @@
   <tool file="explicit_conversion.xml" />
   <tool file="identifier_source.xml" />
   <tool file="identifier_single.xml" />
+  <tool file="identifier_single_unsanitized.xml" />
+  <tool file="copy_input_lines.xml" />
   <tool file="template_macro_undeclared_name.xml" />
   <tool file="identifier_single_in_repeat.xml" />
   <tool file="identifier_in_conditional.xml" />
