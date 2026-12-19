@@ -122,7 +122,10 @@ onUnmounted(() => {
     <div id="columns" class="d-flex" :class="{ 'compact-shell': isCompact }">
         <ActivityBar v-if="showPanels" />
         <div id="center" class="d-flex flex-column w-100" style="min-width: 0">
-            <div class="flex-grow-1 overflow-auto" :class="{ 'p-3': !isNoPaddingPath }" style="min-height: 0">
+            <div
+                class="center-scroller flex-grow-1 overflow-auto"
+                :class="{ 'p-3': !isNoPaddingPath }"
+                style="min-height: 0">
                 <CenterFrame v-show="showCenter" id="galaxy_main" @load="onLoad" />
                 <div v-show="!showCenter" class="h-100">
                     <router-view :key="routerViewKey" class="h-100" />
@@ -197,6 +200,11 @@ onUnmounted(() => {
         opacity: 1;
         max-width: 100px;
     }
+}
+
+// Sticky content is held back by the padding of its scroller; this tells it by how much.
+.center-scroller.p-3 {
+    --center-scroll-padding: 1rem;
 }
 
 // The shell's compact layout is in style/scss/compactShell.scss; this adds the history toggle to it.
