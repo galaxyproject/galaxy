@@ -437,15 +437,9 @@ class Data(metaclass=DataMeta):
 
         error, msg = self._archive_main_file(archive, display_name, path)[:2]
         if not error:
-            # Add any child files to the archive,
-            for fpath, rpath in self.__archive_extra_files_path(extra_files_path=efp):
-                try:
-                    archive.write(fpath, rpath)
-                except OSError:
-                    error = True
-                    log.exception("Unable to add %s to temporary library download archive", rpath)
-                    msg = "Unable to create archive for download, please report this error"
-                    continue
+            # Add any child files to the archive while it streams: listing a
+            # large extra files directory can outlast a proxy's read timeout.
+            archive.write_deferred(self.__archive_extra_files_path(extra_files_path=efp))
         if not error:
             headers.update(archive.get_headers())
             return archive, headers
