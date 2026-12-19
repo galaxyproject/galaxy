@@ -18,6 +18,7 @@ import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { sizeToGSize, variantToColor } from "@/components/BaseComponents/variantToColor";
 import type { BootstrapSize } from "@/components/Common";
 import { useMarkdown } from "@/composables/markdown";
+import { useCompactViewport } from "@/composables/useCompactViewport";
 import { useUid } from "@/composables/utils/uid";
 import localize from "@/utils/localization";
 
@@ -430,6 +431,7 @@ const badgeListElement = ref<HTMLElement | null>(null);
 const indicatorsElement = ref<HTMLElement | null>(null);
 const actionsElement = ref<HTMLElement | null>(null);
 const headerLayout = ref<GCardHeaderLayout>("inline");
+const { isCompact } = useCompactViewport();
 let headerFrame: number | undefined;
 
 /**
@@ -445,6 +447,11 @@ function measureHeader() {
         return;
     }
     if (header.clientWidth === 0) {
+        return;
+    }
+    if (isCompact.value) {
+        // A phone has no room for badges next to the title: the title would get two short lines.
+        setHeaderLayout("stacked");
         return;
     }
     const rootFontSize = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
@@ -490,7 +497,7 @@ watch(
     },
 );
 
-watch([() => props.selectable, () => props.showBookmark, hasExtraActions, badgesElement], measureHeader, {
+watch([() => props.selectable, () => props.showBookmark, hasExtraActions, badgesElement, isCompact], measureHeader, {
     flush: "post",
 });
 
