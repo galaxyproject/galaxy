@@ -5,8 +5,8 @@
 @import "bootstrap-vue/src/index.scss";
 
 // Bootstrap-related style overrides
-@import "overrides.scss";
 @import "breakpoints";
+@import "overrides.scss";
 @import "mixins.scss";
 
 // Fontawesome configuration.
@@ -28,6 +28,7 @@ $fa-font-path: "../../../node_modules/@fortawesome/fontawesome-free/webfonts/";
 @import "library.scss";
 @import "tour.scss";
 @import "flex.scss";
+@import "compactShell.scss";
 @import "charts.scss";
 @import "message.scss";
 @import "multiselect.scss";
