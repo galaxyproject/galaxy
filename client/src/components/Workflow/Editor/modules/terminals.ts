@@ -9,6 +9,7 @@ import {
     type DataOutput,
     type DataStepInput,
     getCombinedStepInputs,
+    outputsAreConditional,
     type ParameterOutput,
     type ParameterStepInput,
     type TerminalSource,
@@ -553,15 +554,18 @@ export class InputTerminal extends BaseInputTerminal {
 
 interface InputParameterTerminalArgs extends InputTerminalArgs {
     type: ParameterStepInput["type"];
+    acceptedTypes?: string[];
 }
 
 export class InputParameterTerminal extends BaseInputTerminal {
     type: ParameterStepInput["type"];
+    acceptedTypes?: string[];
     acceptsMultipleValues: boolean;
 
     constructor(attr: InputParameterTerminalArgs) {
         super(attr);
         this.type = attr.type;
+        this.acceptedTypes = attr.acceptedTypes;
         // Multiple values arrive through a single parameter connection, so unlike multiple data
         // inputs a connected collection is mapped over rather than consumed as a list.
         this.acceptsMultipleValues = attr.input.multiple;
@@ -590,7 +594,9 @@ export class InputParameterTerminal extends BaseInputTerminal {
         if (!this.optional && other.optional) {
             return new ConnectionAcceptable(false, `Cannot attach an optional output to a required parameter`);
         }
-        const canAccept = effectiveThisType === effectiveOtherType;
+        const canAccept = this.acceptedTypes
+            ? this.acceptedTypes.includes(effectiveOtherType)
+            : effectiveThisType === effectiveOtherType;
         if (!this.acceptsMultipleValues && other.multiple) {
             return new ConnectionAcceptable(
                 false,
@@ -738,7 +744,7 @@ class BaseOutputTerminal extends Terminal {
     constructor(attr: BaseOutputTerminalArgs) {
         super(attr);
         this.datatypes = attr.datatypes;
-        this.optional = attr.optional || Boolean(this.stores.stepStore.getStep(this.stepId)?.when);
+        this.optional = attr.optional || outputsAreConditional(this.stores.stepStore.getStep(this.stepId));
         this.terminalType = "output";
     }
     getConnectedTerminals(): InputTerminalsAndInvalid[] {
@@ -1048,6 +1054,7 @@ export function terminalFactory<T extends TerminalSourceAndInvalid>(
                 return new InputParameterTerminal({
                     ...terminalArgs,
                     type: terminalSource.type,
+                    acceptedTypes: terminalSource.acceptedTypes,
                     input: {
                         ...inputArgs,
                     },

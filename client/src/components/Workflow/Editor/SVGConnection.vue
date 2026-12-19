@@ -4,6 +4,7 @@ import { computed, type PropType } from "vue";
 import { useWorkflowStores } from "@/composables/workflowStores";
 import { getConnectionId } from "@/stores/workflowConnectionStore";
 import type { TerminalPosition } from "@/stores/workflowEditorStateStore";
+import { outputsAreConditional } from "@/stores/workflowStepStore";
 import type { Connection } from "@/stores/workflowStoreTypes";
 import { curveBasisPath } from "@/utils/connectionPath";
 
@@ -78,11 +79,10 @@ const inputIsMappedOver = computed(
 );
 
 const outputIsOptional = computed(() => {
+    const step = stepStore.getStep(props.connection.output.stepId);
     return Boolean(
-        stepStore.getStep(props.connection.output.stepId)?.when ||
-            stepStore
-                .getStep(props.connection.output.stepId)
-                ?.outputs.find((output) => output.name === props.connection.output.name && output.optional),
+        outputsAreConditional(step) ||
+            step?.outputs.find((output) => output.name === props.connection.output.name && output.optional),
     );
 });
 
