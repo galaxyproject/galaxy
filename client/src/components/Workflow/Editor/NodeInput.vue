@@ -29,6 +29,7 @@ import type { InputTerminalSource } from "@/stores/workflowStepStore";
 
 import { useRelativePosition } from "./composables/relativePosition";
 import { useTerminal } from "./composables/useTerminal";
+import type { TerminalDropData } from "./modules/terminalDrop";
 
 const props = defineProps({
     input: {
@@ -175,7 +176,14 @@ function onDrop(event: DragEvent) {
         return;
     }
 
-    const stepOut = JSON.parse(event.dataTransfer.getData("text/plain"));
+    connectDropped(JSON.parse(event.dataTransfer.getData("text/plain")));
+}
+
+function onTerminalDrop(event: Event) {
+    connectDropped((event as CustomEvent<TerminalDropData>).detail);
+}
+
+function connectDropped(stepOut: TerminalDropData) {
     const droppedTerminal = terminalFactory(
         stepOut.stepId,
         stepOut.output,
@@ -213,7 +221,13 @@ watch(
 
 <template>
     <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -->
-    <div class="node-input" :class="rowClass" @drop.prevent="onDrop" @dragover="nodeDragOver" @dragleave="nodeDragOut">
+    <div
+        class="node-input"
+        :class="rowClass"
+        @drop.prevent="onDrop"
+        @terminaldrop="onTerminalDrop"
+        @dragover="nodeDragOver"
+        @dragleave="nodeDragOut">
         <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -->
         <div
             :id="id"

@@ -274,6 +274,36 @@ watch(
     },
 );
 
+// A finger that taps the terminal gets the list of inputs to connect to, which a keyboard gets with
+// the space key: on a small screen the other end of a connection is often out of view.
+const tapMovementThreshold = 9;
+let pointerDownPosition: XYPosition | null = null;
+let tappedByTouch = false;
+
+function onPointerDown(event: PointerEvent) {
+    pointerDownPosition = { x: event.clientX, y: event.clientY };
+    tappedByTouch = false;
+}
+
+function onPointerUp(event: PointerEvent) {
+    const start = pointerDownPosition;
+    pointerDownPosition = null;
+    tappedByTouch =
+        start !== null &&
+        event.type === "pointerup" &&
+        event.pointerType !== "mouse" &&
+        Math.abs(event.clientX - start.x) + Math.abs(event.clientY - start.y) <= tapMovementThreshold;
+}
+
+// The click is the last event of a tap. Opening the list any earlier would lose it again to the
+// mouse events a browser sends after a touch, which take the focus the list closes without.
+function onClick() {
+    if (tappedByTouch) {
+        tappedByTouch = false;
+        toggleChildComponent();
+    }
+}
+
 function onMove(dragPosition: XYPosition) {
     dragX.value = dragPosition.x + terminalElement.value!.clientWidth / 2;
     dragY.value = dragPosition.y + terminalElement.value!.clientHeight / 2;
@@ -433,6 +463,9 @@ const removeTagsAction = computed(() => {
             @pan-by="onPanBy"
             @start="isDragging = true"
             @stop="onStopDragging"
+            @mousedown="onPointerDown"
+            @mouseup="onPointerUp"
+            @click="onClick"
             @move="onMove">
             <button
                 class="connection-menu-button"
