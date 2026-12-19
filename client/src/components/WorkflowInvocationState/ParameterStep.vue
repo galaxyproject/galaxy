@@ -51,6 +51,7 @@ function dataStepLabel(input: InvocationStepTypes): string {
 
 <template>
     <GTable
+        class="parameter-step-table"
         compact
         :bordered="props.styledTable"
         :fields="fields"
@@ -77,3 +78,31 @@ function dataStepLabel(input: InvocationStepTypes): string {
         </template>
     </GTable>
 </template>
+
+<style scoped lang="scss">
+@import "@/style/scss/_breakpoints.scss";
+
+// A dataset next to its label gets a third of a phone screen: the value goes below the label.
+@include compact-viewport {
+    .parameter-step-table :deep(table) {
+        display: block;
+
+        thead {
+            display: none;
+        }
+
+        tbody,
+        tr,
+        td {
+            display: block;
+            width: auto;
+        }
+
+        td:first-child {
+            padding-bottom: 0;
+            border-bottom: 0;
+            font-weight: bold;
+        }
+    }
+}
+</style>
