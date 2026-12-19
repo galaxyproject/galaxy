@@ -4,3 +4,11 @@ $breakpoint-md: 768px;
 $breakpoint-lg: 992px;
 $breakpoint-xl: 1200px;
 $breakpoint-xxl: 1400px;
+
+// Viewports too narrow for side panels next to the center panel, such as phones in portrait
+// orientation. Matches COMPACT_VIEWPORT_QUERY in composables/useCompactViewport.ts.
+@mixin compact-viewport {
+    @media (max-width: #{$breakpoint-md - 0.02px}) {
+        @content;
+    }
+}

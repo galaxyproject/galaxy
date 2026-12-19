@@ -1,14 +1,18 @@
 <script setup>
-import { faChevronLeft } from "@fortawesome/free-solid-svg-icons";
+import { faChevronLeft, faHistory } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
 import { storeToRefs } from "pinia";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 
+import { useHashedUserId } from "@/composables/hashedUserIdFromUserStore";
+import { useCompactViewport } from "@/composables/useCompactViewport";
 import { usePanels } from "@/composables/usePanels";
+import { useActivityStore } from "@/stores/activityStore";
 import { useChatStore } from "@/stores/chatStore";
 import { useUserStore } from "@/stores/userStore";
 import { eventBus } from "@/utils/eventBus";
+import { localize } from "@/utils/localization";
 
 import CenterFrame from "./CenterFrame.vue";
 import ActivityBar from "@/components/ActivityBar/ActivityBar.vue";
@@ -67,6 +71,61 @@ const { showPanels } = usePanels();
 
 const historyPanel = ref(null);
 
+// On a compact viewport the side panels cover the center panel instead of sitting next to it,
+// so they start out closed and close again when the center panel shows something new.
+const { isCompact } = useCompactViewport();
+const activityStore = useActivityStore("default");
+
+const isHistoryPanelShown = computed(() => historyPanel.value?.show ?? false);
+
+function closeOverlayPanels() {
+    if (activityStore.isSideBarOpen) {
+        activityStore.closeSideBar();
+    }
+    onShow(false);
+}
+
+function toggleCompactHistory() {
+    const open = !isHistoryPanelShown.value;
+    if (open && activityStore.isSideBarOpen) {
+        activityStore.closeSideBar();
+    }
+    onShow(open);
+}
+
+// Only one panel covers the center panel at a time.
+watch(
+    () => activityStore.isSideBarOpen,
+    (open) => {
+        if (open && isCompact.value) {
+            onShow(false);
+        }
+    },
+);
+
+// The activity store reads the side panel a user left open from local storage once the user is
+// known, so close the panels (again) after that.
+const { hashedUserId } = useHashedUserId();
+
+watch(
+    () => [isCompact.value, hashedUserId.value],
+    () => {
+        if (isCompact.value) {
+            closeOverlayPanels();
+        }
+    },
+    { immediate: true },
+);
+
+watch(
+    () => route.fullPath,
+    () => {
+        if (isCompact.value) {
+            closeOverlayPanels();
+        }
+    },
+);
+
 // methods
 function hideCenter() {
     showCenter.value = false;
@@ -95,7 +154,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-    <div id="columns" class="d-flex">
+    <div id="columns" class="d-flex" :class="{ 'compact-shell': isCompact }">
         <ActivityBar v-if="showPanels" />
         <div id="center" class="d-flex flex-column w-100" style="min-width: 0">
             <div class="flex-grow-1 overflow-auto" :class="{ 'p-3': !isNoPaddingPath }" style="min-height: 0">
@@ -106,9 +165,14 @@ onUnmounted(() => {
             </div>
             <ChatPanel v-if="isBottomPanelOpen" />
         </div>
-        <FlexPanel v-if="showPanels" ref="historyPanel" v-model:reactive-width="historyPanelWidth" side="right">
+        <FlexPanel
+            v-if="showPanels"
+            ref="historyPanel"
+            v-model:reactive-width="historyPanelWidth"
+            side="right"
+            :initially-shown="!isCompact">
             <template v-slot:closed-button="{ open }">
-                <GButton class="history-expand-button" size="small" @click="open">
+                <GButton v-if="!isCompact" class="history-expand-button" size="small" @click="open">
                     <FontAwesomeIcon fixed-width :icon="faChevronLeft" />
                     <transition name="slide">
                         <!-- eslint-disable-next-line vue/require-toggle-inside-transition -- no toggle; slide transition is vestigial and a no-op -->
@@ -126,11 +190,24 @@ onUnmounted(() => {
             @close="chatStore.hideChat()">
             <GalaxyAI :exchange-id="activeChatId || undefined" docked />
         </FlexPanel>
+        <button
+            v-if="showPanels && isCompact"
+            class="compact-history-toggle"
+            :class="{ active: isHistoryPanelShown }"
+            type="button"
+            data-description="compact history toggle"
+            :aria-pressed="isHistoryPanelShown"
+            @click="toggleCompactHistory">
+            <FontAwesomeIcon fixed-width :icon="faHistory" />
+            <span>{{ localize("History") }}</span>
+        </button>
         <DragAndDropModal />
     </div>
 </template>
 
 <style scoped lang="scss">
+@import "@/style/scss/theme/blue.scss";
+
 .history-expand-button {
     display: flex;
     align-items: center;
@@ -154,6 +231,126 @@ onUnmounted(() => {
     &:hover span {
         opacity: 1;
         max-width: 100px;
+    }
+}
+
+// Compact viewports: the activity bar turns into a bottom bar that scrolls sideways and the side
+// panels cover the center panel, so that each of them gets the full width.
+#columns.compact-shell {
+    --compact-activity-bar-height: 4rem;
+    --compact-activity-width: 4.5rem;
+
+    flex-direction: column-reverse !important;
+
+    #center {
+        flex: 1 1 0;
+        min-height: 0;
+    }
+
+    :deep(.activity-bar-container) {
+        flex: none;
+        min-width: 0;
+        // room for the history toggle
+        padding-right: var(--compact-activity-width);
+        background: $panel-bg-color;
+    }
+
+    :deep(.activity-bar) {
+        flex-direction: row !important;
+        width: 100%;
+        height: var(--compact-activity-bar-height);
+        overflow-x: auto;
+        border-right: none;
+        border-top: $border-default;
+
+        // The header only closes the side panel; tapping the active activity does that here.
+        .activity-bar-header,
+        .activity-bar-separator,
+        // Tooltips show on hover, which touch screens only have as a side effect of a tap.
+        .popper-element {
+            display: none;
+        }
+
+        .nav {
+            flex-direction: row !important;
+            flex: none;
+            height: auto !important;
+            overflow: visible;
+
+            // the draggable list of activities
+            > div {
+                display: flex;
+            }
+        }
+
+        .activity-item {
+            width: var(--compact-activity-width);
+            height: calc(var(--compact-activity-bar-height) - 0.5rem);
+            margin: 0 0.125rem;
+            padding: 0.375rem 0.125rem 0;
+        }
+
+        .nav-title {
+            margin-top: 0.25rem;
+            line-height: 1.15;
+            text-align: center;
+        }
+    }
+
+    :deep(.flex-panel) {
+        position: absolute;
+        top: 0;
+        left: 0;
+        right: 0;
+        bottom: var(--compact-activity-bar-height);
+        width: auto;
+        border-style: none;
+        background: $body-bg;
+
+        &::after,
+        .drag-handle,
+        .collapse-button {
+            display: none;
+        }
+    }
+
+    // The history toggle in the bottom bar opens the history panel instead.
+    :deep(.flex-panel-closed) {
+        display: none;
+    }
+
+    .compact-history-toggle {
+        position: absolute;
+        right: 0;
+        bottom: 0;
+        z-index: 101;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 0.25rem;
+        width: var(--compact-activity-width);
+        height: var(--compact-activity-bar-height);
+        padding: 0.625rem 0.125rem 0;
+        border: none;
+        border-top: $border-default;
+        border-left: $border-default;
+        background: $panel-bg-color;
+        color: $brand-primary;
+        font-size: 1rem;
+
+        span {
+            font-size: 0.7rem;
+            line-height: 1.15;
+        }
+
+        &.active {
+            background: $gray-300;
+        }
+
+        &:focus-visible {
+            outline: 2px solid $brand-primary;
+            outline-offset: -2px;
+        }
     }
 }
 
