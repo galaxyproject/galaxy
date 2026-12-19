@@ -7,11 +7,13 @@ This engine registers with ``cwl_utils`` so full JavaScript evaluations use the
 worker while simple parameter references continue to resolve in Python.
 """
 
+import contextlib
 import functools
 import json
 import logging
 import os
 import platform
+import selectors
 import shlex
 import shutil
 import signal
@@ -19,10 +21,16 @@ import subprocess
 import sys
 import tempfile
 import threading
-from collections.abc import Sequence
+import time
+from collections.abc import (
+    Hashable,
+    Iterator,
+    Sequence,
+)
 from typing import (
     Any,
     cast,
+    IO,
 )
 
 from cwl_utils.errors import JavascriptException
@@ -34,7 +42,11 @@ from cwl_utils.sandboxjs import (
 from cwl_utils.types import CWLOutputType
 
 from galaxy_ext.expressions import sandbox_worker
-from galaxy_ext.expressions.sandbox_worker import MAX_MESSAGE_BYTES
+from galaxy_ext.expressions.sandbox_worker import (
+    MAX_MESSAGE_BYTES,
+    MESSAGE_LENGTH,
+    SERVE_FLAG,
+)
 
 # QuickJS allocator limit per evaluation, not a cap on Python RSS or aggregate
 # memory: protocol decoding in the parent and concurrent workers add overhead.
@@ -50,6 +62,15 @@ WORKER_SCRIPT = os.path.abspath(sandbox_worker.__file__)
 # Extra time granted to the jailed subprocess over the in-VM timeout before it is
 # hard-killed, so the QuickJS timeout normally fires first with a clean error.
 SUBPROCESS_GRACE_SECONDS = 10.0
+
+# How long a worker that is done gets to exit by itself, with its wrapper, before it is killed.
+WORKER_EXIT_SECONDS = 5.0
+
+# How long a worker that isn't in use is kept.
+WORKER_IDLE_SECONDS = 60.0
+
+# How many workers that aren't in use a Galaxy process keeps, each a Python process.
+MAX_KEPT_WORKERS = 4
 
 # Config values that select the built-in bubblewrap recipe instead of a literal command.
 BUBBLEWRAP_KEYWORDS = frozenset({"bubblewrap", "bwrap"})
@@ -72,6 +93,10 @@ log = logging.getLogger(__name__)
 
 class ExpressionWorkerError(JavascriptException):
     """The worker failed to evaluate a program, for reasons other than the program raising."""
+
+
+class ExpressionWorkerExited(ExpressionWorkerError):
+    """The worker ended without responding."""
 
 
 def _bubblewrap_command(bwrap: str) -> tuple[str, ...]:
@@ -188,11 +213,7 @@ def evaluate_program(
 
 def _evaluate_in_subprocess(program: str, timeout: float, sandbox_command: Sequence[str]) -> CWLOutputType:
     argv = [*sandbox_command, sys.executable, WORKER_SCRIPT]
-    if len(program) > MAX_MESSAGE_BYTES:
-        raise ExpressionWorkerError("Expression request exceeds protocol limit")
-    request = json.dumps({"program": program, "timeout": timeout, "memory_limit": MEMORY_LIMIT_BYTES}).encode("utf-8")
-    if len(request) > MAX_MESSAGE_BYTES:
-        raise ExpressionWorkerError("Expression request exceeds protocol limit")
+    request = _encode_request(program, timeout)
     # Files avoid unbounded pipe capture, including diagnostics from custom wrappers.
     # The worker also bounds its response before writing it.
     try:
@@ -203,21 +224,51 @@ def _evaluate_in_subprocess(program: str, timeout: float, sandbox_command: Seque
                 try:
                     proc.communicate(input=request, timeout=timeout + SUBPROCESS_GRACE_SECONDS)
                 except subprocess.TimeoutExpired as e:
-                    # Include wrappers that wait for a child instead of exec'ing it.
-                    try:
-                        os.killpg(proc.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-                    proc.wait()
+                    _kill(proc)
                     raise ExpressionWorkerError("Expression evaluation timed out in worker subprocess") from e
             if proc.returncode != 0:
-                stderr.seek(0)
-                detail = stderr.read(500).decode("utf-8", "replace").strip()
-                raise ExpressionWorkerError(f"Expression worker exited with code {proc.returncode}: {detail}")
+                raise _exit_error(proc.returncode, stderr)
             stdout.seek(0)
             output = stdout.read(MAX_MESSAGE_BYTES + 1)
     except OSError as e:
         raise ExpressionWorkerError(f"Could not run expression worker: {e}") from e
+    return _decode_response(output)
+
+
+def _encode_request(program: str, timeout: float) -> bytes:
+    if len(program) > MAX_MESSAGE_BYTES:
+        raise ExpressionWorkerError("Expression request exceeds protocol limit")
+    request = json.dumps({"program": program, "timeout": timeout, "memory_limit": MEMORY_LIMIT_BYTES}).encode("utf-8")
+    if len(request) > MAX_MESSAGE_BYTES:
+        raise ExpressionWorkerError("Expression request exceeds protocol limit")
+    return request
+
+
+def _kill(proc: "subprocess.Popen[bytes]") -> None:
+    # Include wrappers that wait for a child instead of exec'ing it.
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    except PermissionError:
+        # A wrapper that runs as another user. macOS raises this, too, when all that is left of the
+        # group has ended.
+        if proc.poll() is None:
+            with contextlib.suppress(PermissionError):
+                proc.kill()
+    try:
+        proc.wait(WORKER_EXIT_SECONDS)
+    except subprocess.TimeoutExpired:
+        log.warning("Could not end expression worker process %s", proc.pid)
+
+
+def _exit_error(returncode: int | None, stderr: IO[bytes]) -> ExpressionWorkerExited:
+    stderr.seek(0)
+    detail = stderr.read(500).decode("utf-8", "replace").strip()
+    return ExpressionWorkerExited(f"Expression worker exited with code {returncode}: {detail}")
+
+
+def _decode_response(output: bytes) -> CWLOutputType:
     if len(output) > MAX_MESSAGE_BYTES:
         raise ExpressionWorkerError("Expression response exceeds protocol limit")
     try:
@@ -231,6 +282,192 @@ def _evaluate_in_subprocess(program: str, timeout: float, sandbox_command: Seque
         return cast(CWLOutputType, response["result"])
     except (ValueError, KeyError, RecursionError) as e:
         raise ExpressionWorkerError("Malformed response from expression worker") from e
+
+
+class ExpressionWorker:
+    """A worker process for many programs, so that not every program has to wait for a new process.
+
+    Each program runs in its own QuickJS context and with its own time and memory limits, but
+    in the same process. A program that breaks out of QuickJS could therefore tamper with those
+    that come after it: share a worker only between programs of one user and one purpose. A
+    worker that ends, hangs or doesn't keep to the protocol is replaced. For use by one thread at a time.
+    """
+
+    def __init__(self) -> None:
+        self._argv: list[str] | None = None
+        self._proc: subprocess.Popen[bytes] | None = None
+        self._stderr: IO[bytes] | None = None
+
+    def evaluate(
+        self, program: str, timeout: float = default_timeout, sandbox_command: Sequence[str] | None = None
+    ) -> CWLOutputType:
+        """Run JS as :func:`evaluate_program` does."""
+        request = _encode_request(program, timeout)
+        argv = [*(sandbox_command or ()), sys.executable, WORKER_SCRIPT, SERVE_FLAG]
+        used = self._proc
+        try:
+            return _decode_response(self._request(argv, request, timeout))
+        except ExpressionWorkerExited:
+            if used is None:
+                raise
+            # Maybe a limit that the wrapper sets for a process, used up by the programs before this one.
+            return _decode_response(self._request(argv, request, timeout))
+
+    @property
+    def running(self) -> bool:
+        return self._proc is not None and self._proc.poll() is None
+
+    def _request(self, argv: list[str], request: bytes, timeout: float) -> bytes:
+        try:
+            proc = self._start(argv)
+            return self._exchange(proc, request, time.monotonic() + timeout + SUBPROCESS_GRACE_SECONDS)
+        except OSError as e:
+            self._end(kill=True)
+            raise ExpressionWorkerError(f"Could not run expression worker: {e}") from e
+        except BaseException:
+            # Whatever the worker still sends would be taken for the response to the next program.
+            self._end(kill=True)
+            raise
+
+    def _start(self, argv: list[str]) -> "subprocess.Popen[bytes]":
+        if self._proc and (self._argv != argv or self._proc.poll() is not None):
+            self._end()
+        if self._proc is None:
+            self._argv = argv
+            # A file, as a worker could fill a pipe that nobody reads.
+            self._stderr = tempfile.TemporaryFile()
+            self._proc = subprocess.Popen(
+                argv,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=self._stderr,
+                start_new_session=True,
+                bufsize=0,
+            )
+            assert self._proc.stdin and self._proc.stdout
+            os.set_blocking(self._proc.stdin.fileno(), False)
+            os.set_blocking(self._proc.stdout.fileno(), False)
+        return self._proc
+
+    def _exchange(self, proc: "subprocess.Popen[bytes]", request: bytes, deadline: float) -> bytes:
+        """Send a request and read the response to it, until ``deadline`` at most."""
+        assert proc.stdin and proc.stdout and self._stderr
+        unsent = memoryview(MESSAGE_LENGTH.pack(len(request)) + request)
+        received = bytearray()
+        length: int | None = None
+        with selectors.DefaultSelector() as selector:
+            selector.register(proc.stdin, selectors.EVENT_WRITE)
+            selector.register(proc.stdout, selectors.EVENT_READ)
+            while length is None or len(received) < MESSAGE_LENGTH.size + length:
+                remaining = deadline - time.monotonic()
+                events = selector.select(remaining) if remaining > 0 else []
+                if not events:
+                    raise ExpressionWorkerError("Expression evaluation timed out in worker subprocess")
+                for key, _ in events:
+                    if key.fileobj is proc.stdin:
+                        try:
+                            unsent = unsent[os.write(key.fd, unsent) :]
+                        except BrokenPipeError:
+                            # The end of the output says why.
+                            unsent = unsent[:0]
+                        if not unsent:
+                            selector.unregister(proc.stdin)
+                    elif chunk := os.read(key.fd, 65536):
+                        received += chunk
+                    else:
+                        try:
+                            proc.wait(WORKER_EXIT_SECONDS)
+                        except subprocess.TimeoutExpired:
+                            _kill(proc)
+                        raise _exit_error(proc.returncode, self._stderr)
+                if length is None and len(received) >= MESSAGE_LENGTH.size:
+                    (length,) = MESSAGE_LENGTH.unpack_from(received)
+                    assert length is not None
+                    if length > MAX_MESSAGE_BYTES:
+                        raise ExpressionWorkerError("Expression response exceeds protocol limit")
+        if len(received) > MESSAGE_LENGTH.size + length:
+            raise ExpressionWorkerError("Malformed response from expression worker")
+        return bytes(received[MESSAGE_LENGTH.size :])
+
+    def close(self) -> None:
+        self._end()
+
+    def _end(self, kill: bool = False) -> None:
+        proc, self._proc = self._proc, None
+        stderr, self._stderr = self._stderr, None
+        if proc:
+            # The worker exits once its stdin is closed, so that a wrapper can clean up.
+            for pipe in (proc.stdin, proc.stdout):
+                if pipe:
+                    pipe.close()
+            try:
+                if not kill:
+                    proc.wait(WORKER_EXIT_SECONDS)
+            except subprocess.TimeoutExpired:
+                kill = True
+            if kill:
+                _kill(proc)
+        if stderr:
+            stderr.close()
+
+
+class ExpressionWorkers:
+    """Keeps the worker of each purpose for the next time it is needed. Can be used by several threads."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        # Each with when it was returned.
+        self._kept: dict[Hashable, tuple[ExpressionWorker, float]] = {}
+        self._closed = False
+
+    @contextlib.contextmanager
+    def lease(self, purpose: Hashable) -> Iterator[ExpressionWorker]:
+        """The worker for a purpose, for no one else until it is returned."""
+        worker = self._take(purpose) or ExpressionWorker()
+        try:
+            yield worker
+        finally:
+            with self._lock:
+                # If there are too many, those kept stay: to make room for this one wouldn't keep any long
+                # enough to be used again when more than that take turns.
+                keep = (
+                    worker.running
+                    and not self._closed
+                    and purpose not in self._kept
+                    and len(self._kept) < MAX_KEPT_WORKERS
+                )
+                if keep:
+                    self._kept[purpose] = (worker, time.monotonic())
+            if not keep:
+                worker.close()
+
+    def _take(self, purpose: Hashable) -> ExpressionWorker | None:
+        with self._lock:
+            worker, _ = self._kept.pop(purpose, (None, None))
+        return worker
+
+    def discard(self, purpose: Hashable) -> None:
+        """End the worker of a purpose that is done."""
+        if worker := self._take(purpose):
+            worker.close()
+
+    def discard_idle(self) -> None:
+        """End the workers that ended or weren't used for ``WORKER_IDLE_SECONDS``."""
+        with self._lock:
+            oldest = time.monotonic() - WORKER_IDLE_SECONDS
+            idle = [p for p, (worker, returned) in self._kept.items() if returned < oldest or not worker.running]
+            workers = [self._kept.pop(purpose)[0] for purpose in idle]
+        for worker in workers:
+            worker.close()
+
+    def close(self) -> None:
+        """End the workers; those still in use end when they are returned."""
+        with self._lock:
+            self._closed = True
+            workers = [worker for worker, _ in self._kept.values()]
+            self._kept.clear()
+        for worker in workers:
+            worker.close()
 
 
 def _error_text(message: Any) -> str:
@@ -262,6 +499,7 @@ class SandboxedJSEngine(JSEngine):
         js_console: bool = False,
         container_engine: str = "docker",
         sandbox_command: Sequence[str] | None = None,
+        worker: ExpressionWorker | None = None,
         **kwargs: Any,
     ) -> CWLOutputType:
         if isinstance(scan, str) and len(scan) > 1 and scan[0] == "{":
@@ -269,6 +507,8 @@ class SandboxedJSEngine(JSEngine):
         else:
             inner = f"{{return ({scan});}}"
         program = f'"use strict";\n{jslib}\nJSON.stringify((function(){inner})())'
+        if worker is not None:
+            return worker.evaluate(program, timeout, sandbox_command=sandbox_command)
         return evaluate_program(program, timeout, sandbox_command=sandbox_command)
 
 
