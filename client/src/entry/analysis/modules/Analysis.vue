@@ -234,7 +234,7 @@ onUnmounted(() => {
         font-size: 1rem;
 
         span {
-            font-size: 0.7rem;
+            font-size: 0.75rem;
             line-height: 1.15;
         }
 
