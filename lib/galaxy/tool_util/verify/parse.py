@@ -25,6 +25,7 @@ from galaxy.tool_util.parameters.case import (
 )
 from galaxy.tool_util.parser.interface import (
     InputSource,
+    PageSource,
     TestCollectionDef,
     ToolSource,
     ToolSourceTest,
@@ -315,23 +316,23 @@ def _process_raw_inputs(
                         qualified_names=qualified_names,
                     )
                     expanded_inputs.update(case_inputs)
-                expanded_case_value = _test_value_as_list(test_param_input_source, case_when)
-                if case_value is not None:
-                    # A bit tricky here - we are growing inputs with value
-                    # that may be implicit (i.e. not defined by user just
-                    # a default defined in tool). So we do not want to grow
-                    # expanded_inputs and risk repeat block viewing this
-                    # as a new instance with value defined and hence enter
-                    # an infinite loop - hence the "case_value is not None"
-                    # check.
-                    processed_value = _process_simple_value(
-                        test_param_input_source,
-                        expanded_case_value,
-                        required_data_tables,
-                        required_loc_files,
-                        allow_legacy_test_case_parameters,
-                    )
-                    expanded_inputs[case_context.for_state()] = processed_value
+            expanded_case_value = _test_value_as_list(test_param_input_source, case_when)
+            if case_value is not None:
+                # A bit tricky here - we are growing inputs with value
+                # that may be implicit (i.e. not defined by user just
+                # a default defined in tool). So we do not want to grow
+                # expanded_inputs and risk repeat block viewing this
+                # as a new instance with value defined and hence enter
+                # an infinite loop - hence the "case_value is not None"
+                # check.
+                processed_value = _process_simple_value(
+                    test_param_input_source,
+                    expanded_case_value,
+                    required_data_tables,
+                    required_loc_files,
+                    allow_legacy_test_case_parameters,
+                )
+                expanded_inputs[case_context.for_state()] = processed_value
         elif input_type == "section":
             context = ParamContext(name=name, parent_context=parent_context)
             page_source = input_source.parse_nested_inputs_source()
@@ -588,7 +589,7 @@ def _matching_case_for_value(
     test_param: InputSource,
     declared_value: Any,
     allow_legacy_test_case_parameters: bool,
-):
+) -> tuple[Any, PageSource | None]:
     tool_id = tool_source.parse_id()
     cond_name = cond.parse_name()
 
@@ -610,10 +611,13 @@ def _matching_case_for_value(
     elif test_param_type == "select":
         static_options = test_param.parse_static_options()
         if declared_value is not None:
-            # Test case supplied explicit value to check against.
+            # Test case supplied explicit value to check against. Legacy tests may
+            # name an option by its label, while cases are keyed on its value.
+            query_value = _process_simple_value(test_param, declared_value, [], [], allow_legacy_test_case_parameters)
+            effective_value = query_value
 
             def matches_declared_value(case_value):
-                return case_value == declared_value
+                return case_value == query_value
 
         elif static_options:
             # No explicit value in test case, not much to do if options are dynamic but
@@ -648,11 +652,14 @@ def _matching_case_for_value(
     for case_when, case_input_sources in cond.parse_when_input_sources():
         if matches_declared_value(case_when):
             return case_when, case_input_sources
-    else:
-        msg_template = "%s - Failed to find case matching value (%s) for test parameter specification for conditional %s. Remainder of test behavior is unspecified."
-        msg = msg_template % (tool_id, effective_value, cond_name)
-        log.info(msg)
-    return None
+    # The tool loader gives a legal value without a <when> (often a boolean's
+    # false branch) an empty case, so the test runs with no case inputs. A value
+    # that is not an option also ends up here; Galaxy rejects it when the test is
+    # submitted. The caller records the test parameter's value only when the test
+    # declares one.
+    msg_template = "%s - No <when> matches value (%s) for conditional %s, ignoring any case inputs the test declares."
+    log.info(msg_template, tool_id, effective_value, cond_name)
+    return declared_value, None
 
 
 def _add_uploaded_dataset(

@@ -1649,6 +1649,9 @@ class ToolDataTableManager(Dictifiable):
                 processor_description=bundle_description,
                 repo_info=repo_info,
             )
+            # A data manager that records only data table values writes no
+            # extra files, so the directory for the index may not exist yet.
+            os.makedirs(extra_files_path, exist_ok=True)
             bundle_path = os.path.join(extra_files_path, BUNDLE_INDEX_FILE_NAME)
             with open(bundle_path, "w") as fw:
                 fw.write(bundle.model_dump_json())

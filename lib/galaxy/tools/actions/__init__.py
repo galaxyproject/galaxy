@@ -426,24 +426,29 @@ class DefaultToolAction(ToolAction):
                 for action, role_id in action_tuples:
                     record_permission(action, role_id)
 
-                summary = collection.dataset_states_and_extensions_summary
-                extensions = summary.extensions
+                extensions = collection.dataset_states_and_extensions_summary.extensions
+                unresolved = set(extensions).intersection(UNRESOLVED_EXTENSIONS)
+                if unresolved:
+                    # Wait for a member whose job may still resolve its datatype. Ready members are
+                    # left out, so one that finished unresolved does not hide one that is still running.
+                    dependencies = input_readiness_dependencies(
+                        collection,
+                        states=(*Dataset.non_ready_states, Dataset.states.PAUSED),
+                        extensions=unresolved,
+                    )
+                    if dependencies:
+                        raise ToolInputsNotReadyWithDependencies(
+                            f"Extensions {sorted(unresolved)} not yet resolved, cannot use dataset collection as input",
+                            dependencies=dependencies,
+                        )
+                    # The summary is cached for the session, so it can predate that check: a job that
+                    # finished in between left it with an unresolved datatype the member no longer has.
+                    # Read it again. An unresolved datatype that is still there belongs to a member that
+                    # was ready during the check, and is rejected as unknown below.
+                    extensions = collection.refresh_dataset_states_and_extensions_summary().extensions
                 conversion_required = False
                 for ext in extensions:
                     if ext:
-                        if ext in UNRESOLVED_EXTENSIONS:
-                            # A member that finished without resolving its datatype
-                            # must not hide another one that may still resolve.
-                            dependencies = input_readiness_dependencies(
-                                collection,
-                                states=(*Dataset.non_ready_states, Dataset.states.PAUSED),
-                                extensions=(ext,),
-                            )
-                            if dependencies:
-                                raise ToolInputsNotReadyWithDependencies(
-                                    f"Extension '{ext}' not yet resolved, cannot use dataset collection as input",
-                                    dependencies=dependencies,
-                                )
                         datatype = trans.app.datatypes_registry.get_datatype_by_extension(ext)
                         if not datatype:
                             raise RequestParameterInvalidException(

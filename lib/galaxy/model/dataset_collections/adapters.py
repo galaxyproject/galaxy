@@ -38,6 +38,10 @@ class CollectionAdapter:
     def dataset_states_and_extensions_summary(self):
         raise NotImplementedError()
 
+    def refresh_dataset_states_and_extensions_summary(self):
+        # Built from the adapted objects on every access, nothing is cached.
+        return self.dataset_states_and_extensions_summary
+
     @property
     def dataset_instances(self):
         raise NotImplementedError()
@@ -98,6 +102,11 @@ class DCECollectionAdapter(CollectionAdapter):
             return CollectionStateSummary(
                 dbkeys=dbkeys, extensions=extensions, states=states, deleted=deleted, purged=purged
             )
+
+    def refresh_dataset_states_and_extensions_summary(self):
+        if self._dce.child_collection:
+            return self._dce.child_collection.refresh_dataset_states_and_extensions_summary()
+        return self.dataset_states_and_extensions_summary
 
     @property
     def dataset_instances(self):

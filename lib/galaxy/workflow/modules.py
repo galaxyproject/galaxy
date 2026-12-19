@@ -151,6 +151,7 @@ from galaxy.tools.parameters.basic import (
 from galaxy.tools.parameters.grouping import (
     Conditional,
     ConditionalWhen,
+    DroppedCaseValuesT,
     Repeat,
 )
 from galaxy.tools.parameters.meta import to_decoded_json
@@ -174,6 +175,7 @@ from galaxy.util import (
     unicodify,
 )
 from galaxy.util.bunch import Bunch
+from galaxy.util.expressions import ExpressionContext
 from galaxy.util.json import safe_loads
 from galaxy.util.rules_dsl import RuleSet
 from galaxy.util.tool_shed.common_util import get_tool_shed_url_from_tool_shed_registry
@@ -550,6 +552,9 @@ class WorkflowModule:
         self.state = DefaultToolState()
         # parameters the step gave no value for that got their default; set by check_and_update_state
         self.filled_defaults: dict[str, Any] = {}
+        # Conditionals whose stored values recovering the state dropped; they are saved as stored until corrected.
+        # None for modules that do not report them, see ``ToolModule``.
+        self.dropped_case_values: DroppedCaseValuesT | None = None
 
     # ---- Creating modules from various representations ---------------------
 
@@ -600,9 +605,14 @@ class WorkflowModule:
         """Return a serializable representation of the persistable state of
         the step.
         """
+        return self._encode_state(nested, self.dropped_case_values)
+
+    def _encode_state(self, nested: bool, dropped_case_values: DroppedCaseValuesT | None = None):
         if inputs := self.get_inputs():
             try:
-                return self.state.encode(Bunch(inputs=inputs), self.trans.app, nested=nested)
+                return self.state.encode(
+                    Bunch(inputs=inputs), self.trans.app, nested=nested, dropped_case_values=dropped_case_values
+                )
             except ValueError:
                 log.warning("Tool state invalid for workflow module", exc_info=True)
                 # Always preferable to save unmodified and continue, I think ... we're explicit about alterations when retrieving any workflow,
@@ -614,7 +624,11 @@ class WorkflowModule:
         return self.get_state(nested=True)
 
     def get_tool_state(self):
-        return self.get_state(nested=False)
+        """Return the state for the workflow editor and refactoring, with the cases selected for dropped values.
+
+        Saving it accepts the corrections that the upgrade messages report.
+        """
+        return self._encode_state(nested=False)
 
     def recover_state(self, state, **kwds):
         """Recover tool state (as self.state and self.state.inputs) from dictionary describing
@@ -639,7 +653,7 @@ class WorkflowModule:
 
         self.state = DefaultToolState()
         if inputs := self.get_inputs():
-            self.state.decode(state, Bunch(inputs=inputs), self.trans.app)
+            self.state.decode(state, Bunch(inputs=inputs), self.trans.app, self.dropped_case_values)
         else:
             inputs = safe_loads(state) or {}
             self.validate_state(inputs)
@@ -3212,12 +3226,22 @@ class ToolModule(WorkflowModule):
             # Parameters that only lacked a value get their default and are not upgrade problems, unless the tool
             # version changed: then they may be new or renamed parameters, so they stay upgrade messages.
             self.filled_defaults = {}
-            return self.tool.check_and_update_param_values(
+            messages = self.tool.check_and_update_param_values(
                 self.state.inputs,
                 self.trans,
                 workflow_building_mode=True,
                 filled_defaults=None if self.version_changes else self.filled_defaults,
             )
+            for selector, dropped in (self.dropped_case_values or {}).items():
+                keys = ", ".join(f"'{name}'" for name in dropped.names)
+                # Galaxy reports a selector that matches no case itself, until the state holds the replacement.
+                reason = (
+                    messages.get(selector, "The stored selector is missing or matches no case.")
+                    if dropped.selected_case is None
+                    else f"No value is stored for this selector, so '{dropped.selected_case}' is used."
+                )
+                messages[selector] = f"{reason} Stored values that are not used: {keys}."
+            return messages
 
     def add_dummy_datasets(self, connections: Iterable[InputConnection] | None = None, steps=None):
         if self.tool:
@@ -3261,11 +3285,16 @@ class ToolModule(WorkflowModule):
         Sub-classes should supply a `default_state` method which contains the
         initial state `dict` with key, value pairs for all available attributes.
         """
+        self.dropped_case_values = {}
         super().recover_state(state, **kwds)
         if kwds.get("fill_defaults", False) and self.tool:
             self.compute_runtime_state(self.trans, step=None, step_updates=None)
             self.augment_tool_state_for_input_connections(**kwds)
             self.tool.check_and_update_param_values(self.state.inputs, self.trans, workflow_building_mode=True)
+        elif self.tool and kwds.get("input_connections"):
+            # Without the repeat instance a connection targets, the connection is dropped at runtime
+            # with no error - so this cannot depend on fill_defaults.
+            self.augment_tool_state_for_input_connections(**kwds)
 
     def augment_tool_state_for_input_connections(self, **kwds):
         """Update tool state to accommodate specified input connections.
@@ -3286,16 +3315,17 @@ class ToolModule(WorkflowModule):
         case that exercises this code.
         """
 
+        if self.tool is None:
+            raise ToolMissingException(
+                f"Tool {self.tool_id} missing. Cannot augment tool state for input connections.",
+                tool_id=self.tool_id,
+            )
+
         # Ensure any repeats defined only by input_connections are populated.
         input_connections = kwds.get("input_connections", {})
         expected_replacement_keys = input_connections.keys()
 
-        def augment(expected_replacement_key, inputs_states):
-            if self.tool is None:
-                raise ToolMissingException(
-                    f"Tool {self.tool_id} missing. Cannot augment tool state for input connections.",
-                    tool_id=self.tool_id,
-                )
+        def augment(expected_replacement_key, inputs_states, tool_inputs):
             if "|" not in expected_replacement_key:
                 return
 
@@ -3308,26 +3338,29 @@ class ToolModule(WorkflowModule):
                 return
 
             index = int(index)
-            repeat = self.tool.inputs[repeat_name]
-            if repeat.type != "repeat":
+            repeat = tool_inputs.get(repeat_name)
+            if not isinstance(repeat, Repeat):
                 return
 
             if repeat_name not in inputs_states:
                 inputs_states[repeat_name] = []
 
             repeat_values = inputs_states[repeat_name]
-            repeat_instance_state = None
             while index >= len(repeat_values):
-                repeat_instance_state = {"__index__": len(repeat_values)}
+                if kwds.get("fill_defaults", False):
+                    repeat_instance_state = {"__index__": len(repeat_values)}
+                else:
+                    # Nothing else fills a new instance without fill_defaults.
+                    repeat_instance_state = repeat.get_initial_instance(
+                        self.trans, ExpressionContext(inputs_states), len(repeat_values)
+                    )
                 repeat_values.append(repeat_instance_state)
 
-            if repeat_instance_state:
-                # TODO: untest branch - no test case for nested repeats yet...
-                augment(rest, repeat_instance_state)
+            # The instance may already exist from an earlier key, e.g. outer_0|inner_1|x after outer_0|inner_0|x.
+            augment(rest, repeat_values[index], repeat.inputs)
 
         for expected_replacement_key in expected_replacement_keys:
-            inputs_states = self.state.inputs
-            augment(expected_replacement_key, inputs_states)
+            augment(expected_replacement_key, self.state.inputs, self.tool.inputs)
 
     def get_runtime_state(self):
         state = DefaultToolState()
@@ -3371,6 +3404,12 @@ class ToolModule(WorkflowModule):
                 trans, step, step_updates, replace_default_values=replace_default_values
             )
             if step_updates:
+                # Values that the request supplies together with their selector are used, so they are not reported.
+                self.dropped_case_values = {
+                    selector: dropped
+                    for selector, dropped in (self.dropped_case_values or {}).items()
+                    if not step_updates.keys() >= {selector, *dropped.names}
+                }
                 self.runtime_post_job_actions = step_updates.get(RUNTIME_POST_JOB_ACTIONS_KEY, {})
                 step_metadata_runtime_state = self.__step_meta_runtime_state()
                 if step_metadata_runtime_state:
