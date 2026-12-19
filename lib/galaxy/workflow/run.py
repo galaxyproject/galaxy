@@ -24,7 +24,6 @@ from galaxy.schema.invocation import (
     FAILURE_REASONS_EXPECTED,
     FailureReason,
     InvocationCancellationHistoryDeleted,
-    InvocationFailureCollectionFailed,
     InvocationFailureDatasetFailed,
     InvocationFailureJobFailed,
     InvocationFailureOutputNotFound,
@@ -591,29 +590,7 @@ class WorkflowProgress:
         if isinstance(replacement, MutableMapping) and replacement.get("__class__") == "NoReplacement":
             return NO_REPLACEMENT
         if isinstance(replacement, model.HistoryDatasetCollectionAssociation):
-            if not replacement.collection.populated:
-                if not replacement.waiting_for_elements:
-                    # If we are not waiting for elements, there was some
-                    # problem creating the collection. Collection will never
-                    # be populated.
-                    # We want to be certain of this however, so refresh attribute ...
-                    replacement.collection.expire_populated_state()
-                    # ... and repeat check to avoid race condition
-                    if not replacement.collection.populated:
-                        raise modules.FailWorkflowEvaluation(
-                            why=InvocationFailureCollectionFailed(
-                                reason=FailureReason.collection_failed,
-                                hdca_id=replacement.id,
-                                workflow_step_id=connection.input_step_id,
-                                dependent_workflow_step_id=output_step_id,
-                            )
-                        )
-
-                delayed_why = f"dependent collection [{replacement.id}] not yet populated with datasets"
-                raise modules.DelayedWorkflowEvaluation(
-                    why=delayed_why,
-                    dependencies=unpopulated_collection_dependencies(replacement.collection),
-                )
+            modules.wait_for_elements(replacement, connection.input_step_id, output_step_id)
 
         if isinstance(replacement, model.DatasetCollection):
             raise NotImplementedError
