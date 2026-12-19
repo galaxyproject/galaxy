@@ -452,15 +452,10 @@ class CustomToolAgent(BaseGalaxyAgent):
                 )
                 if produced.prior_yaml:
                     log.debug("CustomTool: rejected first attempt:\n%s", produced.prior_yaml)
-                # Thread the prior attempt (when we have it) so the retry prompt can
-                # anchor the error list to the YAML the model actually produced.
-                retried = await self._produce_tool(query, retry_errors=produced.errors, prior_yaml=produced.prior_yaml)
-                if retried is None:
-                    log.warning(
-                        "CustomTool: retry produced no usable structured output (issues fed back: %s)",
-                        produced.errors,
-                    )
-                    return self._invalid_structured_output_response(query)
+                retried = await self._retry_draft(query, produced)
+                if retried is produced:
+                    # The retry left nothing to put in its place.
+                    return self._refused_draft_response(produced, query, attempts)
                 if isinstance(retried, _ProducerFailure):
                     first, again = set(produced.errors), set(retried.errors)
                     log.warning(
@@ -613,6 +608,32 @@ class CustomToolAgent(BaseGalaxyAgent):
                     )
                 raise e
 
+    async def _retry_draft(
+        self, query: str, failure: _ProducerFailure
+    ) -> tuple[UserToolSource, str, Any] | _ProducerFailure:
+        """Ask the producer once more, showing it the draft that failed and what was wrong with it.
+
+        Returns what the retry wrote, held to a draft's gate. When it wrote no tool that can be
+        read back the answer is ``failure`` itself.
+        """
+        try:
+            retried = await self._produce_tool(query, retry_errors=failure.errors, prior_yaml=failure.prior_yaml)
+        except (OSError, ValueError, ModelAPIError, UnexpectedModelBehavior) as e:
+            # Without this call the draft came back with its problems, and a failed call must not cost it that.
+            log.warning("CustomTool: the retry failed (%s); reporting the draft it was for", e)
+            return failure
+        if retried is None:
+            # Nothing to read back, so the draft there is and its problems are still what to report.
+            log.warning("CustomTool: the retry wrote no tool; reporting the draft it was for")
+            return failure
+        if isinstance(retried, _ProducerFailure) and retried.prior_yaml is None and failure.prior_yaml is not None:
+            # pydantic-ai hands over prose or unreadable arguments as a schema failure with nothing to read back.
+            log.warning(
+                "CustomTool: the retry wrote no readable tool (%s); reporting the draft it was for", retried.errors
+            )
+            return failure
+        return retried
+
     async def _retry_off_list_image(
         self, query: str, failure: _ProducerFailure
     ) -> tuple[UserToolSource, str, Any] | _ProducerFailure:
@@ -620,15 +641,7 @@ class CustomToolAgent(BaseGalaxyAgent):
 
         Returns the new draft when it passes every check, and otherwise the failure to report.
         """
-        try:
-            retried = await self._produce_tool(query, retry_errors=failure.errors, prior_yaml=failure.prior_yaml)
-        except (OSError, ValueError, ModelAPIError, UnexpectedModelBehavior) as e:
-            # Without this call the draft came back with its problem, and a failed call must not cost it that.
-            log.warning("CustomTool: the retry for an off-list image failed (%s); reporting the draft it was for", e)
-            return failure
-        if retried is None:
-            # Nothing to read back, so the tool there is and its problems are still what to report.
-            return failure
+        retried = await self._retry_draft(query, failure)
         if isinstance(retried, _ProducerFailure):
             return retried
         # The draft's own gate does not count an off-list image while the container stage is on.
