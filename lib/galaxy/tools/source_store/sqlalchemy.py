@@ -56,7 +56,8 @@ from sqlalchemy.orm import (
 
 from galaxy.util import now
 from .index import (
-    INDEX_SCHEMA_HASH,
+    index_stamp,
+    index_stamp_errors,
     ToolIndex,
     ToolIndexEntry,
 )
@@ -482,7 +483,7 @@ class SqlAlchemyToolSourceStore(ToolSourceStore):
     @_serialized_write
     def store_index(self, index: ToolIndex) -> None:
         self._ensure_writable()
-        payload = {"schema_hash": INDEX_SCHEMA_HASH, "index": index.model_dump(mode="json")}
+        payload = {**index_stamp(), "index": index.model_dump(mode="json")}
         compressed = gzip.compress(json.dumps(payload).encode("utf-8"))
         with self._session() as session:
             # Singleton row, updated in place.
@@ -506,11 +507,11 @@ class SqlAlchemyToolSourceStore(ToolSourceStore):
             return None
         try:
             payload = json.loads(gzip.decompress(row.data).decode("utf-8"))
-            if payload.get("schema_hash") != INDEX_SCHEMA_HASH:
-                # The index model changed since this blob was written (or the
-                # blob predates schema stamping): discard rather than load
+            if errors := index_stamp_errors(payload):
+                # Written by a Galaxy whose index this one would misread, or
+                # without data this one relies on: discard rather than load
                 # stale/defaulted fields — the populator rebuilds from source.
-                log.info("Persisted tool index in %s has a stale schema; discarding", self.url)
+                log.info("Persisted tool index in %s is not readable (%s); discarding", self.url, "; ".join(errors))
                 return None
             self._cached_index = ToolIndex.model_validate(payload["index"])
             self._cached_index_signature = signature
@@ -580,8 +581,8 @@ class SqlAlchemyToolSourceStore(ToolSourceStore):
         if self.read_only:
             # Trust by construction: a read-only store is published together
             # with the tools it indexes (the CVMFS model), so a schema-valid
-            # index is authoritative — ``load_index`` already discards on
-            # schema-hash mismatch. Comparing a stamped repository revision
+            # index is authoritative — ``load_index`` already discards an
+            # unreadable one. Comparing a stamped repository revision
             # instead would be unsound: the publisher populates *inside* the
             # publish transaction at revision N, clients then see N+1, so
             # the stamp could never match. The probe, if configured, serves

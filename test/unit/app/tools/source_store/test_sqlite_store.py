@@ -1,5 +1,7 @@
 """Unit tests for the SQLite tool source store."""
 
+import gzip
+import json
 import os
 import tempfile
 import time
@@ -10,6 +12,7 @@ from sqlalchemy import (
     create_engine,
     event,
     inspect,
+    select,
 )
 
 import galaxy.tools.source_store.sqlalchemy as sqlalchemy_store_module
@@ -18,6 +21,8 @@ from galaxy.tools.source_store import (
     StoredToolSource,
 )
 from galaxy.tools.source_store.index import (
+    INDEX_SCHEMA_REVISION,
+    index_stamp,
     ToolIndex,
     ToolIndexEntry,
 )
@@ -117,16 +122,47 @@ def test_load_index_shares_default_entry_with_version_map(sqlite_path):
     assert old.version == "0.1" and old.name == "Old"
 
 
-def test_load_index_discards_stale_schema(sqlite_path, monkeypatch):
+def _store_index_payload(sqlite_path, stamp, entry):
+    """Persist an index as another Galaxy would: with its own stamp and entry fields."""
     store = SqliteToolSourceStore(url=_sqlite_url(sqlite_path))
-    store.store_index(ToolIndex(entries={"t1": ToolIndexEntry(id="t1", name="T1")}))
+    store.store_index(ToolIndex())
+    payload = {**stamp, "index": {"entries": {entry["id"]: entry}}}
+    with store._session() as session:
+        row = session.execute(select(sqlalchemy_store_module._ToolIndexRow)).scalar_one()
+        row.data = gzip.compress(json.dumps(payload).encode("utf-8"))
+        session.commit()
 
-    # Simulate a Galaxy upgrade that changed the ToolIndex model: the
-    # persisted blob's stamp no longer matches, so the store must report "no
-    # index" (triggering a rebuild) rather than load stale/defaulted fields.
-    monkeypatch.setattr(sqlalchemy_store_module, "INDEX_SCHEMA_HASH", "post-upgrade-schema-hash")
-    fresh = SqliteToolSourceStore(url=_sqlite_url(sqlite_path))
-    assert fresh.load_index() is None
+
+# Its hash differs from this Galaxy's, so the hash cannot stand in for a missing revision or capability.
+OTHER_GALAXY_STAMP = {**index_stamp(), "schema_hash": "another-galaxy"}
+
+
+@pytest.mark.parametrize(
+    "stamp,readable",
+    [
+        # Another Galaxy of this revision, with a field this one does not know
+        (OTHER_GALAXY_STAMP, True),
+        # A Galaxy that changed the index incompatibly
+        ({**OTHER_GALAXY_STAMP, "schema_revision": INDEX_SCHEMA_REVISION + 1}, False),
+        # An older Galaxy whose index lacks data this one reads
+        ({**OTHER_GALAXY_STAMP, "capabilities": ["tool-index.help-text"]}, False),
+        # Stamped only with a schema hash, by a Galaxy that matched on it
+        ({"schema_hash": "c90ca5455dfe48a0179a2e1ea5ae7fe8"}, True),
+        ({"schema_hash": "eb1929cb8fb4afed1be9f7f5f927abae"}, True),
+        ({"schema_hash": "unknown"}, False),
+        ({}, False),
+    ],
+)
+def test_load_index_reads_indexes_of_this_revision_with_its_capabilities(sqlite_path, stamp, readable):
+    _store_index_payload(sqlite_path, stamp, {"id": "t1", "name": "T1", "added_by_a_newer_galaxy": True})
+
+    loaded = SqliteToolSourceStore(url=_sqlite_url(sqlite_path)).load_index()
+
+    if readable:
+        assert loaded is not None and loaded.entries["t1"].name == "T1"
+    else:
+        # No index makes the populator rebuild it from the tool sources.
+        assert loaded is None
 
 
 def test_read_only_refuses_writes(sqlite_path):

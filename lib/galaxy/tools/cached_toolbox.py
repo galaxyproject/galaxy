@@ -657,7 +657,8 @@ class CachedToolBox(ToolBox):
         raise ConfigurationError(
             "Cannot load the cached toolbox: "
             + "; ".join(reasons)
-            + ". Publish a tool source bundle built with this Galaxy version's populate_store.py,"
+            + ". Publish a tool source bundle built by populate_store.py of a Galaxy with this tool index schema"
+            " revision and at least this Galaxy's capabilities (e.g. this Galaxy version),"
             " or remove the store from tool_source_stores and from its tool conf."
         )
 
