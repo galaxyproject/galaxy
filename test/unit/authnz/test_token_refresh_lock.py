@@ -81,7 +81,8 @@ def assert_row_unlocked(engine, token_id):
 def test_refresh_reloads_token_refreshed_by_another_request(psa_authnz, engine, sa_session, token_id):
     token = sa_session.get(model.UserAuthnzToken, token_id)
     with Session(engine) as other:
-        refreshed = other.get(model.UserAuthnzToken, token_id)
+        refreshed = other.get_one(model.UserAuthnzToken, token_id)
+        assert refreshed.extra_data
         refreshed.extra_data = {**refreshed.extra_data, "auth_time": int(time.time())}
         other.commit()
     with patch.object(model.UserAuthnzToken, "refresh_token", autospec=True) as refresh_token:
@@ -98,7 +99,8 @@ def test_refresh_releases_row_after_refresh(psa_authnz, engine, sa_session, toke
     assert not sa_session().in_transaction()
     assert_row_unlocked(engine, token_id)
     with Session(engine) as session:
-        assert session.get(model.UserAuthnzToken, token_id).extra_data["refresh_token"] == "new"
+        extra_data = session.get_one(model.UserAuthnzToken, token_id).extra_data
+        assert extra_data and extra_data["refresh_token"] == "new"
 
 
 def test_refresh_releases_row_after_provider_failure(psa_authnz, engine, sa_session, token_id):
@@ -112,7 +114,8 @@ def test_refresh_releases_row_after_provider_failure(psa_authnz, engine, sa_sess
     assert not sa_session().in_transaction()
     assert_row_unlocked(engine, token_id)
     with Session(engine) as session:
-        assert session.get(model.UserAuthnzToken, token_id).user.username == f"kept-{token_id}"
+        user = session.get_one(model.UserAuthnzToken, token_id).user
+        assert user and user.username == f"kept-{token_id}"
 
 
 @pytest.mark.parametrize("provider_error", [None, HTTPError("unavailable")])
