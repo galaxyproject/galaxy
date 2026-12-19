@@ -4,6 +4,7 @@ import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
 import { ArrowLeftFromLine, ArrowRightToLine } from "@lucide/vue";
 import { computed } from "vue";
 
+import { useCompactViewport } from "@/composables/useCompactViewport";
 import { useWorkflowStores } from "@/composables/workflowStores";
 import { useWorkflowNodeInspectorStore } from "@/stores/workflowNodeInspectorStore";
 import type { PostJobActions, Step } from "@/stores/workflowStepStore";
@@ -39,6 +40,8 @@ const emit = defineEmits<{
 }>();
 
 const inspectorStore = useWorkflowNodeInspectorStore();
+// On a compact viewport the inspector covers the canvas, so it has no size to set.
+const { isCompact } = useCompactViewport();
 const { stateStore } = useWorkflowStores();
 
 const maximized = computed(() => inspectorStore.maximized(props.step));
@@ -72,7 +75,7 @@ function updateStored(v: boolean) {
 <template>
     <section class="tool-inspector" :class="{ maximized }" :style="cssVars">
         <DraggableSeparator
-            v-if="!maximized"
+            v-if="!maximized && !isCompact"
             inner
             :position="width"
             side="right"
@@ -85,7 +88,7 @@ function updateStored(v: boolean) {
 
             <GButtonGroup>
                 <GButton
-                    v-if="!maximized"
+                    v-if="!maximized && !isCompact"
                     class="heading-button"
                     transparent
                     title="maximize"
@@ -93,7 +96,7 @@ function updateStored(v: boolean) {
                     <ArrowLeftFromLine non-scaling-stroke :size="17" />
                 </GButton>
                 <GButton
-                    v-else
+                    v-else-if="!isCompact"
                     class="heading-button"
                     transparent
                     title="minimize"
@@ -102,6 +105,7 @@ function updateStored(v: boolean) {
                 </GButton>
 
                 <GDropdown
+                    v-if="!isCompact"
                     class="dropdown"
                     toggle-class="heading-button"
                     variant="link"
@@ -171,6 +175,7 @@ function updateStored(v: boolean) {
 
 <style scoped lang="scss">
 @import "@/style/scss/theme/blue.scss";
+@import "@/style/scss/_breakpoints.scss";
 
 .tool-inspector {
     --clearance: 8px;
@@ -231,6 +236,18 @@ function updateStored(v: boolean) {
         overflow-x: hidden;
         padding: 0.5rem 0.5rem;
         padding-top: 0;
+    }
+}
+
+@include compact-viewport {
+    .tool-inspector,
+    .tool-inspector.maximized {
+        --clearance: 0px;
+        inset: 0;
+        width: auto;
+        max-width: none;
+        border-style: none;
+        border-radius: 0;
     }
 }
 </style>

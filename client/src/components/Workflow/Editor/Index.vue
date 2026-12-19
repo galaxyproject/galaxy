@@ -44,6 +44,7 @@ import { useConfig } from "@/composables/config";
 import { useConfirmDialog } from "@/composables/confirmDialog";
 import { useDatatypesMapper } from "@/composables/datatypesMapper";
 import { useToast } from "@/composables/toast";
+import { useCompactShell } from "@/composables/useCompactShell";
 import { useMagicKeys } from "@/composables/useMagicKeys";
 import { useUid } from "@/composables/utils/uid";
 import { provideScopedWorkflowStores } from "@/composables/workflowStores";
@@ -152,6 +153,20 @@ const workflowGraph = ref<InstanceType<typeof WorkflowGraph> | null>(null);
 
 // Activity bar and sidebar state
 const activityBar = ref<InstanceType<typeof ActivityBar> | null>(null);
+
+// On a compact viewport the side panel and the step form each cover the canvas, one at a time.
+const {
+    isCompact,
+    activityStore: editorActivityStore,
+    closeOverlayPanels,
+} = useCompactShell(undefined, "workflow-editor");
+
+/** Uncovers the canvas when it has something new to show. */
+function showCanvas() {
+    if (isCompact.value) {
+        closeOverlayPanels();
+    }
+}
 function isActiveSideBar(activityBarId: string) {
     return Boolean(activityBar.value?.isActiveSideBar(activityBarId));
 }
@@ -373,6 +388,19 @@ const activeStep = computed(() => {
     }
     return null;
 });
+watch(
+    () => editorActivityStore.isSideBarOpen,
+    (open) => {
+        if (open && isCompact.value && !reportActive.value) {
+            stateStore.activeNodeId = null;
+        }
+    },
+);
+watch(activeNodeId, (nodeId) => {
+    if (nodeId !== null) {
+        showCanvas();
+    }
+});
 const hasInvalidConnections = computed(() => Object.keys(connectionStore.invalidConnections).length > 0);
 const hasDuplicateOutputs = computed(() => duplicateLabels.value.size > 0);
 
@@ -500,10 +528,12 @@ const scrollToId = ref<number | null>(null);
 
 function onHighlightRegion(result: SearchData) {
     stateStore.pendingHighlight = { bounds: result.bounds };
+    showCanvas();
 }
 
 function onScrollTo(stepId: number) {
     scrollToId.value = stepId;
+    showCanvas();
 }
 
 function onToolClick(toolId: number) {
@@ -776,6 +806,7 @@ async function copyIntoWorkflow(workflowId: string) {
         const data = await getWorkflowFull(workflowId);
         const action = new CopyIntoWorkflowAction(id.value, data, defaultPosition(graphOffset.value, transform.value));
         undoRedoStore.applyAction(action);
+        showCanvas();
         // Determine if any parameters were 'upgraded' and provide message
         const insertedStateMessagesGotten = getStateUpgradeMessages(data);
         insertedStateMessages.value = insertedStateMessagesGotten;
@@ -1208,6 +1239,7 @@ async function insertStep(contentId: string, name: string, type: NewStep["type"]
     });
 
     undoRedoStore.applyAction(action);
+    showCanvas();
     const stepData = action.getNewStepData();
 
     const response = await getModule(
@@ -1242,7 +1274,11 @@ async function insertStep(contentId: string, name: string, type: NewStep["type"]
     stepStore.updateStep(updatedStep);
     action.updateStepData = updatedStep;
 
-    stateStore.activeNodeId = stepData.id;
+    // The form of the new step opens next to it. Where it would cover the canvas, the step is
+    // shown where it landed instead, and a tap opens its form.
+    if (!isCompact.value) {
+        stateStore.activeNodeId = stepData.id;
+    }
 }
 
 function applyWorkflowAttributes(data: any) {
@@ -1409,7 +1445,7 @@ initializeWorkflowEditor();
 </script>
 
 <template>
-    <div class="workflow-editor">
+    <div class="workflow-editor" :class="{ 'compact-shell': isCompact }">
         <StateUpgradeModal
             :state-messages="stateMessages"
             :filled-defaults="filledDefaults"
@@ -1479,7 +1515,7 @@ initializeWorkflowEditor();
             options-heading="Workflow Options"
             options-tooltip="View additional workflow options"
             options-search-placeholder="Search options"
-            initial-activity="workflow-editor-attributes"
+            :initial-activity="isCompact ? undefined : 'workflow-editor-attributes'"
             :options-icon="faCog"
             :hide-panel="reportActive || initialLoading"
             :header-icon="faSitemap"
@@ -1682,6 +1718,7 @@ initializeWorkflowEditor();
                     :datatypes-mapper="datatypesMapper"
                     :scroll-to-id="scrollToId"
                     :initial-position="{ x: 50, y: 50 }"
+                    :show-minimap="!isCompact"
                     :loading="loadingWorkflow || initialLoading"
                     @scrollTo="scrollToId = null"
                     @transform="(value: ZoomTransform) => (transform = value)"

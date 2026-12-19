@@ -11,10 +11,11 @@ import { useActivityStore } from "@/stores/activityStore";
  * center panel shows something new. Put the `compact-shell` class on the shell while `isCompact`.
  *
  * @param closePanels closes the panels of the shell other than the activity bar's
+ * @param activityBarId the activity bar of the shell
  */
-export function useCompactShell(closePanels?: () => void) {
+export function useCompactShell(closePanels?: () => void, activityBarId = "default") {
     const { isCompact } = useCompactViewport();
-    const activityStore = useActivityStore("default");
+    const activityStore = useActivityStore(activityBarId);
     const route = useRoute();
 
     function closeOverlayPanels() {
@@ -46,5 +47,5 @@ export function useCompactShell(closePanels?: () => void) {
         },
     );
 
-    return { isCompact, activityStore };
+    return { isCompact, activityStore, closeOverlayPanels };
 }

@@ -6,6 +6,24 @@ from .framework import (
     SeleniumTestCase,
 )
 
+EDITOR_WORKFLOW = """
+class: GalaxyWorkflow
+inputs:
+  input1: data
+steps:
+  first_cat:
+    tool_id: cat1
+    in:
+      input1: input1
+"""
+
+# How much of the workflow canvas an element covers, as [width, height] ratios.
+COVERS_CANVAS_JS = """
+const canvas = document.querySelector("#workflow-canvas").getBoundingClientRect();
+const element = document.querySelector(arguments[0]).getBoundingClientRect();
+return [element.width / canvas.width, element.height / canvas.height];
+"""
+
 WIDTHS_JS = """
 return {
     layout: document.documentElement.clientWidth,
@@ -54,6 +72,32 @@ class TestPhoneLayout(SeleniumTestCase):
         self._assert_center_panel_fills_screen()
         about = self.wait_for_selector_visible("#center .published-item-about")
         assert "About this History" in about.text
+
+    @selenium_test
+    def test_workflow_editor(self):
+        workflow_id = self.workflow_populator.upload_yaml_workflow(EDITOR_WORKFLOW, name="phone editor")
+        self.get(f"workflows/edit?id={workflow_id}")
+        editor = self.components.workflow_editor
+        editor.canvas_body.wait_for_visible()
+        editor.node._(label="first_cat").wait_for_visible()
+
+        # The canvas has the screen: the attributes panel, which a wide screen opens with, is closed.
+        self.wait_for_selector_absent_or_hidden(".workflow-editor .flex-panel")
+        self._assert_center_panel_fills_screen()
+
+        # A side panel covers the canvas and gives way to the step it inserts.
+        self.workflow_editor_add_input()
+        editor.inputs.activity_panel.wait_for_absent_or_hidden()
+        editor.node._(label="Input Dataset").wait_for_visible()
+        editor.node_inspector.wait_for_absent_or_hidden()
+
+        # The form of a step covers the canvas, and the editor's bar with the save button stays.
+        self.wait_for_and_click_selector("[node-label='first_cat'] .node-title")
+        editor.node_inspector.wait_for_visible()
+        assert self.execute_script(COVERS_CANVAS_JS, ".tool-inspector") == [1, 1]
+        self.wait_for_selector_visible("#workflow-save-button")
+        editor.node_inspector_close.wait_for_and_click()
+        editor.node_inspector.wait_for_absent_or_hidden()
 
     def _assert_center_panel_fills_screen(self):
         widths = self.execute_script(WIDTHS_JS)
