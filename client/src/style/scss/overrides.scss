@@ -155,6 +155,29 @@ table.info_data_table td:nth-child(1) {
 table.info_data_table th:nth-child(1) {
     width: 25%;
 }
+// A quarter of a phone's width is a few letters: put each value below its label instead.
+@include compact-viewport {
+    table.info_data_table {
+        display: block;
+
+        thead {
+            display: none;
+        }
+
+        tbody,
+        tr,
+        td {
+            display: block;
+        }
+
+        td:nth-child(1) {
+            width: auto;
+            border-bottom: 0;
+            padding-top: 0.25rem;
+            font-weight: bold;
+        }
+    }
+}
 table thead.thead-dark tr th[role="columnheader"] {
     position: sticky;
     top: 0;
