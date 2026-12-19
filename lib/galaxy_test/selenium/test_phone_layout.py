@@ -99,6 +99,24 @@ class TestPhoneLayout(SeleniumTestCase):
         editor.node_inspector_close.wait_for_and_click()
         editor.node_inspector.wait_for_absent_or_hidden()
 
+    @selenium_test
+    def test_page_editor(self):
+        page = self.dataset_populator.new_page(
+            slug="phone-page", title="Phone page", content_format="markdown", content="# Results\n"
+        )
+        self.get(f"pages/editor?id={page['id']}")
+        editor = self.components.pages.editor
+        editor.markdown_editor.wait_for_visible()
+        self._assert_center_panel_fills_screen()
+
+        # The toolbox covers the text, so it starts out closed and closes once it has been used.
+        self.wait_for_selector_absent_or_hidden(".flex-panel")
+        self.wait_for_and_click_selector("[data-description='markdown insert button']")
+        self.wait_for_selector_visible(".flex-panel .toolMenuContainer")
+        self.wait_for_and_click_selector(".flex-panel .activity-panel-heading")
+        self.wait_for_selector_absent_or_hidden(".flex-panel")
+        editor.markdown_editor.wait_for_visible()
+
     def _assert_center_panel_fills_screen(self):
         widths = self.execute_script(WIDTHS_JS)
         # Without a viewport meta tag a phone lays the page out about 980px wide and shrinks it.

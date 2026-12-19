@@ -18,7 +18,7 @@
             ref="popperRef"
             :reference-el="buttonRef.$el"
             trigger="click"
-            placement="right"
+            :placement="isCompact ? 'bottom-start' : 'right'"
             mode="light">
             <DelayedInput class="p-1" :delay="100" placeholder="Search" @change="query = $event" />
             <div class="cell-dropdown overflow-auto">
@@ -53,6 +53,8 @@ import { faPlus } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
 import { computed, onMounted, type Ref, ref } from "vue";
 
+import { useCompactViewport } from "@/composables/useCompactViewport";
+
 import { getVisualizations } from "./services";
 import cellTemplates from "./templates.yml";
 import type { CellType, TemplateEntry } from "./types";
@@ -62,6 +64,8 @@ import GAlert from "@/components/BaseComponents/GAlert.vue";
 import GButton from "@/components/BaseComponents/GButton.vue";
 import DelayedInput from "@/components/Common/DelayedInput.vue";
 import Popper from "@/components/Popper/Popper.vue";
+
+const { isCompact } = useCompactViewport();
 
 withDefaults(
     defineProps<{
