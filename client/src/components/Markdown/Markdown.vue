@@ -82,14 +82,14 @@ onMounted(() => {
     <div class="markdown-wrapper px-2">
         <LoadingSpan v-if="loading" />
         <div v-else class="d-flex flex-column">
-            <div class="d-flex flex-column sticky-top bg-white">
-                <div class="d-flex">
+            <div class="markdown-header d-flex flex-column sticky-top bg-white">
+                <div class="markdown-header-row d-flex">
                     <Heading v-if="!props.noHeading" h1 separator inline size="md" class="flex-grow-1">
                         <slot name="heading">
                             {{ pageTitle }}
                         </slot>
                     </Heading>
-                    <div>
+                    <div class="markdown-header-actions">
                         <slot name="extra-actions" />
 
                         <StsDownloadButton
@@ -138,7 +138,26 @@ onMounted(() => {
     </div>
 </template>
 
-<style scoped>
+<style scoped lang="scss">
+@import "@/style/scss/_breakpoints.scss";
+
+// Beside the actions a phone leaves the heading a column a few letters wide, and a
+// header that stays in view costs the document two rows of a short screen.
+@include compact-viewport {
+    .markdown-header {
+        position: static;
+    }
+
+    .markdown-header-row {
+        flex-wrap: wrap;
+        row-gap: 0.25rem;
+    }
+
+    .markdown-header-actions {
+        margin-left: auto;
+    }
+}
+
 .markdown-scroll-overlay {
     background: transparent;
     height: 100%;
