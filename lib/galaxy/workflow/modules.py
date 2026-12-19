@@ -51,6 +51,7 @@ from galaxy.model import (
     ToolRequest,
     Workflow,
     WorkflowInvocationStep,
+    WorkflowOutput,
     WorkflowStep,
     WorkflowStepConnection,
 )
@@ -68,6 +69,7 @@ from galaxy.schema.invocation import (
     CancelReason,
     FailureReason,
     InvocationCancellationReviewFailed,
+    InvocationFailureCollectionFailed,
     InvocationFailureDatasetFailed,
     InvocationFailureExpressionEvaluationFailed,
     InvocationFailureOutputNotFound,
@@ -185,6 +187,7 @@ from galaxy.workflow.scheduling_dependencies import (
     DependencyType,
     SchedulingDependency,
     ToolInputsNotReadyWithDependencies,
+    unpopulated_collection_dependencies,
 )
 from galaxy.workflow.workflow_parameter_input_definitions import (
     check_validators,
@@ -840,6 +843,68 @@ class WorkflowModule:
         return MapOverPlanner(self.trans).plan_map_over(progress, step, all_inputs)
 
 
+def is_null_or_skipped(value: Any, step: WorkflowStep) -> bool:
+    """Whether a replacement is a skipped or null output: no replacement, or an expression.json dataset holding null."""
+    if value is NO_REPLACEMENT:
+        return True
+    if isinstance(value, model.HistoryDatasetAssociation):
+        return value.is_null_expression(read_value=lambda dataset: read_expression_json(dataset, step=step))
+    return False
+
+
+def subworkflow_output_label(workflow_output: WorkflowOutput) -> str:
+    """Return the name of a subworkflow output on the subworkflow step that runs it."""
+    return workflow_output.label or f"{workflow_output.workflow_step.order_index}:{workflow_output.output_name}"
+
+
+def wait_for_elements(
+    hdca: model.HistoryDatasetCollectionAssociation, input_step_id: int | None, output_step_id: int | None
+) -> None:
+    """Delay a step that needs the elements of a collection until it has them, fail the step if it never will."""
+    if hdca.collection.populated:
+        return
+    if not hdca.waiting_for_elements:
+        # If we are not waiting for elements, there was some
+        # problem creating the collection. Collection will never
+        # be populated.
+        # We want to be certain of this however, so refresh attribute ...
+        hdca.collection.expire_populated_state()
+        # ... and repeat check to avoid race condition
+        if not hdca.collection.populated:
+            raise FailWorkflowEvaluation(
+                why=InvocationFailureCollectionFailed(
+                    reason=FailureReason.collection_failed,
+                    hdca_id=hdca.id,
+                    workflow_step_id=input_step_id,
+                    dependent_workflow_step_id=output_step_id,
+                )
+            )
+    raise DelayedWorkflowEvaluation(
+        why=f"dependent collection [{hdca.id}] not yet populated with datasets",
+        dependencies=unpopulated_collection_dependencies(hdca.collection),
+    )
+
+
+def subworkflow_step_outputs(step: WorkflowStep, subworkflow_progress: "WorkflowProgress") -> dict[str, Any]:
+    """Return the outputs of a subworkflow step from the progress of its subworkflow invocation."""
+    assert step.subworkflow
+    outputs = {}
+    for workflow_output in step.subworkflow.workflow_outputs:
+        try:
+            replacement = subworkflow_progress.get_replacement_workflow_output(workflow_output)
+        except KeyError:
+            raise FailWorkflowEvaluation(
+                why=InvocationFailureOutputNotFound(
+                    reason=FailureReason.output_not_found,
+                    workflow_step_id=workflow_output.workflow_step_id,
+                    output_name=workflow_output.output_name,
+                    dependent_workflow_step_id=step.id,
+                )
+            )
+        outputs[subworkflow_output_label(workflow_output)] = replacement
+    return outputs
+
+
 def workflow_step_name(step: WorkflowStep) -> str:
     """Return the step label, a legacy input step's name, or its 1-based position."""
     name = step.label
@@ -1139,27 +1204,8 @@ class SubWorkflowModule(WorkflowModule):
             when_values=when_values,
         )
         subworkflow_invoker.invoke()
-        subworkflow = subworkflow_invoker.workflow
-        subworkflow_progress = subworkflow_invoker.progress
-        progress.record_subworkflow_delays(subworkflow_progress)
-        outputs = {}
-        for workflow_output in subworkflow.workflow_outputs:
-            workflow_output_label = (
-                workflow_output.label or f"{workflow_output.workflow_step.order_index}:{workflow_output.output_name}"
-            )
-            try:
-                replacement = subworkflow_progress.get_replacement_workflow_output(workflow_output)
-            except KeyError:
-                raise FailWorkflowEvaluation(
-                    why=InvocationFailureOutputNotFound(
-                        reason=FailureReason.output_not_found,
-                        workflow_step_id=workflow_output.workflow_step_id,
-                        output_name=workflow_output.output_name,
-                        dependent_workflow_step_id=step.id,
-                    )
-                )
-            outputs[workflow_output_label] = replacement
-        progress.set_step_outputs(invocation_step, outputs)
+        progress.record_subworkflow_delays(subworkflow_invoker.progress)
+        progress.set_step_outputs(invocation_step, subworkflow_step_outputs(step, subworkflow_invoker.progress))
         return None
 
     def get_runtime_state(self):
@@ -2387,19 +2433,10 @@ class PickValueModule(WorkflowModule):
         state.inputs = {}
         return state
 
-    @staticmethod
-    def _is_null_or_skipped(value, step: WorkflowStep) -> bool:
-        """Check if a replacement value represents a skipped/null output."""
-        if value is NO_REPLACEMENT:
-            return True
-        if isinstance(value, model.HistoryDatasetAssociation):
-            return value.is_null_expression(read_value=lambda dataset: read_expression_json(dataset, step=step))
-        return False
-
     def _pick_from_replacements(self, trans: "ProvidesHistoryContext", invocation_step, mode, replacements):
         """Apply pick logic to a list of replacement values. Returns the picked output."""
         step = invocation_step.workflow_step
-        non_null = [r for r in replacements if not self._is_null_or_skipped(r, step)]
+        non_null = [r for r in replacements if not is_null_or_skipped(r, step)]
 
         if mode == "first_non_null":
             if not non_null:
@@ -2479,7 +2516,7 @@ class PickValueModule(WorkflowModule):
             if (
                 stops_at_first_value
                 and isinstance(replacement, model.HistoryDatasetAssociation)
-                and not self._is_null_or_skipped(replacement, step)
+                and not is_null_or_skipped(replacement, step)
             ):
                 return
 
@@ -2613,7 +2650,7 @@ class PickValueModule(WorkflowModule):
         Uses execute_on_mapped_over which operates on step_outputs dict
         rather than requiring a Job object. Skipped outputs are left untouched.
         """
-        if self._is_null_or_skipped(output, step):
+        if is_null_or_skipped(output, step):
             return
         step_outputs = {"output": output}
         step_inputs: dict[str, Any] = {}
