@@ -454,7 +454,10 @@ def test_unknown_dependency_resolution_rejected(container):
 
 
 def _failing_job_state():
-    job_state = MagicMock(spec=["job_id", "job_wrapper", "runner_state", "job_destination", "runner_state_handled"])
+    job_state = MagicMock(
+        spec=["job_id", "job_wrapper", "runner_state", "job_destination", "runner_state_handled", "old_state"]
+    )
+    job_state.old_state = None
     job_state.runner_state = None
     job_state.runner_state_handled = False
     job_state.job_wrapper.get_state.return_value = model.Job.states.RUNNING
@@ -682,7 +685,12 @@ def _staged_failure(tmp_path, monkeypatch, cleanup_job="always", stage=None):
     job_wrapper.get_state.return_value = model.Job.states.RUNNING
     job_wrapper.get_job.return_value.finished = False
     job_state = SimpleNamespace(
-        job_id="1", job_wrapper=job_wrapper, runner_state=None, runner_state_handled=False, stop_job=True
+        job_id="1",
+        job_wrapper=job_wrapper,
+        runner_state=None,
+        runner_state_handled=False,
+        stop_job=True,
+        old_state=None,
     )
     return runner, job_state, staged
 

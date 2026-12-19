@@ -602,9 +602,7 @@ class DataverseRepositoryInteractor(RDMRepositoryInteractor):
             self._raise_auth_required()
         return headers
 
-    def _ensure_response_has_expected_status_code(
-        self, response, expected_status_code: int, action: str | None = None
-    ):
+    def _ensure_response_has_expected_status_code(self, response, expected_status_code: int, action: str | None = None):
         if response.status_code != expected_status_code:
             error_message = self._get_response_error_message(response)
             if response.status_code == 403:
