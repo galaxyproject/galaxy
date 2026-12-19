@@ -26,8 +26,10 @@ const emit = defineEmits<{
 
 <template>
     <div>
-        <div class="bg-secondary px-2 py-1 rounded d-flex flex-gapx-1 justify-content-between">
-            <div class="py-1 align-items-center flex-gapx-1" :data-description="headingDescription">
+        <div class="navigation-title-bar bg-secondary px-2 py-1 rounded d-flex flex-gapx-1 justify-content-between">
+            <div
+                class="navigation-title-heading py-1 align-items-center flex-gapx-1"
+                :data-description="headingDescription">
                 <GButton
                     v-if="collapsible"
                     transparent
@@ -44,7 +46,7 @@ const emit = defineEmits<{
                     <b>{{ title }}</b>
                 </slot>
             </div>
-            <div class="d-flex flex-gapx-1 align-self-baseline">
+            <div class="navigation-title-actions d-flex flex-gapx-1 align-self-baseline">
                 <slot name="actions" />
             </div>
         </div>
@@ -57,6 +59,23 @@ const emit = defineEmits<{
 </template>
 
 <style scoped lang="scss">
+@import "@/style/scss/_breakpoints.scss";
+
+// Next to the actions a long title is left a column a few words wide: give it a row of its own.
+@include compact-viewport {
+    .navigation-title-bar {
+        flex-wrap: wrap;
+    }
+
+    .navigation-title-heading {
+        min-width: 0;
+    }
+
+    .navigation-title-actions {
+        margin-left: auto;
+    }
+}
+
 .navigation-title-collapse-enter-active,
 .navigation-title-collapse-leave-active {
     overflow: hidden;

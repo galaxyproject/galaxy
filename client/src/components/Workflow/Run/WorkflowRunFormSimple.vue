@@ -560,15 +560,16 @@ onBeforeMount(() => {
         class="d-flex flex-column h-100 workflow-run-form-simple"
         data-galaxy-file-drop-target>
         <div v-if="!showRightPanel" class="ui-form-header-underlay sticky-top" />
-        <div v-if="isConfigLoaded" :class="{ 'sticky-top': !showRightPanel }">
+        <div v-if="isConfigLoaded" class="workflow-run-form-header" :class="{ 'sticky-top': !showRightPanel }">
             <GAlert v-if="!canRunOnHistory" variant="warning" show>
                 <span v-localize>
                     The workflow cannot run because the current history is immutable. Please select a different history
                     or send the results to a new one using the run settings ⚙️
                 </span>
             </GAlert>
-            <div class="mb-2">
+            <div class="workflow-run-form-title mb-2">
                 <WorkflowNavigationTitle
+                    class="workflow-run-form-title-bar"
                     :workflow-id="model.runData.workflow_id"
                     :run-disabled="
                         hasValidationErrors || !canRunOnHistory || hasCredentialErrors || notificationPreferencesBusy
@@ -711,9 +712,10 @@ onBeforeMount(() => {
 
         <WorkflowCredentials v-if="credentialTools?.length" :tool-identifiers="credentialTools" />
 
-        <div class="overflow-auto h-100">
-            <div class="d-flex h-100">
+        <div class="workflow-run-form-scroll overflow-auto h-100">
+            <div class="workflow-run-form-columns d-flex h-100">
                 <div
+                    class="workflow-run-form-parameters"
                     :class="showRightPanel ? 'w-50 flex-grow-1' : 'w-100'"
                     :style="{ 'overflow-y': 'auto', 'overflow-x': 'hidden' }">
                     <div v-if="showRightPanel" class="ui-form-header-underlay sticky-top" />
@@ -739,7 +741,7 @@ onBeforeMount(() => {
                             @update:active-node-id="updateActiveNodeId" />
                     </GOverlay>
                 </div>
-                <div v-if="showRightPanel" class="h-100 w-50 d-flex flex-shrink-0">
+                <div v-if="showRightPanel" class="workflow-run-form-side h-100 w-50 d-flex flex-shrink-0">
                     <WorkflowRunGraph
                         v-if="isConfigLoaded && showGraph"
                         :workflow-id="model.workflowId"
@@ -771,6 +773,69 @@ onBeforeMount(() => {
 
 <style scoped lang="scss">
 @import "@/style/scss/theme/blue.scss";
+@import "@/style/scss/_breakpoints.scss";
+
+// On a phone the header and annotation leave the form a sliver of the screen, so the whole
+// page scrolls. Only the title bar, which holds the run button, stays in view.
+@include compact-viewport {
+    .workflow-run-form-simple {
+        height: auto !important;
+    }
+
+    // Sticky positioning is bounded by the parent box: drop the wrappers' boxes, so that
+    // the title bar sticks for the length of the form and the run settings scroll away.
+    .workflow-run-form-header,
+    .workflow-run-form-title {
+        display: contents;
+    }
+
+    .workflow-run-form-title-bar {
+        position: sticky;
+        top: 0;
+        z-index: 1020;
+        margin-bottom: 0.5rem;
+
+        :deep(.navigation-title-heading) {
+            display: -webkit-box;
+            -webkit-box-orient: vertical;
+            -webkit-line-clamp: 2;
+            line-clamp: 2;
+            overflow: hidden;
+        }
+    }
+
+    .workflow-runtime-settings-panel {
+        margin-top: -0.5rem;
+        margin-bottom: 0.5rem;
+    }
+
+    .workflow-run-form-scroll {
+        height: auto !important;
+        overflow: visible !important;
+    }
+
+    // Graph or help go above the parameters instead of beside them.
+    .workflow-run-form-columns {
+        flex-direction: column-reverse;
+        height: auto !important;
+    }
+
+    .workflow-run-form-parameters {
+        width: 100% !important;
+        overflow: visible !important;
+
+        > .sticky-top {
+            position: static;
+        }
+    }
+
+    .workflow-run-form-side {
+        width: 100% !important;
+        height: 50vh !important;
+        // Keeps the graph controls below the sticky title bar.
+        isolation: isolate;
+    }
+}
 
 .workflow-runtime-settings-panel {
     background-color: $brand-light;
