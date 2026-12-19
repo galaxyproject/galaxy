@@ -442,6 +442,10 @@ class TestWithSeleniumMixin(GalaxyTestSeleniumContext, UsesApiTestCaseMixin, Use
     # GALAXY_TEST_SELENIUM_ADMIN_USER_PASSWORD
     run_as_admin = False
 
+    # Override this in subclasses to run the tests on an emulated phone
+    # instead of a desktop-sized browser window.
+    mobile_viewport = False
+
     # Set once a driver is allocated and cleared by tear_down_driver.
     _driver_allocated = False
 
@@ -598,7 +602,7 @@ class TestWithSeleniumMixin(GalaxyTestSeleniumContext, UsesApiTestCaseMixin, Use
         virtual_display_enabled = use_virtual_display()
         self.display = driver_factory.virtual_display_if_enabled(virtual_display_enabled)
         try:
-            self.configured_driver = get_configured_driver()
+            self.configured_driver = get_configured_driver(mobile=self.mobile_viewport)
         except BaseException:
             try:
                 self.display.stop()
@@ -1464,7 +1468,7 @@ def default_web_host_for_selenium_tests():
         return DEFAULT_WEB_HOST
 
 
-def get_configured_driver():
+def get_configured_driver(mobile: bool = False):
     backend_type = GALAXY_TEST_DRIVER_BACKEND
     assert backend_type in ["selenium", "playwright"], f"Unknown GALAXY_TEST_DRIVER_BACKEND [{backend_type}]"
     return driver_factory.ConfiguredDriver(
@@ -1475,6 +1479,7 @@ def get_configured_driver():
         remote_port=GALAXY_TEST_SELENIUM_REMOTE_PORT,
         headless=headless_selenium(),
         backend_type=cast(BackendType, backend_type),
+        mobile=mobile,
     )
 
 
