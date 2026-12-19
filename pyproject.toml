@@ -290,6 +290,8 @@ url = "https://pypi.org/simple"
 explicit = true
 
 [tool.uv.sources]
+# WIP, must not be merged: gxformat2 main with step input valueFrom (galaxyproject/gxformat2#306), until released.
+gxformat2 = { git = "https://github.com/mvdbeek/gxformat2", rev = "eb12e4e599e25cd9bb8a7a7c4641bf4d0ffff8f6" }
 isal = { index = "pypi-only", marker = "python_version < '3.15'" }
 lxml = { index = "pypi-only" }
 galaxy-auth = { workspace = true }
