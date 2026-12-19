@@ -2,6 +2,7 @@ import os
 import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from unittest.mock import (
     MagicMock,
@@ -14,6 +15,7 @@ from requests import (
     Response,
 )
 from sqlalchemy import create_engine
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import (
     scoped_session,
     Session,
@@ -68,7 +70,6 @@ def make_trans(sa_session):
 
 
 def renew(token, strategy):
-    time.sleep(0.5)
     token.set_extra_data({"auth_time": int(time.time()), "refresh_token": "new"})
 
 
@@ -104,9 +105,22 @@ def test_refresh_releases_row_after_provider_failure(psa_authnz, engine, sa_sess
     response = Response()
     response.status_code = 503
     token = sa_session.get(model.UserAuthnzToken, token_id)
+    token.user.username = f"kept-{token_id}"
     with patch.object(model.UserAuthnzToken, "refresh_token", autospec=True, side_effect=HTTPError(response=response)):
         with pytest.raises(HTTPError):
             psa_authnz.refresh(make_trans(sa_session), token)
+    assert not sa_session().in_transaction()
+    assert_row_unlocked(engine, token_id)
+    with Session(engine) as session:
+        assert session.get(model.UserAuthnzToken, token_id).user.username == f"kept-{token_id}"
+
+
+def test_refresh_rolls_back_when_commit_fails(psa_authnz, engine, sa_session, token_id):
+    token = sa_session.get(model.UserAuthnzToken, token_id)
+    with patch.object(model.UserAuthnzToken, "refresh_token", autospec=True):
+        with patch.object(sa_session(), "commit", side_effect=SQLAlchemyError("commit failed")):
+            with pytest.raises(SQLAlchemyError):
+                psa_authnz.refresh(make_trans(sa_session), token)
     assert not sa_session().in_transaction()
     assert_row_unlocked(engine, token_id)
 
@@ -118,7 +132,7 @@ def test_refresh_releases_row_after_provider_failure(psa_authnz, engine, sa_sess
 def test_concurrent_refreshes_call_the_provider_once(psa_authnz, sa_session, token_id):
     barrier = threading.Barrier(2)
 
-    def refresh():
+    def refresh(_):
         try:
             token = sa_session.get(model.UserAuthnzToken, token_id)
             barrier.wait(timeout=10)
@@ -127,11 +141,7 @@ def test_concurrent_refreshes_call_the_provider_once(psa_authnz, sa_session, tok
             sa_session.remove()
 
     with patch.object(model.UserAuthnzToken, "refresh_token", autospec=True, side_effect=renew) as refresh_token:
-        results = []
-        threads = [threading.Thread(target=lambda: results.append(refresh())) for _ in range(2)]
-        for thread in threads:
-            thread.start()
-        for thread in threads:
-            thread.join(timeout=30)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(refresh, range(2)))
     assert sorted(results) == [False, True]
     assert refresh_token.call_count == 1

@@ -47,7 +47,10 @@ from social_core.utils import (
     setting_name,
 )
 from sqlalchemy import func
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import (
+    IntegrityError,
+    SQLAlchemyError,
+)
 from webob.multidict import MultiDict
 
 from galaxy import (
@@ -409,10 +412,13 @@ class PSAAuthnz(IdentityProvider):
             refreshed = self._refresh_due(locked_token)
             if refreshed:
                 self._refresh_provider_token(trans, locked_token)
-        except Exception:
+            sa_session.commit()
+        except SQLAlchemyError:
             sa_session.rollback()
             raise
-        sa_session.commit()
+        except Exception:
+            sa_session.commit()
+            raise
         return refreshed
 
     def _refresh_provider_token(self, trans: "GalaxyWebTransaction", user_authnz_token):
