@@ -1,0 +1,70 @@
+- doc: The outputs are lists with an element for every round, null where the step was skipped.
+  job:
+    i1: 1
+  outputs:
+    all:
+      class: Collection
+      collection_type: list
+      element_count: 3
+      elements:
+        "0": {asserts: [{that: has_line, line: "2"}]}
+        "1": {asserts: [{that: has_line, line: "3"}]}
+        "2": {asserts: [{that: has_line, line: "4"}]}
+    mapped:
+      class: Collection
+      collection_type: list
+      element_count: 3
+      elements:
+        "0": {asserts: [{that: has_line, line: "92"}]}
+        "1": {asserts: [{that: has_line, line: "93"}]}
+        "2": {asserts: [{that: has_line, line: "94"}]}
+    default:
+      class: Collection
+      collection_type: list
+      element_count: 3
+      elements:
+        "0": {asserts: [{that: has_line, line: "null"}]}
+        "1": {asserts: [{that: has_line, line: "8"}]}
+        "2": {asserts: [{that: has_line, line: "11"}]}
+    default_value_from:
+      class: Collection
+      collection_type: list
+      element_count: 2
+      elements:
+        "0": {asserts: [{that: has_line, line: "null"}]}
+        "1": {asserts: [{that: has_line, line: "9"}]}
+    falsy_default:
+      class: Collection
+      collection_type: list
+      element_count: 1
+      elements:
+        "0": {asserts: [{that: has_line, line: "null"}]}
+    small:
+      class: Collection
+      collection_type: list
+      element_count: 4
+      elements:
+        "0": {asserts: [{that: has_line, line: "2"}]}
+        "1": {asserts: [{that: has_line, line: "3"}]}
+        "2": {asserts: [{that: has_line, line: "null"}]}
+        "3": {asserts: [{that: has_line, line: "null"}]}
+    big:
+      class: Collection
+      collection_type: list
+      element_count: 4
+      elements:
+        "0": {asserts: [{that: has_line, line: "null"}]}
+        "1": {asserts: [{that: has_line, line: "null"}]}
+        "2": {asserts: [{that: has_line, line: "6"}]}
+        "3": {asserts: [{that: has_line, line: "9"}]}
+    last_small: {asserts: [{that: has_line, line: "null"}]}
+    last_big: {asserts: [{that: has_line, line: "9"}]}
+- doc: Without a round the lists are empty, also that of the step after the loop.
+  job:
+    i1: 20
+  outputs:
+    all: {class: Collection, collection_type: list, element_count: 0}
+    mapped: {class: Collection, collection_type: list, element_count: 0}
+    default: {class: Collection, collection_type: list, element_count: 0}
+    big: {class: Collection, collection_type: list, element_count: 0}
+    last_big: {asserts: [{that: has_line, line: "null"}]}

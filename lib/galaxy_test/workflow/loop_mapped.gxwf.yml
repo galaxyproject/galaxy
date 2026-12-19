@@ -1,0 +1,127 @@
+class: GalaxyWorkflow
+doc: |
+  Loops mapped over a list: each element loops on its own and stops after its own number of rounds.
+inputs:
+  i1:
+    type: collection
+    collection_type: list
+  i2: int
+outputs:
+  last:
+    outputSource: last/o1
+  all:
+    outputSource: all/o1
+  step_value_from:
+    outputSource: step_value_from/o1
+  loop_value_from:
+    outputSource: loop_value_from/o1
+  subworkflow:
+    outputSource: subworkflow/o1
+  nested:
+    outputSource: nested/o1
+  nested_all:
+    outputSource: nested_all/o1
+steps:
+  last:
+    doc: All elements share i2.
+    in: &in
+      i1: i1
+      i2: i2
+    when: $(inputs.i1 < 5)
+    loop:
+      i1: o1
+    run: &add
+      class: GalaxyWorkflow
+      inputs:
+        i1: int
+        i2: int
+      outputs:
+        o1:
+          outputSource: add/sum
+      steps:
+        add:
+          tool_id: expression_add_int
+          in:
+            a: i1
+            b: i2
+  all:
+    in: *in
+    when: $(inputs.i1 < 5)
+    loop:
+      i1: o1
+    outputMethod: all_iterations
+    run: *add
+  step_value_from:
+    in:
+      i1:
+        source: i1
+        valueFrom: $(inputs.i1 * 10)
+      i2: i2
+    when: $(inputs.i1 < 32)
+    loop:
+      i1: o1
+    run: *add
+  loop_value_from:
+    in: *in
+    when: $(inputs.i1 < 12)
+    loop:
+      i1:
+        outputSource: o1
+        valueFrom: $(inputs.i1 * 2 + 1)
+    run: *add
+  subworkflow:
+    doc: The valueFrom in the body is evaluated for every element and round.
+    in: *in
+    when: $(inputs.i1 < 5)
+    loop:
+      i1: o1
+    run:
+      class: GalaxyWorkflow
+      inputs:
+        i1: int
+        i2: int
+      outputs:
+        o1:
+          outputSource: sub/o1
+      steps:
+        sub:
+          in:
+            i1:
+              source: i1
+              valueFrom: $(inputs.i1 + 1)
+            i2: i2
+          run: *add
+  nested:
+    in: *in
+    when: $(inputs.i2 < 7)
+    loop: &outer_loop
+      i1: o1
+      i2: o2
+    run: &outer
+      class: GalaxyWorkflow
+      inputs:
+        i1: int
+        i2: int
+      outputs:
+        o1:
+          outputSource: inner/o1
+        o2:
+          outputSource: double/sum
+      steps:
+        double:
+          tool_id: expression_add_int
+          in:
+            a: i2
+            b: i2
+        inner:
+          in: *in
+          when: $(inputs.i1 < inputs.i2 * 3)
+          loop:
+            i1: o1
+          run: *add
+  nested_all:
+    in: *in
+    when: $(inputs.i2 < 7)
+    loop: *outer_loop
+    outputMethod: all_iterations
+    run: *outer

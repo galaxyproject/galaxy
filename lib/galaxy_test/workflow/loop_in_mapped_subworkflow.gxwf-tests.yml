@@ -1,0 +1,24 @@
+- doc: Both loops run for each element.
+  job:
+    numbers:
+      class: Collection
+      collection_type: list
+      elements:
+        - {class: File, identifier: a, contents: "1", filetype: expression.json}
+        - {class: File, identifier: b, contents: "3", filetype: expression.json}
+    start: 1
+  outputs:
+    after:
+      class: Collection
+      collection_type: list
+      element_count: 2
+      elements:
+        a: {asserts: [{that: has_line, line: "105"}]}
+        b: {asserts: [{that: has_line, line: "105"}]}
+    shared:
+      class: Collection
+      collection_type: list
+      element_count: 2
+      elements:
+        a: {asserts: [{that: has_line, line: "3"}]}
+        b: {asserts: [{that: has_line, line: "3"}]}

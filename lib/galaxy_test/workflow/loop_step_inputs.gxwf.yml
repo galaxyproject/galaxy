@@ -1,0 +1,143 @@
+class: GalaxyWorkflow
+doc: |
+  A default or valueFrom on an input of the loop step is for the first round. The loop's own rules make the later ones.
+inputs:
+  i1: int
+outputs:
+  default:
+    outputSource: default/o1
+  default_and_rule:
+    outputSource: default_and_rule/o1
+  value_from:
+    outputSource: value_from/o1
+  value_from_stops:
+    outputSource: value_from_stops/o1
+  condition_default:
+    outputSource: condition_default/o1
+  body_default:
+    outputSource: body_default/o1
+  constant_text:
+    outputSource: constant_text/o1
+  changing_text:
+    outputSource: changing_text/o1
+steps:
+  default:
+    in:
+      i1:
+        default: 5
+    when: $(inputs.i1 < 7)
+    loop:
+      i1: o1
+    outputMethod: all_iterations
+    run: &add_one
+      class: GalaxyWorkflow
+      inputs:
+        i1: int
+      outputs:
+        o1:
+          outputSource: add/sum
+      steps:
+        add:
+          tool_id: expression_add_int
+          in:
+            a: i1
+  default_and_rule:
+    in:
+      i1:
+        default: 5
+    when: $(inputs.i1 < 15)
+    loop:
+      i1:
+        valueFrom: $(inputs.i1 + 5)
+    outputMethod: all_iterations
+    run: *add_one
+  value_from:
+    in:
+      i1:
+        source: i1
+        valueFrom: $(self + 10)
+    when: $(inputs.i1 < 13)
+    loop:
+      i1: o1
+    outputMethod: all_iterations
+    run: *add_one
+  value_from_stops:
+    doc: The condition sees the result of the valueFrom, and is false at once.
+    in:
+      i1:
+        source: i1
+        valueFrom: $(self + 100)
+    when: $(inputs.i1 < 10)
+    loop:
+      i1: o1
+    outputMethod: all_iterations
+    run: *add_one
+  condition_default:
+    doc: The condition reads an input that only has a default, and that the subworkflow doesn't have.
+    in:
+      i1: i1
+      limit:
+        default: 7
+    when: $(inputs.i1 < inputs.limit)
+    loop:
+      i1: o1
+    run: *add_one
+  body_default:
+    doc: An input that isn't connected keeps the subworkflow's default in every round.
+    in:
+      i1: i1
+    when: $(inputs.i1 < 10)
+    loop:
+      i1: o1
+    run:
+      class: GalaxyWorkflow
+      inputs:
+        i1: int
+        i2:
+          type: int
+          optional: true
+          default: 3
+      outputs:
+        o1:
+          outputSource: add/sum
+      steps:
+        add:
+          tool_id: expression_add_int
+          in:
+            a: i1
+            b: i2
+  constant_text:
+    in: &text
+      n:
+        default: 0
+      text:
+        default: ""
+        valueFrom: $('round ' + inputs.n)
+    when: $(inputs.n < 2)
+    loop:
+      n:
+        valueFrom: $(inputs.n + 1)
+    outputMethod: all_iterations
+    run: &write
+      class: GalaxyWorkflow
+      inputs:
+        n: int
+        text: string
+      outputs:
+        o1:
+          outputSource: write/output
+      steps:
+        write:
+          tool_id: gx_text
+          in:
+            parameter: text
+  changing_text:
+    in: *text
+    when: $(inputs.n < 2)
+    loop:
+      n:
+        valueFrom: $(inputs.n + 1)
+      text:
+        valueFrom: $('round ' + (inputs.n + 1))
+    outputMethod: all_iterations
+    run: *write

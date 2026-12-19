@@ -151,6 +151,11 @@ from galaxy.work.context import (
     WorkRequestContext,
 )
 from galaxy.workflow.curated import parse_curated_search
+from galaxy.workflow.loop import (
+    check_loops_enabled,
+    parse_loop,
+    validate_workflow_loops,
+)
 from galaxy.workflow.modules import (
     ConnectedInputName,
     InputParameterModule,
@@ -158,6 +163,7 @@ from galaxy.workflow.modules import (
     PickValueModule,
     SubWorkflowModule,
     ToolModule,
+    workflow_step_name,
     WorkflowModule,
     WorkflowModuleInjector,
 )
@@ -735,15 +741,27 @@ class WorkflowsManager(sharable.SharableModelManager[model.StoredWorkflow], dele
 
     def request_invocation_cancellation(self, trans: ProvidesUserContext, decoded_invocation_id: int):
         workflow_invocation = self.get_invocation(trans, decoded_invocation_id, check_ownership=True)
-        cancelled = workflow_invocation.cancel()
-
-        if cancelled:
-            workflow_invocation.add_message(InvocationCancellationUserRequest(reason="user_request"))
-            trans.sa_session.add(workflow_invocation)
-
+        self._cancel_invocation(trans, workflow_invocation)
         trans.sa_session.commit()
 
         return workflow_invocation
+
+    def _cancel_invocation(self, trans: ProvidesUserContext, workflow_invocation: WorkflowInvocation) -> None:
+        being_scheduled = workflow_invocation.active
+        if not workflow_invocation.cancel():
+            return
+        workflow_invocation.add_message(InvocationCancellationUserRequest(reason="user_request"))
+        trans.sa_session.add(workflow_invocation)
+        if not workflow_invocation.scheduled_by_parent:
+            # The monitor goes on from here.
+            return
+        if being_scheduled:
+            # With the invocation that the monitor schedules, to not interfere with it while it creates jobs.
+            if parent := workflow_invocation.parent_invocation:
+                self._cancel_invocation(trans, parent)
+        else:
+            workflow_invocation.cancel_invocation_steps()
+            workflow_invocation.mark_cancelled()
 
     def get_invocation_step(
         self,
@@ -932,6 +950,24 @@ class WorkflowSerializer(sharable.SharableModelSerializer):
         self.serializers.update({})
 
 
+def _check_step_input_value_from(module: WorkflowModule, step: model.WorkflowStep, input_name: str) -> None:
+    """Refuse a step input ``value_from`` that the scheduler would not apply."""
+    where = f"Step {workflow_step_name(step)}, input '{input_name}'"
+    if not isinstance(module, (ToolModule, SubWorkflowModule)):
+        raise exceptions.RequestParameterInvalidException(
+            f"{where}: valueFrom (value_from) is supported on tool and subworkflow steps only."
+        )
+    if "|" in input_name:
+        raise exceptions.RequestParameterInvalidException(
+            f"{where}: valueFrom (value_from) is not supported on a parameter inside a conditional, repeat or section."
+        )
+    input_types = {input_dict["name"]: input_dict["input_type"] for input_dict in module.get_all_inputs()}
+    if input_types.get(input_name) in ("dataset", "dataset_collection"):
+        raise exceptions.RequestParameterInvalidException(
+            f"{where}: valueFrom (value_from) is supported on parameter inputs only, not on data or collection inputs."
+        )
+
+
 def _step_pja_dict(step):
     pja_dict = {}
     for pja in step.post_job_actions:
@@ -1024,7 +1060,11 @@ class WorkflowContentsManager(UsesAnnotations):
                 as_dict = python_to_workflow(
                     as_dict, galaxy_interface, workflow_directory=workflow_directory, import_options=import_options
                 )
-            except yaml.scanner.ScannerError as e:
+            except ValidationError:
+                # A ValueError, too, but one that is already reported with the fields that are wrong.
+                raise
+            except (yaml.YAMLError, ValueError) as e:
+                log.debug("Could not convert Format 2 workflow", exc_info=True)
                 raise exceptions.MalformedContents(str(e))
         return RawWorkflowDescription(as_dict, workflow_path)
 
@@ -1296,6 +1336,8 @@ class WorkflowContentsManager(UsesAnnotations):
 
         workflow.has_cycles = True
         workflow.steps = steps
+        if not is_subworkflow:
+            validate_workflow_loops(workflow, trans.app.config.enable_beta_workflow_loop)
         # Safeguard: workflow was implicitly merged into this Session prior to SQLAlchemy 2.0.
         # when AT LEAST ONE step in steps belonged to a session.
         for step in steps:
@@ -1803,10 +1845,11 @@ class WorkflowContentsManager(UsesAnnotations):
                 "post_job_actions": module.get_post_job_actions({}),
                 "uuid": str(step.uuid) if step.uuid else None,
                 "when": step.when_expression,
+                "loop": step.loop,
                 "workflow_outputs": [],
             }
-            if step_defaults := step.input_defaults_dict():
-                step_dict["in"] = step_defaults
+            if step_in := step.step_in_dict():
+                step_dict["in"] = step_in
             if tooltip:
                 step_dict["tooltip"] = module.get_tooltip(static_path="/static")
             # Connections
@@ -2080,6 +2123,8 @@ class WorkflowContentsManager(UsesAnnotations):
                 "annotation": annotation_str,
                 "when": step.when_expression,
             }
+            if step.loop is not None:
+                step_dict["loop"] = step.loop
             if step.type == "tool":
                 step_dict["tool_id"] = content_id if allow_upgrade else step.effective_tool_id
                 step_dict["tool_uuid"] = str(step.tool_uuid) if step.tool_uuid else None
@@ -2173,7 +2218,7 @@ class WorkflowContentsManager(UsesAnnotations):
                 for output in module.get_data_outputs():
                     step_dict["outputs"].append({"name": output["name"], "type": output["extensions"][0]})
 
-            if step_in := step.input_defaults_dict():
+            if step_in := step.step_in_dict():
                 step_dict["in"] = step_in
 
             # Connections
@@ -2292,6 +2337,7 @@ class WorkflowContentsManager(UsesAnnotations):
                 "tool_inputs": step.tool_inputs,
                 "input_steps": {},
                 "when": step.when_expression,
+                "loop": step.loop,
             }
 
             if step_type == "subworkflow":
@@ -2491,9 +2537,15 @@ class WorkflowContentsManager(UsesAnnotations):
                 if default is not NO_DEFAULT_DEFINED:
                     step_input.default_value = default
                     step_input.default_value_set = True
+                if (value_from := input_dict.get("value_from")) is not None:
+                    _check_step_input_value_from(module, step, input_name)
+                    step_input.value_from = value_from
 
         if "when" in step_dict:
             step.when_expression = step_dict["when"]
+        if step_dict.get("loop") is not None:
+            check_loops_enabled(trans.app.config.enable_beta_workflow_loop)
+            step.loop = parse_loop(step_dict["loop"]).model_dump(mode="json", exclude_none=True)
         if dry_run:
             # expunging doesn't cascade to the step's children, which may have followed it
             # into the session (e.g. a subworkflow step's workflow outputs)

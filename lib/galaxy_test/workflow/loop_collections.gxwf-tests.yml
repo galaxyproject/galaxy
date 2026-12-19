@@ -1,0 +1,51 @@
+- doc: Lists keep their elements from round to round.
+  job:
+    numbers:
+      class: Collection
+      collection_type: list
+      elements:
+        - {class: File, identifier: a, contents: "1", filetype: expression.json}
+        - {class: File, identifier: b, contents: "5", filetype: expression.json}
+    table:
+      class: Collection
+      collection_type: list
+      elements:
+        - {class: File, identifier: s1, contents: "s1\ts1\n", filetype: tabular}
+        - {class: File, identifier: s2, contents: "s2\ts2\n", filetype: tabular}
+    file:
+      class: File
+      contents: "x\n"
+      filetype: txt
+  outputs:
+    last:
+      class: Collection
+      collection_type: list
+      element_count: 2
+      elements:
+        a: {asserts: [{that: has_line, line: "4"}]}
+        b: {asserts: [{that: has_line, line: "8"}]}
+    all:
+      class: Collection
+      collection_type: list:list
+      element_count: 2
+      elements:
+        "0":
+          class: Collection
+          elements:
+            a: {asserts: [{that: has_line, line: "2"}]}
+            b: {asserts: [{that: has_line, line: "6"}]}
+        "1":
+          class: Collection
+          elements:
+            a: {asserts: [{that: has_line, line: "3"}]}
+            b: {asserts: [{that: has_line, line: "7"}]}
+    # The tool leaves the second column, so after two rounds nothing but the element names is left.
+    discovered: &discovered
+      class: Collection
+      collection_type: list
+      element_count: 2
+      elements:
+        s1: {asserts: [{that: has_n_lines, n: 1}, {that: not_has_text, text: s1}]}
+        s2: {asserts: [{that: has_n_lines, n: 1}, {that: not_has_text, text: s2}]}
+    discovered_unread: *discovered
+    picked: {asserts: [{that: has_n_lines, n: 4}]}

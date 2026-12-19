@@ -1,0 +1,125 @@
+class: GalaxyWorkflow
+doc: |
+  Loops that collect the outputs of all rounds, and bodies with steps that are skipped in some rounds.
+inputs:
+  i1: int
+outputs:
+  all:
+    outputSource: all/o1
+  mapped:
+    outputSource: mapped/sum
+  default:
+    outputSource: default/big
+  default_value_from:
+    outputSource: default_value_from/big
+  falsy_default:
+    outputSource: falsy_default/big
+  small:
+    outputSource: branches/small
+  big:
+    outputSource: branches/big
+  last_small:
+    outputSource: last_branch/small
+  last_big:
+    outputSource: last_branch/big
+steps:
+  all:
+    in:
+      i1: i1
+    when: $(inputs.i1 < 4)
+    loop:
+      i1: o1
+    outputMethod: all_iterations
+    run:
+      class: GalaxyWorkflow
+      inputs:
+        i1: int
+      outputs:
+        o1:
+          outputSource: add/sum
+      steps:
+        add:
+          tool_id: expression_add_int
+          in:
+            a: i1
+  mapped:
+    tool_id: expression_add_int
+    state:
+      b: 90
+    in:
+      a: all/o1
+  default:
+    doc: The output of a skipped step is null, which the default replaces.
+    in:
+      i1: i1
+    when: $(inputs.i1 < 10)
+    loop:
+      i1:
+        outputSource: big
+        default: 5
+    outputMethod: all_iterations
+    run: &branches
+      class: GalaxyWorkflow
+      inputs:
+        i1: int
+      outputs:
+        small:
+          outputSource: small/sum
+        big:
+          outputSource: big/sum
+      steps:
+        small:
+          tool_id: expression_add_int
+          when: $(inputs.a < 3)
+          in:
+            a: i1
+        big:
+          tool_id: expression_add_int
+          when: $(inputs.a >= 3)
+          state:
+            b: 3
+          in:
+            a: i1
+  default_value_from:
+    doc: The default is applied before the valueFrom.
+    in:
+      i1: i1
+    when: $(inputs.i1 < 10)
+    loop:
+      i1:
+        outputSource: big
+        default: 5
+        valueFrom: $(self + 1)
+    outputMethod: all_iterations
+    run: *branches
+  falsy_default:
+    in:
+      i1: i1
+    when: $(inputs.i1 > 0 && inputs.i1 < 10)
+    loop:
+      i1:
+        outputSource: big
+        default: 0
+    outputMethod: all_iterations
+    run: *branches
+  branches:
+    in:
+      i1: i1
+    when: $(inputs.i1 < 9)
+    loop:
+      i1:
+        outputSource: [small, big]
+        pickValue: the_only_non_null
+    outputMethod: all_iterations
+    run: *branches
+  last_branch:
+    in:
+      i1: i1
+    when: $(inputs.i1 < 9)
+    loop:
+      i1:
+        outputSource: [small, big]
+        pickValue: first_non_null
+        linkMerge: merge_nested
+    outputMethod: last_iteration
+    run: *branches

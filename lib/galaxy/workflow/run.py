@@ -1,6 +1,8 @@
+import contextlib
 import logging
 import uuid
 from collections.abc import MutableMapping
+from dataclasses import replace
 from typing import (
     Any,
     Optional,
@@ -8,12 +10,15 @@ from typing import (
 )
 
 from boltons.iterutils import get_path
+from sqlalchemy import select
+from sqlalchemy.orm import selectinload
 from typing_extensions import Protocol
 
 from galaxy import model
 from galaxy.exceptions import MessageException
 from galaxy.model import (
     WorkflowInvocation,
+    WorkflowInvocationOutputValue,
     WorkflowInvocationStep,
 )
 from galaxy.model.base import ensure_object_added_to_session
@@ -24,13 +29,16 @@ from galaxy.schema.invocation import (
     FAILURE_REASONS_EXPECTED,
     FailureReason,
     InvocationCancellationHistoryDeleted,
-    InvocationFailureCollectionFailed,
     InvocationFailureDatasetFailed,
     InvocationFailureJobFailed,
     InvocationFailureOutputNotFound,
     InvocationUnexpectedFailure,
     InvocationWarningWorkflowOutputNotFound,
     WarningReason,
+)
+from galaxy.tools.expressions import (
+    ExpressionWorker,
+    ExpressionWorkers,
 )
 from galaxy.tools.parameters.basic import raw_to_galaxy
 from galaxy.tools.parameters.workflow_utils import (
@@ -41,6 +49,11 @@ from galaxy.tools.parameters.workflow_utils import (
 from galaxy.tools.parameters.wrapped import nested_key_to_path
 from galaxy.util import ExecutionTimer
 from galaxy.workflow import modules
+from galaxy.workflow.loop import workflow_has_loop
+from galaxy.workflow.loop_run import (
+    LoopRun,
+    LoopScope,
+)
 from galaxy.workflow.run_request import (
     workflow_request_to_run_config,
     workflow_run_config_to_request,
@@ -61,6 +74,7 @@ if TYPE_CHECKING:
         WorkflowStep,
         WorkflowStepConnection,
     )
+    from galaxy.model.dataset_collections.matching import MatchingCollections
     from galaxy.work.context import WorkRequestContext
     from galaxy.workflow.scheduling_manager import WorkflowSchedulingManager
 
@@ -75,9 +89,10 @@ def schedule(
     workflow: "Workflow",
     workflow_run_config: WorkflowRunConfig,
     workflow_invocation: WorkflowInvocation,
+    expression_workers: ExpressionWorkers | None = None,
 ) -> SchedulingDependencies:
     _outputs, _workflow_invocation, scheduling_dependencies = __invoke(
-        trans, workflow, workflow_run_config, workflow_invocation
+        trans, workflow, workflow_run_config, workflow_invocation, expression_workers=expression_workers
     )
     return scheduling_dependencies
 
@@ -88,6 +103,7 @@ def __invoke(
     workflow_run_config: WorkflowRunConfig,
     workflow_invocation: WorkflowInvocation | None = None,
     populate_state: bool = False,
+    expression_workers: ExpressionWorkers | None = None,
 ) -> tuple[WorkflowOutputsType, WorkflowInvocation, SchedulingDependencies]:
     """Run the supplied workflow in the supplied target_history."""
     if populate_state:
@@ -103,6 +119,7 @@ def __invoke(
         workflow,
         workflow_run_config,
         workflow_invocation=workflow_invocation,
+        expression_workers=expression_workers,
     )
     workflow_invocation = invoker.workflow_invocation
     outputs = {}
@@ -176,6 +193,7 @@ class WorkflowInvoker:
         workflow_run_config: WorkflowRunConfig,
         workflow_invocation: WorkflowInvocation | None = None,
         progress: Optional["WorkflowProgress"] = None,
+        expression_workers: ExpressionWorkers | None = None,
     ) -> None:
         self.trans = trans
         self.workflow = workflow
@@ -210,11 +228,13 @@ class WorkflowInvoker:
                 copy_inputs_to_history=workflow_run_config.copy_inputs_to_history,
                 use_cached_job=workflow_run_config.use_cached_job,
                 replacement_dict=workflow_run_config.replacement_dict,
+                expression_workers=expression_workers,
             )
         self.progress = progress
 
     def invoke(self) -> dict[int, Any]:
         workflow_invocation = self.workflow_invocation
+        loop_scope = self.progress.loop_scope
         config = self.trans.app.config
         maximum_duration = getattr(config, "maximum_workflow_invocation_duration", -1)
         if maximum_duration > 0 and workflow_invocation.seconds_since_created > maximum_duration:
@@ -222,6 +242,7 @@ class WorkflowInvoker:
                 f"Workflow invocation [{workflow_invocation.id}] exceeded maximum number of seconds allowed for scheduling [{maximum_duration}], failing."
             )
             workflow_invocation.set_state(model.WorkflowInvocation.states.FAILED)
+            workflow_invocation.fail_loops()
             # All jobs ran successfully, so we can save now
             self.trans.sa_session.add(workflow_invocation)
 
@@ -263,7 +284,12 @@ class WorkflowInvoker:
                     workflow_invocation_step.workflow_step = step
                     workflow_invocation_step.state = "new"
 
-                    workflow_invocation.steps.append(workflow_invocation_step)
+                    if loop_scope:
+                        # Not added to ``steps``, which would load the step records of all rounds.
+                        workflow_invocation_step.loop_round = loop_scope.loop_round
+                    else:
+                        workflow_invocation.steps.append(workflow_invocation_step)
+                    self.progress.record_step_invocation(workflow_invocation_step)
 
                 jobs_scheduled_before_step = self.progress.jobs_scheduled_this_iteration
                 incomplete_or_none = self._invoke_step(workflow_invocation_step)
@@ -283,7 +309,13 @@ class WorkflowInvoker:
                     workflow_invocation_step.state = "scheduled"
             except modules.DelayedWorkflowEvaluation as de:
                 step_delayed = delayed_steps = True
-                self.progress.mark_step_outputs_delayed(step, why=de.why)
+                if de.step_outputs is None:
+                    self.progress.mark_step_outputs_delayed(step, why=de.why)
+                else:
+                    # Steps after this one may use what it has created so far.
+                    self.progress.outputs[step.id] = de.step_outputs
+                    if workflow_invocation_step:
+                        workflow_invocation_step.state = "ready"
                 self.progress.record_delay(de)
             except Exception as e:
                 log_function = log.error
@@ -337,6 +369,10 @@ class WorkflowInvoker:
             state = model.WorkflowInvocation.states.READY
         else:
             state = model.WorkflowInvocation.states.SCHEDULED
+        self.progress.fully_scheduled = state == model.WorkflowInvocation.states.SCHEDULED
+        if loop_scope:
+            # One round of a loop body says nothing about the state of the body's invocation.
+            return self.progress.outputs
         workflow_invocation.set_state(state)
 
         # All jobs ran successfully, so we can save now
@@ -357,7 +393,7 @@ class WorkflowInvoker:
                 self.__check_implicitly_dependent_step(output_id, step.id)
 
     def __check_implicitly_dependent_step(self, output_id: int, step_id: int):
-        step_invocation = self.workflow_invocation.step_invocation_for_step_id(output_id)
+        step_invocation = self.progress.step_invocation_for_step_id(output_id)
 
         # No steps created yet - have to delay evaluation.
         if not step_invocation:
@@ -392,16 +428,19 @@ class WorkflowInvoker:
 
     def _invoke_step(self, invocation_step: WorkflowInvocationStep) -> bool | None:
         assert invocation_step.workflow_step.module
-        incomplete_or_none = invocation_step.workflow_step.module.execute(
-            self.trans,
-            self.progress,
-            invocation_step,
-            use_cached_job=self.progress.use_cached_job,
-        )
+        try:
+            incomplete_or_none = invocation_step.workflow_step.module.execute(
+                self.trans,
+                self.progress,
+                invocation_step,
+                use_cached_job=self.progress.use_cached_job,
+            )
+        finally:
+            self.progress.forget_element_identifiers()
         return incomplete_or_none
 
 
-STEP_OUTPUT_DELAYED = object()
+STEP_OUTPUT_DELAYED = modules.STEP_OUTPUT_DELAYED
 
 
 class ModuleInjector(Protocol):
@@ -439,13 +478,30 @@ class WorkflowProgress:
         replacement_dict: dict[str, str] | None = None,
         subworkflow_collection_info=None,
         when_values=None,
+        loop_scope: LoopScope | None = None,
+        parent: Optional["WorkflowProgress"] = None,
+        expression_workers: ExpressionWorkers | None = None,
     ) -> None:
         self.outputs: dict[int, Any] = {}
+        self.loop_scope = loop_scope
+        # Runs the expressions of a loop, instead of a worker process for each of them.
+        self.expression_worker: ExpressionWorker | None = parent.expression_worker if parent else None
+        # Keeps that worker for the next pass.
+        self.expression_workers: ExpressionWorkers | None = parent.expression_workers if parent else expression_workers
+        # The invocation that the monitor scheduled in this pass.
+        self.scheduled_invocation_id: int | None = parent.scheduled_invocation_id if parent else workflow_invocation.id
+        # Whether only the parent invocation's step can schedule this invocation, and not the monitor.
+        self.scheduled_by_parent: bool = loop_scope is not None or (parent is not None and parent.scheduled_by_parent)
+        # Whether the last pass scheduled all steps.
+        self.fully_scheduled = False
+        self._step_invocations: dict[int, WorkflowInvocationStep] | None = None
+        self._round_values: dict[int, WorkflowInvocationOutputValue] = {}
+        self._identified_datasets: list[model.HistoryDatasetAssociation] = []
         self.tracked_dependencies: set[SchedulingDependency] = set()
         self.untracked_delays: list[str] = []
         self.more_work = False
         self.module_injector = module_injector
-        self.workflow_invocation = workflow_invocation
+        self.workflow_invocation: WorkflowInvocation = workflow_invocation
         self.inputs_by_step_id = inputs_by_step_id
         self.param_map = param_map
         self.jobs_per_scheduling_iteration = jobs_per_scheduling_iteration
@@ -471,27 +527,20 @@ class WorkflowProgress:
     def remaining_steps(
         self,
     ) -> list[tuple["WorkflowStep", WorkflowInvocationStep | None]]:
+        steps = self.workflow_invocation.workflow.steps
+        if self.loop_scope:
+            return self._remaining_steps_of_round(steps, self.loop_scope)
         # Previously computed and persisted step states.
         step_states = self.workflow_invocation.step_states_by_step_id()
-        steps = self.workflow_invocation.workflow.steps
 
         # TODO: Wouldn't a generator be much better here so we don't have to reason about
         # steps we are no where near ready to schedule?
         remaining_steps = []
-        step_invocations_by_id = self.workflow_invocation.step_invocations_by_step_id()
+        step_invocations_by_id = self.step_invocations_by_step_id()
         self.module_injector.inject_all(self.workflow_invocation.workflow, param_map=self.param_map)
         for step in steps:
             step_id = step.id
-            step_args = self.param_map.get(step_id, {})
-            self.module_injector.compute_runtime_state(step, step_args=step_args)
-            if step_id not in step_states:
-                # Can this ever happen?
-                public_message = f"Workflow invocation has no step state for step {step.order_index + 1}"
-                log.error(f"{public_message}. State is known for these step ids: {list(step_states.keys())}.")
-                raise MessageException(public_message)
-            runtime_state = step_states[step_id].value
-            assert step.module
-            step.state = step.module.decode_runtime_state(step, runtime_state)
+            self._prepare_step(step, step_states)
 
             invocation_step = step_invocations_by_id.get(step_id, None)
             if invocation_step and invocation_step.state == "scheduled":
@@ -499,6 +548,97 @@ class WorkflowProgress:
             else:
                 remaining_steps.append((step, invocation_step))
         return remaining_steps
+
+    def _prepare_step(self, step: "WorkflowStep", step_states: dict[int, Any]) -> None:
+        step_id = step.id
+        step_args = self.param_map.get(step_id, {})
+        self.module_injector.compute_runtime_state(step, step_args=step_args)
+        if step_id not in step_states:
+            # Can this ever happen?
+            public_message = f"Workflow invocation has no step state for step {step.order_index + 1}"
+            log.error(f"{public_message}. State is known for these step ids: {list(step_states.keys())}.")
+            raise MessageException(public_message)
+        runtime_state = step_states[step_id].value
+        assert step.module
+        step.state = step.module.decode_runtime_state(step, runtime_state)
+
+    def _remaining_steps_of_round(
+        self, steps: "list[WorkflowStep]", loop_scope: LoopScope
+    ) -> list[tuple["WorkflowStep", WorkflowInvocationStep | None]]:
+        workflow = self.workflow_invocation.workflow
+        # The steps of a loop body have the same state in every round.
+        prepared_for, _ = loop_scope.prepared.get(workflow.id, (None, None))
+        if prepared_for != self.workflow_invocation.id:
+            step_states = self.workflow_invocation.step_states_by_step_id()
+            self.module_injector.inject_all(workflow, param_map=self.param_map)
+            for step in steps:
+                self._prepare_step(step, step_states)
+            # A commit in the middle of the pass expires ``workflow.steps``; the modules are lost with the steps.
+            loop_scope.prepared[workflow.id] = (self.workflow_invocation.id, list(steps))
+        session = self.module_injector.trans.sa_session
+        self._round_values = {
+            value.workflow_step_id: value
+            for value in session.scalars(
+                select(WorkflowInvocationOutputValue).where(
+                    WorkflowInvocationOutputValue.workflow_invocation_id == self.workflow_invocation.id,
+                    WorkflowInvocationOutputValue.loop_round_id == loop_scope.loop_round.id,
+                )
+            )
+        }
+        remaining_steps = []
+        step_invocations_by_id = self.step_invocations_by_step_id()
+        for step in steps:
+            invocation_step = step_invocations_by_id.get(step.id)
+            if invocation_step and invocation_step.state == "scheduled":
+                self._recover_mapping(invocation_step)
+            else:
+                remaining_steps.append((step, invocation_step))
+        return remaining_steps
+
+    def step_invocations_by_step_id(self) -> dict[int, WorkflowInvocationStep]:
+        """Return the step records of the invocation, or of the round of a loop body."""
+        if not self.loop_scope:
+            return self.workflow_invocation.step_invocations_by_step_id()
+        if self._step_invocations is None:
+            statement = (
+                select(WorkflowInvocationStep)
+                .where(
+                    WorkflowInvocationStep.workflow_invocation_id == self.workflow_invocation.id,
+                    WorkflowInvocationStep.loop_round_id == self.loop_scope.loop_round.id,
+                )
+                .options(
+                    selectinload(WorkflowInvocationStep.output_datasets),
+                    selectinload(WorkflowInvocationStep.output_dataset_collections),
+                )
+            )
+            session = self.module_injector.trans.sa_session
+            self._step_invocations = {record.workflow_step_id: record for record in session.scalars(statement)}
+        return self._step_invocations
+
+    def step_invocation_for_step_id(self, step_id: int) -> WorkflowInvocationStep | None:
+        if self.loop_scope:
+            return self.step_invocations_by_step_id().get(step_id)
+        return self.workflow_invocation.step_invocation_for_step_id(step_id)
+
+    def record_step_invocation(self, invocation_step: WorkflowInvocationStep) -> None:
+        if self.loop_scope:
+            self.step_invocations_by_step_id()[invocation_step.workflow_step.id] = invocation_step
+
+    def element_identifier(self, step_id: int) -> str | None:
+        """Return the identifier with which tools see the datasets of a step, in the body of a mapped-over loop.
+
+        As if the tools were mapped over the samples of the loop.
+        """
+        if not self.loop_scope:
+            return None
+        return self.loop_scope.input_identifiers.get(step_id, self.loop_scope.element_identifier)
+
+    def forget_element_identifiers(self) -> None:
+        """Take the identifiers off the datasets again, which other steps see with another one or none."""
+        for hda in self._identified_datasets:
+            if hasattr(hda, "element_identifier"):
+                del hda.element_identifier
+        self._identified_datasets.clear()
 
     def replacement_for_input(
         self,
@@ -542,12 +682,21 @@ class WorkflowProgress:
             # workflow submitted with step parameters populates state directly
             # via populate_module_and_state
             replacement = state_input
-        elif (step_input := step.inputs_by_name.get(prefixed_name)) and step_input.default_value_set:
-            replacement = step_input.default_value
-            if is_data:
-                assert trans.history is not None
-                replacement = raw_to_galaxy(trans.app, trans.history, step_input.default_value)
+        else:
+            replacement = self.replacement_for_step_input_default(trans, step, prefixed_name, is_data=is_data)
         return replacement
+
+    def replacement_for_step_input_default(
+        self, trans: "ProvidesHistoryContext", step: "WorkflowStep", input_name: str | None, is_data: bool
+    ) -> modules.StepInputReplacement:
+        """Return the default set on ``step``'s input ``input_name``, or ``NO_REPLACEMENT``."""
+        step_input = step.inputs_by_name.get(input_name)
+        if not step_input or not step_input.default_value_set:
+            return NO_REPLACEMENT
+        if is_data:
+            assert trans.history is not None
+            return raw_to_galaxy(trans.app, trans.history, step_input.default_value)
+        return step_input.default_value
 
     def replacement_for_connection(
         self,
@@ -573,6 +722,9 @@ class WorkflowProgress:
             raise modules.DelayedWorkflowEvaluation(why=delayed_why, inherited=True)
         try:
             replacement = step_outputs[output_name]
+            if replacement is STEP_OUTPUT_DELAYED:
+                delayed_why = f"output [{output_name}] of step [{output_step_id}] has not been created yet"
+                raise modules.DelayedWorkflowEvaluation(why=delayed_why, inherited=True)
         except KeyError:
             if optional and _is_filtered_tool_output(connection):
                 # The tool's output filter left this output uncreated. An optional
@@ -591,29 +743,13 @@ class WorkflowProgress:
         if isinstance(replacement, MutableMapping) and replacement.get("__class__") == "NoReplacement":
             return NO_REPLACEMENT
         if isinstance(replacement, model.HistoryDatasetCollectionAssociation):
-            if not replacement.collection.populated:
-                if not replacement.waiting_for_elements:
-                    # If we are not waiting for elements, there was some
-                    # problem creating the collection. Collection will never
-                    # be populated.
-                    # We want to be certain of this however, so refresh attribute ...
-                    replacement.collection.expire_populated_state()
-                    # ... and repeat check to avoid race condition
-                    if not replacement.collection.populated:
-                        raise modules.FailWorkflowEvaluation(
-                            why=InvocationFailureCollectionFailed(
-                                reason=FailureReason.collection_failed,
-                                hdca_id=replacement.id,
-                                workflow_step_id=connection.input_step_id,
-                                dependent_workflow_step_id=output_step_id,
-                            )
-                        )
+            modules.wait_for_elements(replacement, connection.input_step_id, output_step_id)
 
-                delayed_why = f"dependent collection [{replacement.id}] not yet populated with datasets"
-                raise modules.DelayedWorkflowEvaluation(
-                    why=delayed_why,
-                    dependencies=unpopulated_collection_dependencies(replacement.collection),
-                )
+        if isinstance(replacement, model.HistoryDatasetAssociation):
+            element_identifier = self.element_identifier(output_step_id)
+            if element_identifier is not None:
+                replacement.element_identifier = element_identifier  # type: ignore[attr-defined]
+                self._identified_datasets.append(replacement)
 
         if isinstance(replacement, model.DatasetCollection):
             raise NotImplementedError
@@ -680,7 +816,7 @@ class WorkflowProgress:
         step = workflow_output.workflow_step
         output_name = workflow_output.output_name
         step_outputs = self.outputs[step.id]
-        if step_outputs is STEP_OUTPUT_DELAYED:
+        if step_outputs is STEP_OUTPUT_DELAYED or step_outputs[output_name] is STEP_OUTPUT_DELAYED:
             delayed_why = f"depends on workflow output [{output_name}] but that output has not been created yet"
             raise modules.DelayedWorkflowEvaluation(why=delayed_why, inherited=True)
         else:
@@ -723,7 +859,8 @@ class WorkflowProgress:
             if output_value is not NO_REPLACEMENT:
                 self.runtime_replacements[step.label] = str(modules.replace_expression_json_dataset(output_value, step))
         invocation = invocation_step.workflow_invocation
-        if not invocation.has_input_for_step(step.id):
+        # In a loop body, the inputs of a round are on the step records of the round's input steps.
+        if not self.loop_scope and not invocation.has_input_for_step(step.id):
             content = outputs.get("output", NO_REPLACEMENT)
             if content is not NO_REPLACEMENT:
                 log.debug("Adding input for step %s: %s", step.id, content)
@@ -743,13 +880,18 @@ class WorkflowProgress:
         self, invocation_step: WorkflowInvocationStep, outputs: dict[str, Any], already_persisted: bool = False
     ) -> None:
         step = invocation_step.workflow_step
-        if invocation_step.output_value:
-            outputs[invocation_step.output_value.workflow_output.output_name] = invocation_step.output_value.value
+        output_value = self._round_values.get(step.id) if self.loop_scope else invocation_step.output_value
+        if output_value:
+            assert output_value.workflow_output and output_value.workflow_output.output_name
+            outputs[output_value.workflow_output.output_name] = output_value.value
         self.outputs[step.id] = outputs
         if not already_persisted:
             for output_name, output_object in outputs.items():
                 if hasattr(output_object, "history_content_type"):
                     invocation_step.add_output(output_name, output_object)
+                    if self.loop_scope and self.loop_scope.element_identifier is not None and not step.is_input_type:
+                        # As the elements of a mapped-over step.
+                        output_object.visible = False
             for workflow_output in step.workflow_outputs:
                 assert workflow_output.output_name
                 output_name = workflow_output.output_name
@@ -771,9 +913,39 @@ class WorkflowProgress:
                     output=output,
                 )
 
+    def add_step_outputs(self, invocation_step: WorkflowInvocationStep, outputs: dict[str, Any]) -> None:
+        """Record outputs of a step that creates its outputs at different times."""
+        step = invocation_step.workflow_step
+        for output_name, output_object in outputs.items():
+            if hasattr(output_object, "history_content_type"):
+                invocation_step.add_output(output_name, output_object)
+        for workflow_output in step.workflow_outputs:
+            if workflow_output.output_name in outputs and not self._has_output_value(workflow_output):
+                self._record_workflow_output(step, workflow_output, outputs[workflow_output.output_name])
+
+    def _has_output_value(self, workflow_output: "WorkflowOutput") -> bool:
+        statement = select(WorkflowInvocationOutputValue.id).where(
+            WorkflowInvocationOutputValue.workflow_invocation_id == self.workflow_invocation.id,
+            WorkflowInvocationOutputValue.workflow_output_id == workflow_output.id,
+            WorkflowInvocationOutputValue.loop_round_id == (self.loop_scope.loop_round.id if self.loop_scope else None),
+        )
+        return self.module_injector.trans.sa_session.scalar(statement.limit(1)) is not None
+
     def _record_workflow_output(self, step: "WorkflowStep", workflow_output: "WorkflowOutput", output: Any) -> None:
         if output is NO_REPLACEMENT:
             output = {"__class__": "NoReplacement"}
+        if self.loop_scope:
+            # Datasets and collections are on the step record; the invocation's outputs are those of the loop.
+            if not hasattr(output, "history_content_type"):
+                output_value = WorkflowInvocationOutputValue(
+                    workflow_invocation_id=self.workflow_invocation.id,
+                    workflow_step_id=step.id,
+                    workflow_output_id=workflow_output.id,
+                    loop_round_id=self.loop_scope.loop_round.id,
+                    value=output,
+                )
+                self.module_injector.trans.sa_session.add(output_value)
+            return
         self.workflow_invocation.add_output(workflow_output, step, output)
 
     def mark_step_outputs_delayed(self, step: "WorkflowStep", why: str | None = None) -> None:
@@ -801,7 +973,7 @@ class WorkflowProgress:
             return
 
         # Check if step already executed - if so, skip pre-population
-        step_invocations = self.workflow_invocation.step_invocations_by_step_id()
+        step_invocations = self.step_invocations_by_step_id()
         if step.id in step_invocations:
             invocation_step = step_invocations[step.id]
             if invocation_step.state == "scheduled":
@@ -829,10 +1001,25 @@ class WorkflowProgress:
         use_cached_job: bool = False,
         subworkflow_collection_info=None,
         when_values=None,
+        value_from_values: dict[str | None, Any] | None = None,
     ) -> WorkflowInvoker:
         subworkflow_invocation = self._subworkflow_invocation(step)
         subworkflow_invocation.handler = self.workflow_invocation.handler
-        subworkflow_invocation.scheduler = self.workflow_invocation.scheduler
+        # The monitor would schedule the invocation without its round, or without what it is mapped over,
+        # and a loop would then run other samples.
+        scheduled_by_parent = self.scheduled_by_parent or bool(
+            subworkflow_collection_info and step.subworkflow and workflow_has_loop(step.subworkflow)
+        )
+        loop_scope = self.loop_scope
+        if loop_scope:
+            identifiers = {
+                connection.input_subworkflow_step_id: self.element_identifier(connection.output_step_id)
+                for connection in step.input_connections
+                if connection.input_subworkflow_step_id is not None
+            }
+            loop_scope = replace(loop_scope, input_identifiers=identifiers)
+        if not scheduled_by_parent:
+            subworkflow_invocation.scheduler = self.workflow_invocation.scheduler
         workflow_run_config = workflow_request_to_run_config(subworkflow_invocation, use_cached_job)
         subworkflow_progress = self.subworkflow_progress(
             subworkflow_invocation,
@@ -840,7 +1027,10 @@ class WorkflowProgress:
             workflow_run_config.param_map,
             subworkflow_collection_info=subworkflow_collection_info,
             when_values=when_values,
+            value_from_values=value_from_values,
+            loop_scope=loop_scope,
         )
+        subworkflow_progress.scheduled_by_parent = scheduled_by_parent
         subworkflow_invocation = subworkflow_progress.workflow_invocation
         return WorkflowInvoker(
             trans,
@@ -856,7 +1046,16 @@ class WorkflowProgress:
         param_map: dict,
         subworkflow_collection_info=None,
         when_values=None,
+        input_overrides: dict[int, Any] | None = None,
+        value_from_values: dict[str | None, Any] | None = None,
+        loop_scope: LoopScope | None = None,
+        jobs_per_scheduling_iteration: int = -1,
     ) -> "WorkflowProgress":
+        """Build the progress of ``step``'s subworkflow.
+
+        ``value_from_values`` holds the results of ``step``'s input ``value_from`` expressions by
+        input name; they replace what the matching subworkflow inputs would otherwise receive.
+        """
         subworkflow = subworkflow_invocation.workflow
         if disconnected_input_steps := modules.disconnected_required_subworkflow_inputs(step, subworkflow):
             raise modules.FailWorkflowEvaluation(
@@ -869,6 +1068,9 @@ class WorkflowProgress:
         subworkflow_inputs = {}
         for input_subworkflow_step in subworkflow.input_steps:
             subworkflow_step_id = input_subworkflow_step.id
+            if input_overrides and subworkflow_step_id in input_overrides:
+                subworkflow_inputs[subworkflow_step_id] = input_overrides[subworkflow_step_id]
+                continue
             input_connections = step.input_connections
             for input_connection in input_connections:
                 if input_connection.input_subworkflow_step_id == subworkflow_step_id:
@@ -885,16 +1087,90 @@ class WorkflowProgress:
                         modules.replace_expression_json_dataset(replacement, step)
                     subworkflow_inputs[subworkflow_step_id] = replacement
                     break
+            else:
+                default = modules.subworkflow_input_default(step, input_subworkflow_step)
+                if default is not NO_REPLACEMENT:
+                    subworkflow_inputs[subworkflow_step_id] = default
+            if value_from_values and input_subworkflow_step.label in value_from_values:
+                subworkflow_inputs[subworkflow_step_id] = value_from_values[input_subworkflow_step.label]
 
         return WorkflowProgress(
             subworkflow_invocation,
             subworkflow_inputs,
             self.module_injector,
             param_map=param_map,
+            jobs_per_scheduling_iteration=jobs_per_scheduling_iteration,
             use_cached_job=self.use_cached_job,
             replacement_dict=self.replacement_dict,
             subworkflow_collection_info=subworkflow_collection_info,
             when_values=when_values,
+            loop_scope=loop_scope,
+            parent=self,
+        )
+
+    def execute_loop(
+        self,
+        trans: "WorkRequestContext",
+        invocation_step: WorkflowInvocationStep,
+        collection_info: "MatchingCollections | None",
+        body_inputs: "list[modules.InputDescription]",
+        use_cached_job: bool = False,
+    ) -> None:
+        loop_run = LoopRun(trans, self, invocation_step, collection_info, body_inputs, use_cached_job=use_cached_job)
+        if self.expression_worker:
+            loop_run.run()
+            return
+        # One worker for the loops of the invocation that the monitor scheduled and the subworkflows inside
+        # them: their expressions are all those of one workflow, run for one user.
+        with (
+            self.expression_workers.lease(self.scheduled_invocation_id)
+            if self.expression_workers
+            else contextlib.closing(ExpressionWorker())
+        ) as self.expression_worker:
+            try:
+                loop_run.run()
+            finally:
+                self.expression_worker = None
+
+    def loop_round_invoker(
+        self,
+        trans: "WorkRequestContext",
+        step: "WorkflowStep",
+        subworkflow_invocation: WorkflowInvocation,
+        loop_scope: LoopScope,
+        input_overrides: dict[int, Any],
+        when_values: list[bool | None] | None,
+        use_cached_job: bool = False,
+    ) -> WorkflowInvoker:
+        """Return the invoker of one round of a loop step."""
+        workflow_run_config = workflow_request_to_run_config(subworkflow_invocation, use_cached_job)
+        remaining_jobs = self.maximum_jobs_to_schedule_or_none
+        progress = self.subworkflow_progress(
+            subworkflow_invocation,
+            step,
+            workflow_run_config.param_map,
+            when_values=when_values,
+            input_overrides=input_overrides,
+            loop_scope=loop_scope,
+            jobs_per_scheduling_iteration=-1 if remaining_jobs is None else remaining_jobs,
+        )
+        return WorkflowInvoker(
+            trans,
+            workflow=subworkflow_invocation.workflow,
+            workflow_run_config=workflow_run_config,
+            progress=progress,
+        )
+
+    def invocation_stopping(self, trans: "WorkRequestContext") -> bool:
+        # Cancelling only sets the state; read it again so a cancel that arrived during
+        # this scheduling pass is seen before another round is created.
+        state = trans.sa_session.scalar(
+            select(WorkflowInvocation.state).where(WorkflowInvocation.id == self.scheduled_invocation_id)
+        )
+        return state in (
+            WorkflowInvocation.states.CANCELLING,
+            WorkflowInvocation.states.CANCELLED,
+            WorkflowInvocation.states.FAILED,
         )
 
     def raw_to_galaxy(self, value: dict):

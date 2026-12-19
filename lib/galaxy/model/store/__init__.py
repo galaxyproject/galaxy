@@ -31,7 +31,10 @@ from typing import (
     TYPE_CHECKING,
     Union,
 )
-from uuid import UUID
+from uuid import (
+    UUID,
+    uuid4,
+)
 
 from bdbag import bdbag_api as bdb
 from boltons.iterutils import remap
@@ -1325,6 +1328,7 @@ class ModelImportStore(metaclass=abc.ABCMeta):
             object_import_tracker.workflows_by_key[workflow_key] = workflow
 
         invocations_attrs = self.invocations_properties()
+        step_loop_rounds: list[tuple[model.WorkflowInvocationStep, str]] = []
         for invocation_attrs in invocations_attrs:
             assert not self.import_options.allow_edit
             imported_invocation = model.WorkflowInvocation()
@@ -1358,6 +1362,8 @@ class ModelImportStore(metaclass=abc.ABCMeta):
 
                 # TODO: ensure terminal...
                 imported_invocation_step.state = step_attrs["state"]
+                if step_attrs.get("loop_round"):
+                    step_loop_rounds.append((imported_invocation_step, step_attrs["loop_round"]))
 
                 if "job" in step_attrs:
                     job = object_import_tracker.jobs_by_key[step_attrs["job"][object_key]]
@@ -1531,6 +1537,53 @@ class ModelImportStore(metaclass=abc.ABCMeta):
                 assoc.subworkflow_invocation_id = subworkflow_invocation.id
                 assoc.workflow_step = workflow_step
                 self._session_add(assoc)
+        self._import_loop_rounds(invocations_attrs, object_import_tracker, step_loop_rounds)
+
+    def _import_loop_rounds(
+        self,
+        invocations_attrs: list[dict[str, Any]],
+        object_import_tracker: "ObjectImportTracker",
+        step_loop_rounds: list[tuple[model.WorkflowInvocationStep, str]],
+    ) -> None:
+        rounds: dict[str, model.WorkflowInvocationLoopRound] = {}
+        parents: list[tuple[model.WorkflowInvocationLoopRound, str]] = []
+        archived = {
+            round_attrs["uuid"]
+            for invocation_attrs in invocations_attrs
+            for round_attrs in invocation_attrs.get("loop_rounds", [])
+        }
+        for invocation_attrs in invocations_attrs:
+            invocation = object_import_tracker.invocations_by_key.get(invocation_attrs[self.object_key])
+            if invocation is None:
+                continue
+            lone_samples: dict[tuple[str, int], int] = {}
+            for round_attrs in invocation_attrs.get("loop_rounds", []):
+                element_index = round_attrs["element_index"]
+                parent_uuid = round_attrs["parent_round"]
+                if parent_uuid and parent_uuid not in archived:
+                    # The body of an inner loop alone: what ran in different rounds of the outer loop
+                    # becomes different samples, as round numbers are unique per sample.
+                    element_index = lone_samples.setdefault((parent_uuid, element_index), len(lone_samples))
+                    parent_uuid = None
+                loop_round = model.WorkflowInvocationLoopRound(
+                    uuid=uuid4(),
+                    element_index=element_index,
+                    element_identifiers=round_attrs["element_identifiers"],
+                    iteration=round_attrs["iteration"],
+                    state=round_attrs["state"],
+                    loop_outcome=round_attrs["loop_outcome"],
+                    # References in it are for scheduling, which an imported invocation is past.
+                    inputs=None,
+                )
+                loop_round.workflow_invocation = invocation
+                self._session_add(loop_round)
+                rounds[round_attrs["uuid"]] = loop_round
+                if parent_uuid:
+                    parents.append((loop_round, parent_uuid))
+        for loop_round, parent_uuid in parents:
+            loop_round.parent_round = rounds[parent_uuid]
+        for imported_step, round_uuid in step_loop_rounds:
+            imported_step.loop_round = rounds.get(round_uuid)
 
     def _import_jobs(self, object_import_tracker: "ObjectImportTracker", history: model.History | None) -> None:
         self._flush()

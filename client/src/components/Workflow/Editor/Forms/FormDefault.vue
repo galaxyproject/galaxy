@@ -55,9 +55,16 @@
                 :workflow-id="workflowId"
                 @onAttemptRefactor="(actions: unknown) => emit('onAttemptRefactor', actions)" />
             <FormConditional
-                v-if="isSubworkflow"
+                v-if="isSubworkflow && !(loopsEnabled && step.loop)"
                 :step="step"
                 @onUpdateStep="(id: number, step: Partial<Step>) => emit('onUpdateStep', id, step)" />
+            <FormLoop
+                v-if="isSubworkflow && loopsEnabled"
+                :step="step"
+                @onUpdateStep="(id: number, step: Partial<Step>) => emit('onUpdateStep', id, step)"
+                @onSetLoopSetting="
+                    (id: number, key: 'when' | 'loop', value: unknown) => emit('onSetLoopSetting', id, key, value)
+                " />
             <FormPickValue
                 v-if="type == 'pick_value'"
                 :step="step"
@@ -98,6 +105,7 @@ import { computed, ref, toRef, watch } from "vue";
 
 import type { DatatypesMapperModel } from "@/components/Datatypes/model";
 import WorkflowIcons from "@/components/Workflow/icons";
+import { useConfig } from "@/composables/config";
 import { useWorkflowStores } from "@/composables/workflowStores";
 import { useRefreshFromStore } from "@/stores/refreshFromStore";
 import type { Step } from "@/stores/workflowStepStore";
@@ -108,6 +116,7 @@ import { useUniqueLabelError } from "../composables/useUniqueLabelError";
 import { defaultFileLocation, withDefaultFileLocation } from "../modules/defaultFile";
 
 import FormConditional from "./FormConditional.vue";
+import FormLoop from "./FormLoop.vue";
 import FormSubworkflowReplace from "./FormSubworkflowReplace.vue";
 import FormSubworkflowVersion from "./FormSubworkflowVersion.vue";
 import GButton from "@/components/BaseComponents/GButton.vue";
@@ -129,6 +138,7 @@ const emit = defineEmits([
     "onEditSubworkflow",
     "onSetData",
     "onUpdateStep",
+    "onSetLoopSetting",
     "onChangePostJobActions",
 ]);
 const stepRef = toRef(props, "step");
@@ -153,6 +163,9 @@ function onDefaultLocation(value: unknown) {
     // Lazy action: consecutive keystrokes merge into one undo entry.
     setInputDefaults(props.step, withDefaultFileLocation(props.step.in, String(value ?? "")));
 }
+
+const { config } = useConfig();
+const loopsEnabled = computed(() => Boolean(config.value?.enable_beta_workflow_loop));
 
 function onAnnotation(newAnnotation: string) {
     emit("onAnnotation", stepId.value, newAnnotation);

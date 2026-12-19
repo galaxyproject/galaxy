@@ -46,6 +46,7 @@ from galaxy.tools.parameters.basic import (
 )
 from galaxy.tools.parameters.meta import expand_workflow_inputs
 from galaxy.tools.parameters.workflow_utils import NO_REPLACEMENT
+from galaxy.workflow.loop import validate_workflow_loops
 from galaxy.workflow.modules import (
     disconnected_required_subworkflow_inputs,
     disconnected_subworkflow_inputs_message,
@@ -370,6 +371,7 @@ def build_workflow_run_configs(
     if workflow.has_cycles:
         raise exceptions.MessageException("Workflow cannot be run because it contains cycles")
     _validate_subworkflow_input_connections(workflow)
+    validate_workflow_loops(workflow, app.config.enable_beta_workflow_loop)
 
     if "step_parameters" in payload and "parameters" in payload:
         raise exceptions.RequestParameterInvalidException(
