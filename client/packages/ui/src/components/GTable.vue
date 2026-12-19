@@ -1073,8 +1073,8 @@ $breakpoint-xl: 1200px;
             }
         }
 
-        .g-table-select-column,
-        .g-table-actions-column {
+        td.g-table-select-column,
+        td.g-table-actions-column {
             display: flex;
             width: 100%;
             justify-content: center;

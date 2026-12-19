@@ -368,6 +368,7 @@ onMounted(() => {
             <GTable
                 id="dataset-table"
                 striped
+                stacked="sm"
                 selectable
                 show-select-all
                 no-sort-reset
@@ -456,11 +457,25 @@ onMounted(() => {
             hide-deleted
             title="Copy selected datasets to history"
             selection-instruction="Click a history to copy selected datasets"
-            @selectHistory="onBulkCopy" />
+            @select-history="onBulkCopy" />
     </div>
 </template>
 
 <style scoped lang="scss">
+@import "@/style/scss/_breakpoints.scss";
+
+// On a phone the list scrolls with the page instead of in a window under the heading and search.
+@include compact-viewport {
+    .dataset-list-container {
+        height: auto !important;
+
+        .dataset-list-content {
+            flex: none;
+            overflow: visible !important;
+        }
+    }
+}
+
 .dataset-list-container {
     display: flex;
     flex-direction: column;
