@@ -1,0 +1,25 @@
+// Touch targets of the controls that are not base components: at least 24px on a compact viewport
+// (WCAG 2.2, 2.5.8). The base components bring their own, see packages/ui/src/styles/_touch-target.scss.
+//
+// The class is matched as an attribute on purpose: several plain elements @extend .btn, and they
+// include buttons that have no size until they are hovered or focused.
+@include compact-viewport {
+    [class~="btn"],
+    [class~="page-link"] {
+        min-width: 24px;
+        min-height: 24px;
+    }
+
+    a[class~="badge"] {
+        display: inline-flex;
+        gap: 0.25em;
+        align-items: center;
+        min-height: 24px;
+    }
+
+    // Small print is 80% of the text around it, which is under 12px in a badge or a caption.
+    small,
+    [class~="small"] {
+        font-size: max(0.75rem, 80%);
+    }
+}

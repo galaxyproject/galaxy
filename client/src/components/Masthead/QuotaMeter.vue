@@ -148,6 +148,15 @@ const variant = computed(() => {
         & > span.quota-text-danger {
             color: var(--color-danger-foreground);
         }
+
+        // the meter is a link: on a compact viewport it is as tall as the minimum touch target
+        @include compact-viewport {
+            height: 24px;
+
+            & > * {
+                line-height: 24px;
+            }
+        }
     }
     :deep(a) {
         &:focus-visible {
