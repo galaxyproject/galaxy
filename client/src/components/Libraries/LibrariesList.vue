@@ -63,6 +63,7 @@
             striped
             hover
             show-empty
+            stacked="sm"
             :fields="fields"
             :items="librariesList"
             :sort-by="sortBy"

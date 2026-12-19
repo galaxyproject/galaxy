@@ -17,6 +17,8 @@
         padding: 0.5rem;
         min-height: unset;
         white-space: normal;
+        // names without spaces, such as file names, wrap as well instead of widening the list
+        overflow-wrap: anywhere;
         font-size: $font-size-base;
 
         &::after {
