@@ -3163,12 +3163,41 @@ OFF_LIST = _valid_tool().model_copy(update={"container": "ubuntu:latest"})
 # Unterminated at line 1, column 7; it still passes the schema.
 BAD_COMMAND = 'echo "$(inputs.message" > out.txt'
 RECOMMENDED_IMAGE = "quay.io/biocontainers/samtools:1.17--h00cdaf9_0"
+# A model call that fails outright: refused by the provider, or never answered.
+FAILED_MODEL_CALLS = [
+    pytest.param(ModelHTTPError(status_code=400, model_name="gpt-4o"), id="refused"),
+    pytest.param(ModelAPIError("gpt-4o", "no answer from the model"), id="unreachable"),
+]
 
 
 def _mock_run_result(tool: UserToolSource) -> mock.Mock:
     result = mock.Mock()
     result.output = tool
     return result
+
+
+def _answers(*parts: TextPart | ToolCallPart) -> FunctionModel:
+    """A model that gives these answers in turn, so pydantic-ai's own output handling reads them."""
+    queue = list(parts)
+
+    def model_fn(messages, info):
+        return ModelResponse(parts=[queue.pop(0)])
+
+    return FunctionModel(model_fn)
+
+
+def _tool_call(tool: UserToolSource) -> ToolCallPart:
+    args = tool.model_dump(by_alias=True, exclude_none=True)
+    args.pop("tests", None)
+    return ToolCallPart(tool_name="final_result", args=json.dumps(args))
+
+
+# Answers with no tool to read back. pydantic-ai turns each into a schema failure, not an empty output.
+NO_TOOL_ANSWERS = [
+    pytest.param(TextPart(content="You could write the tool like this."), id="prose"),
+    pytest.param(ToolCallPart(tool_name="final_result", args='{"class": "GalaxyUserTool", "id": "ec'), id="truncated"),
+    pytest.param(ToolCallPart(tool_name="final_result", args="{}"), id="empty"),
+]
 
 
 class _RecordingRecommender:
@@ -3885,6 +3914,52 @@ class TestCustomToolAgentReflection:
         assert yaml.safe_load(response.metadata["rejected_tool_yaml"])["shell_command"] == BAD_COMMAND
         assert "tool_yaml" not in response.metadata
 
+    async def _process_with_a_retry_that_writes_no_tool(self, retry: mock.Mock | Exception):
+        """A first draft with a broken command, then a retry that leaves nothing to put in its place."""
+        agent = CustomToolAgent(self._restricted())
+        broken = _valid_tool().model_copy(update={"shell_command": BAD_COMMAND})
+        with mock.patch.object(agent.agent, "run", side_effect=[_mock_run_result(broken), retry]) as mock_run:
+            response = await agent.process("Create a tool")
+        assert mock_run.call_count == 2
+        return response
+
+    @staticmethod
+    def _assert_the_first_draft_came_back(response):
+        assert response.metadata["error"] == "validation_failed"
+        assert response.metadata["attempts"] == 2
+        (error,) = response.metadata["validation_errors"]
+        assert "Unterminated expression in tool shell_command at line 1, column 7" in error
+        assert yaml.safe_load(response.metadata["rejected_tool_yaml"])["shell_command"] == BAD_COMMAND
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "retry", [pytest.param(mock.Mock(output="prose, not a tool"), id="prose"), *FAILED_MODEL_CALLS]
+    )
+    async def test_generate_keeps_the_first_draft_when_the_retry_writes_no_tool(self, retry):
+        response = await self._process_with_a_retry_that_writes_no_tool(retry)
+        self._assert_the_first_draft_came_back(response)
+
+    @pytest.mark.asyncio
+    async def test_generate_keeps_what_the_schema_refused_when_the_retry_writes_no_tool(self):
+        # There is no tool to hand back, but the first answer's problems still say more than "no tool".
+        agent = CustomToolAgent(self._restricted())
+        results = [_producer_validation_failure(), mock.Mock(output="prose, not a tool")]
+        with mock.patch.object(agent.agent, "run", side_effect=results):
+            with mock.patch("galaxy.agents.custom_tool._invalid_attempt_yaml", return_value="id: Bad-ID-Caps\n"):
+                response = await agent.process("Create a tool")
+        assert response.metadata["error"] == "validation_failed"
+        assert response.metadata["validation_errors"]
+        assert response.metadata["rejected_tool_yaml"] == "id: Bad-ID-Caps\n"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("answer", NO_TOOL_ANSWERS)
+    async def test_generate_keeps_the_first_draft_when_the_model_answers_the_retry_with_no_tool(self, answer):
+        agent = CustomToolAgent(self._restricted())
+        broken = _valid_tool().model_copy(update={"shell_command": BAD_COMMAND})
+        with agent.agent.override(model=_answers(_tool_call(broken), answer)):
+            response = await agent.process("Create a tool")
+        self._assert_the_first_draft_came_back(response)
+
     @pytest.mark.asyncio
     async def test_generate_hands_back_the_first_draft_when_the_retry_is_off(self):
         self.mock_config.inference_services = {"custom_tool": {"validator_retry_enabled": False}}
@@ -4061,13 +4136,7 @@ class TestCustomToolAgentReflection:
         assert yaml.safe_load(response.metadata["rejected_tool_yaml"])["container"] == "ubuntu:latest"
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize(
-        "failed_call",
-        [
-            pytest.param(ModelHTTPError(status_code=400, model_name="gpt-4o"), id="refused"),
-            pytest.param(ModelAPIError("gpt-4o", "no answer from the model"), id="unreachable"),
-        ],
-    )
+    @pytest.mark.parametrize("failed_call", FAILED_MODEL_CALLS)
     async def test_generate_keeps_the_off_list_draft_when_that_retry_fails(self, failed_call):
         # The first call's draft and its problem are what there is to report.
         mock_run, response = await self._process_with_no_image_recommended(OFF_LIST, failed_call)
