@@ -411,13 +411,16 @@ class PSAAuthnz(IdentityProvider):
             )
             refreshed = self._refresh_due(locked_token)
             if refreshed:
-                self._refresh_provider_token(trans, locked_token)
+                try:
+                    self._refresh_provider_token(trans, locked_token)
+                except SQLAlchemyError:
+                    raise
+                except Exception:
+                    sa_session.commit()
+                    raise
             sa_session.commit()
         except SQLAlchemyError:
             sa_session.rollback()
-            raise
-        except Exception:
-            sa_session.commit()
             raise
         return refreshed
 

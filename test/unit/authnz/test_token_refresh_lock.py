@@ -115,9 +115,10 @@ def test_refresh_releases_row_after_provider_failure(psa_authnz, engine, sa_sess
         assert session.get(model.UserAuthnzToken, token_id).user.username == f"kept-{token_id}"
 
 
-def test_refresh_rolls_back_when_commit_fails(psa_authnz, engine, sa_session, token_id):
+@pytest.mark.parametrize("provider_error", [None, HTTPError("unavailable")])
+def test_refresh_rolls_back_when_commit_fails(psa_authnz, engine, sa_session, token_id, provider_error):
     token = sa_session.get(model.UserAuthnzToken, token_id)
-    with patch.object(model.UserAuthnzToken, "refresh_token", autospec=True):
+    with patch.object(model.UserAuthnzToken, "refresh_token", autospec=True, side_effect=provider_error):
         with patch.object(sa_session(), "commit", side_effect=SQLAlchemyError("commit failed")):
             with pytest.raises(SQLAlchemyError):
                 psa_authnz.refresh(make_trans(sa_session), token)
