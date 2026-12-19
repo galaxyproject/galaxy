@@ -1,11 +1,7 @@
 """Advisory codes Galaxy generates from site policy and mismatches."""
 
 from string import Formatter
-from typing import (
-    Any,
-    Dict,
-    Optional,
-)
+from typing import Any
 
 from .model import CodeEntry
 
@@ -13,7 +9,7 @@ REPRODUCIBILITY_ABOVE_CAP = "reproducibility_above_cap"
 DEPENDENCY_CHANGES_DISABLED = "dependency_changes_disabled"
 REVISION_MISMATCH = "revision_mismatch"
 
-GENERATED_CODES: Dict[str, CodeEntry] = {
+GENERATED_CODES: dict[str, CodeEntry] = {
     REPRODUCIBILITY_ABOVE_CAP: CodeEntry(
         level="must_fix",
         actions=["enable_policy"],
@@ -41,12 +37,12 @@ GENERATED_CODES: Dict[str, CodeEntry] = {
 }
 
 
-class _Placeholders(Dict[str, Any]):
+class _Placeholders(dict[str, Any]):
     def __missing__(self, key: str) -> str:
         return "{" + key + "}"
 
 
-def render_message(template: str, **values: Optional[str]) -> str:
+def render_message(template: str, **values: str | None) -> str:
     """Fill ``{fixed_in}``-style placeholders, leaving unknown or empty ones as written."""
     placeholders = _Placeholders({k: v for k, v in values.items() if v is not None})
     try:

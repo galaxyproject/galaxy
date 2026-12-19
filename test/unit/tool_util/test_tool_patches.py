@@ -12,15 +12,11 @@ import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
+from types import UnionType
 from typing import (
     Any,
-    Dict,
     get_args,
     get_origin,
-    List,
-    Optional,
-    Set,
-    Tuple,
     Union,
 )
 
@@ -138,15 +134,15 @@ echo $label >> '$output1'
 """
 
 
-def text_op(old: str, new: str, path: str = "command", occurrences: Any = 1, **meta: Any) -> Dict[str, Any]:
+def text_op(old: str, new: str, path: str = "command", occurrences: Any = 1, **meta: Any) -> dict[str, Any]:
     return {"replace_text": {"path": path, "old": old, "new": new, "occurrences": occurrences}, **meta}
 
 
 QUOTE_LABEL = text_op("echo $label >>", "echo '$label' >>")
 
 
-def security_doc(*ops: Dict[str, Any], **fields: Any) -> Dict[str, Any]:
-    doc: Dict[str, Any] = {
+def security_doc(*ops: dict[str, Any], **fields: Any) -> dict[str, Any]:
+    doc: dict[str, Any] = {
         "format_version": 1,
         "kind": "security",
         "upstream": [UPSTREAM],
@@ -158,8 +154,8 @@ def security_doc(*ops: Dict[str, Any], **fields: Any) -> Dict[str, Any]:
     return {k: v for k, v in doc.items() if v is not None}
 
 
-def compat_doc(*ops: Dict[str, Any], **fields: Any) -> Dict[str, Any]:
-    doc: Dict[str, Any] = {
+def compat_doc(*ops: dict[str, Any], **fields: Any) -> dict[str, Any]:
+    doc: dict[str, Any] = {
         "format_version": 1,
         "kind": "compat",
         "needed_from": "26.1",
@@ -184,8 +180,8 @@ NE_OP = text_op("#if $a <> 1", "#if $a != 1")
 PY2TO3_DOC = "Python 2 Cheetah code is written as Python 3; every job renders the same command."
 
 
-def python2to3_doc(*ops: Dict[str, Any], **fields: Any) -> Dict[str, Any]:
-    doc: Dict[str, Any] = {
+def python2to3_doc(*ops: dict[str, Any], **fields: Any) -> dict[str, Any]:
+    doc: dict[str, Any] = {
         "format_version": 1,
         "kind": "python2to3",
         "upstream": [],
@@ -197,7 +193,7 @@ def python2to3_doc(*ops: Dict[str, Any], **fields: Any) -> Dict[str, Any]:
     return {k: v for k, v in doc.items() if v is not None}
 
 
-def mixed_python2to3_doc(*ops: Dict[str, Any], **fields: Any) -> Dict[str, Any]:
+def mixed_python2to3_doc(*ops: dict[str, Any], **fields: Any) -> dict[str, Any]:
     """Security ops (QUOTE_LABEL unless given) plus python2to3 ops, as a mixed file."""
     return security_doc(
         *ops,
@@ -215,12 +211,12 @@ def write_tool(path: Path, content: str = PROBE_TOOL) -> XmlToolSource:
     return tool_source
 
 
-def command_text(command: Optional[str]) -> str:
+def command_text(command: str | None) -> str:
     assert command is not None
     return command
 
 
-def run(tool_source: XmlToolSource, *ops: Dict[str, Any]) -> UnitResult:
+def run(tool_source: XmlToolSource, *ops: dict[str, Any]) -> UnitResult:
     return evaluate_unit(tool_source.xml_tree, [PatchOp.model_validate(op).body for op in ops])
 
 
@@ -232,13 +228,13 @@ def probe(tmp_path: Path) -> XmlToolSource:
 # --- model / load-time lint ---
 
 # The collection's own metadata, which Galaxy accepts and ignores.
-UPSTREAM_PROVENANCE: Dict[str, Any] = {
+UPSTREAM_PROVENANCE: dict[str, Any] = {
     "merge_state": "mismatch",
     "subset": True,
     "dropped": "the test changes",
     "variant": "quotes the label instead of validating it",
 }
-UPSTREAM_PROVENANCE_CASES: Dict[str, Dict[str, Any]] = {
+UPSTREAM_PROVENANCE_CASES: dict[str, dict[str, Any]] = {
     "merge_state_applied": {"merge_state": "applied"},
     "merge_state_mismatch": {"merge_state": "mismatch"},
     "dropped": {"dropped": "the test changes"},
@@ -442,7 +438,7 @@ PROVENANCE = {"authored_against": {"repo": "owner1/tools", "commit": "0123456"},
         ),
     ],
 )
-def test_invalid_patch_files_are_rejected(doc: Dict[str, Any]) -> None:
+def test_invalid_patch_files_are_rejected(doc: dict[str, Any]) -> None:
     with pytest.raises(ValidationError):
         PatchFile.model_validate(doc)
 
@@ -524,7 +520,7 @@ def test_invalid_patch_files_are_rejected(doc: Dict[str, Any]) -> None:
         ),
     ],
 )
-def test_invalid_metadata_is_dropped_and_named(fields: Dict[str, Any], dropped: List[str]) -> None:
+def test_invalid_metadata_is_dropped_and_named(fields: dict[str, Any], dropped: list[str]) -> None:
     doc = security_doc(QUOTE_LABEL, **fields)
     patch = PatchFile.model_validate(doc)
     assert patch.dropped == dropped
@@ -553,7 +549,7 @@ def test_invalid_metadata_beside_an_invalid_op_still_rejects_the_file() -> None:
         PatchFile.model_validate(doc)
 
 
-def fragment_docs(fragment: str) -> Dict[str, Tuple[str, Dict[str, Any]]]:
+def fragment_docs(fragment: str) -> dict[str, tuple[str, dict[str, Any]]]:
     """``fragment`` in each fragment field of an op, with the field's name."""
     other = "<help>Other help.</help>"
     return {
@@ -641,7 +637,7 @@ def test_predefined_entities_in_command_text_apply(probe: XmlToolSource) -> None
 
 
 REVIEW_FINDING_ADVISORY = {**ADVISORY, "fixed_in": "none", "action": "info", "code": "review_finding"}
-ADVISORY_ONLY_NO_UPSTREAM: Dict[str, Any] = {
+ADVISORY_ONLY_NO_UPSTREAM: dict[str, Any] = {
     "ops": None,
     "reproducibility": None,
     "reproducibility_doc": None,
@@ -678,7 +674,7 @@ OPS_AND_REVIEW_FINDING = security_doc(QUOTE_LABEL, upstream=[], advisory=REVIEW_
         ),
     ],
 )
-def test_security_files_load_without_a_security_upstream_entry(doc: Dict[str, Any]) -> None:
+def test_security_files_load_without_a_security_upstream_entry(doc: dict[str, Any]) -> None:
     PatchFile.model_validate(doc)
 
 
@@ -715,7 +711,7 @@ MIXED_SECURITY_AND_COMPAT = security_doc(
 )
 
 
-def without(body: Dict[str, Any], *keys: str) -> Dict[str, Any]:
+def without(body: dict[str, Any], *keys: str) -> dict[str, Any]:
     return {k: v for k, v in body.items() if k not in keys}
 
 
@@ -785,7 +781,7 @@ def test_invalid_checks_reject_the_file(checks: Any, match: str) -> None:
 SELECTORS_REFUSED_BESIDE_A_CHILD = ["{", "{x", ".//{"]
 
 
-def selector_docs(selector: str) -> Dict[str, Dict[str, Any]]:
+def selector_docs(selector: str) -> dict[str, dict[str, Any]]:
     add = {"parent": "inputs", "new": "<param name='d' type='integer' value='4'/>", "occurrences": 1}
     return {
         "op_path": security_doc(text_op("echo $label >>", "echo '$label' >>", path=selector)),
@@ -1030,7 +1026,7 @@ def test_valid_selectors_are_read(selector: str) -> None:
             PatchFile.model_validate(doc)
 
 
-def add_element_at(position: str) -> Dict[str, Any]:
+def add_element_at(position: str) -> dict[str, Any]:
     new = "<param name='d' type='integer' value='4'/>"
     return security_doc({"add_element": {"parent": "inputs", "new": new, "position": position, "occurrences": 1}})
 
@@ -1087,7 +1083,7 @@ SELECTORS_BELOW_THE_ROOT = [
 SELECTS_ROOT_TOOL = "<tool><inputs><param name='a'/></inputs><command/></tool>"
 
 
-def root_selector_docs(selector: str) -> Dict[str, Tuple[Dict[str, Any], str]]:
+def root_selector_docs(selector: str) -> dict[str, tuple[dict[str, Any], str]]:
     """Each place the tool root is refused at, with ``selector`` there and the message refusing the root."""
     pattern_check = {"pattern": "x", "reason": "r"}
     position = f"before:{selector}"
@@ -1225,7 +1221,7 @@ def test_selects_root_agrees_with_lxml(selector: str) -> None:
         pytest.param("", [], id="root_empty"),
     ],
 )
-def test_selector_tags(selector: str, tags: List[str]) -> None:
+def test_selector_tags(selector: str, tags: list[str]) -> None:
     assert selector_tags(selector) == tags
 
 
@@ -1246,7 +1242,7 @@ def test_invalid_selector_tags_lists_the_names_lxml_rejects_in_order() -> None:
         pytest.param("", [], id="root_empty"),
     ],
 )
-def test_selector_attributes(selector: str, attributes: List[str]) -> None:
+def test_selector_attributes(selector: str, attributes: list[str]) -> None:
     assert selector_attributes(selector) == attributes
 
 
@@ -1435,7 +1431,7 @@ def test_selector_reaching_dependencies_never_misses_what_lxml_selects() -> None
         ),
     ],
 )
-def test_op_touches_dependencies(op: Dict[str, Any], expected: bool) -> None:
+def test_op_touches_dependencies(op: dict[str, Any], expected: bool) -> None:
     assert op_touches_dependencies(PatchOp.model_validate(op).body) is expected
 
 
@@ -1506,7 +1502,7 @@ def test_a_selector_the_model_refuses_leaves_the_tool_loading(
     ],
 )
 def test_a_check_reading_the_root_leaves_the_tool_loading(
-    tmp_path: Path, probe: XmlToolSource, caplog: pytest.LogCaptureFixture, check: Dict[str, Any], expected: str
+    tmp_path: Path, probe: XmlToolSource, caplog: pytest.LogCaptureFixture, check: dict[str, Any], expected: str
 ) -> None:
     root = write_collection(tmp_path / "c", {LOCAL_PROBE: security_doc(QUOTE_LABEL, checks=[check])})
     with caplog.at_level(logging.ERROR, logger="galaxy.tool_util.patches"):
@@ -1561,7 +1557,7 @@ def test_a_fragment_with_a_doctype_leaves_the_tool_loading(
         ),
     ],
 )
-def test_checks_on_a_file_without_security_ops_reject_it(doc: Dict[str, Any], what: str) -> None:
+def test_checks_on_a_file_without_security_ops_reject_it(doc: dict[str, Any], what: str) -> None:
     with pytest.raises(ValidationError, match=f"checks are only for .*, not {what}"):
         PatchFile.model_validate({**doc, "checks": [ABSENT_CHECK]})
 
@@ -1625,7 +1621,7 @@ def test_an_invalid_check_rejects_the_file_beside_droppable_metadata() -> None:
         ),
     ],
 )
-def test_valid_checks_load_silently(doc: Dict[str, Any], checks: Optional[List[Dict[str, Any]]]) -> None:
+def test_valid_checks_load_silently(doc: dict[str, Any], checks: list[dict[str, Any]] | None) -> None:
     patch = PatchFile.model_validate(doc)
     assert (patch.ignored, patch.dropped) == ([], [])
     loaded = None if patch.checks is None else [c.model_dump(exclude_unset=True) for c in patch.checks]
@@ -1683,7 +1679,7 @@ def test_check_patterns_are_compiled_once_when_the_file_is_validated() -> None:
         ),
     ],
 )
-def test_authoring_rules_are_left_to_the_collection(doc: Dict[str, Any]) -> None:
+def test_authoring_rules_are_left_to_the_collection(doc: dict[str, Any]) -> None:
     assert PatchFile.model_validate(doc).ignored == []
 
 
@@ -1720,7 +1716,7 @@ def test_authoring_rules_are_left_to_the_collection(doc: Dict[str, Any]) -> None
         ),
     ],
 )
-def test_unknown_metadata_keys_are_ignored_and_named(doc: Dict[str, Any], ignored: List[str]) -> None:
+def test_unknown_metadata_keys_are_ignored_and_named(doc: dict[str, Any], ignored: list[str]) -> None:
     patch = PatchFile.model_validate(doc)
     assert patch.ignored == ignored
     assert patch.model_extra is None
@@ -1736,7 +1732,7 @@ def test_unknown_metadata_keys_are_ignored_and_named(doc: Dict[str, Any], ignore
         pytest.param({**ADVISORY, "vulnerable": False}, "vulnerable", "unknown", id="vulnerable_false"),
     ],
 )
-def test_unknown_advisory_values_read_as_their_fallback(advisory: Dict[str, Any], field: str, read: str) -> None:
+def test_unknown_advisory_values_read_as_their_fallback(advisory: dict[str, Any], field: str, read: str) -> None:
     patch = PatchFile.model_validate(security_doc(**ADVISORY_ONLY_NO_UPSTREAM, advisory=advisory))
     assert patch.advisory is not None and getattr(patch.advisory, field) == read
     assert patch.ignored == [f"advisory.{field} {advisory[field]!r} (read as {read!r})"]
@@ -1758,7 +1754,7 @@ def test_unknown_merge_state_reads_as_mismatch(value: str) -> None:
         pytest.param({**ADVISORY, "code": 1}, id="code_int"),
     ],
 )
-def test_wrongly_typed_advisory_values_still_reject_the_file(advisory: Dict[str, Any]) -> None:
+def test_wrongly_typed_advisory_values_still_reject_the_file(advisory: dict[str, Any]) -> None:
     with pytest.raises(ValidationError):
         PatchFile.model_validate(security_doc(**ADVISORY_ONLY_NO_UPSTREAM, advisory=advisory))
 
@@ -1784,7 +1780,7 @@ def test_unknown_code_values_read_as_their_fallback() -> None:
         pytest.param({**QUOTE_LABEL, "note": "x"}, id="beside_op_type"),
     ],
 )
-def test_unknown_key_in_an_op_rejects_a_file_that_also_has_unknown_metadata(doc: Dict[str, Any]) -> None:
+def test_unknown_key_in_an_op_rejects_a_file_that_also_has_unknown_metadata(doc: dict[str, Any]) -> None:
     with pytest.raises(ValidationError, match="note"):
         PatchFile.model_validate(security_doc(doc, surprise=1))
 
@@ -1901,7 +1897,7 @@ def test_unknown_key_in_an_op_rejects_a_file_that_also_has_unknown_metadata(doc:
         ),
     ],
 )
-def test_valid_patch_files_load(doc: Dict[str, Any]) -> None:
+def test_valid_patch_files_load(doc: dict[str, Any]) -> None:
     PatchFile.model_validate(doc)
 
 
@@ -1914,10 +1910,10 @@ def test_provenance_fields_are_kept_on_the_model() -> None:
 
 # --- scalar types and null values ---
 
-Loc = Tuple[Any, ...]
+Loc = tuple[Any, ...]
 
 
-def with_value(doc: Dict[str, Any], loc: Loc, value: Any) -> Dict[str, Any]:
+def with_value(doc: dict[str, Any], loc: Loc, value: Any) -> dict[str, Any]:
     """A copy of ``doc`` with ``value`` at ``loc`` (a pydantic error location)."""
     doc = copy.deepcopy(doc)
     parent: Any = doc
@@ -1927,7 +1923,7 @@ def with_value(doc: Dict[str, Any], loc: Loc, value: Any) -> Dict[str, Any]:
     return doc
 
 
-def error_locs(error: ValidationError) -> List[Loc]:
+def error_locs(error: ValidationError) -> list[Loc]:
     return [e["loc"] for e in error.errors()]
 
 
@@ -1955,7 +1951,7 @@ GALAXY_CHANGE_FILE = compat_doc(QUOTE_LABEL)
         pytest.param(GALAXY_CHANGE_FILE, ("ops", 0, "needed_from"), 26.1, id="op_needed_from_float"),
     ],
 )
-def test_wrongly_typed_values_reject_the_file(doc: Dict[str, Any], loc: Loc, value: Any) -> None:
+def test_wrongly_typed_values_reject_the_file(doc: dict[str, Any], loc: Loc, value: Any) -> None:
     with pytest.raises(ValidationError) as e:
         PatchFile.model_validate(with_value(doc, loc, value))
     assert error_locs(e.value) == [loc]
@@ -2017,7 +2013,7 @@ def test_wrongly_typed_values_reject_the_file(doc: Dict[str, Any], loc: Loc, val
         ),
     ],
 )
-def test_wrongly_typed_metadata_values_are_dropped(doc: Dict[str, Any], loc: Loc, value: Any, dropped: str) -> None:
+def test_wrongly_typed_metadata_values_are_dropped(doc: dict[str, Any], loc: Loc, value: Any, dropped: str) -> None:
     patch = PatchFile.model_validate(with_value(doc, loc, value))
     assert patch.dropped == [dropped]
 
@@ -2107,7 +2103,7 @@ ADD_ELEMENT_FILE = security_doc(
         pytest.param(GALAXY_CHANGE_FILE, ("galaxy_change", 0, "repo"), id="galaxy_change_repo"),
     ],
 )
-def test_a_null_required_value_rejects_the_file(doc: Dict[str, Any], loc: Loc) -> None:
+def test_a_null_required_value_rejects_the_file(doc: dict[str, Any], loc: Loc) -> None:
     with pytest.raises(ValidationError) as e:
         PatchFile.model_validate(with_value(doc, loc, None))
     assert [(x["loc"], x["type"], x["msg"]) for x in e.value.errors()] == [(loc, "null_value", NULL_REQUIRED_MESSAGE)]
@@ -2131,7 +2127,7 @@ def test_a_null_required_value_rejects_the_file(doc: Dict[str, Any], loc: Loc) -
     ],
 )
 def test_a_null_required_value_beside_a_wrongly_typed_value_rejects_the_file(
-    upstream: List[Dict[str, Any]], errors: List[Tuple[Loc, str]]
+    upstream: list[dict[str, Any]], errors: list[tuple[Loc, str]]
 ) -> None:
     with pytest.raises(ValidationError) as e:
         PatchFile.model_validate(security_doc(QUOTE_LABEL, upstream=upstream))
@@ -2179,7 +2175,7 @@ OPTIONAL_KEYS = [
 ]
 
 
-def without_key(doc: Dict[str, Any], loc: Loc) -> Dict[str, Any]:
+def without_key(doc: dict[str, Any], loc: Loc) -> dict[str, Any]:
     doc = copy.deepcopy(doc)
     parent: Any = doc
     for part in loc[:-1]:
@@ -2189,14 +2185,14 @@ def without_key(doc: Dict[str, Any], loc: Loc) -> Dict[str, Any]:
 
 
 @pytest.mark.parametrize("doc,loc", OPTIONAL_KEYS)
-def test_leaving_out_an_optional_key_loads(doc: Dict[str, Any], loc: Loc) -> None:
+def test_leaving_out_an_optional_key_loads(doc: dict[str, Any], loc: Loc) -> None:
     patch = PatchFile.model_validate(without_key(doc, loc))
     assert (patch.ignored, patch.dropped) == ([], [])
 
 
 # The same keys given null: the file is invalid, metadata (upstream, galaxy_change, provenance...) included.
 @pytest.mark.parametrize("doc,loc", OPTIONAL_KEYS)
-def test_an_explicit_null_rejects_the_file(doc: Dict[str, Any], loc: Loc) -> None:
+def test_an_explicit_null_rejects_the_file(doc: dict[str, Any], loc: Loc) -> None:
     with pytest.raises(ValidationError) as e:
         PatchFile.model_validate(with_value(doc, loc, None))
     assert [(x["loc"], x["type"], x["msg"]) for x in e.value.errors()] == [
@@ -2231,7 +2227,7 @@ def test_every_explicit_null_is_named() -> None:
         pytest.param(security_doc(QUOTE_LABEL, fixes={"rules": [None]}), [], id="fixes_nested_contents"),
     ],
 )
-def test_a_null_where_galaxy_reads_nothing_loads(doc: Dict[str, Any], ignored: List[str]) -> None:
+def test_a_null_where_galaxy_reads_nothing_loads(doc: dict[str, Any], ignored: list[str]) -> None:
     patch = PatchFile.model_validate(doc)
     assert (patch.ignored, patch.dropped) == (ignored, [])
 
@@ -2258,7 +2254,7 @@ def test_a_null_where_galaxy_reads_nothing_loads(doc: Dict[str, Any], ignored: L
     ],
 )
 def test_a_null_in_metadata_leaves_the_tool_unpatched(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture, doc: Dict[str, Any], shown: str
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, doc: dict[str, Any], shown: str
 ) -> None:
     with caplog.at_level(logging.ERROR, logger="galaxy.tool_util.patches"):
         db = load_db(write_collection(tmp_path / "c", {LOCAL_PROBE: doc}))
@@ -2329,7 +2325,7 @@ NOT_AN_ACTION = "Input should be 'upgrade', 'update_revision', 'info' or 'enable
         ),
     ],
 )
-def test_a_wrongly_typed_entry_of_a_metadata_list_is_left_out(doc: Dict[str, Any], dropped: List[str]) -> None:
+def test_a_wrongly_typed_entry_of_a_metadata_list_is_left_out(doc: dict[str, Any], dropped: list[str]) -> None:
     patch = PatchFile.model_validate(doc)
     assert patch.dropped == dropped
     assert len(patch.upstream) + len(patch.galaxy_change or []) == 1
@@ -2379,7 +2375,7 @@ def test_a_wrongly_typed_code_is_left_out(entry: Any, dropped: str) -> None:
         ),
     ],
 )
-def test_a_code_lists_each_action_once_in_the_order_written(actions: List[str], read: List[str]) -> None:
+def test_a_code_lists_each_action_once_in_the_order_written(actions: list[str], read: list[str]) -> None:
     codes = CodesFile.model_validate(
         {"format_version": 1, "codes": {"partial_fix": {**CODE_ENTRY, "actions": actions}}}
     )
@@ -2394,7 +2390,7 @@ def test_a_code_lists_each_action_once_in_the_order_written(actions: List[str], 
         pytest.param(security_doc(QUOTE_LABEL, checks=[None, *CHECKS]), ("checks", 0), id="checks"),
     ],
 )
-def test_a_null_op_or_check_rejects_the_file(doc: Dict[str, Any], loc: Loc) -> None:
+def test_a_null_op_or_check_rejects_the_file(doc: dict[str, Any], loc: Loc) -> None:
     with pytest.raises(ValidationError) as e:
         PatchFile.model_validate(doc)
     assert error_locs(e.value) == [loc]
@@ -2411,7 +2407,7 @@ def test_an_empty_file_is_refused_as_not_a_mapping(model: Any) -> None:
 NULL_ENTRY = "Input is null; leave the entry out"
 
 
-def codes_file(codes: Dict[str, Any]) -> Dict[str, Any]:
+def codes_file(codes: dict[str, Any]) -> dict[str, Any]:
     return {"format_version": 1, "codes": codes}
 
 
@@ -2459,7 +2455,7 @@ def codes_file(codes: Dict[str, Any]) -> Dict[str, Any]:
         ),
     ],
 )
-def test_a_null_entry_rejects_the_file_where_it_is(model: Any, doc: Dict[str, Any], loc: Loc) -> None:
+def test_a_null_entry_rejects_the_file_where_it_is(model: Any, doc: dict[str, Any], loc: Loc) -> None:
     with pytest.raises(ValidationError) as e:
         model.model_validate(doc)
     assert [(x["loc"], x["type"], x["msg"]) for x in e.value.errors()] == [(loc, "null_value", NULL_ENTRY)]
@@ -2528,20 +2524,20 @@ def test_a_null_entry_beside_a_wrongly_typed_entry_rejects_the_file() -> None:
     ]
 
 
-def entry_fields(model: Any) -> Dict[str, Any]:
+def entry_fields(model: Any) -> dict[str, Any]:
     """``model``'s list and mapping fields whose entries are validated (not ``Any``, as provenance's): each name and
     its list or mapping type."""
     found = {}
     for name, field in model.model_fields.items():
         annotation = field.annotation
-        if get_origin(annotation) is Union:
+        if get_origin(annotation) in (Union, UnionType):
             (annotation,) = [a for a in get_args(annotation) if a is not type(None)]
         if get_origin(annotation) in (list, dict) and get_args(annotation)[-1] is not Any:
             found[name] = annotation
     return found
 
 
-def format_models(model: Any = FormatModel) -> List[Any]:
+def format_models(model: Any = FormatModel) -> list[Any]:
     return [model, *(m for sub in model.__subclasses__() for m in format_models(sub))]
 
 
@@ -2563,7 +2559,7 @@ def test_every_list_and_mapping_of_the_format_models_refuses_a_null_entry() -> N
         assert [(x["loc"], x["type"], x["msg"]) for x in e.value.errors()] == [((loc,), "null_value", NULL_ENTRY)]
 
 
-def null_key_errors(model: Any, name: str) -> List[Tuple[str, str]]:
+def null_key_errors(model: Any, name: str) -> list[tuple[str, str]]:
     """The errors ``model`` reports at its key ``name`` given null: each one's type and message."""
     try:
         model.model_validate({name: None})
@@ -2617,7 +2613,7 @@ def test_post_is_already_applied(tmp_path: Path) -> None:
         pytest.param([QUOTE_LABEL, text_op("cat -- '$input1'", "cat '$input1'")], id="pre_post_mix"),
     ],
 )
-def test_neither_or_mix_is_mismatch(probe: XmlToolSource, ops: List[Dict[str, Any]]) -> None:
+def test_neither_or_mix_is_mismatch(probe: XmlToolSource, ops: list[dict[str, Any]]) -> None:
     result = run(probe, *ops)
     assert result.state == MISMATCH
     assert result.tree is None
@@ -2664,7 +2660,7 @@ ROUND_TRIP_OPS = {
 
 
 @pytest.mark.parametrize("op", ROUND_TRIP_OPS.values(), ids=ROUND_TRIP_OPS.keys())
-def test_round_trip(probe: XmlToolSource, op: Dict[str, Any]) -> None:
+def test_round_trip(probe: XmlToolSource, op: dict[str, Any]) -> None:
     first = run(probe, op)
     assert first.state == APPLIED, first.detail
     assert first.tree is not None
@@ -2874,11 +2870,11 @@ LABEL_VALIDATOR = ".//param[@name='label']/validator"
 LABEL_PATTERN = r"^\^\[a-z\]\+\$$"
 
 
-def make_check(kind: str, **body: Optional[str]) -> PatchCheck:
+def make_check(kind: str, **body: str | None) -> PatchCheck:
     return PatchCheck.model_validate({kind: {"reason": "r", **{k: v for k, v in body.items() if v is not None}}})
 
 
-def passes(kind: str, tool: str = CHECK_TOOL, **body: Optional[str]) -> bool:
+def passes(kind: str, tool: str = CHECK_TOOL, **body: str | None) -> bool:
     return check_passes(etree.fromstring(tool), make_check(kind, **body))
 
 
@@ -2894,7 +2890,7 @@ def passes(kind: str, tool: str = CHECK_TOOL, **body: Optional[str]) -> bool:
         pytest.param(".//param[@name='bare']/validator", None, True, id="no_pattern_no_element"),
     ],
 )
-def test_absent_check(path: str, pattern: Optional[str], expected: bool) -> None:
+def test_absent_check(path: str, pattern: str | None, expected: bool) -> None:
     assert passes("absent", path=path, pattern=pattern) is expected
 
 
@@ -2939,7 +2935,7 @@ def test_absent_check_without_a_pattern_selects_by_attribute(
         pytest.param(".//param[@name='bare']/validator", None, False, id="no_pattern_no_element"),
     ],
 )
-def test_present_check(path: str, pattern: Optional[str], expected: bool) -> None:
+def test_present_check(path: str, pattern: str | None, expected: bool) -> None:
     assert passes("present", path=path, pattern=pattern) is expected
 
 
@@ -2957,7 +2953,7 @@ def test_present_check(path: str, pattern: Optional[str], expected: bool) -> Non
         pytest.param(LABEL_VALIDATOR, ".", LABEL_PATTERN, True, id="within_element_itself"),
     ],
 )
-def test_present_check_within(within: str, path: str, pattern: Optional[str], expected: bool) -> None:
+def test_present_check_within(within: str, path: str, pattern: str | None, expected: bool) -> None:
     assert passes("present", within=within, path=path, pattern=pattern) is expected
 
 
@@ -2969,7 +2965,7 @@ def test_present_check_within(within: str, path: str, pattern: Optional[str], ex
         pytest.param(r"\[a-z\]", False, id="some_by_pattern"),
     ],
 )
-def test_present_check_within_needs_a_match_under_every_element(pattern: Optional[str], expected: bool) -> None:
+def test_present_check_within_needs_a_match_under_every_element(pattern: str | None, expected: bool) -> None:
     tool = CHECK_TOOL.replace(' negate="true"', "")
     assert passes("present", tool, within=".//param[validator]", path="validator", pattern=pattern) is expected
 
@@ -3002,7 +2998,7 @@ def test_an_element_without_text_reads_as_empty() -> None:
         pytest.param("maybe", False, id="other"),
     ],
 )
-def test_negate_rule(negate: Optional[str], negated: bool) -> None:
+def test_negate_rule(negate: str | None, negated: bool) -> None:
     attrs = {} if negate is None else {"negate": negate}
     assert is_negated(etree.Element("validator", attrs)) is negated
 
@@ -3015,7 +3011,7 @@ def test_negate_rule(negate: Optional[str], negated: bool) -> None:
         pytest.param(None, True, id="missing"),
     ],
 )
-def test_present_checks_dont_count_negated_elements(negate: Optional[str], counted: bool) -> None:
+def test_present_checks_dont_count_negated_elements(negate: str | None, counted: bool) -> None:
     flipped = ".//param[@name='flipped']/validator"
     tool = CHECK_TOOL.replace(' negate="true"', "" if negate is None else f' negate="{negate}"')
     assert passes("present", tool, path=flipped, pattern=r"\[a-z\]") is counted
@@ -3056,7 +3052,7 @@ def unvalidated_check(kind: str, **body: str) -> PatchCheck:
 
 
 @pytest.mark.parametrize("kind,body", [("absent", {"pattern": "x"}), ("present", {})], ids=["absent", "present"])
-def test_a_check_lxml_refuses_on_the_tool_fails_without_stopping_it(kind: str, body: Dict[str, str]) -> None:
+def test_a_check_lxml_refuses_on_the_tool_fails_without_stopping_it(kind: str, body: dict[str, str]) -> None:
     with pytest.raises(ValidationError, match="whitespace outside a quoted value"):
         make_check(kind, path="inputs/param x", **body)
     check = unvalidated_check(kind, path="inputs/param x", **body)
@@ -3148,7 +3144,7 @@ IDENTIFIER_CHECK = {
         pytest.param("identifier_single_unsanitized_fixed.xml", [], id="fixed"),
     ],
 )
-def test_identifier_check_on_the_test_tool(tool: str, failed: List[str]) -> None:
+def test_identifier_check_on_the_test_tool(tool: str, failed: list[str]) -> None:
     tool_source = get_tool_source(functional_test_tool_path(tool))
     assert isinstance(tool_source, XmlToolSource)
     check = PatchCheck.model_validate(IDENTIFIER_CHECK)
@@ -3174,7 +3170,7 @@ def test_patch_key_from_shed_guid_drops_host(probe: XmlToolSource) -> None:
 
 
 @pytest.mark.parametrize("guid", [None, "patch_probe"])
-def test_patch_key_for_non_shed_tools(probe: XmlToolSource, guid: Optional[str]) -> None:
+def test_patch_key_for_non_shed_tools(probe: XmlToolSource, guid: str | None) -> None:
     assert patch_key(probe, guid) == ("_local", "patch_probe", "1.0+galaxy0")
 
 
@@ -3255,12 +3251,12 @@ def load_db(*roots: Path, **kwds: Any) -> ToolPatchDatabase:
     return load_tool_patch_database([str(r) for r in roots], **kwds)
 
 
-def patch_states(tool_source: ToolSource) -> List[PatchState]:
+def patch_states(tool_source: ToolSource) -> list[PatchState]:
     assert tool_source.patch_state is not None
     return tool_source.patch_state.states
 
 
-def states_of(tool_source: ToolSource) -> List[str]:
+def states_of(tool_source: ToolSource) -> list[str]:
     return [s.state for s in patch_states(tool_source)]
 
 
@@ -3284,7 +3280,7 @@ def test_miss_returns_same_object(tmp_path: Path, probe: XmlToolSource) -> None:
     [(LOCAL_PROBE, SHED_GUID), (f"{SHED_PROBE}.yml", None), (f"{SHED_PROBE}.yml", "patch_probe")],
     ids=["shed_guid_vs_local_key", "no_guid_vs_shed_key", "bare_id_vs_shed_key"],
 )
-def test_shed_and_local_keys_never_cross(tmp_path: Path, probe: XmlToolSource, rel: str, guid: Optional[str]) -> None:
+def test_shed_and_local_keys_never_cross(tmp_path: Path, probe: XmlToolSource, rel: str, guid: str | None) -> None:
     db = load_db(write_collection(tmp_path / "c", {rel: security_doc(QUOTE_LABEL)}))
     assert db.apply_patches(probe, guid=guid) is probe
     assert probe.patch_state is None
@@ -3294,7 +3290,7 @@ def test_shed_and_local_keys_never_cross(tmp_path: Path, probe: XmlToolSource, r
     "rel,guid,key", [(LOCAL_PROBE, None, LOCAL_KEY), (f"{SHED_PROBE}.yml", SHED_GUID, SHED_KEY)], ids=["local", "shed"]
 )
 def test_applied_patch_rebuilds_tool_source(
-    tmp_path: Path, probe: XmlToolSource, rel: str, guid: Optional[str], key: Tuple[str, ...]
+    tmp_path: Path, probe: XmlToolSource, rel: str, guid: str | None, key: tuple[str, ...]
 ) -> None:
     root = write_collection(tmp_path / "c", {rel: security_doc(QUOTE_LABEL)})
     db = load_db(root)
@@ -3366,7 +3362,7 @@ MIXED_CASE_TOOL = PROBE_TOOL.replace('id="patch_probe"', 'id="Patch_Probe"')
     ],
     ids=["verbatim", "other_case", "go_encoded"],
 )
-def test_mixed_case_key_matches_verbatim_and_exactly(tmp_path: Path, rel: str, states: Optional[List[str]]) -> None:
+def test_mixed_case_key_matches_verbatim_and_exactly(tmp_path: Path, rel: str, states: list[str] | None) -> None:
     tool = write_tool(tmp_path / "t.xml", MIXED_CASE_TOOL)
     patched = load_db(write_collection(tmp_path / "c", {rel: security_doc(QUOTE_LABEL)})).apply_patches(tool)
     assert (states_of(patched) if states else patched.patch_state) == states
@@ -3393,11 +3389,11 @@ def test_patching_twice_equals_once(tmp_path: Path, probe: XmlToolSource) -> Non
 OTHER_PROBE = "_local/other_probe/1.0+galaxy0.yml"
 
 
-def refs(*names: str) -> List[Tuple[str, str]]:
+def refs(*names: str) -> list[tuple[str, str]]:
     return [(name, "2026.11.25") for name in names]
 
 
-def shadowed_of(state: PatchState) -> List[Tuple[str, str]]:
+def shadowed_of(state: PatchState) -> list[tuple[str, str]]:
     return [(ref.name, ref.version) for ref in state.shadowed]
 
 
@@ -3498,7 +3494,7 @@ def test_unusable_file_in_the_first_collection_still_shadows(
     tmp_path: Path, case: str, caplog: pytest.LogCaptureFixture
 ) -> None:
     tool = shed_repo_tool(tmp_path)
-    cases: Dict[str, Dict[str, Any]] = {
+    cases: dict[str, dict[str, Any]] = {
         "other_changeset": {f"{SHED_PROBE}/@ffffffffffff.yml": security_doc(OVERRIDE_OP)},
         "other_content": {
             OVERRIDE_REL: security_doc(**ADVISORY_ONLY, advisory={**ADVISORY, "expanded_sha256": "0" * 64})
@@ -3655,7 +3651,7 @@ def test_digest_of_a_key_held_by_one_collection_ignores_the_others_order(tmp_pat
 @pytest.mark.parametrize(
     "series,state", [("26.0", "skipped"), ("26.1", "applied"), ("27.0", "applied"), (None, "applied")]
 )
-def test_needed_from_gate(tmp_path: Path, probe: XmlToolSource, series: Optional[str], state: str) -> None:
+def test_needed_from_gate(tmp_path: Path, probe: XmlToolSource, series: str | None, state: str) -> None:
     db = load_db(write_collection(tmp_path / "c", {LOCAL_PROBE: compat_doc(QUOTE_LABEL)}), galaxy_series=series)
     patched = db.apply_patches(probe)
     assert states_of(patched) == [state]
@@ -3707,7 +3703,7 @@ MIXED_SECURITY_APPLIED_COMPAT_MISMATCH = security_doc(
     ],
 )
 def test_provenance_fields_dont_change_evaluation(
-    tmp_path: Path, doc: Dict[str, Any], states: List[Tuple[str, str]]
+    tmp_path: Path, doc: dict[str, Any], states: list[tuple[str, str]]
 ) -> None:
     with_provenance = {
         **doc,
@@ -3722,7 +3718,7 @@ def test_provenance_fields_dont_change_evaluation(
     plain, provenance = results["plain"], results["provenance"]
 
     # the file bytes differ, so the digests differ; apart from the upstream entries' provenance, the rest is equal
-    def comparable(tool_source: ToolSource) -> List[Dict[str, Any]]:
+    def comparable(tool_source: ToolSource) -> list[dict[str, Any]]:
         return [
             {
                 **s.model_dump(exclude={"digest", "upstream"}),
@@ -3746,7 +3742,7 @@ def test_provenance_fields_dont_change_evaluation(
     assert plain.parse_command() == provenance.parse_command()
 
 
-def compiles_on_python3(command: Optional[str]) -> bool:
+def compiles_on_python3(command: str | None) -> bool:
     try:
         Template.compile(source=command or "")
         return True
@@ -3813,7 +3809,7 @@ LABEL_PARAM = '<param name="label" type="text" value="x"><sanitizer>%s</sanitize
 DIGITS_VALID = {"replace_element": {"path": LABEL_VALID, "old": LETTERS, "new": DIGITS, "occurrences": 1}}
 
 
-def replace_label_param(old: str, new: str) -> Dict[str, Any]:
+def replace_label_param(old: str, new: str) -> dict[str, Any]:
     return {
         "replace_element": {
             "path": "inputs/param[@name='label']",
@@ -3824,7 +3820,7 @@ def replace_label_param(old: str, new: str) -> Dict[str, Any]:
     }
 
 
-def security_and_compat_doc(security: List[Dict[str, Any]], compat: List[Dict[str, Any]]) -> Dict[str, Any]:
+def security_and_compat_doc(security: list[dict[str, Any]], compat: list[dict[str, Any]]) -> dict[str, Any]:
     return security_doc(
         *[{**op, "kind": "security"} for op in security],
         *[{**op, "kind": "compat"} for op in compat],
@@ -3835,7 +3831,7 @@ def security_and_compat_doc(security: List[Dict[str, Any]], compat: List[Dict[st
     )
 
 
-def load_doc(tmp_path: Path, tool: XmlToolSource, doc: Dict[str, Any], **kwds: Any) -> ToolSource:
+def load_doc(tmp_path: Path, tool: XmlToolSource, doc: dict[str, Any], **kwds: Any) -> ToolSource:
     return load_db(write_collection(tmp_path / "c", {LOCAL_PROBE: doc}), **kwds).apply_patches(tool)
 
 
@@ -3844,7 +3840,7 @@ def patched_root(tool_source: ToolSource) -> etree._Element:
     return tool_source.xml_tree.getroot()
 
 
-def label_valid(tool_source: ToolSource) -> List[Optional[str]]:
+def label_valid(tool_source: ToolSource) -> list[str | None]:
     return [e.get("initial") for e in patched_root(tool_source).findall(LABEL_VALID)]
 
 
@@ -3869,7 +3865,7 @@ def label_valid(tool_source: ToolSource) -> List[Optional[str]]:
     ],
 )
 def test_a_later_unit_that_undoes_an_earlier_one_mismatches(
-    tmp_path: Path, probe: XmlToolSource, compat: List[Dict[str, Any]], detail: str
+    tmp_path: Path, probe: XmlToolSource, compat: list[dict[str, Any]], detail: str
 ) -> None:
     patched = load_doc(tmp_path, probe, security_and_compat_doc([QUOTE_LABEL, DIGITS_VALID], compat))
     states = patch_states(patched)
@@ -3949,7 +3945,7 @@ TABULAR_OUTPUT = {
     ],
 )
 def test_a_later_unit_may_change_how_many_elements_an_earlier_selector_matches(
-    tmp_path: Path, compat: Dict[str, Any], outputs: List[str]
+    tmp_path: Path, compat: dict[str, Any], outputs: list[str]
 ) -> None:
     tool = write_tool(tmp_path / "two_outputs.xml", TWO_OUTPUTS_TOOL)
     patched = load_doc(tmp_path, tool, security_and_compat_doc([TABULAR_OUTPUT], [compat]))
@@ -3991,7 +3987,7 @@ def test_a_later_unit_that_adds_a_second_copy_of_the_fixed_text_mismatches(
     ],
 )
 def test_a_later_unit_that_keeps_an_earlier_change_is_fine(
-    tmp_path: Path, probe: XmlToolSource, compat: List[Dict[str, Any]], state: str
+    tmp_path: Path, probe: XmlToolSource, compat: list[dict[str, Any]], state: str
 ) -> None:
     patched = load_doc(tmp_path, probe, security_and_compat_doc([QUOTE_LABEL, DIGITS_VALID], compat))
     states = patch_states(patched)
@@ -4076,7 +4072,7 @@ def test_a_unit_left_out_of_the_tree_does_not_hold_later_units(tmp_path: Path, p
         ),
     ],
 )
-def test_evaluate_unit_checks_the_earlier_units(probe: XmlToolSource, op: Dict[str, Any], detail: str) -> None:
+def test_evaluate_unit_checks_the_earlier_units(probe: XmlToolSource, op: dict[str, Any], detail: str) -> None:
     first = [PatchOp.model_validate(o).body for o in (QUOTE_LABEL, DIGITS_VALID)]
     result = evaluate_unit(probe.xml_tree, first)
     assert result.state == APPLIED and result.tree is not None
@@ -4124,13 +4120,13 @@ TWO_SEMICOLONS_TOOL = SEMICOLON_TOOL.replace(
 EVERY_ADD = ".//param/sanitizer/valid/add"
 
 
-def remove_op(path: str, old: str = SEMICOLON, occurrences: int = 1) -> Dict[str, Any]:
+def remove_op(path: str, old: str = SEMICOLON, occurrences: int = 1) -> dict[str, Any]:
     return {"remove_element": {"path": path, "old": old, "occurrences": occurrences}}
 
 
 def remove_element_states(
-    tmp_path: Path, content: str, op: Dict[str, Any]
-) -> Tuple[str, UnitResult, List[PatchState], ToolSource]:
+    tmp_path: Path, content: str, op: dict[str, Any]
+) -> tuple[str, UnitResult, list[PatchState], ToolSource]:
     """The op's classification and unit result on a tool with ``content``, and its states loaded from a database."""
     tool = write_tool(tmp_path / "remove" / "tool.xml", content)
     classification = patch_engine.classify(tool.xml_tree.getroot(), PatchOp.model_validate(op).body)
@@ -4175,7 +4171,7 @@ def remove_element_states(
     ],
 )
 def test_remove_element_states(
-    tmp_path: Path, content: str, op: Dict[str, Any], classification: str, state: str, detail: Optional[str]
+    tmp_path: Path, content: str, op: dict[str, Any], classification: str, state: str, detail: str | None
 ) -> None:
     got, unit, states, patched = remove_element_states(tmp_path, content, op)
     assert got == classification
@@ -4290,11 +4286,11 @@ def test_remove_element_needs_a_path_selecting_only_what_it_removes(
     tmp_path: Path,
     caplog: pytest.LogCaptureFixture,
     content: str,
-    op: Dict[str, Any],
+    op: dict[str, Any],
     classification: str,
     state: str,
-    detail: Optional[str],
-    left: List[str],
+    detail: str | None,
+    left: list[str],
 ) -> None:
     with caplog.at_level(logging.DEBUG, logger="galaxy.tool_util.patches"):
         got, unit, states, patched = remove_element_states(tmp_path, content, op)
@@ -4331,7 +4327,7 @@ def test_remove_element_selector_count_still_counts_what_a_removal_takes_with_it
     ],
 )
 def test_a_unit_adding_what_its_own_removal_path_selects(
-    tmp_path: Path, path: str, state: str, detail: Optional[str]
+    tmp_path: Path, path: str, state: str, detail: str | None
 ) -> None:
     tool = write_tool(tmp_path / "remove" / "tool.xml", SEMICOLON_TOOL)
     result = run(tool, remove_op(path), {"add_element": {"parent": LABEL_VALID, "new": PIPE, "occurrences": 1}})
@@ -4366,11 +4362,11 @@ def test_a_unit_adding_what_its_own_removal_path_selects(
 def test_a_later_unit_adding_what_an_earlier_removal_path_selects(
     tmp_path: Path,
     content: str,
-    security: Dict[str, Any],
+    security: dict[str, Any],
     security_state: str,
     compat_state: str,
-    detail: Optional[str],
-    left: List[str],
+    detail: str | None,
+    left: list[str],
 ) -> None:
     tool = write_tool(tmp_path / "remove" / "tool.xml", content)
     add_pipe = {"add_element": {"parent": LABEL_VALID, "new": PIPE, "occurrences": 1}}
@@ -4497,7 +4493,7 @@ def test_dependency_changes_apply_by_default(tmp_path: Path) -> None:
         ),
     ],
 )
-def test_dependency_rules_name_the_flag(doc: Dict[str, Any], message: str) -> None:
+def test_dependency_rules_name_the_flag(doc: dict[str, Any], message: str) -> None:
     with pytest.raises(ValidationError, match=re.escape(message)):
         PatchFile.model_validate(doc)
 
@@ -4596,7 +4592,7 @@ def test_the_old_flag_on_ops_that_change_dependencies_rejects_the_file(
     ],
 )
 def test_the_old_flag_is_otherwise_ignored_and_named(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture, doc: Dict[str, Any]
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, doc: dict[str, Any]
 ) -> None:
     patch = PatchFile.model_validate(doc)
     assert (patch.changes_dependencies, patch.ignored) == (False, ["changes_requirements"])
@@ -4608,7 +4604,7 @@ def test_the_old_flag_is_otherwise_ignored_and_named(
 
 def test_policy_and_series_change_the_digest(tmp_path: Path) -> None:
     root = write_collection(tmp_path / "c", {LOCAL_PROBE: security_doc(QUOTE_LABEL)})
-    configs: List[Dict[str, Any]] = [
+    configs: list[dict[str, Any]] = [
         {},
         {"reproducibility": "rejects_inputs"},
         {"dependency_changes": False},
@@ -4718,6 +4714,7 @@ def test_drill_down_from_file_compat(tmp_path: Path) -> None:
 @dataclass
 class IdentifierInput:
     element_identifier: str
+    safe_element_identifier: str
 
 
 CLEAN_IDENTIFIER_HELPER = (
@@ -4745,7 +4742,7 @@ def test_identifier_helper_fixture(tmp_path: Path) -> None:
     assert states_of(patched) == ["applied"]
     command = patched.parse_command()
     assert command is not None and command.count("#def clean_identifier") == 1
-    input1 = IdentifierInput(element_identifier="a b;c")
+    input1 = IdentifierInput(element_identifier="a b;c", safe_element_identifier="x")
     rendered = fill_template(command, context={"input1": input1})
     assert "echo 'identifier a_b_c' > 'output1'" in rendered
     assert db.apply_patches(patched) is patched
@@ -4760,7 +4757,7 @@ def test_identifier_helper_fixture(tmp_path: Path) -> None:
         ("drifted", [("mismatch", "revision_mismatch"), ("advisory", "partial_fix")]),
     ],
 )
-def test_ops_with_advisory_display(tmp_path: Path, variant: str, expected: List[Tuple[str, Optional[str]]]) -> None:
+def test_ops_with_advisory_display(tmp_path: Path, variant: str, expected: list[tuple[str, str | None]]) -> None:
     content = {
         "vulnerable": PROBE_TOOL,
         "fixed": PROBE_TOOL.replace("echo $label", "echo '$label'"),
@@ -4834,7 +4831,7 @@ def test_invalid_file_loads_tool_unpatched(
 # --- metadata this Galaxy doesn't know ---
 
 
-def ignored_warnings(caplog: pytest.LogCaptureFixture) -> List[Tuple[str, str]]:
+def ignored_warnings(caplog: pytest.LogCaptureFixture) -> list[tuple[str, str]]:
     return [(r.levelname, r.getMessage()) for r in caplog.records if "doesn't know" in r.getMessage()]
 
 
@@ -4863,7 +4860,7 @@ def ignored_line(rel: str, names: str, collection: str = "test-patches") -> str:
     ],
 )
 def test_file_with_unknown_metadata_applies_with_one_warning(
-    tmp_path: Path, fields: Dict[str, Any], names: str, caplog: pytest.LogCaptureFixture
+    tmp_path: Path, fields: dict[str, Any], names: str, caplog: pytest.LogCaptureFixture
 ) -> None:
     db = load_db(write_collection(tmp_path / "c", {LOCAL_PROBE: security_doc(QUOTE_LABEL, **fields)}, codes=CODES))
     with caplog.at_level(logging.WARNING, logger="galaxy.tool_util.patches"):
@@ -4944,7 +4941,7 @@ def test_site_file_with_unknown_metadata_still_supplies_its_patch(
     ],
 )
 def test_site_file_with_invalid_metadata_still_supplies_its_patch(
-    tmp_path: Path, fields: Dict[str, Any], names: str, caplog: pytest.LogCaptureFixture
+    tmp_path: Path, fields: dict[str, Any], names: str, caplog: pytest.LogCaptureFixture
 ) -> None:
     fixture = (GUARD_FIXTURES / "identifier_single_unsanitized" / "patches" / GUARD_REL).read_text()
     site_doc = {**yaml.safe_load(fixture), **fields}
@@ -5044,7 +5041,7 @@ def test_collection_file_with_unknown_keys_loads_with_one_warning(
     ],
 )
 def test_advisory_code_checks_are_left_to_the_collection(
-    tmp_path: Path, probe: XmlToolSource, advisory: Dict[str, Any]
+    tmp_path: Path, probe: XmlToolSource, advisory: dict[str, Any]
 ) -> None:
     doc = security_doc(**ADVISORY_ONLY, advisory=advisory)
     db = load_db(write_collection(tmp_path / "c", {LOCAL_PROBE: doc}, codes=CODES))
@@ -5056,7 +5053,7 @@ def test_advisory_code_checks_are_left_to_the_collection(
     assert (state.advisory.level is None) == (advisory["code"] == "nope")
 
 
-def fallback_state(tmp_path: Path, doc: Dict[str, Any], codes: Optional[Dict[str, Any]] = None) -> PatchState:
+def fallback_state(tmp_path: Path, doc: dict[str, Any], codes: dict[str, Any] | None = None) -> PatchState:
     db = load_db(write_collection(tmp_path / "c", {LOCAL_PROBE: doc}, codes=codes or CODES))
     (state,) = patch_states(db.apply_patches(write_tool(tmp_path / "tools" / "probe.xml")))
     assert state.state == "applied"
@@ -5205,9 +5202,9 @@ def test_an_unsupported_collection_format_version_is_named(
     ],
 )
 def test_a_null_collection_key_skips_the_collection(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture, nulls: Dict[str, str]
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, nulls: dict[str, str]
 ) -> None:
-    extra: Dict[str, Any] = dict.fromkeys(nulls)
+    extra: dict[str, Any] = dict.fromkeys(nulls)
     bad = write_collection(tmp_path / "bad", {LOCAL_PROBE: security_doc(QUOTE_LABEL)}, extra=extra)
     with caplog.at_level(logging.ERROR, logger="galaxy.tool_util.patches"):
         db = load_db(bad)
@@ -5266,7 +5263,7 @@ def test_collection_file_with_an_unhashable_key_is_skipped(tmp_path: Path, caplo
     ],
 )
 def test_codes_file_with_a_wrongly_typed_entry_leaves_out_only_that_entry(
-    tmp_path: Path, codes: Dict[str, Any], caplog: pytest.LogCaptureFixture
+    tmp_path: Path, codes: dict[str, Any], caplog: pytest.LogCaptureFixture
 ) -> None:
     other = {"level": "consider", "actions": ["info"], "message": "Look at {fixed_in}."}
     doc = security_doc(QUOTE_LABEL, advisory=APPLIED_ADVISORY)
@@ -5400,9 +5397,7 @@ def test_changeset_follows_dirstate_rewrites(tmp_path: Path) -> None:
         (None, "patch_probe", None, None),
     ],
 )
-def test_key_from_ids(
-    guid: Optional[str], tool_id: Optional[str], version: Optional[str], key: Optional[Tuple[str, ...]]
-) -> None:
+def test_key_from_ids(guid: str | None, tool_id: str | None, version: str | None, key: tuple[str, ...] | None) -> None:
     assert key_from_ids(guid, tool_id, version) == key
 
 
@@ -5639,7 +5634,7 @@ FIXED_SHA256 = sha256_text(FIXED_SCRIPT)
 BAD_SCRIPT_PATH = "script_sha256 path must be a normalised path relative to the tool directory"
 
 
-def guarded_probe(tmp_path: Path, script: Optional[str] = PROBE_SCRIPT) -> XmlToolSource:
+def guarded_probe(tmp_path: Path, script: str | None = PROBE_SCRIPT) -> XmlToolSource:
     """The probe tool, with scripts/probe.py next to it unless script is None."""
     if script is not None:
         (tmp_path / "tools" / "scripts").mkdir(parents=True, exist_ok=True)
@@ -5647,7 +5642,7 @@ def guarded_probe(tmp_path: Path, script: Optional[str] = PROBE_SCRIPT) -> XmlTo
     return write_tool(tmp_path / "tools" / "probe.xml")
 
 
-def guarded_db(tmp_path: Path, *ops: Dict[str, Any], **fields: Any) -> ToolPatchDatabase:
+def guarded_db(tmp_path: Path, *ops: dict[str, Any], **fields: Any) -> ToolPatchDatabase:
     doc = security_doc(*(ops or (QUOTE_LABEL,)), **{"script_sha256": SCRIPT_GUARD, **fields})
     return load_db(write_collection(tmp_path / "c", {LOCAL_PROBE: doc}, codes=CODES))
 
@@ -5835,10 +5830,10 @@ def test_script_sha256_outcome_is_in_the_digest(tmp_path: Path) -> None:
 def test_script_sha256_is_checked_once_per_apply(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     tool = guarded_probe(tmp_path)
     db = guarded_db(tmp_path)
-    checked: List[str] = []
+    checked: list[str] = []
     original = patch_database.check_script_guard
 
-    def counting(guard: ScriptGuard, tool_dir: Optional[str]) -> patch_database.ScriptGuardResult:
+    def counting(guard: ScriptGuard, tool_dir: str | None) -> patch_database.ScriptGuardResult:
         checked.append(guard.path)
         return original(guard, tool_dir)
 
@@ -5854,10 +5849,10 @@ def test_script_sha256_digest_parses_only_files_naming_the_guard(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     db = load_db(write_collection(tmp_path / "c", {LOCAL_PROBE: security_doc(QUOTE_LABEL)}))
-    parsed: List[str] = []
+    parsed: list[str] = []
     original = patch_collection.PatchCollection._parse
 
-    def recording(self: patch_collection.PatchCollection, rel: str) -> Optional[patch_collection.LoadedPatch]:
+    def recording(self: patch_collection.PatchCollection, rel: str) -> patch_collection.LoadedPatch | None:
         parsed.append(rel)
         return original(self, rel)
 
@@ -5938,7 +5933,7 @@ def test_script_sha256_fixture_pins_the_tool_file() -> None:
     ],
 )
 def test_script_sha256_fixture_collections(
-    tmp_path: Path, collection: str, tool_dir: str, states: List[Tuple[str, Optional[str]]]
+    tmp_path: Path, collection: str, tool_dir: str, states: list[tuple[str, str | None]]
 ) -> None:
     tool_path = functional_test_tool_path("identifier_single_unsanitized.xml")
     if tool_dir == "copy_with_other_content":
@@ -6005,11 +6000,11 @@ NO_ANCHOR_OP = text_op("absent anchor", "x")
 PARTIAL_FIX_ADVISORY = {**ADVISORY, "code": "partial_fix"}
 
 
-def checks_of(tool_source: ToolSource) -> List[Tuple[str, str, Optional[str], List[str]]]:
+def checks_of(tool_source: ToolSource) -> list[tuple[str, str, str | None, list[str]]]:
     return [(s.state, s.collection.name, s.checks, s.failed_checks) for s in patch_states(tool_source)]
 
 
-def exposed_warnings(caplog: pytest.LogCaptureFixture) -> List[str]:
+def exposed_warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
     return [
         r.getMessage() for r in caplog.records if r.levelno == logging.WARNING and " is exposed: " in r.getMessage()
     ]
@@ -6135,8 +6130,10 @@ def test_each_file_with_failing_checks_gives_its_own_exposed_state(
     assert [s.path for s in states[1:]] == [f"patches/{LOCAL_PROBE}"] * 2
     assert patched.patch_state is not None and patched.patch_state.digest == db.tool_digest(LOCAL_KEY)
     assert exposed_warnings(caplog) == [
-        f"tool patches: _local/patch_probe/1.0+galaxy0 is exposed: first 2026.11.25 patches/{LOCAL_PROBE} fails"
-        f' "{ABSENT_REASON}"; second 2026.11.25 patches/{LOCAL_PROBE} fails "{ABSENT_REASON}", "{PRESENT_REASON}"'
+        (
+            f"tool patches: _local/patch_probe/1.0+galaxy0 is exposed: first 2026.11.25 patches/{LOCAL_PROBE} fails"
+            f' "{ABSENT_REASON}"; second 2026.11.25 patches/{LOCAL_PROBE} fails "{ABSENT_REASON}", "{PRESENT_REASON}"'
+        )
     ]
 
 
@@ -6148,7 +6145,7 @@ def test_each_file_with_failing_checks_gives_its_own_exposed_state(
     ],
 )
 def test_a_shadowed_collection_whose_fix_is_missing_is_exposed(
-    tmp_path: Path, probe: XmlToolSource, site_doc: Dict[str, Any], site_state: str
+    tmp_path: Path, probe: XmlToolSource, site_doc: dict[str, Any], site_state: str
 ) -> None:
     site = write_collection(tmp_path / "site", {LOCAL_PROBE: site_doc}, name="site", codes=CODES)
     public = write_collection(
@@ -6177,7 +6174,7 @@ def test_a_shadowed_collection_whose_fix_is_missing_is_exposed(
 
 @pytest.mark.parametrize("fix", [QUOTE_LABEL, text_op("echo $label >>", 'echo -- "$label" >>')], ids=["same", "other"])
 def test_a_site_file_that_fixes_the_tool_passes_the_shadowed_checks(
-    tmp_path: Path, probe: XmlToolSource, fix: Dict[str, Any]
+    tmp_path: Path, probe: XmlToolSource, fix: dict[str, Any]
 ) -> None:
     site = write_collection(tmp_path / "site", {LOCAL_PROBE: security_doc(fix)}, name="site")
     public = write_collection(
@@ -6247,7 +6244,7 @@ def test_checks_of_a_file_that_fails_to_load_still_run(
     ],
 )
 def test_a_shadowed_file_shows_when_the_supplier_reports_nothing(
-    tmp_path: Path, tool: str, checks: str, failed: List[str]
+    tmp_path: Path, tool: str, checks: str, failed: list[str]
 ) -> None:
     tool_source = write_tool(_hg_dir(tmp_path, DIRSTATE_V1, "store\n") / "tools" / "probe.xml", tool)
     first = write_collection(
@@ -6289,7 +6286,7 @@ def test_a_shadowed_file_shows_when_the_supplier_reports_nothing(
     ],
 )
 def test_a_shadowed_state_takes_the_files_security_kind_or_its_first(
-    tmp_path: Path, probe: XmlToolSource, doc: Dict[str, Any], kind: str
+    tmp_path: Path, probe: XmlToolSource, doc: dict[str, Any], kind: str
 ) -> None:
     first = write_collection(tmp_path / "first", {LOCAL_PROBE: "kind: ["}, name="first")
     second = write_collection(tmp_path / "second", {LOCAL_PROBE: doc}, name="second")
@@ -6399,6 +6396,32 @@ def test_an_exposed_tool_warns_once_per_exposure(tmp_path: Path, caplog: pytest.
     )
 
 
+def test_recorded_exposed_states_warn_once_with_the_tools_patched_here(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    collection = write_collection(tmp_path / "c", {LOCAL_PROBE: security_doc(QUOTE_LABEL, checks=CHECKS)})
+    db = load_db(collection)
+    where = f"test-patches 2026.11.25 patches/{LOCAL_PROBE}"
+    warning = f'tool patches: _local/patch_probe/1.0+galaxy0 is exposed: {where} fails "{PRESENT_REASON}"'
+
+    with caplog.at_level(logging.WARNING, logger="galaxy.tool_util.patches"):
+        recorded = db.apply_patches(write_tool(tmp_path / "t" / "probe.xml")).patch_state
+        assert recorded is not None
+        db.warn_exposed(recorded)
+        # a tool source store's index entry, read by a process with its own database
+        stored = ToolPatchInfo.model_validate_json(recorded.model_dump_json())
+        other = load_db(collection)
+        other.warn_exposed(stored)
+        other.warn_exposed(stored)
+        # nothing to warn about without an exposed state or without the key the states were recorded under
+        third = load_db(collection)
+        third.warn_exposed(stored.model_copy(update={"states": stored.states[:1]}))
+        third.warn_exposed(stored.model_copy(update={"key": None}))
+
+    assert [s.state for s in recorded.states] == ["applied", "exposed"]
+    assert exposed_warnings(caplog) == [warning, warning]
+
+
 def test_patch_states_read_back_their_own_dump(tmp_path: Path) -> None:
     # a dump of the states writes an upstream entry's absent fields as null, and whoever stores the states (a tool
     # source index, a tool panel entry, a consumer of the package) validates that dump again; a patch file may not
@@ -6432,13 +6455,13 @@ def test_a_patch_file_dumped_without_nulls_validates_back() -> None:
     assert PatchFile.model_validate(patch.model_dump(exclude_none=True)) == patch
 
 
-def format_models_reached(model: Any, seen: Optional[Set[Any]] = None) -> List[str]:
+def format_models_reached(model: Any, seen: set[Any] | None = None) -> list[str]:
     """The patch file models a model's fields can hold, at any depth."""
     seen = set() if seen is None else seen
     if model in seen:
         return []
     seen.add(model)
-    found: List[str] = []
+    found: list[str] = []
     if isinstance(model, type) and issubclass(model, BaseModel):
         if issubclass(model, FormatModel):
             return [model.__name__]
@@ -6471,10 +6494,10 @@ def test_summary_counts_exposed_and_shadowed_states(tmp_path: Path, probe: XmlTo
 def test_holder_files_without_checks_cost_no_evaluation(
     tmp_path: Path, probe: XmlToolSource, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    calls: List[int] = []
+    calls: list[int] = []
     evaluate = failed_checks
 
-    def counting(root: Any, checks: Any) -> List[str]:
+    def counting(root: Any, checks: Any) -> list[str]:
         calls.append(len(checks))
         return evaluate(root, checks)
 
@@ -6495,7 +6518,7 @@ def test_holder_files_without_checks_cost_no_evaluation(
 # --- checks: the digest ---
 
 
-def digest_after(root: Path, rel: str, doc: Dict[str, Any], *roots: Path, **kwds: Any) -> Optional[str]:
+def digest_after(root: Path, rel: str, doc: dict[str, Any], *roots: Path, **kwds: Any) -> str | None:
     """The key's digest once ``rel`` in ``root`` holds ``doc``, with the collections ``roots`` in order."""
     (root / "patches" / rel).write_text(yaml.safe_dump(doc))
     return load_db(*roots).tool_digest(kwds.get("key", LOCAL_KEY), kwds.get("tool_path"))

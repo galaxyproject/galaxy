@@ -8,13 +8,7 @@ import stat
 import threading
 from collections.abc import Hashable
 from dataclasses import dataclass
-from typing import (
-    Any,
-    Dict,
-    List,
-    Optional,
-    Set,
-)
+from typing import Any
 
 import yaml
 from pydantic import (
@@ -79,9 +73,9 @@ class UnloadedPatch:
 
     sha256: str
     # its checks, when they validate on their own and the file's kind and ops allow checks
-    checks: Optional[List[PatchCheck]]
+    checks: list[PatchCheck] | None
     # the content an override is for, from the file's advisory
-    expanded_sha256: Optional[str]
+    expanded_sha256: str | None
 
     @classmethod
     def read(cls, data: Any, sha256: str) -> "UnloadedPatch":
@@ -97,7 +91,7 @@ class UnloadedPatch:
 class _UniqueKeyLoader(yaml.SafeLoader):
     """Safe loader that rejects duplicate mapping keys, which plain YAML silently collapses."""
 
-    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> Dict[Any, Any]:
+    def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[Any, Any]:
         seen = set()
         for key_node, _ in node.value:
             key = self.construct_object(key_node, deep=deep)
@@ -119,7 +113,7 @@ def _read_yaml(path: str) -> Any:
         return yaml.load(f, Loader=_UniqueKeyLoader)
 
 
-def _file_sha256(path: str) -> Optional[str]:
+def _file_sha256(path: str) -> str | None:
     try:
         with open(path, "rb") as f:
             return hashlib.sha256(f.read()).hexdigest()
@@ -160,21 +154,21 @@ class PatchCollection:
         self._codes = self._load_codes()
         # Advisory levels and messages depend on codes.yml, so digests fold it in.
         self.codes_sha256 = _file_sha256(os.path.join(self.root, "codes.yml")) or ""
-        self._files: Dict[PatchKey, str] = {}
-        self._overrides: Dict[PatchKey, Dict[str, str]] = {}
-        self._resolved: Dict[str, str] = {}
+        self._files: dict[PatchKey, str] = {}
+        self._overrides: dict[PatchKey, dict[str, str]] = {}
+        self._resolved: dict[str, str] = {}
         self._lock = threading.Lock()
-        self._sha256: Dict[str, Optional[str]] = {}
-        self._names_script_guard: Dict[str, bool] = {}
-        self._loaded: Dict[str, Optional[LoadedPatch]] = {}
-        self._unloaded: Dict[str, UnloadedPatch] = {}
-        self._digest: Optional[str] = None
+        self._sha256: dict[str, str | None] = {}
+        self._names_script_guard: dict[str, bool] = {}
+        self._loaded: dict[str, LoadedPatch | None] = {}
+        self._unloaded: dict[str, UnloadedPatch] = {}
+        self._digest: str | None = None
         self._walk()
 
     def __repr__(self) -> str:
         return f"PatchCollection({self.name!r}, {self.version!r}, {self.root!r})"
 
-    def _load_codes(self) -> Optional[Dict[str, CodeEntry]]:
+    def _load_codes(self) -> dict[str, CodeEntry] | None:
         path = os.path.join(self.root, "codes.yml")
         if not os.path.exists(path):
             return None
@@ -191,7 +185,7 @@ class PatchCollection:
         self._warn_ignored("codes.yml", codes.ignored)
         return codes.codes
 
-    def _warn_ignored(self, rel: str, ignored: List[str]) -> None:
+    def _warn_ignored(self, rel: str, ignored: list[str]) -> None:
         """One warning per file naming what it holds that this Galaxy doesn't know or can't read, so leaves out."""
         if ignored:
             log.warning(
@@ -206,7 +200,7 @@ class PatchCollection:
     def _refuse(self, path: str, reason: str) -> None:
         log.error("tool patches: %s: refusing %s: %s", self.name, os.path.relpath(path, self.root), reason)
 
-    def _segment(self, entry: "os.DirEntry[str]", name: Optional[str] = None) -> Optional[str]:
+    def _segment(self, entry: os.DirEntry[str], name: str | None = None) -> str | None:
         """The key segment a directory or file name stands for: the name itself, as stored."""
         segment = entry.name if name is None else name
         if not is_valid_segment(segment):
@@ -214,7 +208,7 @@ class PatchCollection:
             return None
         return segment
 
-    def _dirs(self, path: str) -> List["os.DirEntry[str]"]:
+    def _dirs(self, path: str) -> list[os.DirEntry[str]]:
         out = []
         with os.scandir(path) as entries:
             for entry in sorted(entries, key=lambda e: e.name):
@@ -226,11 +220,11 @@ class PatchCollection:
                     self._refuse(entry.path, "patch file at the wrong depth")
         return out
 
-    def _files_in(self, path: str) -> List["os.DirEntry[str]"]:
+    def _files_in(self, path: str) -> list[os.DirEntry[str]]:
         with os.scandir(path) as entries:
             return sorted(entries, key=lambda e: e.name)
 
-    def _register(self, entry: "os.DirEntry[str]") -> Optional[str]:
+    def _register(self, entry: os.DirEntry[str]) -> str | None:
         """Relative path of a patch file whose resolved target is a regular file inside the root."""
         resolved = os.path.realpath(entry.path)
         if os.path.commonpath([resolved, self.root]) != self.root:
@@ -247,7 +241,7 @@ class PatchCollection:
         self._resolved[rel] = resolved
         return rel
 
-    def _add_version_file(self, prefix: PatchKey, entry: "os.DirEntry[str]") -> None:
+    def _add_version_file(self, prefix: PatchKey, entry: os.DirEntry[str]) -> None:
         if not entry.name.endswith(PATCH_SUFFIX) or entry.name.endswith(EXCLUSIONS_SUFFIX):
             log.debug("tool patches: ignoring %s", entry.path)
             return
@@ -255,7 +249,7 @@ class PatchCollection:
         if version is not None and (rel := self._register(entry)):
             self._files[(*prefix, version)] = rel
 
-    def _add_overrides(self, key: PatchKey, directory: "os.DirEntry[str]") -> None:
+    def _add_overrides(self, key: PatchKey, directory: os.DirEntry[str]) -> None:
         for entry in self._files_in(directory.path):
             match = _OVERRIDE_NAME.match(entry.name)
             if not match:
@@ -277,7 +271,7 @@ class PatchCollection:
             elif (owner_name := self._segment(owner)) is not None:
                 self._walk_shed_owner(owner_name, owner)
 
-    def _walk_local(self, owner: "os.DirEntry[str]") -> None:
+    def _walk_local(self, owner: os.DirEntry[str]) -> None:
         for tool in self._dirs(owner.path):
             tool_id = self._segment(tool)
             if tool_id is None:
@@ -289,7 +283,7 @@ class PatchCollection:
                 continue
             self._walk_tool((LOCAL, tool_id), tool)
 
-    def _walk_shed_owner(self, owner_name: str, owner: "os.DirEntry[str]") -> None:
+    def _walk_shed_owner(self, owner_name: str, owner: os.DirEntry[str]) -> None:
         for repo in self._dirs(owner.path):
             repo_name = self._segment(repo)
             if repo_name is None:
@@ -299,7 +293,7 @@ class PatchCollection:
                 if tool_id is not None:
                     self._walk_tool((owner_name, repo_name, tool_id), tool)
 
-    def _walk_tool(self, prefix: PatchKey, tool: "os.DirEntry[str]") -> None:
+    def _walk_tool(self, prefix: PatchKey, tool: os.DirEntry[str]) -> None:
         """Version files of one tool, plus per-changeset override directories for shed keys."""
         for entry in self._files_in(tool.path):
             if not entry.is_dir(follow_symlinks=False):
@@ -318,17 +312,17 @@ class PatchCollection:
     def has_key(self, key: PatchKey) -> bool:
         return key in self._files or key in self._overrides
 
-    def keys(self) -> Set[PatchKey]:
+    def keys(self) -> set[PatchKey]:
         """Every key with a version file or a per-changeset override."""
         return set(self._files) | set(self._overrides)
 
-    def version_file(self, key: PatchKey) -> Optional[str]:
+    def version_file(self, key: PatchKey) -> str | None:
         return self._files.get(key)
 
     def has_overrides(self, key: PatchKey) -> bool:
         return key in self._overrides
 
-    def override_for(self, key: PatchKey, node: Optional[str]) -> Optional[str]:
+    def override_for(self, key: PatchKey, node: str | None) -> str | None:
         """Override whose changeset is the longest prefix of the full hex node."""
         overrides = self._overrides.get(key)
         if not overrides or not node:
@@ -336,12 +330,12 @@ class PatchCollection:
         matches = [cs for cs in overrides if node.startswith(cs)]
         return overrides[max(matches, key=len)] if matches else None
 
-    def paths(self) -> List[str]:
+    def paths(self) -> list[str]:
         return sorted(self._resolved)
 
     # --- content ---
 
-    def _read(self, rel: str) -> Optional[bytes]:
+    def _read(self, rel: str) -> bytes | None:
         try:
             with open(self._resolved[rel], "rb") as f:
                 return f.read()
@@ -349,7 +343,7 @@ class PatchCollection:
             log.error("tool patches: %s: can't read %s: %s", self.name, rel, e)
             return None
 
-    def file_sha256(self, rel: str) -> Optional[str]:
+    def file_sha256(self, rel: str) -> str | None:
         with self._lock:
             if rel not in self._sha256:
                 data = self._read(rel)
@@ -357,7 +351,7 @@ class PatchCollection:
                 self._names_script_guard[rel] = data is not None and SCRIPT_GUARD_FIELD in data
             return self._sha256[rel]
 
-    def script_guard(self, rel: str) -> Optional[ScriptGuard]:
+    def script_guard(self, rel: str) -> ScriptGuard | None:
         """The file's script_sha256 guard. Only files whose bytes name the field are parsed for it."""
         self.file_sha256(rel)
         with self._lock:
@@ -367,20 +361,20 @@ class PatchCollection:
         loaded = self.load(rel)
         return loaded.patch.script_sha256 if loaded else None
 
-    def load(self, rel: str) -> Optional[LoadedPatch]:
+    def load(self, rel: str) -> LoadedPatch | None:
         """Parse a patch file once; None (logged) when it is invalid."""
         with self._lock:
             if rel not in self._loaded:
                 self._loaded[rel] = self._parse(rel)
             return self._loaded[rel]
 
-    def unloaded(self, rel: str) -> Optional[UnloadedPatch]:
+    def unloaded(self, rel: str) -> UnloadedPatch | None:
         """What Galaxy still reads from a file that fails to load; None when it loads or can't be read."""
         self.load(rel)
         with self._lock:
             return self._unloaded.get(rel)
 
-    def _parse(self, rel: str) -> Optional[LoadedPatch]:
+    def _parse(self, rel: str) -> LoadedPatch | None:
         data = self._read(rel)
         if data is None:
             return None
@@ -405,7 +399,7 @@ class PatchCollection:
         self._warn_ignored(rel, patch.ignored + patch.dropped)
         return LoadedPatch(patch=patch, path=rel, sha256=sha256)
 
-    def code(self, code: str) -> Optional[CodeEntry]:
+    def code(self, code: str) -> CodeEntry | None:
         return self._codes.get(code) if self._codes else None
 
     @property

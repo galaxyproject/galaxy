@@ -20,19 +20,14 @@ Because Galaxy ignores metadata it doesn't know, a new field that changes whethe
 import posixpath
 import re
 from typing import (
+    Annotated,
     Any,
     ClassVar,
-    Dict,
-    FrozenSet,
     get_args,
     get_origin,
-    List,
     Literal,
-    Optional,
-    Pattern,
-    Tuple,
+    Self,
     TypeVar,
-    Union,
 )
 
 from lxml import etree
@@ -52,10 +47,6 @@ from pydantic import (
     ValidatorFunctionWrapHandler,
 )
 from pydantic_core import PydanticCustomError
-from typing_extensions import (
-    Annotated,
-    Self,
-)
 
 from .xmlutil import (
     canon_fragment,
@@ -87,13 +78,13 @@ MergeState = Literal["applied", "mismatch"]
 PatchStateName = Literal["applied", "already_applied", "mismatch", "skipped", "advisory", "exposed", "shadowed"]
 ChecksOutcome = Literal["passed", "failed"]
 
-REPRODUCIBILITY_LEVELS: Tuple[ReproducibilityLevel, ...] = get_args(ReproducibilityLevel)
-CHANGE_KINDS: Tuple[ChangeKind, ...] = get_args(ChangeKind)
-ADVISORY_ACTIONS: Tuple[AdvisoryAction, ...] = get_args(AdvisoryAction)
-FILE_ADVISORY_ACTIONS: Tuple[FileAdvisoryAction, ...] = get_args(FileAdvisoryAction)
-ADVISORY_LEVELS: Tuple[AdvisoryLevel, ...] = get_args(AdvisoryLevel)
-VULNERABLE_VALUES: Tuple[Vulnerable, ...] = get_args(Vulnerable)
-MERGE_STATES: Tuple[MergeState, ...] = get_args(MergeState)
+REPRODUCIBILITY_LEVELS: tuple[ReproducibilityLevel, ...] = get_args(ReproducibilityLevel)
+CHANGE_KINDS: tuple[ChangeKind, ...] = get_args(ChangeKind)
+ADVISORY_ACTIONS: tuple[AdvisoryAction, ...] = get_args(AdvisoryAction)
+FILE_ADVISORY_ACTIONS: tuple[FileAdvisoryAction, ...] = get_args(FileAdvisoryAction)
+ADVISORY_LEVELS: tuple[AdvisoryLevel, ...] = get_args(AdvisoryLevel)
+VULNERABLE_VALUES: tuple[Vulnerable, ...] = get_args(Vulnerable)
+MERGE_STATES: tuple[MergeState, ...] = get_args(MergeState)
 SECURITY: ChangeKind = "security"
 COMPAT: ChangeKind = "compat"
 PYTHON2TO3: ChangeKind = "python2to3"
@@ -160,7 +151,7 @@ def _refuse_null_entry(value: Any) -> Any:
     return value
 
 
-# An entry of a list or mapping in a collection's file (``List[Entry[UpstreamRef]]``): null fails at the entry's own
+# An entry of a list or mapping in a collection's file (``list[Entry[UpstreamRef]]``): null fails at the entry's own
 # location with ``NULL_ENTRY_MESSAGE``, whatever the entry's type, and isn't left out like a wrongly typed entry.
 Entry = Annotated[_T, BeforeValidator(_refuse_null_entry)]
 
@@ -216,7 +207,7 @@ class FormatModel(BaseModel):
     """
 
     # optional fields whose documented values include null
-    nullable: ClassVar[FrozenSet[str]] = frozenset()
+    nullable: ClassVar[frozenset[str]] = frozenset()
 
     @field_validator("*", mode="before")
     @classmethod
@@ -242,10 +233,10 @@ class _MetadataModel(FormatModel):
 
     # field -> (the values this Galaxy knows, what any other value of the same type is read as); a list field lists
     # a value read twice once
-    fallbacks: ClassVar[Dict[str, Tuple[Tuple[Any, ...], Any]]] = {}
+    fallbacks: ClassVar[dict[str, tuple[tuple[Any, ...], Any]]] = {}
 
     @classmethod
-    def read_leniently(cls, data: Any, where: str, ignored: List[str]) -> Any:
+    def read_leniently(cls, data: Any, where: str, ignored: list[str]) -> Any:
         """``data`` with unknown enum values replaced by their fallback; appends what it ignores to ``ignored``.
 
         Unknown keys are named (``where`` prefixes them) and left for ``extra="ignore"`` to drop. Values of another
@@ -274,14 +265,14 @@ class _MetadataModel(FormatModel):
         # after validation, so that duplicates removed don't shift the index an entry's error is reported at
         if info.field_name not in cls.fallbacks or not isinstance(value, list):
             return value
-        values: List[Any] = []
+        values: list[Any] = []
         for item in value:
             if item not in values:
                 values.append(item)
         return values
 
 
-def _known_value(value: Any, known: Tuple[Any, ...], fallback: Any, where: str, ignored: List[str]) -> Any:
+def _known_value(value: Any, known: tuple[Any, ...], fallback: Any, where: str, ignored: list[str]) -> Any:
     if isinstance(value, tuple({type(k) for k in known})) and value not in known:
         ignored.append(f"{where} {value!r} (read as {fallback!r})")
         return fallback
@@ -296,26 +287,26 @@ class _MetadataFile(_MetadataModel):
     """
 
     # fields whose value is left out, as if absent, when it fails validation
-    droppable: ClassVar[FrozenSet[str]] = frozenset()
+    droppable: ClassVar[frozenset[str]] = frozenset()
     # list or mapping fields whose entries are left out one by one when they fail validation (a null entry, or a null
     # in one, fails)
-    droppable_entries: ClassVar[FrozenSet[str]] = frozenset()
+    droppable_entries: ClassVar[frozenset[str]] = frozenset()
 
-    _ignored: List[str] = PrivateAttr(default_factory=list)
-    _dropped: List[str] = PrivateAttr(default_factory=list)
+    _ignored: list[str] = PrivateAttr(default_factory=list)
+    _dropped: list[str] = PrivateAttr(default_factory=list)
 
     @property
-    def ignored(self) -> List[str]:
+    def ignored(self) -> list[str]:
         """Unknown keys as dotted paths, and unknown values with what they were read as."""
         return self._ignored
 
     @property
-    def dropped(self) -> List[str]:
+    def dropped(self) -> list[str]:
         """Metadata left out because it failed validation, each with why."""
         return self._dropped
 
     @classmethod
-    def _read_nested_leniently(cls, data: Dict[Any, Any], ignored: List[str]) -> None:
+    def _read_nested_leniently(cls, data: dict[Any, Any], ignored: list[str]) -> None:
         """Read the metadata models nested in ``data`` leniently, replacing them in place."""
 
     @model_validator(mode="wrap")
@@ -323,10 +314,10 @@ class _MetadataFile(_MetadataModel):
     def _read_leniently_first(cls, data: Any, handler: ValidatorFunctionWrapHandler) -> Any:
         if not isinstance(data, dict):
             return handler(data)
-        ignored: List[str] = []
+        ignored: list[str] = []
         data = cls.read_leniently(data, "", ignored)
         cls._read_nested_leniently(data, ignored)
-        dropped: List[str] = []
+        dropped: list[str] = []
         while True:
             try:
                 parsed = handler(data)
@@ -339,17 +330,17 @@ class _MetadataFile(_MetadataModel):
         return parsed
 
     @classmethod
-    def _drop_invalid(cls, data: Dict[Any, Any], error: ValidationError, dropped: List[str]) -> bool:
+    def _drop_invalid(cls, data: dict[Any, Any], error: ValidationError, dropped: list[str]) -> bool:
         """Leave out of ``data`` the droppable metadata ``error`` is about; False if it is about anything else, or is
         an explicit null."""
-        reasons: Dict[Tuple[Any, ...], List[str]] = {}
+        reasons: dict[tuple[Any, ...], list[str]] = {}
         for e in error.errors():
             target = cls._droppable_target(data, e["loc"])
             if target is None or e["type"] == NULL_VALUE:
                 return False
             rest = _dotted(e["loc"][len(target) :])
             reasons.setdefault(target, []).append(f"{rest}: {e['msg']}" if rest else e["msg"])
-        entries_by_field: Dict[Any, List[Any]] = {}
+        entries_by_field: dict[Any, list[Any]] = {}
         for target, why in reasons.items():
             dropped.append(f"{_dotted(target)} dropped ({'; '.join(why)})")
             if len(target) == 1:
@@ -369,7 +360,7 @@ class _MetadataFile(_MetadataModel):
         return True
 
     @classmethod
-    def _droppable_target(cls, data: Dict[Any, Any], loc: Tuple[Any, ...]) -> Optional[Tuple[Any, ...]]:
+    def _droppable_target(cls, data: dict[Any, Any], loc: tuple[Any, ...]) -> tuple[Any, ...] | None:
         """The droppable field, or entry of one, that an error at ``loc`` is about."""
         if not loc or loc[0] not in data:
             return None
@@ -383,7 +374,7 @@ class _MetadataFile(_MetadataModel):
         return (field,) if field in cls.droppable else None
 
 
-def _dotted(loc: Tuple[Any, ...]) -> str:
+def _dotted(loc: tuple[Any, ...]) -> str:
     """``loc`` written as in the file: ``upstream[0].pr``, ``codes.partial_fix.level``."""
     out = ""
     for part in loc:
@@ -406,7 +397,7 @@ class ReplaceText(_FileModel):
         return self.path
 
     @property
-    def fragments(self) -> List[str]:
+    def fragments(self) -> list[str]:
         return []
 
     @model_validator(mode="after")
@@ -428,7 +419,7 @@ class ReplaceElement(_FileModel):
         return self.path
 
     @property
-    def fragments(self) -> List[str]:
+    def fragments(self) -> list[str]:
         return [self.old, self.new]
 
     @model_validator(mode="after")
@@ -452,7 +443,7 @@ class AddElement(_FileModel):
         return self.parent
 
     @property
-    def fragments(self) -> List[str]:
+    def fragments(self) -> list[str]:
         return [self.new]
 
     @model_validator(mode="after")
@@ -491,7 +482,7 @@ class RemoveElement(_FileModel):
         return self.path
 
     @property
-    def fragments(self) -> List[str]:
+    def fragments(self) -> list[str]:
         return [self.old]
 
     @model_validator(mode="after")
@@ -501,16 +492,16 @@ class RemoveElement(_FileModel):
         return self
 
 
-OpBody = Union[ReplaceText, ReplaceElement, AddElement, RemoveElement]
+OpBody = ReplaceText | ReplaceElement | AddElement | RemoveElement
 
 
 class PatchOp(_FileModel):
-    replace_text: Optional[ReplaceText] = None
-    replace_element: Optional[ReplaceElement] = None
-    add_element: Optional[AddElement] = None
-    remove_element: Optional[RemoveElement] = None
-    kind: Optional[ChangeKind] = None
-    needed_from: Optional[NeededFrom] = None
+    replace_text: ReplaceText | None = None
+    replace_element: ReplaceElement | None = None
+    add_element: AddElement | None = None
+    remove_element: RemoveElement | None = None
+    kind: ChangeKind | None = None
+    needed_from: NeededFrom | None = None
 
     @model_validator(mode="after")
     def _check(self) -> Self:
@@ -538,15 +529,15 @@ class UpstreamRef(_MetadataModel):
     repo: RepoName
     pr: PositiveInt
     merge_commit: GitSha
-    kind: Optional[ChangeKind] = None
-    subset: Optional[StrictBool] = None
+    kind: ChangeKind | None = None
+    subset: StrictBool | None = None
     # the collection's provenance, carried into patch states and not acted on:
     # the state the file reads at merge_commit; absent means already_applied
-    merge_state: Optional[MergeState] = None
+    merge_state: MergeState | None = None
     # with subset: what the patch leaves out of the PR
-    dropped: Optional[NonEmptyStr] = None
+    dropped: NonEmptyStr | None = None
     # with subset: how the fix differs from upstream's
-    variant: Optional[NonEmptyStr] = None
+    variant: NonEmptyStr | None = None
 
     # An unknown merge state reads as mismatch, the state that asks for scrutiny: none would claim already_applied.
     fallbacks = {"merge_state": (MERGE_STATES, "mismatch")}
@@ -554,8 +545,8 @@ class UpstreamRef(_MetadataModel):
 
 class GalaxyChange(_MetadataModel):
     repo: RepoName
-    pr: Optional[PositiveInt] = None
-    commit: Optional[GitSha] = None
+    pr: PositiveInt | None = None
+    commit: GitSha | None = None
 
 
 class Advisory(_MetadataModel):
@@ -564,9 +555,9 @@ class Advisory(_MetadataModel):
     action: FileAdvisoryAction
     code: NonEmptyStr
     reason: NonEmptyStr
-    kind: Optional[ChangeKind] = None
+    kind: ChangeKind | None = None
     # advisory overrides only: ignored unless it equals the unpatched expanded sha256
-    expanded_sha256: Optional[Sha256] = None
+    expanded_sha256: Sha256 | None = None
 
     # Neither is acted on; both are shown to admins. An unknown action reads as info, and an unknown vulnerable
     # (false included) as unknown, never as not vulnerable.
@@ -604,7 +595,7 @@ def _check_check_path(path: str) -> None:
     _check_selector(path, element_op=False)
 
 
-def _check_pattern_path(path: str, within: Optional[str] = None) -> None:
+def _check_pattern_path(path: str, within: str | None = None) -> None:
     """A check searches each selected element's own text, and the tool root's is only the white space before its
     first child: a pattern needs an element below it. Under ``within``, ``path`` starts from each within element:
     ``.`` reads that element's text, and ``..`` under ``inputs`` the root's."""
@@ -613,7 +604,7 @@ def _check_pattern_path(path: str, within: Optional[str] = None) -> None:
         raise ValueError(f"a pattern needs a path below the tool root, not {on}")
 
 
-def _compile_pattern(pattern: str) -> Pattern[str]:
+def _compile_pattern(pattern: str) -> re.Pattern[str]:
     try:
         return re.compile(pattern)
     except (re.error, OverflowError, RecursionError) as e:
@@ -625,13 +616,13 @@ class AbsentCheck(_FileModel):
     selects any element). ``path`` isn't '', and with a pattern it doesn't select the tool root."""
 
     path: StrictStr
-    pattern: Optional[NonEmptyStr] = None
+    pattern: NonEmptyStr | None = None
     reason: NonEmptyStr
 
-    _compiled: Optional[Pattern[str]] = PrivateAttr(default=None)
+    _compiled: re.Pattern[str] | None = PrivateAttr(default=None)
 
     @property
-    def compiled(self) -> Optional[Pattern[str]]:
+    def compiled(self) -> re.Pattern[str] | None:
         """``pattern``, compiled once when the file is validated; None without one."""
         return self._compiled
 
@@ -652,15 +643,15 @@ class PresentCheck(_FileModel):
     elements below the root reads those elements).
     """
 
-    within: Optional[NonEmptyStr] = None
+    within: NonEmptyStr | None = None
     path: StrictStr
-    pattern: Optional[NonEmptyStr] = None
+    pattern: NonEmptyStr | None = None
     reason: NonEmptyStr
 
-    _compiled: Optional[Pattern[str]] = PrivateAttr(default=None)
+    _compiled: re.Pattern[str] | None = PrivateAttr(default=None)
 
     @property
-    def compiled(self) -> Optional[Pattern[str]]:
+    def compiled(self) -> re.Pattern[str] | None:
         """``pattern``, compiled once when the file is validated; None without one."""
         return self._compiled
 
@@ -675,12 +666,12 @@ class PresentCheck(_FileModel):
         return self
 
 
-CheckBody = Union[AbsentCheck, PresentCheck]
+CheckBody = AbsentCheck | PresentCheck
 
 
 class PatchCheck(_FileModel):
-    absent: Optional[AbsentCheck] = None
-    present: Optional[PresentCheck] = None
+    absent: AbsentCheck | None = None
+    present: PresentCheck | None = None
 
     @model_validator(mode="after")
     def _check(self) -> Self:
@@ -700,23 +691,23 @@ class PatchFile(_MetadataFile):
     kind: FileKind
     # the upstream PRs the file follows, for reference; a fix the collection authored, or an advisory no upstream
     # change addresses, has none
-    upstream: List[Entry[UpstreamRef]] = Field(default_factory=list)
-    needed_from: Optional[NeededFrom] = None
-    galaxy_change: Optional[List[Entry[GalaxyChange]]] = Field(default=None, min_length=1)
-    reproducibility: Optional[ReproducibilityLevel] = None
-    reproducibility_doc: Optional[StrictStr] = None
-    reproducibility_reason: Optional[StrictStr] = None
+    upstream: list[Entry[UpstreamRef]] = Field(default_factory=list)
+    needed_from: NeededFrom | None = None
+    galaxy_change: list[Entry[GalaxyChange]] | None = Field(default=None, min_length=1)
+    reproducibility: ReproducibilityLevel | None = None
+    reproducibility_doc: StrictStr | None = None
+    reproducibility_reason: StrictStr | None = None
     changes_dependencies: StrictBool = False
     fixes: Any = None
     # the installed script the ops are written for; a missing or different script makes every unit a mismatch
-    script_sha256: Optional[ScriptGuard] = None
-    ops: Optional[List[Entry[PatchOp]]] = Field(default=None, min_length=1)
+    script_sha256: ScriptGuard | None = None
+    ops: list[Entry[PatchOp]] | None = Field(default=None, min_length=1)
     # what must be absent from, or present in, the loaded tool; a security file with ops or a mixed file with
     # security ops only
-    checks: Optional[List[Entry[PatchCheck]]] = Field(default=None, min_length=1)
-    advisory: Optional[Advisory] = None
+    checks: list[Entry[PatchCheck]] | None = Field(default=None, min_length=1)
+    advisory: Advisory | None = None
     # the collection's own metadata: any mapping with string keys, its contents unvalidated like fixes; not acted on
-    provenance: Optional[Dict[str, Any]] = None
+    provenance: dict[str, Any] | None = None
 
     # Metadata Galaxy doesn't act on: a value that fails validation is left out, upstream and galaxy_change entries
     # one by one. What gates the ops, and the advisory admins are shown, stays strict.
@@ -724,7 +715,7 @@ class PatchFile(_MetadataFile):
     droppable_entries = frozenset({"upstream", "galaxy_change"})
 
     @classmethod
-    def _read_nested_leniently(cls, data: Dict[Any, Any], ignored: List[str]) -> None:
+    def _read_nested_leniently(cls, data: dict[Any, Any], ignored: list[str]) -> None:
         if isinstance(data.get("upstream"), list):
             data["upstream"] = [
                 UpstreamRef.read_leniently(u, f"upstream[{i}].", ignored) for i, u in enumerate(data["upstream"])
@@ -737,7 +728,7 @@ class PatchFile(_MetadataFile):
         if "advisory" in data:
             data["advisory"] = Advisory.read_leniently(data["advisory"], "advisory.", ignored)
 
-    def _default_kind(self) -> Optional[ChangeKind]:
+    def _default_kind(self) -> ChangeKind | None:
         return None if self.kind == "mixed" else self.kind
 
     def op_kind(self, op: PatchOp) -> ChangeKind:
@@ -745,21 +736,21 @@ class PatchFile(_MetadataFile):
         assert kind is not None
         return kind
 
-    def op_needed_from(self, op: PatchOp) -> Optional[str]:
+    def op_needed_from(self, op: PatchOp) -> str | None:
         if self.op_kind(op) != COMPAT:
             return None
         return op.needed_from or self.needed_from
 
-    def upstream_kind(self, upstream: UpstreamRef) -> Optional[ChangeKind]:
+    def upstream_kind(self, upstream: UpstreamRef) -> ChangeKind | None:
         return upstream.kind or self._default_kind()
 
     @property
-    def advisory_kind(self) -> Optional[ChangeKind]:
+    def advisory_kind(self) -> ChangeKind | None:
         if self.advisory is None:
             return None
         return self.advisory.kind or self._default_kind()
 
-    def ops_of_kind(self, kind: ChangeKind) -> List[PatchOp]:
+    def ops_of_kind(self, kind: ChangeKind) -> list[PatchOp]:
         return [op for op in self.ops or [] if self.op_kind(op) == kind]
 
     def policy_governs(self, kind: ChangeKind) -> bool:
@@ -772,7 +763,7 @@ class PatchFile(_MetadataFile):
             return True
         return kind == SECURITY or not self.ops_of_kind(SECURITY)
 
-    def policy_ops(self) -> List[PatchOp]:
+    def policy_ops(self) -> list[PatchOp]:
         """Ops that reproducibility and changes_dependencies describe."""
         return [op for op in self.ops or [] if self.policy_governs(self.op_kind(op))]
 
@@ -839,10 +830,10 @@ class PatchFile(_MetadataFile):
             raise ValueError(f"changes_dependencies must be {touches} for these ops")
 
 
-_CHECK_LIST: TypeAdapter[List[PatchCheck]] = TypeAdapter(Annotated[List[Entry[PatchCheck]], Field(min_length=1)])
+_CHECK_LIST: TypeAdapter[list[PatchCheck]] = TypeAdapter(Annotated[list[Entry[PatchCheck]], Field(min_length=1)])
 
 
-def standalone_checks(data: Any) -> Optional[List[PatchCheck]]:
+def standalone_checks(data: Any) -> list[PatchCheck] | None:
     """The checks of a patch file that fails to load, read on their own; None when they don't validate.
 
     Only a file whose raw kind and ops allow checks has them: a security file with ops, or a mixed file with an op
@@ -869,8 +860,8 @@ class CodeEntry(_MetadataModel):
     level: AdvisoryLevel
     message: StrictStr
     # a code without a link says url: null (the collection's lint asks for the key)
-    url: Optional[StrictStr] = None
-    actions: List[Entry[AdvisoryAction]]
+    url: StrictStr | None = None
+    actions: list[Entry[AdvisoryAction]]
 
     nullable = frozenset({"url"})
 
@@ -883,7 +874,7 @@ class CodeEntry(_MetadataModel):
 
 class CodesFile(_MetadataFile):
     format_version: StrictFormatVersion
-    codes: Dict[str, Entry[CodeEntry]]
+    codes: dict[str, Entry[CodeEntry]]
 
     # a code with a wrongly typed value is left out, so its advisories show without a level or message; a null on a
     # required key of any code, like any other error in codes.yml, makes the whole file unusable, so the patches load
@@ -891,7 +882,7 @@ class CodesFile(_MetadataFile):
     droppable_entries = frozenset({"codes"})
 
     @classmethod
-    def _read_nested_leniently(cls, data: Dict[Any, Any], ignored: List[str]) -> None:
+    def _read_nested_leniently(cls, data: dict[Any, Any], ignored: list[str]) -> None:
         if isinstance(data.get("codes"), dict):
             data["codes"] = {
                 name: CodeEntry.read_leniently(entry, f"codes.{name}.", ignored)
@@ -909,12 +900,12 @@ class CollectionRef(BaseModel):
 
 class AdvisoryInfo(BaseModel):
     code: str
-    level: Optional[AdvisoryLevel] = None
+    level: AdvisoryLevel | None = None
     action: AdvisoryAction
-    fixed_in: Optional[str] = None
-    vulnerable: Optional[Vulnerable] = None
-    reason: Optional[str] = None
-    message: Optional[str] = None
+    fixed_in: str | None = None
+    vulnerable: Vulnerable | None = None
+    reason: str | None = None
+    message: str | None = None
 
 
 class UpstreamInfo(BaseModel):
@@ -927,11 +918,11 @@ class UpstreamInfo(BaseModel):
     repo: str
     pr: int
     merge_commit: str
-    kind: Optional[ChangeKind] = None
-    subset: Optional[bool] = None
-    merge_state: Optional[MergeState] = None
-    dropped: Optional[str] = None
-    variant: Optional[str] = None
+    kind: ChangeKind | None = None
+    subset: bool | None = None
+    merge_state: MergeState | None = None
+    dropped: str | None = None
+    variant: str | None = None
 
 
 class PatchState(BaseModel):
@@ -941,28 +932,28 @@ class PatchState(BaseModel):
     collection: CollectionRef
     path: str
     digest: str
-    upstream: List[UpstreamInfo] = Field(default_factory=list)
-    reproducibility: Optional[ReproducibilityLevel] = None
-    reproducibility_doc: Optional[str] = None
+    upstream: list[UpstreamInfo] = Field(default_factory=list)
+    reproducibility: ReproducibilityLevel | None = None
+    reproducibility_doc: str | None = None
     changes_dependencies: bool = False
-    advisory: Optional[AdvisoryInfo] = None
-    detail: Optional[str] = None
+    advisory: AdvisoryInfo | None = None
+    detail: str | None = None
     # later collections with a file for this key, in order, ignored for the tool
-    shadowed: List[CollectionRef] = Field(default_factory=list)
+    shadowed: list[CollectionRef] = Field(default_factory=list)
     # the outcome on the loaded tool of the checks of the file this state comes from; None when it has none
-    checks: Optional[ChecksOutcome] = None
+    checks: ChecksOutcome | None = None
     # the failing checks' reasons, in file order
-    failed_checks: List[str] = Field(default_factory=list)
+    failed_checks: list[str] = Field(default_factory=list)
 
 
 class ToolPatchInfo(BaseModel):
     # the patch key the tool loaded under; a cache checks its digest again with it
-    key: Optional[Tuple[str, ...]] = None
-    digest: Optional[str] = None
-    states: List[PatchState] = Field(default_factory=list)
+    key: tuple[str, ...] | None = None
+    digest: str | None = None
+    states: list[PatchState] = Field(default_factory=list)
 
 
-def patches_as_dicts(patch: Optional[ToolPatchInfo]) -> Optional[List[Dict[str, Any]]]:
+def patches_as_dicts(patch: ToolPatchInfo | None) -> list[dict[str, Any]] | None:
     """API form of a tool's patch states, or None for an unpatched tool."""
     if patch is None or not patch.states:
         return None
@@ -983,6 +974,6 @@ class CollectionSummary(BaseModel):
 
 
 class ToolPatchCollectionsSummary(BaseModel):
-    collections: List[CollectionSummary] = Field(default_factory=list)
+    collections: list[CollectionSummary] = Field(default_factory=list)
     policy: PatchPolicy = Field(default_factory=PatchPolicy)
-    galaxy_series: Optional[str] = None
+    galaxy_series: str | None = None

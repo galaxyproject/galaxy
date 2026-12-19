@@ -2,13 +2,8 @@
 
 import copy
 import re
+from collections.abc import Iterator
 from functools import lru_cache
-from typing import (
-    Iterator,
-    List,
-    Optional,
-    Tuple,
-)
 from xml.etree.ElementPath import xpath_tokenizer
 
 from lxml import etree
@@ -89,13 +84,13 @@ def canon_fragment(text: str) -> bytes:
     return canon(parse_fragment(text))
 
 
-def find(root: etree._Element, path: str) -> List[etree._Element]:
+def find(root: etree._Element, path: str) -> list[etree._Element]:
     if path in ROOT_PATHS:
         return [root]
     return list(root.findall(path))
 
 
-def element_children(el: etree._Element) -> List[etree._Element]:
+def element_children(el: etree._Element) -> list[etree._Element]:
     return [c for c in el if isinstance(c.tag, str)]
 
 
@@ -118,7 +113,7 @@ def selector_is_valid(path: str) -> bool:
 
 def selector_outside_quotes(path: str) -> Iterator[str]:
     """The characters of ``path`` outside its quoted predicate values (``'...'`` or ``"..."``)."""
-    quote: Optional[str] = None
+    quote: str | None = None
     for c in path:
         if quote:
             quote = None if c == quote else quote
@@ -146,13 +141,13 @@ def selector_has_whitespace_outside_quotes(path: str) -> bool:
     return any(c.isspace() for c in selector_outside_quotes(path))
 
 
-def _tokens(path: str) -> List[Tuple[str, str]]:
+def _tokens(path: str) -> list[tuple[str, str]]:
     """ElementPath's tokens of ``path``, without white space; raises SyntaxError (or KeyError, ValueError) on one it
     can't tokenize, such as a prefix without a namespace map."""
     return [t for t in xpath_tokenizer(path) if t != ("", "")]
 
 
-def selector_tags(path: str) -> List[str]:
+def selector_tags(path: str) -> list[str]:
     """The tag names ``path``'s steps name, in order, predicates included (``[valid]``).
 
     Read from ElementPath's tokens, leaving out attribute names (after ``@``), compared values (after ``=`` or
@@ -160,7 +155,7 @@ def selector_tags(path: str) -> List[str]:
     ``selector_is_valid`` accepts.
     """
     tokens = _tokens(path)
-    names: List[str] = []
+    names: list[str] = []
     depth = 0
     for i, (op, tag) in enumerate(tokens):
         depth += {"[": 1, "]": -1}.get(op, 0)
@@ -182,7 +177,7 @@ def _tag_is_valid(name: str) -> bool:
     return True
 
 
-def invalid_selector_tags(path: str) -> List[str]:
+def invalid_selector_tags(path: str) -> list[str]:
     """The tag names in ``path`` lxml refuses as element names, in order (the rule of the collection's lint).
 
     ``selector_is_valid`` doesn't see them: once ``{`` is refused, lxml's ElementPath checks no tag name, and one it
@@ -191,7 +186,7 @@ def invalid_selector_tags(path: str) -> List[str]:
     return [name for name in selector_tags(path) if not _tag_is_valid(name)]
 
 
-def selector_attributes(path: str) -> List[str]:
+def selector_attributes(path: str) -> list[str]:
     """The attribute names ``path``'s predicates test (``[@name]``, ``[@name='v']``), in order. For a selector
     ``selector_is_valid`` accepts."""
     tokens = _tokens(path)
@@ -206,7 +201,7 @@ def _attribute_is_valid(name: str) -> bool:
     return True
 
 
-def invalid_selector_attributes(path: str) -> List[str]:
+def invalid_selector_attributes(path: str) -> list[str]:
     """The attribute names in ``path``'s predicates lxml refuses to set, in order (the collection's lint's rule).
 
     ``selector_is_valid`` doesn't see them: once ``{`` is refused, lxml's ElementPath checks no attribute name, and one
@@ -230,7 +225,7 @@ def selector_uses_not_equal(path: str) -> bool:
 
 # The depths below the tool root that the elements a selector reaches may be at: (the lowest, whether every depth
 # below it is possible too), or None when it reaches no element.
-_Depths = Optional[Tuple[int, bool]]
+_Depths = tuple[int, bool] | None
 
 
 def _step_depths(path: str, depths: _Depths) -> _Depths:
@@ -266,7 +261,7 @@ def _step_depths(path: str, depths: _Depths) -> _Depths:
     return depths
 
 
-def selects_root(path: str, within: Optional[str] = None) -> bool:
+def selects_root(path: str, within: str | None = None) -> bool:
     """Whether ``path`` (from each element ``within`` selects, when given) can select the tool root.
 
     The rule follows each step's depth below the tool root: ``.`` keeps it, a tag or ``*`` goes one level down, ``..``
@@ -332,7 +327,7 @@ def selector_reaches_dependencies(path: str) -> bool:
         # an absolute path, which lxml refuses on an element
         return True
     # what each step selected, and whether it selected descendants (after "//")
-    steps: List[Tuple[str, bool]] = [(_ROOT, False)]
+    steps: list[tuple[str, bool]] = [(_ROOT, False)]
     descendants = False
     depth = 0
     for i, (op, tag) in enumerate(tokens):

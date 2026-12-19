@@ -9,13 +9,7 @@ check without a pattern only asks whether its path selects an element: an ``abse
 
 import logging
 import threading
-from typing import (
-    List,
-    Optional,
-    Sequence,
-    Set,
-    Tuple,
-)
+from collections.abc import Sequence
 
 from lxml import etree
 
@@ -30,7 +24,7 @@ from .xmlutil import find
 log = logging.getLogger(__name__)
 
 # (path, within, error) of the checks already reported as unevaluable in this process
-_unevaluable: Set[Tuple[str, Optional[str], str]] = set()
+_unevaluable: set[tuple[str, str | None, str]] = set()
 _unevaluable_lock = threading.Lock()
 
 
@@ -110,6 +104,6 @@ def _warn_unevaluable(check: PatchCheck, error: Exception) -> None:
     )
 
 
-def failed_checks(root: etree._Element, checks: Sequence[PatchCheck]) -> List[str]:
+def failed_checks(root: etree._Element, checks: Sequence[PatchCheck]) -> list[str]:
     """The reasons of the checks that fail on ``root``, in file order; empty when every check passes."""
     return [check.body.reason for check in checks if not _passes_on_tool(root, check)]

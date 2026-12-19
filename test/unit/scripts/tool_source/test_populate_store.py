@@ -863,7 +863,7 @@ REQUIREMENT_PATCH = security_patch(
     ],
     "ordinary_inputs",
     PATCH_DOC,
-    changes_requirements=True,
+    changes_dependencies=True,
 )
 
 
@@ -897,7 +897,7 @@ class TestToolPatches:
         """A fresh config, as a restarted process would load it."""
         cfg = populate_config(tmp_path, tmp_path / "tool_conf.xml")
         cfg.tool_patch_paths = [str(tmp_path / "patches")]
-        cfg.tool_patch_requirement_changes = True
+        cfg.tool_patch_dependency_changes = True
         return cfg
 
     def test_stores_patched_source_and_index_entry(self, tmp_path):

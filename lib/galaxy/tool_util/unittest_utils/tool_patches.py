@@ -1,12 +1,7 @@
 """Write tool patch collections for tests."""
 
 from pathlib import Path
-from typing import (
-    Any,
-    Dict,
-    List,
-    Optional,
-)
+from typing import Any
 
 import yaml
 
@@ -15,12 +10,12 @@ UPSTREAM = {"repo": "owner1/tools", "pr": 1, "merge_commit": "0123456789abcdef01
 
 def write_collection(
     root: Path,
-    files: Dict[str, Any],
+    files: dict[str, Any],
     *,
     name: str = "test-patches",
     format_version: int = 1,
-    codes: Optional[Dict[str, Any]] = None,
-    extra: Optional[Dict[str, Any]] = None,
+    codes: dict[str, Any] | None = None,
+    extra: dict[str, Any] | None = None,
 ) -> Path:
     root.mkdir(parents=True, exist_ok=True)
     metadata = {"name": name, "version": "2026.11.25", "format_version": format_version, **(extra or {})}
@@ -34,7 +29,7 @@ def write_collection(
     return root
 
 
-def security_patch(ops: List[Dict[str, Any]], reproducibility: str, doc: str, **extra: Any) -> Dict[str, Any]:
+def security_patch(ops: list[dict[str, Any]], reproducibility: str, doc: str, **extra: Any) -> dict[str, Any]:
     """A ``kind: security`` patch file document."""
     return {
         "format_version": 1,
@@ -47,5 +42,5 @@ def security_patch(ops: List[Dict[str, Any]], reproducibility: str, doc: str, **
     }
 
 
-def replace_text_op(path: str, old: str, new: str, occurrences: int = 1) -> Dict[str, Any]:
+def replace_text_op(path: str, old: str, new: str, occurrences: int = 1) -> dict[str, Any]:
     return {"replace_text": {"path": path, "old": old, "new": new, "occurrences": occurrences}}

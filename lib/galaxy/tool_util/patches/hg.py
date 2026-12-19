@@ -2,10 +2,6 @@
 
 import logging
 import os
-from typing import (
-    Optional,
-    Set,
-)
 
 log = logging.getLogger(__name__)
 
@@ -17,7 +13,7 @@ _V1_HEADER = 2 * NODE_LENGTH
 _V2_P1_END = len(DIRSTATE_V2_MARKER) + NODE_LENGTH
 
 
-def find_repository_dir(start: str) -> Optional[str]:
+def find_repository_dir(start: str) -> str | None:
     """Nearest directory at or above start holding a ``.hg`` directory."""
     current = os.path.abspath(start)
     while True:
@@ -29,7 +25,7 @@ def find_repository_dir(start: str) -> Optional[str]:
         current = parent
 
 
-def _requires(hg_dir: str) -> Set[str]:
+def _requires(hg_dir: str) -> set[str]:
     try:
         with open(os.path.join(hg_dir, "requires")) as f:
             return {line.strip() for line in f}
@@ -37,7 +33,7 @@ def _requires(hg_dir: str) -> Set[str]:
         return set()
 
 
-def read_working_parent(repo_dir: str) -> Optional[str]:
+def read_working_parent(repo_dir: str) -> str | None:
     """Hex node of the working copy's first parent, or None if unknown."""
     hg_dir = os.path.join(repo_dir, ".hg")
     if not os.path.isdir(hg_dir):

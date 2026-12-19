@@ -65,6 +65,7 @@ from galaxy.tool_util.parser.util import (
     parse_profile_version,
     parse_tool_version_with_defaults,
 )
+from galaxy.tool_util.patches import BUILTIN
 from galaxy.tool_util.toolbox.parser import get_toolbox_parser
 from galaxy.tools import tool_produces_real_jobs
 from galaxy.tools.biotools import get_galaxy_biotools_metadata_source
@@ -597,12 +598,13 @@ def populate_store(
 
     ``rebuild_index`` is accepted for backwards compat but has no effect:
     the index is rebuilt on every non-dry-run. ``tool_patch_paths``
-    replaces the config's ``tool_patch_paths``.
+    replaces the config's ``tool_patch_paths``; relative directories in it
+    resolve against the working directory, not ``config_dir``.
     """
     log.info("Loading Galaxy configuration...")
     properties = load_app_properties(config_file=config_file, config_section="galaxy")
     if tool_patch_paths is not None:
-        properties["tool_patch_paths"] = tool_patch_paths
+        properties["tool_patch_paths"] = [p if p == BUILTIN else str(Path(p).absolute()) for p in tool_patch_paths]
     config = GalaxyAppConfiguration(**properties)
     return populate_store_inline(
         config,

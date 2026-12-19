@@ -2,24 +2,21 @@
 
 import copy
 import logging
+from collections.abc import Sequence
 from dataclasses import (
     dataclass,
     field,
 )
 from typing import (
     Any,
+    assert_never,
     cast,
     Final,
-    List,
     Literal,
     NamedTuple,
-    Optional,
-    Sequence,
-    Tuple,
 )
 
 from lxml import etree
-from typing_extensions import assert_never
 
 from galaxy.tool_util.parameters.factory import input_models_for_tool_source
 from galaxy.tool_util.parser.xml import (
@@ -63,7 +60,7 @@ SKIPPED: Final = "skipped"
 PARAMETER_MODEL_CHANGED = "parameter model changed"
 
 
-def _spans(text: str, needle: str) -> List[Tuple[int, int]]:
+def _spans(text: str, needle: str) -> list[tuple[int, int]]:
     out = []
     i = text.find(needle)
     while i >= 0:
@@ -78,7 +75,7 @@ def _outside(text: str, old: str, new: str) -> int:
     return sum(1 for a, b in _spans(text, old) if not any(x <= a and b <= y for x, y in news))
 
 
-def _position_index(parent: etree._Element, position: str) -> Optional[int]:
+def _position_index(parent: etree._Element, position: str) -> int | None:
     """Insertion index for position, or None unless the anchor is exactly one direct child."""
     children = list(parent)
     if position == "first":
@@ -93,7 +90,7 @@ def _position_index(parent: etree._Element, position: str) -> Optional[int]:
     return i if side == "before" else i + 1
 
 
-def _canon_matches(root: etree._Element, path: str, fragment: str) -> List[etree._Element]:
+def _canon_matches(root: etree._Element, path: str, fragment: str) -> list[etree._Element]:
     c_fragment = canon_fragment(fragment)
     return [c for c in find(root, path) if canon(c) == c_fragment]
 
@@ -223,7 +220,7 @@ def apply_op(root: etree._Element, body: OpBody) -> None:
         assert_never(body)
 
 
-def selector_counts(root: etree._Element, bodies: Sequence[OpBody]) -> List[int]:
+def selector_counts(root: etree._Element, bodies: Sequence[OpBody]) -> list[int]:
     return [len(find(root, body.selector)) for body in bodies]
 
 
@@ -264,7 +261,7 @@ def _same_model(before: Any, after: Any) -> bool:
     return bool(before == after)
 
 
-def _model_source(tree: ElementTree) -> Tuple[Optional[str], Optional[bytes]]:
+def _model_source(tree: ElementTree) -> tuple[str | None, bytes | None]:
     """What :func:`input_models_for_tool_source` reads: the root profile and the pages' ``<inputs>``."""
     root = tree.getroot()
     inputs = XmlPagesSource(root).input_elem
@@ -289,18 +286,18 @@ def parameter_model_changed(before: ElementTree, after: ElementTree) -> bool:
 @dataclass
 class UnitResult:
     state: UnitStateName
-    tree: Optional[ElementTree] = None
-    detail: Optional[str] = None
+    tree: ElementTree | None = None
+    detail: str | None = None
 
 
 class EarlierUnit(NamedTuple):
     """A unit of the same file whose change is in the tree (applied or already applied) when a later unit runs."""
 
     name: str
-    bodies: Tuple[OpBody, ...]
+    bodies: tuple[OpBody, ...]
 
 
-def undone_detail(root: etree._Element, earlier: Sequence[EarlierUnit]) -> Optional[str]:
+def undone_detail(root: etree._Element, earlier: Sequence[EarlierUnit]) -> str | None:
     """Why ``root`` no longer holds an earlier unit's change, or None when it holds every one.
 
     Each earlier op must still classify as POST. How many elements its selector matches may change: a later unit may
@@ -354,12 +351,12 @@ def evaluate_unit(tree: ElementTree, bodies: Sequence[OpBody], earlier: Sequence
     return UnitResult(APPLIED, tree=work)
 
 
-def _series(value: str) -> Tuple[int, int]:
+def _series(value: str) -> tuple[int, int]:
     major, minor = value.split(".")
     return int(major), int(minor)
 
 
-def series_satisfied(needed_from: Optional[str], galaxy_series: Optional[str]) -> bool:
+def series_satisfied(needed_from: str | None, galaxy_series: str | None) -> bool:
     """None for galaxy_series evaluates every op."""
     return galaxy_series is None or needed_from is None or _series(galaxy_series) >= _series(needed_from)
 
@@ -367,7 +364,7 @@ def series_satisfied(needed_from: Optional[str], galaxy_series: Optional[str]) -
 @dataclass
 class PatchUnit:
     kind: ChangeKind
-    ops: List[PatchOp] = field(default_factory=list)
+    ops: list[PatchOp] = field(default_factory=list)
 
     @property
     def skipped(self) -> bool:
@@ -375,7 +372,7 @@ class PatchUnit:
         return not self.ops
 
 
-def plan_units(patch_file: PatchFile, galaxy_series: Optional[str]) -> List[PatchUnit]:
+def plan_units(patch_file: PatchFile, galaxy_series: str | None) -> list[PatchUnit]:
     """python2to3 ops, then security ops, then compat ops (CHANGE_KINDS order); ops gated out by needed_from are dropped."""
     units = []
     for kind in CHANGE_KINDS:
