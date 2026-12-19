@@ -68,6 +68,18 @@ def test_io_dicts_excludes_implicit_output_collections():
     assert "paired_output" in io.out_collections
 
 
+@pytest.mark.parametrize("exclude_implicit_outputs", [False, True])
+def test_io_dicts_skips_map_over_implicit_collections(exclude_implicit_outputs):
+    job = model.Job()
+    implicit = model.HistoryDatasetCollectionAssociation(collection=model.DatasetCollection(collection_type="list"))
+    implicit.implicit_output_name = "filtered_pair"
+    own = model.HistoryDatasetCollectionAssociation(collection=model.DatasetCollection(collection_type="paired"))
+    job.add_output_dataset_collection("filtered_pair", implicit)
+    job.add_output_dataset_collection("pair", own)
+
+    assert job.io_dicts(exclude_implicit_outputs=exclude_implicit_outputs).out_collections == {"pair": own}
+
+
 def _record_state(job, state):
     job.state = state
     job.state_history.append(model.JobStateHistory(job))
