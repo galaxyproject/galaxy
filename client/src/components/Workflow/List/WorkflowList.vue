@@ -62,6 +62,7 @@ const totalWorkflows = ref(0);
 const showAdvanced = ref(false);
 const listHeader = ref<any>(null);
 const workflowCardList = ref<InstanceType<typeof WorkflowCardList> | null>(null);
+const listRoot = ref<HTMLElement | null>(null);
 const showBulkAddTagsModal = ref(false);
 const bulkTagsLoading = ref(false);
 const bulkDeleteOrRestoreLoading = ref(false);
@@ -235,11 +236,19 @@ async function load(overlayLoading = false, silent = false) {
     }
 }
 
+/** The card list keeps its scroll position across pages and searches otherwise. */
+function scrollToTop() {
+    workflowCardList.value?.scrollToTop();
+    // On a compact viewport the whole list scrolls, not the cards.
+    if (listRoot.value) {
+        listRoot.value.scrollTop = 0;
+    }
+}
+
 async function onPageChange(page: number) {
     offset.value = (page - 1) * limit.value;
     await load(true);
-    // the card list keeps its scroll position across pages otherwise
-    workflowCardList.value?.scrollToTop();
+    scrollToTop();
 }
 
 function onSelectWorkflow(w: WorkflowSummary) {
@@ -439,7 +448,7 @@ watch([filterText, sortBy, sortDesc], async () => {
 
     await load(true);
 
-    workflowCardList.value?.scrollToTop();
+    scrollToTop();
 });
 
 onMounted(() => {
@@ -451,7 +460,7 @@ onMounted(() => {
 </script>
 
 <template>
-    <div id="workflows-list" class="workflows-list">
+    <div id="workflows-list" ref="listRoot" class="workflows-list">
         <div id="workflows-list-header" class="workflows-list-header mb-2">
             <BreadcrumbHeading :items="breadcrumbItems">
                 <WorkflowListActions />
@@ -486,7 +495,7 @@ onMounted(() => {
                 @select-all="onSelectAllWorkflows">
                 <template v-slot:extra-filter>
                     <div v-if="activeList === 'my'">
-                        <span v-localize>Filter:</span>
+                        <span v-localize class="list-header-label">Filter:</span>
                         <GButton
                             id="show-deleted"
                             v-g-tooltip.hover
@@ -662,6 +671,9 @@ onMounted(() => {
 </template>
 
 <style lang="scss">
+@import "@/style/scss/theme/blue.scss";
+@import "@/style/scss/_breakpoints.scss";
+
 .workflows-list {
     overflow: auto;
     display: flex;
@@ -708,6 +720,30 @@ onMounted(() => {
         .workflow-list-footer-pagination {
             margin: 0 auto;
             width: 100%;
+        }
+    }
+
+    // On a phone the header would leave the cards a sliver of the screen, so the whole list scrolls.
+    @include compact-viewport {
+        .cards-list {
+            flex: none;
+            height: auto;
+            overflow: visible;
+        }
+
+        .workflow-list-footer {
+            position: sticky;
+            bottom: 0;
+            z-index: 2;
+            flex-wrap: wrap;
+            gap: 0.25rem;
+            padding: 0.25rem 0;
+            background: $body-bg;
+
+            .workflow-list-footer-bulk-actions {
+                position: static;
+                flex-wrap: wrap;
+            }
         }
     }
 }

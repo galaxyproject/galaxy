@@ -153,8 +153,8 @@ defineExpose({
         </div>
 
         <div class="list-header-filters">
-            <div v-if="showSortOptions">
-                Sort by:
+            <div v-if="showSortOptions" role="group" aria-label="Sort by">
+                <span class="list-header-label">Sort by:</span>
                 <GButtonGroup>
                     <GButton
                         v-if="defaultSortOption"
@@ -231,8 +231,8 @@ defineExpose({
             <slot name="extra-filter" />
         </div>
 
-        <div v-if="showViewToggle">
-            Display:
+        <div v-if="showViewToggle" class="list-header-view-toggle" role="group" aria-label="Display">
+            <span class="list-header-label">Display:</span>
             <GButtonGroup>
                 <GButton
                     id="view-grid"
@@ -263,6 +263,8 @@ defineExpose({
 </template>
 
 <style scoped lang="scss">
+@import "@/style/scss/_breakpoints.scss";
+
 .list-header {
     display: flex;
     justify-content: space-between;
@@ -274,6 +276,30 @@ defineExpose({
         gap: 1rem;
         flex-wrap: wrap;
         align-items: center;
+    }
+
+    // Too narrow for one row: the controls flow into as few rows as they fit, without their labels.
+    @include compact-viewport {
+        flex-wrap: wrap;
+        justify-content: flex-start;
+        gap: 0.5rem;
+
+        .list-header-filters {
+            display: contents;
+        }
+
+        .list-header-select-all:empty {
+            display: none;
+        }
+
+        .list-header-label,
+        :slotted(.list-header-label) {
+            display: none;
+        }
+
+        .list-header-view-toggle {
+            margin-left: auto;
+        }
     }
 }
 

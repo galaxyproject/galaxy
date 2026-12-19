@@ -402,6 +402,8 @@ onMounted(() => load());
 </template>
 
 <style scoped lang="scss">
+@import "@/style/scss/_breakpoints.scss";
+
 // Mirrors WorkflowList.vue's layout, which lives in that component's own
 // (unscoped) style block and is therefore not loaded on this route.
 .workflows-list {
@@ -451,6 +453,14 @@ onMounted(() => load());
         .workflow-list-footer-pagination {
             margin: 0 auto;
             width: 100%;
+        }
+    }
+
+    @include compact-viewport {
+        .cards-list {
+            flex: none;
+            height: auto;
+            overflow: visible;
         }
     }
 }
