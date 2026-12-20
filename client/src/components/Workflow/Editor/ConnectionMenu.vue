@@ -9,46 +9,53 @@
             :class="{ 'input-choices-sheet': isCompact }"
             @keyup.down="increment"
             @keyup.up="decrement">
+            <div v-if="isCompact" class="list-group-item input-choices-heading" role="presentation">
+                <span class="input-choices-title">{{ heading }}</span>
+                <GButton transparent icon-only title="Close" @click="emit('closeMenu', true)">
+                    <FontAwesomeIcon :icon="faTimes" fixed-width />
+                </GButton>
+            </div>
             <template v-if="allElements.length === 0">
                 <BListGroupItem ref="menuItem" tabindex="0" role="menuitem">
-                    No compatible input found in workflow
+                    No compatible {{ isOutput ? "input" : "output" }} found in workflow
                 </BListGroupItem>
             </template>
             <template v-else>
                 <BListGroupItem
-                    v-for="(input, index) in allElements"
-                    :key="input.inputLabel + input.stepId"
+                    v-for="(choice, index) in allElements"
+                    :key="`${choice.stepId}-${choice.name}`"
                     ref="menuItem"
                     role="menuitem"
                     tabindex="0"
                     :active="activeElement === index"
-                    @click="toggleConnection(input)"
-                    @keyup.enter="toggleConnection(input)"
+                    @click="toggleConnection(choice)"
+                    @keyup.enter="toggleConnection(choice)"
                     @focus="activeElement = index">
-                    {{ input.connected ? "Disconnect from" : "Connect to" }} {{ input.inputLabel }}
+                    {{ choice.label }}
                 </BListGroupItem>
             </template>
         </BListGroup>
     </Teleport>
 </template>
 <script setup lang="ts">
+import { faTimes } from "@fortawesome/free-solid-svg-icons";
+import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
 import { BListGroup, BListGroupItem } from "bootstrap-vue";
-import { computed, type ComputedRef, onMounted, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 
 import { useFocusWithin } from "@/composables/useActiveElement";
 import { useCompactViewport } from "@/composables/useCompactViewport";
 import { useWorkflowStores } from "@/composables/workflowStores";
 import { assertDefined } from "@/utils/assertions";
 
-import {
-    type InputTerminals,
-    type InputTerminalsAndInvalid,
-    type OutputTerminals,
-    terminalFactory,
-} from "./modules/terminals";
+import { effectiveOutputExtensions } from "./modules/outputExtensions";
+import { type InputTerminals, type OutputTerminals, terminalFactory } from "./modules/terminals";
+
+import GButton from "@/components/BaseComponents/GButton.vue";
 
 const props = defineProps<{
-    terminal: OutputTerminals;
+    /** An output lists the inputs it can go to. An input lists the outputs it can take. */
+    terminal: OutputTerminals | InputTerminals;
 }>();
 
 const { isCompact } = useCompactViewport();
@@ -79,11 +86,13 @@ watch(focused, (focused) => {
 const stores = useWorkflowStores();
 const { stepStore } = stores;
 
-interface InputObject {
+/** A terminal the menu's terminal is connected to or can be connected to. */
+interface Choice {
     stepId: number;
-    inputName: string;
-    inputLabel: string;
+    name: string;
+    label: string;
     connected: boolean;
+    toggle: () => void;
 }
 
 function increment() {
@@ -101,48 +110,96 @@ function decrement() {
     }
 }
 
-function terminalToInputObject(terminal: InputTerminalsAndInvalid, connected: boolean): InputObject {
-    const step = stepStore.getStep(terminal.stepId);
-    assertDefined(step);
-    const inputLabel = `${terminal.name} in step ${step.id + 1}: ${step.label ?? step.name}`;
-    return { stepId: step.id, inputName: terminal.name, inputLabel, connected };
+function isOutputTerminal(terminal: OutputTerminals | InputTerminals): terminal is OutputTerminals {
+    return terminal.terminalType === "output";
 }
 
-function inputObjectToTerminal(inputObject: InputObject): InputTerminals {
-    const step = stepStore.getStep(inputObject.stepId);
-    assertDefined(step);
-    const inputSource = step.inputs.find((input) => input.name == inputObject.inputName)!;
-    return terminalFactory(inputObject.stepId, inputSource, props.terminal.datatypesMapper, stores);
+const isOutput = computed(() => isOutputTerminal(props.terminal));
+
+function describeStep(stepId: number) {
+    const step = stepStore.getStep(stepId);
+    return step ? `step ${step.id + 1}: ${step.label || step.name}` : `step ${stepId + 1}`;
 }
 
-const validInputs: ComputedRef<InputObject[]> = computed(() => {
-    const inputTerminals = props.terminal.validInputTerminals();
-    return inputTerminals.map((inputTerminal) => terminalToInputObject(inputTerminal, false));
-});
+const heading = computed(
+    () => `${isOutput.value ? "Output" : "Input"} ${props.terminal.name} of ${describeStep(props.terminal.stepId)}`,
+);
 
-const connectedInputs: ComputedRef<InputObject[]> = computed(() => {
-    const inputTerminals = props.terminal.getConnectedTerminals();
-    return inputTerminals.map((inputTerminal) => terminalToInputObject(inputTerminal, true));
-});
+function inputChoices(terminal: OutputTerminals): Choice[] {
+    function inputTerminal(stepId: number, name: string): InputTerminals {
+        const step = stepStore.getStep(stepId);
+        assertDefined(step);
+        const inputSource = step.inputs.find((input) => input.name == name)!;
+        return terminalFactory(stepId, inputSource, terminal.datatypesMapper, stores);
+    }
+    function toChoice(stepId: number, name: string, connected: boolean): Choice {
+        return {
+            stepId,
+            name,
+            label: `${connected ? "Disconnect from" : "Connect to"} ${name} in ${describeStep(stepId)}`,
+            connected,
+            toggle: () => {
+                if (connected) {
+                    inputTerminal(stepId, name).disconnect(terminal);
+                } else {
+                    inputTerminal(stepId, name).connect(terminal);
+                }
+            },
+        };
+    }
+    return [
+        ...terminal.getConnectedTerminals().map((input) => toChoice(input.stepId, input.name, true)),
+        ...terminal.validInputTerminals().map((input) => toChoice(input.stepId, input.name, false)),
+    ];
+}
+
+function outputChoices(terminal: InputTerminals): Choice[] {
+    const connections = terminal.connections;
+    const choices: Choice[] = connections.map((connection) => ({
+        stepId: connection.output.stepId,
+        name: connection.output.name,
+        label: `Disconnect from ${connection.output.name} of ${describeStep(connection.output.stepId)}`,
+        connected: true,
+        toggle: () => terminal.disconnect(connection),
+    }));
+    for (const step of Object.values(stepStore.steps)) {
+        for (const output of step.outputs ?? []) {
+            const isConnected = connections.some(
+                (connection) => connection.output.stepId === step.id && connection.output.name === output.name,
+            );
+            if (isConnected) {
+                continue;
+            }
+            // the same output a drag from the step would carry
+            const outputTerminal = terminalFactory(
+                step.id,
+                { ...output, extensions: effectiveOutputExtensions(output, step.post_job_actions ?? {}) },
+                terminal.datatypesMapper,
+                stores,
+            ) as OutputTerminals;
+            if (terminal.canAccept(outputTerminal).canAccept) {
+                choices.push({
+                    stepId: step.id,
+                    name: output.name,
+                    label: `Connect to ${output.name} of ${describeStep(step.id)}`,
+                    connected: false,
+                    toggle: () => terminal.connect(outputTerminal),
+                });
+            }
+        }
+    }
+    return choices;
+}
 
 const allElements = computed(() => {
-    const allElements = [...connectedInputs.value, ...validInputs.value];
-    allElements.sort((elementA, elementB) => {
-        const stepIdSort = elementA.stepId - elementB.stepId;
-        if (stepIdSort === 0) {
-            return (elementA.inputLabel || elementA.inputName) < (elementB.inputLabel || elementB.inputName) ? -1 : 1;
-        }
-        return stepIdSort;
-    });
-    return allElements;
+    const terminal = props.terminal;
+    const choices = isOutputTerminal(terminal) ? inputChoices(terminal) : outputChoices(terminal);
+    choices.sort((a, b) => a.stepId - b.stepId || (a.name < b.name ? -1 : 1));
+    return choices;
 });
 
-function toggleConnection(inputObject: InputObject) {
-    if (inputObject.connected) {
-        inputObjectToTerminal(inputObject).disconnect(props.terminal);
-    } else {
-        inputObjectToTerminal(inputObject).connect(props.terminal);
-    }
+function toggleConnection(choice: Choice) {
+    choice.toggle();
     if (isCompact.value) {
         // the sheet covers the canvas, where the change shows
         emit("closeMenu", true);
@@ -171,6 +228,24 @@ function toggleConnection(inputObject: InputObject) {
         :deep(.list-group-item) {
             padding: 0.9rem 1rem;
             border-radius: 0;
+        }
+
+        .input-choices-heading {
+            position: sticky;
+            top: 0;
+            z-index: 1;
+            display: flex;
+            gap: 0.5rem;
+            align-items: center;
+            justify-content: space-between;
+            padding-block: 0.5rem;
+            background-color: $brand-light;
+            font-weight: 700;
+
+            .input-choices-title {
+                min-width: 0;
+                overflow-wrap: anywhere;
+            }
         }
     }
 }

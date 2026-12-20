@@ -137,6 +137,7 @@
                 :scale="scale"
                 :parent-node="elHtml ?? undefined"
                 :readonly="readonly"
+                :connect-by-tap="connectByTap"
                 @onChange="onChange" />
             <div v-if="!isInvocation && showRule" class="rule" />
             <NodeInvocationText v-if="isInvocation || isPopulatedInput" :invocation-step="invocationStep" />
@@ -157,6 +158,7 @@
                 :datatypes-mapper="datatypesMapper"
                 :parent-node="elHtml"
                 :readonly="readonly"
+                :connect-by-tap="connectByTap"
                 @onDragConnector="onDragConnector"
                 @stopDragging="onStopDragging"
                 @onChange="onChange" />
@@ -175,6 +177,7 @@ import { getGalaxyInstance } from "@/app";
 import { DatatypesMapperModel } from "@/components/Datatypes/model";
 import { useNodePosition } from "@/components/Workflow/Editor/composables/useNodePosition";
 import WorkflowIcons from "@/components/Workflow/icons";
+import { useCompactViewport } from "@/composables/useCompactViewport";
 import type { GraphStep } from "@/composables/useInvocationGraph";
 import { useWorkflowStores } from "@/composables/workflowStores";
 import type { TerminalPosition, XYPosition } from "@/stores/workflowEditorStateStore";
@@ -270,6 +273,11 @@ const isEnabled = getGalaxyInstance().config.enable_tool_recommendations; // get
 
 const isActive = computed(() => props.id === props.activeNodeId);
 
+// On a phone a tap selects the step, and the rows of the selected step are what a finger connects
+// with: the terminals alone are too small to hit at the usual zoom.
+const { isCompact } = useCompactViewport();
+const connectByTap = computed(() => isCompact.value && isActive.value && !props.readonly && !props.isInvocation);
+
 const isPopulatedInput = computed(
     () =>
         props.populatedInputs &&
@@ -283,6 +291,7 @@ const classes = computed(() => {
         "node-on-scroll-to": scrolledTo.value,
         "node-highlight": props.highlight || isActive.value,
         "is-active": isActive.value,
+        "connect-by-tap": connectByTap.value,
         "node-multi-selected": stateStore.getStepMultiSelected(props.id),
         "node-not-in-focus": props.isOutOfFocus && !isActive.value,
     };
@@ -457,6 +466,7 @@ function toggleSelected() {
 
 <style scoped lang="scss">
 @import "@/style/scss/theme/blue.scss";
+@import "@/style/scss/_breakpoints.scss";
 
 .workflow-node {
     --dblclick: prevent;
@@ -477,6 +487,24 @@ function toggleSelected() {
     // The list of inputs to connect to hangs out of the step, over its neighbours.
     &:has(#input-choices-menu) {
         z-index: 1002;
+    }
+
+    @include compact-viewport {
+        // the bar of the selected step has these, at a size a finger can hit
+        :deep(.node-clone),
+        :deep(.node-destroy) {
+            display: none;
+        }
+
+        // the rows of the selected step open the list of what they can connect to
+        &.connect-by-tap {
+            :deep(.node-input),
+            :deep(.node-output) {
+                background-color: rgba($brand-primary, 0.12);
+                box-shadow: inset 0 0 0 1px $white;
+                cursor: pointer;
+            }
+        }
     }
 
     &.node-multi-selected {

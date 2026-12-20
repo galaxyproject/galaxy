@@ -91,13 +91,26 @@ class TestPhoneLayout(SeleniumTestCase):
         editor.node._(label="Input Dataset").wait_for_visible()
         editor.node_inspector.wait_for_absent_or_hidden()
 
-        # The form of a step covers the canvas, and the editor's bar with the save button stays.
+        # A tap on a step selects it. Its form opens from the bar of the selected step, over the
+        # lower part of the canvas, and expands to cover all of it.
         self.wait_for_and_click_selector("[node-label='first_cat'] .node-title")
+        self.wait_for_selector_visible("[data-description='workflow step action bar']")
+        editor.node_inspector.wait_for_absent_or_hidden()
+        self.wait_for_and_click_selector("[data-description='edit selected step']")
         editor.node_inspector.wait_for_visible()
+        self.wait_for_selector_absent_or_hidden("[data-description='workflow step action bar']")
+        covered_width, covered_height = self.execute_script(COVERS_CANVAS_JS, ".tool-inspector")
+        assert covered_width == 1 and 0.4 < covered_height < 0.7, (covered_width, covered_height)
+        self.wait_for_and_click_selector("[data-description='expand step form']")
         assert self.execute_script(COVERS_CANVAS_JS, ".tool-inspector") == [1, 1]
         self.wait_for_selector_visible("#workflow-save-button")
+
+        # Closing the form leaves the step selected.
         editor.node_inspector_close.wait_for_and_click()
         editor.node_inspector.wait_for_absent_or_hidden()
+        self.wait_for_selector_visible("[data-description='workflow step action bar']")
+        self.wait_for_and_click_selector("[data-description='deselect step']")
+        self.wait_for_selector_absent_or_hidden("[data-description='workflow step action bar']")
 
     @selenium_test
     def test_page_editor(self):
