@@ -23,3 +23,14 @@
         font-size: max(0.75rem, 80%);
     }
 }
+
+// iOS zooms into a field whose text is smaller than 16px when it gets the focus, and stays zoomed
+// in afterwards. On touch devices the fields are that large, or as large as the text around them
+// where that is larger. The code editors size the hidden fields they type into themselves.
+@media (hover: none) and (pointer: coarse) {
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+    select,
+    textarea:not(.inputarea):not(.ace_text-input) {
+        font-size: max(16px, 1em) !important;
+    }
+}
