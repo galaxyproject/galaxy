@@ -175,6 +175,7 @@ onUnmounted(() => {
 
 <style scoped lang="scss">
 @import "@/style/scss/theme/blue.scss";
+@import "@/style/scss/_breakpoints.scss";
 
 .history-expand-button {
     display: flex;
@@ -209,14 +210,20 @@ onUnmounted(() => {
 
 // The shell's compact layout is in style/scss/compactShell.scss; this adds the history toggle to it.
 #columns.compact-shell {
+    // The toggle is the last thing of the activity bar, which leaves it room: at the right end of
+    // the bottom bar, or at the bottom of the rail on a short viewport.
     :deep(.activity-bar-container) {
-        // room for the history toggle
-        padding-right: var(--compact-activity-width);
+        @include tall-viewport {
+            padding-right: var(--compact-activity-width);
+        }
+
+        @include short-viewport {
+            padding-bottom: var(--compact-activity-bar-height);
+        }
     }
 
     .compact-history-toggle {
         position: absolute;
-        right: 0;
         bottom: 0;
         z-index: 101;
         display: flex;
@@ -228,8 +235,17 @@ onUnmounted(() => {
         padding: 0.625rem 0.125rem 0;
         border: none;
         border-top: $border-default;
-        border-left: $border-default;
         background: $panel-bg-color;
+
+        @include tall-viewport {
+            right: 0;
+            border-left: $border-default;
+        }
+
+        @include short-viewport {
+            left: 0;
+            border-right: $border-default;
+        }
         color: $brand-primary;
         font-size: 1rem;
 
