@@ -25,14 +25,16 @@ import {
 import type { DatatypesMapperModel } from "@/components/Datatypes/model";
 import { useWorkflowStores } from "@/composables/workflowStores";
 import type { XYPosition } from "@/stores/workflowEditorStateStore";
-import type { OutputTerminalSource, PostJobAction, PostJobActions, Step } from "@/stores/workflowStepStore";
+import type { OutputTerminalSource, PostJobActions, Step } from "@/stores/workflowStepStore";
 import { assertDefined } from "@/utils/assertions";
 import { cloneRaw } from "@/utils/toRawDeep";
 
 import { UpdateStepAction } from "./Actions/stepActions";
 import { useRelativePosition } from "./composables/relativePosition";
+import { useRowTap } from "./composables/useRowTap";
 import { useTerminal } from "./composables/useTerminal";
 import { type CollectionTypeDescriptor, NULL_COLLECTION_TYPE_DESCRIPTION } from "./modules/collectionTypeDescription";
+import { effectiveOutputExtensions } from "./modules/outputExtensions";
 import type { OutputTerminals } from "./modules/terminals";
 
 import DraggableWrapper from "./DraggablePan.vue";
@@ -55,6 +57,8 @@ const props = defineProps<{
     parentNode: HTMLElement | null;
     readonly: boolean;
     blank: boolean;
+    /** A tap on the row opens the list of inputs to connect to, as a tap on the terminal does. */
+    connectByTap?: boolean;
 }>();
 
 const emit = defineEmits(["pan-by", "stopDragging", "onDragConnector"]);
@@ -69,23 +73,7 @@ const position = useRelativePosition(
     computed(() => props.parentNode),
 );
 
-const extensions = computed(() => {
-    let changeDatatype: PostJobAction | undefined;
-    if ("label" in props.output && props.postJobActions[`ChangeDatatypeAction${props.output.label}`]) {
-        changeDatatype = props.postJobActions[`ChangeDatatypeAction${props.output.label}`];
-    } else {
-        changeDatatype = props.postJobActions[`ChangeDatatypeAction${props.output.name}`];
-    }
-    let extensions =
-        changeDatatype?.action_arguments.newtype ||
-        ("extensions" in props.output && props.output.extensions) ||
-        ("type" in props.output && props.output.type) ||
-        "unspecified";
-    if (!Array.isArray(extensions)) {
-        extensions = [extensions];
-    }
-    return extensions;
-});
+const extensions = computed(() => effectiveOutputExtensions(props.output, props.postJobActions));
 
 const effectiveOutput = ref({ ...output.value, extensions: extensions.value });
 
@@ -304,6 +292,15 @@ function onClick() {
     }
 }
 
+const rowTap = useRowTap(() => Boolean(props.connectByTap), toggleChildComponent);
+
+function onRowClick(event: MouseEvent) {
+    // the terminal has its own tap
+    if (!terminalElement.value?.contains(event.target as Node)) {
+        rowTap.onClick(event);
+    }
+}
+
 function onMove(dragPosition: XYPosition) {
     dragX.value = dragPosition.x + terminalElement.value!.clientWidth / 2;
     dragY.value = dragPosition.y + terminalElement.value!.clientHeight / 2;
@@ -387,7 +384,13 @@ const removeTagsAction = computed(() => {
 </script>
 
 <template>
-    <div class="node-output" :class="rowClass" :data-output-name="output.name">
+    <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -->
+    <div
+        class="node-output"
+        :class="rowClass"
+        :data-output-name="output.name"
+        @pointerdown="rowTap.onPointerDown"
+        @click="onRowClick">
         <div v-if="!props.blank" class="d-flex flex-column w-100">
             <div class="node-output-buttons align-items-start">
                 <button
