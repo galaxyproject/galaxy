@@ -474,6 +474,11 @@ function toggleSelected() {
         opacity: 0.7;
     }
 
+    // The list of inputs to connect to hangs out of the step, over its neighbours.
+    &:has(#input-choices-menu) {
+        z-index: 1002;
+    }
+
     &.node-multi-selected {
         box-shadow:
             0 0 0 2px $white,
