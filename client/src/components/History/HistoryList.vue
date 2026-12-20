@@ -929,5 +929,23 @@ onMounted(async () => {
             flex-wrap: wrap;
         }
     }
+
+    // A phone held on its side is too short for a pinned footer: the pages follow the cards, and
+    // the footer only stays in reach while it holds the actions on a selection.
+    @include short-viewport {
+        .history-list-footer:not(:has(.history-list-footer-bulk-actions)) {
+            position: static;
+        }
+
+        // The screen is wide enough for those actions next to the pages.
+        .history-list-footer {
+            flex-wrap: nowrap;
+
+            .history-list-footer-bulk-actions {
+                flex: none;
+                width: auto !important;
+            }
+        }
+    }
 }
 </style>
