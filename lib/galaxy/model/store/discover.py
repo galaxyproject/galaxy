@@ -489,10 +489,10 @@ class ModelPersistenceContext(metaclass=abc.ABCMeta):
             sources = discovered_file.match.sources
             hashes = discovered_file.match.hashes
             created_from_basename = discovered_file.match.created_from_basename
-            effective_state = fields_match.effective_state
-            if final_job_state == "ok" and effective_state != "ok":
-                final_job_state = effective_state
-            info, _ = discovered_file.discovered_state(fields_match.as_dict, final_job_state)
+            element_state = final_job_state
+            if element_state == "ok" and fields_match.effective_state != "ok":
+                element_state = fields_match.effective_state
+            info, element_state = discovered_file.discovered_state(fields_match.as_dict, element_state)
             dataset = self.create_dataset(
                 ext=ext,
                 designation=designation,
@@ -505,7 +505,7 @@ class ModelPersistenceContext(metaclass=abc.ABCMeta):
                 sources=sources,
                 hashes=hashes,
                 created_from_basename=created_from_basename,
-                final_job_state=final_job_state,
+                final_job_state=element_state,
             )
             # Storage for elements is finalized in bulk below, so default permissions are applied here.
             self.permission_provider.set_default_hda_permissions(dataset)
