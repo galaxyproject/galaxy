@@ -9,6 +9,7 @@ from sqlalchemy import (
 
 from galaxy import model
 from galaxy.app_unittest_utils import galaxy_mock
+from galaxy.exceptions import RequestParameterInvalidException
 from galaxy.managers.context import ProvidesHistoryContext
 from galaxy.managers.histories import HistoryManager
 from galaxy.managers.users import UserManager
@@ -50,9 +51,8 @@ class TestHistoriesServiceCreate:
 
     def test_a_history_whose_annotation_fails_is_not_created(self):
         before = self.history_count()
-        with mock.patch.object(self.history_manager, "annotate", side_effect=RuntimeError("no annotation")):
-            with pytest.raises(RuntimeError):
-                self.create(name="new", annotation="what this history is for")
+        with pytest.raises(RequestParameterInvalidException):
+            self.create(name="new", annotation="what this history is for\x00")
         self.trans.sa_session.rollback()
 
         assert self.history_count() == before
@@ -60,9 +60,8 @@ class TestHistoriesServiceCreate:
     def test_a_copy_whose_annotation_fails_is_not_created(self):
         source = self.history_manager.create(name="source", user=self.user)
         before = self.history_count()
-        with mock.patch.object(self.history_manager, "annotate", side_effect=RuntimeError("no annotation")):
-            with pytest.raises(RuntimeError):
-                self.create(history_id=self.app.security.encode_id(source.id), annotation="what the copy is for")
+        with pytest.raises(RequestParameterInvalidException):
+            self.create(history_id=self.app.security.encode_id(source.id), annotation="what the copy is for\x00")
         self.trans.sa_session.rollback()
 
         assert self.history_count() == before
