@@ -13,6 +13,8 @@ import { useConfirmDialog } from "@/composables/confirmDialog";
 import { useFilterTextValidation } from "@/composables/filterTextValidation";
 import { useSelectedItems } from "@/composables/selectedItems/selectedItems";
 import { Toast } from "@/composables/toast";
+import { useCollapsibleSearch } from "@/composables/useCollapsibleSearch";
+import { useCompactViewport } from "@/composables/useCompactViewport";
 import { useUserStore } from "@/stores/userStore";
 import localize from "@/utils/localization";
 import { describeFailures, settleEach, type SettleFailure } from "@/utils/settleEach";
@@ -31,6 +33,7 @@ import BreadcrumbHeading from "@/components/Common/BreadcrumbHeading.vue";
 import FilterMenu from "@/components/Common/FilterMenu.vue";
 import Heading from "@/components/Common/Heading.vue";
 import ListHeader from "@/components/Common/ListHeader.vue";
+import SearchToggle from "@/components/Common/SearchToggle.vue";
 import TagsSelectionDialog from "@/components/Common/TagsSelectionDialog.vue";
 import LoadingSpan from "@/components/LoadingSpan.vue";
 import WorkflowListActions from "@/components/Workflow/List/WorkflowListActions.vue";
@@ -60,6 +63,11 @@ let loadGeneration = 0;
 const filterText = ref("");
 const totalWorkflows = ref(0);
 const showAdvanced = ref(false);
+const filterMenu = ref<InstanceType<typeof FilterMenu> | null>(null);
+const { searchCollapsible, searchVisible, searchActive, toggleSearch } = useCollapsibleSearch(filterText, filterMenu, {
+    showAdvanced,
+});
+const { isCompact } = useCompactViewport();
 const listHeader = ref<any>(null);
 const workflowCardList = ref<InstanceType<typeof WorkflowCardList> | null>(null);
 const listRoot = ref<HTMLElement | null>(null);
@@ -461,7 +469,7 @@ onMounted(() => {
 
 <template>
     <div id="workflows-list" ref="listRoot" class="workflows-list">
-        <div id="workflows-list-header" class="workflows-list-header mb-2">
+        <div id="workflows-list-header" class="workflows-list-header collapsible-search-group mb-2">
             <BreadcrumbHeading :items="breadcrumbItems">
                 <WorkflowListActions />
             </BreadcrumbHeading>
@@ -469,9 +477,12 @@ onMounted(() => {
             <WorkflowListTabs :active="activeList" />
 
             <FilterMenu
+                v-show="searchVisible"
                 id="workflow-list-filter"
+                ref="filterMenu"
                 v-model:filter-text="filterText"
                 v-model:show-advanced="showAdvanced"
+                class="collapsible-search-field"
                 name="workflows"
                 :filter-class="workflowFilters"
                 :loading="loading || overlay"
@@ -494,33 +505,46 @@ onMounted(() => {
                 :indeterminate-selected="indeterminateSelected"
                 @select-all="onSelectAllWorkflows">
                 <template v-slot:extra-filter>
-                    <div v-if="activeList === 'my'">
-                        <span v-localize class="list-header-label">Filter:</span>
-                        <GButton
-                            id="show-deleted"
-                            v-g-tooltip.hover
-                            size="small"
-                            :title="deleteButtonTitle"
-                            :pressed="showDeleted"
-                            color="blue"
+                    <div v-if="searchCollapsible || activeList === 'my'">
+                        <SearchToggle
+                            v-if="searchCollapsible"
                             outline
-                            @click="onToggleDeleted">
-                            <FontAwesomeIcon :icon="faTrash" fixed-width />
-                            <span v-localize>Show deleted</span>
-                        </GButton>
+                            color="blue"
+                            :pressed="searchVisible"
+                            :active="searchActive"
+                            @toggle="toggleSearch" />
+                        <template v-if="activeList === 'my'">
+                            <span v-localize class="list-header-label">Filter:</span>
+                            <GButton
+                                id="show-deleted"
+                                v-g-tooltip.hover
+                                size="small"
+                                :title="deleteButtonTitle"
+                                :pressed="showDeleted"
+                                color="blue"
+                                outline
+                                @click="onToggleDeleted">
+                                <FontAwesomeIcon :icon="faTrash" fixed-width />
+                                <span :aria-label="localize('Show deleted')">
+                                    {{ localize(isCompact ? "Deleted" : "Show deleted") }}
+                                </span>
+                            </GButton>
 
-                        <GButton
-                            id="show-bookmarked"
-                            v-g-tooltip.hover
-                            size="small"
-                            :title="bookmarkButtonTitle"
-                            :pressed="showBookmarked"
-                            color="blue"
-                            outline
-                            @click="onToggleBookmarked">
-                            <FontAwesomeIcon :icon="faStar" fixed-width />
-                            <span v-localize>Show bookmarked</span>
-                        </GButton>
+                            <GButton
+                                id="show-bookmarked"
+                                v-g-tooltip.hover
+                                size="small"
+                                :title="bookmarkButtonTitle"
+                                :pressed="showBookmarked"
+                                color="blue"
+                                outline
+                                @click="onToggleBookmarked">
+                                <FontAwesomeIcon :icon="faStar" fixed-width />
+                                <span :aria-label="localize('Show bookmarked')">
+                                    {{ localize(isCompact ? "Bookmarked" : "Show bookmarked") }}
+                                </span>
+                            </GButton>
+                        </template>
                     </div>
                 </template>
             </ListHeader>

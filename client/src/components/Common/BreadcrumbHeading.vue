@@ -119,7 +119,7 @@ function resolvePath(path: RouteLocationRaw): string {
         gap: 0.25rem 0.5rem;
 
         .breadcrumb-heading-header {
-            flex-basis: 11rem;
+            flex-basis: 10rem;
             margin-right: 0 !important;
 
             :deep(.separator) {

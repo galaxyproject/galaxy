@@ -47,6 +47,7 @@ import { useConfirmDialog } from "@/composables/confirmDialog";
 import { useFilterTextValidation } from "@/composables/filterTextValidation";
 import { useSelectedItems } from "@/composables/selectedItems/selectedItems";
 import { Toast } from "@/composables/toast";
+import { useCollapsibleSearch } from "@/composables/useCollapsibleSearch";
 import { useCompactViewport } from "@/composables/useCompactViewport";
 import { useHistoryStore } from "@/stores/historyStore";
 import { updateHistoryFields } from "@/stores/services/history.services";
@@ -66,6 +67,7 @@ import FilterMenu from "@/components/Common/FilterMenu.vue";
 import Heading from "@/components/Common/Heading.vue";
 import ListHeader from "@/components/Common/ListHeader.vue";
 import LoginRequired from "@/components/Common/LoginRequired.vue";
+import SearchToggle from "@/components/Common/SearchToggle.vue";
 import TagsSelectionDialog from "@/components/Common/TagsSelectionDialog.vue";
 import HistoryCardList from "@/components/History/HistoryCardList.vue";
 import LoadingSpan from "@/components/LoadingSpan.vue";
@@ -118,6 +120,10 @@ let loadGeneration = 0;
 const filterText = ref("");
 const totalHistories = ref(0);
 const showAdvanced = ref(false);
+const filterMenu = ref<InstanceType<typeof FilterMenu> | null>(null);
+const { searchCollapsible, searchVisible, searchActive, toggleSearch } = useCollapsibleSearch(filterText, filterMenu, {
+    showAdvanced,
+});
 const listHeader = ref<typeof ListHeader | null>(null);
 const showBulkAddTagsModal = ref(false);
 const bulkTagsLoading = ref(false);
@@ -616,7 +622,7 @@ onMounted(async () => {
 
 <template>
     <div id="history-list" class="overflow-auto d-flex flex-column">
-        <div id="history-list-header" class="mb-2">
+        <div id="history-list-header" class="collapsible-search-group mb-2">
             <BreadcrumbHeading :items="breadcrumbItems">
                 <GButton
                     v-if="!userStore.isAnonymous"
@@ -676,9 +682,12 @@ onMounted(async () => {
             </BNav>
 
             <FilterMenu
+                v-show="searchVisible"
                 id="history-list-filter"
+                ref="filterMenu"
                 v-model:filter-text="filterText"
                 v-model:show-advanced="showAdvanced"
+                class="collapsible-search-field"
                 name="history-list-filter"
                 :filter-class="historyListFilters"
                 :loading="loading || overlay"
@@ -699,20 +708,29 @@ onMounted(async () => {
                 "
                 @select-all="onSelectAllHistories">
                 <template v-slot:extra-filter>
-                    <div v-if="activeList === 'my'">
-                        <span class="list-header-label">Filter:</span>
-                        <GButton
-                            id="show-deleted"
-                            v-g-tooltip.hover
-                            size="small"
-                            :title="deleteButtonTitle"
-                            :pressed="showDeleted"
-                            color="blue"
+                    <div v-if="searchCollapsible || activeList === 'my'">
+                        <SearchToggle
+                            v-if="searchCollapsible"
                             outline
-                            @click="onToggleDeleted">
-                            <FontAwesomeIcon :icon="faTrash" fixed-width />
-                            Show deleted
-                        </GButton>
+                            color="blue"
+                            :pressed="searchVisible"
+                            :active="searchActive"
+                            @toggle="toggleSearch" />
+                        <template v-if="activeList === 'my'">
+                            <span class="list-header-label">Filter:</span>
+                            <GButton
+                                id="show-deleted"
+                                v-g-tooltip.hover
+                                size="small"
+                                :title="deleteButtonTitle"
+                                :pressed="showDeleted"
+                                color="blue"
+                                outline
+                                @click="onToggleDeleted">
+                                <FontAwesomeIcon :icon="faTrash" fixed-width />
+                                <span aria-label="Show deleted">{{ isCompact ? "Deleted" : "Show deleted" }}</span>
+                            </GButton>
+                        </template>
                     </div>
                 </template>
             </ListHeader>

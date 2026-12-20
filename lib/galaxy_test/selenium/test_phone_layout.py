@@ -61,6 +61,36 @@ class TestPhoneLayout(SeleniumTestCase):
         self._assert_center_panel_fills_screen()
 
     @selenium_test
+    def test_history_search_behind_toggle(self):
+        history_id = self.current_history_id()
+        self.dataset_populator.new_dataset(history_id, content="1\n", name="phone apple", wait=True)
+        self.dataset_populator.new_dataset(history_id, content="2\n", name="phone pear", wait=True)
+        self.home()
+        history_panel = self.components.history_panel
+        history_panel.compact_toggle.wait_for_and_click()
+        self.history_panel_wait_for_hid_ok(2)
+
+        # The search takes no room until it is asked for.
+        history_panel.search.wait_for_absent_or_hidden()
+        history_panel.search_toggle.wait_for_and_click()
+        history_panel.search.wait_for_and_send_keys("apple")
+        self.history_panel_wait_for_hid_hidden(2)
+
+        # Closing it gives the room back and keeps the query, which the toggle then marks.
+        history_panel.search_toggle.wait_for_and_click()
+        history_panel.search.wait_for_absent_or_hidden()
+        assert history_panel.search_toggle.wait_for_visible().get_attribute("data-active") == "true"
+        self.history_panel_wait_for_hid_hidden(2)
+
+        # The query is still in the field, where it is cleared.
+        history_panel.search_toggle.wait_for_and_click()
+        assert history_panel.search.wait_for_value() == "apple"
+        history_panel.search_reset.wait_for_and_click()
+        self.history_panel_wait_for_hid_ok(2)
+        history_panel.search_toggle.wait_for_and_click()
+        assert history_panel.search_toggle.wait_for_visible().get_attribute("data-active") == "false"
+
+    @selenium_test
     def test_published_history(self):
         history_id = self.current_history_id()
         self.dataset_populator.new_dataset(history_id, content="1\t2\n", name="phone published", wait=True)

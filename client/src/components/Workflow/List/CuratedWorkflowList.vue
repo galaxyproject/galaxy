@@ -15,6 +15,7 @@ import { curatedHelpHtml, curatedWorkflowFilters } from "@/components/Workflow/L
 import { useConfig } from "@/composables/config";
 import { useFilterTextValidation } from "@/composables/filterTextValidation";
 import { Toast } from "@/composables/toast";
+import { useCollapsibleSearch } from "@/composables/useCollapsibleSearch";
 import { useUserStore } from "@/stores/userStore";
 import localize from "@/utils/localization";
 import { errorMessageAsString } from "@/utils/simple-error";
@@ -30,6 +31,7 @@ import BreadcrumbHeading from "@/components/Common/BreadcrumbHeading.vue";
 import FilterMenu from "@/components/Common/FilterMenu.vue";
 import Heading from "@/components/Common/Heading.vue";
 import ListHeader from "@/components/Common/ListHeader.vue";
+import SearchToggle from "@/components/Common/SearchToggle.vue";
 import ExternalLink from "@/components/ExternalLink.vue";
 import LoadingSpan from "@/components/LoadingSpan.vue";
 import WorkflowListActions from "@/components/Workflow/List/WorkflowListActions.vue";
@@ -56,6 +58,10 @@ const loading = ref(true);
 const overlay = ref(false);
 const filterText = ref("");
 const showAdvanced = ref(false);
+const filterMenu = ref<InstanceType<typeof FilterMenu> | null>(null);
+const { searchCollapsible, searchVisible, searchActive, toggleSearch } = useCollapsibleSearch(filterText, filterMenu, {
+    showAdvanced,
+});
 const workflows = ref<CuratedWorkflow[]>([]);
 const collections = ref<CuratedWorkflowCollection[]>([]);
 const totalWorkflows = ref(0);
@@ -228,7 +234,7 @@ onMounted(() => load());
 
 <template>
     <div id="curated-workflows-list" class="workflows-list">
-        <div id="curated-workflows-list-header" class="workflows-list-header mb-2">
+        <div id="curated-workflows-list-header" class="workflows-list-header collapsible-search-group mb-2">
             <BreadcrumbHeading :items="breadcrumbItems">
                 <WorkflowListActions />
             </BreadcrumbHeading>
@@ -269,9 +275,12 @@ onMounted(() => load());
             </div>
 
             <FilterMenu
+                v-show="searchVisible"
                 id="curated-workflow-list-filter"
+                ref="filterMenu"
                 v-model:filter-text="filterText"
                 v-model:show-advanced="showAdvanced"
+                class="collapsible-search-field"
                 name="curated workflows"
                 :filter-class="workflowFilters"
                 :loading="loading || overlay"
@@ -292,7 +301,17 @@ onMounted(() => load());
                 :show-select-all="false"
                 :default-sort-option="defaultSortOption"
                 @sort-changed="onSortChanged"
-                @sort-default="onSortDefault" />
+                @sort-default="onSortDefault">
+                <template v-slot:extra-filter>
+                    <SearchToggle
+                        v-if="searchCollapsible"
+                        outline
+                        color="blue"
+                        :pressed="searchVisible"
+                        :active="searchActive"
+                        @toggle="toggleSearch" />
+                </template>
+            </ListHeader>
         </div>
 
         <div v-if="loading" class="workflow-list-alert">
