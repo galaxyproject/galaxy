@@ -11,7 +11,10 @@ from galaxy import model
 from galaxy.app_unittest_utils import galaxy_mock
 from galaxy.exceptions import RequestParameterInvalidException
 from galaxy.managers.context import ProvidesHistoryContext
-from galaxy.managers.histories import HistoryManager
+from galaxy.managers.histories import (
+    CurrentHistoryContext,
+    HistoryManager,
+)
 from galaxy.managers.users import UserManager
 from galaxy.schema import SerializationParams
 from galaxy.schema.fields import Security
@@ -37,7 +40,8 @@ class TestHistoriesServiceCreate:
         )
 
     def create(self, **payload):
-        return self.service.create(self.trans, CreateHistoryPayload(**payload), SerializationParams())
+        trans = cast(CurrentHistoryContext, self.trans)
+        return self.service.create(trans, CreateHistoryPayload(**payload), SerializationParams())
 
     def history_count(self):
         return self.trans.sa_session.scalar(select(func.count(model.History.id)))
