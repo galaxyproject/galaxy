@@ -7,6 +7,7 @@ import ExpandedItems from "@/components/History/Content/ExpandedItems";
 import { getClientFilters, HistoryFilters, itemPassesFilters } from "@/components/History/HistoryFilters";
 import { deleteContent, updateContentFields } from "@/components/History/model/queries";
 import { useSelectedItems } from "@/composables/selectedItems/selectedItems";
+import { useCollapsibleSearch } from "@/composables/useCollapsibleSearch";
 import { useHistoryItemsStore } from "@/stores/historyItemsStore";
 import { useHistoryStore } from "@/stores/historyStore";
 import { useStorageOperationsStore } from "@/stores/storageOperationsStore";
@@ -71,6 +72,12 @@ const isLoading = ref(false);
 const offsetQueryParam = ref(0);
 const searchError = ref<BackendFilterError | undefined>(undefined);
 const showAdvanced = ref(false);
+const filterMenu = ref<InstanceType<typeof FilterMenu> | null>(null);
+// The toggle of the search is with the other filters, in the counters of the history.
+const { searchCollapsible, searchVisible, searchActive, toggleSearch } = useCollapsibleSearch(filterText, filterMenu, {
+    showAdvanced,
+    enabled: computed(() => props.filterable),
+});
 const operationRunning = ref<string | null>(null);
 const operationError = ref(null);
 const querySelectionBreak = ref(false);
@@ -443,6 +450,8 @@ const {
 
             <FilterMenu
                 v-if="filterable"
+                v-show="searchVisible"
+                ref="filterMenu"
                 :key="props.history.id"
                 v-model:filter-text="filterText"
                 v-model:show-advanced="showAdvanced"
@@ -466,6 +475,10 @@ const {
                     :show-controls="canEditHistory"
                     :owned-by-current-user="userOwnsHistory(currentUser, history)"
                     :hide-reload="isMultiViewItem"
+                    :search-collapsible="searchCollapsible"
+                    :search-visible="searchVisible"
+                    :search-active="searchActive"
+                    @toggle-search="toggleSearch"
                     @reload-contents="reloadContents" />
 
                 <HistoryOperations
@@ -620,6 +633,17 @@ const {
     .history-panel-details {
         // lets the operations stick to the panel instead of to this block
         display: contents;
+    }
+
+    // The search opens under its toggle in the counters, not above the name of the history.
+    .content-operations-filters {
+        order: 1;
+    }
+
+    .history-panel-operations,
+    .history-panel-operations ~ *,
+    .history-panel-items {
+        order: 2;
     }
 
     .history-panel-operations {
