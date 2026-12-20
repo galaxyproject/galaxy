@@ -947,6 +947,22 @@ class TestDatasetCollectionsApi(ApiTestCase):
             states = {element["element_identifier"]: element["object"]["state"] for element in hdca["elements"]}
             assert states == {"good": "ok", "bad": "error"}, states
 
+    def test_upload_collection_deferred_element_leaves_siblings(self):
+        url = "base64://MS4yLjMK"  # "1.2.3\n"
+        with self.dataset_populator.test_history() as history_id:
+            elements = [
+                {"src": "url", "url": url, "name": "deferred", "ext": "txt", "deferred": True},
+                {"src": "url", "url": url, "name": "fetched", "ext": "txt"},
+            ]
+            payload = {
+                "history_id": history_id,
+                "targets": [{"destination": {"type": "hdca"}, "elements": elements, "collection_type": "list"}],
+            }
+            self.dataset_populator.fetch(payload, wait=False)
+            hdca = self.dataset_populator.get_history_collection_details(history_id, hid=1, assert_ok=False)
+            states = {element["element_identifier"]: element["object"]["state"] for element in hdca["elements"]}
+            assert states == {"deferred": "deferred", "fetched": "ok"}, states
+
     def test_upload_nested(self):
         with self.dataset_populator.test_history(require_new=False) as history_id:
             elements = [{"name": "samp1", "elements": [{"src": "files", "dbkey": "hg19", "info": "my cool bed"}]}]
