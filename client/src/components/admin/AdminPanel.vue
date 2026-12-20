@@ -43,7 +43,7 @@ const extensionSections = computed<PanelSection[]>(() => {
         title: extension.section,
         items: extension.items.map((item) => {
             const id = `admin-link-ext-${extension.id}-${item.id}`;
-            if (item.target === "new_tab") {
+            if (item.type === "link" && item.target === "new_tab") {
                 // Relative URLs are served by Galaxy, so they need the URL prefix like framed links do.
                 return { id, title: item.title, href: withPrefix(item.url) };
             }

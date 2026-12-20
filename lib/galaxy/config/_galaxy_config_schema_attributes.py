@@ -101,6 +101,7 @@ class GalaxyAppConfigurationAttributes:
     tour_config_dir: str
     enable_tool_generated_tours: bool
     admin_extensions_dir: str
+    admin_settings_file: str
     webhooks_dir: str
     job_working_directory: str
     template_cache_path: str

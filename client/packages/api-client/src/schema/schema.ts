@@ -24,6 +24,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/extensions/{extension_id}/items/{item_id}/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Show the settings of an Admin panel settings item
+         * @description Return each setting with its configured values and the administrator's override, if any.
+         */
+        get: operations["show_settings_api_admin_extensions__extension_id__items__item_id__settings_get"];
+        /**
+         * Override the settings of an Admin panel settings item
+         * @description Save overrides, or remove them with a null value, and return the new state.
+         */
+        put: operations["update_settings_api_admin_extensions__extension_id__items__item_id__settings_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ai/agents": {
         parameters: {
             query?: never;
@@ -8220,7 +8244,10 @@ export interface components {
              * Items
              * @description Items shown under the section.
              */
-            items: components["schemas"]["AdminExtensionLinkItem"][];
+            items: (
+                | components["schemas"]["AdminExtensionLinkItem"]
+                | components["schemas"]["AdminExtensionSettingsItem"]
+            )[];
             /**
              * Section
              * @description Section title shown in the Admin panel.
@@ -8261,6 +8288,140 @@ export interface components {
              * @description URL to open: an absolute http(s) URL, or a path starting with '/' that is served by Galaxy.
              */
             url: string;
+        };
+        /**
+         * AdminExtensionSettingsItem
+         * @description A panel entry that shows a form for settings declared by a Galaxy component.
+         */
+        AdminExtensionSettingsItem: {
+            /**
+             * Id
+             * @description Identifier of the item, unique within its extension.
+             */
+            id: string;
+            /**
+             * Provider
+             * @description The settings to show, as 'package.module:ATTRIBUTE' naming an AdminSettingsSchema.
+             */
+            provider: string;
+            /**
+             * Title
+             * @description Text shown in the Admin panel.
+             */
+            title: string;
+            /**
+             * Type
+             * @description Item type.
+             * @constant
+             */
+            type: "settings";
+        };
+        /**
+         * AdminSettingConfiguredValue
+         * @description The value a runner plugin gets from the job configuration.
+         */
+        AdminSettingConfiguredValue: {
+            /**
+             * Runner Id
+             * @description Id of the runner plugin in the job configuration.
+             */
+            runner_id: string;
+            /**
+             * Value
+             * @description The configured value, or the default when the plugin sets none.
+             */
+            value: string;
+        };
+        /**
+         * AdminSettingOption
+         * @description One value an administrator can choose for a setting.
+         */
+        AdminSettingOption: {
+            /**
+             * Label
+             * @description Text shown for the value.
+             */
+            label: string;
+            /**
+             * Value
+             * @description The value stored and passed to the component.
+             */
+            value: string;
+        };
+        /**
+         * AdminSettingState
+         * @description A setting with its configured values and the administrator's override, if any.
+         */
+        AdminSettingState: {
+            /**
+             * Configured Values
+             * @description The value each matching runner plugin uses when there is no override.
+             */
+            configured_values: components["schemas"]["AdminSettingConfiguredValue"][];
+            /**
+             * Default
+             * @description The value used when neither the configuration nor an override sets one.
+             */
+            default: string;
+            /**
+             * Help
+             * @description Longer explanation shown under the input.
+             */
+            help?: string | null;
+            /**
+             * Key
+             * @description Name of the setting, unique within its schema.
+             */
+            key: string;
+            /**
+             * Label
+             * @description Text shown next to the input.
+             */
+            label: string;
+            /**
+             * Options
+             * @description The values that can be chosen.
+             */
+            options: components["schemas"]["AdminSettingOption"][];
+            /**
+             * Override
+             * @description The value chosen in the Admin panel, or null if none.
+             */
+            override?: string | null;
+        };
+        /**
+         * AdminSettingsForm
+         * @description The current state of a settings item.
+         */
+        AdminSettingsForm: {
+            /**
+             * Id
+             * @description Identifier of the settings schema.
+             */
+            id: string;
+            /**
+             * Settings
+             * @description The settings and their current state.
+             */
+            settings: components["schemas"]["AdminSettingState"][];
+            /**
+             * Title
+             * @description Heading shown above the form.
+             */
+            title: string;
+        };
+        /**
+         * AdminSettingsPayload
+         * @description Overrides to save for a settings item.
+         */
+        AdminSettingsPayload: {
+            /**
+             * Values
+             * @description New override per setting key. Null removes the override, so the configured value applies again. Settings that are not listed are left unchanged.
+             */
+            values: {
+                [key: string]: string | null;
+            };
         };
         /**
          * AgentListResponse
@@ -34763,6 +34924,98 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AdminExtension"][];
+                };
+            };
+            /** @description Request Error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExceptionModel"];
+                };
+            };
+            /** @description Server Error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExceptionModel"];
+                };
+            };
+        };
+    };
+    show_settings_api_admin_extensions__extension_id__items__item_id__settings_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The user ID that will be used to effectively make this API call. Only admins and designated users can make API calls on behalf of other users. */
+                "run-as"?: string | null;
+            };
+            path: {
+                extension_id: string;
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminSettingsForm"];
+                };
+            };
+            /** @description Request Error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExceptionModel"];
+                };
+            };
+            /** @description Server Error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExceptionModel"];
+                };
+            };
+        };
+    };
+    update_settings_api_admin_extensions__extension_id__items__item_id__settings_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The user ID that will be used to effectively make this API call. Only admins and designated users can make API calls on behalf of other users. */
+                "run-as"?: string | null;
+            };
+            path: {
+                extension_id: string;
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AdminSettingsPayload"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminSettingsForm"];
                 };
             };
             /** @description Request Error */

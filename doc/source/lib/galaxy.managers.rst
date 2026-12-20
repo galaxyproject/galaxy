@@ -17,6 +17,14 @@ galaxy.managers.admin\_extensions module
    :show-inheritance:
    :undoc-members:
 
+galaxy.managers.admin\_settings module
+--------------------------------------
+
+.. automodule:: galaxy.managers.admin_settings
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
 galaxy.managers.agents module
 -----------------------------
 

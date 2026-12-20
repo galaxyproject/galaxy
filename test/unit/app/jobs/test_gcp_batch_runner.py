@@ -31,6 +31,7 @@ from galaxy.jobs.runners.util.gcp_batch import (
     resolve_provisioning_model,
     sanitize_label_value,
 )
+from galaxy.managers.admin_settings import AdminSettingsStore
 
 ProvisioningModel = batch_v1.AllocationPolicy.ProvisioningModel
 
@@ -1098,3 +1099,61 @@ class TestBatchJobLocation:
 
         assert runner.batch_client.looked_up == [job_path]
         assert runner.batch_client.deleted == [job_path]
+
+
+class TestAdminPanelGpuType:
+    """An Admin panel override ranks above the destination and the runner configuration."""
+
+    @staticmethod
+    def _runner(tmp_path, override, runner_params=None):
+        store = AdminSettingsStore(cast(Any, SimpleNamespace(admin_settings_file=str(tmp_path / "admin_settings.yml"))))
+        if override is not None:
+            store.update("gcp_batch", {"gpu_type": override})
+        runner = _make_runner(runner_params)
+        runner._admin_settings = store
+        return runner
+
+    def test_runner_configuration_applies_without_override(self, tmp_path):
+        runner = self._runner(tmp_path, None, {"gpu_type": "t4"})
+
+        assert runner._get_job_params(SimpleNamespace(params={}))["gpu_type"] == "t4"
+
+    def test_override_wins_over_runner_configuration(self, tmp_path):
+        runner = self._runner(tmp_path, "a100", {"gpu_type": "t4"})
+
+        assert runner._get_job_params(SimpleNamespace(params={}))["gpu_type"] == "a100"
+
+    def test_override_wins_over_destination(self, tmp_path):
+        runner = self._runner(tmp_path, "a100", {"gpu_type": "t4"})
+
+        assert runner._get_job_params(SimpleNamespace(params={"gpu_type": "l4"}))["gpu_type"] == "a100"
+
+    def test_destination_wins_over_runner_configuration_without_override(self, tmp_path):
+        runner = self._runner(tmp_path, None, {"gpu_type": "t4"})
+
+        assert runner._get_job_params(SimpleNamespace(params={"gpu_type": "l4"}))["gpu_type"] == "l4"
+
+    def test_override_that_is_not_a_gpu_type_does_not_replace_the_destination(self, tmp_path):
+        runner = self._runner(tmp_path, "k80")
+
+        assert runner._get_job_params(SimpleNamespace(params={"gpu_type": "a100"}))["gpu_type"] == "a100"
+
+    def test_override_does_not_replace_other_destination_params(self, tmp_path):
+        runner = self._runner(tmp_path, "a100")
+
+        params = runner._get_job_params(SimpleNamespace(params={"gpu_type": "l4", "gpus": 2, "region": "us-east1"}))
+
+        assert (params["gpus"], params["region"]) == (2, "us-east1")
+
+    def test_override_that_is_not_a_gpu_type_is_ignored(self, tmp_path):
+        runner = self._runner(tmp_path, "k80", {"gpu_type": "t4"})
+
+        assert runner._get_job_params(SimpleNamespace(params={}))["gpu_type"] == "t4"
+
+    def test_override_takes_effect_for_the_next_job_without_a_restart(self, tmp_path):
+        runner = self._runner(tmp_path, None)
+        assert runner._get_job_params(SimpleNamespace(params={}))["gpu_type"] == "l4"
+
+        self._runner(tmp_path, "t4")
+
+        assert runner._get_job_params(SimpleNamespace(params={}))["gpu_type"] == "t4"

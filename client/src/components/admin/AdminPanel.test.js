@@ -109,4 +109,22 @@ describe("AdminPanel", () => {
         const local = wrapper.find("a#admin-link-ext-anvil-welcome");
         expect(local.attributes("href")).toBe("/galaxy/static/welcome.html");
     });
+
+    it("routes a settings item to its page inside Galaxy", async () => {
+        const extensions = [
+            {
+                id: "anvil",
+                section: "AnVIL",
+                items: [
+                    { id: "batch", type: "settings", title: "GCP Batch", provider: "galaxy.example:ADMIN_SETTINGS" },
+                ],
+            },
+        ];
+        const wrapper = createTarget({}, extensions);
+        await flushPromises();
+
+        const settings = wrapper.find("#admin-link-ext-anvil-batch");
+        expect(settings.text()).toBe("GCP Batch");
+        expect(settings.attributes("to")).toBe("/admin/extensions/anvil/batch");
+    });
 });
