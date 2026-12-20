@@ -745,6 +745,24 @@ onMounted(() => {
                 flex-wrap: wrap;
             }
         }
+
+        // A phone held on its side is too short for a pinned footer: the pages follow the cards,
+        // and the footer only stays in reach while it holds the actions on a selection.
+        @include short-viewport {
+            .workflow-list-footer:not(:has(.workflow-list-footer-bulk-actions)) {
+                position: static;
+            }
+
+            // The screen is wide enough for those actions next to the pages.
+            .workflow-list-footer {
+                flex-wrap: nowrap;
+
+                .workflow-list-footer-bulk-actions {
+                    flex: none;
+                    width: auto !important;
+                }
+            }
+        }
     }
 }
 </style>
