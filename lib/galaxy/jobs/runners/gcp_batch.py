@@ -49,6 +49,8 @@ from galaxy.jobs.runners.util.gcp_batch import (
     resolve_provisioning_model,
     sanitize_label_value,
 )
+from galaxy.jobs.runners.util.gcp_batch.admin_settings import ADMIN_SETTINGS
+from galaxy.managers.admin_settings import AdminSettingsStore
 from galaxy.util import string_as_bool
 
 log = logging.getLogger(__name__)
@@ -130,6 +132,7 @@ class GoogleCloudBatchJobRunner(AsynchronousJobRunner):
 
     runner_name = "GoogleCloudBatchJobRunner"
     always_handle_metadata_externally = True
+    _admin_settings: AdminSettingsStore | None = None
 
     def __init__(self, app, nworkers, **kwargs):
         """Initialize the Google Cloud Batch job runner."""
@@ -137,6 +140,7 @@ class GoogleCloudBatchJobRunner(AsynchronousJobRunner):
 
         kwargs.update({"runner_param_specs": RUNNER_PARAM_SPECS})
         super().__init__(app, nworkers, **kwargs)
+        self._admin_settings = app[AdminSettingsStore]
 
         # Initialize Google Cloud Batch client
         self._init_batch_client()
@@ -311,8 +315,24 @@ class GoogleCloudBatchJobRunner(AsynchronousJobRunner):
             # bypass __missing__ and yield None instead of the configured default.
             params[key] = job_destination.params.get(key, self.runner_params[key])
 
+        # An Admin panel override ranks above both the destination and the runner configuration.
+        for definition in ADMIN_SETTINGS.settings:
+            override = self._admin_override(definition.key)
+            if override is not None:
+                params[definition.key] = override
+
         log.debug("Finished _get_job_params")
         return params
+
+    def _admin_override(self, key: str) -> str | None:
+        """Return the value an administrator chose for ``key`` in the Admin panel, if it is still valid."""
+        if self._admin_settings is None:
+            return None
+        value = self._admin_settings.get(ADMIN_SETTINGS.id, key)
+        if value is not None and not ADMIN_SETTINGS.accepts(key, value):
+            log.warning("Ignoring the Admin panel value %r for %s: it is not a valid choice", value, key)
+            return None
+        return value
 
     def _batch_location(self, destination_params: dict[str, Any]) -> str:
         """``projects/{project_id}/locations/{region}``, from the destination's values

@@ -7,6 +7,7 @@ from galaxy.managers.admin_extensions import (
     AdminExtensionsManager,
     load_extensions,
 )
+from galaxy.schema.admin_extensions import AdminExtensionLinkItem
 
 VALID_CONFIG = """
 id: anvil
@@ -41,8 +42,10 @@ def test_load_extensions_reads_valid_config(tmp_path: Path):
     assert extension.id == "anvil"
     assert extension.section == "AnVIL"
     assert [item.id for item in extension.items] == ["monitor", "docs"]
-    assert extension.items[0].target == "iframe"
-    assert extension.items[1].target == "new_tab"
+    assert [item.target for item in extension.items if isinstance(item, AdminExtensionLinkItem)] == [
+        "iframe",
+        "new_tab",
+    ]
 
 
 def test_load_extensions_accepts_yaml_extension(tmp_path: Path):
@@ -108,3 +111,51 @@ def test_manager_lists_extensions(tmp_path: Path):
     config = GalaxyAppConfiguration(admin_extensions_dir=str(tmp_path), override_tempdir=False)
 
     assert [e.id for e in AdminExtensionsManager(config).extensions] == ["anvil"]
+
+
+def test_load_extensions_reads_settings_item(tmp_path: Path):
+    config = """
+id: anvil
+section: AnVIL
+items:
+  - id: batch
+    type: settings
+    title: GCP Batch
+    provider: galaxy.jobs.runners.util.gcp_batch.admin_settings:ADMIN_SETTINGS
+"""
+    write_extension(tmp_path, "anvil", config)
+
+    item = load_extensions(str(tmp_path))[0].items[0]
+
+    assert item.type == "settings"
+    assert item.id == "batch"
+
+
+def test_load_extensions_treats_item_without_type_as_link(tmp_path: Path):
+    config = """
+id: anvil
+section: AnVIL
+items:
+  - id: monitor
+    title: Cluster Monitor
+    url: /monitor
+"""
+    write_extension(tmp_path, "anvil", config)
+
+    assert load_extensions(str(tmp_path))[0].items[0].type == "link"
+
+
+@pytest.mark.parametrize("provider", ["no_colon", "os:system()", "galaxy.module:", ":ATTRIBUTE", "a b:C"])
+def test_load_extensions_skips_settings_item_with_malformed_provider(tmp_path: Path, provider: str):
+    config = f"""
+id: anvil
+section: AnVIL
+items:
+  - id: batch
+    type: settings
+    title: GCP Batch
+    provider: "{provider}"
+"""
+    write_extension(tmp_path, "anvil", config)
+
+    assert load_extensions(str(tmp_path)) == []
