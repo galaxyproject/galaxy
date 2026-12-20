@@ -155,15 +155,19 @@ table.info_data_table td:nth-child(1) {
 table.info_data_table th:nth-child(1) {
     width: 25%;
 }
-// A quarter of a phone's width is a few letters: put each value below its label instead.
+// A quarter of a phone's width is a few letters: put each value below its label instead. A table
+// whose rows hold several values, each explained by its column title, opts out with
+// info_data_columns.
 @include compact-viewport {
-    table.info_data_table {
+    table.info_data_table:not(.info_data_columns) {
         display: block;
 
         thead {
             display: none;
         }
 
+        // A caption left as a table caption in a block gets the width of its longest letter.
+        caption,
         tbody,
         tr,
         td {
