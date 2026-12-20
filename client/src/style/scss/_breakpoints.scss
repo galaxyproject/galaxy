@@ -12,3 +12,22 @@ $breakpoint-xxl: 1400px;
         @content;
     }
 }
+
+// A viewport that is wider than it is high and short, such as a phone held on its side. Every row
+// pinned above or below the content costs it a large share of its height. Combine with
+// compact-viewport: a short desktop window keeps the desktop layout.
+$short-viewport-max-height: 480px;
+$short-viewport-query: "(max-height: #{$short-viewport-max-height - 0.02px}) and (orientation: landscape)";
+
+@mixin short-viewport {
+    @media #{$short-viewport-query} {
+        @content;
+    }
+}
+
+// The opposite of short-viewport.
+@mixin tall-viewport {
+    @media not all and #{$short-viewport-query} {
+        @content;
+    }
+}
