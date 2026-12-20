@@ -32,6 +32,13 @@ return {
 };
 """
 
+# Whether the middle of an element shows the element, and not something that covers it.
+SHOWS_JS = """
+const element = document.querySelector(arguments[0]);
+const box = element.getBoundingClientRect();
+return element.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+"""
+
 
 class TestPhoneLayout(SeleniumTestCase):
     mobile_viewport = True
@@ -89,6 +96,18 @@ class TestPhoneLayout(SeleniumTestCase):
         self.history_panel_wait_for_hid_ok(2)
         history_panel.search_toggle.wait_for_and_click()
         assert history_panel.search_toggle.wait_for_visible().get_attribute("data-active") == "false"
+
+    @selenium_test
+    def test_side_panel_covers_workflow_list(self):
+        self.get("workflows/list")
+        # The search toggle is with the other controls of the list, which are a layer of their own.
+        list_search_toggle = "#workflows-list-header .list-header [data-description='toggle search']"
+        self.wait_for_selector_visible(list_search_toggle)
+        assert self.execute_script(SHOWS_JS, list_search_toggle)
+
+        # No layer of the center panel shows through a side panel.
+        self.open_toolbox()
+        assert not self.execute_script(SHOWS_JS, list_search_toggle)
 
     @selenium_test
     def test_published_history(self):

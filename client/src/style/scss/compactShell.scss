@@ -24,6 +24,8 @@
         flex: 1 1 0;
         min-width: 0;
         min-height: 0;
+        // The side panels cover the center panel: nothing of it, whatever its z-index, shows through.
+        isolation: isolate;
     }
 
     .activity-bar-container {
