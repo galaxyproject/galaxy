@@ -55,6 +55,7 @@ from galaxy.util import (
 from galaxy.util.bunch import Bunch
 from galaxy.util.compression_utils import CompressedFile
 from galaxy.util.hash_util import (
+    HASH_NAME_ALIAS,
     HASH_NAMES,
     HashFunctionNameEnum,
     verify_hash,
@@ -363,7 +364,7 @@ def _fetch_target(upload_config: "UploadConfig", target: dict[str, Any]):
                     f"Directory [{name}] cannot be uploaded as datatype [{ext}], which is not a directory datatype."
                 )
 
-        if item.get("hashes") or any(item.get(hash_function) for hash_function in HASH_NAMES):
+        if item.get("hashes") or _key_hashes(item):
             raise UploadProblemException(
                 f"Directory [{name}] was given a checksum, which cannot be verified for a directory; "
                 "checksums are not supported in directory uploads."
@@ -458,10 +459,8 @@ def _fetch_target(upload_config: "UploadConfig", target: dict[str, Any]):
         if url:
             sources.append(source_dict)
         hashes = item.get("hashes", [])
-        for hash_function in HASH_NAMES:
-            hash_value = item.get(hash_function)
-            if hash_value:
-                hashes.append({"hash_function": hash_function, "hash_value": hash_value})
+        for hash_function, hash_value in _key_hashes(item):
+            hashes.append({"hash_function": hash_function, "hash_value": hash_value})
         if path:
             for hash_dict in hashes:
                 hash_function = hash_dict.get("hash_function")
@@ -752,10 +751,8 @@ def _has_src_to_path(
         if not is_dataset:
             # Actual target dataset will validate and put results in dict
             # that gets passed back to Galaxy.
-            for hash_function in HASH_NAMES:
-                hash_value = item.get(hash_function)
-                if hash_value:
-                    _handle_hash_validation(hash_function, hash_value, path)
+            for hash_function, hash_value in _key_hashes(item):
+                _handle_hash_validation(hash_function, hash_value, path)
         if name is None:
             name = source_metadata.get("name") or _url_name(url)
     elif src == "pasted":
@@ -886,6 +883,16 @@ def _can_download_in_advance(upload_config: "UploadConfig", item: dict[str, Any]
         return False
     # The http source never prefers links, so its URLs are always downloaded.
     return file_source is not None and file_source.plugin_type == "http"
+
+
+# The request model takes SHA-1/SHA-256/SHA-512 keys but dumps them as SHA1/SHA256/SHA512.
+HASH_KEYS: list[tuple[str, HashFunctionNameEnum]] = [(name, name) for name in HASH_NAMES] + [
+    (alias, HashFunctionNameEnum(name)) for alias, name in HASH_NAME_ALIAS.items()
+]
+
+
+def _key_hashes(item: dict[str, Any]) -> list[tuple[HashFunctionNameEnum, str]]:
+    return [(hash_function, item[key]) for key, hash_function in HASH_KEYS if item.get(key)]
 
 
 def _handle_hash_validation(hash_function: HashFunctionNameEnum, hash_value: str, path: str):
