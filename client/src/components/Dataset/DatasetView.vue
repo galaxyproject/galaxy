@@ -6,6 +6,7 @@ import { computed, ref, watch, watchEffect } from "vue";
 
 import { useConfig } from "@/composables/config";
 import { usePersistentToggle } from "@/composables/persistentToggle";
+import { usePdfViewer } from "@/composables/usePdfViewer";
 import { useDatasetStore } from "@/stores/datasetStore";
 import { useDatatypesMapperStore } from "@/stores/datatypesMapperStore";
 import { useDatatypeStore } from "@/stores/datatypeStore";
@@ -99,6 +100,10 @@ const isPdfDataset = computed(() => {
 const preferredVisualization = computed(
     () => dataset.value && datatypeStore.getPreferredVisualization(dataset.value.file_ext),
 );
+
+// A PDF goes to the PDF viewer where the browser can't show it in a frame.
+const { pdfViewer, pdfViewerPending } = usePdfViewer(isPdfDataset);
+const previewVisualization = computed(() => preferredVisualization.value || pdfViewer.value);
 
 // Match dataset state
 const showError = computed(() => dataset.value && STATES.ERROR === dataset.value.state);
@@ -253,10 +258,11 @@ const isFirstLoad = computed(() => isLoading.value && loadedDatasetId.value !== 
             Unable to load datatypes: {{ datatypesLoadError }}
         </GAlert>
         <div v-if="tab === 'preview'" class="tab-content-panel">
+            <LoadingSpan v-if="pdfViewerPending" message="Loading dataset content" />
             <VisualizationDisplay
-                v-if="preferredVisualization"
+                v-else-if="previewVisualization"
                 :dataset-id="datasetId"
-                :visualization="preferredVisualization"
+                :visualization="previewVisualization"
                 @load="iframeLoading = false" />
             <div v-else-if="isAutoDownloadType && !isPdfDataset" class="auto-download-message p-4">
                 <div class="alert alert-info">
