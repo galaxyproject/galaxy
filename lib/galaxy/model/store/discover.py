@@ -1002,6 +1002,10 @@ def persist_elements_to_folder(
             )
 
 
+# Length of the name column of history datasets.
+HDA_NAME_LENGTH = 255
+
+
 def persist_hdas(elements, model_persistence_context: ModelPersistenceContext, final_job_state="ok"):
     # discover files as individual datasets for the target history
     datasets = []
@@ -1032,12 +1036,13 @@ def persist_hdas(elements, model_persistence_context: ModelPersistenceContext, f
                     primary_dataset = sa_session.get(galaxy.model.HistoryDatasetAssociation, hda_id)
                     # The dataset keeps a name it was given while the job ran; one found only during the
                     # download replaces the name the dataset was created with.
-                    if (
-                        primary_dataset is not None
-                        and fields_match.has_created_name
-                        and (name == fields_match.created_name or primary_dataset.name != fields_match.created_name)
-                    ):
-                        name = None
+                    if primary_dataset is not None and fields_match.has_created_name:
+                        created_name = fields_match.created_name
+                        if created_name is not None:
+                            # The name is cut to the column's length when saved.
+                            created_name = created_name[:HDA_NAME_LENGTH]
+                        if name == fields_match.created_name or primary_dataset.name != created_name:
+                            name = None
 
                 sources = fields_match.sources
                 hashes = fields_match.hashes
