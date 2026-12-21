@@ -126,12 +126,12 @@ watch(
 );
 
 // Runs after the datatype watcher, so the first load waits for the datatype details.
-// The history fetches a dataset again when its state changes. The view stays meanwhile, so its tabs keep
-// what the user entered, e.g. in the edit form while the dataset's job runs.
+// The history fetches a dataset again when its state changes. The edit form stays meanwhile, so it keeps what the
+// user entered while the dataset's job runs; the other tabs wait for the details, e.g. the datatype for the preview.
 const shownDatasetId = ref<string>();
-// Tabs other than the edit form are rebuilt when the dataset's state changes, to load what the job produced.
-const datasetStateKey = computed(() => `${props.datasetId}-${dataset.value?.state}`);
-const loadingNewDataset = computed(() => isLoading.value && shownDatasetId.value !== props.datasetId);
+const loadingNewDataset = computed(
+    () => isLoading.value && (props.tab !== "edit" || shownDatasetId.value !== props.datasetId),
+);
 watch(
     [dataset, isLoading],
     () => {
@@ -256,7 +256,7 @@ watch(
         <GAlert v-if="datatypesLoadError" variant="warning" class="datatypes-load-error m-2" show>
             Unable to load datatypes: {{ datatypesLoadError }}
         </GAlert>
-        <div v-if="tab === 'preview'" :key="datasetStateKey" class="tab-content-panel">
+        <div v-if="tab === 'preview'" class="tab-content-panel">
             <VisualizationDisplay
                 v-if="preferredVisualization"
                 :dataset-id="datasetId"
@@ -281,7 +281,7 @@ watch(
                 class="p-3" />
             <DatasetDisplay v-else :dataset-id="datasetId" :is-binary="isBinaryDataset" @load="iframeLoading = false" />
         </div>
-        <div v-else-if="tab === 'raw'" :key="datasetStateKey" class="tab-content-panel">
+        <div v-else-if="tab === 'raw'" class="tab-content-panel">
             <div v-if="isAutoDownloadType && !isPdfDataset" class="auto-download-message p-4">
                 <div class="alert alert-info">
                     <h4>Download Required</h4>
@@ -296,7 +296,7 @@ watch(
             </div>
             <DatasetDisplay v-else :dataset-id="datasetId" :is-binary="isBinaryDataset" @load="iframeLoading = false" />
         </div>
-        <div v-else-if="tab === 'visualize'" :key="datasetStateKey" class="tab-content-panel">
+        <div v-else-if="tab === 'visualize'" class="tab-content-panel">
             <VisualizationsList :dataset-id="datasetId" />
         </div>
         <div v-else-if="tab === 'explore'" class="tab-content-panel">
@@ -314,10 +314,10 @@ watch(
         <div v-else-if="tab === 'edit'" class="tab-content-panel mt-2">
             <DatasetAttributes :dataset-id="datasetId" />
         </div>
-        <div v-else-if="tab === 'details'" :key="datasetStateKey" class="tab-content-panel mt-2">
+        <div v-else-if="tab === 'details'" class="tab-content-panel mt-2">
             <DatasetDetails :dataset-id="datasetId" />
         </div>
-        <div v-else-if="tab === 'error'" :key="datasetStateKey" class="tab-content-panel mt-2">
+        <div v-else-if="tab === 'error'" class="tab-content-panel mt-2">
             <DatasetError :dataset-id="datasetId" />
         </div>
     </div>
