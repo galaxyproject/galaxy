@@ -13,6 +13,7 @@ import { useConfirmDialog } from "@/composables/confirmDialog";
 import { useSerialTagSaves } from "@/composables/serialTagSaves";
 import { Toast } from "@/composables/toast";
 import { useCollapsibleSearch } from "@/composables/useCollapsibleSearch";
+import { useCompactViewport } from "@/composables/useCompactViewport";
 import { useHistoryStore } from "@/stores/historyStore";
 import localize from "@/utils/localization";
 
@@ -69,6 +70,8 @@ const { confirm } = useConfirmDialog();
 const query = ref("");
 const searchInput = ref<InstanceType<typeof DelayedInput> | null>(null);
 const { searchCollapsible, searchVisible, searchActive, toggleSearch } = useCollapsibleSearch(query, searchInput);
+// The table stacks in the phone layout only: a narrow center panel on a desktop keeps the columns.
+const { isCompact } = useCompactViewport();
 const limit = ref(24);
 const offset = ref(0);
 const loading = ref(true);
@@ -388,7 +391,7 @@ onMounted(() => {
             <GTable
                 id="dataset-table"
                 striped
-                stacked="sm"
+                :stacked="isCompact ? 'sm' : false"
                 selectable
                 show-select-all
                 no-sort-reset
