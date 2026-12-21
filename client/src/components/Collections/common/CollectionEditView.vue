@@ -65,8 +65,13 @@ const jobsUnfinished = computed(() => {
 // jobs finish, and when the view opens, as the stored attributes may come from an earlier visit.
 const finishedJobsKey = ref(0);
 
-function reloadAttributes() {
-    collectionAttributesStore.fetchAttributes({ id: props.collectionId });
+async function reloadAttributes() {
+    // A fetch already in flight is reused by a new one and may describe the datasets before their jobs finished.
+    const fetchInFlight = collectionAttributesStore.isLoadingAttributes(props.collectionId);
+    await collectionAttributesStore.fetchAttributes({ id: props.collectionId });
+    if (fetchInFlight) {
+        await collectionAttributesStore.fetchAttributes({ id: props.collectionId });
+    }
 }
 
 function onJobsUnfinishedChange(unfinished: boolean, wasUnfinished: boolean) {
