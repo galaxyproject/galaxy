@@ -4,6 +4,7 @@ import collections
 import hashlib
 import logging
 import os
+import platform as _platform_module
 import re
 import sys
 import threading
@@ -51,12 +52,65 @@ NAMESPACE_HAS_REPO_NAME_KEY = "galaxy.tool_util.deps.container_resolvers.mulled.
 TAG_CACHE_KEY = "galaxy.tool_util.deps.container_resolvers.mulled.util:tag_cache"
 CONDA_IMAGE = os.environ.get("CONDA_IMAGE", "quay.io/condaforge/miniforge3:latest")
 
+DEFAULT_DOCKER_PLATFORM = "linux/amd64"
+DOCKER_PLATFORM_TAG_SUFFIXES: dict[str, str] = {
+    "amd64": "linux/amd64",
+    "arm64": "linux/arm64",
+    "arm-v7": "linux/arm/v7",
+    "ppc64le": "linux/ppc64le",
+    "riscv64": "linux/riscv64",
+}
+MACHINE_TO_DOCKER_PLATFORM: dict[str, str] = {
+    "x86_64": "linux/amd64",
+    "amd64": "linux/amd64",
+    "aarch64": "linux/arm64",
+    "arm64": "linux/arm64",
+    "armv7l": "linux/arm/v7",
+    "ppc64le": "linux/ppc64le",
+    "riscv64": "linux/riscv64",
+}
+DOCKER_PLATFORM_ALIASES: dict[str, str] = dict(MACHINE_TO_DOCKER_PLATFORM)
+for _platform in DOCKER_PLATFORM_TAG_SUFFIXES.values():
+    DOCKER_PLATFORM_ALIASES[_platform] = _platform
+DOCKER_PLATFORM_ALIASES.update(DOCKER_PLATFORM_TAG_SUFFIXES)
+QUAY_PLATFORM_CACHE_EXPIRY = 300
+
+
+def host_docker_platform() -> str:
+    """Return the Docker/OCI platform of the host, defaulting to linux/amd64."""
+    return MACHINE_TO_DOCKER_PLATFORM.get(_platform_module.machine().lower(), DEFAULT_DOCKER_PLATFORM)
+
+
+def resolve_target_platform(target_platform: str | None) -> str:
+    """Normalize an explicit target platform, falling back to the host platform."""
+    if not target_platform:
+        return host_docker_platform()
+    normalized = target_platform.lower()
+    if normalized in DOCKER_PLATFORM_ALIASES:
+        return DOCKER_PLATFORM_ALIASES[normalized]
+    return normalized
+
+
+def split_platform_suffix(tag: str) -> tuple[str, str | None]:
+    """Split a platform suffix (e.g. ``-arm64``) from a mulled tag fragment.
+
+    Returns the tag without the suffix and the normalized Docker platform, or
+    ``(tag, None)`` when no known platform suffix is present.
+    """
+    lower_tag = tag.lower()
+    for suffix, platform in DOCKER_PLATFORM_TAG_SUFFIXES.items():
+        marker = f"-{suffix}"
+        if lower_tag.endswith(marker) and len(tag) > len(marker):
+            return tag[: -len(marker)], platform
+    return tag, None
+
 
 class PARSED_TAG(NamedTuple):
     tag: str
     version: LegacyVersion | Version
     build_string: LegacyVersion | Version
     build_number: int
+    platform: str | None = None
 
 
 def default_mulled_conda_channels_from_env() -> list[str] | None:
@@ -241,8 +295,9 @@ def split_tag(tag: str) -> list[str]:
 
 
 def parse_tag(tag: str) -> PARSED_TAG:
-    """Decompose tag of mulled images into version, build string and build number."""
+    """Decompose tag of mulled images into version, build string, build number and platform."""
     version = tag.rsplit(":")[-1]
+    version, platform = split_platform_suffix(version)
     build_string = "-1"
     build_number = -1
     if match := BUILD_NUMBER_REGEX.search(version):
@@ -262,6 +317,7 @@ def parse_tag(tag: str) -> PARSED_TAG:
         version=parse_version(version),
         build_string=parse_version(build_string),
         build_number=build_number,
+        platform=platform,
     )
 
 

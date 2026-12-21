@@ -5,9 +5,11 @@ from galaxy.tool_util.deps.mulled.util import (
     build_target,
     find_remote_mulled_name,
     get_files_from_conda_package,
+    parse_tag,
     quay_repositories,
     select_mulled_v2_tag,
     select_single_package_tag,
+    split_platform_suffix,
     v2_image_name,
     version_sorted,
 )
@@ -71,6 +73,20 @@ def test_select_single_package_tag_no_version_requires_fallback():
 
 def test_select_single_package_tag_empty():
     assert select_single_package_tag([], "1.0") == (None, False)
+
+
+def test_parse_tag_platform_suffix():
+    parsed = parse_tag("0.2.7--h84a7dbf_12-arm64")
+    assert str(parsed.version) == "0.2.7"
+    assert str(parsed.build_string) == "h84a7dbf_12"
+    assert parsed.build_number == 12
+    assert parsed.platform == "linux/arm64"
+
+
+def test_split_platform_suffix():
+    assert split_platform_suffix("1.0--h123_1-arm64") == ("1.0--h123_1", "linux/arm64")
+    assert split_platform_suffix("1.0--h123_1-amd64") == ("1.0--h123_1", "linux/amd64")
+    assert split_platform_suffix("1.0--h123_1") == ("1.0--h123_1", None)
 
 
 def test_select_mulled_v2_tag_exact():
