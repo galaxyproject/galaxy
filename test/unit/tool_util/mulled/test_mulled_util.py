@@ -1,11 +1,16 @@
+import json
+
 import pytest
 
+from galaxy.tool_util.deps.container_resolvers import ResolutionCache
 from galaxy.tool_util.deps.mulled import util
 from galaxy.tool_util.deps.mulled.util import (
     build_target,
+    filter_tags_for_platform,
     find_remote_mulled_name,
     get_files_from_conda_package,
     parse_tag,
+    quay_manifest_platforms,
     quay_repositories,
     select_mulled_v2_tag,
     select_single_package_tag,
@@ -112,6 +117,87 @@ def test_select_mulled_v2_tag_empty():
 
 
 # --- find_remote_mulled_name (network faked) --------------------------------
+
+
+NGMLR_TAGS = [
+    "0.2.7",
+    "0.2.7--h84a7dbf_12",
+    "0.2.7--h84a7dbf_12-arm64",
+    "0.2.7--h3be2455_12",
+    "0.2.7--h3be2455_12-amd64",
+]
+NGMLR_TAG_METADATA = {
+    "0.2.7": {"manifest_digest": "sha256:multi"},
+    "0.2.7--h84a7dbf_12": {"manifest_digest": "sha256:arm-list"},
+    "0.2.7--h84a7dbf_12-arm64": {"manifest_digest": "sha256:arm-single"},
+    "0.2.7--h3be2455_12": {"manifest_digest": "sha256:amd-list"},
+    "0.2.7--h3be2455_12-amd64": {"manifest_digest": "sha256:amd-single"},
+}
+NGMLR_PLATFORMS = {
+    "sha256:multi": frozenset({"linux/amd64", "linux/arm64"}),
+    "sha256:arm-list": frozenset({"linux/arm64"}),
+    "sha256:amd-list": frozenset({"linux/amd64"}),
+}
+
+
+def _mock_ngmlr_metadata(monkeypatch):
+    monkeypatch.setattr(util, "quay_tag_metadata_cached", lambda *a, **k: NGMLR_TAG_METADATA)
+    monkeypatch.setattr(
+        util,
+        "quay_manifest_platforms",
+        lambda namespace, image, digest, *a, **k: NGMLR_PLATFORMS.get(digest),
+    )
+
+
+def test_quay_manifest_platforms_parses_manifest_list():
+    class FakeResponse:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {
+                "is_manifest_list": True,
+                "manifest_data": json.dumps(
+                    {
+                        "manifests": [
+                            {"platform": {"os": "linux", "architecture": "amd64"}},
+                            {"platform": {"os": "linux", "architecture": "arm64"}},
+                            {"platform": {"os": "linux", "architecture": "arm", "variant": "v7"}},
+                        ]
+                    }
+                ),
+            }
+
+    class FakeSession:
+        def get(self, url, timeout=None):
+            return FakeResponse()
+
+    platforms = quay_manifest_platforms(
+        "biocontainers", "ngmlr", "sha256:multi", resolution_cache=ResolutionCache(), session=FakeSession()
+    )
+    assert platforms == frozenset({"linux/amd64", "linux/arm64", "linux/arm/v7"})
+
+
+def test_filter_tags_for_platform_amd64(monkeypatch):
+    _mock_ngmlr_metadata(monkeypatch)
+    assert filter_tags_for_platform(
+        NGMLR_TAGS,
+        "linux/amd64",
+        namespace="biocontainers",
+        image="ngmlr",
+        resolution_cache=ResolutionCache(),
+    ) == ["0.2.7", "0.2.7--h3be2455_12", "0.2.7--h3be2455_12-amd64"]
+
+
+def test_filter_tags_for_platform_arm64(monkeypatch):
+    _mock_ngmlr_metadata(monkeypatch)
+    assert filter_tags_for_platform(
+        NGMLR_TAGS,
+        "linux/arm64",
+        namespace="biocontainers",
+        image="ngmlr",
+        resolution_cache=ResolutionCache(),
+    ) == ["0.2.7", "0.2.7--h84a7dbf_12", "0.2.7--h84a7dbf_12-arm64"]
 
 
 def test_find_remote_single_exact(monkeypatch):

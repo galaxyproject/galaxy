@@ -2,6 +2,7 @@
 
 import collections
 import hashlib
+import json
 import logging
 import os
 import platform as _platform_module
@@ -163,17 +164,23 @@ def create_repository(namespace: str, repo_name: str, oauth_token: str) -> None:
     response.raise_for_status()
 
 
-def quay_versions(namespace: str, pkg_name: str, session: Session | None = None) -> list[str]:
-    """Get all version tags for a Docker image stored on quay.io for supplied package name."""
+def quay_tag_metadata(namespace: str, pkg_name: str, session: Session | None = None) -> dict[str, dict[str, Any]]:
+    """Return the tag metadata mapping (tag -> Quay metadata) for a repository."""
     data = quay_repository(namespace, pkg_name, session=session)
 
     if "error_type" in data and data["error_type"] == "invalid_token":
-        return []
+        return {}
 
     if "tags" not in data:
         raise Exception(f"Unexpected response from quay.io - no tags description found [{data}]")
 
-    return [tag for tag in data["tags"].keys() if tag != "latest"]
+    return data["tags"]
+
+
+def quay_versions(namespace: str, pkg_name: str, session: Session | None = None) -> list[str]:
+    """Get all version tags for a Docker image stored on quay.io for supplied package name."""
+    tags = quay_tag_metadata(namespace, pkg_name, session=session)
+    return [tag for tag in tags.keys() if tag != "latest"]
 
 
 def quay_repository(namespace: str, pkg_name: str, session: Session | None = None) -> dict[str, Any]:
@@ -210,6 +217,153 @@ def quay_repositories(namespace: str) -> list[str]:
         next_page = repos_response_json.get("next_page")
         if not next_page:
             return repo_names
+
+
+def _platform_cache(resolution_cache: Optional["ResolutionCache"]):
+    if resolution_cache is None:
+        return None
+    if resolution_cache.mulled_resolution_cache is not None:
+        return resolution_cache.mulled_resolution_cache._get_cache(
+            "mulled_platform_cache", {"expire": QUAY_PLATFORM_CACHE_EXPIRY}
+        )
+    return resolution_cache
+
+
+def _cache_get(cache: Any, key: str) -> Any:
+    if cache is None:
+        return None
+    try:
+        return cache.get(key)
+    except KeyError:
+        return None
+
+
+def _cache_set(cache: Any, key: str, value: Any) -> None:
+    if cache is None:
+        return
+    cache[key] = value
+
+
+def quay_tag_metadata_cached(
+    namespace: str,
+    image: str,
+    resolution_cache: Optional["ResolutionCache"] = None,
+    session: Session | None = None,
+) -> dict[str, dict[str, Any]]:
+    cache = _platform_cache(resolution_cache)
+    cache_key = f"tags:{namespace}/{image}"
+    cached = _cache_get(cache, cache_key)
+    if cached is not None:
+        return cached
+    metadata = quay_tag_metadata(namespace, image, session=session)
+    _cache_set(cache, cache_key, metadata)
+    return metadata
+
+
+def quay_manifest_platforms(
+    namespace: str,
+    image: str,
+    manifest_digest: str,
+    resolution_cache: Optional["ResolutionCache"] = None,
+    session: Session | None = None,
+) -> frozenset[str] | None:
+    """Return the Docker platforms supported by a manifest, or None if unknown."""
+    cache = _platform_cache(resolution_cache)
+    cache_key = f"manifest:{namespace}/{image}/{manifest_digest}"
+    cached = _cache_get(cache, cache_key)
+    if cached is not None:
+        return frozenset(cached)
+
+    url = f"{QUAY_REPOSITORY_API_ENDPOINT}/{namespace}/{image}/manifest/{manifest_digest}"
+    if session is None:
+        session = requests.Session()
+    response = session.get(url, timeout=MULLED_SOCKET_TIMEOUT)
+    response.raise_for_status()
+    data = response.json()
+    if not data.get("is_manifest_list"):
+        return None
+    manifest_data_raw = data.get("manifest_data")
+    if not manifest_data_raw:
+        return None
+    manifest_data = json.loads(manifest_data_raw)
+    platforms: set[str] = set()
+    for manifest in manifest_data.get("manifests", []):
+        platform = manifest.get("platform") or {}
+        os_name = platform.get("os")
+        architecture = platform.get("architecture")
+        variant = platform.get("variant")
+        if os_name != "linux" or not architecture:
+            continue
+        if architecture == "arm" and variant:
+            platforms.add(f"linux/arm/{variant}")
+        else:
+            platforms.add(f"linux/{architecture}")
+    if not platforms:
+        return None
+    _cache_set(cache, cache_key, sorted(platforms))
+    return frozenset(platforms)
+
+
+def filter_tags_for_platform(
+    tags: Iterable[str],
+    target_platform: str | None = None,
+    *,
+    namespace: str | None = None,
+    image: str | None = None,
+    resolution_cache: Optional["ResolutionCache"] = None,
+    session: Session | None = None,
+) -> list[str]:
+    """Keep tags compatible with the target Docker platform.
+
+    Explicit platform suffixes are filtered first. Unsuffixed tags are verified
+    against the registry manifest when metadata is available; unknown legacy
+    unsuffixed tags remain acceptable on linux/amd64 only.
+    """
+    target = resolve_target_platform(target_platform)
+    tag_list = list(tags)
+    if not tag_list:
+        return []
+
+    tag_metadata: dict[str, dict[str, Any]] = {}
+    metadata_available = False
+    if namespace and image and resolution_cache is not None:
+        try:
+            tag_metadata = quay_tag_metadata_cached(namespace, image, resolution_cache, session)
+            metadata_available = bool(tag_metadata)
+        except Exception as e:
+            log.debug(f"Unable to fetch tag metadata for {namespace}/{image}: {e}")
+
+    filtered: list[str] = []
+    for tag in tag_list:
+        _, suffix_platform = split_platform_suffix(tag)
+        if suffix_platform is not None:
+            if suffix_platform == target:
+                filtered.append(tag)
+            continue
+
+        platforms: frozenset[str] | None = None
+        if metadata_available:
+            metadata = tag_metadata.get(tag)
+            if metadata:
+                digest = metadata.get("manifest_digest")
+                if digest:
+                    try:
+                        platforms = quay_manifest_platforms(namespace, image, digest, resolution_cache, session)
+                    except Exception as e:
+                        log.debug(f"Unable to inspect manifest for {namespace}/{image}:{tag}: {e}")
+
+        if platforms is not None:
+            if target in platforms:
+                filtered.append(tag)
+            continue
+
+        # Unknown platform metadata: preserve legacy behaviour on the default
+        # platform, but do not risk pulling an unsuffixed image on other
+        # architectures unless we can verify it.
+        if not metadata_available or target == DEFAULT_DOCKER_PLATFORM:
+            filtered.append(tag)
+
+    return filtered
 
 
 def _namespace_has_repo_name(namespace: str, repo_name: str, resolution_cache: "ResolutionCache") -> bool:
@@ -644,11 +798,17 @@ __all__ = (
     "conda_build_target_str",
     "CondaInDockerContext",
     "DEFAULT_CHANNELS",
+    "filter_tags_for_platform",
     "get_files_from_conda_package",
+    "host_docker_platform",
     "image_name",
     "mulled_tags_for",
+    "quay_manifest_platforms",
+    "quay_tag_metadata",
     "quay_versions",
+    "resolve_target_platform",
     "split_container_name",
+    "split_platform_suffix",
     "split_tag",
     "v1_image_name",
     "v2_image_name",
