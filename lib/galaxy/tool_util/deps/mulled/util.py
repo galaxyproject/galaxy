@@ -651,6 +651,11 @@ class MulledNameMatch(NamedTuple):
     exact: bool
 
 
+def _tag_version(tag: str) -> str:
+    base_tag, _ = split_platform_suffix(tag)
+    return split_tag(base_tag)[0]
+
+
 def select_single_package_tag(
     tags: list[str], version: str | None, *, allow_newest_fallback: bool = False
 ) -> tuple[str | None, bool]:
@@ -658,12 +663,18 @@ def select_single_package_tag(
 
     Returns ``(tag, exact)``: an exact version match when ``version`` is found, otherwise the
     newest tag with ``exact=False`` if ``allow_newest_fallback`` else ``(None, False)``.
+    A version-level tag (without a conda build suffix) is preferred over
+    build-specific tags when available.
     """
     if not tags:
         return None, False
     if version is not None:
         for tag in tags:
-            if split_tag(tag)[0] == version:
+            base_tag, _ = split_platform_suffix(tag)
+            if base_tag == version:
+                return tag, True
+        for tag in tags:
+            if _tag_version(tag) == version:
                 return tag, True
     if allow_newest_fallback:
         return tags[0], False
@@ -685,7 +696,12 @@ def select_mulled_v2_tag(
         return None, False
     if version_hash:
         for tag in tags:
-            if tag == version_hash or tag.startswith(f"{version_hash}-"):
+            base_tag, _ = split_platform_suffix(tag)
+            if base_tag == version_hash:
+                return tag, True
+        for tag in tags:
+            base_tag, _ = split_platform_suffix(tag)
+            if base_tag == version_hash or base_tag.startswith(f"{version_hash}-"):
                 return tag, True
         if allow_newest_fallback:
             return tags[0], False

@@ -80,6 +80,11 @@ def test_select_single_package_tag_empty():
     assert select_single_package_tag([], "1.0") == (None, False)
 
 
+def test_select_single_package_tag_prefers_version_level_tag():
+    tags = ["0.2.7--h3be2455_12-amd64", "0.2.7", "0.2.7--h84a7dbf_12-arm64"]
+    assert select_single_package_tag(tags, "0.2.7") == ("0.2.7", True)
+
+
 def test_parse_tag_platform_suffix():
     parsed = parse_tag("0.2.7--h84a7dbf_12-arm64")
     assert str(parsed.version) == "0.2.7"
@@ -198,6 +203,18 @@ def test_filter_tags_for_platform_arm64(monkeypatch):
         image="ngmlr",
         resolution_cache=ResolutionCache(),
     ) == ["0.2.7", "0.2.7--h84a7dbf_12", "0.2.7--h84a7dbf_12-arm64"]
+
+
+def test_find_remote_ngmlr_prefers_multi_arch_version_tag(monkeypatch):
+    _mock_ngmlr_metadata(monkeypatch)
+    monkeypatch.setattr(util, "mulled_tags_for", lambda *a, **k: version_sorted(NGMLR_TAGS))
+    match = find_remote_mulled_name(
+        [build_target("ngmlr", version="0.2.7")],
+        "biocontainers",
+        resolution_cache=ResolutionCache(),
+        target_platform="linux/amd64",
+    )
+    assert match == ("ngmlr:0.2.7", True)
 
 
 def test_find_remote_ngmlr_arm64_falls_back_to_compatible_build(monkeypatch):
