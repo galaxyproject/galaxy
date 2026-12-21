@@ -15,7 +15,7 @@ export const useCollectionAttributesStore = defineStore("collectionAttributesSto
         return data;
     }
 
-    const { storedItems, getItemById, isLoadingItem, getItemLoadError } =
+    const { storedItems, getItemById, isLoadingItem, getItemLoadError, fetchItemById } =
         useKeyedCache<DatasetCollectionAttributes>(fetchAttributes);
 
     return {
@@ -23,5 +23,6 @@ export const useCollectionAttributesStore = defineStore("collectionAttributesSto
         getAttributes: getItemById,
         isLoadingAttributes: isLoadingItem,
         getItemLoadError: getItemLoadError,
+        fetchAttributes: fetchItemById,
     };
 });

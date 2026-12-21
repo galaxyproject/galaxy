@@ -8,6 +8,7 @@ import { ref } from "vue";
 
 import type { HistoryContentItemBase } from "@/api";
 import { useServerMock } from "@/api/client/__mocks__";
+import { useCollectionAttributesStore } from "@/stores/collectionAttributesStore";
 import { useDatasetCollectionStore } from "@/stores/datasetCollectionStore";
 
 import CollectionEditView from "./CollectionEditView.vue";
@@ -73,7 +74,7 @@ async function mountCollectionEditView(datasetStates: Record<string, number>) {
 }
 
 describe("CollectionEditView", () => {
-    it.each([
+    it.each<{ datasets: string; datasetStates: Record<string, number>; waitingTabs: number }>([
         { datasets: "running", datasetStates: { running: 2 }, waitingTabs: 2 },
         { datasets: "paused", datasetStates: { paused: 2 }, waitingTabs: 2 },
         { datasets: "failed and running", datasetStates: { error: 1, running: 1 }, waitingTabs: 2 },
@@ -97,5 +98,22 @@ describe("CollectionEditView", () => {
 
         expect((wrapper.find("#name").element as HTMLInputElement).value).toBe("renamed while running");
         expect(wrapper.findAll(".collection-edit-jobs-unfinished")).toHaveLength(0);
+    });
+
+    it("loads the database/build and datatype of the datasets again once their jobs finish", async () => {
+        await mountCollectionEditView({ running: 2 });
+        server.use(
+            http.get("/api/dataset_collections/{hdca_id}/attributes", ({ response }) =>
+                response(200).json({ dbkey: "mm10", extension: "bed" } as never),
+            ),
+        );
+
+        updateCollectionFromHistory({ ok: 2 });
+        await flushPromises();
+
+        expect(useCollectionAttributesStore().storedAttributes[COLLECTION_ID]).toMatchObject({
+            dbkey: "mm10",
+            extension: "bed",
+        });
     });
 });

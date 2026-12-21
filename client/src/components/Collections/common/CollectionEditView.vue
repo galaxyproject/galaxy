@@ -61,6 +61,27 @@ const jobsUnfinished = computed(() => {
     return UNFINISHED_DATASET_STATES.some((state) => (datasetStates[state] ?? 0) > 0);
 });
 
+// Attributes and converters loaded while the jobs ran describe unfinished datasets, so they load again once the
+// jobs finish, and when the view opens, as the stored attributes may come from an earlier visit.
+const finishedJobsKey = ref(0);
+
+function reloadAttributes() {
+    collectionAttributesStore.fetchAttributes({ id: props.collectionId });
+}
+
+function onJobsUnfinishedChange(unfinished: boolean, wasUnfinished: boolean) {
+    if (wasUnfinished && !unfinished) {
+        reloadAttributes();
+        finishedJobsKey.value++;
+    }
+}
+
+watch(jobsUnfinished, onJobsUnfinishedChange);
+
+if (collectionAttributesStore.storedAttributes[props.collectionId]) {
+    reloadAttributes();
+}
+
 const jobError = ref(null);
 const errorMessage = ref("");
 const infoMessage = ref("");
@@ -300,7 +321,7 @@ async function saveAttrs() {
                 </DbKeyProvider>
             </GTab>
 
-            <SuitableConvertersProvider :id="collectionId" v-slot="{ item }">
+            <SuitableConvertersProvider :id="collectionId" :key="finishedJobsKey" v-slot="{ item }">
                 <GTab
                     v-if="item && item.length"
                     title-link-class="collection-edit-convert-datatype-nav"
