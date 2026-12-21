@@ -366,9 +366,12 @@ describe("InvocationList", () => {
         const wrapper = mountTarget();
         await flushPromises();
 
-        await wrapper.findAll("[data-description='toggle row details']")[1]!.trigger("click");
+        const toggle = () => wrapper.findAll("[data-description='toggle row details']")[1]!;
+        expect(toggle().attributes("aria-expanded")).toBe("false");
+        await toggle().trigger("click");
         await flushPromises();
 
+        expect(toggle().attributes("aria-expanded")).toBe("true");
         const details = wrapper.find("[data-description='grid expanded row']");
         expect(details.find("[data-invocation-id='inv-2']").exists()).toBe(true);
         expect(details.find("[data-description='invocation state stub']").exists()).toBe(true);
