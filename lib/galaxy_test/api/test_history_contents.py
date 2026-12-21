@@ -665,7 +665,27 @@ class TestHistoryContentsApi(ApiTestCase):
         # Only name, info and annotation are offered before the job finishes, with info read-only; metadata waits.
         assert form["in_use"] is True
         assert [field["name"] for field in form["attribute_inputs"]] == ["name", "info", "annotation"]
-        assert self._info_field(form)["readonly"] is True
+        # An info not set yet is sent empty, so the form doesn't ask for a value.
+        assert (self._info_field(form)["readonly"], self._info_field(form)["value"]) == (True, "")
+
+    @requires_new_user
+    def test_set_edit_without_info_keeps_the_info(self):
+        email = "edit-without-info@test.galaxyproject.org"
+        with self._different_user(email):
+            history_id = self.dataset_populator.new_history()
+            dataset_id = self.dataset_populator.new_dataset(history_id, wait=True)["id"]
+        with self._browser_session(email) as session:
+            for attributes in ({"name": "my dataset", "info": "my info"}, {"name": "renamed"}):
+                edit_response = session.put(
+                    urllib.parse.urljoin(self.url, "dataset/set_edit"),
+                    json={"dataset_id": dataset_id, "operation": "attributes", **attributes},
+                )
+                self._assert_status_code_is(edit_response, 200)
+        with self._different_user(email):
+            dataset = self.dataset_populator.get_history_dataset_details(history_id, content_id=dataset_id)
+
+        # A form loaded while the job could still set the info doesn't send it.
+        assert (dataset["name"], dataset["misc_info"]) == ("renamed", "my info")
 
     @requires_new_user
     @skip_without_tool("cat_data_and_sleep")

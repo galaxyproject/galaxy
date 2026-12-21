@@ -184,7 +184,8 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
                     "type": "text",
                     "area": True,
                     "label": "Info",
-                    "value": data.info,
+                    # Sent empty until set, as the form asks for a value when it is missing.
+                    "value": data.info or "",
                     "readonly": info_locked,
                     "help": (
                         "The dataset's job sets its info, so it can be edited once the job finishes."
@@ -371,7 +372,8 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
                     "Please wait until this dataset finishes uploading before attempting to edit it."
                 )
             data.name = payload.get("name")
-            if not self._is_info_locked(data):
+            # A form loaded while the info was locked doesn't send it, so the info the job set is kept.
+            if "info" in payload and not self._is_info_locked(data):
                 data.info = payload.get("info")
             if annotation := payload.get("annotation"):
                 self.add_item_annotation(trans.sa_session, trans.get_user(), data, sanitize_html(annotation))

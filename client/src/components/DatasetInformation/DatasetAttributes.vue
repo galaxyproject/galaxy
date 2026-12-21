@@ -106,9 +106,19 @@ function onError(message: string) {
     messageVariant.value = "danger";
 }
 
+/** Return the values to save, without a read-only info, which the job may have changed since the form loaded. */
+function valuesToSave(key: string): Record<string, unknown> {
+    const values = formData.value[key];
+    if (key !== "attribute" || !infoLocked.value || !values) {
+        return values;
+    }
+    const { info: _info, ...editableValues } = values;
+    return editableValues;
+}
+
 async function submit(key: string, operation: string) {
     try {
-        const response = await setAttributes(props.datasetId, formData.value[key], operation);
+        const response = await setAttributes(props.datasetId, valuesToSave(key), operation);
 
         messageText.value = response.message;
         messageVariant.value = response.status;

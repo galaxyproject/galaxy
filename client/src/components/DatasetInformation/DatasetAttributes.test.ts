@@ -205,6 +205,30 @@ describe("DatasetAttributes", () => {
         );
     });
 
+    it("doesn't save a read-only info, so the info the job sets meanwhile is kept", async () => {
+        const wrapper = await mountDatasetAttributes({
+            attribute_inputs: [
+                { name: "name", type: "text", value: "my dataset" },
+                { name: "info", type: "text", area: true, value: "", readonly: true },
+            ],
+            in_use: true,
+            metadata_disable: true,
+        });
+        let savedPayload: Record<string, unknown> | undefined;
+        server.use(
+            http.untyped.put("/dataset/set_edit", async ({ request }) => {
+                savedPayload = (await request.json()) as Record<string, unknown>;
+                return HttpResponse.json({ message: "Attributes updated.", status: "success" });
+            }),
+        );
+
+        await wrapper.find("#name").setValue("renamed");
+        await wrapper.find("#dataset-attributes-default-save").trigger("click");
+        await flushPromises();
+
+        expect(savedPayload).toEqual({ dataset_id: DATASET_ID, operation: "attributes", name: "renamed" });
+    });
+
     it("disables saving the attributes while the dataset is being uploaded, but keeps the permissions", async () => {
         const wrapper = await mountDatasetAttributes({ in_use: true, metadata_disable: true, uploading: true });
 
