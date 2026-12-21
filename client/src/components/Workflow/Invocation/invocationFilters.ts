@@ -229,19 +229,22 @@ export function invocationFilterParams(
     text: string,
 ): Pick<InvocationsQuery, "search" | "state" | "date_range_min" | "date_range_max"> {
     const value = (key: string) => invocationsFiltering.getFilterValue(text, key) || undefined;
-    const status = value("status");
-    const state = value("state");
+    // the values offered are lowercase, and validation ignores case
+    const status = value("status")?.toLowerCase();
+    const state = value("state")?.toLowerCase();
     const states =
         status && Object.hasOwn(INVOCATION_STATE_GROUPS, status)
             ? [...INVOCATION_STATE_GROUPS[status as InvocationStateGroup]]
             : state
-              ? [state.toLowerCase() as InvocationState]
+              ? [state as InvocationState]
               : undefined;
     // a plain `create_time:<date>` is that whole day
     const day = value("create_time")?.slice(0, 10);
     // a quick pick starts from now on every load, so its window slides; any typed time replaces it
     const typedTime = value("create_time") ?? value("create_time_gt") ?? value("create_time_lt");
-    const range = typedTime ? undefined : INVOCATION_TIME_RANGES.find(({ key }) => key === value("invoked"));
+    const range = typedTime
+        ? undefined
+        : INVOCATION_TIME_RANGES.find(({ key }) => key === value("invoked")?.toLowerCase());
     return {
         search: invocationSearch(text),
         state: states,

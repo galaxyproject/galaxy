@@ -76,6 +76,7 @@ describe("invocationFilterParams", () => {
         ["status:active", { state: ["new", "requires_materialization", "ready", "scheduled"] }],
         ["status:finished", { state: ["completed"] }],
         ["status:inactive", { state: ["cancelling", "cancelled"] }],
+        ["status:INACTIVE", { state: ["cancelling", "cancelled"] }],
         // only the status buttons' own groups, not other keys an object has (`toString` used to throw)
         ["status:toString", {}],
         ["status:bogus", {}],
@@ -119,6 +120,7 @@ describe("invocationFilterParams time range picks", () => {
     it.each([
         ["invoked:24h", "2026-11-10T12:00:00.000Z"],
         ["invoked:7d", "2026-11-04T12:00:00.000Z"],
+        ["invoked:7D", "2026-11-04T12:00:00.000Z"],
         ["invoked:bogus", undefined],
         ["invoked:toString", undefined],
     ])("starts %j from now", (text, start) => {

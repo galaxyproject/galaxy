@@ -188,7 +188,9 @@ const {
 } = useColumnFilters(columns, invocationsFiltering, filterText, rawFilters, MAX_COLUMN_FILTER_PICKS);
 
 /** The active `status` quick-filter value, or `undefined` if none is toggled on. */
-const activeStatusFilter = computed(() => invocationsFiltering.getFilterValue(filterText.value, "status") || undefined);
+const activeStatusFilter = computed(
+    () => invocationsFiltering.getFilterValue(filterText.value, "status")?.toLowerCase() || undefined,
+);
 
 /**
  * Toggles a `StatusGroupFilter` quick-filter button.
@@ -212,7 +214,7 @@ const activeTimeRange = computed(() => {
     if (TYPED_TIME_FILTERS.some((key) => invocationsFiltering.getFilterValue(filterText.value, key))) {
         return CUSTOM_TIME_RANGE;
     }
-    const invoked = invocationsFiltering.getFilterValue(filterText.value, "invoked");
+    const invoked = invocationsFiltering.getFilterValue(filterText.value, "invoked")?.toLowerCase();
     return INVOCATION_TIME_RANGES.find(({ key }) => key === invoked)?.key;
 });
 
