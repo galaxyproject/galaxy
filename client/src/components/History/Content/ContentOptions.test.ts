@@ -44,13 +44,13 @@ describe("ContentOptions", () => {
         expect(wrapper.emitted("edit")).toBeUndefined();
     });
 
-    it.each(["new", "queued", "running"])("does not let the user edit a collection in state %s", async (state) => {
+    it.each(["new", "queued", "running"])("lets the user edit a collection in state %s", async (state) => {
         const wrapper = mountContentOptions(state, false);
         const editButton = wrapper.find(".edit-btn");
 
         await editButton.trigger("click");
 
-        expect(editButton.attributes("aria-disabled")).toBe("true");
-        expect(wrapper.emitted("edit")).toBeUndefined();
+        expect(editButton.attributes("aria-disabled")).toBeUndefined();
+        expect(wrapper.emitted("edit")).toHaveLength(1);
     });
 });
