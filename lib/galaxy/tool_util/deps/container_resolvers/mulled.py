@@ -56,6 +56,7 @@ from ..mulled.util import (
     default_mulled_conda_channels_from_env,
     find_remote_mulled_name,
     resolve_target_platform,
+    split_platform_suffix,
     split_tag,
     v1_image_name,
     v2_image_name,
@@ -80,12 +81,14 @@ class CachedMulledImageSingleTarget(NamedTuple):
     version: str | None
     build: str | None
     image_identifier: str
+    platform: str | None = None
 
 
 class CachedV1MulledImageMultiTarget(NamedTuple):
     hash: str
     build: str | None
     image_identifier: str
+    platform: str | None = None
 
 
 class CachedV2MulledImageMultiTarget(NamedTuple):
@@ -93,6 +96,7 @@ class CachedV2MulledImageMultiTarget(NamedTuple):
     version_hash: str | None
     build: str | None
     image_identifier: str
+    platform: str | None = None
 
     @property
     def package_hash(self) -> str:
@@ -299,6 +303,10 @@ def identifier_to_cached_target(
     if not version or version == "latest":
         version = None
 
+    platform = None
+    if version:
+        version, platform = split_platform_suffix(version)
+
     image: CachedTarget | None = None
     prefix = ""
     if namespace is not None:
@@ -311,7 +319,7 @@ def identifier_to_cached_target(
         build = None
         if version and version.isdigit():
             build = version
-        image = CachedV1MulledImageMultiTarget(hash, build, identifier)
+        image = CachedV1MulledImageMultiTarget(hash, build, identifier, platform)
     elif image_name.startswith(f"{prefix}mulled-v2-"):
         if hash_func == "v1":
             return None
@@ -326,14 +334,14 @@ def identifier_to_cached_target(
             else:
                 log.debug(f"Unparsable mulled image tag encountered [{version}]")
 
-        image = CachedV2MulledImageMultiTarget(image_name, version_hash, build, identifier)
+        image = CachedV2MulledImageMultiTarget(image_name, version_hash, build, identifier, platform)
     else:
         build = None
         if version and "--" in version:
             version, build = split_tag(version)
         if prefix and image_name.startswith(prefix):
             image_name = image_name[len(prefix) :]
-        image = CachedMulledImageSingleTarget(image_name, version, build, identifier)
+        image = CachedMulledImageSingleTarget(image_name, version, build, identifier, platform)
     return image
 
 
@@ -342,12 +350,26 @@ def get_filter(namespace: str | None) -> Callable[[str], bool]:
     return lambda name: name.startswith(prefix) and name.count("/") == 2
 
 
+def _cached_image_matches_platform(cached_image: CachedTarget, target_platform: str) -> bool:
+    if cached_image.platform is not None:
+        return cached_image.platform == target_platform
+    # Unknown platform on an unsuffixed tag. Local runtime inspection is
+    # runtime-specific, so retain legacy behaviour for unsuffixed cached images
+    # while still rejecting explicitly platform-suffixed images for other
+    # architectures.
+    return True
+
+
 def find_best_matching_cached_image(
-    targets: list[CondaTarget], cached_images: list[CachedTarget], hash_func: Literal["v1", "v2"]
+    targets: list[CondaTarget],
+    cached_images: list[CachedTarget],
+    hash_func: Literal["v1", "v2"],
+    target_platform: str | None = None,
 ) -> CachedTarget | None:
     if len(targets) == 0:
         return None
 
+    target_platform = resolve_target_platform(target_platform)
     image: CachedTarget | None = None
     cached_image: CachedTarget
     if len(targets) == 1:
@@ -356,6 +378,8 @@ def find_best_matching_cached_image(
             if not isinstance(cached_image, CachedMulledImageSingleTarget):
                 continue
             if not cached_image.package_name == target.package:
+                continue
+            if not _cached_image_matches_platform(cached_image, target_platform):
                 continue
             if not target.version or target.version == cached_image.version:
                 image = cached_image
@@ -369,6 +393,8 @@ def find_best_matching_cached_image(
 
         for cached_image in cached_images:
             if not isinstance(cached_image, CachedV2MulledImageMultiTarget):
+                continue
+            if not _cached_image_matches_platform(cached_image, target_platform):
                 continue
 
             if version_hash is None:
@@ -387,6 +413,8 @@ def find_best_matching_cached_image(
         for cached_image in cached_images:
             if not isinstance(cached_image, CachedV1MulledImageMultiTarget):
                 continue
+            if not _cached_image_matches_platform(cached_image, target_platform):
+                continue
 
             if name == cached_image.hash:
                 image = cached_image
@@ -400,6 +428,7 @@ def docker_cached_container_description(
     hash_func: Literal["v1", "v2"] = "v2",
     shell: str = DEFAULT_CONTAINER_SHELL,
     resolution_cache: ResolutionCache | None = None,
+    target_platform: str | None = None,
 ) -> ContainerDescription | None:
     if len(targets) == 0:
         return None
@@ -407,7 +436,7 @@ def docker_cached_container_description(
     cached_images = list_docker_cached_mulled_images(namespace, hash_func=hash_func, resolution_cache=resolution_cache)
 
     container = None
-    if image := find_best_matching_cached_image(targets, cached_images, hash_func):
+    if image := find_best_matching_cached_image(targets, cached_images, hash_func, target_platform=target_platform):
         container = ContainerDescription(
             image.image_identifier,
             type="docker",
@@ -422,6 +451,7 @@ def singularity_cached_container_description(
     cache_directory: CacheDirectory,
     hash_func: Literal["v1", "v2"] = "v2",
     shell: str = DEFAULT_CONTAINER_SHELL,
+    target_platform: str | None = None,
 ) -> ContainerDescription | None:
     if len(targets) == 0:
         return None
@@ -432,7 +462,7 @@ def singularity_cached_container_description(
     cached_images = cache_directory.list_cached_mulled_images_from_path()
 
     container = None
-    if image := find_best_matching_cached_image(targets, cached_images, hash_func):
+    if image := find_best_matching_cached_image(targets, cached_images, hash_func, target_platform=target_platform):
         container = ContainerDescription(
             os.path.abspath(os.path.join(cache_directory.path, image.image_identifier)),
             type="singularity",
@@ -575,7 +605,12 @@ class CachedMulledDockerContainerResolver(CliContainerResolver):
         log.debug(f"Image name for tool {tool_info.tool_id}: {image_name(targets, self.hash_func)}")
         resolution_cache = kwds.get("resolution_cache")
         return docker_cached_container_description(
-            targets, self.namespace, hash_func=self.hash_func, shell=self.shell, resolution_cache=resolution_cache
+            targets,
+            self.namespace,
+            hash_func=self.hash_func,
+            shell=self.shell,
+            resolution_cache=resolution_cache,
+            target_platform=self.target_platform,
         )
 
     def __str__(self):
@@ -595,7 +630,11 @@ class CachedMulledSingularityContainerResolver(SingularityCliContainerResolver):
         targets = mulled_targets(tool_info)
         log.debug(f"Image name for tool {tool_info.tool_id}: {image_name(targets, self.hash_func)}")
         return singularity_cached_container_description(
-            targets, self.cache_directory, hash_func=self.hash_func, shell=self.shell
+            targets,
+            self.cache_directory,
+            hash_func=self.hash_func,
+            shell=self.shell,
+            target_platform=self.target_platform,
         )
 
     def __str__(self) -> str:
@@ -631,7 +670,11 @@ class MulledDockerContainerResolver(CliContainerResolver):
     ) -> ContainerDescription | None:
         try:
             return docker_cached_container_description(
-                targets, namespace, hash_func=hash_func, resolution_cache=resolution_cache
+                targets,
+                namespace,
+                hash_func=hash_func,
+                resolution_cache=resolution_cache,
+                target_platform=self.target_platform,
             )
         except subprocess.CalledProcessError:
             # We should only get here if a docker binary is available, but command quits with a non-zero exit code,
@@ -744,7 +787,10 @@ class MulledSingularityContainerResolver(SingularityCliContainerResolver, Mulled
         resolution_cache: ResolutionCache | None = None,
     ) -> ContainerDescription | None:
         return singularity_cached_container_description(
-            targets, cache_directory=self.cache_directory, hash_func=hash_func
+            targets,
+            cache_directory=self.cache_directory,
+            hash_func=hash_func,
+            target_platform=self.target_platform,
         )
 
     @property
@@ -810,7 +856,13 @@ class BuildMulledDockerContainerResolver(CliContainerResolver):
             return None
         if self.auto_install or install:
             mull_targets(targets, involucro_context=self.involucro_context, **self._mulled_kwds)
-        return docker_cached_container_description(targets, self.namespace, hash_func=self.hash_func, shell=self.shell)
+        return docker_cached_container_description(
+            targets,
+            self.namespace,
+            hash_func=self.hash_func,
+            shell=self.shell,
+            target_platform=self.target_platform,
+        )
 
     def __str__(self) -> str:
         return f"BuildDockerContainerResolver[namespace={self.namespace}]"
@@ -860,7 +912,11 @@ class BuildMulledSingularityContainerResolver(SingularityCliContainerResolver):
         if self.auto_install or install:
             mull_targets(targets, involucro_context=self.involucro_context, **self._mulled_kwds)
         return singularity_cached_container_description(
-            targets, self.cache_directory, hash_func=self.hash_func, shell=self.shell
+            targets,
+            self.cache_directory,
+            hash_func=self.hash_func,
+            shell=self.shell,
+            target_platform=self.target_platform,
         )
 
     def __str__(self) -> str:

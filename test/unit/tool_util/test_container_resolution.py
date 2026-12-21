@@ -8,6 +8,7 @@ from galaxy.tool_util.deps.container_resolvers.explicit import CachedExplicitSin
 from galaxy.tool_util.deps.container_resolvers.mulled import (
     CachedMulledDockerContainerResolver,
     CachedMulledSingularityContainerResolver,
+    identifier_to_cached_target,
     MulledDockerContainerResolver,
 )
 from galaxy.tool_util.deps.containers import ContainerRegistry
@@ -231,3 +232,37 @@ def test_mulled_docker_resolver_passes_target_platform(appinfo, mocker):
     )
     resolver.resolve(enabled_container_types=["docker"], tool_info=tool_info)
     assert targets_to_mulled_name.call_args.kwargs["target_platform"] == "linux/arm64"
+
+
+def test_identifier_to_cached_target_tracks_platform():
+    target = identifier_to_cached_target("foo:1.0--0-arm64", "v2")
+    assert target is not None
+    assert target.version == "1.0"
+    assert target.platform == "linux/arm64"
+
+    target = identifier_to_cached_target("foo:1.0-arm64", "v2")
+    assert target is not None
+    assert target.version == "1.0"
+    assert target.platform == "linux/arm64"
+
+
+def test_cached_singularity_container_resolver_filters_platform(tmp_path):
+    for image in ("foo:1.0--0-amd64", "foo:1.0--0-arm64"):
+        (tmp_path / image).touch()
+    app_info = AppInfo(container_image_cache_path=str(tmp_path))
+    requirement = ToolRequirement(name="foo", version="1.0", type="package")
+    tool_info = ToolInfo(requirements=[requirement])
+
+    amd64_resolver = CachedMulledSingularityContainerResolver(
+        app_info=app_info, cache_directory=str(tmp_path), target_platform="linux/amd64"
+    )
+    description = amd64_resolver.resolve(enabled_container_types=["singularity"], tool_info=tool_info)
+    assert description
+    assert os.path.basename(description.identifier) == "foo:1.0--0-amd64"
+
+    arm64_resolver = CachedMulledSingularityContainerResolver(
+        app_info=app_info, cache_directory=str(tmp_path), target_platform="linux/arm64"
+    )
+    description = arm64_resolver.resolve(enabled_container_types=["singularity"], tool_info=tool_info)
+    assert description
+    assert os.path.basename(description.identifier) == "foo:1.0--0-arm64"
