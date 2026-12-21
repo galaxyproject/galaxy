@@ -63,7 +63,7 @@
             striped
             hover
             show-empty
-            stacked="sm"
+            :stacked="isCompact ? 'sm' : false"
             :fields="fields"
             :items="librariesList"
             :sort-by="sortBy"
@@ -218,6 +218,7 @@ import { mapState } from "pinia";
 
 import { DEFAULT_PER_PAGE, onError } from "@/components/Libraries/library-utils";
 import { Toast } from "@/composables/toast";
+import { useCompactViewport } from "@/composables/useCompactViewport";
 import { getAppRoot } from "@/onload/loadConfig";
 import { useUserStore } from "@/stores/userStore";
 import _l from "@/utils/localization";
@@ -248,6 +249,11 @@ export default {
         GTable,
         LibraryEditField,
         SearchField,
+    },
+    setup() {
+        // The table stacks in the phone layout only: a narrow center panel on a desktop keeps the columns.
+        const { isCompact } = useCompactViewport();
+        return { isCompact };
     },
     data() {
         return {
