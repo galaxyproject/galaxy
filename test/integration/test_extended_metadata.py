@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from typing import Any
 from unittest import mock
 
+import pytest
 from sqlalchemy import (
     func,
     select,
@@ -163,6 +164,36 @@ class TestExtendedMetadataIntegration(integration_util.IntegrationTestCase):
         ]
         # The job logs each download to its stdout, which must not end up in every fetched dataset.
         assert infos == ["uploaded txt file", "uploaded txt file"]
+
+    @pytest.mark.parametrize(
+        ("item", "name_after_upload"),
+        [
+            ({"name": "my upload"}, "my upload"),
+            ({}, "Pasted Entry"),
+        ],
+    )
+    def test_fetch_keeps_a_rename_made_while_the_upload_runs(self, history_id, item, name_after_upload):
+        renamed = self._fetch_pasted_dataset(history_id, item, rename_to="renamed while uploading")
+        not_renamed = self._fetch_pasted_dataset(history_id, item, rename_to=None)
+
+        assert (renamed["name"], not_renamed["name"]) == ("renamed while uploading", name_after_upload)
+
+    def _fetch_pasted_dataset(self, history_id: str, item: dict, rename_to: str | None) -> dict:
+        payload = {
+            "history_id": history_id,
+            "targets": [
+                {"destination": {"type": "hdas"}, "items": [{"src": "pasted", "paste_content": "1\t2\n", **item}]}
+            ],
+        }
+        response = self.dataset_populator.fetch(payload, wait=False).json()
+        dataset_id = response["outputs"][0]["id"]
+        if rename_to is not None:
+            rename_response = self._put(
+                f"histories/{history_id}/contents/{dataset_id}", data={"name": rename_to}, json=True
+            )
+            self._assert_status_code_is(rename_response, 200)
+        self.dataset_populator.wait_for_job(response["jobs"][0]["id"], assert_ok=True)
+        return self.dataset_populator.get_history_dataset_details(history_id, content_id=dataset_id)
 
     def test_fetched_list_elements_get_default_permissions(self, history_id):
         self.dataset_collection_populator.create_list_in_history(

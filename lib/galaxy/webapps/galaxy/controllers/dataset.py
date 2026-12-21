@@ -459,11 +459,11 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
 
     @classmethod
     def _is_being_uploaded(cls, data: HistoryDatasetAssociation) -> bool:
-        # Upload jobs set the name and info of their outputs when they finish, overwriting any edit.
+        # The legacy upload tool sets the name of its outputs when it finishes, overwriting any edit.
         if data.state == Dataset.states.UPLOAD:
             return True
         job = cls._unfinished_creating_job(data)
-        return bool(job and job.tool_id in ("__DATA_FETCH__", "upload1"))
+        return bool(job and job.tool_id == "upload1")
 
     @staticmethod
     def _unfinished_creating_job(data: HistoryDatasetAssociation) -> Job | None:

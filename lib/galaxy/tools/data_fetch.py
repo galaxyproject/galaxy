@@ -203,6 +203,8 @@ def _fetch_target(upload_config: "UploadConfig", target: dict[str, Any]):
             target_metadata["info"] = info
         if (object_id := src_item.get("object_id", None)) is not None:
             target_metadata["object_id"] = object_id
+        if "created_name" in src_item:
+            target_metadata["created_name"] = src_item["created_name"]
         if tags:
             target_metadata["tags"] = tags
         if created_from_basename:

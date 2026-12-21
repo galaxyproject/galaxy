@@ -225,6 +225,8 @@ def _precreate_fetched_hdas(trans: ProvidesHistoryContext, history, target, outp
         )
         outputs.append(data)
         item["object_id"] = data.id
+        # Lets the job keep a rename made while it runs, see collect_elements_for_history().
+        item["created_name"] = data.name
 
 
 def _precreate_fetched_collection_instance(trans: ProvidesHistoryContext, history, target, outputs):
