@@ -146,7 +146,7 @@ unipept:
     version: 0.0.2
 varri:
     package: "@galaxyproject/varri"
-    version: 0.0.0
+    version: 0.0.1
 venn:
     package: "@galaxyproject/venn"
     version: 0.0.8
