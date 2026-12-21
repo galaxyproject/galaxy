@@ -73,6 +73,8 @@ const TITLE = "Workflow Invocations";
 const HEADER_MESSAGE_SECONDS = 5;
 /** Narrower than this, the column filter chips get their own row under the filter bar */
 const INLINE_CHIPS_MIN_WIDTH = 768;
+/** Narrower than this, the status buttons show only their icons, stretched up to the time range */
+const STATUS_LABELS_MIN_WIDTH = 480;
 /** At most this many rows stay expanded, since each expanded invocation polls while it runs */
 const MAX_EXPANDED = 3;
 
@@ -172,6 +174,7 @@ const filterBar = ref<HTMLElement>();
 const { width: filterBarWidth } = useElementSize(filterBar);
 // the list's own width, since its panel can be narrow in a wide window
 const narrowFilterBar = computed(() => filterBarWidth.value > 0 && filterBarWidth.value < INLINE_CHIPS_MIN_WIDTH);
+const showStatusLabels = computed(() => filterBarWidth.value === 0 || filterBarWidth.value >= STATUS_LABELS_MIN_WIDTH);
 const { rawFilters, invalidFilters, hasInvalidFilters, validatedFilterText } = useFilterTextValidation(
     invocationsFiltering,
     filterText,
@@ -467,11 +470,12 @@ watch([currentPage, filterText, sortBy, sortDesc], ([page], [oldPage]) => {
                 v-if="filterable && !showAdvanced"
                 ref="filterBar"
                 class="invocation-filter-bar d-flex align-items-center mt-2">
-                <div>
+                <div class="align-self-stretch" :class="{ 'flex-grow-1': !showStatusLabels }">
                     <StatusGroupFilter
+                        class="h-100"
                         :groups="STATUS_GROUPS"
                         noun="invocations"
-                        show-labels
+                        :show-labels="showStatusLabels"
                         :active-group="activeStatusFilter"
                         @update:active-group="setActiveStatusFilter" />
                 </div>
