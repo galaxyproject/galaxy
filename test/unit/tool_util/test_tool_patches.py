@@ -2754,6 +2754,13 @@ MODE_PARAM = (
 COUNT_PARAM = '<param name="count" type="integer" value="1" min="0" label="Count"/>'
 QUERY_PARAM = '<param name="query" type="text" value="x"><help>Old query help.</help></param>'
 OPTS_SECTION = '<section name="opts" title="Options" help="More options."><param name="flag" type="boolean" label="Flag"/></section>'
+VERBOSE_PARAM = '<param name="verbose" type="boolean" truevalue="--tag $count" falsevalue="--quiet"/>'
+READS_PARAM = '<param name="reads" type="data" format="txt"/>'
+PAIRS_PARAM = '<param name="pairs" type="data_collection" collection_type="paired" format="txt"/>'
+TRIM_CONDITIONAL = (
+    '<conditional name="trim"><param name="on" type="boolean" truevalue="--trim" falsevalue="--keep"/>'
+    '<when value="--trim"><param name="length" type="integer" value="5"/></when><when value="--keep"/></conditional>'
+)
 MODEL_TOOL = f"""<tool id="model_probe" name="Model Probe" version="1.0" profile="23.0">
     <command>echo '$mode' '$count' '$query' '$opts.flag' > '$output1'</command>
     <inputs>
@@ -2761,6 +2768,10 @@ MODEL_TOOL = f"""<tool id="model_probe" name="Model Probe" version="1.0" profile
         {COUNT_PARAM}
         {QUERY_PARAM}
         {OPTS_SECTION}
+        {VERBOSE_PARAM}
+        {READS_PARAM}
+        {PAIRS_PARAM}
+        {TRIM_CONDITIONAL}
     </inputs>
     <outputs>
         <data name="output1" format="txt"/>
@@ -2772,6 +2783,10 @@ MODEL_ELEMENTS = {
     "count": ("inputs/param[@name='count']", COUNT_PARAM),
     "query": ("inputs/param[@name='query']", QUERY_PARAM),
     "opts": ("inputs/section[@name='opts']", OPTS_SECTION),
+    "verbose": ("inputs/param[@name='verbose']", VERBOSE_PARAM),
+    "reads": ("inputs/param[@name='reads']", READS_PARAM),
+    "pairs": ("inputs/param[@name='pairs']", PAIRS_PARAM),
+    "trim": ("inputs/conditional[@name='trim']", TRIM_CONDITIONAL),
 }
 
 
@@ -2787,6 +2802,12 @@ MODEL_ELEMENTS = {
         pytest.param(
             "opts", 'title="Options" help="More options."', 'title="Advanced" help="Later."', True, id="section"
         ),
+        # what a boolean puts on the command line, and the formats of data inputs
+        pytest.param("verbose", "--tag $count", "--tag '$count'", True, id="truevalue"),
+        pytest.param("verbose", "--quiet", "--silent", True, id="falsevalue"),
+        pytest.param("reads", 'format="txt"', 'format="txt,tabular"', True, id="data_format"),
+        pytest.param("pairs", 'format="txt"', 'format="txt,tabular"', True, id="collection_format"),
+        pytest.param("trim", "--trim", "--trim-reads", True, id="conditional_truevalue_and_when"),
         # validators stay out of the comparison, as before
         pytest.param(
             "query",
@@ -2807,9 +2828,12 @@ MODEL_ELEMENTS = {
         pytest.param("mode", "</param>", '<option value="medium">Medium</option></param>', False, id="option_added"),
         pytest.param("mode", 'type="select"', 'type="select" multiple="true"', False, id="multiple"),
         pytest.param("opts", 'name="flag"', 'name="switch"', False, id="renamed"),
+        pytest.param("reads", 'format="txt"', 'format="txt" multiple="true"', False, id="data_multiple"),
+        # the when no longer matches the test parameter's truevalue, so its inputs are unreachable
+        pytest.param("trim", 'truevalue="--trim"', 'truevalue="--trim-reads"', False, id="conditional_truevalue_only"),
     ],
 )
-def test_parameter_model_ignores_help_and_labels(element: str, old: str, new: str, same: bool, tmp_path: Path) -> None:
+def test_parameter_model_comparison(element: str, old: str, new: str, same: bool, tmp_path: Path) -> None:
     tool = write_tool(tmp_path / "model.xml", MODEL_TOOL)
     path, fragment = MODEL_ELEMENTS[element]
     assert old in fragment
