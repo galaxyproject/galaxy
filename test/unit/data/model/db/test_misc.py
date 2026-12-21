@@ -616,30 +616,6 @@ def test_job_info_replaces_the_previous_job_info_on_outputs(session, make_job, m
     assert output.info == "my info\nResubmitted because the job ran out of time."
 
 
-def test_resume_removes_the_pause_message_and_keeps_edited_info(session, make_job, make_history, make_hda, make_ldda):
-    job = make_job()
-    output = make_hda(history=make_history(), create_dataset=True, sa_session=session)
-    job.add_output_dataset("out_file1", output)
-    library_output = make_ldda(create_dataset=True, sa_session=session)
-    job.add_output_library_dataset("out_file2", library_output)
-    copy = output.copy()
-    job.show_info(PAUSE_MESSAGE)
-    job.state = m.Job.states.PAUSED
-    output.state = m.Dataset.states.PAUSED
-    # Edited while the job was paused
-    output.info = f"my info\n{PAUSE_MESSAGE}"
-
-    job.resume()
-
-    assert (job.state, job.info, output.info, library_output.info, copy.info) == (
-        m.Job.states.NEW,
-        None,
-        "my info",
-        None,
-        None,
-    )
-
-
 LONG_INFO = "x" * 220
 
 
@@ -680,76 +656,6 @@ def test_clearing_job_info_keeps_text_added_after_it(session, make_job, make_his
     job.clear_info()
 
     assert output.info == f"my info\n{PAUSE_MESSAGE}\nmore info"
-
-
-def _loaded_paused_job_and_dependent(session, make_job, make_history, make_hda):
-    """Return a paused job, its output, a paused job reading it and that job's output, all loaded as paused."""
-    history = make_history()
-    root, dependent = make_job(), make_job()
-    root_output = make_hda(history=history, create_dataset=True, sa_session=session)
-    root.add_output_dataset("out_file1", root_output)
-    dependent.add_input_dataset("input1", root_output)
-    dependent_output = make_hda(history=history, create_dataset=True, sa_session=session)
-    dependent.add_output_dataset("out_file1", dependent_output)
-    root.state = dependent.state = m.Job.states.PAUSED
-    root_output.state = dependent_output.state = m.Dataset.states.PAUSED
-    session.commit()
-    assert {root.state, dependent.state, root_output.state, dependent_output.state} == {m.Job.states.PAUSED}
-    return root, dependent, dependent_output
-
-
-def _set_state_behind_the_session(session, model, row_id, state):
-    session.execute(
-        update(model).where(model.id == row_id).values(state=state).execution_options(synchronize_session=False)
-    )
-
-
-def test_resume_leaves_jobs_another_resume_already_moved_on(session, make_job, make_history, make_hda):
-    root, dependent, _ = _loaded_paused_job_and_dependent(session, make_job, make_history, make_hda)
-    # Another resume resumed both, and the handler queued the dependent job.
-    _set_state_behind_the_session(session, m.Job, root.id, m.Job.states.NEW)
-    _set_state_behind_the_session(session, m.Job, dependent.id, m.Job.states.QUEUED)
-
-    root.resume()
-
-    assert session.scalar(select(m.Job.state).where(m.Job.id == dependent.id)) == m.Job.states.QUEUED
-
-
-def test_resume_keeps_the_outputs_of_a_dependent_job_cancelled_meanwhile(session, make_job, make_history, make_hda):
-    root, dependent, dependent_output = _loaded_paused_job_and_dependent(session, make_job, make_history, make_hda)
-    # The user cancelled the dependent job.
-    _set_state_behind_the_session(session, m.Job, dependent.id, m.Job.states.DELETED)
-    _set_state_behind_the_session(session, m.Dataset, dependent_output.dataset_id, m.Dataset.states.DISCARDED)
-
-    root.resume()
-
-    dataset_state = select(m.Dataset.state).where(m.Dataset.id == dependent_output.dataset_id)
-    assert session.scalar(dataset_state) == m.Dataset.states.DISCARDED
-
-
-def test_resume_clears_output_info_equal_to_the_job_info(session, make_job, make_history, make_hda):
-    job = make_job()
-    job.state, job.info = m.Job.states.PAUSED, PAUSE_MESSAGE
-    output = make_hda(history=make_history(), create_dataset=True, sa_session=session, info=PAUSE_MESSAGE)
-    output.state = m.Dataset.states.PAUSED
-    job.add_output_dataset("out_file1", output)
-
-    job.resume()
-
-    assert output.info is None
-
-
-def test_resume_of_job_paused_without_info_clears_the_info_of_outputs(session, make_job, make_history, make_hda):
-    job = make_job()
-    job.state = m.Job.states.PAUSED
-    output = make_hda(history=make_history(), create_dataset=True, sa_session=session, info=PAUSE_MESSAGE)
-    output.state = m.Dataset.states.PAUSED
-    job.add_output_dataset("out_file1", output)
-    copy = output.copy()
-
-    job.resume()
-
-    assert (output.info, copy.info) == (None, None)
 
 
 def test_state_change_keeps_the_info_of_outputs(session, make_job, make_history, make_hda):
