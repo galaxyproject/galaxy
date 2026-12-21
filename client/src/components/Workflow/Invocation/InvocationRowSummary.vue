@@ -76,8 +76,8 @@ const jobCounts = computed(() => {
             <div v-if="stepCount" class="invocation-row-summary-progress">
                 <dt>Steps</dt>
                 <dd>{{ stepsText }}</dd>
-                <ProgressBar v-if="schedulingStopped" :error-count="1" />
-                <ProgressBar v-else :total="stepCount" :ok-count="stepStates.scheduled" />
+                <ProgressBar v-if="schedulingStopped" label="Steps" :error-count="1" />
+                <ProgressBar v-else label="Steps" :total="stepCount" :ok-count="stepStates.scheduled" />
             </div>
             <div v-if="stateCounts" class="invocation-row-summary-progress">
                 <dt>Jobs</dt>
@@ -89,6 +89,7 @@ const jobCounts = computed(() => {
                 </dd>
                 <dd v-else>none</dd>
                 <ProgressBar
+                    label="Jobs"
                     :total="jobCount"
                     :ok-count="stateCounts.okCount"
                     :running-count="stateCounts.runningCount"
