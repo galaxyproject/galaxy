@@ -594,9 +594,19 @@ export class InputParameterTerminal extends BaseInputTerminal {
         if (!this.optional && other.optional) {
             return new ConnectionAcceptable(false, `Cannot attach an optional output to a required parameter`);
         }
-        const canAccept = this.acceptedTypes
-            ? this.acceptedTypes.includes(effectiveOtherType)
-            : effectiveThisType === effectiveOtherType;
+        let canAccept: boolean;
+        if (otherType === "data") {
+            // The scheduler reads the value of an expression.json dataset into the parameter; a collection of
+            // them is mapped over.
+            canAccept = other.datatypes.some(
+                (datatype) =>
+                    datatype === "expression.json" || this.datatypesMapper.isSubType(datatype, "expression.json"),
+            );
+        } else {
+            canAccept = this.acceptedTypes
+                ? this.acceptedTypes.includes(effectiveOtherType)
+                : effectiveThisType === effectiveOtherType;
+        }
         if (!this.acceptsMultipleValues && other.multiple) {
             return new ConnectionAcceptable(
                 false,

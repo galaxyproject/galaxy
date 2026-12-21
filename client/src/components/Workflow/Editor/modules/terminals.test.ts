@@ -711,6 +711,34 @@ describe("canAccept", () => {
         expect(integerInputParam.canAccept(dataOut).canAccept).toBe(false);
         expect(integerInputParam.canAccept(dataOut).reason).toBe("Cannot attach a data parameter to a integer input");
     });
+    it("accepts expression.json datasets on a parameter input and maps a list of them over it", () => {
+        const stores = useStores();
+        const integerInputParam = terminals["multi data"]!["advanced|advanced_threshold"] as InputParameterTerminal;
+        const dataOut = terminals["data input"]!["output"] as OutputTerminal;
+        const listOut = terminals["list input"]!["output"] as OutputCollectionTerminal;
+        const jsonOut = terminalFactory(
+            dataOut.stepId,
+            { name: "output", extensions: ["expression.json"], optional: false, multiple: false },
+            testDatatypesMapper,
+            stores,
+        ) as OutputTerminal;
+        const jsonListOut = terminalFactory(
+            listOut.stepId,
+            {
+                name: "output",
+                extensions: ["expression.json"],
+                collection: true,
+                collection_type: "list",
+                optional: false,
+            },
+            testDatatypesMapper,
+            stores,
+        ) as OutputCollectionTerminal;
+        expect(integerInputParam.canAccept(jsonOut).canAccept).toBe(true);
+        expect(integerInputParam.canAccept(jsonListOut).canAccept).toBe(true);
+        integerInputParam.connect(jsonListOut);
+        expect(integerInputParam.mapOver).toEqual({ collectionType: "list", isCollection: true, rank: 1 });
+    });
     it("rejects increasing map over if output connected to data input", () => {
         const dataIn = terminals["simple data"]!["input"] as InputTerminal;
         const dataOut = terminals["simple data"]!["out_file1"] as OutputTerminal;
