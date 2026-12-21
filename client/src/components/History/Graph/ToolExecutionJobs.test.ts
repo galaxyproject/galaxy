@@ -26,12 +26,12 @@ const JobHeaderStub = defineComponent({
 
 function mockJobs(jobIds: string[]) {
     server.use(
-        http.get("/api/tool_requests/{id}", ({ response, params }) =>
+        http.get("/api/tool_executions/{id}", ({ response, params }) =>
             response(200).json({
                 id: params.id,
-                implicit_collections: [],
                 jobs: jobIds.map((id) => ({ id, src: "job" as const })),
-                request: {},
+                tool_state: {},
+                tool_state_validated: true,
             }),
         ),
     );
@@ -40,7 +40,7 @@ function mockJobs(jobIds: string[]) {
 async function mountToolExecutionJobs() {
     const localVue = getLocalVue();
     const wrapper = mount(ToolExecutionJobs as object, {
-        props: { toolExecutionId: "tool-request-1" },
+        props: { toolExecutionId: "tool-execution-1" },
         global: {
             ...localVue,
             stubs: { ...localVue.stubs, JobHeader: JobHeaderStub, JobDetailsTabs: true },
@@ -73,7 +73,7 @@ describe("ToolExecutionJobs", () => {
         await wrapper.find(`${SELECTORS.PAGE_BUTTON}[data-page='3']`).trigger("click");
 
         mockJobs(nextJobs);
-        await wrapper.setProps({ toolExecutionId: "tool-request-2" });
+        await wrapper.setProps({ toolExecutionId: "tool-execution-2" });
         await flushPromises();
 
         expect(wrapper.find(SELECTORS.JOB_HEADER).attributes("data-job-id")).toBe("job-b1");

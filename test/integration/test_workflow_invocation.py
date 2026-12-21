@@ -191,10 +191,7 @@ class TestWorkflowInvocation(BaseWorkflowInvocationTestCase):
             assert tool_state, f"empty Job.tool_state for workflow tool step: {tool_state!r}"
             assert tool_state.get("input1", {}).get("src") == "hda", tool_state
 
-    def test_workflow_tool_step_mints_tool_request(self) -> None:
-        # The execute-time capture mints a ToolRequest carrying the
-        # request_internal payload + validity enum; the resulting Job is
-        # linked via Job.tool_request_id (same shape as the async API).
+    def test_workflow_tool_step_records_tool_execution(self) -> None:
         with self.dataset_populator.test_history() as history_id:
             summary = self.workflow_populator.run_workflow(
                 SIMPLE_CAT_WORKFLOW,
@@ -207,13 +204,16 @@ class TestWorkflowInvocation(BaseWorkflowInvocationTestCase):
             job_id = self._app.security.decode_id(cat_jobs[0]["id"])
             job = self.sa_session.get(Job, job_id)
             assert job is not None
-            assert job.tool_request_id is not None, "workflow tool step did not mint a ToolRequest"
-            tool_request = job.tool_request
-            assert tool_request.request_state == "validated", tool_request.request_state
-            assert tool_request.request, f"empty ToolRequest.request: {tool_request.request!r}"
-            assert tool_request.request.get("input1", {}).get("src") == "hda", tool_request.request
+            assert job.tool_request_id is None
+            tool_execution = job.tool_execution
+            assert tool_execution is not None, "workflow tool step did not record a ToolExecution"
+            assert tool_execution.tool_request_id is None
+            assert tool_execution.workflow_invocation_step is not None
+            assert tool_execution.workflow_invocation_step.job_id == job.id
+            assert tool_execution.tool_state_validated
+            assert tool_execution.tool_state["input1"]["src"] == "hda", tool_execution.tool_state
 
-    def test_workflow_tool_step_mapped_inside_section_validates_tool_request(self) -> None:
+    def test_workflow_tool_step_mapped_inside_section_records_tool_execution(self) -> None:
         with self.dataset_populator.test_history() as history_id:
             summary = self.workflow_populator.run_workflow(
                 """
@@ -241,13 +241,14 @@ steps:
             )
             jobs = self.workflow_populator.get_invocation_jobs(summary.invocation_id)
             step_jobs = [self.sa_session.get(Job, self._app.security.decode_id(j["id"])) for j in jobs]
-            tool_request = step_jobs[0].tool_request
-            assert tool_request.request_state == "validated"
-            assert tool_request.request["parameter"]["data_parameter"]["__class__"] == "Batch", tool_request.request
-            assert [job.tool_request_id for job in step_jobs] == [tool_request.id, tool_request.id]
+            tool_execution = step_jobs[0].tool_execution
+            assert tool_execution.tool_state_validated
+            assert tool_execution.tool_state["parameter"]["data_parameter"]["__class__"] == "Batch"
+            assert [job.tool_execution_id for job in step_jobs] == [tool_execution.id, tool_execution.id]
+            assert tool_execution.workflow_invocation_step.implicit_collection_jobs_id is not None
             assert sorted(job.tool_state["parameter"]["data_parameter"]["src"] for job in step_jobs) == ["dce", "dce"]
 
-    def test_workflow_tool_step_mapped_inside_conditional_validates_tool_request(self) -> None:
+    def test_workflow_tool_step_mapped_inside_conditional_records_tool_execution(self) -> None:
         with self.dataset_populator.test_history() as history_id:
             summary = self.workflow_populator.run_workflow(
                 """
@@ -275,10 +276,10 @@ steps:
             )
             jobs = self.workflow_populator.get_invocation_jobs(summary.invocation_id)
             step_jobs = [self.sa_session.get(Job, self._app.security.decode_id(j["id"])) for j in jobs]
-            tool_request = step_jobs[0].tool_request
-            assert tool_request.request_state == "validated"
-            assert tool_request.request["library"]["f1"]["__class__"] == "Batch", tool_request.request
-            assert [job.tool_request_id for job in step_jobs] == [tool_request.id, tool_request.id]
+            tool_execution = step_jobs[0].tool_execution
+            assert tool_execution.tool_state_validated
+            assert tool_execution.tool_state["library"]["f1"]["__class__"] == "Batch", tool_execution.tool_state
+            assert [job.tool_execution_id for job in step_jobs] == [tool_execution.id, tool_execution.id]
             assert sorted(job.tool_state["library"]["f1"]["src"] for job in step_jobs) == ["dce", "dce"]
 
     def test_user_defined_tool_step_with_conditional_and_repeat(self) -> None:
@@ -306,7 +307,7 @@ steps:
             (job_summary,) = self.workflow_populator.get_invocation_jobs(summary.invocation_id)
             job = self.sa_session.get(Job, self._app.security.decode_id(job_summary["id"]))
             assert job is not None
-            assert job.tool_request.request_state == "validated"
+            assert job.tool_execution.tool_state_validated
             assert job.tool_state["cond"]["mode"] == "b"
             assert [instance["word"] for instance in job.tool_state["rep"]] == ["first", "second"]
             invocation = self.workflow_populator.get_invocation(summary.invocation_id)

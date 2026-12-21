@@ -12,7 +12,7 @@ import JobHeader from "@/components/JobInformation/JobHeader.vue";
 import LoadingSpan from "@/components/LoadingSpan.vue";
 
 interface Props {
-    /** Encoded tool-execution (tool_request) id whose jobs should be listed. */
+    /** Encoded tool-execution id whose jobs should be listed. */
     toolExecutionId: string;
     /** Custom text for the Information tab title (forwarded to JobDetailsTabs). */
     infoTitle?: string;

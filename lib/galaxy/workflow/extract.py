@@ -937,7 +937,7 @@ def extract_steps_by_ids(
 
     # FIXME: representative-job param read is the only remaining HID-style
     # inference here. Swap step_inputs_by_id for a Job.tool_state /
-    # ToolRequest.request_state reader once that exists; see
+    # ToolExecution.tool_state reader once that exists; see
     # docs/research/Problem - YAML Tool Post-Hoc State Divergence.md.
     for collection_jobs_id in implicit_collection_jobs_ids:
         # Service-layer validator already checked existence, populated_state,

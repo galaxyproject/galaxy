@@ -12,6 +12,7 @@ from galaxy.tool_util.parameters import (
     DataRequestUri,
     decode,
     dereference,
+    effective_step_state,
     encode,
     fill_static_defaults,
     from_workflow_execution_state,
@@ -392,6 +393,47 @@ def test_from_workflow_execution_state_keeps_nested_input_named_like_a_mapped_on
     request_internal = from_workflow_execution_state(resolved_state, {"f1": MAPPED_HDCA}, bundle)
 
     assert request_internal.input_state == resolved_state
+
+
+def test_effective_step_state_takes_job_values_at_dataset_batches():
+    batch = {"__class__": "Batch", "values": [{"src": "hda", "id": 1}, {"src": "hda", "id": 2}]}
+    request_state = {"section": {"input": batch, "threshold": 4}, "repeat": [{"input": batch}], "flag": True}
+    job_state = {
+        "section": {"input": {"src": "hda", "id": 2}, "threshold": 4},
+        "repeat": [{"input": {"src": "hda", "id": 2}}],
+        "flag": True,
+    }
+
+    assert effective_step_state(request_state, job_state) == job_state
+
+
+def test_effective_step_state_keeps_dataset_batches_linked_with_a_map_over():
+    dataset_batch = {"__class__": "Batch", "values": [{"src": "hda", "id": 1}, {"src": "hda", "id": 2}]}
+    collection_batch = {"__class__": "Batch", "values": [{"src": "hdca", "id": 7}]}
+    request_state = {"a": dataset_batch, "b": collection_batch}
+    job_state = {"a": {"src": "hda", "id": 2}, "b": {"src": "dce", "id": 21}}
+
+    assert effective_step_state(request_state, job_state) == request_state
+
+
+def test_effective_step_state_splits_unlinked_dataset_batches_from_a_map_over():
+    dataset_batch = {
+        "__class__": "Batch",
+        "linked": False,
+        "values": [{"src": "hda", "id": 1}, {"src": "hda", "id": 2}],
+    }
+    collection_batch = {"__class__": "Batch", "values": [{"src": "hdca", "id": 7}], "linked": True}
+    request_state = {"a": dataset_batch, "b": collection_batch}
+    job_state = {"a": {"src": "hda", "id": 2}, "b": {"src": "dce", "id": 21}}
+
+    assert effective_step_state(request_state, job_state) == {"a": {"src": "hda", "id": 2}, "b": collection_batch}
+
+
+def test_effective_step_state_keeps_request_values_outside_batches():
+    request_state = {"input": {"src": "hda", "id": 1}, "threshold": 4, "optional": None}
+    job_state = {"input": {"src": "hda", "id": 1}, "threshold": 4, "optional": None, "default_filled": 3}
+
+    assert effective_step_state(request_state, job_state) == request_state
 
 
 def test_fill_defaults():

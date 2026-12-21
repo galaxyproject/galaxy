@@ -264,6 +264,25 @@ steps:
             cached_hdca = self._cat_step_output_collection(cached_invocation_id)
             assert cached_hdca.copied_from_history_dataset_collection_association_id is None
 
+    def test_mapped_step_records_one_tool_execution(self):
+        workflow_id = self.workflow_populator.upload_yaml_workflow(CAT_LIST_WORKFLOW)
+        with self.dataset_populator.test_history() as history_id:
+            named_hdas = [
+                (name, self.dataset_populator.new_dataset(history_id, content=f"{name}\n", wait=True))
+                for name in ("a", "b", "c")
+            ]
+            invocation_id = self._invoke_cat_list(workflow_id, history_id, named_hdas)
+            invocation = self._app.model.session.get(WorkflowInvocation, self._app.security.decode_id(invocation_id))
+            assert invocation
+            (step,) = (step for step in invocation.steps if step.workflow_step.label == "cat")
+            tool_execution = step.tool_execution
+            assert tool_execution
+            assert len(tool_execution.jobs) == 3
+            assert tool_execution.tool_state_validated
+            tool_state = tool_execution.tool_state
+            assert tool_state
+            assert tool_state["input1"]["__class__"] == "Batch"
+
     def _assert_cat_outputs_match_identifiers(self, history_id: str, invocation_id: str) -> None:
         """Each element of the cat step's output holds the content of the input element with its identifier."""
         hdca = self._cat_step_output_collection(invocation_id)

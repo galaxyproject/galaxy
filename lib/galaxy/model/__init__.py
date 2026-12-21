@@ -1618,17 +1618,11 @@ class ToolSource(Base, Dictifiable, RepresentById):
 
 
 class ToolRequest(Base, Dictifiable, RepresentById):
-    """A captured request_internal payload for a tool execution.
+    """A request submitted through the tool request API.
 
-    Two mint paths:
-
-    - Async tool-request API: ``state`` follows the submission lifecycle
-      (``NEW`` → ``SUBMITTED`` / ``FAILED``).
-    - Workflow tool step capture: ``state`` is ``NULL`` (no async lifecycle
-      applies); ``request_state`` indicates capture validity.
-
-    Discriminator for readers: ``WHERE state IS NULL`` is the workflow set;
-    ``WHERE state IS NOT NULL`` is the async set. The two sets are disjoint.
+    ``state`` follows the submission lifecycle (``NEW`` → ``SUBMITTED`` / ``FAILED``).
+    Rows with ``state`` ``NULL`` were recorded for workflow tool steps before
+    :class:`ToolExecution` replaced them. ``request_state`` holds their validity.
     """
 
     __tablename__ = "tool_request"
@@ -1651,6 +1645,41 @@ class ToolRequest(Base, Dictifiable, RepresentById):
     implicit_collections: Mapped[list["ToolRequestImplicitCollectionAssociation"]] = relationship(
         back_populates="tool_request"
     )
+    tool_executions: Mapped[list["ToolExecution"]] = relationship(
+        back_populates="tool_request", order_by=lambda: asc(ToolExecution.id)
+    )
+
+
+class ToolExecution(Base, Dictifiable, RepresentById):
+    """One execution of a tool: a single job, or the jobs of one map-over.
+
+    A tool request records one or more executions, a workflow tool step exactly one.
+    ``tool_state`` is the dereferenced internal request state that reproduces exactly
+    this execution's jobs, with each mapped-over input as a ``Batch`` of one collection.
+    It is recorded when the execution is created and only changes when a rerun remaps
+    the inputs of its jobs. ``tool_state_validated`` tells whether that state validated
+    against the tool.
+    """
+
+    __tablename__ = "tool_execution"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    create_time: Mapped[datetime] = mapped_column(default=now, nullable=True)
+    update_time: Mapped[datetime] = mapped_column(default=now, onupdate=now, nullable=True)
+    tool_source_id: Mapped[int] = mapped_column(ForeignKey("tool_source.id"), index=True)
+    history_id: Mapped[int] = mapped_column(ForeignKey("history.id"), index=True)
+    tool_request_id: Mapped[int | None] = mapped_column(ForeignKey("tool_request.id"), index=True)
+    workflow_invocation_step_id: Mapped[int | None] = mapped_column(
+        ForeignKey("workflow_invocation_step.id"), index=True, unique=True
+    )
+    tool_state: Mapped[dict[str, Any] | None] = mapped_column(JSON().with_variant(JSONB, "postgresql"))
+    tool_state_validated: Mapped[bool] = mapped_column(default=False)
+
+    tool_source: Mapped["ToolSource"] = relationship()
+    history: Mapped["History"] = relationship()
+    tool_request: Mapped[Optional["ToolRequest"]] = relationship(back_populates="tool_executions")
+    workflow_invocation_step: Mapped[Optional["WorkflowInvocationStep"]] = relationship(back_populates="tool_execution")
+    jobs: Mapped[list["Job"]] = relationship(back_populates="tool_execution", order_by=lambda: asc(Job.id))
 
 
 class ToolRequestImplicitCollectionAssociation(Base, Dictifiable, RepresentById):
@@ -1864,12 +1893,14 @@ class Job(Base, JobLike, UsesCreateAndUpdateTime, Dictifiable, Serializable):
     preferred_object_store_id: Mapped[str | None] = mapped_column(String(255))
     object_store_id_overrides: Mapped[dict[str, str | None] | None] = mapped_column(JSONType)
     tool_request_id: Mapped[int | None] = mapped_column(ForeignKey("tool_request.id"), index=True)
+    tool_execution_id: Mapped[int | None] = mapped_column(ForeignKey("tool_execution.id"), index=True)
     tool_state: Mapped[dict[str, Any] | None] = mapped_column(JSON().with_variant(JSONB, "postgresql"))
 
     __table_args__ = (Index("ix_job_user_id_update_time", "user_id", "update_time"),)
 
     dynamic_tool: Mapped[Optional["DynamicTool"]] = relationship()
     tool_request: Mapped[Optional["ToolRequest"]] = relationship(back_populates="jobs")
+    tool_execution: Mapped[Optional["ToolExecution"]] = relationship(back_populates="jobs")
     user: Mapped[Optional["User"]] = relationship()
     galaxy_session: Mapped[Optional["GalaxySession"]] = relationship()
     history: Mapped[Optional["History"]] = relationship()
@@ -11400,6 +11431,9 @@ class WorkflowInvocationStep(Base, Dictifiable, Serializable):
         back_populates="workflow_invocation_step",
     )
     workflow_invocation: Mapped["WorkflowInvocation"] = relationship(back_populates="steps")
+    tool_execution: Mapped[Optional["ToolExecution"]] = relationship(
+        back_populates="workflow_invocation_step", uselist=False
+    )
     output_value = relationship(
         "WorkflowInvocationOutputValue",
         foreign_keys="[WorkflowInvocationStep.workflow_invocation_id, WorkflowInvocationStep.workflow_step_id]",

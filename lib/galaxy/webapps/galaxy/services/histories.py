@@ -637,8 +637,7 @@ class HistoriesService(ServiceBase, ConsumesModelStores, ServesExportStores):
         self, trans: ProvidesHistoryContext, history_id: DecodedDatabaseIdField
     ) -> list[ToolRequestModel]:
         history = self.manager.get_accessible(history_id, trans.user, current_history=trans.history)
-        tool_requests = history.tool_requests
-        return [tool_request_to_model(tr, trans.security) for tr in tool_requests]
+        return [tool_request_to_model(tr, trans.security) for tr in history.tool_requests if tr.state is not None]
 
     def citations(self, trans: ProvidesHistoryContext, history_id: DecodedDatabaseIdField):
         """

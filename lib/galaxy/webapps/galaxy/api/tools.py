@@ -41,7 +41,10 @@ from galaxy.managers.hdas import HDAManager
 from galaxy.managers.histories import HistoryManager
 from galaxy.managers.landing import LandingRequestManager
 from galaxy.managers.tools import ToolRunReference
-from galaxy.model import ToolRequest
+from galaxy.model import (
+    ToolExecution,
+    ToolRequest,
+)
 from galaxy.model.dataset_collections.workbook_util import workbook_to_bytes
 from galaxy.schema.fetch_data import (
     CreateDataLandingPayload,
@@ -53,6 +56,7 @@ from galaxy.schema.fields import DecodedDatabaseIdField
 from galaxy.schema.schema import (
     ClaimLandingPayload,
     CreateToolLandingRequestPayload,
+    ToolExecutionModel,
     ToolLandingRequest,
     ToolRequestDetailedModel,
 )
@@ -105,7 +109,10 @@ from galaxy.webapps.galaxy.api.common import (
     lift_headers,
     serve_workbook,
 )
-from galaxy.webapps.galaxy.services.base import tool_request_detailed_to_model
+from galaxy.webapps.galaxy.services.base import (
+    tool_execution_to_model,
+    tool_request_detailed_to_model,
+)
 from galaxy.webapps.galaxy.services.tools import (
     get_tool,
     PROTECTED_TOOLS,
@@ -222,6 +229,7 @@ async def get_files(request: Request, files: list[UploadFile] | None = None):
 class FetchTools:
     service: ToolsService = depends(ToolsService)
     landing_manager: LandingRequestManager = depends(LandingRequestManager)
+    history_manager: HistoryManager = depends(HistoryManager)
 
     @router.post("/api/tools/fetch", summary="Upload files to Galaxy", route_class_override=JsonApiRoute)
     def fetch_json(self, payload: FetchDataPayload = Body(...), trans: ProvidesHistoryContext = DependsOnTrans):
@@ -366,6 +374,21 @@ class FetchTools:
     ) -> ToolRequestDetailedModel:
         tool_request = self._get_tool_request_or_raise_not_found(trans, id)
         return tool_request_detailed_to_model(tool_request, trans.security)
+
+    @router.get(
+        "/api/tool_executions/{id}",
+        summary="Get a tool execution and its jobs.",
+    )
+    def get_tool_execution(
+        self,
+        id: DecodedDatabaseIdField,
+        trans: ProvidesHistoryContext = DependsOnTrans,
+    ) -> ToolExecutionModel:
+        tool_execution = trans.app.model.context.get(ToolExecution, id)
+        if tool_execution is None:
+            raise exceptions.ObjectNotFound()
+        self.history_manager.get_accessible(tool_execution.history_id, trans.user, current_history=trans.history)
+        return tool_execution_to_model(tool_execution, trans.security)
 
     @router.get(
         "/api/tool_requests/{id}/state",

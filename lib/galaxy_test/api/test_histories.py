@@ -1334,7 +1334,7 @@ class TestHistoryGraphApi(ApiTestCase, BaseHistories):
         "param,value",
         [
             ("seed_src", "bogus"),  # not a valid NodeSrc
-            ("seed_scope_src", "tool_request"),  # not allowed as a scope center
+            ("seed_scope_src", "tool_execution"),  # not allowed as a scope center
             ("limit", 5000),  # above max
             ("depth", 21),  # above max
         ],

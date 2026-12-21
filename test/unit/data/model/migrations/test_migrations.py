@@ -1,4 +1,5 @@
 import os
+from datetime import datetime
 from hashlib import sha256
 
 import alembic
@@ -1330,3 +1331,154 @@ class TestLegacyManageDbScript:
             mdb.run_upgrade(db1_url, db2_url)
             assert database_is_up_to_date(db1_url, metadata_state6_gxy, GXY)
             assert database_is_up_to_date(db2_url, metadata_state6_tsi, TSI)
+
+
+def _tool_execution_backfill_job(session, history, tool_request, tool_state, create_time):
+    job = model.Job()
+    job.tool_id = "cat1"
+    job.history = history
+    job.tool_request = tool_request
+    job.tool_state = tool_state
+    job.create_time = create_time
+    session.add(job)
+    return job
+
+
+def _tool_execution_backfill_collection_jobs(session, jobs):
+    collection_jobs = model.ImplicitCollectionJobs()
+    for order_index, job in enumerate(jobs):
+        association = model.ImplicitCollectionJobsJobAssociation()
+        association.implicit_collection_jobs = collection_jobs
+        association.job = job
+        association.order_index = order_index
+        session.add(association)
+    session.add(collection_jobs)
+    return collection_jobs
+
+
+def test_add_tool_execution_backfill(url_factory):  # noqa: F811
+    """Downgrade, create tool requests as 26.2 recorded them, then verify the upgrade turns them into executions."""
+    db_url = url_factory()
+    times = [datetime(2026, 11, 1, 12, minute) for minute in range(20)]
+    hda = {"src": "hda", "id": 1}
+    other_hda = {"src": "hda", "id": 2}
+    hdca = {"__class__": "Batch", "values": [{"src": "hdca", "id": 3}]}
+    mapped_state = {"input1": {"__class__": "Batch", "values": [{"src": "hdca", "id": 3}], "linked": True}}
+    with create_and_drop_database(db_url), disposing_engine(db_url) as engine:
+        model.Base.metadata.create_all(engine)
+        manager = AlembicManager(engine)
+        manager.stamp_model_head(GXY)
+        with Session(engine) as session:
+            history = model.History(name="backfill")
+            tool_source = model.ToolSource(source={}, source_class="XmlToolSource", hash="h", identity_hash="i")
+
+            def tool_request(request, state=None, request_state=None):
+                created = model.ToolRequest()
+                created.request = request
+                created.tool_source = tool_source
+                created.history = history
+                created.state = state
+                created.request_state = request_state
+                session.add(created)
+                return created
+
+            def job(request, tool_state, minute):
+                return _tool_execution_backfill_job(session, history, request, tool_state, times[minute])
+
+            workflow = model.Workflow()
+            invocation = model.WorkflowInvocation()
+            invocation.workflow = workflow
+            invocation.history = history
+            invocation.state = "scheduled"
+            single_step, mapped_step = model.WorkflowInvocationStep(), model.WorkflowInvocationStep()
+            for order_index, invocation_step in enumerate((single_step, mapped_step)):
+                workflow_step = model.WorkflowStep()
+                workflow_step.workflow = workflow
+                workflow_step.order_index = order_index
+                invocation_step.workflow_step = workflow_step
+                invocation_step.workflow_invocation = invocation
+                invocation_step.state = "scheduled"
+                session.add(invocation_step)
+
+            minted_single = tool_request({"input1": hda}, request_state="validated")
+            single_step.job = job(minted_single, {"input1": hda}, 0)
+            minted_first = tool_request(mapped_state, request_state="validated")
+            minted_resumed = tool_request(mapped_state, request_state="validated")
+            mapped_jobs = [job(minted_first, None, 1), job(minted_first, None, 2), job(minted_resumed, None, 3)]
+            mapped_step.implicit_collection_jobs = _tool_execution_backfill_collection_jobs(session, mapped_jobs)
+
+            direct_single = tool_request({"input1": hda}, state="submitted")
+            job(direct_single, {"input1": hda}, 4)
+            unlinked = {"__class__": "Batch", "linked": False, "values": [hda, other_hda]}
+            direct_batch = tool_request({"input1": unlinked}, state="submitted")
+            job(direct_batch, {"input1": hda}, 5)
+            job(direct_batch, {"input1": other_hda}, 6)
+            direct_mapped = tool_request({"input1": hdca}, state="submitted")
+            _tool_execution_backfill_collection_jobs(
+                session,
+                [
+                    job(direct_mapped, {"input1": {"src": "dce", "id": 4}}, 7),
+                    job(direct_mapped, {"input1": {"src": "dce", "id": 5}}, 8),
+                ],
+            )
+            direct_url = tool_request(
+                {"input1": {"src": "url", "url": "https://example.org/a.txt", "ext": "txt"}}, state="submitted"
+            )
+            job(direct_url, {"input1": other_hda}, 9)
+            tool_request({"input1": hda}, state="failed")
+            session.commit()
+            request_ids = {
+                name: request.id
+                for name, request in (
+                    ("direct_single", direct_single),
+                    ("direct_batch", direct_batch),
+                    ("direct_mapped", direct_mapped),
+                    ("direct_url", direct_url),
+                )
+            }
+            step_ids = {"single": single_step.id, "mapped": mapped_step.id}
+
+        alembic.command.downgrade(manager.alembic_cfg, "ee1d1a3bdc65")
+        manager.upgrade(GXY)
+
+        with Session(engine) as session:
+            assert (
+                session.scalars(
+                    select(model.Job.id).where(
+                        model.Job.tool_request_id.isnot(None), model.Job.tool_execution_id.is_(None)
+                    )
+                ).all()
+                == []
+            )
+            executions = session.scalars(select(model.ToolExecution).order_by(model.ToolExecution.id)).all()
+            assert len(executions) == 7
+            by_step = {e.workflow_invocation_step_id: e for e in executions if e.workflow_invocation_step_id}
+            by_request: dict[int | None, list] = {}
+            for execution in executions:
+                by_request.setdefault(execution.tool_request_id, []).append(execution)
+
+            single = by_step[step_ids["single"]]
+            assert (single.tool_request_id, single.tool_state, single.tool_state_validated) == (
+                None,
+                {"input1": hda},
+                True,
+            )
+            mapped = by_step[step_ids["mapped"]]
+            assert mapped.tool_request_id is None
+            assert mapped.tool_state == mapped_state
+            assert [j.create_time for j in mapped.jobs] == times[1:4]
+            assert mapped.create_time == times[1]
+
+            (direct,) = by_request[request_ids["direct_single"]]
+            assert (direct.tool_state, direct.tool_state_validated, direct.create_time) == (
+                {"input1": hda},
+                True,
+                times[4],
+            )
+            batch = by_request[request_ids["direct_batch"]]
+            assert [(e.tool_state, len(e.jobs)) for e in batch] == [({"input1": hda}, 1), ({"input1": other_hda}, 1)]
+            (direct_mapped_execution,) = by_request[request_ids["direct_mapped"]]
+            assert direct_mapped_execution.tool_state == {"input1": hdca}
+            assert len(direct_mapped_execution.jobs) == 2
+            (url_execution,) = by_request[request_ids["direct_url"]]
+            assert url_execution.tool_state == {"input1": other_hda}
