@@ -268,11 +268,12 @@ class DataverseRDMFilesSource(RDMFilesSource):
         filename = _FORBIDDEN_FILENAME_CHARS.sub("_", target_path.rsplit("/", 1)[-1])
         stored_files = self.repository.add_file_to_dataset(dataset_id, filename, native_path, context)
         stored_file = stored_files[0].get("dataFile") if len(stored_files) == 1 else None
+        if not stored_file:
+            return None
         # Dataverse unpacks zip archives into their members; _realize_to reads those back as a zip of the
         # whole dataset when given the archive's name, so keep the target path for them.
-        if not stored_file or (
-            self._is_zip_archive(filename) and not self._is_zip_archive(stored_file.get("filename", ""))
-        ):
+        is_unpacked_zip = self._is_zip_archive(filename) and not self._is_zip_archive(stored_file.get("filename", ""))
+        if is_unpacked_zip:
             return None
         file_identifier = self.repository.file_identifier(stored_file)
         return self.to_relative_path(self.repository.to_plugin_uri(dataset_id, file_identifier))
