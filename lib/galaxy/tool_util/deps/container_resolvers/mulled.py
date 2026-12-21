@@ -55,6 +55,7 @@ from ..mulled.util import (
     DEFAULT_CHANNELS,
     default_mulled_conda_channels_from_env,
     find_remote_mulled_name,
+    resolve_target_platform,
     split_tag,
     v1_image_name,
     v2_image_name,
@@ -446,6 +447,7 @@ def targets_to_mulled_name(
     namespace: str,
     resolution_cache: ResolutionCache | None = None,
     session: Session | None = None,
+    target_platform: str | None = None,
 ) -> str | None:
     unresolved_cache_key = "galaxy.tool_util.deps.container_resolvers.mulled:unresolved"
     if resolution_cache is not None:
@@ -469,13 +471,16 @@ def targets_to_mulled_name(
                 return None
         return None
 
+    explicit_target_platform = target_platform
+    target_platform = resolve_target_platform(target_platform)
+    platform_cache_suffix = f"__platform__{target_platform}" if explicit_target_platform else ""
     if len(targets) == 1:
         target = targets[0]
-        cache_key = f"ns[{namespace}]__single__{target.package}__@__{target.version}"
+        cache_key = f"ns[{namespace}]__single__{target.package}__@__{target.version}{platform_cache_suffix}"
     elif hash_func == "v2":
-        cache_key = f"ns[{namespace}]__{hash_func}__{v2_image_name(targets)}"
+        cache_key = f"ns[{namespace}]__{hash_func}__{v2_image_name(targets)}{platform_cache_suffix}"
     elif hash_func == "v1":
-        cache_key = f"ns[{namespace}]__{hash_func}__{v1_image_name(targets)}"
+        cache_key = f"ns[{namespace}]__{hash_func}__{v1_image_name(targets)}{platform_cache_suffix}"
     else:
         raise Exception(f"Unimplemented mulled hash_func [{hash_func}]")
 
@@ -487,7 +492,14 @@ def targets_to_mulled_name(
 
     # Shared with the recommender: resolve targets to an exact remote mulled image name
     # (or None). allow_newest_fallback stays off here -- the resolver wants exact matches only.
-    match = find_remote_mulled_name(targets, namespace, hash_func, resolution_cache=resolution_cache, session=session)
+    match = find_remote_mulled_name(
+        targets,
+        namespace,
+        hash_func,
+        resolution_cache=resolution_cache,
+        session=session,
+        target_platform=target_platform,
+    )
     name = match.name if match else None
 
     if name and mulled_resolution_cache:
@@ -506,6 +518,7 @@ class CliContainerResolver(ContainerResolver):
     def __init__(self, app_info: "AppInfo", **kwargs) -> None:
         super().__init__(app_info=app_info, **kwargs)
         self._cli_available = bool(which(self.cli))
+        self.target_platform = kwargs.get("target_platform")
 
     @property
     def cli_available(self) -> bool:
@@ -659,6 +672,7 @@ class MulledDockerContainerResolver(CliContainerResolver):
             namespace=self.namespace,
             resolution_cache=resolution_cache,
             session=session,
+            target_platform=self.target_platform,
         )
         if not name:
             return None

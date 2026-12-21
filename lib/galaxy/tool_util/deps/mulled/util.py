@@ -701,6 +701,7 @@ def find_remote_mulled_name(
     allow_newest_fallback: bool = False,
     resolution_cache: Optional["ResolutionCache"] = None,
     session: Session | None = None,
+    target_platform: str | None = None,
 ) -> MulledNameMatch | None:
     """Resolve conda targets to a remote quay mulled image name (unnamespaced).
 
@@ -713,6 +714,14 @@ def find_remote_mulled_name(
     if len(targets) == 1:
         target = targets[0]
         tags = mulled_tags_for(namespace, target.package, resolution_cache=resolution_cache, session=session)
+        tags = filter_tags_for_platform(
+            tags,
+            target_platform,
+            namespace=namespace,
+            image=target.package,
+            resolution_cache=resolution_cache,
+            session=session,
+        )
         tag, exact = select_single_package_tag(tags, target.version, allow_newest_fallback=allow_newest_fallback)
         return MulledNameMatch(f"{target.package}:{tag}", exact) if tag is not None else None
 
@@ -728,6 +737,14 @@ def find_remote_mulled_name(
     else:
         repo_name, version_hash = base_image_name, None
     tags = mulled_tags_for(namespace, repo_name, resolution_cache=resolution_cache, session=session)
+    tags = filter_tags_for_platform(
+        tags,
+        target_platform,
+        namespace=namespace,
+        image=repo_name,
+        resolution_cache=resolution_cache,
+        session=session,
+    )
     tag, exact = select_mulled_v2_tag(tags, version_hash, allow_newest_fallback=allow_newest_fallback)
     return MulledNameMatch(f"{repo_name}:{tag}", exact) if tag is not None else None
 

@@ -218,3 +218,16 @@ def test_cached_singularity_container_resolver_picks_newest_cached_image(tmp_pat
     assert resolve("foo", None) == "foo:1.10--0"
     assert resolve("foo", "1.2") == "foo:1.2--1"
     assert resolve("bar", None) == "bar:10.0--0"
+
+
+def test_mulled_docker_resolver_passes_target_platform(appinfo, mocker):
+    mocker.patch("galaxy.tool_util.deps.container_resolvers.mulled.which", return_value=None)
+    resolver = MulledDockerContainerResolver(appinfo, target_platform="linux/arm64")
+    requirement = ToolRequirement(name="samtools", version="1.10", type="package")
+    tool_info = ToolInfo(requirements=[requirement])
+    targets_to_mulled_name = mocker.patch(
+        "galaxy.tool_util.deps.container_resolvers.mulled.targets_to_mulled_name",
+        return_value="samtools:1.10",
+    )
+    resolver.resolve(enabled_container_types=["docker"], tool_info=tool_info)
+    assert targets_to_mulled_name.call_args.kwargs["target_platform"] == "linux/arm64"

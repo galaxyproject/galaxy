@@ -200,6 +200,35 @@ def test_filter_tags_for_platform_arm64(monkeypatch):
     ) == ["0.2.7", "0.2.7--h84a7dbf_12", "0.2.7--h84a7dbf_12-arm64"]
 
 
+def test_find_remote_ngmlr_arm64_falls_back_to_compatible_build(monkeypatch):
+    _mock_ngmlr_metadata(monkeypatch)
+    tags = [tag for tag in NGMLR_TAGS if tag != "0.2.7"]
+    monkeypatch.setattr(util, "mulled_tags_for", lambda *a, **k: version_sorted(tags))
+    match = find_remote_mulled_name(
+        [build_target("ngmlr", version="0.2.7")],
+        "biocontainers",
+        resolution_cache=ResolutionCache(),
+        target_platform="linux/arm64",
+    )
+    assert match == ("ngmlr:0.2.7--h84a7dbf_12", True)
+
+
+# --- find_remote_mulled_name (network faked) --------------------------------
+
+
+def test_find_remote_ngmlr_amd64_falls_back_to_compatible_build(monkeypatch):
+    _mock_ngmlr_metadata(monkeypatch)
+    tags = [tag for tag in NGMLR_TAGS if tag != "0.2.7"]
+    monkeypatch.setattr(util, "mulled_tags_for", lambda *a, **k: version_sorted(tags))
+    match = find_remote_mulled_name(
+        [build_target("ngmlr", version="0.2.7")],
+        "biocontainers",
+        resolution_cache=ResolutionCache(),
+        target_platform="linux/amd64",
+    )
+    assert match == ("ngmlr:0.2.7--h3be2455_12", True)
+
+
 def test_find_remote_single_exact(monkeypatch):
     monkeypatch.setattr(util, "mulled_tags_for", lambda *a, **k: ["1.17--h0_0", "1.16--h0_0"])
     match = find_remote_mulled_name([build_target("samtools", version="1.17")], "biocontainers")
