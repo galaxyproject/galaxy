@@ -41,7 +41,6 @@ from galaxy.model.item_attrs import (
     UsesItemRatings,
 )
 from galaxy.structured_app import StructuredApp
-from galaxy.tools import DataSourceTool
 from galaxy.util import sanitize_text
 from galaxy.util.sanitize_html import sanitize_html
 from galaxy.util.zipstream import ZipstreamWrapper
@@ -162,7 +161,7 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
 
         if self._can_access_dataset(trans, data):
             # Only permissions can be edited while the dataset is being uploaded.
-            uploading = self._is_being_uploaded(trans, data)
+            uploading = self._is_being_uploaded(data)
             # Name and annotation can always be edited; the rest waits for jobs using the dataset to finish.
             in_use = uploading or self._is_metadata_locked(data)
             info_locked = self._is_info_locked(data)
@@ -367,7 +366,7 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
 
         if operation == "attributes":
             # The user clicked the Save button on the 'Edit Attributes' form
-            if self._is_being_uploaded(trans, data):
+            if self._is_being_uploaded(data):
                 raise MessageException(
                     "Please wait until this dataset finishes uploading before attempting to edit it."
                 )
@@ -458,18 +457,13 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
             raise MessageException(f"Invalid operation identifier ({operation}).")
         return {"status": status, "message": sanitize_text(message)}
 
-    def _is_being_uploaded(self, trans: GalaxyWebTransaction, data: HistoryDatasetAssociation) -> bool:
-        # Upload jobs set the name and info of their outputs when they finish, and data source tools set them
-        # when their job starts, overwriting any edit.
+    @classmethod
+    def _is_being_uploaded(cls, data: HistoryDatasetAssociation) -> bool:
+        # Upload jobs set the name and info of their outputs when they finish, overwriting any edit.
         if data.state == Dataset.states.UPLOAD:
             return True
-        job = self._unfinished_creating_job(data)
-        if not job:
-            return False
-        if job.tool_id in ("__DATA_FETCH__", "upload1"):
-            return True
-        tool = trans.app.toolbox.get_tool(job.tool_id, tool_version=job.tool_version)
-        return isinstance(tool, DataSourceTool)
+        job = cls._unfinished_creating_job(data)
+        return bool(job and job.tool_id in ("__DATA_FETCH__", "upload1"))
 
     @staticmethod
     def _unfinished_creating_job(data: HistoryDatasetAssociation) -> Job | None:
