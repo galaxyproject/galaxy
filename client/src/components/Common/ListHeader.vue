@@ -271,6 +271,13 @@ defineExpose({
     align-items: center;
     margin: 0.5rem 0;
 
+    // An icon has no line of text to size its button: all the buttons are as tall as the small
+    // ones with text.
+    :deep(.g-button),
+    :deep(.btn) {
+        min-height: calc(1.5 * var(--font-size-small) + 2 * var(--spacing-1) + 2px);
+    }
+
     .list-header-filters {
         display: flex;
         gap: 1rem;
@@ -290,6 +297,17 @@ defineExpose({
 
         .list-header-select-all:empty {
             display: none;
+        }
+
+        // A checkbox above a list of checkboxes selects them all: its label is for screen readers.
+        .list-header-select-all :deep(.g-checkbox-label) {
+            position: absolute;
+            width: 1px;
+            height: 1px;
+            margin: -1px;
+            overflow: hidden;
+            clip-path: inset(50%);
+            white-space: nowrap;
         }
 
         .list-header-label,
