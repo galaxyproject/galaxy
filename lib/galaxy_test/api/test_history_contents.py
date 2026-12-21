@@ -630,7 +630,7 @@ class TestHistoryContentsApi(ApiTestCase):
 
     @requires_new_user
     @skip_without_tool("cat_data_and_sleep")
-    def test_set_edit_keeps_name_info_and_annotation_edited_before_job_finishes(self):
+    def test_set_edit_keeps_name_and_annotation_edited_before_job_finishes(self):
         email = "running-output-edit@test.galaxyproject.org"
         with self._different_user(email):
             history_id = self.dataset_populator.new_history()
@@ -658,15 +658,14 @@ class TestHistoryContentsApi(ApiTestCase):
             self.dataset_populator.wait_for_history(history_id, assert_ok=True)
             output = self.dataset_populator.get_history_dataset_details(history_id, content_id=output_id)
 
-        assert (output["name"], output["misc_info"], output["annotation"]) == (
-            "renamed before job finished",
-            "my info",
-            "my annotation",
-        )
+        assert (output["name"], output["annotation"]) == ("renamed before job finished", "my annotation")
+        # The job sets the info, so the info sent with the edit is ignored; this tool leaves it empty.
+        assert output["misc_info"] == ""
         assert edit_response.json() == {"status": "success", "message": "Attributes updated."}
-        # Only name, info and annotation are offered before the job finishes; metadata waits for it.
+        # Only name, info and annotation are offered before the job finishes, with info read-only; metadata waits.
         assert form["in_use"] is True
         assert [field["name"] for field in form["attribute_inputs"]] == ["name", "info", "annotation"]
+        assert self._info_field(form)["readonly"] is True
 
     @requires_new_user
     @skip_without_tool("cat_data_and_sleep")
@@ -689,6 +688,8 @@ class TestHistoryContentsApi(ApiTestCase):
         # The client reloads the form once the output it waits for is finished in the history.
         assert (form_while_running["in_use"], form_while_running["job_output_ids"]) == (True, [run["outputs"][0]["id"]])
         assert (form_when_finished["in_use"], form_when_finished["job_output_ids"]) == (False, [])
+        # Only the dataset's own job sets its info.
+        assert self._info_field(form_while_running)["readonly"] is False
 
     @requires_new_user
     @skip_without_tool("cat_data_and_sleep")
@@ -706,6 +707,8 @@ class TestHistoryContentsApi(ApiTestCase):
 
         assert form["in_use"] is True
         assert [field["name"] for field in form["attribute_inputs"]] == ["name", "info", "annotation"]
+        # The job writing the copy's file also sets its info.
+        assert self._info_field(form)["readonly"] is True
         # Metadata of the copy can't be regenerated while the job that writes its file runs.
         self._assert_status_code_is(autodetect_response, 403)
         assert "currently being used as input or output" in autodetect_response.json()["err_msg"]
@@ -737,49 +740,12 @@ class TestHistoryContentsApi(ApiTestCase):
             form = session.get(urllib.parse.urljoin(self.url, f"dataset/get_edit?dataset_id={copy['id']}")).json()
 
         assert (paused_output["state"], form["in_use"]) == ("paused", True)
+        # The paused job still writes the copy's file and sets its info.
+        assert self._info_field(form)["readonly"] is True
 
-    @requires_new_user
-    @skip_without_tool("cat_data_and_sleep")
-    def test_pause_message_follows_info_edited_before_the_job_paused(self):
-        email = "paused-output-info-edit@test.galaxyproject.org"
-        with self._different_user(email):
-            history_id = self.dataset_populator.new_history()
-            deleted_input = self.dataset_populator.new_dataset(history_id, content="1\t2\n", wait=True)
-            run = self.dataset_populator.run_tool(
-                "cat1",
-                {
-                    "input1": {"src": "hda", "id": self._start_sleeping_job(history_id)},
-                    "queries_0|input2": {"src": "hda", "id": deleted_input["id"]},
-                },
-                history_id,
-            )
-            output_id = run["outputs"][0]["id"]
-        with self._browser_session(email) as session:
-            edit_response = session.put(
-                urllib.parse.urljoin(self.url, "dataset/set_edit"),
-                json={"dataset_id": output_id, "operation": "attributes", "name": "cat1 output", "info": "my info"},
-            )
-        with self._different_user(email):
-            # The job pauses once the sleeping job finishes, as one of its inputs is deleted.
-            self.dataset_populator.delete_dataset(history_id, deleted_input["id"])
-            self.dataset_populator.wait_for_history_jobs(history_id)
-            paused = self.dataset_populator.get_history_dataset_details(history_id, content_id=output_id, wait=False)
-            undelete_response = self._put(
-                f"histories/{history_id}/contents/{deleted_input['id']}", data={"deleted": False}, json=True
-            )
-            resume_response = self._put(f"jobs/{run['jobs'][0]['id']}/resume")
-            self.dataset_populator.wait_for_history(history_id, assert_ok=True)
-            resumed = self.dataset_populator.get_history_dataset_details(history_id, content_id=output_id)
-
-        assert edit_response.json() == {"status": "success", "message": "Attributes updated."}
-        self._assert_status_code_is(undelete_response, 200)
-        self._assert_status_code_is(resume_response, 200)
-        pause_message = (
-            f"Input dataset '{deleted_input['name']}' was deleted before the job started. "
-            "To resume this job fix the input dataset(s)."
-        )
-        assert (paused["state"], paused["misc_info"]) == ("paused", f"my info\n{pause_message}")
-        assert resumed["misc_info"] == "my info"
+    @staticmethod
+    def _info_field(form: dict) -> dict:
+        return next(field for field in form["attribute_inputs"] if field["name"] == "info")
 
     def _start_sleeping_job(self, history_id: str) -> str:
         """Run a job that keeps running for a few seconds and return the id of its output."""

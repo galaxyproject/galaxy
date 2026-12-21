@@ -188,6 +188,23 @@ describe("DatasetAttributes", () => {
         expect(wrapper.findAll(".tab-pane").length).toBe(3);
     });
 
+    it("shows the info read-only while the dataset's own job may still set it", async () => {
+        const wrapper = await mountDatasetAttributes({
+            attribute_inputs: [
+                { name: "name", type: "text", value: "my dataset" },
+                { name: "info", type: "text", area: true, value: "job info", readonly: true },
+            ],
+            in_use: true,
+            metadata_disable: true,
+        });
+
+        expect(wrapper.find("#name").attributes("readonly")).toBeUndefined();
+        expect(wrapper.find("#info").attributes("readonly")).toBeDefined();
+        expect(wrapper.find(".dataset-attributes-in-use").text()).toBe(
+            "This dataset's job has not finished yet. You can change its name and annotation now; its info and metadata can be edited once the job finishes.",
+        );
+    });
+
     it("disables saving the attributes while the dataset is being uploaded, but keeps the permissions", async () => {
         const wrapper = await mountDatasetAttributes({ in_use: true, metadata_disable: true, uploading: true });
 

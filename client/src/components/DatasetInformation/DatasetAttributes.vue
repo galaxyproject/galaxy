@@ -47,13 +47,25 @@ const IN_USE_DATATYPE_MESSAGE =
 const IN_USE_METADATA_MESSAGE =
     "This dataset is used by a job that has not finished yet. You can change its name, info and annotation now; its metadata can be edited once the job finishes.";
 
+const IN_USE_INFO_MESSAGE =
+    "This dataset's job has not finished yet. You can change its name and annotation now; its info and metadata can be edited once the job finishes.";
+
 const uploading = computed(() => Boolean(datasetAttributes.value["uploading"]));
 const inUse = computed(() => Boolean(datasetAttributes.value["in_use"]));
+// The server makes info read-only while the dataset's own job may still set it.
+const infoLocked = computed(() =>
+    Boolean(
+        datasetAttributes.value["attribute_inputs"]?.find((input: { name: string }) => input.name === "info")?.readonly,
+    ),
+);
 const metadataDisabled = computed(() => Boolean(datasetAttributes.value["metadata_disable"]));
 const showAutodetect = computed(() => !metadataDisabled.value || inUse.value);
-const attributesInUseMessage = computed(() =>
-    uploading.value ? localize(UPLOADING_MESSAGE) : localize(IN_USE_METADATA_MESSAGE),
-);
+const attributesInUseMessage = computed(() => {
+    if (uploading.value) {
+        return localize(UPLOADING_MESSAGE);
+    }
+    return infoLocked.value ? localize(IN_USE_INFO_MESSAGE) : localize(IN_USE_METADATA_MESSAGE);
+});
 // Buttons only show these titles while they are disabled.
 const uploadingTitle = localize(UPLOADING_MESSAGE);
 const inUseTitle = localize(IN_USE_MESSAGE);

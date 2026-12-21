@@ -33,6 +33,7 @@ from galaxy.managers.histories import HistoryManager
 from galaxy.model import (
     Dataset,
     HistoryDatasetAssociation,
+    Job,
 )
 from galaxy.model.db.role import get_private_role_user_emails_dict
 from galaxy.model.item_attrs import (
@@ -162,8 +163,9 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
         if self._can_access_dataset(trans, data):
             # Only permissions can be edited while the dataset is being uploaded.
             uploading = self._is_being_uploaded(trans, data)
-            # Name, info and annotation can always be edited; the rest waits for jobs using the dataset to finish.
+            # Name and annotation can always be edited; the rest waits for jobs using the dataset to finish.
             in_use = uploading or self._is_metadata_locked(data)
+            info_locked = self._is_info_locked(data)
             # let's not overwrite the imported datatypes module with the variable datatypes?
             # the built-in 'id' is overwritten in lots of places as well
             ldatatypes = [
@@ -178,7 +180,19 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
             # attribute editing
             attribute_inputs = [
                 {"name": "name", "type": "text", "label": "Name", "value": data.get_display_name()},
-                {"name": "info", "type": "text", "area": True, "label": "Info", "value": data.info},
+                {
+                    "name": "info",
+                    "type": "text",
+                    "area": True,
+                    "label": "Info",
+                    "value": data.info,
+                    "readonly": info_locked,
+                    "help": (
+                        "The dataset's job sets its info, so it can be edited once the job finishes."
+                        if info_locked
+                        else None
+                    ),
+                },
                 {
                     "name": "annotation",
                     "type": "text",
@@ -358,7 +372,8 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
                     "Please wait until this dataset finishes uploading before attempting to edit it."
                 )
             data.name = payload.get("name")
-            data.info = payload.get("info")
+            if not self._is_info_locked(data):
+                data.info = payload.get("info")
             if annotation := payload.get("annotation"):
                 self.add_item_annotation(trans.sa_session, trans.get_user(), data, sanitize_html(annotation))
             elif "annotation" in payload and (
@@ -448,17 +463,27 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
         # when their job starts, overwriting any edit.
         if data.state == Dataset.states.UPLOAD:
             return True
-        # A discarded dataset's job is being deleted and won't write it.
-        if data.state == Dataset.states.DISCARDED:
-            return False
-        job = data.dataset.job if data.dataset else None
-        # The same jobs that keep the metadata locked can still set the name and info, e.g. a stopped upload.
-        if not job or not job.locks_metadata():
+        job = self._unfinished_creating_job(data)
+        if not job:
             return False
         if job.tool_id in ("__DATA_FETCH__", "upload1"):
             return True
         tool = trans.app.toolbox.get_tool(job.tool_id, tool_version=job.tool_version)
         return isinstance(tool, DataSourceTool)
+
+    @staticmethod
+    def _unfinished_creating_job(data: HistoryDatasetAssociation) -> Job | None:
+        """Return the job creating the dataset's file if it may still write the dataset, e.g. a stopped upload."""
+        # A discarded dataset's job is being deleted and won't write it.
+        if data.state == Dataset.states.DISCARDED:
+            return None
+        job = data.dataset.job if data.dataset else None
+        return job if job and job.locks_metadata() else None
+
+    @classmethod
+    def _is_info_locked(cls, data: HistoryDatasetAssociation) -> bool:
+        """Return whether the dataset's job may still set its info, e.g. with why it was paused or its output."""
+        return cls._unfinished_creating_job(data) is not None
 
     @staticmethod
     def _is_metadata_locked(data: HistoryDatasetAssociation) -> bool:
