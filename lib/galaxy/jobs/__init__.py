@@ -1854,8 +1854,8 @@ class MinimalJobWrapper(HasResourceParameters):
         if job.state in (job.states.NEW, job.states.QUEUED):
             for dataset_assoc in job.output_datasets + job.output_library_datasets:
                 dataset_assoc.dataset.dataset.state = dataset_assoc.dataset.dataset.states.PAUSED
+                dataset_assoc.dataset.info = message
                 self.sa_session.add(dataset_assoc.dataset)
-            job.show_info(message)
             log.debug("Pausing Job '%d', %s", job.id, message)
             job.set_state(job.states.PAUSED)
             self.sa_session.add(job)
@@ -1877,7 +1877,7 @@ class MinimalJobWrapper(HasResourceParameters):
         job = self.get_job()
         self.sa_session.refresh(job)
         if info is not None:
-            job.show_info(info)
+            job.info = info
         job.set_state(Job.states.RESUBMITTED)
         self.sa_session.add(job)
         self.sa_session.commit()
@@ -1901,7 +1901,7 @@ class MinimalJobWrapper(HasResourceParameters):
             )
             return
         if info:
-            job.show_info(info)
+            job.info = info
         state_changed = job.set_state(state)
         self.sa_session.add(job)
         if state_changed and update_output_states:
@@ -2033,7 +2033,7 @@ class MinimalJobWrapper(HasResourceParameters):
 
         # Not committed here: the row lock taken by this update is held until enqueue()
         # commits, so a concurrent job deletion cannot land between queueing and
-        # update_output_states() and have its dataset state overwritten.
+        # update_output_states() and have its dataset state and info overwritten.
         result = cast(CursorResult, self.sa_session.execute(update_stmt))
         state_updated = result.rowcount > 0
         if state_updated:

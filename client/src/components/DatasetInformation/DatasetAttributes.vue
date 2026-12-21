@@ -106,25 +106,12 @@ function onError(message: string) {
     messageVariant.value = "danger";
 }
 
-/** Take saved attribute values as the loaded ones, so a later reload doesn't count them as unsaved changes. */
-function markAttributesSaved(values: Record<string, unknown>) {
-    for (const input of datasetAttributes.value["attribute_inputs"] ?? []) {
-        if (input.name in values) {
-            input.value = values[input.name];
-        }
-    }
-}
-
 async function submit(key: string, operation: string) {
     try {
-        const values = formData.value[key];
-        const response = await setAttributes(props.datasetId, values, operation);
+        const response = await setAttributes(props.datasetId, formData.value[key], operation);
 
         messageText.value = response.message;
         messageVariant.value = response.status;
-        if (operation === "attributes") {
-            markAttributesSaved(values);
-        }
 
         historyStore.loadCurrentHistory();
     } catch (e) {

@@ -274,24 +274,6 @@ describe("DatasetAttributes", () => {
         expect(wrapper.find(".dataset-attributes-in-use").exists()).toBe(false);
     });
 
-    it("takes saved attribute values as loaded, so values the job sets after the save are shown", async () => {
-        const wrapper = await mountDatasetAttributes({
-            attribute_inputs: [{ name: "info_text", type: "text", value: "info at load" }],
-            in_use: true,
-            metadata_disable: true,
-        });
-        setDatasetStates({ [DATASET_ID]: "running" });
-        await wrapper.find("#info_text").setValue("my info");
-        await wrapper.find("#dataset-attributes-default-save").trigger("click");
-        await flushPromises();
-        serveFormOfFinishedJobs([{ name: "info_text", type: "text", value: "my info, job output" }]);
-
-        setDatasetStates({ [DATASET_ID]: "ok" });
-        await flushPromises();
-
-        expect((wrapper.find("#info_text").element as HTMLInputElement).value).toBe("my info, job output");
-    });
-
     it("doesn't render edit controls with error", async () => {
         const wrapper = await buildWrapperWithError("error");
         expect(wrapper.findAll("button").length).toBe(0);
