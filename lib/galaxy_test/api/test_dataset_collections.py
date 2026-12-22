@@ -942,7 +942,7 @@ class TestDatasetCollectionsApi(ApiTestCase):
                 "targets": [{"destination": {"type": "hdca"}, "elements": elements, "collection_type": "list"}],
                 "allow_failed_collections": True,
             }
-            self.dataset_populator.fetch(payload, wait=False)
+            self.dataset_populator.fetch(payload, assert_ok=False, wait=True)
             hdca = self.dataset_populator.get_history_collection_details(history_id, hid=1, assert_ok=False)
             states = {element["element_identifier"]: element["object"]["state"] for element in hdca["elements"]}
             assert states == {"good": "ok", "bad": "error"}, states
@@ -958,7 +958,7 @@ class TestDatasetCollectionsApi(ApiTestCase):
                 "history_id": history_id,
                 "targets": [{"destination": {"type": "hdca"}, "elements": elements, "collection_type": "list"}],
             }
-            self.dataset_populator.fetch(payload, wait=False)
+            self.dataset_populator.fetch(payload)
             hdca = self.dataset_populator.get_history_collection_details(history_id, hid=1, assert_ok=False)
             states = {element["element_identifier"]: element["object"]["state"] for element in hdca["elements"]}
             assert states == {"deferred": "deferred", "fetched": "ok"}, states
