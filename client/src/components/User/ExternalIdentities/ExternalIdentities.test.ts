@@ -52,8 +52,16 @@ async function mountWith(identities: object[]) {
     return wrapper;
 }
 
-function buttons(wrapper: Awaited<ReturnType<typeof mountWith>>, idp: string) {
-    return wrapper.findAll(`#g-card-external-id-${idp} button`).map((b) => b.text());
+function rows(wrapper: Awaited<ReturnType<typeof mountWith>>) {
+    return wrapper.findAll(".external-id-row").map((row) => ({
+        name: row.find("img").exists() ? row.find("img").attributes("alt") : row.find("b").text(),
+        email: row.find(".external-id-email").text(),
+        buttons: row.findAll("button").map((b) => b.text()),
+    }));
+}
+
+function linkButtons(wrapper: Awaited<ReturnType<typeof mountWith>>) {
+    return wrapper.findAll(".external-id-buttons button").map((b) => b.attributes("aria-label"));
 }
 
 describe("ExternalIdentities.vue", () => {
@@ -61,18 +69,12 @@ describe("ExternalIdentities.vue", () => {
         vi.clearAllMocks();
     });
 
-    it("names each provider by its configured label and shows its linked logins", async () => {
+    it("lists linked logins and offers the providers not linked yet", async () => {
         const wrapper = await mountWith([ssoLogin]);
 
-        const sso = wrapper.find("#g-card-external-id-keycloak");
-        expect(sso.find("h2").text()).toBe("Galaxy SSO");
-        expect(sso.text()).toContain("Linked as jane.doe@example.edu");
-        expect(buttons(wrapper, "keycloak")).toEqual(["Disconnect"]);
-
-        const google = wrapper.find("#g-card-external-id-google");
-        expect(google.find("h2").text()).toBe("Google");
-        expect(google.text()).toContain("Not linked");
-        expect(buttons(wrapper, "google")).toEqual(["Link"]);
+        expect(rows(wrapper)).toEqual([{ name: "Galaxy SSO", email: "jane.doe@example.edu", buttons: ["Disconnect"] }]);
+        expect(linkButtons(wrapper)).toEqual(["Link Google"]);
+        expect(wrapper.find(".external-id-buttons img").attributes("src")).toBe("https://example.org/google.png");
     });
 
     it("links a provider and keeps the page's redirect", async () => {
@@ -86,8 +88,7 @@ describe("ExternalIdentities.vue", () => {
         try {
             const wrapper = await mountWith([]);
 
-            const link = wrapper.findAll("#g-card-external-id-google button").find((b) => b.text() === "Link");
-            await link!.trigger("click");
+            await wrapper.find("button[aria-label='Link Google']").trigger("click");
 
             expect(submitOIDCLogon).toHaveBeenCalledWith("google", "/workflows/list");
         } finally {
@@ -105,16 +106,15 @@ describe("ExternalIdentities.vue", () => {
         const googleLogin = { id: "2", provider: "google", provider_label: "google", email: "jane@gmail.example" };
         const wrapper = await mountWith([ssoLogin, googleLogin]);
 
-        await wrapper
-            .find("#g-card-external-id-google button[aria-label='Disconnect Google: jane@gmail.example']")
-            .trigger("click");
+        await wrapper.find("button[aria-label='Disconnect Google: jane@gmail.example']").trigger("click");
         await flushPromises();
 
         expect(svc.disconnectIdentity).toHaveBeenCalledWith(googleLogin);
-        expect(wrapper.find("#g-card-external-id-google").text()).toContain("Not linked");
+        expect(rows(wrapper).map((row) => row.email)).toEqual(["jane.doe@example.edu"]);
+        expect(linkButtons(wrapper)).toEqual(["Link Google"]);
     });
 
-    it("shows no cards until the linked logins have loaded", async () => {
+    it("shows no logins or buttons until the linked logins have loaded", async () => {
         const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
         vi.mocked(svc.getIdentityProviders).mockRejectedValue(new Error("Service unavailable"));
         const wrapper = mount(ExternalIdentities as object, {
@@ -122,17 +122,17 @@ describe("ExternalIdentities.vue", () => {
         });
         await flushPromises();
 
-        expect(wrapper.find(".g-card").exists()).toBe(false);
+        expect(wrapper.find(".external-id-buttons").exists()).toBe(false);
         expect(wrapper.text()).toContain("Unable to load connected external identities.");
         warn.mockRestore();
     });
 
-    it("lists a linked login whose provider is no longer offered, without a Link button", async () => {
+    it("lists a linked login whose provider is no longer offered, and does not offer to link it", async () => {
         const wrapper = await mountWith([
             { id: "3", provider: "elixir", provider_label: "elixir", email: "jane@elixir.example" },
         ]);
 
-        expect(wrapper.find("#g-card-external-id-elixir").text()).toContain("Linked as jane@elixir.example");
-        expect(buttons(wrapper, "elixir")).toEqual(["Disconnect"]);
+        expect(rows(wrapper)).toEqual([{ name: "Elixir", email: "jane@elixir.example", buttons: ["Disconnect"] }]);
+        expect(linkButtons(wrapper)).toEqual(["Link Google", "Link Galaxy SSO"]);
     });
 });

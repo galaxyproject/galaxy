@@ -20,39 +20,57 @@
             </span>
             <a v-localize href="https://galaxyproject.org/authnz/use/oidc/">Learn more</a>
         </p>
-        <div v-if="loaded" class="external-id-list">
-            <GCard
-                v-for="provider in providers"
-                :id="`external-id-${provider.idp}`"
-                :key="provider.idp"
-                :title="provider.name"
-                :title-badges="provider.badges"
-                :primary-actions="provider.actions">
-                <template v-slot:title>
-                    <Heading h2 bold inline size="sm">{{ provider.name }}</Heading>
-                </template>
-                <template v-slot:description>
-                    <p v-for="item in provider.linked" :key="item.id" class="mb-1">
-                        <span v-localize>Linked as</span> <b>{{ item.email }}</b>
-                        <GButton
-                            size="small"
-                            outline
-                            class="ml-2"
-                            :aria-label="`${localize('Disconnect')} ${provider.name}: ${item.email}`"
-                            @click="onDisconnect(item)">
-                            {{ localize("Disconnect") }}
-                        </GButton>
-                    </p>
-                    <p v-if="!provider.linked.length" v-localize class="mb-0 text-muted">Not linked</p>
-                </template>
-            </GCard>
-            <ExternalLogin v-if="cilogonConfigured" class="mt-3" :exclude-idps="Object.keys(oidcIdps)" />
+        <div v-if="loaded">
+            <Heading h2 size="md" class="mt-3">{{ localize("Linked logins") }}</Heading>
+            <ul v-if="linkedLogins.length" class="external-id-rows list-unstyled">
+                <li v-for="login in linkedLogins" :key="login.id" class="external-id-row">
+                    <img
+                        v-if="login.icon"
+                        :src="login.icon"
+                        :alt="login.name"
+                        height="35"
+                        @error="brokenIcons.push(login.provider)" />
+                    <b v-else>{{ login.name }}</b>
+                    <span class="external-id-email">{{ login.email }}</span>
+                    <GButton
+                        size="small"
+                        outline
+                        :aria-label="`${localize('Disconnect')} ${login.name}: ${login.email}`"
+                        @click="onDisconnect(login.item)">
+                        {{ localize("Disconnect") }}
+                    </GButton>
+                </li>
+            </ul>
+            <p v-else v-localize class="text-muted">No logins linked yet.</p>
+            <template v-if="linkable.length || cilogonConfigured">
+                <Heading h2 size="md" class="mt-4">{{ localize("Link another login") }}</Heading>
+                <div class="external-id-buttons">
+                    <GButton
+                        v-for="provider in linkable"
+                        :key="provider.idp"
+                        :transparent="!!provider.icon"
+                        :outline="!provider.icon"
+                        :color="provider.icon ? undefined : 'blue'"
+                        :class="{ 'p-0': provider.icon }"
+                        :disabled="linking"
+                        :aria-label="`${localize('Link')} ${provider.name}`"
+                        @click="onLink(provider.idp)">
+                        <img
+                            v-if="provider.icon"
+                            :src="provider.icon"
+                            alt=""
+                            height="35"
+                            @error="brokenIcons.push(provider.idp)" />
+                        <template v-else>{{ localize("Link") }} {{ provider.name }}</template>
+                    </GButton>
+                </div>
+                <ExternalLogin v-if="cilogonConfigured" class="mt-3" :exclude-idps="Object.keys(oidcIdps)" />
+            </template>
         </div>
     </section>
 </template>
 
 <script>
-import { faLink } from "@fortawesome/free-solid-svg-icons";
 import purify from "dompurify";
 
 import { getGalaxyInstance } from "@/app";
@@ -69,7 +87,6 @@ import svc from "./service";
 import GAlert from "@/components/BaseComponents/GAlert.vue";
 import GButton from "@/components/BaseComponents/GButton.vue";
 import BreadcrumbHeading from "@/components/Common/BreadcrumbHeading.vue";
-import GCard from "@/components/Common/GCard.vue";
 import Heading from "@/components/Common/Heading.vue";
 import ExternalLogin from "@/components/User/ExternalIdentities/ExternalLogin.vue";
 
@@ -79,7 +96,6 @@ export default {
         ExternalLogin,
         GAlert,
         GButton,
-        GCard,
         Heading,
     },
     setup() {
@@ -95,6 +111,7 @@ export default {
             showHelp: true,
             loading: false,
             loaded: false,
+            brokenIcons: [],
             doomedItem: null,
             errorMessage: null,
             linking: false,
@@ -110,36 +127,23 @@ export default {
         cilogonConfigured() {
             return getNeedShowCilogonInstitutionList(this.oidcConfig);
         },
-        /** One entry per login provider: those configured here, then any other the user has linked. */
-        providers() {
-            const names = [...Object.keys(this.oidcIdps)];
-            this.items.forEach((item) => {
-                if (!names.includes(item.provider)) {
-                    names.push(item.provider);
-                }
-            });
-            return names.map((idp) => {
-                const linked = this.items.filter((item) => item.provider === idp);
-                const canLink = idp in this.oidcIdps;
-                const name = this.providerName(idp);
-                const link = {
-                    id: `link-${idp}`,
-                    label: "Link",
-                    title: "Link a login from this provider to your Galaxy account",
-                    icon: faLink,
-                    disabled: this.linking,
-                    handler: () => this.onLink(idp),
-                };
-                return {
-                    idp,
-                    name,
-                    linked,
-                    badges: linked.length
-                        ? [{ id: `linked-${idp}`, label: "Linked", title: "Linked", variant: "success" }]
-                        : [],
-                    actions: canLink && !linked.length ? [link] : [],
-                };
-            });
+        /** The user's linked logins, each named and pictured as its provider. */
+        linkedLogins() {
+            return this.items.map((item) => ({
+                id: item.id,
+                item,
+                provider: item.provider,
+                email: item.email,
+                name: this.providerName(item.provider),
+                icon: this.providerIcon(item.provider),
+            }));
+        },
+        /** Providers configured here that the user has not linked yet. */
+        linkable() {
+            const linked = new Set(this.items.map((item) => item.provider));
+            return Object.keys(this.oidcIdps)
+                .filter((idp) => !linked.has(idp))
+                .map((idp) => ({ idp, name: this.providerName(idp), icon: this.providerIcon(idp) }));
         },
         connectExternal() {
             var urlParams = new URLSearchParams(window.location.search);
@@ -176,6 +180,10 @@ export default {
     },
     methods: {
         localize,
+        providerIcon(idp) {
+            const icon = this.oidcIdps[idp]?.icon;
+            return icon && !this.brokenIcons.includes(idp) ? icon : null;
+        },
         providerName(idp) {
             const config = this.oidcIdps[idp] || {};
             const linked = this.items.find((item) => item.provider === idp);
@@ -287,10 +295,31 @@ export default {
 </script>
 
 <style lang="scss">
-.external-id-list {
+@import "@/style/scss/theme/blue.scss";
+
+.external-id-rows {
+    max-width: 40rem;
+}
+
+.external-id-row {
     display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
+    align-items: center;
+    gap: 1rem;
+    padding: 0.5rem 0;
+    border-bottom: 1px solid $border-color;
+}
+
+.external-id-email {
+    flex-grow: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.external-id-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
 }
 
 // Transitions
