@@ -1748,6 +1748,25 @@ def test_import_job_output_takes_name_and_info_set_by_job():
     assert hda.info == "my dynamic info"
 
 
+def test_import_job_output_keeps_name_edited_while_job_ran_over_job_name():
+    app, h, temp_directory, import_history = _setup_simple_export({"for_edit": True})
+    attrs_at_job_setup = store.load_datasets_attrs_by_id(temp_directory)
+    _edit_exported_dataset_attrs(temp_directory, lambda attrs: attrs[1].update(name="name found by the job"))
+    hda = h.active_datasets[-1]
+    hda.name = "renamed while running"
+    app.commit()
+    _perform_edit_import(temp_directory, app, attrs_at_job_setup, keep_names_edited_while_job_ran=True)
+    assert hda.name == "renamed while running"
+
+
+def test_import_job_output_takes_job_name_when_not_renamed_while_job_ran():
+    app, h, temp_directory, import_history = _setup_simple_export({"for_edit": True})
+    attrs_at_job_setup = store.load_datasets_attrs_by_id(temp_directory)
+    _edit_exported_dataset_attrs(temp_directory, lambda attrs: attrs[1].update(name="name found by the job"))
+    _perform_edit_import(temp_directory, app, attrs_at_job_setup, keep_names_edited_while_job_ran=True)
+    assert h.active_datasets[-1].name == "name found by the job"
+
+
 def test_import_existing_job_reports_state_without_applying_it():
     app, h, temp_directory, import_history = _setup_simple_export({"for_edit": True})
     job = h.active_datasets[-1].creating_job
@@ -1971,11 +1990,12 @@ def _edit_exported_dataset_attrs(temp_directory, edit):
         json.dump(datasets_attrs, f)
 
 
-def _perform_edit_import(temp_directory, app, datasets_attrs_at_job_setup=None):
+def _perform_edit_import(temp_directory, app, datasets_attrs_at_job_setup=None, keep_names_edited_while_job_ran=False):
     import_options = store.ImportOptions(
         allow_dataset_object_edit=True,
         allow_edit=True,
         datasets_attrs_at_job_setup=datasets_attrs_at_job_setup,
+        keep_names_edited_while_job_ran=keep_names_edited_while_job_ran,
     )
     import_model_store = store.get_import_model_store_for_directory(
         temp_directory, import_options=import_options, app=app

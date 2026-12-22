@@ -2555,6 +2555,9 @@ class MinimalJobWrapper(HasResourceParameters):
                     datasets_attrs_at_job_setup=store.load_datasets_attrs_by_id(
                         os.path.join(metadata_directory, "outputs_new")
                     ),
+                    # Data fetch only names datasets that still have their created name (see persist_hdas()), so a
+                    # rename made after job setup is kept too.
+                    keep_names_edited_while_job_ran=job.tool_id == "__DATA_FETCH__",
                     keep_unregistered_extensions=True,
                 )
                 import_model_store = store.get_import_model_store_for_directory(
