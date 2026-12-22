@@ -119,7 +119,13 @@ class InvokeWorkflowPayload(GetTargetHistoryPayload):
     rerun_of_invocation_id: DecodedDatabaseIdField | None = Field(
         None,
         title="Rerun of invocation ID",
-        description="The encoded ID of the invocation being rerun. It must be accessible and an invocation of the same workflow (any version).",
+        description=(
+            "The encoded ID of the invocation this run was derived from, recorded on the new invocation as lineage. "
+            "It doesn't change how the workflow runs. Galaxy's run forms set it when a user submits from an "
+            "invocation's Rerun button; API clients may set it when deriving a run from an earlier one, such as in "
+            "a parameter sweep. The source must be accessible to the caller and an invocation of the same stored "
+            "workflow (any version)."
+        ),
     )
     # TODO - Are the descriptions correct?
     version: int | None = Field(

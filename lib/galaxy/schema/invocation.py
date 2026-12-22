@@ -559,7 +559,6 @@ InvocationWorkflowIdField = Field(
 
 
 class WorkflowInvocationCollectionView(Model, WithModelClass):
-    is_rerun: bool = Field(False, description="Whether this invocation reruns a previous invocation.")
     id: EncodedDatabaseIdField = InvocationIdField
     create_time: datetime = CreateTimeField
     update_time: datetime = UpdateTimeField

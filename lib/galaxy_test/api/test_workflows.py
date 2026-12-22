@@ -10728,25 +10728,21 @@ input1:
         original = self.workflow_populator.invoke_workflow(workflow_id, history_id=history_id)
         self._assert_status_code_is(original, 200)
         original_id = original.json()["id"]
-        assert original.json()["is_rerun"] is False
+        assert self.workflow_populator.get_invocation(original_id)["rerun_of_invocation_id"] is None
         rerun = self.workflow_populator.invoke_workflow(
             workflow_id, history_id=history_id, request={"rerun_of_invocation_id": original_id}
         )
         self._assert_status_code_is(rerun, 200)
         rerun_id = rerun.json()["id"]
-        assert rerun.json()["is_rerun"] is True
         details = self.workflow_populator.get_invocation(rerun_id)
         assert details["rerun_of_invocation_id"] == original_id
         assert "latest_rerun_invocation_id" not in details
         exported_request = self.workflow_populator.invocation_to_request(rerun_id)
         assert "rerun_of_invocation_id" not in exported_request
-        assert "is_rerun" not in exported_request
         independent = self.workflow_populator.invoke_workflow(exported_request["workflow_id"], request=exported_request)
         self._assert_status_code_is(independent, 200)
-        assert independent.json()["is_rerun"] is False
         assert independent.json()["workflow_id"] == details["workflow_id"]
-        invocations = self.workflow_populator.history_invocations(history_id)
-        assert next(inv for inv in invocations if inv["id"] == rerun_id)["is_rerun"] is True
+        assert self.workflow_populator.get_invocation(independent.json()["id"])["rerun_of_invocation_id"] is None
         element_invocations = self._get("invocations", data={"history_id": history_id, "view": "element"}).json()
         assert (
             next(inv for inv in element_invocations if inv["id"] == rerun_id)["rerun_of_invocation_id"] == original_id
@@ -10766,7 +10762,6 @@ input1:
         batch_invocations = batch.json()
         assert len(batch_invocations) == 2
         for invocation in batch_invocations:
-            assert invocation["is_rerun"] is True
             assert self.workflow_populator.get_invocation(invocation["id"])["rerun_of_invocation_id"] == original_id
 
     @requires_admin
@@ -10820,7 +10815,6 @@ input1:
         self._assert_status_code_is(response, 200)
         with self._different_user():
             details = self.workflow_populator.get_invocation(rerun_id)
-            assert details["is_rerun"] is True
             assert details["rerun_of_invocation_id"] is None
         admin_details = self._get(f"invocations/{rerun_id}", admin=True).json()
         assert admin_details["rerun_of_invocation_id"] == original_id

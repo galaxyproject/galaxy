@@ -558,7 +558,6 @@ def test_import_export_invocation():
     app.add_and_commit(source_invocation)
     workflow_invocation.rerun_of_invocation = source_invocation
     app.commit()
-    assert workflow_invocation.is_rerun
     temp_directory = mkdtemp()
     with store.DirectoryModelExportStore(temp_directory, app=app) as export_store:
         export_store.export_workflow_invocation(workflow_invocation)
@@ -585,7 +584,6 @@ def test_import_export_invocation():
     # Database lineage is local provenance and cannot be reconstructed by importing
     # a model store into another history or server.
     assert imported_invocation.rerun_of_invocation_id is None
-    assert imported_invocation.is_rerun is False
 
 
 def validate_crate_metadata(as_dict):
