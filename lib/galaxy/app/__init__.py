@@ -52,6 +52,7 @@ from galaxy.jobs.manager import JobManager
 from galaxy.managers.admin_extensions import AdminExtensionsManager
 from galaxy.managers.admin_settings import (
     AdminSettingsManager,
+    AdminSettingsRegistry,
     AdminSettingsStore,
 )
 from galaxy.managers.api_keys import ApiKeyManager
@@ -1151,6 +1152,7 @@ class UniverseApplication(StructuredApp, GalaxyManagerApplication, InstallationT
         self.webhooks_registry = self._register_singleton(WebhooksRegistry, WebhooksRegistry(self.config.webhooks_dir))
         self._register_singleton(AdminExtensionsManager)
         self._register_singleton(AdminSettingsStore)
+        self._register_singleton(AdminSettingsRegistry)
         self._register_singleton(AdminSettingsManager)
         # Heartbeat for thread profiling
         self.heartbeat = None

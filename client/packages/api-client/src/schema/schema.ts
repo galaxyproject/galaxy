@@ -8300,10 +8300,10 @@ export interface components {
              */
             id: string;
             /**
-             * Provider
-             * @description The settings to show, as 'package.module:ATTRIBUTE' naming an AdminSettingsSchema.
+             * Settings
+             * @description Name of the settings to show, as listed in the settings registry, such as 'gcp_batch'.
              */
-            provider: string;
+            settings: string;
             /**
              * Title
              * @description Text shown in the Admin panel.
@@ -8355,9 +8355,9 @@ export interface components {
         AdminSettingState: {
             /**
              * Configured Values
-             * @description The value each matching runner plugin uses when there is no override.
+             * @description The value each matching runner plugin uses when there is no override, or null if the settings are not read by a job runner.
              */
-            configured_values: components["schemas"]["AdminSettingConfiguredValue"][];
+            configured_values: components["schemas"]["AdminSettingConfiguredValue"][] | null;
             /**
              * Default
              * @description The value used when neither the configuration nor an override sets one.

@@ -970,6 +970,19 @@ mapping:
           process must see the same file, so on a deployment with several hosts
           or containers it has to be on storage they share.
 
+      admin_settings_registry_file:
+        type: str
+        default: admin_settings_registry.yml
+        path_resolves_to: config_dir
+        required: false
+        desc: |
+          YAML file listing the settings that can be shown as a form in the Admin
+          panel. Each entry maps a name to where a Galaxy component declares its
+          settings, as package.module:ATTRIBUTE. Admin panel extensions refer to
+          an entry by its name. Galaxy ships a sample with the settings of its
+          own components; a file named ``admin_settings_registry.yml`` in
+          ``config_dir`` replaces it.
+
       webhooks_dir:
         type: str
         default: config/plugins/webhooks

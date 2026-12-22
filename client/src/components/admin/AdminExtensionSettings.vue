@@ -40,6 +40,9 @@ function optionLabel(setting: AdminSettingState, value: string) {
 /** Describes what applies when there is no override. */
 function configuredText(setting: AdminSettingState) {
     const configured = setting.configured_values;
+    if (!configured) {
+        return `Default value: ${optionLabel(setting, setting.default)}`;
+    }
     if (configured.length === 0) {
         return "No job runner in the job configuration uses this setting.";
     }

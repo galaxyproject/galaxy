@@ -12,7 +12,10 @@ type AdminSettingsForm = components["schemas"]["AdminSettingsForm"];
 const localVue = getLocalVue(true);
 const SETTINGS_URL = "/api/admin/extensions/{extension_id}/items/{item_id}/settings";
 
-function makeForm(override: string | null, configured = [{ runner_id: "gcp_batch", value: "l4" }]): AdminSettingsForm {
+function makeForm(
+    override: string | null,
+    configured: { runner_id: string; value: string }[] | null = [{ runner_id: "gcp_batch", value: "l4" }],
+): AdminSettingsForm {
     return {
         id: "gcp_batch",
         title: "Google Cloud Batch",
@@ -95,6 +98,14 @@ describe("AdminExtensionSettings", () => {
         const wrapper = await mountSettings();
 
         expect(wrapper.find("[data-description='configured gpu_type']").text()).toContain("No job runner");
+    });
+
+    it("shows the default when the settings are not read by a job runner", async () => {
+        server.use(http.get(SETTINGS_URL, ({ response }) => response(200).json(makeForm(null, null))));
+
+        const wrapper = await mountSettings();
+
+        expect(wrapper.find("[data-description='configured gpu_type']").text()).toBe("Default value: NVIDIA L4");
     });
 
     it("saves the chosen value as an override", async () => {

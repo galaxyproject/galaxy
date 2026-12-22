@@ -60,9 +60,8 @@ class AdminExtensionSettingsItem(Model):
     id: IdentifierStr = Field(..., description="Identifier of the item, unique within its extension.")
     type: Literal["settings"] = Field(..., description="Item type.")
     title: str = Field(..., min_length=1, max_length=255, description="Text shown in the Admin panel.")
-    provider: ObjectReferenceStr = Field(
-        ...,
-        description="The settings to show, as 'package.module:ATTRIBUTE' naming an AdminSettingsSchema.",
+    settings: IdentifierStr = Field(
+        ..., description="Name of the settings to show, as listed in the settings registry, such as 'gcp_batch'."
     )
 
 
@@ -117,12 +116,12 @@ class AdminSettingDefinition(Model):
 class AdminSettingsSchema(Model):
     """The settings one Galaxy component lets an administrator override."""
 
-    id: IdentifierStr = Field(..., description="Identifier of the schema; overrides are stored under it.")
+    id: IdentifierStr = Field(..., description="Name the schema is registered under; overrides are stored under it.")
     title: str = Field(..., min_length=1, description="Heading shown above the form.")
-    runner_module: str = Field(
-        ...,
-        description="Module of the job runner that reads the settings. The configured values are taken from "
-        "the job configuration's runner plugins loaded from this module.",
+    runner_module: str | None = Field(
+        None,
+        description="Module of the job runner that reads the settings, if a job runner does. The configured "
+        "values are then taken from the job configuration's runner plugins loaded from this module.",
     )
     settings: list[AdminSettingDefinition] = Field(..., min_length=1, description="The settings.")
 
@@ -146,8 +145,10 @@ class AdminSettingConfiguredValue(Model):
 class AdminSettingState(AdminSettingDefinition):
     """A setting with its configured values and the administrator's override, if any."""
 
-    configured_values: list[AdminSettingConfiguredValue] = Field(
-        ..., description="The value each matching runner plugin uses when there is no override."
+    configured_values: list[AdminSettingConfiguredValue] | None = Field(
+        ...,
+        description="The value each matching runner plugin uses when there is no override, or null if the "
+        "settings are not read by a job runner.",
     )
     override: str | None = Field(None, description="The value chosen in the Admin panel, or null if none.")
 
