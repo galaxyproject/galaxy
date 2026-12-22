@@ -2113,6 +2113,8 @@ steps:
         self.sleep_for(self.wait_types.UX_RENDER)
         conditional_node = editor.node._(label=child_workflow_name)
         conditional_node.wait_for_and_click()
+        # Wait for the version picker above the toggle, so the toggle no longer moves when it is clicked
+        editor.subworkflow_version_select.wait_for_present()
         conditional_toggle = editor.step_when.wait_for_present()
         self.move_to_and_click(conditional_toggle)
         conditional_node.input_terminal(name="when").wait_for_present()

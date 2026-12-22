@@ -1448,6 +1448,8 @@ workflow_editor:
       type: xpath
       selector: >
        //div[@id='form-element-__conditional']//input
+    # The version picker loads after the sub-workflow step's form, pushing down the fields below it
+    subworkflow_version_select: '[data-description="subworkflow version"] select'
     param_type_form: '#parameter_definition\|parameter_type'
     configure_output:
       type: xpath
