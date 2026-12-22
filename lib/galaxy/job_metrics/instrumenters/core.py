@@ -3,6 +3,7 @@
 import datetime
 import json
 import logging
+import math
 import zoneinfo
 from typing import (
     Any,
@@ -24,6 +25,7 @@ log = logging.getLogger(__name__)
 
 GALAXY_SLOTS_KEY = "galaxy_slots"
 GALAXY_MEMORY_MB_KEY = "galaxy_memory_mb"
+GALAXY_REQUESTED_GPUS_KEY = "galaxy_requested_gpus"
 START_EPOCH_KEY = "start_epoch"
 END_EPOCH_KEY = "end_epoch"
 RUNTIME_SECONDS_KEY = "runtime_seconds"
@@ -49,6 +51,12 @@ class CorePluginFormatter(JobMetricFormatter):
             return FormattedMetric("Container ID", value)
         if key == CONTAINER_TYPE:
             return FormattedMetric("Container Type", value)
+        if key == GALAXY_REQUESTED_GPUS_KEY:
+            if not value:
+                # Routing may record zero on every CPU job; like a zero resubmission count, it is not worth a row.
+                return None
+            # A request may be a share of a GPU, so this is the one numeric core metric that is not a whole number.
+            return FormattedMetric("GPUs Requested", f"{float(value):g}")
         value = int(value)
         if key == RESUBMISSION_COUNT_KEY:
             if not value and not self.show_zero_resubmissions:
@@ -91,6 +99,7 @@ class CorePlugin(InstrumentPlugin):
         commands = []
         commands.append(self.__record_galaxy_slots_command(job_directory))
         commands.append(self.__record_galaxy_memory_mb_command(job_directory))
+        commands.append(self.__record_galaxy_requested_gpus_command(job_directory))
         commands.append(self.__record_seconds_since_epoch_to_file(job_directory, "start"))
         return commands
 
@@ -106,6 +115,9 @@ class CorePlugin(InstrumentPlugin):
         properties = {}
         properties[GALAXY_SLOTS_KEY] = self.__read_integer(galaxy_slots_file)
         properties[GALAXY_MEMORY_MB_KEY] = self.__read_integer(galaxy_memory_mb_file)
+        requested_gpus = self.__read_requested_gpus(self.__galaxy_requested_gpus_file(job_directory))
+        if requested_gpus is not None:
+            properties[GALAXY_REQUESTED_GPUS_KEY] = requested_gpus
         start = self.__read_seconds_since_epoch(job_directory, "start")
         end = self.__read_seconds_since_epoch(job_directory, "end")
         properties.update(self.__read_container_details(job_directory))
@@ -138,6 +150,10 @@ class CorePlugin(InstrumentPlugin):
         galaxy_memory_mb_file = self.__galaxy_memory_mb_file(job_directory)
         return f"""echo "$GALAXY_MEMORY_MB" > '{galaxy_memory_mb_file}' """
 
+    def __record_galaxy_requested_gpus_command(self, job_directory: str) -> str:
+        galaxy_requested_gpus_file = self.__galaxy_requested_gpus_file(job_directory)
+        return f"""echo "$GALAXY_REQUESTED_GPUS" > '{galaxy_requested_gpus_file}' """
+
     def __record_seconds_since_epoch_to_file(self, job_directory, name):
         path = self._instrument_file_path(job_directory, f"epoch_{name}")
         return f'date +"%s" > {path}'
@@ -151,6 +167,19 @@ class CorePlugin(InstrumentPlugin):
 
     def __galaxy_memory_mb_file(self, job_directory):
         return self._instrument_file_path(job_directory, "galaxy_memory_mb")
+
+    def __galaxy_requested_gpus_file(self, job_directory: str) -> str:
+        return self._instrument_file_path(job_directory, "galaxy_requested_gpus")
+
+    def __read_requested_gpus(self, path: str) -> float | None:
+        try:
+            with open(path) as fh:
+                value = float(fh.read())
+        except (OSError, ValueError):
+            return None
+        if not math.isfinite(value) or value < 0:
+            return None
+        return value
 
     def __read_integer(self, path):
         value = None
