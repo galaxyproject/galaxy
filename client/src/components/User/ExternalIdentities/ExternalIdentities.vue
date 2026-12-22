@@ -9,75 +9,78 @@
             >. The active account <i>{{ userEmail }}</i> has been linked to this external identity. If you wish to link
             this identity to a different account, you will need to disconnect it from this account first.
         </GAlert>
-        <header>
-            <GAlert dismissible fade variant="warning" :show="errorMessage !== null" @dismissed="errorMessage = null">{{
-                errorMessage
-            }}</GAlert>
-
-            <hgroup class="external-id-title">
-                <h1 class="h-lg">Manage External Identities</h1>
-            </hgroup>
-
-            <p>
-                Users with existing Galaxy user accounts (e.g., via Galaxy username and password) can associate their
-                account with their 3rd party identities. For instance, if a user associates their Galaxy account with
-                their Google account, then they can log in to Galaxy either using their Galaxy username and password, or
-                their Google account. Whichever method they use they will be assuming same Galaxy user account, hence
-                having access to the same histories, workflows, datasets, libraries, etc.
-            </p>
-
-            <p>
-                See more information, including a list of supported identity providers,
-                <a href="https://galaxyproject.org/authnz/use/oidc/">here</a>.
-            </p>
-        </header>
-
-        <div v-if="items.length" class="external-subheading">
-            <h2 class="h-md">Connected External Identities</h2>
-            <GButton
-                v-for="item in items"
-                :key="item.email"
-                aria-label="Disconnect External Identity"
-                title="Disconnect External Identity"
-                class="d-block mt-3"
-                @click="onDisconnect(item)">
-                Disconnect {{ capitalizeAsTitle(item.provider_label) }} -
-                {{ item.email }}
-            </GButton>
-
-            <GAlert dismissible fade variant="warning" :show="errorMessage !== null" @dismissed="errorMessage = null">{{
-                errorMessage
-            }}</GAlert>
-        </div>
-
-        <div v-if="enable_oidc" class="external-subheading">
-            <h2 class="h-md">Connect Other External Identities</h2>
-            <hr class="my-4" />
-            <ExternalLogin />
+        <GAlert dismissible fade variant="warning" :show="errorMessage !== null" @dismissed="errorMessage = null">{{
+            errorMessage
+        }}</GAlert>
+        <BreadcrumbHeading :items="breadcrumbItems" />
+        <p>
+            <span v-localize>
+                Link another login to your Galaxy account, so you can log in with either one and reach the same
+                histories, workflows and datasets.
+            </span>
+            <a v-localize href="https://galaxyproject.org/authnz/use/oidc/">Learn more</a>
+        </p>
+        <div v-if="loaded" class="external-id-list">
+            <GCard
+                v-for="provider in providers"
+                :id="`external-id-${provider.idp}`"
+                :key="provider.idp"
+                :title="provider.name"
+                :title-badges="provider.badges"
+                :primary-actions="provider.actions">
+                <template v-slot:title>
+                    <Heading h2 bold inline size="sm">{{ provider.name }}</Heading>
+                </template>
+                <template v-slot:description>
+                    <p v-for="item in provider.linked" :key="item.id" class="mb-1">
+                        <span v-localize>Linked as</span> <b>{{ item.email }}</b>
+                        <GButton
+                            size="small"
+                            outline
+                            class="ml-2"
+                            :aria-label="`${localize('Disconnect')} ${provider.name}: ${item.email}`"
+                            @click="onDisconnect(item)">
+                            {{ localize("Disconnect") }}
+                        </GButton>
+                    </p>
+                    <p v-if="!provider.linked.length" v-localize class="mb-0 text-muted">Not linked</p>
+                </template>
+            </GCard>
+            <ExternalLogin v-if="cilogonConfigured" class="mt-3" :exclude-idps="Object.keys(oidcIdps)" />
         </div>
     </section>
 </template>
 
 <script>
+import { faLink } from "@fortawesome/free-solid-svg-icons";
 import purify from "dompurify";
 
 import { getGalaxyInstance } from "@/app";
 import { useConfirmDialog } from "@/composables/confirmDialog";
 import { Toast } from "@/composables/toast";
+import localize from "@/utils/localization";
 import { userLogout } from "@/utils/logout";
+import { errorMessageAsString } from "@/utils/simple-error";
 import { capitalizeFirstLetter } from "@/utils/strings";
 
+import { getFilteredOIDCIdps, getNeedShowCilogonInstitutionList, submitOIDCLogon } from "./ExternalIDHelper";
 import svc from "./service";
 
 import GAlert from "@/components/BaseComponents/GAlert.vue";
 import GButton from "@/components/BaseComponents/GButton.vue";
+import BreadcrumbHeading from "@/components/Common/BreadcrumbHeading.vue";
+import GCard from "@/components/Common/GCard.vue";
+import Heading from "@/components/Common/Heading.vue";
 import ExternalLogin from "@/components/User/ExternalIdentities/ExternalLogin.vue";
 
 export default {
     components: {
+        BreadcrumbHeading,
         ExternalLogin,
         GAlert,
         GButton,
+        GCard,
+        Heading,
     },
     setup() {
         const { confirm } = useConfirmDialog();
@@ -91,13 +94,53 @@ export default {
             items: [],
             showHelp: true,
             loading: false,
+            loaded: false,
             doomedItem: null,
             errorMessage: null,
-            enable_oidc: galaxy.config.enable_oidc,
+            linking: false,
+            oidcConfig: galaxy.config.oidc || {},
+            breadcrumbItems: [{ title: "User Preferences", to: "/user" }, { title: "Manage External Identities" }],
             userEmail: galaxy.user.get("email"),
         };
     },
     computed: {
+        oidcIdps() {
+            return getFilteredOIDCIdps(this.oidcConfig);
+        },
+        cilogonConfigured() {
+            return getNeedShowCilogonInstitutionList(this.oidcConfig);
+        },
+        /** One entry per login provider: those configured here, then any other the user has linked. */
+        providers() {
+            const names = [...Object.keys(this.oidcIdps)];
+            this.items.forEach((item) => {
+                if (!names.includes(item.provider)) {
+                    names.push(item.provider);
+                }
+            });
+            return names.map((idp) => {
+                const linked = this.items.filter((item) => item.provider === idp);
+                const canLink = idp in this.oidcIdps;
+                const name = this.providerName(idp);
+                const link = {
+                    id: `link-${idp}`,
+                    label: "Link",
+                    title: "Link a login from this provider to your Galaxy account",
+                    icon: faLink,
+                    disabled: this.linking,
+                    handler: () => this.onLink(idp),
+                };
+                return {
+                    idp,
+                    name,
+                    linked,
+                    badges: linked.length
+                        ? [{ id: `linked-${idp}`, label: "Linked", title: "Linked", variant: "success" }]
+                        : [],
+                    actions: canLink && !linked.length ? [link] : [],
+                };
+            });
+        },
         connectExternal() {
             var urlParams = new URLSearchParams(window.location.search);
             return urlParams.has("connect_external") && urlParams.get("connect_external") == "true";
@@ -132,14 +175,32 @@ export default {
         Toast.success(notificationMessage);
     },
     methods: {
-        capitalizeAsTitle(str) {
-            return capitalizeFirstLetter(str);
+        localize,
+        providerName(idp) {
+            const config = this.oidcIdps[idp] || {};
+            const linked = this.items.find((item) => item.provider === idp);
+            return capitalizeFirstLetter(config.label || config.custom_button_text || linked?.provider_label || idp);
+        },
+        async onLink(idp) {
+            this.linking = true;
+            try {
+                const redirect = new URLSearchParams(window.location.search).get("redirect");
+                const redirectUri = await submitOIDCLogon(idp, redirect);
+                if (redirectUri) {
+                    window.location.href = redirectUri;
+                }
+            } catch (e) {
+                this.errorMessage = errorMessageAsString(e, "Unable to link this login.");
+            } finally {
+                this.linking = false;
+            }
         },
         loadIdentities() {
             this.loading = true;
             svc.getIdentityProviders()
                 .then((results) => {
                     this.items = results;
+                    this.loaded = true;
                 })
                 .catch(this.setError("Unable to load connected external identities."))
                 .finally(() => (this.loading = false));
@@ -226,24 +287,10 @@ export default {
 </script>
 
 <style lang="scss">
-@import "@/style/scss/mixins";
-
-// General Layout
-
-.external-id {
-    // header sticks, bottom part scrolls
-    @include scrollingListLayout("header", ".scroll-container");
-
-    // title left, icons right
-    .external-id-title {
-        display: flex;
-        flex-direction: row;
-        justify-content: space-between;
-        align-items: center;
-    }
-    .external-subheading {
-        margin-top: 1rem;
-    }
+.external-id-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
 }
 
 // Transitions
