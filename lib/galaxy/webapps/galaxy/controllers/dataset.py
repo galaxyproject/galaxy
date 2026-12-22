@@ -33,7 +33,6 @@ from galaxy.managers.histories import HistoryManager
 from galaxy.model import (
     Dataset,
     HistoryDatasetAssociation,
-    Job,
 )
 from galaxy.model.db.role import get_private_role_user_emails_dict
 from galaxy.model.item_attrs import (
@@ -459,27 +458,18 @@ class DatasetInterface(BaseUIController, UsesAnnotations, UsesItemRatings, UsesE
             raise MessageException(f"Invalid operation identifier ({operation}).")
         return {"status": status, "message": sanitize_text(message)}
 
-    @classmethod
-    def _is_being_uploaded(cls, data: HistoryDatasetAssociation) -> bool:
-        # The legacy upload tool sets the name of its outputs when it finishes, overwriting any edit.
-        if data.state == Dataset.states.UPLOAD:
-            return True
-        job = cls._unfinished_creating_job(data)
-        return bool(job and job.tool_id == "upload1")
+    @staticmethod
+    def _is_being_uploaded(data: HistoryDatasetAssociation) -> bool:
+        return bool(data.state == Dataset.states.UPLOAD)
 
     @staticmethod
-    def _unfinished_creating_job(data: HistoryDatasetAssociation) -> Job | None:
-        """Return the job creating the dataset's file if it may still write the dataset, e.g. a stopped upload."""
+    def _is_info_locked(data: HistoryDatasetAssociation) -> bool:
+        """Return whether the dataset's job may still set its info, e.g. with why it was paused or its output."""
         # A discarded dataset's job is being deleted and won't write it.
         if data.state == Dataset.states.DISCARDED:
-            return None
+            return False
         job = data.dataset.job if data.dataset else None
-        return job if job and job.locks_metadata() else None
-
-    @classmethod
-    def _is_info_locked(cls, data: HistoryDatasetAssociation) -> bool:
-        """Return whether the dataset's job may still set its info, e.g. with why it was paused or its output."""
-        return cls._unfinished_creating_job(data) is not None
+        return bool(job and job.locks_metadata())
 
     @staticmethod
     def _is_metadata_locked(data: HistoryDatasetAssociation) -> bool:
