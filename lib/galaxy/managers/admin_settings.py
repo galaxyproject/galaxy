@@ -192,6 +192,8 @@ class AdminSettingsManager:
             if value is not None and not schema.accepts(key, value):
                 raise RequestParameterInvalidException(f"'{value}' is not a valid value for '{key}'.")
         self._store.update(schema.id, payload.values)
+        if payload.values:
+            log.info("Admin panel settings of '%s' changed: %s", schema.id, payload.values)
         return self.get_form(extension_id, item_id)
 
     def _schema(self, extension_id: str, item_id: str) -> AdminSettingsSchema:
