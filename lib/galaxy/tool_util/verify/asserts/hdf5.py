@@ -18,6 +18,15 @@ Value = Annotated[str, AssertionParameter("Expected value of HDF5 attribute to c
 Keys = Annotated[str, AssertionParameter("HDF5 attributes to check value of as a comma-separated string.")]
 
 
+# AnnData >= 0.14 can store the members of a mapping or dataframe under positional keys
+# and their actual names in a dataset next to them:
+# (encoding-type, encoding-version) -> (prefix of the positional keys, dataset with the names)
+ANNDATA_INDEXED_ENCODINGS = {
+    ("dict", "0.2.0"): ("item", "keys"),
+    ("dataframe", "0.3.0"): ("column", "columns"),
+}
+
+
 def _assert_h5py():
     if h5py is None:
         raise Exception(IMPORT_MISSING_MESSAGE)
@@ -41,18 +50,34 @@ def assert_has_h5_attribute(output_bytes: OutputBytes, key: Key, value: Value) -
 
 # TODO the function actually queries groups. so the function and argument name are misleading
 def assert_has_h5_keys(output_bytes: OutputBytes, keys: Keys) -> None:
-    """Asserts the specified HDF5 output has the given keys."""
+    """Asserts the specified HDF5 output has the given keys.
+
+    Columns and items of H5AD files that were written with the indexed layout of AnnData 0.14
+    can be given by their name, e.g. ``obs/cell_type`` for ``obs/column_1``.
+    """
     _assert_h5py()
     h5_keys = sorted([k.strip() for k in keys.strip().split(",")])
     output_temp = io.BytesIO(output_bytes)
     local_keys = []
+    # HDF5 path -> path made of the actual names, for everything below an indexed AnnData group
+    named_paths: dict[str, str] = {}
 
-    def append_keys(key):
+    def append_keys(key, obj):
         local_keys.append(key)
-        return None
+        parent, _, name = key.rpartition("/")
+        if key not in named_paths and parent in named_paths:
+            named_paths[key] = f"{named_paths[parent]}/{name}"
+        named_path = named_paths.get(key, key)
+        if named_path != key:
+            local_keys.append(named_path)
+        encoding = (obj.attrs.get("encoding-type"), obj.attrs.get("encoding-version"))
+        if encoding in ANNDATA_INDEXED_ENCODINGS:
+            prefix, names = ANNDATA_INDEXED_ENCODINGS[encoding]
+            for i, member in enumerate(obj[names].asstr()[()]):
+                named_paths[f"{key}/{prefix}_{i}"] = f"{named_path}/{member}"
 
     with h5py.File(output_temp, "r", locking=False) as f:
-        f.visit(append_keys)
+        f.visititems(append_keys)
         missing = 0
         for key in h5_keys:
             if key not in local_keys:

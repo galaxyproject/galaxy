@@ -3326,6 +3326,9 @@ $attribute_list::5]]></xs:documentation>
         <xs:annotation>
           <xs:documentation xml:lang="en"><![CDATA[Asserts the specified HDF5 output has the given keys.
 
+Columns and items of H5AD files that were written with the indexed layout of AnnData 0.14
+can be given by their name, e.g. ``obs/cell_type`` for ``obs/column_1``.
+
 $attribute_list::5]]></xs:documentation>
         </xs:annotation>
         <xs:complexType>

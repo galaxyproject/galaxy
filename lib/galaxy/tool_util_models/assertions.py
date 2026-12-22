@@ -2323,7 +2323,10 @@ class base_has_h5_keys_model_relaxed(AssertionModel):
 
 
 class has_h5_keys_model(base_has_h5_keys_model):
-    r"""Asserts the specified HDF5 output has the given keys."""
+    r"""Asserts the specified HDF5 output has the given keys.
+
+    Columns and items of H5AD files that were written with the indexed layout of AnnData 0.14
+    can be given by their name, e.g. ``obs/cell_type`` for ``obs/column_1``."""
 
     model_config = ConfigDict(extra="forbid", title="Assert Has H5 Keys")
     that: Literal["has_h5_keys"] = Field("has_h5_keys", title="That")
@@ -2337,7 +2340,10 @@ class has_h5_keys_model_nested(AssertionModel):
 
 
 class has_h5_keys_model_relaxed(base_has_h5_keys_model_relaxed):
-    r"""Asserts the specified HDF5 output has the given keys."""
+    r"""Asserts the specified HDF5 output has the given keys.
+
+    Columns and items of H5AD files that were written with the indexed layout of AnnData 0.14
+    can be given by their name, e.g. ``obs/cell_type`` for ``obs/column_1``."""
 
     model_config = ConfigDict(extra="forbid", title="Assert Has H5 Keys (Relaxed)")
     that: Literal["has_h5_keys"] = Field("has_h5_keys", title="That")
