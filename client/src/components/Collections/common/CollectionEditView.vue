@@ -6,7 +6,7 @@ import { storeToRefs } from "pinia";
 import { computed, ref, watch } from "vue";
 
 import { GalaxyApi } from "@/api";
-import { NON_TERMINAL_DATASET_STATES } from "@/api/datasets";
+import { DatasetStateSummary } from "@/components/History/Content/Collection/DatasetStateSummary";
 import { updateContentFields } from "@/components/History/model/queries";
 import { DatatypesProvider, DbKeyProvider, SuitableConvertersProvider } from "@/components/providers";
 import { useConfig } from "@/composables/config";
@@ -42,23 +42,20 @@ const { currentHistoryId } = storeToRefs(historyStore);
 
 const { collection, collectionLoadError, collectionStore } = useDetailedCollection(props);
 
-// Changing the database/build or datatype rewrites the datasets' metadata, so it waits for the jobs creating them,
-// including paused ones. The name belongs to the collection only and can always be changed.
-const UNFINISHED_DATASET_STATES = [...NON_TERMINAL_DATASET_STATES, "paused"];
 const UNFINISHED_JOBS_MESSAGE =
     "The datasets of this collection are still being created. This can be changed once their jobs finish.";
 
 // The history keeps the stored collection up to date while its jobs run; the details are fetched again meanwhile.
 const storedCollection = computed(() => collectionStore.getCollection(props.collectionId));
+
+// Changing the database/build or datatype rewrites the datasets' metadata, so it waits for the jobs creating them,
+// including paused ones. The name belongs to the collection only and can always be changed.
 const jobsUnfinished = computed(() => {
     if (!storedCollection.value) {
         return false;
     }
-    if (storedCollection.value.populated_state === "new") {
-        return true;
-    }
-    const datasetStates: Record<string, number> = storedCollection.value.elements_states ?? {};
-    return UNFINISHED_DATASET_STATES.some((state) => (datasetStates[state] ?? 0) > 0);
+    const datasetStates = new DatasetStateSummary(storedCollection.value);
+    return datasetStates.populated_state === "new" || !datasetStates.isTerminal || datasetStates.get("paused") > 0;
 });
 
 // Attributes and converters loaded while the jobs ran describe unfinished datasets, so they load again once the
