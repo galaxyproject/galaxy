@@ -262,7 +262,7 @@ class AuthnzManager:
         # None, if no allowed idp list is set, and a list of EntityIDs if configured (in oidc_backend)
         return self.allowed_idps
 
-    def _unify_provider_name(self, provider: str) -> str | None:
+    def unify_provider_name(self, provider: str) -> str | None:
         if provider.lower() in self.oidc_backends_config:
             return provider.lower()
         for k, v in BACKENDS_NAME.items():
@@ -271,7 +271,7 @@ class AuthnzManager:
         return None
 
     def _get_authnz_backend(self, provider: str, idphint: str | None = None) -> tuple[bool, str, PSAAuthnz | None]:
-        unified_provider_name = self._unify_provider_name(provider)
+        unified_provider_name = self.unify_provider_name(provider)
         if unified_provider_name is not None and unified_provider_name in self.oidc_backends_config:
             provider = unified_provider_name
             identity_provider_class = self._get_identity_provider_factory(self.oidc_backends_implementation[provider])
@@ -361,7 +361,7 @@ class AuthnzManager:
         for auth in user.social_auth or []:
             if auth.provider is None:
                 continue
-            provider = self._unify_provider_name(auth.provider)
+            provider = self.unify_provider_name(auth.provider)
             if provider is None:
                 continue
             config = self.oidc_backends_config.get(provider, None)
@@ -553,7 +553,7 @@ class AuthnzManager:
         """
         try:
             # check if logout is enabled for this idp and return false if not
-            unified_provider_name = self._unify_provider_name(provider)
+            unified_provider_name = self.unify_provider_name(provider)
             if self.oidc_backends_config[unified_provider_name]["enable_idp_logout"] is False:
                 return False, f"IDP logout is not enabled for {provider}", None
 

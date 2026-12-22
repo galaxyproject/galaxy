@@ -243,6 +243,12 @@ def test_label_exposed_to_client(mock_app, tmp_path):
     assert mock_app.config.oidc["google"]["label"] is None
 
 
+def test_unify_provider_name_maps_backend_names_to_configured_names(mock_app, tmp_path):
+    manager = _manager_for_backends(mock_app, tmp_path, GOOGLE_AND_KEYCLOAK)
+    assert manager.unify_provider_name("google-openidconnect") == "google"
+    assert manager.unify_provider_name("keycloak") == "keycloak"
+
+
 def test_psa_authnz_config(mock_app):
     """
     Test config values are set correctly in PSAAuthnz
