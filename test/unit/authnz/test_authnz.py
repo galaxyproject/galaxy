@@ -212,6 +212,37 @@ def test_parse_backend_config_bool_defaults(mock_app):
     assert parsed.get("require_session_refresh", False) is False
 
 
+def _manager_for_backends(mock_app, tmp_path, providers: str) -> AuthnzManager:
+    oidc_path = tmp_path / "oidc_config.xml"
+    oidc_path.write_text(OIDC_CONFIG_TEMPLATE.format(extra_properties=""))
+    backend_path = tmp_path / "oidc_backends_config.xml"
+    backend_path.write_text(f'<?xml version="1.0"?>\n<OIDC>{providers}</OIDC>\n')
+    mock_app.config.oidc = {}
+    return AuthnzManager(app=mock_app, oidc_config_file=str(oidc_path), oidc_backends_config_file=str(backend_path))
+
+
+GOOGLE_AND_KEYCLOAK = """
+    <provider name="google">
+        <client_id>galaxy</client_id>
+        <client_secret>secret</client_secret>
+        <redirect_uri>$galaxy_url/authnz/google/callback</redirect_uri>
+    </provider>
+    <provider name="keycloak">
+        <url>https://auth.example.org/realms/MyRealm/</url>
+        <client_id>galaxy-oidc</client_id>
+        <client_secret>secret</client_secret>
+        <redirect_uri>$galaxy_url/authnz/keycloak/callback</redirect_uri>
+        <label>Galaxy SSO</label>
+    </provider>
+"""
+
+
+def test_label_exposed_to_client(mock_app, tmp_path):
+    _manager_for_backends(mock_app, tmp_path, GOOGLE_AND_KEYCLOAK)
+    assert mock_app.config.oidc["keycloak"]["label"] == "Galaxy SSO"
+    assert mock_app.config.oidc["google"]["label"] is None
+
+
 def test_psa_authnz_config(mock_app):
     """
     Test config values are set correctly in PSAAuthnz

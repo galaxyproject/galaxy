@@ -152,6 +152,7 @@ class AuthnzManager:
                     self.app.config.oidc[idp] = {
                         "icon": self._get_idp_icon(idp),
                         "custom_button_text": self._get_idp_button_text(idp),
+                        "label": self.oidc_backends_config[idp].get("label"),
                     }
                 else:
                     raise exceptions.ConfigurationError("Unknown provider specified")
