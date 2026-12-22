@@ -2,7 +2,7 @@
 import { faBug, faChartBar, faEye, faFileAlt, faInfoCircle, faLaptop, faPen } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
 import { BNav, BNavItem } from "bootstrap-vue";
-import { computed, ref, watch } from "vue";
+import { computed, ref, watch, watchEffect } from "vue";
 
 import { useConfig } from "@/composables/config";
 import { usePersistentToggle } from "@/composables/persistentToggle";
@@ -124,6 +124,17 @@ watch(
     },
     { immediate: true },
 );
+
+// History updates replace the stored dataset with a summary, and the store then fetches its details again.
+// Show the loading message only for the first load, so the open tab, e.g. a form and its save message, stays.
+// Runs after the datatype watcher, and reads the dataset (which starts its fetch) before the loading state.
+const loadedDatasetId = ref<string | null>(null);
+watchEffect(() => {
+    if (dataset.value && !isLoading.value) {
+        loadedDatasetId.value = props.datasetId;
+    }
+});
+const isFirstLoad = computed(() => isLoading.value && loadedDatasetId.value !== props.datasetId);
 </script>
 
 <template>
@@ -136,7 +147,7 @@ watch(
             }}
         </p>
     </div>
-    <LoadingSpan v-else-if="isLoading || !dataset" message="Loading dataset details" />
+    <LoadingSpan v-else-if="!dataset || isFirstLoad" message="Loading dataset details" />
     <div v-else class="dataset-view d-flex flex-column">
         <header v-if="!displayOnly" :key="`dataset-header-${dataset.id}`" class="dataset-header flex-shrink-0">
             <div class="d-flex">
