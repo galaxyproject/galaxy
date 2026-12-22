@@ -313,6 +313,18 @@ class TestBackendInstantiation:
         assert backend.REFRESH_TOKEN_METHOD == "POST"
 
 
+class TestTokenLifetime:
+    def test_refresh_response_updates_stored_token_lifetime(self):
+        backend = KeycloakOpenIdConnect(MockStrategy(), redirect_uri="http://localhost/callback")
+        stored = {"refresh_token": "refresh", "expires_in": 300, "auth_time": 0}
+        response = {"access_token": "access", "expires_in": 600, "token_type": "Bearer"}
+
+        extra_data = backend.extra_data(None, "uid", response, stored, {})
+
+        assert extra_data["expires_in"] == 600
+        assert extra_data["auth_time"] > 0
+
+
 # Integration-style test to verify both backends work together
 class TestBackendCompatibility:
     """Test that both backends maintain API compatibility."""

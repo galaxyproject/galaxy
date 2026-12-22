@@ -32,8 +32,13 @@ from jwt import (
     InvalidIssuerError,
     InvalidSignatureError,
 )
+from requests import (
+    HTTPError,
+    Response,
+)
 from social_core.backends.base import BaseAuth
 from social_core.backends.open_id_connect import OpenIdConnectAuth
+from social_core.exceptions import AuthTokenError
 from social_core.pipeline.social_auth import social_user
 from social_core.utils import (
     module_member,
@@ -531,10 +536,11 @@ def make_mock_token(auth_time: int, expires: int, has_refresh_token: bool = True
     return token
 
 
-def make_mock_trans():
+def make_mock_trans(token=None):
     """Build a minimal trans mock with sa_session, request, and session."""
     trans = MagicMock()
     trans.sa_session = MagicMock()
+    trans.sa_session.get.return_value = token
     trans.request = MagicMock()
     trans.request.host = "https://galaxy.example.com"
     trans.session = {}
@@ -553,20 +559,26 @@ class TestPSAAuthnzRefresh:
     def test_refresh_returns_false_when_no_refresh_token(self, psa_authnz):
         auth_time = int(datetime.now().strftime("%s")) - 100
         token = make_mock_token(auth_time=auth_time, expires=3600, has_refresh_token=False)
-        assert psa_authnz.refresh(make_mock_trans(), token) is False
+        assert psa_authnz.refresh(make_mock_trans(token), token) is False
+
+    def test_refresh_skips_provider_when_refresh_token_is_none(self, psa_authnz):
+        token = make_mock_token(auth_time=0, expires=3600)
+        token.extra_data["refresh_token"] = None
+        assert psa_authnz.refresh(make_mock_trans(token), token) is False
+        token.refresh_token.assert_not_called()
 
     def test_refresh_returns_false_when_token_too_new(self, psa_authnz):
         """New token — no refresh needed."""
         auth_time = int(datetime.now().strftime("%s"))
         token = make_mock_token(auth_time=auth_time, expires=3600)
-        assert psa_authnz.refresh(make_mock_trans(), token) is False
+        assert psa_authnz.refresh(make_mock_trans(token), token) is False
 
     def test_refresh_called_when_token_past_half_lifetime(self, psa_authnz):
         expires = 3600
         auth_time = int(datetime.now().strftime("%s")) - expires  # issued expires seconds ago, so past half
         token = make_mock_token(auth_time=auth_time, expires=expires)
         with patch("galaxy.authnz.psa_authnz.on_the_fly_config"):
-            result = psa_authnz.refresh(make_mock_trans(), token)
+            result = psa_authnz.refresh(make_mock_trans(token), token)
         assert result is True
         token.refresh_token.assert_called_once()
 
@@ -577,9 +589,36 @@ class TestPSAAuthnzRefresh:
         auth_time = int(datetime.now().strftime("%s")) - 2 * expires
         token = make_mock_token(auth_time=auth_time, expires=expires)
         with patch("galaxy.authnz.psa_authnz.on_the_fly_config"):
-            result = psa_authnz.refresh(make_mock_trans(), token)
+            result = psa_authnz.refresh(make_mock_trans(token), token)
         assert result is True
         token.refresh_token.assert_called_once()
+
+    def test_refresh_requires_login_when_refresh_token_rejected(self, psa_authnz):
+        with pytest.raises(AuthTokenError):
+            refresh_with_token_endpoint_error(psa_authnz, 400, '{"error": "invalid_grant"}')
+
+    @pytest.mark.parametrize(
+        "status, body",
+        [
+            (503, '{"error": "temporarily_unavailable"}'),
+            (400, '{"error": "invalid_request"}'),
+            (400, "not json"),
+            (400, '["invalid_grant"]'),
+        ],
+    )
+    def test_refresh_reraises_other_token_endpoint_errors(self, psa_authnz, status, body):
+        with pytest.raises(HTTPError):
+            refresh_with_token_endpoint_error(psa_authnz, status, body)
+
+
+def refresh_with_token_endpoint_error(psa_authnz, status: int, body: str):
+    response = Response()
+    response.status_code = status
+    response._content = body.encode()
+    token = make_mock_token(auth_time=0, expires=3600)
+    token.refresh_token.side_effect = HTTPError(response=response)
+    with patch("galaxy.authnz.psa_authnz.on_the_fly_config"):
+        psa_authnz.refresh(make_mock_trans(token), token)
 
 
 @pytest.mark.parametrize(

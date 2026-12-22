@@ -15,13 +15,17 @@ from urllib.parse import (
 import jwt
 from jwt import InvalidTokenError
 from msal import ConfidentialClientApplication
+from requests import HTTPError
 from social_core.actions import (
     do_auth,
     do_complete,
     do_disconnect,
 )
 from social_core.backends.utils import get_backend
-from social_core.exceptions import AuthException
+from social_core.exceptions import (
+    AuthException,
+    AuthTokenError,
+)
 from social_core.pipeline.user import (
     create_user as social_create_user,
     get_username as social_core_get_username,
@@ -43,7 +47,10 @@ from social_core.utils import (
     setting_name,
 )
 from sqlalchemy import func
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import (
+    IntegrityError,
+    SQLAlchemyError,
+)
 from webob.multidict import MultiDict
 
 from galaxy import (
@@ -90,6 +97,17 @@ if TYPE_CHECKING:
     from galaxy.webapps.base.webapp import GalaxyWebTransaction
 
 log = logging.getLogger(__name__)
+
+
+def is_rejected_grant(response) -> bool:
+    """Whether the token endpoint definitively rejected the refresh token."""
+    if response is None or response.status_code != 400:
+        return False
+    try:
+        body = response.json()
+    except ValueError:
+        return False
+    return isinstance(body, dict) and body.get("error") == "invalid_grant"
 
 
 def locate_token_expiration(extra_data):
@@ -365,10 +383,17 @@ class PSAAuthnz(IdentityProvider):
         user_authnz_token.set_extra_data(extra_data)
 
     def refresh(self, trans: "GalaxyWebTransaction", user_authnz_token):
+        refreshed = False
+        if self._refresh_due(user_authnz_token):
+            on_the_fly_config(trans.sa_session)
+            refreshed = self._refresh_locked(trans, user_authnz_token)
+        return refreshed
+
+    def _refresh_due(self, user_authnz_token) -> bool:
         if (
             not user_authnz_token
             or not user_authnz_token.extra_data
-            or "refresh_token" not in user_authnz_token.extra_data
+            or not user_authnz_token.extra_data.get("refresh_token")
         ):
             return False
         # refresh tokens if they reached their half lifetime or are already expired
@@ -376,15 +401,43 @@ class PSAAuthnz(IdentityProvider):
         if not expires:
             log.debug("No `expires` or `expires_in` key found in token extra data, cannot refresh")
             return False
-        if int(user_authnz_token.extra_data["auth_time"]) + int(expires) / 2 <= int(time.time()):
-            on_the_fly_config(trans.sa_session)
-            if self.config["provider"] == "azure":
-                self.refresh_azure(user_authnz_token)
-            else:
-                strategy = Strategy(trans.request, trans.session, Storage, self.config)
+        return int(user_authnz_token.extra_data["auth_time"]) + int(expires) / 2 <= int(time.time())
+
+    def _refresh_locked(self, trans: "GalaxyWebTransaction", user_authnz_token) -> bool:
+        sa_session = trans.sa_session
+        try:
+            locked_token = sa_session.get(
+                UserAuthnzToken, user_authnz_token.id, with_for_update=True, populate_existing=True
+            )
+            refreshed = self._refresh_due(locked_token)
+            if refreshed:
+                try:
+                    self._refresh_provider_token(trans, locked_token)
+                except SQLAlchemyError:
+                    raise
+                except Exception:
+                    sa_session.commit()
+                    raise
+            sa_session.commit()
+        except SQLAlchemyError:
+            sa_session.rollback()
+            raise
+        return refreshed
+
+    def _refresh_provider_token(self, trans: "GalaxyWebTransaction", user_authnz_token):
+        if self.config["provider"] == "azure":
+            self.refresh_azure(user_authnz_token)
+        else:
+            strategy = Strategy(trans.request, trans.session, Storage, self.config)
+            try:
                 user_authnz_token.refresh_token(strategy)
-            return True
-        return False
+            except HTTPError as error:
+                if is_rejected_grant(error.response):
+                    raise AuthTokenError(
+                        user_authnz_token.get_backend_instance(strategy),
+                        "The identity provider rejected the refresh token",
+                    ) from error
+                raise
 
     def _try_to_locate_token_expiration(self, extra_data):
         return locate_token_expiration(extra_data)
