@@ -1,0 +1,12 @@
+# Settings that can be shown as a form in the Admin panel, by name.
+#
+# Each entry maps a name to the place a Galaxy component declares its settings,
+# written as package.module:ATTRIBUTE. A settings item of an Admin panel
+# extension (see admin_extensions_dir) refers to an entry by its name, which
+# must be the id of the settings declared there.
+#
+# To add or remove entries, copy this file to admin_settings_registry.yml in
+# the configuration directory. That file replaces this one, so keep the entries
+# below that are still wanted.
+
+gcp_batch: galaxy.jobs.runners.util.gcp_batch.admin_settings:ADMIN_SETTINGS

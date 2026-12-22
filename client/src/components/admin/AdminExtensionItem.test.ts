@@ -15,7 +15,7 @@ const EXTENSIONS: AdminExtension[] = [
         section: "AnVIL",
         items: [
             { id: "monitor", type: "link", title: "Cluster Monitor", url: "/monitor", target: "iframe" },
-            { id: "batch", type: "settings", title: "GCP Batch", provider: "galaxy.example:ADMIN_SETTINGS" },
+            { id: "batch", type: "settings", title: "GCP Batch", settings: "gcp_batch" },
         ],
     },
 ];

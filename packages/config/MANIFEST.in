@@ -16,6 +16,7 @@ include src/galaxy/config/sample/object_store_conf.xml.sample
 include src/galaxy/config/sample/data_manager_conf.xml.sample
 include src/galaxy/config/sample/auth_conf.xml.sample
 include src/galaxy/config/sample/agent_model_capabilities.yml.sample
+include src/galaxy/config/sample/admin_settings_registry.yml.sample
 include src/galaxy/config/sample/datatypes_conf.xml.sample
 include src/galaxy/config/sample/workflow_schedulers_conf.xml.sample
 include src/galaxy/config/sample/job_conf.xml.sample_basic
