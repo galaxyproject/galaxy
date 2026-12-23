@@ -23,7 +23,15 @@ On startup each process logs one line per collection it loaded:
 tool patches: loaded collection <name> <version> from /srv/galaxy/tool-patches
 ```
 
-A directory that isn't a valid collection is logged at error level (`tool patches: skipping collection ...`) and ignored, and Galaxy starts without it. When Galaxy can't read a single patch file, it logs an error naming the file and still loads the rest of the collection.
+Galaxy doesn't start when it can't read a listed collection: starting without it would leave every tool it protects unpatched. The error says which collection and why:
+
+```
+tool patches: can't read collection /srv/galaxy/tool-patches: <reason>. Fix it or remove it from tool_patch_paths.
+```
+
+The usual reasons are a wrong path, missing read permission, or a collection written for a later Galaxy (`unsupported format_version`). For that last one, upgrade Galaxy or go back to an earlier version of the collection.
+
+When Galaxy can't read a single patch file, it logs an error naming the file and still loads the rest of the collection.
 
 ### Tools Galaxy refuses to load
 

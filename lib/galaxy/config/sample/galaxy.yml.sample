@@ -963,9 +963,10 @@ galaxy:
   # that tool, and a tool whose supplying collection has no file that
   # applies to it loads unpatched. When Galaxy can't read the file that
   # would supply a tool's patch, and it may hold a security change, the
-  # tool doesn't load. Tool versions are unchanged. Patch state is
-  # reported to admins in the tool API; for a tool with a patch state it
-  # names the collection that supplied the patch and any it shadowed.
+  # tool doesn't load. When Galaxy can't read a listed collection, it
+  # doesn't start. Tool versions are unchanged. Patch state is reported
+  # to admins in the tool API; for a tool with a patch state it names
+  # the collection that supplied the patch and any it shadowed.
   # Collections are read once per process, so changes need a restart of
   # every Galaxy process (web, job handlers and Celery workers). The
   # Galaxy project publishes a collection of patches for Tool Shed tools

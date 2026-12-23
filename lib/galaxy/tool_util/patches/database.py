@@ -846,6 +846,9 @@ def load_tool_patch_database(
     """Load collections in order; ``builtin`` names the collection shipped with this package.
 
     The order decides which collection supplies a tool's patch: the first with a file for the tool's key.
+
+    Raises ``CollectionError`` when a collection can't be read. Going on without it would leave every tool it has a
+    security patch for usable and unprotected, so Galaxy doesn't start.
     """
     policy = PatchPolicy.model_validate({"reproducibility": reproducibility, "dependency_changes": dependency_changes})
     collections = []
@@ -853,9 +856,10 @@ def load_tool_patch_database(
         directory = BUILTIN_COLLECTION_DIR if path == BUILTIN else path
         try:
             collection = PatchCollection(directory)
-        except CollectionError as e:
-            log.error("tool patches: skipping collection %s: %s", path, e)
-            continue
+        except (CollectionError, OSError) as e:
+            raise CollectionError(
+                f"tool patches: can't read collection {path}: {e}. Fix it or remove it from tool_patch_paths."
+            ) from e
         log.info("tool patches: loaded collection %s %s from %s", collection.name, collection.version, directory)
         collections.append(collection)
     return ToolPatchDatabase(collections, policy=policy, galaxy_series=galaxy_series)

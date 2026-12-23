@@ -41,6 +41,7 @@ from galaxy.tool_util.patches import (
     checks as patch_checks,
     codes as patch_codes,
     collection as patch_collection,
+    CollectionError,
     database as patch_database,
     engine as patch_engine,
     load_tool_patch_database,
@@ -3674,7 +3675,7 @@ def test_needed_from_gate(tmp_path: Path, probe: XmlToolSource, series: Optional
 @pytest.mark.parametrize("series", ["26", "26.1.0", "dev"])
 def test_invalid_galaxy_series(tmp_path: Path, series: str) -> None:
     with pytest.raises(ValueError):
-        load_db(tmp_path, galaxy_series=series)
+        load_db(write_collection(tmp_path / "c", {}), galaxy_series=series)
 
 
 def test_mixed_file_evaluates_kinds_separately(tmp_path: Path, probe: XmlToolSource) -> None:
@@ -5265,18 +5266,40 @@ def test_walk_skips_exclusions_files(tmp_path: Path, caplog: pytest.LogCaptureFi
     assert collection.digest == plain.digest
 
 
-def test_unknown_collection_format_is_skipped(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
-    bad = write_collection(tmp_path / "bad", {LOCAL_PROBE: security_doc(QUOTE_LABEL)}, format_version=2)
+def collection_error(*roots: Path) -> str:
+    """Why the collections at ``roots`` don't load."""
+    with pytest.raises(CollectionError) as e:
+        load_db(*roots)
+    return str(e.value)
+
+
+def test_a_collection_that_cant_be_read_stops_the_others_from_loading(tmp_path: Path) -> None:
     good = write_collection(tmp_path / "good", {LOCAL_PROBE: security_doc(QUOTE_LABEL)}, name="good")
-    with caplog.at_level(logging.ERROR, logger="galaxy.tool_util.patches"):
-        db = load_db(bad, tmp_path / "missing", good)
-    assert [c.name for c in db.collections_summary().collections] == ["good"]
-    errors = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
-    assert len(errors) == 2 and "format_version" in errors[0]
+    missing = tmp_path / "missing"
+    line = f"tool patches: can't read collection {missing}: {missing} is not a directory."
+    # wherever it is listed
+    for roots in ((missing, good), (good, missing)):
+        assert collection_error(*roots) == f"{line} Fix it or remove it from tool_patch_paths."
 
 
-# collection.yml's format_version is read before the rest of the file: another version, or none, skips the collection
-# saying which version it found
+def test_a_collection_directory_without_read_permission_is_named(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = write_collection(tmp_path / "c", {LOCAL_PROBE: security_doc(QUOTE_LABEL)})
+    scandir = os.scandir
+
+    def denied(path: str) -> Any:
+        if str(path).endswith("_local"):
+            raise PermissionError(13, "Permission denied", path)
+        return scandir(path)
+
+    monkeypatch.setattr(os, "scandir", denied)
+    error = collection_error(root)
+    assert error.startswith(f"tool patches: can't read collection {root}: ") and "Permission denied" in error
+
+
+# collection.yml's format_version is read before the rest of the file: another version, or none, is reported as the
+# version it found
 @pytest.mark.parametrize(
     "metadata,found",
     [
@@ -5286,16 +5309,10 @@ def test_unknown_collection_format_is_skipped(tmp_path: Path, caplog: pytest.Log
         pytest.param(["name", "format_version"], "None", id="not_a_mapping"),
     ],
 )
-def test_an_unsupported_collection_format_version_is_named(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture, metadata: Any, found: str
-) -> None:
+def test_an_unsupported_collection_format_version_is_named(tmp_path: Path, metadata: Any, found: str) -> None:
     bad = write_collection(tmp_path / "bad", {LOCAL_PROBE: security_doc(QUOTE_LABEL)})
     (bad / "collection.yml").write_text(yaml.safe_dump(metadata))
-    with caplog.at_level(logging.ERROR, logger="galaxy.tool_util.patches"):
-        db = load_db(bad)
-    assert db.collections_summary().collections == []
-    (error,) = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
-    assert error == f"tool patches: skipping collection {bad}: unsupported format_version {found} (this Galaxy reads 1)"
+    assert f"collection {bad}: unsupported format_version {found} (this Galaxy reads 1)." in collection_error(bad)
 
 
 # a null format_version is a null on a required key like name's, not a version this Galaxy doesn't read
@@ -5308,16 +5325,11 @@ def test_an_unsupported_collection_format_version_is_named(
         pytest.param({"name": NULL_REQUIRED_MESSAGE, "format_version": NULL_REQUIRED_MESSAGE}, id="name_and_format"),
     ],
 )
-def test_a_null_collection_key_skips_the_collection(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture, nulls: Dict[str, str]
-) -> None:
+def test_a_null_collection_key_is_named(tmp_path: Path, nulls: Dict[str, str]) -> None:
     extra: Dict[str, Any] = dict.fromkeys(nulls)
     bad = write_collection(tmp_path / "bad", {LOCAL_PROBE: security_doc(QUOTE_LABEL)}, extra=extra)
-    with caplog.at_level(logging.ERROR, logger="galaxy.tool_util.patches"):
-        db = load_db(bad)
-    assert db.collections_summary().collections == []
-    (error,) = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
-    assert error.startswith(f"tool patches: skipping collection {bad}: invalid collection.yml: ")
+    error = collection_error(bad)
+    assert error.startswith(f"tool patches: can't read collection {bad}: invalid collection.yml: ")
     assert error.count("[type=") == len(nulls)
     for key, message in nulls.items():
         assert f"\n{key}\n  {message} [type=null_value" in error
@@ -5335,26 +5347,16 @@ def test_a_collection_version_is_read_as_text(tmp_path: Path, version: Any, read
 
 
 @pytest.mark.parametrize("value", [True, 1.0, "1"])
-def test_a_collection_format_version_of_another_type_is_skipped(
-    tmp_path: Path, value: Any, caplog: pytest.LogCaptureFixture
-) -> None:
+def test_a_collection_format_version_of_another_type_is_refused(tmp_path: Path, value: Any) -> None:
     bad = write_collection(tmp_path / "bad", {LOCAL_PROBE: security_doc(QUOTE_LABEL)}, extra={"format_version": value})
-    with caplog.at_level(logging.ERROR, logger="galaxy.tool_util.patches"):
-        db = load_db(bad)
-    assert db.collections_summary().collections == []
-    (error,) = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
-    assert "format_version" in error
+    assert "format_version" in collection_error(bad)
 
 
-def test_collection_file_with_an_unhashable_key_is_skipped(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+def test_a_collection_file_with_an_unhashable_key_is_refused(tmp_path: Path) -> None:
     bad = write_collection(tmp_path / "bad", {LOCAL_PROBE: security_doc(QUOTE_LABEL)})
     with open(bad / "collection.yml", "a") as f:
         f.write("? [a]\n: b\n")
-    good = write_collection(tmp_path / "good", {LOCAL_PROBE: security_doc(QUOTE_LABEL)}, name="good")
-    with caplog.at_level(logging.ERROR, logger="galaxy.tool_util.patches"):
-        db = load_db(bad, good)
-    assert [c.name for c in db.collections_summary().collections] == ["good"]
-    (error,) = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
+    error = collection_error(bad)
     assert "can't read collection.yml" in error and "found unhashable key" in error
 
 
