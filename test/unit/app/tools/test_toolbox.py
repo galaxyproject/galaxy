@@ -466,11 +466,14 @@ class TestToolBox(BaseToolBoxTestCase):
         self.app.tool_patches = load_tool_patch_database([str(broken)])
         self.app.tool_cache.cleanup(self.app.tool_patches)
         # the parts of a reload that need more than this test's app
-        registry.load_datatype_converters = registry.load_external_metadata_tool = mock.Mock()
         self.app.config.tool_path = self.test_directory
-        with mock.patch.multiple(
+        stubbed_toolbox = mock.patch.multiple(
             queue_worker, ToolBox=lambda *args, **kwds: SimplifiedToolBox(self), load_lib_tools=mock.Mock()
-        ):
+        )
+        stubbed_registry = mock.patch.multiple(
+            registry, load_datatype_converters=mock.Mock(), load_external_metadata_tool=mock.Mock()
+        )
+        with stubbed_toolbox, stubbed_registry:
             queue_worker._get_new_toolbox(self.app)
 
         assert self.app.toolbox is not old_toolbox
