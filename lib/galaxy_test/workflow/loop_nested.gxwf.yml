@@ -1,0 +1,110 @@
+class: GalaxyWorkflow
+doc: |
+  A loop in a loop. The outer loop counts i2 up to 3; the inner loop starts at i1 again in every outer round
+  and counts up to i2. Each combination of output methods has its step.
+inputs:
+  i1: int
+  i2: int
+outputs:
+  last_of_last:
+    outputSource: last_of_last/o1
+  all_of_last:
+    outputSource: all_of_last/o1
+  last_of_all:
+    outputSource: last_of_all/o1
+  all_of_all:
+    outputSource: all_of_all/o1
+  inner_value_from:
+    outputSource: inner_value_from/o1
+steps:
+  last_of_last:
+    in: &in
+      i1: i1
+      i2: i2
+    when: $(inputs.i2 < 4)
+    loop: &count
+      i2:
+        valueFrom: $(inputs.i2 + 1)
+    run: &inner_last
+      class: GalaxyWorkflow
+      inputs:
+        i1: int
+        i2: int
+      outputs:
+        o1:
+          outputSource: inner/o1
+      steps:
+        inner:
+          in: *in
+          when: $(inputs.i1 <= inputs.i2)
+          loop:
+            i1: o1
+          run: &add_one
+            class: GalaxyWorkflow
+            inputs:
+              i1: int
+            outputs:
+              o1:
+                outputSource: add/sum
+            steps:
+              add:
+                tool_id: expression_add_int
+                in:
+                  a: i1
+  all_of_last:
+    in: *in
+    when: $(inputs.i2 < 4)
+    loop: *count
+    outputMethod: all_iterations
+    run: *inner_last
+  last_of_all:
+    in: *in
+    when: $(inputs.i2 < 4)
+    loop: *count
+    run: &inner_all
+      class: GalaxyWorkflow
+      inputs:
+        i1: int
+        i2: int
+      outputs:
+        o1:
+          outputSource: inner/o1
+      steps:
+        inner:
+          in: *in
+          when: $(inputs.i1 <= inputs.i2)
+          loop:
+            i1: o1
+          outputMethod: all_iterations
+          run: *add_one
+  all_of_all:
+    in: *in
+    when: $(inputs.i2 < 4)
+    loop: *count
+    outputMethod: all_iterations
+    run: *inner_all
+  inner_value_from:
+    doc: The valueFrom of the inner step's input is evaluated once in every outer round.
+    in: *in
+    when: $(inputs.i2 < 4)
+    loop: *count
+    outputMethod: all_iterations
+    run:
+      class: GalaxyWorkflow
+      inputs:
+        i1: int
+        i2: int
+      outputs:
+        o1:
+          outputSource: inner/o1
+      steps:
+        inner:
+          in:
+            i1:
+              source: i1
+              valueFrom: $(inputs.i2 * 10)
+            i2: i2
+          when: $(inputs.i1 < inputs.i2 * 10 + 2)
+          loop:
+            i1: o1
+          run: *add_one

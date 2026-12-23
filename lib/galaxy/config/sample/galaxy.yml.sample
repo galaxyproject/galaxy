@@ -2532,6 +2532,18 @@ galaxy:
   # disable any such maximum.
   #maximum_workflow_jobs_per_scheduling_iteration: 1000
 
+  # Enable loops on workflow subworkflow steps (beta). A loop runs the
+  # subworkflow again and again, feeding outputs of one iteration into
+  # inputs of the next, until the step's ``when`` expression is false.
+  # With this option off, saving or running a workflow that contains a
+  # loop is refused.
+  #enable_beta_workflow_loop: false
+
+  # The maximum number of iterations of one workflow loop step. An
+  # invocation whose loop would need more iterations fails. Only used if
+  # ``enable_beta_workflow_loop`` is set.
+  #workflow_loop_max_iterations: 64
+
   # Maximum number of datasets to create before flushing created
   # datasets to database. This affects tools that create many output
   # datasets. Higher values will lead to fewer database flushes and
@@ -2593,7 +2605,12 @@ galaxy:
   # Advanced: set this to a full command prefix to use a custom jail
   # (e.g. a specific bwrap invocation, nsjail, or firejail). The value
   # is tokenized and used verbatim on all platforms, with the configured
-  # Python interpreter and worker script appended.
+  # Python interpreter and worker script appended. A workflow loop uses
+  # one worker for many expressions, until the workflow is scheduled or
+  # the worker wasn't used for about a minute: the command must pass
+  # stdin and stdout on as they come, and what it limits per process,
+  # such as CPU time, is shared by these expressions. Each workflow
+  # handler keeps up to four of these workers.
   #expression_evaluation_isolation_command: ''
 
   # Enables and disables OpenID Connect (OIDC) support.

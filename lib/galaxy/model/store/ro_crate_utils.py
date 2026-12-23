@@ -248,8 +248,10 @@ class WorkflowRunCrateProfileBuilder:
         workflows_directory = self.model_store.workflows_directory
 
         if os.path.exists(workflows_directory):
+            # The directory also holds the workflows of exported subworkflow invocations.
+            workflow_key = self.model_store.exported_key(self.workflow)
             for filename in os.listdir(workflows_directory):
-                is_main_wf = filename.endswith(".gxwf.yml")
+                is_main_wf = filename == f"{workflow_key}.gxwf.yml"
                 is_computational_wf = not filename.endswith(".cwl")
                 workflow_cls = ComputationalWorkflow if is_computational_wf else WorkflowDescription
                 lang = "galaxy" if not filename.endswith(".cwl") else "cwl"
@@ -263,7 +265,7 @@ class WorkflowRunCrateProfileBuilder:
                     lang=lang,
                 )
                 self.workflow_entities[wf.id] = wf
-                if lang == "cwl":
+                if filename == f"{workflow_key}.abstract.cwl":
                     cwl_wf = wf
 
             crate.license = self.workflow.license or ""

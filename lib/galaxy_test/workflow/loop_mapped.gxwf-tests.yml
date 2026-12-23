@@ -1,0 +1,106 @@
+- doc: a runs two rounds of the first loop, b one and c none.
+  job:
+    i1:
+      class: Collection
+      collection_type: list
+      elements:
+        - {class: File, identifier: a, contents: "1", filetype: expression.json}
+        - {class: File, identifier: b, contents: "2", filetype: expression.json}
+        - {class: File, identifier: c, contents: "8", filetype: expression.json}
+    i2: 3
+  outputs:
+    last:
+      class: Collection
+      collection_type: list
+      element_count: 3
+      elements:
+        a: {asserts: [{that: has_line, line: "7"}]}
+        b: {asserts: [{that: has_line, line: "5"}]}
+        c: {asserts: [{that: has_line, line: "null"}]}
+    all:
+      class: Collection
+      collection_type: list:list
+      element_count: 3
+      elements:
+        a:
+          class: Collection
+          count: 2
+          elements:
+            "0": {asserts: [{that: has_line, line: "4"}]}
+            "1": {asserts: [{that: has_line, line: "7"}]}
+        b:
+          class: Collection
+          count: 1
+          elements:
+            "0": {asserts: [{that: has_line, line: "5"}]}
+        c:
+          class: Collection
+          count: 0
+          elements: {}
+    step_value_from:
+      class: Collection
+      collection_type: list
+      elements:
+        # from 10, 20 and 80
+        a: {asserts: [{that: has_line, line: "34"}]}
+        b: {asserts: [{that: has_line, line: "32"}]}
+        c: {asserts: [{that: has_line, line: "null"}]}
+    loop_value_from:
+      class: Collection
+      collection_type: list
+      elements:
+        # i1 is 1, 3, 7 for a, 2, 5, 11 for b and 8 for c
+        a: {asserts: [{that: has_line, line: "10"}]}
+        b: {asserts: [{that: has_line, line: "14"}]}
+        c: {asserts: [{that: has_line, line: "11"}]}
+    subworkflow:
+      class: Collection
+      collection_type: list
+      elements:
+        a: {asserts: [{that: has_line, line: "5"}]}
+        b: {asserts: [{that: has_line, line: "6"}]}
+        c: {asserts: [{that: has_line, line: "null"}]}
+    nested:
+      class: Collection
+      collection_type: list
+      element_count: 3
+      elements:
+        # two outer rounds: up to 9 in steps of 3, then up to 18 in steps of 6
+        a: {asserts: [{that: has_line, line: "22"}]}
+        b: {asserts: [{that: has_line, line: "23"}]}
+        c: {asserts: [{that: has_line, line: "23"}]}
+    nested_all:
+      class: Collection
+      collection_type: list:list
+      element_count: 3
+      elements:
+        a:
+          class: Collection
+          count: 2
+          elements:
+            "0": {asserts: [{that: has_line, line: "10"}]}
+            "1": {asserts: [{that: has_line, line: "22"}]}
+        b:
+          class: Collection
+          count: 2
+          elements:
+            "0": {asserts: [{that: has_line, line: "11"}]}
+            "1": {asserts: [{that: has_line, line: "23"}]}
+        c:
+          class: Collection
+          count: 2
+          elements:
+            "0": {asserts: [{that: has_line, line: "11"}]}
+            "1": {asserts: [{that: has_line, line: "23"}]}
+- doc: No elements, no rounds.
+  job:
+    i1:
+      class: Collection
+      collection_type: list
+      elements: []
+    i2: 3
+  outputs:
+    last: {class: Collection, collection_type: list, element_count: 0}
+    all: {class: Collection, collection_type: list:list, element_count: 0}
+    subworkflow: {class: Collection, collection_type: list, element_count: 0}
+    nested: {class: Collection, collection_type: list, element_count: 0}

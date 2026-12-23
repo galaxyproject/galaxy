@@ -1,0 +1,60 @@
+class: GalaxyWorkflow
+doc: |
+  A loop in a subworkflow that is mapped over, on the element and on an input that all elements share.
+inputs:
+  numbers:
+    type: collection
+    collection_type: list
+  start: int
+outputs:
+  after:
+    outputSource: sub/after
+  shared:
+    outputSource: sub/shared
+steps:
+  sub:
+    in:
+      number: numbers
+      start: start
+    run:
+      class: GalaxyWorkflow
+      inputs:
+        number: int
+        start: int
+      outputs:
+        after:
+          outputSource: after/sum
+        shared:
+          outputSource: shared/o1
+      steps:
+        loop:
+          in:
+            i1: number
+          when: $(inputs.i1 < 5)
+          loop:
+            i1: o1
+          run: &add_one
+            class: GalaxyWorkflow
+            inputs:
+              i1: int
+            outputs:
+              o1:
+                outputSource: add/sum
+            steps:
+              add:
+                tool_id: expression_add_int
+                in:
+                  a: i1
+        after:
+          tool_id: expression_add_int
+          state:
+            b: 100
+          in:
+            a: loop/o1
+        shared:
+          in:
+            i1: start
+          when: $(inputs.i1 < 3)
+          loop:
+            i1: o1
+          run: *add_one

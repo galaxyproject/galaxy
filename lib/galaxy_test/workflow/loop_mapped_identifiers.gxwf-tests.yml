@@ -1,0 +1,76 @@
+- doc: Two rounds for each of two elements.
+  job:
+    files:
+      class: Collection
+      collection_type: list
+      elements:
+        - {class: File, identifier: a, contents: "x\n"}
+        - {class: File, identifier: b, contents: "x\n"}
+    shared:
+      class: File
+      name: everyone
+      contents: "x\n"
+    lists:
+      class: Collection
+      collection_type: list:list
+      elements:
+        - class: Collection
+          identifier: a
+          elements:
+            - {class: File, identifier: x, contents: "ax\n"}
+            - {class: File, identifier: y, contents: "ay\n"}
+        - class: Collection
+          identifier: b
+          elements:
+            - {class: File, identifier: x, contents: "bx\n"}
+  outputs:
+    name: &names
+      class: Collection
+      collection_type: list:list
+      element_count: 2
+      elements:
+        a:
+          class: Collection
+          count: 2
+          elements:
+            "0": {asserts: [{that: has_line, line: "identifier a"}]}
+            "1": {asserts: [{that: has_line, line: "identifier a"}]}
+        b:
+          class: Collection
+          count: 2
+          elements:
+            "0": {asserts: [{that: has_line, line: "identifier b"}]}
+            "1": {asserts: [{that: has_line, line: "identifier b"}]}
+    sub_name: *names
+    sub_next_name: *names
+    sub_shared_name:
+      class: Collection
+      collection_type: list:list
+      element_count: 2
+      elements:
+        a:
+          class: Collection
+          elements:
+            "0": {asserts: [{that: has_line, line: "identifier everyone"}]}
+            "1": {asserts: [{that: has_line, line: "identifier everyone"}]}
+        b:
+          class: Collection
+          elements:
+            "0": {asserts: [{that: has_line, line: "identifier everyone"}]}
+            "1": {asserts: [{that: has_line, line: "identifier everyone"}]}
+    inner_lists:
+      class: Collection
+      collection_type: list:list
+      element_count: 2
+      elements:
+        a:
+          class: Collection
+          count: 2
+          elements:
+            x: {asserts: [{that: has_line, line: ax}, {that: has_n_lines, n: 4}]}
+            y: {asserts: [{that: has_line, line: ay}, {that: has_n_lines, n: 4}]}
+        b:
+          class: Collection
+          count: 1
+          elements:
+            x: {asserts: [{that: has_line, line: bx}, {that: has_n_lines, n: 4}]}

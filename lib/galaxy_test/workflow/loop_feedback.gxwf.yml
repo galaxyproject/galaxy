@@ -1,0 +1,126 @@
+class: GalaxyWorkflow
+doc: |
+  The ways a loop gets the inputs of its next round, with the output of the last round as the output of the loop.
+inputs:
+  i1: int
+  i2: int
+  limit: int
+  go_on: boolean
+outputs:
+  one_input:
+    outputSource: one_input/o1
+  two_inputs:
+    outputSource: two_inputs/o1
+  value_from:
+    outputSource: value_from/o1
+  value_from_output:
+    outputSource: value_from_output/o1
+  boolean:
+    outputSource: boolean/o1
+  condition_input:
+    outputSource: condition_input/o1
+  picked:
+    outputSource: pick/integer_param
+steps:
+  one_input:
+    in:
+      i1: i1
+      i2: i2
+    when: $(inputs.i1 < 10)
+    loop:
+      i1: o1
+    run: &add
+      class: GalaxyWorkflow
+      inputs:
+        i1: int
+        i2:
+          type: int
+          optional: true
+          default: 1
+      outputs:
+        o1:
+          outputSource: add/sum
+        below_limit:
+          outputSource: add/below_limit
+      steps:
+        add:
+          tool_id: expression_add_int
+          in:
+            a: i1
+            b: i2
+  two_inputs:
+    in:
+      i1: i1
+      i2: i2
+    when: $(inputs.i1 < 10)
+    loop:
+      i1: o1
+      i2: o1
+    run: *add
+  value_from:
+    doc: The value is computed from the inputs of the round before, the output isn't fed back.
+    in:
+      i1: i1
+      i2: i2
+    when: $(inputs.i1 < 10)
+    loop:
+      i1:
+        valueFrom: $(inputs.i1 + 3 * inputs.i2)
+    run: *add
+  value_from_output:
+    in:
+      i1: i1
+    when: $(inputs.i1 < 10)
+    loop:
+      i1:
+        outputSource: o1
+        valueFrom: $(self * 2)
+    run: *add
+  boolean:
+    doc: The condition is a boolean the body computes, no JavaScript.
+    in:
+      i1: i1
+      go_on: go_on
+    when: $(inputs.go_on)
+    loop:
+      i1: o1
+      go_on:
+        outputSource: below_limit
+        default: false
+    run:
+      class: GalaxyWorkflow
+      inputs:
+        i1: int
+        go_on: boolean
+      outputs:
+        o1:
+          outputSource: add/sum
+        below_limit:
+          outputSource: add/below_limit
+      steps:
+        add:
+          tool_id: expression_add_int
+          in:
+            a: i1
+  condition_input:
+    doc: The condition reads an input that the subworkflow doesn't have.
+    in:
+      i1: i1
+      limit: limit
+    when: $(inputs.i1 < inputs.limit)
+    loop:
+      i1: o1
+    run: *add
+  pick:
+    tool_id: pick_value
+    state:
+      style_cond:
+        pick_style: first_or_default
+        type_cond:
+          param_type: integer
+          pick_from:
+          - value:
+              __class__: ConnectedValue
+          default_value: 42
+    in:
+      style_cond|type_cond|pick_from_0|value: one_input/o1

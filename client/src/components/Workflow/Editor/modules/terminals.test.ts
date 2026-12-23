@@ -560,6 +560,31 @@ describe("canAccept", () => {
             "Cannot connect an optional output to a non-optional input",
         );
     });
+    it("rejects conditional data -> required data", () => {
+        const step = stepStore.getStep(terminals["simple data"]!["out_file1"]!.stepId)!;
+        stepStore.updateStep({ ...step, when: "$(inputs.when)" });
+        const conditionalOut = rebuildTerminal(terminals["simple data"]!["out_file1"] as OutputTerminal);
+        const dataIn = terminals["simple data 2"]!["input"] as InputTerminal;
+        expect(dataIn.canAccept(conditionalOut).reason).toBe(
+            "Cannot connect an optional output to a non-optional input",
+        );
+    });
+    it("accepts loop data -> required data, until the loop is switched off and only its condition is left", () => {
+        const out = terminals["simple data"]!["out_file1"] as OutputTerminal;
+        const dataIn = terminals["simple data 2"]!["input"] as InputTerminal;
+        dataIn.connect(out);
+        const step = stepStore.getStep(out.stepId)!;
+
+        stepStore.updateStep({ ...step, when: "$(inputs.i1 < 10)", loop: { inputs: {} } });
+        expect(rebuildTerminal(out).getInvalidConnectedTerminals()).toHaveLength(0);
+        expect(Object.keys(connectionStore.invalidConnections)).toHaveLength(0);
+
+        stepStore.updateStep({ ...step, when: "$(inputs.i1 < 10)", loop: undefined });
+        expect(rebuildTerminal(out).getInvalidConnectedTerminals()).toHaveLength(1);
+        expect(Object.values(connectionStore.invalidConnections)).toEqual([
+            "Cannot connect an optional output to a non-optional input",
+        ]);
+    });
     it("rejects parameter to data connection", () => {
         const dataIn = terminals["simple data"]!["input"] as InputTerminal;
         // # type system would reject this, but test runtime too
@@ -654,11 +679,65 @@ describe("canAccept", () => {
         selectInputParam.connect(collectionOut);
         expect(selectInputParam.mapOver).toEqual({ collectionType: "list", isCollection: true, rank: 1 });
     });
+    it("accepts any single parameter on the port of a name in a loop condition, booleans only elsewhere", () => {
+        const stepId = terminals["multi data"]!["advanced|advanced_threshold"]!.stepId;
+        const gate = {
+            name: "limit",
+            label: "limit",
+            input_type: "parameter" as const,
+            type: "boolean" as const,
+            multiple: false,
+            optional: false,
+            extensions: [],
+        };
+        const loopGate = terminalFactory(
+            stepId,
+            { ...gate, acceptedTypes: ["boolean", "integer", "float", "text"] },
+            testDatatypesMapper,
+            useStores(),
+        ) as InputParameterTerminal;
+        const conditionGate = terminalFactory(stepId, gate, testDatatypesMapper, useStores()) as InputParameterTerminal;
+        const integerOut = terminals["integer parameter input"]!["output"] as OutputParameterTerminal;
+        const textOut = terminals["text parameter input"]!["output"] as OutputParameterTerminal;
+        const dataOut = terminals["data input"]!["output"] as OutputTerminal;
+        expect(loopGate.canAccept(integerOut).canAccept).toBe(true);
+        expect(loopGate.canAccept(textOut).canAccept).toBe(true);
+        expect(loopGate.canAccept(dataOut).canAccept).toBe(false);
+        expect(conditionGate.canAccept(integerOut).reason).toBe("Cannot attach a integer parameter to a boolean input");
+    });
     it("rejects data to parameter connection", () => {
         const dataOut = terminals["data input"]!["output"] as OutputTerminal;
         const integerInputParam = terminals["multi data"]!["advanced|advanced_threshold"] as InputParameterTerminal;
         expect(integerInputParam.canAccept(dataOut).canAccept).toBe(false);
         expect(integerInputParam.canAccept(dataOut).reason).toBe("Cannot attach a data parameter to a integer input");
+    });
+    it("accepts expression.json datasets on a parameter input and maps a list of them over it", () => {
+        const stores = useStores();
+        const integerInputParam = terminals["multi data"]!["advanced|advanced_threshold"] as InputParameterTerminal;
+        const dataOut = terminals["data input"]!["output"] as OutputTerminal;
+        const listOut = terminals["list input"]!["output"] as OutputCollectionTerminal;
+        const jsonOut = terminalFactory(
+            dataOut.stepId,
+            { name: "output", extensions: ["expression.json"], optional: false, multiple: false },
+            testDatatypesMapper,
+            stores,
+        ) as OutputTerminal;
+        const jsonListOut = terminalFactory(
+            listOut.stepId,
+            {
+                name: "output",
+                extensions: ["expression.json"],
+                collection: true,
+                collection_type: "list",
+                optional: false,
+            },
+            testDatatypesMapper,
+            stores,
+        ) as OutputCollectionTerminal;
+        expect(integerInputParam.canAccept(jsonOut).canAccept).toBe(true);
+        expect(integerInputParam.canAccept(jsonListOut).canAccept).toBe(true);
+        integerInputParam.connect(jsonListOut);
+        expect(integerInputParam.mapOver).toEqual({ collectionType: "list", isCollection: true, rank: 1 });
     });
     it("rejects increasing map over if output connected to data input", () => {
         const dataIn = terminals["simple data"]!["input"] as InputTerminal;

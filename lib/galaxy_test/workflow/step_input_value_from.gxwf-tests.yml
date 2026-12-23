@@ -1,0 +1,28 @@
+- doc: The steps run with the results of the expressions.
+  job:
+    n: 4
+    files:
+      class: Collection
+      collection_type: list
+      elements:
+        - {class: File, identifier: el1, contents: a}
+        - {class: File, identifier: el2, contents: b}
+  outputs:
+    tool_connection: {asserts: [{that: has_line, line: "5"}]}
+    tool_default: {asserts: [{that: has_line, line: "8"}]}
+    tool_mapped:
+      class: Collection
+      collection_type: list
+      elements:
+        el1: {asserts: [{that: has_line, line: "0"}]}
+        el2: {asserts: [{that: has_line, line: "1"}]}
+    connection: {asserts: [{that: has_line, line: "6"}]}
+    default: {asserts: [{that: has_line, line: "40"}]}
+    mapped:
+      class: Collection
+      collection_type: list
+      element_count: 2
+      elements:
+        el1: {asserts: [{that: has_line, line: "5"}]}
+        el2: {asserts: [{that: has_line, line: "5"}]}
+    nested: {asserts: [{that: has_line, line: "9"}]}

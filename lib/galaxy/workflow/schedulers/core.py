@@ -5,6 +5,7 @@ it simply schedules the whole workflow up front when offered.
 import logging
 from typing import TYPE_CHECKING
 
+from galaxy.tools.expressions import ExpressionWorkers
 from galaxy.work import context
 from galaxy.workflow import (
     run,
@@ -24,13 +25,16 @@ class CoreWorkflowSchedulingPlugin(ActiveWorkflowSchedulingPlugin):
     plugin_type = "core"
 
     def __init__(self, **kwds):
-        pass
+        self.expression_workers = ExpressionWorkers()
 
     def startup(self, app):
         self.app = app
 
+    def after_scheduling(self) -> None:
+        self.expression_workers.discard_idle()
+
     def shutdown(self):
-        pass
+        self.expression_workers.close()
 
     def schedule(self, workflow_invocation: "WorkflowInvocation") -> "SchedulingDependencies":
         workflow = workflow_invocation.workflow
@@ -39,12 +43,17 @@ class CoreWorkflowSchedulingPlugin(ActiveWorkflowSchedulingPlugin):
             app=self.app, history=history, user=history.user
         )  # trans-like object not tied to a web-thread.
         workflow_run_config = run_request.workflow_request_to_run_config(workflow_invocation)
-        return run.schedule(
-            trans=request_context,
-            workflow=workflow,
-            workflow_run_config=workflow_run_config,
-            workflow_invocation=workflow_invocation,
-        )
+        try:
+            return run.schedule(
+                trans=request_context,
+                workflow=workflow,
+                workflow_run_config=workflow_run_config,
+                workflow_invocation=workflow_invocation,
+                expression_workers=self.expression_workers,
+            )
+        finally:
+            if not workflow_invocation.active:
+                self.expression_workers.discard(workflow_invocation.id)
 
 
 __all__ = ("CoreWorkflowSchedulingPlugin",)

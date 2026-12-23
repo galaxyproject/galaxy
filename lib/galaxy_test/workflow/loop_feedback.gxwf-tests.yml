@@ -1,0 +1,31 @@
+- doc: Every loop runs several rounds.
+  job:
+    i1: 1
+    i2: 1
+    limit: 5
+    go_on: true
+  outputs:
+    one_input: {asserts: [{that: has_line, line: "10"}]}
+    # 1 + 1, 2 + 2, 4 + 4, 8 + 8
+    two_inputs: {asserts: [{that: has_line, line: "16"}]}
+    # i1 is 1, 4, 7
+    value_from: {asserts: [{that: has_line, line: "8"}]}
+    # i1 is 1, 4
+    value_from_output: {asserts: [{that: has_line, line: "5"}]}
+    boolean: {asserts: [{that: has_line, line: "10"}]}
+    condition_input: {asserts: [{that: has_line, line: "5"}]}
+    picked: {asserts: [{that: has_line, line: "10"}]}
+- doc: No condition is true at the start, so the outputs are null and the next step sees that.
+  job:
+    i1: 10
+    i2: 1
+    limit: 5
+    go_on: false
+  outputs:
+    one_input: {asserts: [{that: has_line, line: "null"}]}
+    two_inputs: {asserts: [{that: has_line, line: "null"}]}
+    value_from: {asserts: [{that: has_line, line: "null"}]}
+    value_from_output: {asserts: [{that: has_line, line: "null"}]}
+    boolean: {asserts: [{that: has_line, line: "null"}]}
+    condition_input: {asserts: [{that: has_line, line: "null"}]}
+    picked: {asserts: [{that: has_line, line: "42"}]}

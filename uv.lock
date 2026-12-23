@@ -2724,7 +2724,7 @@ requires-dist = [
     { name = "galaxy-util", extras = ["image-util", "jstree"], editable = "packages/util" },
     { name = "galaxy-web-framework", editable = "packages/web_framework" },
     { name = "galaxy-web-stack", editable = "packages/web_stack" },
-    { name = "gxformat2", specifier = ">=0.30.0" },
+    { name = "gxformat2", git = "https://github.com/mvdbeek/gxformat2?rev=eb12e4e599e25cd9bb8a7a7c4641bf4d0ffff8f6" },
     { name = "kombu", specifier = ">=5.3" },
     { name = "lagom" },
     { name = "lxml", specifier = "!=4.2.2", index = "https://pypi.org/simple" },
@@ -3231,7 +3231,7 @@ requires-dist = [
     { name = "cwltest", specifier = ">=2.5.20240906231108" },
     { name = "galaxy-tool-util", editable = "packages/tool_util" },
     { name = "galaxy-util", editable = "packages/util" },
-    { name = "gxformat2", specifier = ">=0.30.0" },
+    { name = "gxformat2", git = "https://github.com/mvdbeek/gxformat2?rev=eb12e4e599e25cd9bb8a7a7c4641bf4d0ffff8f6" },
     { name = "jsonschema" },
     { name = "pytest" },
     { name = "pytest", marker = "extra == 'test'" },
@@ -3308,7 +3308,7 @@ requires-dist = [
     { name = "galaxy-test-driver", marker = "extra == 'driver'", editable = "packages/test_driver" },
     { name = "galaxy-tool-util", editable = "packages/tool_util" },
     { name = "galaxy-util", editable = "packages/util" },
-    { name = "gxformat2", specifier = ">=0.30.0" },
+    { name = "gxformat2", git = "https://github.com/mvdbeek/gxformat2?rev=eb12e4e599e25cd9bb8a7a7c4641bf4d0ffff8f6" },
     { name = "pytest" },
     { name = "pytest", marker = "extra == 'test'" },
     { name = "pyyaml" },
@@ -3684,7 +3684,7 @@ requires-dist = [
     { name = "galaxy-web-framework", editable = "packages/web_framework" },
     { name = "galaxy-web-stack", editable = "packages/web_stack" },
     { name = "gunicorn", specifier = "!=25.1.0" },
-    { name = "gxformat2", specifier = ">=0.30.0" },
+    { name = "gxformat2", git = "https://github.com/mvdbeek/gxformat2?rev=eb12e4e599e25cd9bb8a7a7c4641bf4d0ffff8f6" },
     { name = "httpx" },
     { name = "httpx", marker = "extra == 'test'" },
     { name = "mako" },
@@ -4057,7 +4057,7 @@ requires-dist = [
     { name = "future", specifier = ">=1.0.0" },
     { name = "gravity", specifier = ">=1.2.3" },
     { name = "gunicorn", specifier = "!=25.1.0" },
-    { name = "gxformat2", specifier = ">=0.30.0" },
+    { name = "gxformat2", git = "https://github.com/mvdbeek/gxformat2?rev=eb12e4e599e25cd9bb8a7a7c4641bf4d0ffff8f6" },
     { name = "h5grove", specifier = ">=1.2.1" },
     { name = "h5py", specifier = ">=3.12" },
     { name = "httpx" },
@@ -4685,8 +4685,8 @@ wheels = [
 
 [[package]]
 name = "gxformat2"
-version = "0.30.0"
-source = { registry = "https://pypi.org/simple" }
+version = "0.31.0.dev0"
+source = { git = "https://github.com/mvdbeek/gxformat2?rev=eb12e4e599e25cd9bb8a7a7c4641bf4d0ffff8f6#eb12e4e599e25cd9bb8a7a7c4641bf4d0ffff8f6" }
 dependencies = [
     { name = "pydantic" },
     { name = "pyyaml" },
@@ -4694,10 +4694,6 @@ dependencies = [
     { name = "ruamel-yaml" },
     { name = "schema-salad" },
     { name = "typing-extensions" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/1d/55/4887177725628ca93800dd67af012685112923f42b84e1ade5e17fe938ed/gxformat2-0.30.0.tar.gz", hash = "sha256:91f2f2ad88bb1bde39cc3ab4c9532d280200d5e605698e44b2dd85651c9d7569", size = 452640, upload-time = "2026-11-23T13:16:45.045Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/47/36/1939f0433dba6e743cafec852ebf70535b302ffd9cd45a146a2fec8bf165/gxformat2-0.30.0-py3-none-any.whl", hash = "sha256:88b086af8f7a3897c9b4696b2646c308f8e9f4f70289f69c2396d0002cfb7785", size = 504649, upload-time = "2026-11-23T13:16:43.595Z" },
 ]
 
 [[package]]

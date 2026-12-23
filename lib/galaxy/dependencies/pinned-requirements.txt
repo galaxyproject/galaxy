@@ -94,7 +94,7 @@ griffelib==2.4.1
 grpcio==1.86.0
 grpcio-status==1.86.0
 gunicorn==27.0.1
-gxformat2==0.30.0
+gxformat2 @ git+https://github.com/mvdbeek/gxformat2@eb12e4e599e25cd9bb8a7a7c4641bf4d0ffff8f6
 h11==0.16.0
 h5grove==4.0.0
 h5py==3.16.0

@@ -20,7 +20,10 @@ from cwl_utils.types import (
 
 from galaxy.exceptions import MessageException
 from galaxy.tool_util_models.tool_source import JavascriptRequirement
-from galaxy_ext.expressions.js_engine import register
+from galaxy_ext.expressions.js_engine import (
+    ExpressionWorker,
+    register,
+)
 
 # How much of an unparseable template is quoted back to its author.
 TEMPLATE_SNIPPET_LENGTH = 80
@@ -96,10 +99,12 @@ def do_eval(
     tmpdir: str | None = None,
     context: Optional["CWLOutputType"] = None,
     sandbox_command: Sequence[str] | None = None,
+    worker: ExpressionWorker | None = None,
 ):
     validate_expression_template(expression)
     # Register the QuickJS worker for cwl_utils JavaScript evaluations.
-    # ``sandbox_command`` optionally adds an OS-level jail around the worker.
+    # ``sandbox_command`` optionally adds an OS-level jail around the worker. ``worker`` is a worker
+    # to share with other evaluations, which otherwise get one each.
     register()
     requirements: list[CWLObjectType] = []
     if javascript_requirements:
@@ -122,4 +127,5 @@ def do_eval(
         context=context,
         cwlVersion="v1.2.1",
         sandbox_command=sandbox_command,
+        worker=worker,
     )

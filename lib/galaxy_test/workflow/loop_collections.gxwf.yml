@@ -1,0 +1,128 @@
+class: GalaxyWorkflow
+doc: |
+  Loops that feed a whole list or a dataset back.
+inputs:
+  numbers:
+    type: collection
+    collection_type: list
+  table:
+    type: collection
+    collection_type: list
+  file: data
+outputs:
+  last:
+    outputSource: last/o1
+  all:
+    outputSource: all/o1
+  discovered:
+    outputSource: discovered/o1
+  discovered_unread:
+    outputSource: discovered_unread/o1
+  picked:
+    outputSource: picked/once
+steps:
+  last:
+    in: &numbers
+      numbers: numbers
+    when: $(inputs.numbers[0] < 4)
+    loop:
+      numbers: o1
+    run: &add_one
+      class: GalaxyWorkflow
+      inputs:
+        numbers:
+          type: collection
+          collection_type: list
+      outputs:
+        o1:
+          outputSource: add/sum
+      steps:
+        add:
+          tool_id: expression_add_int
+          in:
+            a: numbers
+  all:
+    in: *numbers
+    when: $(inputs.numbers[0] < 3)
+    loop:
+      numbers: o1
+    outputMethod: all_iterations
+    run: *add_one
+  discovered:
+    doc: The elements of the list, which the condition counts, are known only when the job is done.
+    in:
+      n:
+        default: 1
+      table: table
+    when: $(inputs.n < 3 && inputs.table.length == 2)
+    loop:
+      n:
+        valueFrom: $(inputs.n + 1)
+      table: o1
+    run: &split
+      class: GalaxyWorkflow
+      inputs:
+        n: int
+        table:
+          type: collection
+          collection_type: list
+      outputs:
+        o1:
+          outputSource: split/split_output
+      steps:
+        reduce:
+          tool_id: cat_list
+          in:
+            input1: table
+        split:
+          tool_id: collection_split_on_column
+          in:
+            input1: reduce/out_file1
+  discovered_unread:
+    in:
+      n:
+        default: 1
+      table: table
+    when: $(inputs.n < 3)
+    loop:
+      n:
+        valueFrom: $(inputs.n + 1)
+      table: o1
+    run: *split
+  picked:
+    doc: The file is doubled in the first two rounds and copied in the third, from the step that ran.
+    in:
+      n:
+        default: 1
+      file: file
+    when: $(inputs.n < 4)
+    loop:
+      n:
+        valueFrom: $(inputs.n + 1)
+      file:
+        outputSource: [twice, once]
+        pickValue: first_non_null
+    run:
+      class: GalaxyWorkflow
+      inputs:
+        n: int
+        file: data
+      outputs:
+        twice:
+          outputSource: twice/out_file1
+        once:
+          outputSource: once/out_file1
+      steps:
+        twice:
+          tool_id: cat
+          when: $(inputs.n < 3)
+          in:
+            input1: file
+            queries_0|input2: file
+            n: n
+        once:
+          tool_id: cat1
+          when: $(inputs.n >= 3)
+          in:
+            input1: file
+            n: n

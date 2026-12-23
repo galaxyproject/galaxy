@@ -1480,6 +1480,24 @@ steps:
 
         assert self._download_workflow(workflow_id)["steps"]["0"].get("in") == {"int_input": {"default": 7}}
 
+    @skip_without_tool("gx_int")
+    def test_update_from_editor_keeps_step_input_value_from(self):
+        workflow_id = self._upload_with_value_from("""
+class: GalaxyWorkflow
+steps:
+  int_step:
+    tool_id: gx_int
+    in:
+      parameter:
+        default: 4
+        valueFrom: $(self + 1)
+""")
+        self._save_from_editor(workflow_id, self._download_workflow(workflow_id, style="editor"))
+
+        assert self._download_workflow(workflow_id)["steps"]["0"]["in"] == {
+            "parameter": {"default": 4, "value_from": "$(self + 1)"}
+        }
+
     def test_update_tags(self):
         workflow_object = self.workflow_populator.load_workflow(name="test_import")
         workflow_id = self.__test_upload(workflow=workflow_object).json()["id"]
@@ -6823,6 +6841,657 @@ test_data:
                 wait=True,
                 assert_ok=True,
             )
+
+    def _echo_job_state(self, workflow: str, history_id: str) -> str:
+        summary = self._run_workflow(workflow, history_id=history_id, wait=True, assert_ok=True)
+        invocation = self.workflow_populator.get_invocation(summary.invocation_id)
+        echoed = self.dataset_populator.get_history_dataset_details(
+            history_id, content_id=invocation["outputs"]["echoed"]["id"], assert_ok=False
+        )
+        return self.dataset_populator.get_job_details(echoed["creating_job"]).json()["state"]
+
+    @skip_without_tool("gx_int")
+    @pytest.mark.parametrize("run_it", [True, False])
+    def test_run_subworkflow_step_when_on_when_only_default(self, history_id, run_it):
+        workflow = f"""
+class: GalaxyWorkflow
+outputs:
+  echoed:
+    outputSource: subworkflow/inner_echoed
+steps:
+  subworkflow:
+    in:
+      run_it:
+        default: {json.dumps(run_it)}
+    when: $(inputs.run_it)
+    run:
+      class: GalaxyWorkflow
+      outputs:
+        inner_echoed:
+          outputSource: echo/output
+      steps:
+        echo:
+          tool_id: gx_int
+"""
+        assert self._echo_job_state(workflow, history_id) == ("ok" if run_it else "skipped")
+
+    def _run_and_read_echoed_output(self, workflow: str, history_id: str, **kwds) -> str:
+        summary = self._run_workflow(workflow, history_id=history_id, wait=True, assert_ok=True, **kwds)
+        invocation = self.workflow_populator.get_invocation(summary.invocation_id)
+        return self.dataset_populator.get_history_dataset_content(
+            history_id, content_id=invocation["outputs"]["echoed"]["id"]
+        ).strip()
+
+    @skip_without_tool("gx_int")
+    def test_run_subworkflow_step_input_default_for_required_input(self, history_id):
+        workflow = """
+class: GalaxyWorkflow
+outputs:
+  echoed:
+    outputSource: subworkflow/inner_echoed
+steps:
+  subworkflow:
+    in:
+      inner_int:
+        default: 5
+    run:
+      class: GalaxyWorkflow
+      inputs:
+        inner_int:
+          type: int
+      outputs:
+        inner_echoed:
+          outputSource: echo/output
+      steps:
+        echo:
+          tool_id: gx_int
+          in:
+            parameter: inner_int
+"""
+        assert self._run_and_read_echoed_output(workflow, history_id, round_trip_format_conversion=True) == "5"
+
+    @skip_without_tool("gx_int")
+    def test_run_subworkflow_step_input_default_overrides_inner_default(self, history_id):
+        # Like a tool step's input default overrides the tool parameter's own default.
+        workflow = """
+class: GalaxyWorkflow
+outputs:
+  echoed:
+    outputSource: subworkflow/inner_echoed
+steps:
+  subworkflow:
+    in:
+      inner_int:
+        default: 5
+    run:
+      class: GalaxyWorkflow
+      inputs:
+        inner_int:
+          type: int
+          optional: true
+          default: 1
+      outputs:
+        inner_echoed:
+          outputSource: echo/output
+      steps:
+        echo:
+          tool_id: gx_int
+          in:
+            parameter: inner_int
+"""
+        assert self._run_and_read_echoed_output(workflow, history_id) == "5"
+
+    @skip_without_tool("gx_int")
+    def test_run_subworkflow_step_input_connection_overrides_default(self, history_id):
+        workflow = """
+class: GalaxyWorkflow
+inputs:
+  outer_int:
+    type: int
+outputs:
+  echoed:
+    outputSource: subworkflow/inner_echoed
+steps:
+  subworkflow:
+    in:
+      inner_int:
+        source: outer_int
+        default: 5
+    when: $(inputs.inner_int == 7)
+    run:
+      class: GalaxyWorkflow
+      inputs:
+        inner_int:
+          type: int
+      outputs:
+        inner_echoed:
+          outputSource: echo/output
+      steps:
+        echo:
+          tool_id: gx_int
+          in:
+            parameter: inner_int
+test_data:
+  outer_int:
+    value: 7
+    type: raw
+"""
+        assert self._run_and_read_echoed_output(workflow, history_id) == "7"
+
+    @skip_without_tool("gx_int")
+    def test_run_subworkflow_step_when_on_step_input_default(self, history_id):
+        workflow = """
+class: GalaxyWorkflow
+outputs:
+  echoed:
+    outputSource: subworkflow/inner_echoed
+steps:
+  subworkflow:
+    in:
+      inner_int:
+        default: 5
+    when: $(inputs.inner_int == 5)
+    run:
+      class: GalaxyWorkflow
+      inputs:
+        inner_int:
+          type: int
+          optional: true
+      outputs:
+        inner_echoed:
+          outputSource: echo/output
+      steps:
+        echo:
+          tool_id: gx_int
+"""
+        assert self._run_and_read_echoed_output(workflow, history_id) == "1"
+
+    @skip_without_tool("gx_int")
+    def test_run_mapped_subworkflow_step_input_default(self, history_id):
+        summary = self._run_workflow(
+            """
+class: GalaxyWorkflow
+inputs:
+  input_list:
+    type: collection
+    collection_type: list
+outputs:
+  echoed:
+    outputSource: subworkflow/inner_echoed
+steps:
+  subworkflow:
+    in:
+      inner_data: input_list
+      inner_int:
+        default: 5
+    when: $(inputs.inner_int == 5)
+    run:
+      class: GalaxyWorkflow
+      inputs:
+        inner_data:
+          type: data
+        inner_int:
+          type: int
+      outputs:
+        inner_echoed:
+          outputSource: echo/output
+      steps:
+        cat:
+          tool_id: cat1
+          in:
+            input1: inner_data
+        echo:
+          tool_id: gx_int
+          in:
+            parameter: inner_int
+test_data:
+  input_list:
+    collection_type: list
+    elements:
+      - identifier: el1
+        content: "a"
+      - identifier: el2
+        content: "b"
+""",
+            history_id=history_id,
+            wait=True,
+            assert_ok=True,
+        )
+        invocation = self.workflow_populator.get_invocation(summary.invocation_id)
+        echoed = self.dataset_populator.get_history_collection_details(
+            history_id, content_id=invocation["output_collections"]["echoed"]["id"]
+        )
+        assert [element["element_identifier"] for element in echoed["elements"]] == ["el1", "el2"]
+        for element in echoed["elements"]:
+            content = self.dataset_populator.get_history_dataset_content(history_id, content_id=element["object"]["id"])
+            assert content.strip() == "5"
+
+    def test_subworkflow_step_input_default_for_data_input_rejected(self, history_id):
+        # Only parameter defaults are passed into a subworkflow: the subworkflow step is
+        # scheduled again until its steps are, and a data default would add a dataset each time.
+        workflow_id = self._upload_yaml_workflow("""
+class: GalaxyWorkflow
+steps:
+  subworkflow:
+    in:
+      inner_data:
+        default:
+          class: File
+          basename: a file
+          format: txt
+          location: https://example.org/1.bed
+    run:
+      class: GalaxyWorkflow
+      inputs:
+        inner_data:
+          type: data
+      steps: []
+""")
+        self._assert_disconnected_subworkflow_input_rejected(workflow_id, history_id, {}, "subworkflow", "inner_data")
+
+    @pytest.mark.parametrize("parameter_type,default", [("int", 0), ("boolean", False), ("text", "")])
+    def test_run_subworkflow_step_input_falsy_default_for_required_input(self, history_id, parameter_type, default):
+        summary = self._run_workflow(
+            f"""
+class: GalaxyWorkflow
+outputs:
+  passed:
+    outputSource: subworkflow/inner_passed
+steps:
+  subworkflow:
+    in:
+      inner_parameter:
+        default: {json.dumps(default)}
+    run:
+      class: GalaxyWorkflow
+      inputs:
+        inner_parameter:
+          type: {parameter_type}
+      outputs:
+        inner_passed:
+          outputSource: inner_parameter
+      steps: []
+""",
+            history_id=history_id,
+            wait=True,
+            assert_ok=True,
+        )
+        invocation = self.workflow_populator.get_invocation(summary.invocation_id)
+        assert invocation["output_values"]["passed"] == default
+
+    def test_subworkflow_step_input_null_default_for_required_input_rejected(self, history_id):
+        # gxformat2 drops a null default, so set it in the native format.
+        workflow_id = self._upload_yaml_workflow("""
+class: GalaxyWorkflow
+steps:
+  subworkflow:
+    in:
+      inner_int:
+        default: 5
+    run:
+      class: GalaxyWorkflow
+      inputs:
+        inner_int:
+          type: int
+      steps: []
+""")
+        workflow = self.workflow_populator.download_workflow(workflow_id)
+        subworkflow_step = next(step for step in workflow["steps"].values() if step["type"] == "subworkflow")
+        subworkflow_step["in"]["inner_int"]["default"] = None
+        workflow_id = self.workflow_populator.create_workflow(workflow)
+        self._assert_disconnected_subworkflow_input_rejected(workflow_id, history_id, {}, "subworkflow", "inner_int")
+
+    @skip_without_tool("gx_int")
+    def test_run_subworkflow_step_when_sees_no_data_default(self, history_id):
+        # The subworkflow doesn't receive a data default, so its `when` doesn't see one either.
+        workflow = """
+class: GalaxyWorkflow
+outputs:
+  echoed:
+    outputSource: subworkflow/inner_echoed
+steps:
+  subworkflow:
+    in:
+      inner_data:
+        default:
+          class: File
+          basename: a file
+          format: txt
+          location: https://example.org/1.bed
+    when: $(inputs.inner_data === null)
+    run:
+      class: GalaxyWorkflow
+      inputs:
+        inner_data:
+          type: data
+          optional: true
+      outputs:
+        inner_echoed:
+          outputSource: echo/output
+      steps:
+        echo:
+          tool_id: gx_int
+"""
+        assert self._echo_job_state(workflow, history_id) == "ok"
+
+    def _upload_with_value_from(self, workflow: str) -> str:
+        # Galaxy, not the test client, converts the Format 2 valueFrom.
+        return self._upload_yaml_workflow(workflow, client_convert=False)
+
+    def _invoke_by_name(self, workflow_id: str, history_id: str, inputs=None, assert_ok: bool = True) -> dict:
+        response = self.workflow_populator.invoke_workflow(
+            workflow_id, history_id=history_id, inputs=inputs, inputs_by="name"
+        )
+        self._assert_status_code_is(response, 200)
+        invocation_id = response.json()["id"]
+        if assert_ok:
+            self.workflow_populator.wait_for_workflow(workflow_id, invocation_id, history_id)
+        else:
+            # A failed invocation leaves its subworkflow invocations unscheduled, so only wait for it.
+            self.workflow_populator.wait_for_invocation(workflow_id, invocation_id, assert_ok=False)
+        return self.workflow_populator.get_invocation(invocation_id, step_details=True)
+
+    def _output_content(self, history_id: str, invocation: dict, label: str) -> str:
+        return self.dataset_populator.get_history_dataset_content(
+            history_id, content_id=invocation["outputs"][label]["id"]
+        ).strip()
+
+    @skip_without_tool("gx_int")
+    def test_run_tool_step_throwing_value_from_fails_invocation(self, history_id):
+        workflow_id = self._upload_with_value_from("""
+class: GalaxyWorkflow
+steps:
+  echo:
+    tool_id: gx_int
+    in:
+      parameter:
+        default: 4
+        valueFrom: $(self.missing.attribute)
+""")
+        invocation = self._invoke_by_name(workflow_id, history_id, assert_ok=False)
+        assert invocation["state"] == "failed"
+        assert invocation["messages"][0]["reason"] == "expression_evaluation_failed"
+        assert invocation["messages"][0]["details"] == "value_from of step input 'parameter' failed"
+
+    @skip_without_tool("gx_int")
+    def test_step_input_value_from_format2_round_trip(self):
+        workflow_id = self._upload_with_value_from("""
+class: GalaxyWorkflow
+inputs:
+  n:
+    type: int
+steps:
+  echo:
+    tool_id: gx_int
+    in:
+      parameter:
+        source: n
+        valueFrom: $(self + 1)
+  subworkflow:
+    in:
+      inner_int:
+        default: 4
+        valueFrom: $(self * 2)
+    run:
+      class: GalaxyWorkflow
+      inputs:
+        inner_int:
+          type: int
+      steps:
+        echo:
+          tool_id: gx_int
+          in:
+            parameter: inner_int
+""")
+        native = self.workflow_populator.download_workflow(workflow_id)
+        native_in = {
+            step["label"]: step.get("in") for step in native["steps"].values() if step["type"] != "parameter_input"
+        }
+        assert native_in == {
+            "echo": {"parameter": {"value_from": "$(self + 1)"}},
+            "subworkflow": {"inner_int": {"default": 4, "value_from": "$(self * 2)"}},
+        }
+        format2 = self.workflow_populator.download_workflow(workflow_id, style="format2")
+        assert format2["steps"]["echo"]["in"]["parameter"] == {"source": "n", "valueFrom": "$(self + 1)"}
+        assert format2["steps"]["subworkflow"]["in"]["inner_int"] == {"default": 4, "valueFrom": "$(self * 2)"}
+        round_tripped = self.workflow_populator.download_workflow(self._upload_with_value_from(json.dumps(format2)))
+        assert {
+            step["label"]: step.get("in")
+            for step in round_tripped["steps"].values()
+            if step["type"] != "parameter_input"
+        } == native_in
+
+    def _create_format2_response(self, workflow: str):
+        return self._post("workflows", data={"workflow": json.dumps({"yaml_content": workflow})})
+
+    def test_value_from_on_data_input_refused(self):
+        response = self._create_format2_response("""
+class: GalaxyWorkflow
+inputs:
+  input1: data
+steps:
+  cat:
+    tool_id: cat1
+    in:
+      input1:
+        source: input1
+        valueFrom: $(self)
+""")
+        self._assert_status_code_is(response, 400)
+        assert_error_message_contains(
+            response,
+            "Step cat, input 'input1': valueFrom (value_from) is supported on parameter inputs only, not on data or collection inputs.",
+        )
+
+    def _echo_parameter_workflow(self, value_from: str) -> str:
+        return self._upload_with_value_from(f"""
+class: GalaxyWorkflow
+outputs:
+  echoed:
+    outputSource: echo/output
+steps:
+  echo:
+    tool_id: gx_int
+    in:
+      parameter:
+        default: 4
+        valueFrom: {json.dumps(value_from)}
+""")
+
+    @skip_without_tool("gx_int")
+    @pytest.mark.parametrize(
+        "value_from",
+        ["$({'a': 1})", "$([1, 2])", "$({'class': 'File', 'location': 'https://example.org/1.bed'})"],
+    )
+    def test_run_tool_step_value_from_unusable_result_fails_invocation(self, history_id, value_from):
+        invocation = self._invoke_by_name(self._echo_parameter_workflow(value_from), history_id, assert_ok=False)
+        assert invocation["state"] == "failed"
+        assert invocation["messages"][0]["reason"] == "expression_evaluation_failed"
+        assert (
+            invocation["messages"][0]["details"]
+            == "value_from of step input 'parameter' gave an object or a list, not a parameter value"
+        )
+        assert self.dataset_populator.get_history_contents(history_id) == []
+
+    @skip_without_tool("gx_int")
+    @pytest.mark.parametrize("value_from", ["$(null)", "$('abc')"])
+    def test_run_tool_step_value_from_null_or_wrong_type_reaches_the_job(self, history_id, value_from):
+        # Like a connected expression value: no parameter validation before the job.
+        invocation = self._invoke_by_name(self._echo_parameter_workflow(value_from), history_id, assert_ok=False)
+        assert invocation["state"] in ("scheduled", "completed")
+        echoed = self.dataset_populator.get_history_dataset_details(
+            history_id, content_id=invocation["outputs"]["echoed"]["id"], assert_ok=False
+        )
+        assert echoed["state"] == "error"
+
+    @skip_without_tool("gx_int")
+    def test_run_mapped_subworkflow_step_value_from_differing_between_elements_fails(self, history_id):
+        workflow_id = self._upload_with_value_from("""
+class: GalaxyWorkflow
+inputs:
+  input_list:
+    type: collection
+    collection_type: list
+steps:
+  subworkflow:
+    in:
+      inner_data: input_list
+      inner_text:
+        default: ""
+        valueFrom: $(inputs.inner_data.element_identifier)
+    run:
+      class: GalaxyWorkflow
+      inputs:
+        inner_data:
+          type: data
+        inner_text:
+          type: text
+      steps:
+        cat:
+          tool_id: cat1
+          in:
+            input1: inner_data
+""")
+        hdca = self.dataset_collection_populator.create_list_of_named_datasets(history_id, [("el1", "a"), ("el2", "b")])
+        invocation = self._invoke_by_name(
+            workflow_id, history_id, inputs={"input_list": {"src": "hdca", "id": hdca["id"]}}, assert_ok=False
+        )
+        assert invocation["state"] == "failed"
+        assert invocation["messages"][0]["reason"] == "expression_evaluation_failed"
+        assert (
+            invocation["messages"][0]["details"]
+            == "value_from of step input 'inner_text' differs between the elements this subworkflow step maps over"
+        )
+
+    @skip_without_tool("gx_int")
+    @skip_without_tool("split")
+    def test_run_subworkflow_step_value_from_evaluated_once(self, history_id):
+        # echo_later waits for split's collection, so the subworkflow step runs over several
+        # scheduling passes; both echo steps must see the value of the first evaluation.
+        workflow_id = self._upload_with_value_from("""
+class: GalaxyWorkflow
+inputs:
+  input_data: data
+outputs:
+  first:
+    outputSource: subworkflow/first
+  later:
+    outputSource: subworkflow/later
+steps:
+  subworkflow:
+    in:
+      inner_data: input_data
+      inner_int:
+        default: 0
+        valueFrom: $(Math.floor(Math.random() * 1000000000))
+    run:
+      class: GalaxyWorkflow
+      inputs:
+        inner_data:
+          type: data
+        inner_int:
+          type: int
+      outputs:
+        first:
+          outputSource: echo/output
+        later:
+          outputSource: echo_later/output
+      steps:
+        echo:
+          tool_id: gx_int
+          in:
+            parameter: inner_int
+        split:
+          tool_id: split
+          in:
+            input1: inner_data
+        echo_later:
+          tool_id: gx_int
+          in:
+            parameter: inner_int
+            gate: split/output
+          when: $(inputs.gate !== null)
+""")
+        hda = self.dataset_populator.new_dataset(history_id, content="a\nb\n", wait=True)
+        invocation = self._invoke_by_name(
+            workflow_id, history_id, inputs={"input_data": {"src": "hda", "id": hda["id"]}}
+        )
+        first = self._output_content(history_id, invocation, "first")
+        later = self.dataset_populator.get_history_collection_details(
+            history_id, content_id=invocation["output_collections"]["later"]["id"]
+        )
+        assert later["elements"]
+        for element in later["elements"]:
+            content = self.dataset_populator.get_history_dataset_content(history_id, content_id=element["object"]["id"])
+            assert content.strip() == first
+
+    @pytest.mark.parametrize(
+        "step_label,message",
+        [
+            (
+                "random",
+                "Step random, input 'seed_source|seed': valueFrom (value_from) is not supported on a parameter inside a conditional, repeat or section.",
+            ),
+            (
+                "pause",
+                "Step pause, input 'input': valueFrom (value_from) is supported on tool and subworkflow steps only.",
+            ),
+        ],
+    )
+    def test_value_from_refused_on_nested_parameter_and_pause_step(self, step_label, message):
+        steps = {
+            "random": """
+  random:
+    tool_id: random_lines1
+    in:
+      input: input1
+      num_lines: n
+      seed_source|seed:
+        valueFrom: $(self)
+""",
+            "pause": """
+  pause:
+    type: pause
+    in:
+      input:
+        source: input1
+        valueFrom: $(self)
+""",
+        }
+        response = self._create_format2_response(f"""
+class: GalaxyWorkflow
+inputs:
+  n:
+    type: int
+  input1: data
+steps:
+{steps[step_label]}""")
+        self._assert_status_code_is(response, 400)
+        assert_error_message_contains(response, message)
+
+    def test_value_from_refused_on_input_step(self):
+        # Native: a Format 2 workflow input has no step inputs to put a valueFrom on.
+        workflow_id = self._upload_yaml_workflow("""
+class: GalaxyWorkflow
+inputs:
+  n:
+    type: int
+  input1: data
+steps:
+  random:
+    tool_id: random_lines1
+    in:
+      input: input1
+      num_lines: n
+""")
+        native = self.workflow_populator.download_workflow(workflow_id)
+        step = next(step for step in native["steps"].values() if step["label"] == "n")
+        step["in"] = {"input": {"value_from": "$(self)"}}
+        response = self.workflow_populator.create_workflow_response(native)
+        self._assert_status_code_is(response, 400)
+        assert_error_message_contains(
+            response, "Step n, input 'input': valueFrom (value_from) is supported on tool and subworkflow steps only."
+        )
 
     def test_subworkflow_validation_error_step_path(self):
         """Test that validation errors from subworkflows include the full step path."""
@@ -14696,6 +15365,22 @@ outer_input:
         malformated_yaml = "class: GalaxyWorkflow:\n    a-1:()"
         r = self._post("workflows", files={"archive_file": io.StringIO(malformated_yaml)})
         assert r.status_code == 400
+
+    @pytest.mark.parametrize(
+        "workflow,message",
+        [
+            ("class: GalaxyWorkflow\ninputs: [a\nsteps: {", "while parsing a flow sequence"),
+            (
+                "class: GalaxyWorkflow\ninputs: {}\nsteps: {cat: {tool_id: cat1, in: {input1: missing}}}",
+                "missing",
+            ),
+        ],
+        ids=["yaml_syntax", "unknown_source"],
+    )
+    def test_import_unconvertible_format2(self, workflow, message):
+        response = self._post("workflows", data={"workflow": json.dumps({"yaml_content": workflow})})
+        self._assert_status_code_is(response, 400)
+        assert message in response.json()["err_msg"]
 
     @skip_without_tool("cat1")
     def test_copy_inputs_to_history_with_tags(self):

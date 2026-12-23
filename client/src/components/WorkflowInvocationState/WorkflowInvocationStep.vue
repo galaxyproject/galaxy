@@ -9,7 +9,7 @@ import type { WorkflowInvocationElementView } from "@/api/invocations";
 import type { WorkflowStepTyped } from "@/api/workflows";
 import { useDatatypesMapper } from "@/composables/datatypesMapper";
 import { type StepTab, useInvocationSelection } from "@/composables/invocationSelection";
-import type { GraphStep } from "@/composables/useInvocationGraph";
+import { type GraphStep, LOOP_ENDED_INVOCATION_STATES } from "@/composables/useInvocationGraph";
 import { getAppRoot } from "@/onload/loadConfig";
 import { useInvocationStore } from "@/stores/invocationStore";
 
@@ -18,6 +18,7 @@ import JobStep from "./JobStep.vue";
 import ParameterStep from "./ParameterStep.vue";
 import SubworkflowAlert from "./SubworkflowAlert.vue";
 import WorkflowInvocationStepHeader from "./WorkflowInvocationStepHeader.vue";
+import WorkflowLoopIterations from "./WorkflowLoopIterations.vue";
 import WorkflowStepTitle from "./WorkflowStepTitle.vue";
 import GAlert from "@/components/BaseComponents/GAlert.vue";
 import GTab from "@/components/BaseComponents/GTab.vue";
@@ -110,6 +111,17 @@ const paramInput = computed(() => {
     return undefined;
 });
 
+/** The iterations of a loop step, as of the invocation's own state, which tells whether the loop can still go on */
+const iterations = computed(() => invocationStep.value?.iterations ?? []);
+
+/** Whether the server is done with the invocation; while it is cancelling, a pass under way may still end the loop */
+const invocationEnded = computed(
+    () => LOOP_ENDED_INVOCATION_STATES.includes(props.invocation.state) && props.invocation.state !== "cancelling",
+);
+
+/** The invocation step whose details were last fetched after the invocation ended, so they no longer change */
+const finalDetailsStepId = ref<string>();
+
 /** Whether the step has a terminal state or jobs.
  *
  * If null, step state is unknown (e.g. step details not loaded yet) and we
@@ -122,7 +134,10 @@ const stepIsTerminal = computed<boolean | null>(() => {
     const isTerminal =
         ["scheduled", "cancelled", "failed", "completed"].includes(stepDetails.value.state) &&
         stepDetails.value.jobs.every((job) => TERMINAL_JOB_STATES.includes(job.state));
-    return isTerminal;
+    // A loop step that fails stays new, but does not change once the invocation has ended. The invocation is
+    // polled separately, so a step that looks new may only be from before that.
+    const isEndedLoop = iterations.value.length > 0 && invocationEnded.value;
+    return isTerminal || (isEndedLoop && finalDetailsStepId.value === invocationStepId.value);
 });
 
 watch(
@@ -136,8 +151,11 @@ watch(
 );
 
 async function pollStepUntilTerminal() {
-    if (!stepIsTerminal.value && invocationStepId.value) {
-        await invocationStore.fetchInvocationStepById({ id: invocationStepId.value });
+    const stepId = invocationStepId.value;
+    if (!stepIsTerminal.value && stepId) {
+        const endedBeforeFetch = invocationEnded.value;
+        const details = await invocationStore.fetchInvocationStepById({ id: stepId });
+        finalDetailsStepId.value = details && endedBeforeFetch ? stepId : undefined;
         stepFetchInterval.value = setTimeout(pollStepUntilTerminal, 3000);
     }
 }
@@ -365,6 +383,11 @@ onUnmounted(() => {
                                             </ul>
                                         </template>
                                     </div>
+
+                                    <WorkflowLoopIterations
+                                        v-else-if="iterations.length"
+                                        :iterations="iterations"
+                                        :invocation-state="props.invocation.state" />
 
                                     <SubworkflowAlert v-else :invocation-id="stepDetails.subworkflow_invocation_id" />
                                 </div>

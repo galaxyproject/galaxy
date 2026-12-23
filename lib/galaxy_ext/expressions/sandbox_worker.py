@@ -1,4 +1,4 @@
-"""Standalone worker that evaluates one JavaScript program in QuickJS.
+"""Standalone worker that evaluates JavaScript programs in QuickJS.
 
 This module imports only the standard library at module load, so it can run inside
 a restrictive jail (for example ``bubblewrap``) that has little more than the Python
@@ -10,14 +10,22 @@ and write one JSON object to stdout: ``{"result": <value>}``, ``{"error": <messa
 when the program fails, or ``{"worker_error": <message>}`` when the worker itself does.
 ``program`` must yield a JSON string (i.e. end in ``JSON.stringify(...)``) so its result
 round-trips as JSON.
+
+With ``--serve`` the worker answers requests until stdin closes, each in a fresh QuickJS
+context. Every request and response is then preceded by its length in bytes, as 8 bytes, so
+that no output of a program can pass for another response.
 """
 
 import json
+import struct
 import sys
 
 # Bound protocol bytes separately from the QuickJS allocator limit.
 MAX_MESSAGE_BYTES = 16 * 1024 * 1024
 STACK_LIMIT_BYTES = 1024 * 1024
+SERVE_FLAG = "--serve"
+# Precedes each message to and from a worker that serves several requests.
+MESSAGE_LENGTH = struct.Struct(">Q")
 
 # Runs the program with an indirect eval, so it keeps its own strict global-level scope, and turns
 # what it throws into ``String(e)``: the error without the stack QuickJS appends to JSException.
@@ -62,9 +70,8 @@ def run_program(program: str, timeout: float, memory_limit: int) -> str:
     return raw
 
 
-def main() -> None:
+def respond(payload: bytes) -> bytes:
     try:
-        payload = sys.stdin.buffer.read(MAX_MESSAGE_BYTES + 1)
         if len(payload) > MAX_MESSAGE_BYTES:
             raise ValueError("Expression request exceeds protocol limit")
         request = json.loads(payload)
@@ -77,8 +84,27 @@ def main() -> None:
         response = json.dumps({"error": str(e)[:500]}).encode("utf-8")
     except Exception as e:
         response = json.dumps({"worker_error": str(e)[:500]}).encode("utf-8")
-    sys.stdout.buffer.write(response)
+    return response
+
+
+def main() -> None:
+    sys.stdout.buffer.write(respond(sys.stdin.buffer.read(MAX_MESSAGE_BYTES + 1)))
+
+
+def serve() -> None:
+    requests, responses = sys.stdin.buffer, sys.stdout.buffer
+    while len(header := requests.read(MESSAGE_LENGTH.size)) == MESSAGE_LENGTH.size:
+        (length,) = MESSAGE_LENGTH.unpack(header)
+        payload = requests.read(length)
+        if len(payload) < length:
+            return
+        response = respond(payload)
+        responses.write(MESSAGE_LENGTH.pack(len(response)) + response)
+        responses.flush()
 
 
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == [SERVE_FLAG]:
+        serve()
+    else:
+        main()
