@@ -393,6 +393,38 @@ class TestToolBox(BaseToolBoxTestCase):
 
         assert self.toolbox.get_tool("patched_tool") is None
 
+    def test_reloading_a_tool_whose_patch_became_unreadable_removes_it(self):
+        self._patch_shed_v1()
+        assert self.toolbox.get_tool(SHED_GUID_V1, exact=True) is not None
+
+        broken = write_collection(
+            Path(self.test_directory) / "broken",
+            {
+                "galaxyproject/example/test_tool/0.1.yml": security_patch(
+                    [{"future_op": {"path": "command"}}], "unusual_inputs", PATCH_DOC
+                )
+            },
+        )
+        self.app.tool_patches = load_tool_patch_database([str(broken)])
+        message, status = self.toolbox.reload_tool_by_id(SHED_GUID_V1)
+
+        assert status == "error"
+        assert "galaxyproject/example/test_tool/0.1 is not loaded" in message
+        assert self.toolbox.get_tool(SHED_GUID_V1, exact=True) is None
+        assert self.toolbox.get_tool(SHED_GUID_V2, exact=True) is not None
+
+    def test_tool_loaded_for_its_config_entry_is_not_registered(self):
+        self._patch_shed_v1(op={"future_op": {"path": "command"}})
+        assert self.toolbox.get_tool(SHED_GUID_V1, exact=True) is None
+        shed_dir = Path(self.test_directory) / "toolshed.example.org"
+        config_file = shed_dir / "repos/galaxyproject/example/1/example/tool.xml"
+
+        tool = self.toolbox.load_tool_for_config(config_file, guid=SHED_GUID_V1)
+
+        assert (tool.guid, tool.version) == (SHED_GUID_V1, "0.1")
+        assert self.toolbox.get_tool(SHED_GUID_V1, exact=True) is None
+        assert self.app.tool_cache.get_tool_by_id(SHED_GUID_V1) is None
+
     def test_toolbox_reload_rechecks_a_patch_whose_guarded_script_changed(self):
         tool_dir = Path(self.test_directory)
         (tool_dir / "guarded_tool.xml").write_text(GUARDED_TOOL)

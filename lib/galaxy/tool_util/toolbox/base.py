@@ -1191,6 +1191,14 @@ class AbstractToolBox(ManagesIntegratedToolPanelMixin):
         if (tool_loaded or force_watch) and self._tool_watcher:
             self._tool_watcher.watch_directory(directory, quick_load)
 
+    def load_tool_for_config(self, config_file: "StrPath", guid: str) -> "Tool":
+        """Load a Tool Shed tool only to write its entry in Galaxy's config files, without registering or caching it.
+
+        This works for a tool that Galaxy refuses to load for an unreadable patch file, so its entry is there when the
+        file can be read. Never run the returned tool: it may be unpatched.
+        """
+        return self.create_tool(config_file, guid=guid, apply_patches=False)
+
     def load_tool(
         self,
         config_file: "StrPath",
@@ -1310,12 +1318,19 @@ class AbstractToolBox(ManagesIntegratedToolPanelMixin):
         else:
             old_tool = self._tools_by_id[tool_id]
             assert old_tool.config_file
-            new_tool = self.load_tool(
-                old_tool.config_file,
-                guid=old_tool.guid,
-                tool_shed_repository=old_tool.tool_shed_repository,
-                use_cached=False,
-            )
+            try:
+                new_tool = self.load_tool(
+                    old_tool.config_file,
+                    guid=old_tool.guid,
+                    tool_shed_repository=old_tool.tool_shed_repository,
+                    use_cached=False,
+                )
+            except UnreadableToolPatchError as e:
+                # The tool's files may have changed since the loaded copy was read, so that copy can't stay either.
+                log.error("%s", e)
+                self.remove_tool_by_id(tool_id)
+                self._tool_versions_by_id.get(tool_id, {}).pop(old_tool.version, None)
+                return str(e), "error"
             # The tool may have been installed from a tool shed, so set the tool shed attributes.
             # Since the tool version may have changed, we don't override it here.
             new_tool.id = old_tool.id

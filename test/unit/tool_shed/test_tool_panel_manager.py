@@ -1,11 +1,20 @@
 import os
+from pathlib import Path
 from typing import Optional
 
 from galaxy.app_unittest_utils.toolbox_support import (
     BaseToolBoxTestCase,
     SimplifiedToolBox,
 )
+from galaxy.tool_shed.galaxy_install.metadata.installed_repository_metadata_manager import (
+    InstalledRepositoryMetadataManager,
+)
 from galaxy.tool_shed.galaxy_install.tools import tool_panel_manager
+from galaxy.tool_util.patches import load_tool_patch_database
+from galaxy.tool_util.unittest_utils.tool_patches import (
+    security_patch,
+    write_collection,
+)
 from galaxy.util import parse_xml
 from tool_shed.tools import tool_version_manager
 from ._util import TestToolShedApp
@@ -74,6 +83,44 @@ class TestToolPanelManager(BaseToolBoxTestCase):
             tool_panel_dict=tool_panel_dict,
         )
         self._verify_tool_confs()
+
+    def test_tool_with_an_unreadable_patch_file_keeps_its_config_entry(self):
+        """The toolbox refuses the tool, but once the patch file can be read a restart loads it."""
+        guids = {v: f"github.com/repos/galaxyproject/example/test_tool/{v}" for v in ("0.1", "0.2")}
+        for version in guids:
+            self._init_tool(filename=f"tool_{version}.xml", version=version)
+        self._init_dynamic_tool_conf()
+        self._repo_install("1")
+        broken = security_patch([{"future_op": {"path": "command"}}], "unusual_inputs", "A test patch.")
+        collection = write_collection(
+            Path(self.test_directory) / "patches", {"galaxyproject/example/test_tool/0.1.yml": broken}
+        )
+        self.app.tool_patches = load_tool_patch_database([str(collection)])
+        toolbox = self.toolbox
+        tool_conf = self._tool_conf_path()
+        tool_dicts = [{"guid": guid, "tool_config": f"tool_{version}.xml"} for version, guid in guids.items()]
+        tpm = self.tpm
+        irmm = InstalledRepositoryMetadataManager(
+            app=self.app, tpm=tpm, metadata_dict={"tools": tool_dicts, "shed_config_filename": tool_conf}
+        )
+
+        repository_tools_tups = irmm.get_repository_tools_tups()
+        tpm.add_to_tool_panel(
+            repository_name="example",
+            repository_clone_url="github.com/repos/galaxyproject/example",
+            changeset_revision="1",
+            repository_tools_tups=repository_tools_tups,
+            owner="galaxyproject",
+            shed_tool_conf=tool_conf,
+            tool_panel_dict=tpm.generate_tool_panel_dict_for_new_install(tool_dicts=tool_dicts),
+        )
+
+        entries = parse_xml(tool_conf).getroot().findall("tool")
+        assert [(e.get("file"), e.get("guid"), e.findtext("version")) for e in entries] == [
+            (f"tool_{version}.xml", guid, version) for version, guid in guids.items()
+        ]
+        assert toolbox.get_tool(guids["0.1"], exact=True) is None
+        assert toolbox.get_tool(guids["0.2"], exact=True) is not None
 
     def test_add_twice(self):
         self._init_dynamic_tool_conf()

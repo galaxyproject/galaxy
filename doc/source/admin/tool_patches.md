@@ -36,6 +36,7 @@ tool patches: <owner>/<repo>/<tool_id>/<version> is not loaded: Galaxy can't rea
 The error logged just before it says what Galaxy couldn't read. To get the tool back, do one of these and restart Galaxy:
 
 - Upgrade Galaxy, if the collection was written for a later release.
+- Only restart, if the collection changed while Galaxy was running.
 - Update the collection, or report the file to it if the file is broken.
 - List your own collection first, with a file for that tool.
 

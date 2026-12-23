@@ -17,6 +17,7 @@ from galaxy.tool_shed.util.repository_util import (
     get_repository_owner,
 )
 from galaxy.tool_shed.util.tool_util import generate_message_for_invalid_tools
+from galaxy.tool_util.patches import UnreadableToolPatchError
 from galaxy.util import inflector
 from galaxy.util.tool_shed import (
     common_util,
@@ -108,10 +109,15 @@ class InstalledRepositoryMetadataManager(GalaxyMetadataGenerator):
                     load_relative_path = os.path.join(shed_conf_dict.get("tool_path"), relative_path)
                 guid = tool_dict.get("guid", None)
                 if relative_path and guid:
+                    tool_path = os.path.abspath(load_relative_path)
                     try:
-                        tool = self.app.toolbox.load_tool(
-                            os.path.abspath(load_relative_path), guid=guid, use_cached=False
-                        )
+                        try:
+                            tool = self.app.toolbox.load_tool(tool_path, guid=guid, use_cached=False)
+                        except UnreadableToolPatchError as e:
+                            # The toolbox keeps refusing the tool, but its config file entries are still written, so it
+                            # loads once Galaxy can read the patch file.
+                            log.error("%s", e)
+                            tool = self.app.toolbox.load_tool_for_config(tool_path, guid=guid)
                     except Exception:
                         log.exception("Error while loading tool at path '%s'", load_relative_path)
                         tool = None

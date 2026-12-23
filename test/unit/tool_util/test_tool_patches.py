@@ -4838,6 +4838,13 @@ def test_advisory_only_file_uses_codes_table(tmp_path: Path, probe: XmlToolSourc
         pytest.param(
             yaml.safe_dump({**MIXED_SECURITY_AND_COMPAT, "needed_from": None}), id="mixed_file_with_security_ops"
         ),
+        pytest.param(
+            yaml.safe_dump({**MIXED_WITHOUT_SECURITY_OPS, "ops": [{**QUOTE_LABEL, "kind": "compat"}, NE_OP]}),
+            id="mixed_file_with_an_op_of_no_kind",
+        ),
+        pytest.param(
+            yaml.safe_dump(compat_doc({**QUOTE_LABEL, "kind": "security"})), id="compat_file_with_a_security_op"
+        ),
         pytest.param("[]", id="not_a_mapping"),
     ],
 )
@@ -4871,10 +4878,29 @@ def test_a_file_that_changed_since_startup_keeps_the_tool_from_loading(
     assert refusal(db, probe) == refusal_line()
 
 
-@pytest.mark.parametrize("sha256", ["this_content", "other_content", None])
+def test_a_compat_file_that_changed_since_startup_does_not_keep_the_tool_from_loading(
+    tmp_path: Path, probe: XmlToolSource, caplog: pytest.LogCaptureFixture
+) -> None:
+    root = write_collection(tmp_path / "c", {LOCAL_PROBE: compat_doc(QUOTE_LABEL)})
+    db = load_db(root)
+    assert db.tool_digest(LOCAL_KEY) is not None
+    patch_file = root / "patches" / LOCAL_PROBE
+    patch_file.write_text(patch_file.read_text() + "# edited\n")
+    with caplog.at_level(logging.ERROR, logger="galaxy.tool_util.patches"):
+        assert db.apply_patches(probe) is probe
+    assert "restart Galaxy to use it" in caplog.text
+
+
+@pytest.mark.parametrize("sha256", ["this_content", "uppercase", "truncated", "other_content", None])
 def test_a_broken_override_keeps_the_tool_it_is_for_from_loading(tmp_path: Path, sha256: Optional[str]) -> None:
     tool = shed_repo_tool(tmp_path)
-    expanded = {"this_content": sha256_text(tool.to_string()), "other_content": "0" * 64}
+    this_content = sha256_text(tool.to_string())
+    expanded = {
+        "this_content": this_content,
+        "uppercase": this_content.upper(),
+        "truncated": this_content[:-1],
+        "other_content": "0" * 64,
+    }
     advisory = {**ADVISORY, "expanded_sha256": expanded[sha256]} if sha256 else ADVISORY
     broken = security_doc({**OVERRIDE_OP, "note": "x"}, advisory=advisory)
     files = {OVERRIDE_REL: broken, f"{SHED_PROBE}.yml": security_doc(QUOTE_LABEL)}
@@ -4892,6 +4918,13 @@ def test_a_broken_override_keeps_the_tool_it_is_for_from_loading(tmp_path: Path,
     "doc",
     [
         pytest.param(compat_doc({**QUOTE_LABEL, "note": "x"}), id="compat"),
+        pytest.param(
+            {
+                **MIXED_WITHOUT_SECURITY_OPS,
+                "ops": [{**QUOTE_LABEL, "kind": "compat", "note": "x"}, {**NE_OP, "kind": "python2to3"}],
+            },
+            id="mixed_without_security_ops",
+        ),
         pytest.param(compat_doc(QUOTE_LABEL, checks=[ABSENT_CHECK]), id="compat_with_checks"),
         pytest.param(python2to3_doc({**NE_OP, "note": "x"}), id="python2to3"),
     ],
@@ -5537,8 +5570,23 @@ def test_symlink_outside_the_collection_is_refused(tmp_path: Path, caplog: pytes
     with caplog.at_level(logging.ERROR, logger="galaxy.tool_util.patches"):
         db = load_db(root)
     assert any("outside" in r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR)
-    (state,) = patch_states(db.apply_patches(tool, guid=SHED_GUID))
-    assert state.path == f"patches/{SHED_PROBE}.yml"
+    # the override is never read, and the version file isn't used in its place
+    assert refusal(db, tool, guid=SHED_GUID) == refusal_line(OVERRIDE_REL, key=SHED_PROBE)
+
+
+@pytest.mark.parametrize("target", ["missing.yml", "../../../../outside.yml", "."])
+def test_a_version_file_that_is_no_file_in_the_collection_keeps_the_tool_from_loading(
+    tmp_path: Path, probe: XmlToolSource, target: str
+) -> None:
+    root = write_collection(tmp_path / "c", {"_local/other/1.0.yml": security_doc(QUOTE_LABEL)})
+    (tmp_path / "outside.yml").write_text(yaml.safe_dump(security_doc(QUOTE_LABEL)))
+    link = root / "patches" / LOCAL_PROBE
+    link.parent.mkdir(parents=True)
+    os.symlink(target, link)
+    db = load_db(root)
+    assert refusal(db, probe) == refusal_line()
+    # it has no content to hash, but the digests still work
+    assert db.token() and db.tool_digest(LOCAL_KEY)
 
 
 def test_concurrent_apply_parses_each_file_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
