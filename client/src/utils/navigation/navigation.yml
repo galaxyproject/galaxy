@@ -1053,7 +1053,8 @@ tool_form:
     parameter_data_select_dropdown: 'div.ui-form-element[id="form-element-${parameter}"] .multiselect__content-wrapper'
     parameter_batch_info: 'div.ui-form-element[id="form-element-${parameter}"] .info'
     parameter_data_formats_button: 'div.ui-form-element[id="form-element-${parameter}"] [data-description="accepted formats button"]'
-    parameter_data_format: 'div.ui-form-element[id="form-element-${parameter}"] [data-description="accepted format"]'
+    # Only once the list has expanded: items still clipped by the opening transition have no text
+    parameter_data_format: 'div.ui-form-element[id="form-element-${parameter}"] .g-collapse-shown [data-description="accepted format"]'
 
     repeat_insert: '[data-description="repeat insert"]'
     # Insert buttons carry only the repeat's own name; scope them to the top level or to an enclosing instance.
@@ -1447,6 +1448,8 @@ workflow_editor:
       type: xpath
       selector: >
        //div[@id='form-element-__conditional']//input
+    # The version picker loads after the sub-workflow step's form, pushing down the fields below it
+    subworkflow_version_select: '[data-description="subworkflow version"] select'
     param_type_form: '#parameter_definition\|parameter_type'
     configure_output:
       type: xpath
