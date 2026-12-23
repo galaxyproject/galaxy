@@ -2462,6 +2462,35 @@ class Job(Base, JobLike, UsesCreateAndUpdateTime, Dictifiable, Serializable):
                 return False
         return True
 
+    @classmethod
+    def locks_metadata_clause(cls, editable_states=metadata_editable_states) -> ColumnElement[bool]:
+        """SQL condition matching :meth:`locks_metadata`, with other editable states e.g. for jobs reading a dataset."""
+        return and_(
+            cls.state.not_in(editable_states),
+            or_(cls.state != cls.states.STOPPED, cls.job_runner_external_id.is_not(None)),
+        )
+
+    @classmethod
+    def locks_inputs_clause(cls, editable_states=metadata_editable_input_states) -> ColumnElement[bool]:
+        """SQL condition for a job that may still read its inputs, so their metadata can't be edited yet.
+
+        A job being deleted whose outputs are already discarded, as when the user cancels it, keeps nothing it reads.
+        """
+        discarded_output = (
+            select(Dataset.id).where(Dataset.job_id == cls.id, Dataset.state == Dataset.states.DISCARDED).exists()
+        )
+        return and_(
+            cls.locks_metadata_clause(editable_states),
+            not_(and_(cls.state == cls.states.DELETING, discarded_output)),
+        )
+
+    def locks_metadata(self) -> bool:
+        """Return whether the job may still read or write its datasets, so their metadata can't be edited yet."""
+        # A job stopped before a runner submitted it never runs, so it reads and writes nothing.
+        return self.state not in self.metadata_editable_states and (
+            self.state != self.states.STOPPED or self.job_runner_external_id is not None
+        )
+
     def mark_stopped(self, track_jobs_in_database=False):
         """
         Mark this job as stopped
@@ -6168,19 +6197,14 @@ class DatasetInstance(RepresentById, UsesCreateAndUpdateTime, _HasTable):
         one of its implicit conversions (editing the dataset clears them, so the job would lose its input).
         """
 
-        def locked_by_job(query, editable_states=Job.metadata_editable_states):
-            return query.where(
-                Job.state.not_in(editable_states),
-                # A job stopped before a runner submitted it never runs, so it reads and writes nothing.
-                or_(Job.state != Job.states.STOPPED, Job.job_runner_external_id.is_not(None)),
-            ).exists()
+        def locked_by_job(query, job_locks=Job.locks_metadata_clause()):
+            return query.where(job_locks).exists()
 
         input_dataset_id, output_dataset_id = self._job_association_dataset_id_columns()
         stmt = select(
             or_(
                 locked_by_job(
-                    select(input_dataset_id).join(Job).where(input_dataset_id == self.id),
-                    Job.metadata_editable_input_states,
+                    select(input_dataset_id).join(Job).where(input_dataset_id == self.id), Job.locks_inputs_clause()
                 ),
                 locked_by_job(select(output_dataset_id).join(Job).where(output_dataset_id == self.id)),
                 # The job creating this dataset's file, found through `Dataset.job_id` so copies don't need a scan.
@@ -6203,7 +6227,8 @@ class DatasetInstance(RepresentById, UsesCreateAndUpdateTime, _HasTable):
                         ImplicitlyConvertedDatasetAssociation.hda_id == JobToInputDatasetAssociation.dataset_id,
                     )
                     .where(self._implicit_conversion_parent_id_column() == self.id)
-                    .where(ImplicitlyConvertedDatasetAssociation.deleted.is_not(true()))
+                    .where(ImplicitlyConvertedDatasetAssociation.deleted.is_not(true())),
+                    Job.locks_inputs_clause(Job.metadata_editable_states),
                 ),
             )
         )
@@ -7083,6 +7108,27 @@ class HistoryDatasetAssociation(DatasetInstance, HasTags, UsesAnnotations, HasNa
                 for jtoda in jtida.job.output_datasets:
                     jobs_to_unpause.update(jtoda.dataset.unpause_dependent_jobs(jobs=jobs_to_unpause))
         return jobs_to_unpause
+
+    def outputs_of_jobs_reading(self) -> list[int]:
+        """Return the id of one output of each job in this dataset's history that keeps it locked by reading it.
+
+        The dataset edit form follows these outputs in the history to tell when the jobs finish.
+        """
+        stmt = (
+            select(func.min(JobToOutputDatasetAssociation.dataset_id))
+            .join(
+                JobToInputDatasetAssociation,
+                JobToInputDatasetAssociation.job_id == JobToOutputDatasetAssociation.job_id,
+            )
+            .join(Job, Job.id == JobToOutputDatasetAssociation.job_id)
+            .where(
+                JobToInputDatasetAssociation.dataset_id == self.id,
+                Job.history_id == self.history_id,
+                Job.locks_inputs_clause(),
+            )
+            .group_by(JobToOutputDatasetAssociation.job_id)
+        )
+        return list(required_object_session(self).scalars(stmt))
 
     @property
     def history_content_type(self):

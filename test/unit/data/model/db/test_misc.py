@@ -1,7 +1,10 @@
 import random
 
 import pytest
-from sqlalchemy import inspect
+from sqlalchemy import (
+    inspect,
+    select,
+)
 
 from galaxy import model as m
 from galaxy.model.unittest_utils.db_helpers import get_hdca_by_name
@@ -426,6 +429,45 @@ def test_ok_to_edit_metadata_paused_job_locks_only_outputs(session, make_hda, ma
     assert hda.ok_to_edit_metadata() is editable
 
 
+@pytest.mark.parametrize("external_id", ["4242", None])
+@pytest.mark.parametrize("job_state", list(m.Job.states))
+def test_job_locks_metadata_in_python_as_in_sql(session, make_job, job_state, external_id):
+    job = make_job()
+    job.state = job_state
+    job.job_runner_external_id = external_id
+    session.commit()
+
+    locks_in_sql = session.scalar(select(m.Job.locks_metadata_clause()).where(m.Job.id == job.id))
+
+    assert job.locks_metadata() is locks_in_sql
+
+
+def test_outputs_of_jobs_reading_lists_running_jobs_in_the_dataset_history(session, make_hda, make_history, make_job):
+    history = make_history()
+    hda = make_hda(history=history, create_dataset=True, sa_session=session)
+    outputs = {}
+    for name, job_state, output_state, job_history in [
+        ("running", m.Job.states.RUNNING, m.Dataset.states.RUNNING, history),
+        ("paused", m.Job.states.PAUSED, m.Dataset.states.PAUSED, history),
+        ("cancelled", m.Job.states.DELETING, m.Dataset.states.DISCARDED, history),
+        ("deleted with its invocation", m.Job.states.DELETING, m.Dataset.states.RUNNING, history),
+        ("in another history", m.Job.states.RUNNING, m.Dataset.states.RUNNING, make_history()),
+    ]:
+        job = make_job()
+        job.history, job.state = job_history, job_state
+        job.add_input_dataset("input", hda)
+        outputs[name] = make_hda(history=job_history, create_dataset=True, sa_session=session)
+        outputs[name].state = output_state
+        job.add_output_dataset("output", outputs[name])
+    session.commit()
+
+    # Paused jobs read the dataset only once resumed, and a cancelled job's outputs are discarded, so it can be
+    # edited meanwhile. A job deleted with its workflow invocation keeps its outputs and may still finish.
+    assert sorted(hda.outputs_of_jobs_reading()) == sorted(
+        [outputs["running"].id, outputs["deleted with its invocation"].id]
+    )
+
+
 @pytest.mark.parametrize("output_type", ["hda", "ldda"])
 @pytest.mark.parametrize("copy_type", ["hda", "ldda"])
 def test_ok_to_edit_metadata_copy_of_running_output_is_locked(
@@ -462,11 +504,19 @@ def test_ok_to_edit_metadata_copy_of_running_input_is_editable(session, make_hda
 
 @pytest.mark.parametrize("parent_type", ["hda", "ldda"])
 @pytest.mark.parametrize(
-    "job_state, editable",
-    [(m.Job.states.RUNNING, False), (m.Job.states.PAUSED, False), (m.Job.states.OK, True)],
+    "job_state, output_state, editable",
+    [
+        (m.Job.states.RUNNING, m.Dataset.states.RUNNING, False),
+        (m.Job.states.PAUSED, m.Dataset.states.PAUSED, False),
+        (m.Job.states.OK, m.Dataset.states.OK, True),
+        # Cancelled by the user
+        (m.Job.states.DELETING, m.Dataset.states.DISCARDED, True),
+        # Deleted with its workflow invocation, so it keeps its outputs and may still finish
+        (m.Job.states.DELETING, m.Dataset.states.RUNNING, False),
+    ],
 )
 def test_ok_to_edit_metadata_conversion_read_by_job(
-    session, make_hda, make_ldda, make_job, parent_type, job_state, editable
+    session, make_hda, make_ldda, make_job, parent_type, job_state, output_state, editable
 ):
     make_parent = {"hda": make_hda, "ldda": make_ldda}[parent_type]
     parent = make_parent(create_dataset=True, sa_session=session)
@@ -475,6 +525,9 @@ def test_ok_to_edit_metadata_conversion_read_by_job(
     job = make_job()
     job.state = job_state
     job.add_input_dataset("input", converted)
+    output = make_hda(create_dataset=True, sa_session=session)
+    output.state = output_state
+    job.add_output_dataset("output", output)
     session.commit()
 
     assert parent.ok_to_edit_metadata() is editable

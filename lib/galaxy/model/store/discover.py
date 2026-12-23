@@ -1030,6 +1030,14 @@ def persist_hdas(elements, model_persistence_context: ModelPersistenceContext, f
                     sa_session = model_persistence_context.sa_session
                     assert sa_session
                     primary_dataset = sa_session.get(galaxy.model.HistoryDatasetAssociation, hda_id)
+                    # The dataset keeps a name it was given while the job ran; one found only during the
+                    # download replaces the name the dataset was created with.
+                    if (
+                        primary_dataset is not None
+                        and fields_match.has_created_name
+                        and primary_dataset.name != fields_match.created_name
+                    ):
+                        name = None
 
                 sources = fields_match.sources
                 hashes = fields_match.hashes
@@ -1293,6 +1301,16 @@ class JsonCollectedDatasetMatch:
     @property
     def created_from_basename(self):
         return self.as_dict.get("created_from_basename")
+
+    @property
+    def has_created_name(self) -> bool:
+        """Whether Galaxy created the dataset before the job ran, see :attr:`created_name`."""
+        return "created_name" in self.as_dict
+
+    @property
+    def created_name(self) -> str | None:
+        """The name Galaxy created the dataset with before the job ran."""
+        return self.as_dict.get("created_name")
 
     @property
     def extra_files(self):

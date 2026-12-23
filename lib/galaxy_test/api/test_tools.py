@@ -989,6 +989,30 @@ class TestToolsApi(ApiTestCase, TestsTools):
             output_details = self.dataset_populator.get_history_dataset_details(history_id, dataset=output)
             assert output_details["file_ext"] == "bed"
 
+    @skip_without_tool("ucsc_table_direct1")
+    @pytest.mark.parametrize(
+        "names, expected_name",
+        [
+            ({"name": "remote name"}, "remote name"),
+            ({"name": "remote name", "GALAXY|output|name": "output name"}, "output name"),
+        ],
+    )
+    def test_data_source_names_outputs_when_created(self, test_http_server, names, expected_name):
+        with self.dataset_populator.test_history() as history_id:
+            url = test_http_server.get_url(
+                remote_url="https://raw.githubusercontent.com/galaxyproject/galaxy/dev/test-data/1.bed",
+                file_path="test-data/1.bed",
+            )
+            # The tool's output has a label, which the name the remote server sent replaces.
+            run = self.dataset_populator.run_tool(
+                "ucsc_table_direct1", {"URL": url, "URL_method": "get", "data_type": "bed", **names}, history_id
+            )
+            self.dataset_populator.wait_for_history(history_id, assert_ok=True)
+            output = self.dataset_populator.get_history_dataset_details(history_id, dataset=run["outputs"][0])
+
+        # Named before the job starts, so a rename made while it waits is kept.
+        assert (run["outputs"][0]["name"], output["name"]) == (expected_name, expected_name)
+
     @skip_without_tool("test_data_source")
     def test_data_source_sniff_fastqsanger(self, test_http_server):
         with self.dataset_populator.test_history() as history_id:

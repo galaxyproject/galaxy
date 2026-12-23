@@ -196,6 +196,11 @@ async function mountLoadingDatasetView({ pendingFetch = true } = {}) {
     return wrapper;
 }
 
+/** Store a dataset as the history does when its state changes: a summary, to be fetched again in full. */
+function saveHistorySummary({ id, name, state, file_ext }) {
+    useDatasetStore().saveDatasets([{ id, name, state, extension: file_ext, history_content_type: "dataset" }]);
+}
+
 describe("DatasetView", () => {
     beforeEach(() => {
         mockConfig.value = {};
@@ -526,6 +531,29 @@ describe("DatasetView", () => {
             await flushPromises();
             expect(wrapper.find(".dataset-view").exists()).toBe(true);
             expect(wrapper.find(".dataset-view").text()).toContain("Other Dataset");
+        });
+
+        it("keeps showing the edit form while the dataset is fetched again", async () => {
+            const wrapper = await mountDatasetView("edit", { dataset: runningDataset });
+            server.use(http.get("/api/datasets/:dataset_id", () => new Promise(() => {})));
+
+            saveHistorySummary(mockDataset);
+            await flushPromises();
+
+            expect(wrapper.find(".loading-message").exists()).toBe(false);
+            expect(wrapper.findComponent({ name: "DatasetAttributes" }).exists()).toBe(true);
+        });
+
+        it("waits for the dataset details before showing the preview again", async () => {
+            const wrapper = await mountDatasetView("preview", { dataset: runningDataset });
+            server.use(http.get("/api/datasets/:dataset_id", () => new Promise(() => {})));
+
+            saveHistorySummary(mockDataset);
+            await flushPromises();
+
+            // The preview needs the datatype, which the summary lacks, to tell e.g. HTML from text.
+            expect(wrapper.find(".loading-message").exists()).toBe(true);
+            expect(wrapper.findComponent({ name: "DatasetDisplay" }).exists()).toBe(false);
         });
 
         it("waits for datatype details on the first load", async () => {

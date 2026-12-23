@@ -6,6 +6,7 @@ import { storeToRefs } from "pinia";
 import { computed, ref, watch } from "vue";
 
 import { GalaxyApi } from "@/api";
+import { DatasetStateSummary } from "@/components/History/Content/Collection/DatasetStateSummary";
 import { updateContentFields } from "@/components/History/model/queries";
 import { DatatypesProvider, DbKeyProvider, SuitableConvertersProvider } from "@/components/providers";
 import { useConfig } from "@/composables/config";
@@ -39,7 +40,49 @@ const collectionAttributesStore = useCollectionAttributesStore();
 const historyStore = useHistoryStore();
 const { currentHistoryId } = storeToRefs(historyStore);
 
-const { collection, collectionLoadError } = useDetailedCollection(props);
+const { collection, collectionLoadError, collectionStore } = useDetailedCollection(props);
+
+const UNFINISHED_JOBS_MESSAGE =
+    "The datasets of this collection are still being created. This can be changed once their jobs finish.";
+
+// The history keeps the stored collection up to date while its jobs run; the details are fetched again meanwhile.
+const storedCollection = computed(() => collectionStore.getCollection(props.collectionId));
+
+// Changing the database/build or datatype rewrites the datasets' metadata, so it waits for the jobs creating them,
+// including paused ones. The name belongs to the collection only and can always be changed.
+const jobsUnfinished = computed(() => {
+    if (!storedCollection.value) {
+        return false;
+    }
+    const datasetStates = new DatasetStateSummary(storedCollection.value);
+    return datasetStates.populated_state === "new" || !datasetStates.isTerminal || datasetStates.get("paused") > 0;
+});
+
+// Attributes and converters loaded while the jobs ran describe unfinished datasets, so they load again once the
+// jobs finish, and when the view opens, as the stored attributes may come from an earlier visit.
+const finishedJobsKey = ref(0);
+
+async function reloadAttributes() {
+    // A fetch already in flight is reused by a new one and may describe the datasets before their jobs finished.
+    const fetchInFlight = collectionAttributesStore.isLoadingAttributes(props.collectionId);
+    await collectionAttributesStore.fetchAttributes({ id: props.collectionId });
+    if (fetchInFlight) {
+        await collectionAttributesStore.fetchAttributes({ id: props.collectionId });
+    }
+}
+
+function onJobsUnfinishedChange(unfinished: boolean, wasUnfinished: boolean) {
+    if (wasUnfinished && !unfinished) {
+        reloadAttributes();
+        finishedJobsKey.value++;
+    }
+}
+
+watch(jobsUnfinished, onJobsUnfinishedChange);
+
+if (collectionAttributesStore.storedAttributes[props.collectionId]) {
+    reloadAttributes();
+}
 
 const jobError = ref(null);
 const errorMessage = ref("");
@@ -76,17 +119,27 @@ const datatypeFromElements = computed(() => {
     return attributesData.value?.extension;
 });
 
+const loadedName = ref<string | null>();
+
+// The collection is fetched again each time its datasets change; a name the user is editing is kept.
 watch(
-    () => collection.value,
-    (newVal) => {
-        if (newVal) {
+    () => collection.value?.name,
+    (name) => {
+        if (name === undefined) {
+            return;
+        }
+        const nameEdited = attributesInputs.value.some(
+            (input) => input.name === "name" && input.value !== loadedName.value,
+        );
+        loadedName.value = name;
+        if (!nameEdited) {
             collectionChangeKey.value++;
             attributesInputs.value = [
                 {
                     name: "name",
                     label: "Name",
                     type: "text",
-                    value: newVal.name,
+                    value: name,
                 },
             ];
         }
@@ -185,7 +238,7 @@ function onAttribute(data: Record<string, any>) {
 }
 
 async function saveAttrs() {
-    if (collection.value && attributesInputs.value) {
+    if (storedCollection.value && attributesInputs.value) {
         const updatedAttrs = attributesInputs.value.reduce(
             (acc, input) => {
                 acc[input.name] = input.value;
@@ -194,7 +247,7 @@ async function saveAttrs() {
             {} as Record<string, any>,
         );
         try {
-            await updateContentFields(collection.value, updatedAttrs);
+            await updateContentFields(storedCollection.value, updatedAttrs);
 
             successMessage.value = "Attributes updated successfully.";
         } catch (err) {
@@ -253,7 +306,10 @@ async function saveAttrs() {
                     {{ localize("Database/Build") }}
                 </template>
 
-                <DbKeyProvider v-slot="{ item, loading }">
+                <GAlert v-if="jobsUnfinished" class="collection-edit-jobs-unfinished" show variant="info">
+                    {{ localize(UNFINISHED_JOBS_MESSAGE) }}
+                </GAlert>
+                <DbKeyProvider v-else v-slot="{ item, loading }">
                     <div v-if="loading">
                         <LoadingSpan message="Loading Database/Builds" />
                     </div>
@@ -267,7 +323,7 @@ async function saveAttrs() {
                 </DbKeyProvider>
             </GTab>
 
-            <SuitableConvertersProvider :id="collectionId" v-slot="{ item }">
+            <SuitableConvertersProvider :id="collectionId" :key="finishedJobsKey" v-slot="{ item }">
                 <GTab
                     v-if="item && item.length"
                     title-link-class="collection-edit-convert-datatype-nav"
@@ -294,7 +350,10 @@ async function saveAttrs() {
                     {{ localize("Datatypes") }}
                 </template>
 
-                <DatatypesProvider v-slot="{ item, loading, error }">
+                <GAlert v-if="jobsUnfinished" class="collection-edit-jobs-unfinished" show variant="info">
+                    {{ localize(UNFINISHED_JOBS_MESSAGE) }}
+                </GAlert>
+                <DatatypesProvider v-else v-slot="{ item, loading, error }">
                     <div v-if="loading">
                         <LoadingSpan message="Loading Datatypes" />
                     </div>

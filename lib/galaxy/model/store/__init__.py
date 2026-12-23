@@ -325,6 +325,7 @@ class ImportOptions:
     discarded_data: ImportDiscardedDataType
     editable_objects: EditableObjects | None
     datasets_attrs_at_job_setup: DatasetsAttrsById
+    keep_names_edited_while_job_ran: bool
     keep_unregistered_extensions: bool
 
     def __init__(
@@ -335,11 +336,14 @@ class ImportOptions:
         discarded_data: ImportDiscardedDataType = DEFAULT_DISCARDED_DATA_TYPE,
         editable_objects: EditableObjects | None = None,
         datasets_attrs_at_job_setup: DatasetsAttrsById | None = None,
+        keep_names_edited_while_job_ran: bool = False,
         keep_unregistered_extensions: bool = False,
     ) -> None:
         """
         :param datasets_attrs_at_job_setup: when editing a job's outputs, their attributes as exported at job
             setup (see :func:`load_datasets_attrs_by_id`), so edits made while the job ran are kept.
+        :param keep_names_edited_while_job_ran: keep a name changed since job setup even if the job reports another
+            one, for jobs that only name a dataset that still has the name it was created with.
         """
         self.allow_edit = allow_edit
         self.allow_library_creation = allow_library_creation
@@ -351,6 +355,7 @@ class ImportOptions:
         # Restricts editing to these objects; every existing object is editable without it.
         self.editable_objects = editable_objects
         self.datasets_attrs_at_job_setup = datasets_attrs_at_job_setup or {}
+        self.keep_names_edited_while_job_ran = keep_names_edited_while_job_ran
         self.keep_unregistered_extensions = keep_unregistered_extensions
 
 
@@ -730,6 +735,8 @@ class ModelImportStore(metaclass=abc.ABCMeta):
                                 at_job_setup=attrs_at_job_setup[attribute],
                                 from_job=value,
                                 keep_appended_text=attribute == "info",
+                                keep_current_edit=attribute == "name"
+                                and self.import_options.keep_names_edited_while_job_ran,
                             )
                         setattr(dataset_instance, attribute, value)
 
@@ -3527,15 +3534,18 @@ def load_datasets_attrs_by_id(directory: str) -> DatasetsAttrsById:
     return {(attrs["model_class"], attrs["id"]): attrs for attrs in datasets_attrs}
 
 
-def _keep_edits_made_while_job_ran(current: Any, at_job_setup: Any, from_job: Any, keep_appended_text: bool) -> Any:
+def _keep_edits_made_while_job_ran(
+    current: Any, at_job_setup: Any, from_job: Any, keep_appended_text: bool, keep_current_edit: bool = False
+) -> Any:
     """Return the value of an output attribute the job reports, keeping edits made while the job ran.
 
     The current value is kept if the job didn't change the value it got at job setup (``None`` and ``""`` count
-    as the same). With ``keep_appended_text``, lines the job appended to it are appended to the current value;
-    this matches how the job side adds stdout to ``info`` (``f"{info.rstrip()}\n{stdout}"``).
+    as the same), or, with ``keep_current_edit``, if the current value changed since job setup. With
+    ``keep_appended_text``, lines the job appended to it are appended to the current value; this matches how the
+    job side adds stdout to ``info`` (``f"{info.rstrip()}\n{stdout}"``).
     """
     at_job_setup = at_job_setup or ""
-    if (from_job or "") == at_job_setup:
+    if (from_job or "") == at_job_setup or (keep_current_edit and (current or "") != at_job_setup):
         return current
     if keep_appended_text and from_job:
         setup_text = at_job_setup.rstrip()

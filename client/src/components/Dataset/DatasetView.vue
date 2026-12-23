@@ -124,6 +124,23 @@ watch(
     },
     { immediate: true },
 );
+
+// Runs after the datatype watcher, so the first load waits for the datatype details.
+// The history fetches a dataset again when its state changes. The edit form stays meanwhile, so it keeps what the
+// user entered while the dataset's job runs; the other tabs wait for the details, e.g. the datatype for the preview.
+const shownDatasetId = ref<string>();
+const loadingNewDataset = computed(
+    () => isLoading.value && (props.tab !== "edit" || shownDatasetId.value !== props.datasetId),
+);
+watch(
+    [dataset, isLoading],
+    () => {
+        if (dataset.value && !isLoading.value) {
+            shownDatasetId.value = props.datasetId;
+        }
+    },
+    { immediate: true },
+);
 </script>
 
 <template>
@@ -136,7 +153,7 @@ watch(
             }}
         </p>
     </div>
-    <LoadingSpan v-else-if="isLoading || !dataset" message="Loading dataset details" />
+    <LoadingSpan v-else-if="!dataset || loadingNewDataset" message="Loading dataset details" />
     <div v-else class="dataset-view d-flex flex-column">
         <header v-if="!displayOnly" :key="`dataset-header-${dataset.id}`" class="dataset-header flex-shrink-0">
             <div class="d-flex">

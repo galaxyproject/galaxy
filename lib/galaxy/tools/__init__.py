@@ -3837,16 +3837,14 @@ class DataSourceTool(OutputParameterJSONTool):
         dbkey = param_dict.get("dbkey")
         info = param_dict.get("info")
         data_type = param_dict.get("data_type")
-        name = param_dict.get("name")
 
+        # The outputs got the name the remote server sent when they were created, see DataSourceToolAction, so a
+        # rename made since is kept.
         for out_name, data in out_data.items():
             cur_base_param_name = f"GALAXY|{out_name}|"
-            cur_name = param_dict.get(f"{cur_base_param_name}name", name)
             cur_dbkey = param_dict.get(f"{cur_base_param_name}dkey", dbkey)
             cur_info = param_dict.get(f"{cur_base_param_name}info", info)
             cur_data_type = param_dict.get(f"{cur_base_param_name}data_type", data_type)
-            if cur_name:
-                data.name = cur_name
             if not data.info and cur_info:
                 data.info = cur_info
             if cur_dbkey:
