@@ -483,17 +483,19 @@ def test_parse_tsv_for_existing_collection_typed_columns():
     assert result.rows == [{"list_identifiers": "s1", "replicate": 3, "condition": "x", "ratio": 2.5, "control": True}]
 
 
-def test_parse_xlsx_text_in_typed_columns_stays_text():
+def test_parse_xlsx_text_in_typed_columns_becomes_the_column_type():
     result = _parse_typed_cells([TYPED_CELL_TITLES, ["https://example.org/a.fastq.gz", "s1", "3", "x", "2.5", "TRUE"]])
     row = result.rows[0]
-    assert (row["replicate"], row["ratio"], row["control"]) == ("3", "2.5", "TRUE")
+    assert (row["replicate"], row["ratio"], row["control"]) == (3, 2.5, True)
+    assert isinstance(row["replicate"], int)
 
 
-def test_parse_xlsx_boolean_in_number_columns_stays_boolean():
+def test_parse_xlsx_boolean_in_number_columns_is_left_as_text_for_validation():
     result = _parse_typed_cells([TYPED_CELL_TITLES, ["https://example.org/a.fastq.gz", "s1", True, "x", False, True]])
     row = result.rows[0]
-    assert row["replicate"] is True
-    assert row["ratio"] is False
+    assert row["replicate"] == "TRUE"
+    assert row["ratio"] == "FALSE"
+    assert row["control"] is True
 
 
 def test_parse_tsv_unrecognized_boolean_text_is_false():
@@ -504,6 +506,20 @@ def test_parse_tsv_unrecognized_boolean_text_is_false():
         content=base64.b64encode(tsv.encode("utf-8")).decode("utf-8"),
     )
     assert parse_workbook(payload).rows[0]["control"] is False
+
+
+@pytest.mark.parametrize(
+    "cell,value",
+    [("TRUE", True), (" yes ", True), ("False", False), ("no", False), (1, True), (0, False)],
+)
+def test_parse_xlsx_boolean_column_reads_true_and_false_text_and_numbers(cell, value):
+    result = _parse_typed_cells([TYPED_CELL_TITLES, ["https://example.org/a.fastq.gz", "s1", 3, "x", 2.5, cell]])
+    assert result.rows[0]["control"] is value
+
+
+def test_parse_xlsx_other_numbers_in_boolean_column_are_left_as_text_for_validation():
+    result = _parse_typed_cells([TYPED_CELL_TITLES, ["https://example.org/a.fastq.gz", "s1", 3, "x", 2.5, 2]])
+    assert result.rows[0]["control"] == "2"
 
 
 def test_parse_xlsx_unrecognized_boolean_text_is_left_for_validation():

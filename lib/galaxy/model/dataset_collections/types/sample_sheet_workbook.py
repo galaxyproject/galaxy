@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import (
     Any,
@@ -225,57 +226,97 @@ def _match_rows_to_column_types(workbook: ReadOnlyWorkbook, rows: ParsedRows, pa
     into text. Those are the URI and element identifier columns, the extra
     metadata columns and the ``string`` and ``element_identifier`` columns, so a
     sample named ``1`` is the same identifier from an Excel file as from a text
-    file. Numbers and booleans in its ``int``, ``float`` and ``boolean`` columns
-    are left as they are for validation to check; a date there becomes text so
-    it can be reported.
+    file. The cells of ``int``, ``float`` and ``boolean`` columns are read by
+    ``_typed_column_value``. Empty cells are not made to agree: they stay ``None``
+    from an Excel file and ``""`` from a text file.
 
-    A text file holds only text, so the cells of its ``int``, ``float`` and
-    ``boolean`` columns are read by ``_typed_column_value``.
+    Boolean text that is neither true nor false stays text in an Excel file, for
+    validation to report, and is false in a text file as it always has been.
     """
+    boolean_from_text = _boolean_from_excel_text if workbook.typed else _boolean_from_text_file_text
     typed_columns = {c.name: c for c in payload.column_definitions if not _is_text_column(c)}
     for row in rows:
         for column_name, value in row.items():
             column_definition = typed_columns.get(column_name)
             if column_definition is None:
                 row[column_name] = cell_value_to_text(value)
-            elif not workbook.typed:
-                row[column_name] = _typed_column_value(value, column_definition)
-            elif not isinstance(value, (int, float, bool)):
-                row[column_name] = cell_value_to_text(value)
+            else:
+                row[column_name] = _typed_column_value(value, column_definition, boolean_from_text)
 
 
-_TYPED_COLUMN_TYPES = ("int", "float", "boolean")
+# A boolean is an ``int`` to Python but not to a sample sheet.
+_NUMBER_COLUMN_TYPES = ("int", "float")
+_TYPED_COLUMN_TYPES = (*_NUMBER_COLUMN_TYPES, "boolean")
 
 
 def _is_text_column(column_definition: SampleSheetColumnDefinitionModel) -> bool:
     return column_definition.type not in _TYPED_COLUMN_TYPES
 
 
-def _typed_column_value(value: Any, column_definition: SampleSheetColumnDefinitionModel) -> SampleSheetColumnValueT:
-    """Return the value of a text file's cell in an ``int``, ``float`` or ``boolean`` column.
+def _is_cell_of_column_type(value: Any, column_type: str) -> bool:
+    """Whether an Excel file stored ``value`` as a number for a number column or a boolean for a boolean column."""
+    if isinstance(value, bool):
+        return column_type == "boolean"
+    return column_type in _NUMBER_COLUMN_TYPES and isinstance(value, (int, float))
 
-    The cell's text is turned into the column's type. Text that is not of the
-    column's type is returned as it is so validation can report it.
+
+def _typed_column_value(
+    value: Any,
+    column_definition: SampleSheetColumnDefinitionModel,
+    boolean_from_text: Callable[[str, bool], bool | None],
+) -> SampleSheetColumnValueT:
+    """Return the value of a cell in an ``int``, ``float`` or ``boolean`` column.
+
+    A cell an Excel file stored as the column's type is returned as it is, for
+    validation to check. Anything else is text, or is turned into it, and then
+    into the column's type: that is every cell of a text file, a number stored
+    as text in an Excel file, and a 1 or 0 in a ``boolean`` column of an Excel
+    file. Text that is not of the column's type, such as a date or a boolean in
+    a number column, is returned as text so validation can report it.
     """
     column_type = column_definition.type
-    if not value and column_definition.optional:
+    if _is_cell_of_column_type(value, column_type):
         return value
+    text = cell_value_to_text(value)
+    if not text and column_definition.optional:
+        return text
     try:
         if column_type == "int":
-            return int(value or "")
+            return int(text or "")
         elif column_type == "float":
-            return float(value or "")
+            return float(text or "")
         else:
-            return _boolean_from_text_file_text(value or "", column_definition.optional)
+            return boolean_from_text(text or "", column_definition.optional)
     except ValueError:
         # TODO: capture this and log it.
-        return value
+        return text
 
 
 def _boolean_from_text_file_text(text: str, optional: bool) -> bool | None:
-    """Read a boolean cell of a text file, where any text that is not true or none is false."""
+    """Read a boolean cell of a text file, where any text that is not true or none is false.
+
+    This is how these files have always been read, so it is not made to agree with
+    ``_boolean_from_excel_text``: a 1 in an optional column is false here.
+    """
     boolean: bool | None = string_as_bool_or_none(text) if optional else string_as_bool(text)
     return boolean
+
+
+_TRUE_TEXT = ("true", "yes", "on", "1")
+_FALSE_TEXT = ("false", "no", "off", "0")
+_NONE_TEXT = ("none", "null")
+
+
+def _boolean_from_excel_text(text: str, optional: bool) -> bool | None:
+    """Read a boolean cell of an Excel file that holds text or a number, raising ``ValueError`` for other text."""
+    normalized_text = text.strip().lower()
+    if normalized_text in _TRUE_TEXT:
+        return True
+    if normalized_text in _FALSE_TEXT:
+        return False
+    if optional and normalized_text in _NONE_TEXT:
+        return None
+    raise ValueError(f"Not a boolean: {text}")
 
 
 def _read_extra_column_headers(
