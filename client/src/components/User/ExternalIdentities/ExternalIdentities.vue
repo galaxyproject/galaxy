@@ -53,12 +53,11 @@
                         :color="provider.icon ? undefined : 'blue'"
                         :class="{ 'p-0': provider.icon }"
                         :disabled="linking"
-                        :aria-label="`${localize('Link')} ${provider.name}`"
                         @click="onLink(provider.idp)">
                         <img
                             v-if="provider.icon"
                             :src="provider.icon"
-                            alt=""
+                            :alt="`${localize('Sign in with')} ${provider.name}`"
                             height="35"
                             @error="brokenIcons.push(provider.idp)" />
                         <template v-else>{{ localize("Link") }} {{ provider.name }}</template>

@@ -61,7 +61,10 @@ function rows(wrapper: Awaited<ReturnType<typeof mountWith>>) {
 }
 
 function linkButtons(wrapper: Awaited<ReturnType<typeof mountWith>>) {
-    return wrapper.findAll(".external-id-buttons button").map((b) => b.attributes("aria-label"));
+    // An image button is named by its image, as on the login page; a text button by its text.
+    return wrapper
+        .findAll(".external-id-buttons button")
+        .map((b) => (b.find("img").exists() ? b.find("img").attributes("alt") : b.text()));
 }
 
 describe("ExternalIdentities.vue", () => {
@@ -73,7 +76,7 @@ describe("ExternalIdentities.vue", () => {
         const wrapper = await mountWith([ssoLogin]);
 
         expect(rows(wrapper)).toEqual([{ name: "Galaxy SSO", email: "jane.doe@example.edu", buttons: ["Disconnect"] }]);
-        expect(linkButtons(wrapper)).toEqual(["Link Google"]);
+        expect(linkButtons(wrapper)).toEqual(["Sign in with Google"]);
         expect(wrapper.find(".external-id-buttons img").attributes("src")).toBe("https://example.org/google.png");
     });
 
@@ -88,7 +91,7 @@ describe("ExternalIdentities.vue", () => {
         try {
             const wrapper = await mountWith([]);
 
-            await wrapper.find("button[aria-label='Link Google']").trigger("click");
+            await wrapper.find("img[alt='Sign in with Google']").trigger("click");
 
             expect(submitOIDCLogon).toHaveBeenCalledWith("google", "/workflows/list");
         } finally {
@@ -111,7 +114,7 @@ describe("ExternalIdentities.vue", () => {
 
         expect(svc.disconnectIdentity).toHaveBeenCalledWith(googleLogin);
         expect(rows(wrapper).map((row) => row.email)).toEqual(["jane.doe@example.edu"]);
-        expect(linkButtons(wrapper)).toEqual(["Link Google"]);
+        expect(linkButtons(wrapper)).toEqual(["Sign in with Google"]);
     });
 
     it("shows no logins or buttons until the linked logins have loaded", async () => {
@@ -122,6 +125,7 @@ describe("ExternalIdentities.vue", () => {
         });
         await flushPromises();
 
+        expect(rows(wrapper)).toEqual([]);
         expect(wrapper.find(".external-id-buttons").exists()).toBe(false);
         expect(wrapper.text()).toContain("Unable to load connected external identities.");
         warn.mockRestore();
@@ -133,6 +137,6 @@ describe("ExternalIdentities.vue", () => {
         ]);
 
         expect(rows(wrapper)).toEqual([{ name: "Elixir", email: "jane@elixir.example", buttons: ["Disconnect"] }]);
-        expect(linkButtons(wrapper)).toEqual(["Link Google", "Link Galaxy SSO"]);
+        expect(linkButtons(wrapper)).toEqual(["Sign in with Google", "Link Galaxy SSO"]);
     });
 });
