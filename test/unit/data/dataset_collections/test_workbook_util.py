@@ -1,10 +1,4 @@
 import base64
-from datetime import (
-    date,
-    datetime,
-    time,
-    timedelta,
-)
 from io import StringIO
 
 import pytest
@@ -56,37 +50,17 @@ def resource_path_to_base64(resource_name: str) -> str:
     return base64.b64encode(resource_bytes).decode("utf-8")
 
 
+# Excel stores a large whole number with an exponent (``1E+15``), which openpyxl reads as a
+# float. A workbook written by openpyxl never holds one, so these go to the function directly.
 @pytest.mark.parametrize(
     "value,text",
     [
-        (None, None),
-        ("", ""),
-        ("001", "001"),
-        (" padded ", " padded "),
-        (1, "1"),
-        (0, "0"),
-        (-3, "-3"),
         (1.0, "1"),
         (-0.0, "0"),
-        (1.5, "1.5"),
-        (0.1, "0.1"),
-        (1e-07, "1e-07"),
-        (12345678901234567890, "12345678901234567890"),
+        (1e15, "1000000000000000"),
         (9007199254740993.0, "9007199254740992"),
         (9.999e15, "9999000000000000"),
-        (1e16, "1e+16"),
-        (1e20, "1e+20"),
-        (True, "TRUE"),
-        (False, "FALSE"),
-        (datetime(2026, 1, 15), "2026-01-15"),
-        (datetime(2026, 1, 15, 13, 30), "2026-01-15 13:30:00"),
-        (date(2026, 1, 15), "2026-01-15"),
-        (time(13, 30), "13:30:00"),
-        (timedelta(hours=1, minutes=30), "1:30:00"),
-        (timedelta(hours=30), "30:00:00"),
-        (timedelta(seconds=-5), "-0:00:05"),
-        (timedelta(seconds=1, milliseconds=500), "0:00:01.5"),
     ],
 )
-def test_cell_value_to_text(value, text):
+def test_cell_value_to_text_whole_floats(value, text):
     assert cell_value_to_text(value) == text

@@ -1,6 +1,10 @@
 import base64
 import os
-from datetime import datetime
+from datetime import (
+    datetime,
+    time,
+    timedelta,
+)
 
 import pytest
 from openpyxl import Workbook
@@ -380,17 +384,6 @@ def test_parse_tsv_numeric_list_identifiers():
     assert [row["list_identifiers"] for row in parsed.rows] == ["1", "2"]
 
 
-def test_parse_xlsx_numeric_list_identifiers_match_tsv():
-    parsed = _parse_typed_cells(
-        [
-            ["URI", "List Identifier"],
-            ["https://example.org/a.fastq.gz", 1],
-            ["https://example.org/b.fastq.gz", 2],
-        ]
-    )
-    assert [row["list_identifiers"] for row in parsed.rows] == ["1", "2"]
-
-
 @pytest.mark.parametrize(
     "title,column,cell,text",
     [
@@ -424,3 +417,25 @@ def test_parse_xlsx_empty_cell_stays_empty():
 def test_parse_xlsx_numeric_column_title_is_an_unrecognized_column():
     parsed = _parse_typed_cells([["URI", 2024, "Genome"], ["https://example.org/a.fastq.gz", 5, "hg38"]])
     assert parsed.rows == [{"url": "https://example.org/a.fastq.gz", "dbkey": "hg38"}]
+
+
+@pytest.mark.parametrize(
+    "cell,text",
+    [
+        (0, "0"),
+        (-3, "-3"),
+        (0.1, "0.1"),
+        (1e-07, "1e-07"),
+        (1e16, "1e+16"),
+        (False, "FALSE"),
+        (datetime(2026, 1, 15, 13, 30), "2026-01-15 13:30:00"),
+        (time(13, 30), "13:30:00"),
+        (timedelta(hours=1, minutes=30), "1:30:00"),
+        (timedelta(hours=30), "30:00:00"),
+        (timedelta(seconds=-5), "-0:00:05"),
+        (timedelta(seconds=1, milliseconds=500), "0:00:01.5"),
+    ],
+)
+def test_parse_xlsx_list_identifier_text(cell, text):
+    parsed = _parse_typed_cells([["URI", "List Identifier"], ["https://example.org/a.fastq.gz", cell]])
+    assert parsed.rows == [{"url": "https://example.org/a.fastq.gz", "list_identifiers": text}]
