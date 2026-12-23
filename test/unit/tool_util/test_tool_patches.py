@@ -4846,6 +4846,11 @@ def test_advisory_only_file_uses_codes_table(tmp_path: Path, probe: XmlToolSourc
         pytest.param(
             yaml.safe_dump(compat_doc({**QUOTE_LABEL, "kind": "security"})), id="compat_file_with_a_security_op"
         ),
+        pytest.param(
+            yaml.safe_dump({**MIXED_WITHOUT_SECURITY_OPS, "ops": [{**QUOTE_LABEL, "kind": "compat"}, None]}),
+            id="mixed_file_with_a_null_op",
+        ),
+        pytest.param(yaml.safe_dump(security_doc(QUOTE_LABEL)) + "metadata: !!bool maybe\n", id="tag_misfits_value"),
         pytest.param("[]", id="not_a_mapping"),
     ],
 )
@@ -4876,6 +4881,16 @@ def test_a_file_that_changed_since_startup_keeps_the_tool_from_loading(
         patch_file.unlink()
     else:
         patch_file.write_text(patch_file.read_text() + "# edited\n")
+    assert refusal(db, probe) == refusal_line()
+
+
+def test_a_security_file_replaced_by_a_compat_file_since_startup_keeps_the_tool_from_loading(
+    tmp_path: Path, probe: XmlToolSource
+) -> None:
+    root = write_collection(tmp_path / "c", {LOCAL_PROBE: security_doc(QUOTE_LABEL)})
+    db = load_db(root)
+    assert db.tool_digest(LOCAL_KEY) is not None
+    (root / "patches" / LOCAL_PROBE).write_text(yaml.safe_dump(compat_doc(QUOTE_LABEL)))
     assert refusal(db, probe) == refusal_line()
 
 
@@ -5280,6 +5295,17 @@ def test_a_collection_that_cant_be_read_stops_the_others_from_loading(tmp_path: 
     # wherever it is listed
     for roots in ((missing, good), (good, missing)):
         assert collection_error(*roots) == f"{line} Fix it or remove it from tool_patch_paths."
+
+
+@pytest.mark.parametrize("patches,reason", [("link", "patches is a broken link"), ("file", "not a directory")])
+def test_a_collection_whose_patches_are_out_of_reach_is_refused(tmp_path: Path, patches: str, reason: str) -> None:
+    root = write_collection(tmp_path / "c", {LOCAL_PROBE: security_doc(QUOTE_LABEL)})
+    (root / "patches").rename(tmp_path / "moved")
+    if patches == "link":
+        os.symlink("nowhere", root / "patches")
+    else:
+        (root / "patches").write_text("")
+    assert reason in collection_error(root)
 
 
 def test_a_collection_directory_without_read_permission_is_named(

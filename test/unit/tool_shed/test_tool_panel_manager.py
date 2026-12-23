@@ -122,6 +122,45 @@ class TestToolPanelManager(BaseToolBoxTestCase):
         assert toolbox.get_tool(guids["0.1"], exact=True) is None
         assert toolbox.get_tool(guids["0.2"], exact=True) is not None
 
+    def test_updating_a_repository_to_an_unreadable_patch_file_removes_the_loaded_tool(self):
+        guid = "github.com/repos/galaxyproject/example/test_tool/0.1"
+        self._init_tool(version="0.1")
+        self._add_config(
+            f"""<toolbox tool_path="{self.test_directory}">
+            <tool file="tool.xml" guid="{guid}">
+                <tool_shed>github.com</tool_shed>
+                <repository_name>example</repository_name>
+                <repository_owner>galaxyproject</repository_owner>
+                <installed_changeset_revision>1</installed_changeset_revision>
+                <id>{guid}</id>
+                <version>0.1</version>
+            </tool>
+        </toolbox>"""
+        )
+        self._repo_install("1")
+        toolbox = self.toolbox
+        assert toolbox.get_tool(guid, exact=True) is not None
+
+        broken = security_patch([{"future_op": {"path": "command"}}], "unusual_inputs", "A test patch.")
+        collection = write_collection(
+            Path(self.test_directory) / "patches", {"galaxyproject/example/test_tool/0.1.yml": broken}
+        )
+        self.app.tool_patches = load_tool_patch_database([str(collection)])
+        irmm = InstalledRepositoryMetadataManager(
+            app=self.app,
+            tpm=self.tpm,
+            metadata_dict={
+                "tools": [{"guid": guid, "tool_config": "tool.xml"}],
+                "shed_config_filename": self._tool_conf_path(),
+            },
+        )
+        # an update reads the repository's tools this way, and doesn't load them into the toolbox again
+        ((_, tup_guid, _),) = irmm.get_repository_tools_tups()
+
+        assert tup_guid == guid
+        assert toolbox.get_tool(guid, exact=True) is None
+        assert toolbox.get_tool("test_tool") is None
+
     def test_add_twice(self):
         self._init_dynamic_tool_conf()
         previous_guid: Optional[str] = None

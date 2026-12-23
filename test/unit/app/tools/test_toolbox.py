@@ -393,10 +393,7 @@ class TestToolBox(BaseToolBoxTestCase):
 
         assert self.toolbox.get_tool("patched_tool") is None
 
-    def test_reloading_a_tool_whose_patch_became_unreadable_removes_it(self):
-        self._patch_shed_v1()
-        assert self.toolbox.get_tool(SHED_GUID_V1, exact=True) is not None
-
+    def _break_shed_v1_patch(self):
         broken = write_collection(
             Path(self.test_directory) / "broken",
             {
@@ -406,18 +403,51 @@ class TestToolBox(BaseToolBoxTestCase):
             },
         )
         self.app.tool_patches = load_tool_patch_database([str(broken)])
+
+    def test_reloading_a_tool_whose_patch_became_unreadable_removes_every_copy(self):
+        self._patch_shed_v1()
+        # each reload registers another copy under the tool's old id
+        assert self.toolbox.reload_tool_by_id(SHED_GUID_V1)[1] == "done"
+        assert self.toolbox.get_tool("test_tool", tool_version="0.1").version == "0.1"
+
+        self._break_shed_v1_patch()
         message, status = self.toolbox.reload_tool_by_id(SHED_GUID_V1)
 
         assert status == "error"
         assert "galaxyproject/example/test_tool/0.1 is not loaded" in message
         assert self.toolbox.get_tool(SHED_GUID_V1, exact=True) is None
         assert self.toolbox.get_tool(SHED_GUID_V2, exact=True) is not None
+        assert {t.version for t in self.toolbox.get_tool("test_tool", get_all_versions=True)} == {"0.2"}
+
+    def test_removing_a_refused_version_keeps_the_other_versions_of_a_local_tool(self):
+        tool_dir = Path(self.test_directory)
+        for version in ("1.0", "2.0"):
+            contents = PATCHED_TOOL_TEMPLATE.format(id="local_tool").replace('version="1.0"', f'version="{version}"')
+            (tool_dir / f"tool_{version}.xml").write_text(contents)
+        self._add_config(
+            f'<toolbox tool_path="{tool_dir}"><tool file="tool_1.0.xml" /><tool file="tool_2.0.xml" /></toolbox>'
+        )
+        assert self.toolbox.get_tool("local_tool").version == "2.0"
+
+        patch = security_patch([{"future_op": {"path": "command"}}], "unusual_inputs", PATCH_DOC)
+        broken = write_collection(tool_dir / "broken", {"_local/local_tool/2.0.yml": patch})
+        self.app.tool_patches = load_tool_patch_database([str(broken)])
+        assert self.toolbox.reload_tool_by_id("local_tool")[1] == "error"
+
+        assert self.toolbox.get_tool("local_tool").version == "1.0"
+        assert self.toolbox.get_tool("local_tool", tool_version="2.0").version == "1.0"
+        assert self.toolbox._tool_panel["tool_local_tool"].version == "1.0"
+        assert self.app.tool_cache.get_tool(tool_dir / "tool_2.0.xml") is None
+        assert self.app.tool_cache.get_tool(tool_dir / "tool_1.0.xml") is not None
 
     def test_tool_loaded_for_its_config_entry_is_not_registered(self):
         self._patch_shed_v1(op={"future_op": {"path": "command"}})
         assert self.toolbox.get_tool(SHED_GUID_V1, exact=True) is None
         shed_dir = Path(self.test_directory) / "toolshed.example.org"
         config_file = shed_dir / "repos/galaxyproject/example/1/example/tool.xml"
+        # nor is its code run
+        config_file.write_text(config_file.read_text().replace("</tool>", '<code file="broken.py" /></tool>'))
+        (config_file.parent / "broken.py").write_text("raise Exception('code of a refused tool ran')")
 
         tool = self.toolbox.load_tool_for_config(config_file, guid=SHED_GUID_V1)
 

@@ -1195,9 +1195,9 @@ class AbstractToolBox(ManagesIntegratedToolPanelMixin):
         """Load a Tool Shed tool only to write its entry in Galaxy's config files, without registering or caching it.
 
         This works for a tool that Galaxy refuses to load for an unreadable patch file, so its entry is there when the
-        file can be read. Never run the returned tool: it may be unpatched.
+        file can be read. Never run the returned tool: it may be unpatched. Its code files aren't run either.
         """
-        return self.create_tool(config_file, guid=guid, apply_patches=False)
+        return self.create_tool(config_file, guid=guid, apply_patches=False, allow_code_files=False)
 
     def load_tool(
         self,
@@ -1221,7 +1221,9 @@ class AbstractToolBox(ManagesIntegratedToolPanelMixin):
                     **kwds,
                 )
             except UnreadableToolPatchError:
-                # The cached tool lacks the patch Galaxy can't read, so don't recover it
+                # A copy loaded earlier lacks the patch, or the tool's files changed since it was read. Drop it rather
+                # than recover it.
+                self._remove_tools_loaded_from(config_file)
                 raise
             except Exception:
                 # If the tool is broken but still exists we can load it from the cache
@@ -1326,10 +1328,7 @@ class AbstractToolBox(ManagesIntegratedToolPanelMixin):
                     use_cached=False,
                 )
             except UnreadableToolPatchError as e:
-                # The tool's files may have changed since the loaded copy was read, so that copy can't stay either.
                 log.error("%s", e)
-                self.remove_tool_by_id(tool_id)
-                self._tool_versions_by_id.get(tool_id, {}).pop(old_tool.version, None)
                 return str(e), "error"
             # The tool may have been installed from a tool shed, so set the tool shed attributes.
             # Since the tool version may have changed, we don't override it here.
@@ -1349,6 +1348,39 @@ class AbstractToolBox(ManagesIntegratedToolPanelMixin):
             message = {"name": old_tool.name, "id": old_tool.id, "version": old_tool.version}
             status = "done"
         return message, status
+
+    def _remove_tools_loaded_from(self, config_file: "StrPath") -> None:
+        """Drop every registered or cached copy of the tool in ``config_file``, however it can be looked up."""
+        path = os.path.realpath(config_file)
+
+        def from_path(tool: "Tool") -> bool:
+            return tool.config_file is not None and os.path.realpath(tool.config_file) == path
+
+        for tool_id, versions in list(self._tool_versions_by_id.items()):
+            kept = {version: tool for version, tool in versions.items() if not from_path(tool)}
+            if kept:
+                self._tool_versions_by_id[tool_id] = kept
+            else:
+                del self._tool_versions_by_id[tool_id]
+        for tool_id, tool in list(self._tools_by_id.items()):
+            if from_path(tool):
+                if others := self._tool_versions_by_id.get(tool_id):
+                    self._tools_by_id[tool_id] = newest = max(others.values(), key=lambda t: t.version_object)
+                    self._tool_panel.replace_tool_for_id(tool_id, newest)
+                else:
+                    del self._tools_by_id[tool_id]
+                    self._tool_panel.remove_tool(tool_id)
+        for old_id, tools in list(self._tools_by_old_id.items()):
+            if others_by_old_id := [tool for tool in tools if not from_path(tool)]:
+                self._tools_by_old_id[old_id] = others_by_old_id
+            else:
+                del self._tools_by_old_id[old_id]
+        for tool_id, tool in list(self.data_manager_tools.items()):
+            if from_path(tool):
+                del self.data_manager_tools[tool_id]
+        tool_cache: Optional[ToolCache] = getattr(self.app, "tool_cache", None)
+        if tool_cache:
+            tool_cache.expire_path(config_file)
 
     def remove_tool_by_id(self, tool_id, remove_from_panel=True):
         """

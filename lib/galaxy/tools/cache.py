@@ -124,6 +124,17 @@ class ToolCache:
                 if tool_id in self._new_tool_ids:
                     self._new_tool_ids.remove(tool_id)
 
+    def expire_path(self, config_filename: "StrPath") -> None:
+        """Forget the tool loaded from ``config_filename``, so that it can't be recovered either."""
+        path = os.path.realpath(config_filename)
+        with self._lock:
+            for cached in (self._tools_by_path, self._removed_tools_by_path, self._hash_by_tool_paths):
+                for name in [name for name in cached if os.path.realpath(name) == path]:
+                    del cached[name]
+            for tool_id in [i for i, name in self._tool_paths_by_id.items() if os.path.realpath(name) == path]:
+                del self._tool_paths_by_id[tool_id]
+                self._new_tool_ids.discard(tool_id)
+
     def cache_tool(self, config_filename: "StrPath", tool: "Tool") -> None:
         tool_id = str(tool.id)
         # We defer hashing of the config file if we haven't called assert_hashes_initialized.
