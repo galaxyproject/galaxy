@@ -70,8 +70,11 @@ def assert_has_h5_keys(output_bytes: OutputBytes, keys: Keys) -> None:
         named_path = named_paths.get(key, key)
         if named_path != key:
             local_keys.append(named_path)
+        if not isinstance(obj, h5py.Group):
+            return
         encoding = (obj.attrs.get("encoding-type"), obj.attrs.get("encoding-version"))
-        if encoding in ANNDATA_INDEXED_ENCODINGS:
+        # attributes of other HDF5 files can hold anything, e.g. unhashable arrays
+        if all(isinstance(e, str) for e in encoding) and encoding in ANNDATA_INDEXED_ENCODINGS:
             prefix, names = ANNDATA_INDEXED_ENCODINGS[encoding]
             for i, member in enumerate(obj[names].asstr()[()]):
                 named_paths[f"{key}/{prefix}_{i}"] = f"{named_path}/{member}"

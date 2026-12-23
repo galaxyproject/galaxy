@@ -1381,6 +1381,19 @@ if h5py is not None:
         assert len(a) == 1
         assert "H5 keys missing" in a[0]
 
+    @pytest.mark.parametrize("attribute", ["encoding-type", "encoding-version"])
+    @pytest.mark.parametrize("path", ["other", "group"])
+    def test_has_h5_keys_array_valued_encoding(path, attribute):
+        """Files that were not written by AnnData can use these attributes for other values."""
+        output = io.BytesIO()
+        with h5py.File(output, "w") as h5fh:
+            h5fh.create_dataset("signal", data=[0])
+            h5fh.create_dataset("other", data=[0])
+            h5fh.create_group("group")
+            h5fh[path].attrs[attribute] = ["one", "two"]
+        a = run_assertions('<assert_contents><has_h5_keys keys="signal"/></assert_contents>', output.getvalue())
+        assert len(a) == 0
+
     def test_has_h5_attribute():
         """test has_attribut"""
         a = run_assertions(H5_HAS_ATTRIBUTE, H5BYTES)
