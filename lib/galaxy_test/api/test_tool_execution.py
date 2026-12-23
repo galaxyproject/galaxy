@@ -295,6 +295,31 @@ class TestToolExecution(ApiTestCase):
             assert len(execution["jobs"]) == 2
 
     @skip_without_tool("cat_data_and_sleep")
+    def test_unlinked_collections_record_one_tool_execution(self):
+        with self.dataset_populator.test_history() as history_id:
+            hdcas = [
+                self.dataset_collection_populator.create_list_in_history(
+                    history_id, contents=contents, wait=True
+                ).json()["outputs"][0]
+                for contents in (["a", "b"], ["x", "y"])
+            ]
+            inputs = {
+                "input1": {"__class__": "Batch", "linked": False, "values": [{"src": "hdca", "id": hdcas[0]["id"]}]},
+                "queries": [
+                    {
+                        "input2": {
+                            "__class__": "Batch",
+                            "linked": False,
+                            "values": [{"src": "hdca", "id": hdcas[1]["id"]}],
+                        }
+                    }
+                ],
+            }
+            self._run_and_wait("cat_data_and_sleep", history_id, inputs)
+            (execution,) = self._graph_tool_executions(history_id)
+            assert len(execution["jobs"]) == 4
+
+    @skip_without_tool("cat_data_and_sleep")
     def test_tool_execution_state_of_a_repeat_has_no_internal_keys(self):
         with self.dataset_populator.test_history() as history_id:
             hdas = [self.dataset_populator.new_dataset(history_id, content=c, wait=True) for c in ("x", "y")]

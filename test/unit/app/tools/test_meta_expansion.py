@@ -178,6 +178,24 @@ class TestMetaExpansion(TestCase, tools_support.UsesTools):
         expanded, _, _ = self._expand_async(state)
         assert len(expanded) == 6
 
+    def test_async_unlinked_collections_keep_datasets_in_session(self):
+        state = {
+            "input1": {"__class__": "Batch", "linked": False, "values": [self._internal_hdca("list", 2)]},
+            "input2": {"__class__": "Batch", "linked": False, "values": [self._internal_hdca("list", 2)]},
+        }
+        expanded, _, _ = self._expand_async(state)
+        assert len(expanded) == 4
+        assert all(combo["input1"] in self.session and combo["input2"] in self.session for combo in expanded)
+
+    def test_async_unlinked_batch_keeps_mapped_datasets_in_session(self):
+        state = {
+            "input1": {"__class__": "Batch", "values": [self._internal_hdca("list", 2)]},
+            "input2": {"__class__": "Batch", "linked": False, "values": self._internal_hdas(2)},
+        }
+        expanded, _, _ = self._expand_async(state)
+        assert len(expanded) == 4
+        assert all(combo["input1"] in self.session for combo in expanded)
+
     def test_async_mismatched_batch_lengths(self):
         state = {
             "input1": {"__class__": "Batch", "values": self._internal_hdas(3)},
