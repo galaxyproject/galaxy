@@ -461,6 +461,7 @@ class TestToolBox(BaseToolBoxTestCase):
         registry = self.app.datatypes_registry
         registry.converter_tools = set(tools.values())
         registry.datatype_converters = {"txt": {"a": tools["refused"], "b": tools["kept"]}}
+        assert set(registry.get_converters_by_datatype("txt")) == {"a", "b"}
 
         broken = write_collection(tool_dir / "broken", {rel: {**patch, "ops": [{"future_op": {"path": "command"}}]}})
         self.app.tool_patches = load_tool_patch_database([str(broken)])
@@ -480,6 +481,7 @@ class TestToolBox(BaseToolBoxTestCase):
         assert self.app.toolbox.data_manager_tools == {"kept": tools["kept"]}
         assert registry.datatype_converters == {"txt": {"b": tools["kept"]}}
         assert registry.converter_tools == {tools["kept"]}
+        assert set(registry.get_converters_by_datatype("txt")) == {"b"}
 
         # reloading only that tool drops it from the toolbox in use
         assert "tool_refused" in old_toolbox._tool_panel

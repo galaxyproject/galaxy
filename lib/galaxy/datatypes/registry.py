@@ -694,6 +694,8 @@ class Registry:
         self.converter_tools = {tool for tool in self.converter_tools if not matches(tool)}
         for source_datatype, targets in list(self.datatype_converters.items()):
             self.datatype_converters[source_datatype] = {t: tool for t, tool in targets.items() if not matches(tool)}
+        # Lookups made before still hold them.
+        self._converters_by_datatype.clear()
 
     def load_display_applications(self, app):
         """
