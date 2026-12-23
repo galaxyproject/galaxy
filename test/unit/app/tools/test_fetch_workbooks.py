@@ -441,6 +441,30 @@ def test_parse_xlsx_list_identifier_text(cell, text):
     assert parsed.rows == [{"url": "https://example.org/a.fastq.gz", "list_identifiers": text}]
 
 
+# openpyxl writes a whole number as its digits and reads those back as an integer. Excel
+# stores a large one with an exponent and other programs with a decimal point, and both
+# are read as a float, so the stored text of the cell is set here.
+@pytest.mark.parametrize(
+    "stored_number,text",
+    [
+        ("1E+15", "1000000000000000"),
+        ("9.007199254740993E+15", "9007199254740992"),
+        ("9.999E+15", "9999000000000000"),
+        ("1.0", "1"),
+        ("-0.0", "0"),
+    ],
+)
+def test_parse_xlsx_whole_number_stored_as_a_float_has_no_decimal_point(stored_number, text):
+    workbook = Workbook()
+    worksheet = workbook.active
+    worksheet.append(["URI", "List Identifier"])
+    worksheet.append(["https://example.org/a.fastq.gz", 0])
+    worksheet.cell(2, 2)._value = stored_number
+    content = base64.b64encode(workbook_to_bytes(workbook).getvalue()).decode("utf-8")
+    parsed = parse(ParseFetchWorkbook(content=content))
+    assert parsed.rows == [{"url": "https://example.org/a.fastq.gz", "list_identifiers": text}]
+
+
 def test_generated_workbook_columns_are_formatted_as_text():
     workbook = generate(GenerateFetchWorkbookRequest(type="collection", collection_type="list"))
     worksheet = workbook.active
