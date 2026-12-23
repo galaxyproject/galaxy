@@ -15,7 +15,7 @@ items:
   - id: batch
     type: settings
     title: GCP Batch
-    settings: gcp_batch
+    provider: galaxy.jobs.runners.util.gcp_batch.admin_settings:ADMIN_SETTINGS
 """
 
 SETTINGS_URL = "admin/extensions/example/items/batch/settings"

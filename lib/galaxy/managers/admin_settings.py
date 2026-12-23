@@ -7,10 +7,6 @@ import tempfile
 import threading
 
 import yaml
-from pydantic import (
-    TypeAdapter,
-    ValidationError,
-)
 
 from galaxy.config import GalaxyAppConfiguration
 from galaxy.exceptions import (
@@ -27,8 +23,6 @@ from galaxy.schema.admin_extensions import (
     AdminSettingsPayload,
     AdminSettingsSchema,
     AdminSettingState,
-    IdentifierStr,
-    ObjectReferenceStr,
 )
 
 log = logging.getLogger(__name__)
@@ -36,7 +30,6 @@ log = logging.getLogger(__name__)
 RUNNERS_PACKAGE = "galaxy.jobs.runners"
 
 Overrides = dict[str, dict[str, str]]
-_PROVIDERS: TypeAdapter[dict[str, str]] = TypeAdapter(dict[IdentifierStr, ObjectReferenceStr])
 
 
 class AdminSettingsStore:
@@ -121,47 +114,21 @@ class AdminSettingsStore:
             raise InternalServerError(f"Cannot write Admin panel settings to {self._path}: {e}")
 
 
-class AdminSettingsRegistry:
-    """The settings schemas that can be shown in the Admin panel, by name.
+def load_settings_schema(provider: str) -> AdminSettingsSchema:
+    """Import the settings schema a settings item names.
 
-    The names and where each schema is declared come from the YAML file set as
-    ``admin_settings_registry_file``. A schema is imported when it is asked for,
-    so a process only loads the components whose settings it shows.
+    :param provider: ``package.module:ATTRIBUTE``.
+    :raises InternalServerError: if the module cannot be imported or the attribute
+        is not an ``AdminSettingsSchema``.
     """
-
-    def __init__(self, config: GalaxyAppConfiguration) -> None:
-        self._path: str = config.admin_settings_registry_file
-
-    def get(self, name: str) -> AdminSettingsSchema:
-        """Return the settings schema registered as ``name``.
-
-        :raises ObjectNotFound: if no settings are registered under that name.
-        :raises InternalServerError: if the registry file cannot be read, or the
-            schema cannot be imported, is not an ``AdminSettingsSchema`` or has
-            a different id than its name.
-        """
-        provider = self._providers().get(name)
-        if provider is None:
-            raise ObjectNotFound(f"No settings are registered as '{name}' in {self._path}.")
-        module_name, attribute = provider.split(":", 1)
-        try:
-            schema = getattr(importlib.import_module(module_name), attribute)
-        except (ImportError, AttributeError) as e:
-            raise InternalServerError(f"Cannot load the '{name}' settings from '{provider}': {e}")
-        if not isinstance(schema, AdminSettingsSchema):
-            raise InternalServerError(f"'{provider}' is not an AdminSettingsSchema.")
-        if schema.id != name:
-            raise InternalServerError(f"The settings registered as '{name}' have the id '{schema.id}'.")
-        return schema
-
-    def _providers(self) -> dict[str, str]:
-        try:
-            with open(self._path) as fh:
-                return _PROVIDERS.validate_python(yaml.safe_load(fh) or {})
-        except FileNotFoundError:
-            return {}
-        except (OSError, yaml.YAMLError, ValidationError) as e:
-            raise InternalServerError(f"Cannot read the Admin panel settings registry {self._path}: {e}")
+    module_name, attribute = provider.split(":", 1)
+    try:
+        schema = getattr(importlib.import_module(module_name), attribute)
+    except (ImportError, AttributeError) as e:
+        raise InternalServerError(f"Cannot load Admin panel settings from '{provider}': {e}")
+    if not isinstance(schema, AdminSettingsSchema):
+        raise InternalServerError(f"'{provider}' is not an AdminSettingsSchema.")
+    return schema
 
 
 def runner_module_name(load: str) -> str:
@@ -178,12 +145,10 @@ class AdminSettingsManager:
     def __init__(
         self,
         extensions_manager: AdminExtensionsManager,
-        registry: AdminSettingsRegistry,
         store: AdminSettingsStore,
         job_config: JobConfiguration,
     ) -> None:
         self._extensions_manager = extensions_manager
-        self._registry = registry
         self._store = store
         self._job_config = job_config
 
@@ -237,7 +202,7 @@ class AdminSettingsManager:
                 continue
             for item in extension.items:
                 if item.id == item_id and isinstance(item, AdminExtensionSettingsItem):
-                    return self._registry.get(item.settings)
+                    return load_settings_schema(item.provider)
         raise ObjectNotFound(f"No settings item '{item_id}' in admin extension '{extension_id}'.")
 
     def _configured_values(

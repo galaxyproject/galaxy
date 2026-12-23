@@ -8,7 +8,6 @@ from typing import (
 import pytest
 import yaml
 
-import galaxy.config
 from galaxy.exceptions import (
     InternalServerError,
     ObjectNotFound,
@@ -17,8 +16,8 @@ from galaxy.exceptions import (
 from galaxy.managers.admin_extensions import AdminExtensionsManager
 from galaxy.managers.admin_settings import (
     AdminSettingsManager,
-    AdminSettingsRegistry,
     AdminSettingsStore,
+    load_settings_schema,
     runner_module_name,
 )
 from galaxy.schema.admin_extensions import (
@@ -50,8 +49,8 @@ EXTENSION = AdminExtension.model_validate(
         "section": "AnVIL",
         "items": [
             {"id": "docs", "type": "link", "title": "Docs", "url": "/docs"},
-            {"id": "batch", "type": "settings", "title": "GCP Batch", "settings": "gcp_batch"},
-            {"id": "banner", "type": "settings", "title": "Banner", "settings": "banner"},
+            {"id": "batch", "type": "settings", "title": "GCP Batch", "provider": PROVIDER},
+            {"id": "banner", "type": "settings", "title": "Banner", "provider": f"{__name__}:BANNER_SETTINGS"},
         ],
     }
 )
@@ -62,20 +61,12 @@ def make_store(tmp_path: Path) -> AdminSettingsStore:
     return AdminSettingsStore(cast(Any, config))
 
 
-def make_registry(tmp_path: Path, providers: dict[str, str] | None = None) -> AdminSettingsRegistry:
-    if providers is None:
-        providers = {"gcp_batch": PROVIDER, "banner": f"{__name__}:BANNER_SETTINGS"}
-    path = tmp_path / "admin_settings_registry.yml"
-    path.write_text(yaml.safe_dump(providers))
-    return AdminSettingsRegistry(cast(Any, SimpleNamespace(admin_settings_registry_file=str(path))))
-
-
 def make_manager(tmp_path: Path, runner_plugins: list[dict[str, Any]] | None = None) -> AdminSettingsManager:
     if runner_plugins is None:
         runner_plugins = [{"id": "gcp_batch", "load": "galaxy.jobs.runners.gcp_batch:GoogleCloudBatchJobRunner"}]
     extensions_manager = cast(AdminExtensionsManager, SimpleNamespace(extensions=[EXTENSION]))
     job_config = cast(Any, SimpleNamespace(runner_plugins=runner_plugins))
-    return AdminSettingsManager(extensions_manager, make_registry(tmp_path), make_store(tmp_path), job_config)
+    return AdminSettingsManager(extensions_manager, make_store(tmp_path), job_config)
 
 
 def saved(tmp_path: Path) -> Any:
@@ -154,45 +145,11 @@ def test_runner_module_name(load: str, expected: str):
     assert runner_module_name(load) == expected
 
 
-def test_registry_returns_settings_listed_in_its_file(tmp_path: Path):
-    schema = make_registry(tmp_path).get("gcp_batch")
+def test_load_settings_schema_returns_declared_schema():
+    schema = load_settings_schema(PROVIDER)
 
     assert schema.id == "gcp_batch"
     assert [option.value for option in schema.settings[0].options] == ["t4", "l4", "a100"]
-
-
-def test_shipped_registry_lists_settings_that_load():
-    sample = Path(galaxy.config.__file__).parent / "sample" / "admin_settings_registry.yml.sample"
-    registry = AdminSettingsRegistry(cast(Any, SimpleNamespace(admin_settings_registry_file=str(sample))))
-
-    names = list(yaml.safe_load(sample.read_text()))
-
-    assert "gcp_batch" in names
-    assert [registry.get(name).id for name in names] == names
-
-
-def test_registry_has_no_settings_under_a_name_its_file_does_not_list(tmp_path: Path):
-    with pytest.raises(ObjectNotFound):
-        make_registry(tmp_path).get("missing")
-
-
-def test_registry_has_no_settings_without_a_file(tmp_path: Path):
-    registry = AdminSettingsRegistry(
-        cast(Any, SimpleNamespace(admin_settings_registry_file=str(tmp_path / "none.yml")))
-    )
-
-    with pytest.raises(ObjectNotFound):
-        registry.get("gcp_batch")
-
-
-def test_registry_sees_entries_added_to_its_file_without_restart(tmp_path: Path):
-    registry = make_registry(tmp_path, {})
-    with pytest.raises(ObjectNotFound):
-        registry.get("gcp_batch")
-
-    make_registry(tmp_path, {"gcp_batch": PROVIDER})
-
-    assert registry.get("gcp_batch").id == "gcp_batch"
 
 
 @pytest.mark.parametrize(
@@ -201,23 +158,11 @@ def test_registry_sees_entries_added_to_its_file_without_restart(tmp_path: Path)
         "galaxy.no_such_module:ADMIN_SETTINGS",
         "galaxy.jobs.runners.util.gcp_batch.admin_settings:MISSING",
         "galaxy.jobs.runners.util.gcp_batch.admin_settings:GPU_TYPE_LABELS",
-        # Settings listed under a name that is not their id.
-        PROVIDER,
-        # Not a Python object reference.
-        "os:system()",
     ],
 )
-def test_registry_rejects_settings_it_cannot_load(tmp_path: Path, provider: str):
+def test_load_settings_schema_rejects_bad_provider(provider: str):
     with pytest.raises(InternalServerError):
-        make_registry(tmp_path, {"other": provider}).get("other")
-
-
-def test_registry_rejects_malformed_file(tmp_path: Path):
-    registry = make_registry(tmp_path)
-    (tmp_path / "admin_settings_registry.yml").write_text("gcp_batch: [unclosed\n")
-
-    with pytest.raises(InternalServerError):
-        registry.get("gcp_batch")
+        load_settings_schema(provider)
 
 
 def test_form_shows_default_as_configured_value_without_override(tmp_path: Path):

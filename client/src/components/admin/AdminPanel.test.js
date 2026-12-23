@@ -115,7 +115,9 @@ describe("AdminPanel", () => {
             {
                 id: "anvil",
                 section: "AnVIL",
-                items: [{ id: "batch", type: "settings", title: "GCP Batch", settings: "gcp_batch" }],
+                items: [
+                    { id: "batch", type: "settings", title: "GCP Batch", provider: "galaxy.example:ADMIN_SETTINGS" },
+                ],
             },
         ];
         const wrapper = createTarget({}, extensions);

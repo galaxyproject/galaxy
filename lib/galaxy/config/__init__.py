@@ -817,7 +817,6 @@ class GalaxyAppConfiguration(GalaxyAppConfigurationAttributes, BaseAppConfigurat
     }
 
     add_sample_file_to_defaults = {
-        "admin_settings_registry_file",
         "agent_model_capabilities_file",
         "build_sites_config_file",
         "datatypes_config_file",

@@ -1324,23 +1324,6 @@
 :Type: str
 
 
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-``admin_settings_registry_file``
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-:Description:
-    YAML file listing the settings that can be shown as a form in the
-    Admin panel. Each entry maps a name to where a Galaxy component
-    declares its settings, as package.module:ATTRIBUTE. Admin panel
-    extensions refer to an entry by its name. Galaxy ships a sample
-    with the settings of its own components; a file named
-    ``admin_settings_registry.yml`` in ``config_dir`` replaces it.
-    The value of this option will be resolved with respect to
-    <config_dir>.
-:Default: ``admin_settings_registry.yml``
-:Type: str
-
-
 ~~~~~~~~~~~~~~~~
 ``webhooks_dir``
 ~~~~~~~~~~~~~~~~

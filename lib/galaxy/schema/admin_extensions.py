@@ -60,8 +60,9 @@ class AdminExtensionSettingsItem(Model):
     id: IdentifierStr = Field(..., description="Identifier of the item, unique within its extension.")
     type: Literal["settings"] = Field(..., description="Item type.")
     title: str = Field(..., min_length=1, max_length=255, description="Text shown in the Admin panel.")
-    settings: IdentifierStr = Field(
-        ..., description="Name of the settings to show, as listed in the settings registry, such as 'gcp_batch'."
+    provider: ObjectReferenceStr = Field(
+        ...,
+        description="The settings to show, as 'package.module:ATTRIBUTE' naming an AdminSettingsSchema.",
     )
 
 
@@ -116,7 +117,7 @@ class AdminSettingDefinition(Model):
 class AdminSettingsSchema(Model):
     """The settings one Galaxy component lets an administrator override."""
 
-    id: IdentifierStr = Field(..., description="Name the schema is registered under; overrides are stored under it.")
+    id: IdentifierStr = Field(..., description="Identifier of the schema; overrides are stored under it.")
     title: str = Field(..., min_length=1, description="Heading shown above the form.")
     runner_module: str | None = Field(
         None,
