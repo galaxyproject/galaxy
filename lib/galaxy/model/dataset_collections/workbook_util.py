@@ -16,6 +16,7 @@ from datetime import (
     date,
     datetime,
     time,
+    timedelta,
 )
 from io import (
     BytesIO,
@@ -285,8 +286,8 @@ def load_workbook_from_base64(content: str) -> ReadOnlyWorkbook:
     return workbook
 
 
-# Every whole number below this is stored exactly in a float.
-_LARGEST_EXACT_FLOAT = 2.0**53
+# From here up ``repr`` of a float uses an exponent, which is also how Excel shows it.
+_FIRST_EXPONENT_FLOAT = 1e16
 
 
 def cell_value_to_text(value: Any) -> str | None:
@@ -300,7 +301,8 @@ def cell_value_to_text(value: Any) -> str | None:
     - a whole number becomes its digits (``1`` and ``1.0`` both give ``"1"``),
     - other numbers use the shortest text that reads back as the same number,
     - booleans become ``TRUE`` or ``FALSE``, as Excel shows them,
-    - dates and times use ISO 8601, with the time left off a date at midnight.
+    - dates and times use ISO 8601, with the time left off a date at midnight,
+    - durations use hours, minutes and seconds (``30:00:00``), as Excel shows them.
 
     How a number or date was formatted in the sheet is not kept, so leading
     zeros and locale date formats cannot be restored here.
@@ -309,7 +311,7 @@ def cell_value_to_text(value: Any) -> str | None:
         return value
     if isinstance(value, bool):
         return "TRUE" if value else "FALSE"
-    if isinstance(value, float) and value.is_integer() and abs(value) < _LARGEST_EXACT_FLOAT:
+    if isinstance(value, float) and value.is_integer() and abs(value) < _FIRST_EXPONENT_FLOAT:
         return str(int(value))
     if isinstance(value, (int, float)):
         return repr(value)
@@ -319,7 +321,17 @@ def cell_value_to_text(value: Any) -> str | None:
         return value.isoformat(sep=" ")
     if isinstance(value, (date, time)):
         return value.isoformat()
+    if isinstance(value, timedelta):
+        return _duration_to_text(value)
     return str(value)
+
+
+def _duration_to_text(duration: timedelta) -> str:
+    sign = "-" if duration < timedelta(0) else ""
+    minutes, seconds = divmod(abs(duration).total_seconds(), 60)
+    hours, minutes = divmod(int(minutes), 60)
+    seconds_text = f"{seconds:02.0f}" if seconds.is_integer() else f"{seconds:09.6f}".rstrip("0")
+    return f"{sign}{hours}:{minutes:02d}:{seconds_text}"
 
 
 def workbook_to_bytes(workbook: "Workbook") -> BytesIO:
@@ -435,9 +447,9 @@ def read_column_header_titles(worksheet: Worksheet) -> list[str]:
     index = 1
     titles: list[str] = []
     while True:
-        value = worksheet.cell(1, index).value
-        if not value:
+        title = cell_value_to_text(worksheet.cell(1, index).value)
+        if not title:
             break
-        titles.append(value)
+        titles.append(title)
         index += 1
     return titles

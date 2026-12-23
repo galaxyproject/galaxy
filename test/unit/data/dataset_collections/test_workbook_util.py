@@ -72,6 +72,9 @@ def resource_path_to_base64(resource_name: str) -> str:
         (0.1, "0.1"),
         (1e-07, "1e-07"),
         (12345678901234567890, "12345678901234567890"),
+        (9007199254740993.0, "9007199254740992"),
+        (9.999e15, "9999000000000000"),
+        (1e16, "1e+16"),
         (1e20, "1e+20"),
         (True, "TRUE"),
         (False, "FALSE"),
@@ -80,6 +83,9 @@ def resource_path_to_base64(resource_name: str) -> str:
         (date(2026, 1, 15), "2026-01-15"),
         (time(13, 30), "13:30:00"),
         (timedelta(hours=1, minutes=30), "1:30:00"),
+        (timedelta(hours=30), "30:00:00"),
+        (timedelta(seconds=-5), "-0:00:05"),
+        (timedelta(seconds=1, milliseconds=500), "0:00:01.5"),
     ],
 )
 def test_cell_value_to_text(value, text):

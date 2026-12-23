@@ -419,3 +419,8 @@ def test_parse_xlsx_numeric_identifiers_of_paired_data():
 def test_parse_xlsx_empty_cell_stays_empty():
     parsed = _parse_typed_cells([["URI", "List Identifier", "Genome"], ["https://example.org/a.fastq.gz", "s1", None]])
     assert parsed.rows == [{"url": "https://example.org/a.fastq.gz", "list_identifiers": "s1", "dbkey": None}]
+
+
+def test_parse_xlsx_numeric_column_title_is_an_unrecognized_column():
+    parsed = _parse_typed_cells([["URI", 2024, "Genome"], ["https://example.org/a.fastq.gz", 5, "hg38"]])
+    assert parsed.rows == [{"url": "https://example.org/a.fastq.gz", "dbkey": "hg38"}]
