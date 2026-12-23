@@ -439,3 +439,10 @@ def test_parse_xlsx_numeric_column_title_is_an_unrecognized_column():
 def test_parse_xlsx_list_identifier_text(cell, text):
     parsed = _parse_typed_cells([["URI", "List Identifier"], ["https://example.org/a.fastq.gz", cell]])
     assert parsed.rows == [{"url": "https://example.org/a.fastq.gz", "list_identifiers": text}]
+
+
+def test_generated_workbook_columns_are_formatted_as_text():
+    workbook = generate(GenerateFetchWorkbookRequest(type="collection", collection_type="list"))
+    worksheet = workbook.active
+    assert read_column_header_titles(worksheet) == ["URI", "List Identifier"]
+    assert [worksheet.column_dimensions[column].number_format for column in "AB"] == ["@", "@"]

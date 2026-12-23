@@ -33,7 +33,9 @@ from openpyxl import (
     load_workbook,
     Workbook,
 )
+from openpyxl.cell.cell import Cell
 from openpyxl.styles import Font
+from openpyxl.styles.numbers import FORMAT_TEXT
 from openpyxl.worksheet.datavalidation import DataValidation
 from openpyxl.worksheet.worksheet import Worksheet
 from pydantic import BaseModel
@@ -95,6 +97,21 @@ def add_column_validation(column: str, data_validation: DataValidation, workshee
 
 def set_column_width(worksheet: Worksheet, column_index: int, width: int):
     worksheet.column_dimensions[index_to_excel_column(column_index)].width = width
+
+
+def format_column_as_text(worksheet: Worksheet, column_index: int) -> None:
+    """Have spreadsheet programs keep what is typed in this column as text.
+
+    Without it a sample named ``001`` is stored as the number 1 and ``1-2`` as a
+    date. The format is set on the column, not on its cells, so the sheet gains
+    no rows. A cell that is written or styled on its own does not take the
+    column's format and needs ``format_cell_as_text``.
+    """
+    worksheet.column_dimensions[index_to_excel_column(column_index)].number_format = FORMAT_TEXT
+
+
+def format_cell_as_text(cell: Cell) -> None:
+    cell.number_format = FORMAT_TEXT
 
 
 KnownContentTypes = Literal[

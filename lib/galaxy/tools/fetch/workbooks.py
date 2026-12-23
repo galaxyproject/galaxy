@@ -39,6 +39,7 @@ from galaxy.model.dataset_collections.workbook_util import (
     ContentTypeMessage,
     CsvDialectInferenceMessage,
     ExtraColumnsHelpConfiguration,
+    format_column_as_text,
     freeze_header_row,
     HasHelp,
     HelpConfiguration,
@@ -131,6 +132,7 @@ def generate(request: GenerateFetchWorkbookRequest) -> Workbook:
     freeze_header_row(worksheet)
     for i, column in enumerate(header_columns):
         set_column_width(worksheet, i, column.width)
+        format_column_as_text(worksheet, i)
 
     uri_data_validator = uri_data_validation("A")
     add_column_validation("A", uri_data_validator, worksheet)

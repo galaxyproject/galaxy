@@ -583,3 +583,52 @@ class TestTypedExcelCells:
             {"list_identifiers": "1", "condition": "7"},
             {"list_identifiers": "2", "condition": "x"},
         ]
+
+
+def test_generated_workbook_text_columns_are_formatted_as_text():
+    workbook = generate_workbook(
+        CreateWorkbook(collection_type="sample_sheet", column_definitions=TYPED_CELL_COLUMN_DEFINITIONS)
+    )
+    worksheet = workbook.active
+    formats = {
+        worksheet.cell(1, index + 1).value: worksheet.column_dimensions[column].number_format
+        for index, column in enumerate("ABCDEF")
+    }
+    assert formats == {
+        "URI": "@",
+        "Element identifier": "@",
+        "replicate": "General",
+        "condition": "@",
+        "ratio": "General",
+        "control": "General",
+    }
+
+
+def test_generated_workbook_prefilled_cells_are_formatted_as_text():
+    workbook = generate_workbook(
+        CreateWorkbook(
+            collection_type="sample_sheet",
+            column_definitions=TYPED_CELL_COLUMN_DEFINITIONS,
+            prefix_values=[["https://example.org/a.fastq.gz", "001"]],
+        )
+    )
+    worksheet = workbook.active
+    assert [worksheet.cell(2, column).number_format for column in (1, 2)] == ["@", "@"]
+
+
+def test_generated_workbook_for_collection_editable_text_cells_are_formatted_as_text():
+    payload = CreateWorkbookRequestForCollection(
+        title="Existing collection",
+        dataset_collection=_make_collection("list", ["001"]),
+        column_definitions=SampleSheetColumnDefinitionsModel.model_validate(TYPED_CELL_COLUMN_DEFINITIONS).root,
+    )
+    worksheet = generate_workbook_from_request_for_collection(payload).active
+    formats = {worksheet.cell(1, column).value: worksheet.cell(2, column).number_format for column in range(1, 6)}
+    assert formats == {
+        "Element Identifier": "@",
+        "replicate": "General",
+        "condition": "@",
+        "ratio": "General",
+        "control": "General",
+    }
+    assert worksheet.cell(2, 3).protection.locked is False

@@ -39,6 +39,8 @@ from galaxy.model.dataset_collections.workbook_util import (
     ContentTypeMessage,
     CsvDialectInferenceMessage,
     ExtraColumnsHelpConfiguration,
+    format_cell_as_text,
+    format_column_as_text,
     freeze_header_row,
     HasHelp,
     HelpConfiguration,
@@ -407,6 +409,14 @@ def generate_workbook(payload: CreateWorkbook) -> Workbook:
             width = 20
         set_column_width(worksheet, index, width)
 
+    text_column_indexes = list(range(num_initial_columns)) + [
+        num_initial_columns + index
+        for index, column_definition in enumerate(column_definitions)
+        if _is_text_column(column_definition)
+    ]
+    for index in text_column_indexes:
+        format_column_as_text(worksheet, index)
+
     _add_prefix_column_validations(payload, worksheet)
     freeze_header_row(worksheet)
 
@@ -461,7 +471,8 @@ def generate_workbook(payload: CreateWorkbook) -> Workbook:
         for column_index, col_value in enumerate(row):
             if isinstance(col_value, ModelObjectPrefixValue):
                 col_value = col_value.element_identifier
-            worksheet.cell(row=row_index + prefix_rows_offset, column=column_index + 1, value=col_value)
+            cell = worksheet.cell(row=row_index + prefix_rows_offset, column=column_index + 1, value=col_value)
+            format_cell_as_text(cell)
 
     if prefix_column_types == "ModelObjects":
         model_object_prefix_values = cast(list[ModelObjectPrefixValue], payload.prefix_values)
@@ -608,6 +619,8 @@ def _lock_sheet_for_existing_collection(
             # advance one more for 1-based indices in format
             cell = worksheet.cell(sheet_row_prefix_index + 1, sheet_column_prefix_index + 1)
             cell.protection = Protection(locked=False)
+            if _is_text_column(column_definitions[column_prefix_index]):
+                format_cell_as_text(cell)
 
 
 def _add_validation(column: str, data_validation: DataValidation, worksheet: Worksheet):
