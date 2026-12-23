@@ -121,7 +121,7 @@ items:
   - id: batch
     type: settings
     title: GCP Batch
-    settings: gcp_batch
+    provider: galaxy.jobs.runners.util.gcp_batch.admin_settings:ADMIN_SETTINGS
 """
     write_extension(tmp_path, "anvil", config)
 
@@ -145,8 +145,8 @@ items:
     assert load_extensions(str(tmp_path))[0].items[0].type == "link"
 
 
-@pytest.mark.parametrize("settings", ["", "gcp batch", "9lives", "galaxy.module:ADMIN_SETTINGS"])
-def test_load_extensions_skips_settings_item_with_malformed_settings_name(tmp_path: Path, settings: str):
+@pytest.mark.parametrize("provider", ["no_colon", "os:system()", "galaxy.module:", ":ATTRIBUTE", "a b:C"])
+def test_load_extensions_skips_settings_item_with_malformed_provider(tmp_path: Path, provider: str):
     config = f"""
 id: anvil
 section: AnVIL
@@ -154,7 +154,7 @@ items:
   - id: batch
     type: settings
     title: GCP Batch
-    settings: "{settings}"
+    provider: "{provider}"
 """
     write_extension(tmp_path, "anvil", config)
 

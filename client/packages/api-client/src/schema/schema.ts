@@ -8300,10 +8300,10 @@ export interface components {
              */
             id: string;
             /**
-             * Settings
-             * @description Name of the settings to show, as listed in the settings registry, such as 'gcp_batch'.
+             * Provider
+             * @description The settings to show, as 'package.module:ATTRIBUTE' naming an AdminSettingsSchema.
              */
-            settings: string;
+            provider: string;
             /**
              * Title
              * @description Text shown in the Admin panel.
