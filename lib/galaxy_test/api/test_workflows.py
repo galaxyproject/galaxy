@@ -14705,8 +14705,9 @@ outer_input:
                 "class: GalaxyWorkflow\ninputs: {}\nsteps: {cat: {tool_id: cat1, in: {input1: missing}}}",
                 "missing",
             ),
+            ("class: GalaxyWorkflow\ninputs: {}\nsteps: foo", "steps"),
         ],
-        ids=["yaml_syntax", "unknown_source"],
+        ids=["yaml_syntax", "unknown_source", "invalid_steps"],
     )
     def test_import_unconvertible_format2(self, workflow, message):
         response = self._post("workflows", data={"workflow": json.dumps({"yaml_content": workflow})})

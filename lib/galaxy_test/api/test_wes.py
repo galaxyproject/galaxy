@@ -394,6 +394,14 @@ steps:
             # Should fail due to missing required field
             assert response.status_code in [400, 422]
 
+    def test_wes_submit_run_format2_workflow_with_invalid_steps(self):
+        response = self._submit_wes_workflow(
+            workflow_content="class: GalaxyWorkflow\ninputs: {}\nsteps: foo\n",
+            workflow_type="gx_workflow_format2",
+        )
+        self._assert_status_code_is(response, 400)
+        assert "steps" in response.json()["err_msg"]
+
     def test_wes_error_handling_nonexistent_run(self):
         """Test error handling for nonexistent run ID."""
         fake_run_id = str(uuid4())
