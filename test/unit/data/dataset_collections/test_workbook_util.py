@@ -1,8 +1,17 @@
 import base64
+from datetime import (
+    date,
+    datetime,
+    time,
+    timedelta,
+)
 from io import StringIO
+
+import pytest
 
 from galaxy.model.dataset_collections.workbook_util import (
     _sniff_sample,
+    cell_value_to_text,
     index_to_excel_column,
     load_workbook_from_base64,
 )
@@ -45,3 +54,33 @@ def test_sniff_sample_stops_at_an_over_long_line():
 def resource_path_to_base64(resource_name: str) -> str:
     resource_bytes = resource_path("galaxy.model.unittest_utils", resource_name).read_bytes()
     return base64.b64encode(resource_bytes).decode("utf-8")
+
+
+@pytest.mark.parametrize(
+    "value,text",
+    [
+        (None, None),
+        ("", ""),
+        ("001", "001"),
+        (" padded ", " padded "),
+        (1, "1"),
+        (0, "0"),
+        (-3, "-3"),
+        (1.0, "1"),
+        (-0.0, "0"),
+        (1.5, "1.5"),
+        (0.1, "0.1"),
+        (1e-07, "1e-07"),
+        (12345678901234567890, "12345678901234567890"),
+        (1e20, "1e+20"),
+        (True, "TRUE"),
+        (False, "FALSE"),
+        (datetime(2026, 1, 15), "2026-01-15"),
+        (datetime(2026, 1, 15, 13, 30), "2026-01-15 13:30:00"),
+        (date(2026, 1, 15), "2026-01-15"),
+        (time(13, 30), "13:30:00"),
+        (timedelta(hours=1, minutes=30), "1:30:00"),
+    ],
+)
+def test_cell_value_to_text(value, text):
+    assert cell_value_to_text(value) == text

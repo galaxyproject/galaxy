@@ -4,7 +4,6 @@ from datetime import datetime
 
 import pytest
 from openpyxl import Workbook
-from pydantic import ValidationError
 
 from galaxy.exceptions import RequestParameterInvalidException
 from galaxy.model.dataset_collections.auto_identifiers import FillIdentifiers
@@ -381,19 +380,40 @@ def test_parse_tsv_numeric_list_identifiers():
     assert [row["list_identifiers"] for row in parsed.rows] == ["1", "2"]
 
 
+def test_parse_xlsx_numeric_list_identifiers_match_tsv():
+    parsed = _parse_typed_cells(
+        [
+            ["URI", "List Identifier"],
+            ["https://example.org/a.fastq.gz", 1],
+            ["https://example.org/b.fastq.gz", 2],
+        ]
+    )
+    assert [row["list_identifiers"] for row in parsed.rows] == ["1", "2"]
+
+
 @pytest.mark.parametrize(
-    "title,cell",
+    "title,column,cell,text",
     [
-        ("List Identifier", 1),
-        ("Name", 1),
-        ("List Identifier", 1.5),
-        ("List Identifier", datetime(2026, 1, 15)),
-        ("List Identifier", True),
+        ("Name", "name", 1, "1"),
+        ("List Identifier", "list_identifiers", 1.5, "1.5"),
+        ("List Identifier", "list_identifiers", datetime(2026, 1, 15), "2026-01-15"),
+        ("List Identifier", "list_identifiers", True, "TRUE"),
+        ("Genome", "dbkey", 38, "38"),
     ],
 )
-def test_parse_xlsx_typed_cell_is_rejected(title, cell):
-    with pytest.raises(ValidationError):
-        _parse_typed_cells([["URI", title], ["https://example.org/a.fastq.gz", cell]])
+def test_parse_xlsx_typed_cell_is_read_as_text(title, column, cell, text):
+    parsed = _parse_typed_cells([["URI", title], ["https://example.org/a.fastq.gz", cell]])
+    assert parsed.rows == [{"url": "https://example.org/a.fastq.gz", column: text}]
+
+
+def test_parse_xlsx_numeric_identifiers_of_paired_data():
+    parsed = _parse_typed_cells(
+        [
+            ["URI 1", "URI 2", "List Identifier"],
+            ["https://example.org/1_R1.fastq.gz", "https://example.org/1_R2.fastq.gz", 1],
+        ]
+    )
+    assert [row["list_identifiers"] for row in parsed.rows] == ["1", "1"]
 
 
 def test_parse_xlsx_empty_cell_stays_empty():

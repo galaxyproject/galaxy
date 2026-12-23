@@ -12,6 +12,11 @@ from csv import (
     Sniffer,
 )
 from dataclasses import dataclass
+from datetime import (
+    date,
+    datetime,
+    time,
+)
 from io import (
     BytesIO,
     StringIO,
@@ -278,6 +283,43 @@ def load_workbook_from_base64(content: str) -> ReadOnlyWorkbook:
                 f"The provided content is not a parsable as a valid CSV or TSV (or at least not one Galaxy knows how to parse). Please check the content and try again. The underlying error was [{extra_message}]"
             )
     return workbook
+
+
+# Every whole number below this is stored exactly in a float.
+_LARGEST_EXACT_FLOAT = 2.0**53
+
+
+def cell_value_to_text(value: Any) -> str | None:
+    """Return the text for a cell that is read as text, whatever type the workbook gave it.
+
+    Excel stores numbers, dates and booleans as typed values, so a sample named
+    ``1`` arrives as an integer. Text files only ever hold text. This gives both
+    the same result for the same sheet:
+
+    - an empty cell stays ``None`` and text is returned unchanged,
+    - a whole number becomes its digits (``1`` and ``1.0`` both give ``"1"``),
+    - other numbers use the shortest text that reads back as the same number,
+    - booleans become ``TRUE`` or ``FALSE``, as Excel shows them,
+    - dates and times use ISO 8601, with the time left off a date at midnight.
+
+    How a number or date was formatted in the sheet is not kept, so leading
+    zeros and locale date formats cannot be restored here.
+    """
+    if value is None or isinstance(value, str):
+        return value
+    if isinstance(value, bool):
+        return "TRUE" if value else "FALSE"
+    if isinstance(value, float) and value.is_integer() and abs(value) < _LARGEST_EXACT_FLOAT:
+        return str(int(value))
+    if isinstance(value, (int, float)):
+        return repr(value)
+    if isinstance(value, datetime):
+        if value.time() == time.min:
+            return value.date().isoformat()
+        return value.isoformat(sep=" ")
+    if isinstance(value, (date, time)):
+        return value.isoformat()
+    return str(value)
 
 
 def workbook_to_bytes(workbook: "Workbook") -> BytesIO:

@@ -4,7 +4,6 @@ from datetime import datetime
 
 import pytest
 from openpyxl import Workbook
-from pydantic import ValidationError
 
 from galaxy.exceptions import RequestParameterInvalidException
 from galaxy.model import (
@@ -530,23 +529,43 @@ class TestTypedExcelCells:
         assert row["ratio"] == 2.5
         assert row["control"] is True
 
+    def test_numeric_cells_in_text_columns_are_read_as_text(self):
+        result = _parse_typed_cells(
+            [TYPED_CELL_TITLES + ["Genome"], ["https://example.org/a.fastq.gz", 1, 3, 7, 2.5, False, 38]]
+        )
+        row = result.rows[0]
+        assert row["list_identifiers"] == "1"
+        assert row["condition"] == "7"
+        assert row["dbkey"] == "38"
+        assert row["replicate"] == 3 and isinstance(row["replicate"], int)
+
+    def test_date_cells_are_read_as_text(self):
+        day = datetime(2026, 1, 15)
+        result = _parse_typed_cells([TYPED_CELL_TITLES, ["https://example.org/a.fastq.gz", day, day, day, 2.5, False]])
+        row = result.rows[0]
+        assert row["list_identifiers"] == "2026-01-15"
+        assert row["condition"] == "2026-01-15"
+        # not an integer, so left as text for validation to report
+        assert row["replicate"] == "2026-01-15"
+
     def test_wrong_number_type_in_typed_column_is_left_for_validation(self):
         result = _parse_typed_cells([TYPED_CELL_TITLES, ["https://example.org/a.fastq.gz", "s1", 1.5, "x", 2, True]])
         row = result.rows[0]
         assert row["replicate"] == 1.5
         assert row["ratio"] == 2
 
-    def test_numeric_cells_in_text_columns_stay_numbers(self):
-        result = _parse_typed_cells(
-            [TYPED_CELL_TITLES + ["Genome"], ["https://example.org/a.fastq.gz", 1, 3, 7, 2.5, False, 38]]
+    def test_numeric_identifiers_for_existing_collection(self):
+        collection = _make_collection("list", ["1", "2"])
+        content = _typed_cells_workbook_base64([["Element Identifier", "condition"], [1, 7], [2, "x"]])
+        payload = ParseWorkbookForCollection(
+            dataset_collection=collection,
+            column_definitions=SampleSheetColumnDefinitionsModel.model_validate(
+                [{"name": "condition", "type": "string", "optional": False}]
+            ).root,
+            content=content,
         )
-        row = result.rows[0]
-        assert row["list_identifiers"] == 1 and not isinstance(row["list_identifiers"], str)
-        assert row["condition"] == 7 and not isinstance(row["condition"], str)
-        assert row["dbkey"] == 38 and not isinstance(row["dbkey"], str)
-
-    def test_date_cell_is_rejected(self):
-        with pytest.raises(ValidationError):
-            _parse_typed_cells(
-                [TYPED_CELL_TITLES, ["https://example.org/a.fastq.gz", datetime(2026, 1, 15), 3, "x", 2.5, False]]
-            )
+        result = parse_workbook_for_collection(payload)
+        assert result.rows == [
+            {"list_identifiers": "1", "condition": "7"},
+            {"list_identifiers": "2", "condition": "x"},
+        ]

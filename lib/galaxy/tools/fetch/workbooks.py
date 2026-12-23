@@ -1,5 +1,10 @@
+from collections.abc import (
+    Mapping,
+    Sequence,
+)
 from dataclasses import dataclass
 from typing import (
+    Any,
     Literal,
 )
 
@@ -30,6 +35,7 @@ from galaxy.model.dataset_collections.workbook_util import (
     add_extra_column_help_as_new_sheet,
     add_instructions_to_sheet,
     Base64StringT,
+    cell_value_to_text,
     ContentTypeMessage,
     CsvDialectInferenceMessage,
     ExtraColumnsHelpConfiguration,
@@ -151,6 +157,11 @@ ParsedRow = dict[str, str | None]
 ParsedRows = list[ParsedRow]
 
 
+def _cells_to_text(rows: Sequence[Mapping[str, Any]]) -> ParsedRows:
+    """Every fetch workbook column is text, so turn the typed cells of an Excel file into text."""
+    return [{name: cell_value_to_text(value) for name, value in row.items()} for row in rows]
+
+
 class ParseLogEntry(BaseModel):
     message: str
 
@@ -210,7 +221,7 @@ def parse(payload: ParseFetchWorkbook) -> ParsedFetchWorkbook:
     # the rule builder does require splitting the paired data in this way but it might
     # be worth it to do it with an "initial rule" instead to demo how you'd do it
     # with actual rule builder rules? Not sure.
-    rows, column_headers, split_data_log_entry = _split_paired_data_if_needed(raw_rows, column_headers)
+    rows, column_headers, split_data_log_entry = _split_paired_data_if_needed(_cells_to_text(raw_rows), column_headers)
     if split_data_log_entry:
         parse_log.append(split_data_log_entry)
     columns = [ParsedColumn(title=c.title, type=c.type, type_index=c.type_index) for c in column_headers]

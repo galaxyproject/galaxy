@@ -34,6 +34,7 @@ from galaxy.model.dataset_collections.workbook_util import (
     add_extra_column_help_as_new_sheet,
     add_instructions_to_sheet,
     Base64StringT,
+    cell_value_to_text,
     ContentTypeMessage,
     CsvDialectInferenceMessage,
     ExtraColumnsHelpConfiguration,
@@ -209,8 +210,7 @@ def parse_workbook(payload: ParseWorkbook) -> ParsedWorkbook:
     extra_columns, inferred_columns_log = _read_extra_column_headers(workbook, payload)
     parse_log.extend(inferred_columns_log)
     rows = _load_row_data(workbook, payload, inferred_columns_log)
-    if not workbook.typed:
-        _match_rows_to_column_types(rows, payload)
+    _match_rows_to_column_types(workbook, rows, payload)
     return ParsedWorkbook(
         rows=rows,
         extra_columns=[c.parsed_column for c in extra_columns],
@@ -218,19 +218,30 @@ def parse_workbook(payload: ParseWorkbook) -> ParsedWorkbook:
     )
 
 
-def _match_rows_to_column_types(rows: ParsedRows, payload: AnyParseWorkbook) -> None:
-    """Turn the text in ``int``, ``float`` and ``boolean`` columns into the column's type.
+def _match_rows_to_column_types(workbook: ReadOnlyWorkbook, rows: ParsedRows, payload: AnyParseWorkbook) -> None:
+    """Give both kinds of workbook the same row values for the same sheet.
 
-    The excel reader does not require this, it reads in typed values for integers,
-    floats, and booleans, but the csv reader gives only text. The cells of those
-    columns are read by ``_typed_column_value``.
+    An Excel file holds typed cells, so the cells of its text columns are turned
+    into text. Those are the URI and element identifier columns, the extra
+    metadata columns and the ``string`` and ``element_identifier`` columns, so a
+    sample named ``1`` is the same identifier from an Excel file as from a text
+    file. Numbers and booleans in its ``int``, ``float`` and ``boolean`` columns
+    are left as they are for validation to check; a date there becomes text so
+    it can be reported.
+
+    A text file holds only text, so the cells of its ``int``, ``float`` and
+    ``boolean`` columns are read by ``_typed_column_value``.
     """
     typed_columns = {c.name: c for c in payload.column_definitions if not _is_text_column(c)}
     for row in rows:
         for column_name, value in row.items():
             column_definition = typed_columns.get(column_name)
-            if column_definition is not None:
+            if column_definition is None:
+                row[column_name] = cell_value_to_text(value)
+            elif not workbook.typed:
                 row[column_name] = _typed_column_value(value, column_definition)
+            elif not isinstance(value, (int, float, bool)):
+                row[column_name] = cell_value_to_text(value)
 
 
 _TYPED_COLUMN_TYPES = ("int", "float", "boolean")
@@ -283,6 +294,8 @@ def parse_workbook_for_collection(payload: ParseWorkbookForCollection) -> Parsed
     parse_log: SampleSheetParseLog = []
     parse_log.extend(parse_format_messages(workbook))
     rows = _load_row_data(workbook, payload, [])
+    if workbook.typed:
+        _match_rows_to_column_types(workbook, rows, payload)
     return ParsedWorkbook(rows=rows, extra_columns=[], parse_log=parse_log)
 
 
