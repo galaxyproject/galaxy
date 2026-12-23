@@ -38,10 +38,10 @@ When Galaxy can't read a single patch file, it logs an error naming the file and
 Galaxy doesn't load a tool when it can't read the patch file that applies to it and the file may hold a security change. Loading the tool without the patch would leave it usable but unprotected. Users can't run the tool, and other versions of it aren't affected. Each process logs the reason, and admins also see it under *View Error Logs* on the admin page:
 
 ```
-tool patches: <owner>/<repo>/<tool_id>/<version> is not loaded: Galaxy can't read <patch_file> in <collection> <collection_version>, which may hold a security patch for it
+tool patches: <owner>/<repo>/<tool_id>/<version> is not loaded: Galaxy can't read <patch_file> in <collection> <collection_version>, which may hold a security patch for it. Update the collection, or upgrade Galaxy if the collection is for a later release, then restart Galaxy.
 ```
 
-The error logged just before it says what Galaxy couldn't read. To get the tool back, do one of these and restart Galaxy:
+An earlier error about the same file says what Galaxy couldn't read. To get the tool back, do one of these and restart Galaxy:
 
 - Upgrade Galaxy, if the collection was written for a later release.
 - Only restart, if the collection changed while Galaxy was running.

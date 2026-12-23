@@ -15,6 +15,7 @@ from galaxy.app_unittest_utils.galaxy_mock import MockTrans
 from galaxy.app_unittest_utils.toolbox_support import (
     BaseToolBoxTestCase,
     reload_callback,
+    SimplifiedToolBox,
 )
 from galaxy.app_unittest_utils.tools_support import SIMPLE_TOOL_CONTENTS
 from galaxy.managers.tools import DynamicToolManager
@@ -439,6 +440,34 @@ class TestToolBox(BaseToolBoxTestCase):
         assert self.toolbox._tool_panel["tool_local_tool"].version == "1.0"
         assert self.app.tool_cache.get_tool(tool_dir / "tool_2.0.xml") is None
         assert self.app.tool_cache.get_tool(tool_dir / "tool_1.0.xml") is not None
+
+    def test_toolbox_reload_drops_a_refused_data_manager_and_converter(self):
+        tool_dir = Path(self.test_directory)
+        for tool_id in ("refused", "kept"):
+            (tool_dir / f"{tool_id}.xml").write_text(PATCHED_TOOL_TEMPLATE.format(id=tool_id))
+        rel = "_local/refused/1.0.yml"
+        patch = security_patch([QUOTED_PARAM], "unusual_inputs", PATCH_DOC)
+        self.app.tool_patches = load_tool_patch_database([str(write_collection(tool_dir / "patches", {rel: patch}))])
+        self._add_config(
+            f'<toolbox tool_path="{tool_dir}"><tool file="refused.xml" /><tool file="kept.xml" /></toolbox>'
+        )
+        old_toolbox = self.toolbox
+        tools = {tool_id: old_toolbox.get_tool(tool_id) for tool_id in ("refused", "kept")}
+        old_toolbox.data_manager_tools = dict(tools)
+        registry = self.app.datatypes_registry
+        registry.converter_tools = set(tools.values())
+        registry.datatype_converters = {"txt": {"a": tools["refused"], "b": tools["kept"]}}
+
+        broken = write_collection(tool_dir / "broken", {rel: {**patch, "ops": [{"future_op": {"path": "command"}}]}})
+        self.app.tool_patches = load_tool_patch_database([str(broken)])
+        # a reload builds a new toolbox, then takes over the old one's data managers
+        self.app.tool_cache.cleanup(self.app.tool_patches)
+        new_toolbox = SimplifiedToolBox(self)
+        new_toolbox.adopt_data_manager_tools(old_toolbox.data_manager_tools)
+
+        assert new_toolbox.data_manager_tools == {"kept": tools["kept"]}
+        assert registry.datatype_converters == {"txt": {"b": tools["kept"]}}
+        assert registry.converter_tools == {tools["kept"]}
 
     def test_tool_loaded_for_its_config_entry_is_not_registered(self):
         self._patch_shed_v1(op={"future_op": {"path": "command"}})

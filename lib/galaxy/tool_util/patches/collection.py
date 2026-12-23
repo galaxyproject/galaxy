@@ -431,9 +431,17 @@ class PatchCollection:
         with self._lock:
             return self._unloaded.get(rel)
 
+    def may_be_security(self, rel: str) -> bool:
+        """Whether a file that fails to load may hold a security change, by its first read when it is gone since."""
+        unloaded = self.unloaded(rel)
+        with self._lock:
+            return unloaded.may_be_security if unloaded else self._was_security[rel]
+
     def _parse(self, rel: str) -> Optional[LoadedPatch]:
         data = self._read(rel)
         if data is None:
+            if rel not in self._sha256:
+                self._record(rel, None)
             return None
         sha256 = hashlib.sha256(data).hexdigest()
         if rel not in self._sha256:

@@ -3262,7 +3262,8 @@ def refusal(db: ToolPatchDatabase, tool_source: ToolSource, guid: Optional[str] 
 def refusal_line(rel: str = LOCAL_PROBE, name: str = "test-patches", key: str = LOCAL_PROBE[: -len(".yml")]) -> str:
     return (
         f"tool patches: {key} is not loaded: Galaxy can't read patches/{rel} in {name} 2026.11.25,"
-        " which may hold a security patch for it"
+        " which may hold a security patch for it. Update the collection, or upgrade Galaxy if the collection is for a"
+        " later release, then restart Galaxy."
     )
 
 
@@ -4892,6 +4893,16 @@ def test_a_security_file_replaced_by_a_compat_file_since_startup_keeps_the_tool_
     assert db.tool_digest(LOCAL_KEY) is not None
     (root / "patches" / LOCAL_PROBE).write_text(yaml.safe_dump(compat_doc(QUOTE_LABEL)))
     assert refusal(db, probe) == refusal_line()
+
+
+def test_a_compat_file_removed_since_startup_does_not_keep_the_tool_from_loading(
+    tmp_path: Path, probe: XmlToolSource
+) -> None:
+    root = write_collection(tmp_path / "c", {LOCAL_PROBE: compat_doc(QUOTE_LABEL)})
+    db = load_db(root)
+    assert db.tool_digest(LOCAL_KEY) is not None
+    (root / "patches" / LOCAL_PROBE).unlink()
+    assert db.apply_patches(probe) is probe
 
 
 def test_a_compat_file_that_changed_since_startup_does_not_keep_the_tool_from_loading(

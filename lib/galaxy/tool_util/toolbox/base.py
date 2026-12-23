@@ -11,6 +11,7 @@ from typing import (
     Dict,
     List,
     Optional,
+    Set,
     Tuple,
     TYPE_CHECKING,
     Union,
@@ -202,6 +203,8 @@ class AbstractToolBox(ManagesIntegratedToolPanelMixin):
         self._tool_panel = ToolPanelElements()
         self._index = 0
         self.data_manager_tools: Dict[str, Tool] = {}
+        # real paths of the tools refused for an unreadable patch file
+        self._refused_paths: Set[str] = set()
         self._lineage_map = LineageMap(app)
         # Sets self._integrated_tool_panel and self._integrated_tool_panel_config_has_contents
         self._init_integrated_tool_panel(app.config)
@@ -1352,6 +1355,7 @@ class AbstractToolBox(ManagesIntegratedToolPanelMixin):
     def _remove_tools_loaded_from(self, config_file: "StrPath") -> None:
         """Drop every registered or cached copy of the tool in ``config_file``, however it can be looked up."""
         path = os.path.realpath(config_file)
+        self._refused_paths.add(path)
 
         def from_path(tool: "Tool") -> bool:
             return tool.config_file is not None and os.path.realpath(tool.config_file) == path
@@ -1381,6 +1385,17 @@ class AbstractToolBox(ManagesIntegratedToolPanelMixin):
         tool_cache: Optional[ToolCache] = getattr(self.app, "tool_cache", None)
         if tool_cache:
             tool_cache.expire_path(config_file)
+        datatypes_registry = getattr(self.app, "datatypes_registry", None)
+        if datatypes_registry:
+            datatypes_registry.remove_converters(from_path)
+
+    def adopt_data_manager_tools(self, data_manager_tools: Dict[str, "Tool"]) -> None:
+        """Take over a previous toolbox's data manager tools, except those this toolbox refused to load."""
+        self.data_manager_tools = {
+            tool_id: tool
+            for tool_id, tool in data_manager_tools.items()
+            if tool.config_file is None or os.path.realpath(tool.config_file) not in self._refused_paths
+        }
 
     def remove_tool_by_id(self, tool_id, remove_from_panel=True):
         """

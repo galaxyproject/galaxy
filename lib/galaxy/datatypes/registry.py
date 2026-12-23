@@ -6,7 +6,10 @@ import importlib.util
 import logging
 import os
 import pkgutil
-from collections.abc import Iterable
+from collections.abc import (
+    Callable,
+    Iterable,
+)
 from string import Template
 from typing import (
     Any,
@@ -45,6 +48,7 @@ from .display_applications.application import DisplayApplication
 if TYPE_CHECKING:
     from galaxy.datatypes.data import Data
     from galaxy.tool_util.toolbox.base import AbstractToolBox
+    from galaxy.tools import Tool
 
 
 class ConfigurationError(Exception):
@@ -684,6 +688,12 @@ class Registry:
                     self.log.debug("Loaded converter: %s", converter.id)
             except Exception:
                 self.log.exception(f"Error loading converter ({converter_path})")
+
+    def remove_converters(self, matches: Callable[["Tool"], bool]) -> None:
+        """Forget the loaded converters that ``matches`` selects, so that no dataset is converted with them."""
+        self.converter_tools = {tool for tool in self.converter_tools if not matches(tool)}
+        for source_datatype, targets in list(self.datatype_converters.items()):
+            self.datatype_converters[source_datatype] = {t: tool for t, tool in targets.items() if not matches(tool)}
 
     def load_display_applications(self, app):
         """

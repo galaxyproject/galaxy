@@ -19,6 +19,7 @@ from galaxy.tool_util.data.bundles.models import (
     convert_data_tables_xml,
     RepoInfo,
 )
+from galaxy.tool_util.patches import UnreadableToolPatchError
 from galaxy.util import Element
 
 log = logging.getLogger(__name__)
@@ -88,6 +89,9 @@ class DataManagers(DataManagersInterface):
             if e.errno == errno.ENOENT:
                 # File does not exist
                 return None
+        except UnreadableToolPatchError as e:
+            log.error("%s", e)
+            return None
         except Exception:
             log.exception("Error loading data_manager")
             return None

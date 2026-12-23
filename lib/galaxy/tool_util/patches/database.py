@@ -474,14 +474,16 @@ class ToolPatchDatabase:
         Loading the tool without it would leave the tool usable and unprotected. A compat or python2to3 file only keeps
         a tool working, and an override for other content says nothing about this tool, so neither stops it.
         """
+        if not c.may_be_security(rel):
+            return
         unloaded = c.unloaded(rel)
-        if unloaded is not None:
-            expected_sha256 = unloaded.expanded_sha256 if override else None
-            if not unloaded.may_be_security or (expected_sha256 and expected_sha256 != current.sha256()):
-                return
+        expected_sha256 = unloaded.expanded_sha256 if unloaded and override else None
+        if expected_sha256 and expected_sha256 != current.sha256():
+            return
         raise UnreadableToolPatchError(
             f"tool patches: {key_string(key)} is not loaded: Galaxy can't read {rel} in {_collection_label(c)},"
-            " which may hold a security patch for it"
+            " which may hold a security patch for it. Update the collection, or upgrade Galaxy if the collection is for a"
+            " later release, then restart Galaxy."
         )
 
     def _apply_file(
