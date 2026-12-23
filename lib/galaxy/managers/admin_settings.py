@@ -1,10 +1,10 @@
 """Settings that administrators override from the Admin panel."""
 
+import fcntl
 import importlib
 import logging
 import os
 import tempfile
-import threading
 
 import yaml
 
@@ -42,7 +42,6 @@ class AdminSettingsStore:
 
     def __init__(self, config: GalaxyAppConfiguration) -> None:
         self._path: str = config.admin_settings_file
-        self._write_lock = threading.Lock()
 
     def get(self, schema_id: str, key: str) -> str | None:
         """Return the override saved for a setting, or None if there is none.
@@ -67,7 +66,15 @@ class AdminSettingsStore:
 
         :raises InternalServerError: if the file cannot be read, parsed or written.
         """
-        with self._write_lock:
+        try:
+            os.makedirs(os.path.dirname(self._path), exist_ok=True)
+            # A separate file, because saving replaces the settings file itself.
+            lock_file = open(f"{self._path}.lock", "a")
+        except OSError as e:
+            raise InternalServerError(f"Cannot write Admin panel settings to {self._path}: {e}")
+        with lock_file:
+            # Held from read to write so a save in another process is not lost.
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
             overrides = self._load()
             section = overrides.setdefault(schema_id, {})
             for key, value in values.items():
@@ -85,7 +92,8 @@ class AdminSettingsStore:
                 raw = yaml.safe_load(fh)
         except FileNotFoundError:
             return {}
-        except (OSError, yaml.YAMLError) as e:
+        # PyYAML raises ValueError for some scalars, such as a date that does not exist.
+        except (OSError, ValueError, yaml.YAMLError) as e:
             raise InternalServerError(f"Cannot read Admin panel settings from {self._path}: {e}")
         if raw is None:
             return {}
@@ -99,7 +107,6 @@ class AdminSettingsStore:
     def _save(self, overrides: Overrides) -> None:
         directory = os.path.dirname(self._path)
         try:
-            os.makedirs(directory, exist_ok=True)
             # Readers in other processes must never see a partly written file.
             fd, temp_path = tempfile.mkstemp(dir=directory, prefix=".admin_settings.")
             try:

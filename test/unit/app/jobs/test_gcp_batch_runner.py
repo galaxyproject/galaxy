@@ -1150,6 +1150,12 @@ class TestAdminPanelGpuType:
 
         assert runner._get_job_params(SimpleNamespace(params={}))["gpu_type"] == "t4"
 
+    def test_settings_file_that_cannot_be_parsed_leaves_the_runner_configuration(self, tmp_path):
+        runner = self._runner(tmp_path, None, {"gpu_type": "t4"})
+        (tmp_path / "admin_settings.yml").write_text("gcp_batch: {gpu_type: 2026-02-30}\n")
+
+        assert runner._get_job_params(SimpleNamespace(params={}))["gpu_type"] == "t4"
+
     def test_override_takes_effect_for_the_next_job_without_a_restart(self, tmp_path):
         runner = self._runner(tmp_path, None)
         assert runner._get_job_params(SimpleNamespace(params={}))["gpu_type"] == "l4"

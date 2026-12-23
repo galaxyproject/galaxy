@@ -1,3 +1,5 @@
+import fcntl
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 from typing import (
@@ -118,6 +120,30 @@ def test_store_get_treats_malformed_file_as_no_override(tmp_path: Path):
     (tmp_path / "managed" / "admin_settings.yml").write_text("- not\n- a mapping\n")
 
     assert store.get("gcp_batch", "gpu_type") is None
+
+
+def test_store_get_treats_unparseable_value_as_no_override(tmp_path: Path):
+    store = make_store(tmp_path)
+    (tmp_path / "managed").mkdir()
+    (tmp_path / "managed" / "admin_settings.yml").write_text("gcp_batch: {gpu_type: 2026-02-30}\n")
+
+    assert store.get("gcp_batch", "gpu_type") is None
+
+
+def test_store_update_waits_for_a_save_in_progress_elsewhere(tmp_path: Path):
+    store = make_store(tmp_path)
+    store.update("gcp_batch", {"other": "x"})
+    update = threading.Thread(target=store.update, args=("gcp_batch", {"gpu_type": "t4"}))
+
+    with open(tmp_path / "managed" / "admin_settings.yml.lock", "a") as other_process:
+        fcntl.flock(other_process.fileno(), fcntl.LOCK_EX)
+        update.start()
+        update.join(timeout=0.5)
+        assert update.is_alive()
+        assert saved(tmp_path) == {"gcp_batch": {"other": "x"}}
+
+    update.join(timeout=10)
+    assert saved(tmp_path) == {"gcp_batch": {"gpu_type": "t4", "other": "x"}}
 
 
 def test_store_update_refuses_to_overwrite_malformed_file(tmp_path: Path):

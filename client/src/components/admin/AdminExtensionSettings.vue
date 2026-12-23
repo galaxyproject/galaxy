@@ -61,13 +61,17 @@ function selectOptions(setting: AdminSettingState) {
 }
 
 async function load() {
-    const { data, error } = await GalaxyApi().GET("/api/admin/extensions/{extension_id}/items/{item_id}/settings", {
-        params: { path: path.value },
-    });
-    if (error) {
-        errorMessage.value = errorMessageAsString(error);
-    } else {
-        setForm(data);
+    try {
+        const { data, error } = await GalaxyApi().GET("/api/admin/extensions/{extension_id}/items/{item_id}/settings", {
+            params: { path: path.value },
+        });
+        if (error) {
+            errorMessage.value = errorMessageAsString(error);
+        } else {
+            setForm(data);
+        }
+    } catch (e) {
+        errorMessage.value = errorMessageAsString(e);
     }
 }
 
@@ -78,17 +82,22 @@ async function save() {
     const values = Object.fromEntries(
         Object.entries(selected.value).map(([key, value]) => [key, value === USE_CONFIGURED ? null : value]),
     );
-    const { data, error } = await GalaxyApi().PUT("/api/admin/extensions/{extension_id}/items/{item_id}/settings", {
-        params: { path: path.value },
-        body: { values },
-    });
-    if (error) {
-        errorMessage.value = errorMessageAsString(error);
-    } else {
-        setForm(data);
-        saved.value = true;
+    try {
+        const { data, error } = await GalaxyApi().PUT("/api/admin/extensions/{extension_id}/items/{item_id}/settings", {
+            params: { path: path.value },
+            body: { values },
+        });
+        if (error) {
+            errorMessage.value = errorMessageAsString(error);
+        } else {
+            setForm(data);
+            saved.value = true;
+        }
+    } catch (e) {
+        errorMessage.value = errorMessageAsString(e);
+    } finally {
+        saving.value = false;
     }
-    saving.value = false;
 }
 
 onMounted(load);
