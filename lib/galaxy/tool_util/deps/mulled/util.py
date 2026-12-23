@@ -46,6 +46,7 @@ log = logging.getLogger(__name__)
 QUAY_REPOSITORY_API_ENDPOINT = "https://quay.io/api/v1/repository"
 BUILD_NUMBER_REGEX = re.compile(r"\d+$")
 MULLED_SOCKET_TIMEOUT = 12
+QUAY_REPOSITORY_RETRIES = 2
 QUAY_VERSIONS_CACHE_EXPIRY = 300
 NAMESPACE_HAS_REPO_NAME_KEY = "galaxy.tool_util.deps.container_resolvers.mulled.util:namespace_repo_names"
 TAG_CACHE_KEY = "galaxy.tool_util.deps.container_resolvers.mulled.util:tag_cache"
@@ -127,7 +128,9 @@ def quay_repository(namespace: str, pkg_name: str, session: Session | None = Non
     assert pkg_name is not None
     url = f"{QUAY_REPOSITORY_API_ENDPOINT}/{namespace}/{pkg_name}"
     if not session:
-        session = requests.Session()
+        # Quay regularly fails to respond in time. Without a retry a single slow
+        # response makes the resolution fail and the job run without its container.
+        session = requests.RetrySession(total=QUAY_REPOSITORY_RETRIES)
     response = session.get(url, timeout=MULLED_SOCKET_TIMEOUT)
     # Quay answers 401 with an "invalid_token" error body when a repository
     # does not exist, callers check for "error_type" in the returned data.

@@ -1,6 +1,10 @@
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from http.server import (
+    BaseHTTPRequestHandler,
+    ThreadingHTTPServer,
+)
 
 import pytest
 import responses
@@ -9,6 +13,7 @@ from beaker.util import parse_cache_config_options
 from requests.exceptions import (
     HTTPError,
     ReadTimeout,
+    RequestException,
 )
 
 from galaxy.tool_util.deps.conda_util import CondaTarget
@@ -19,6 +24,7 @@ from galaxy.tool_util.deps.mulled.util import (
     mulled_tags_for,
     NAMESPACE_HAS_REPO_NAME_KEY,
     QUAY_REPOSITORY_API_ENDPOINT,
+    QUAY_REPOSITORY_RETRIES,
     quay_versions,
     QUAY_VERSIONS_CACHE_EXPIRY,
     TAG_CACHE_KEY,
@@ -190,3 +196,51 @@ def test_other_quay_errors_are_not_a_missing_repository(status, body):
     responses.get(f"{QUAY_REPOSITORY_API_ENDPOINT}/biocontainers/samtools", status=status, body=body)
     with pytest.raises(HTTPError):
         quay_versions("biocontainers", "samtools")
+
+
+@pytest.fixture()
+def slow_quay(monkeypatch):
+    """Local stand-in for the Quay API that leaves the first ``slow_responses`` requests unanswered."""
+    release = threading.Event()
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            server.request_count += 1
+            if server.request_count <= server.slow_responses:
+                release.wait(10)
+                return
+            body = b'{"tags": {"latest": {}, "1.0": {}}}'
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    class QuayServer(ThreadingHTTPServer):
+        request_count = 0
+        slow_responses = 0
+
+    server = QuayServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever)
+    thread.start()
+    monkeypatch.setattr(
+        "galaxy.tool_util.deps.mulled.util.QUAY_REPOSITORY_API_ENDPOINT", f"http://127.0.0.1:{server.server_port}"
+    )
+    monkeypatch.setattr("galaxy.tool_util.deps.mulled.util.MULLED_SOCKET_TIMEOUT", 0.5)
+    yield server
+    release.set()
+    server.shutdown()
+    thread.join()
+    server.server_close()
+
+
+def test_tags_request_retried_after_timeout(slow_quay):
+    slow_quay.slow_responses = 1
+    assert quay_versions("biocontainers", "samtools") == ["1.0"]
+    assert slow_quay.request_count == 2
+
+
+def test_tags_request_gives_up_when_quay_does_not_respond(slow_quay):
+    slow_quay.slow_responses = 100
+    with pytest.raises(RequestException):
+        quay_versions("biocontainers", "samtools")
+    assert slow_quay.request_count == QUAY_REPOSITORY_RETRIES + 1
