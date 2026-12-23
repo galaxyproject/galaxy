@@ -277,6 +277,9 @@ def _typed_column_value(
     a number column, is returned as text so validation can report it.
     """
     column_type = column_definition.type
+    if column_type == "int" and isinstance(value, float) and value.is_integer():
+        # A whole number that the Excel file stored as a float, such as 3.0.
+        return int(value)
     if _is_cell_of_column_type(value, column_type):
         return value
     text = cell_value_to_text(value)
@@ -472,7 +475,8 @@ def generate_workbook(payload: CreateWorkbook) -> Workbook:
             if isinstance(col_value, ModelObjectPrefixValue):
                 col_value = col_value.element_identifier
             cell = worksheet.cell(row=row_index + prefix_rows_offset, column=column_index + 1, value=col_value)
-            format_cell_as_text(cell)
+            if column_index in text_column_indexes:
+                format_cell_as_text(cell)
 
     if prefix_column_types == "ModelObjects":
         model_object_prefix_values = cast(list[ModelObjectPrefixValue], payload.prefix_values)

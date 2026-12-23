@@ -616,6 +616,34 @@ def test_generated_workbook_prefilled_cells_are_formatted_as_text():
     assert [worksheet.cell(2, column).number_format for column in (1, 2)] == ["@", "@"]
 
 
+def test_generated_workbook_prefilled_number_cells_are_not_formatted_as_text():
+    workbook = generate_workbook(
+        CreateWorkbook(
+            collection_type="sample_sheet",
+            column_definitions=TYPED_CELL_COLUMN_DEFINITIONS,
+            prefix_values=[["https://example.org/a.fastq.gz", "s1", 3, "x"]],
+        )
+    )
+    worksheet = workbook.active
+    assert [worksheet.cell(2, column).number_format for column in (3, 4)] == ["General", "@"]
+
+
+def test_parse_xlsx_whole_number_stored_as_a_float_is_an_integer_in_an_int_column():
+    workbook = Workbook()
+    worksheet = workbook.active
+    worksheet.append(TYPED_CELL_TITLES)
+    worksheet.append(["https://example.org/a.fastq.gz", "s1", 3, "x", 2.5, True])
+    # openpyxl writes 3.0 as 3, so store the exponent form other programs write
+    worksheet.cell(2, 3)._value = "3E+0"
+    payload = ParseWorkbook(
+        collection_type="sample_sheet",
+        column_definitions=TYPED_CELL_COLUMN_DEFINITIONS,
+        content=base64.b64encode(workbook_to_bytes(workbook).getvalue()).decode("utf-8"),
+    )
+    replicate = parse_workbook(payload).rows[0]["replicate"]
+    assert replicate == 3 and isinstance(replicate, int)
+
+
 def test_generated_workbook_for_collection_editable_text_cells_are_formatted_as_text():
     payload = CreateWorkbookRequestForCollection(
         title="Existing collection",
