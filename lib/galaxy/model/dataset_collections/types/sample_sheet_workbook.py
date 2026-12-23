@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from typing import (
+    Any,
     cast,
     Literal,
     Protocol,
@@ -209,7 +210,7 @@ def parse_workbook(payload: ParseWorkbook) -> ParsedWorkbook:
     parse_log.extend(inferred_columns_log)
     rows = _load_row_data(workbook, payload, inferred_columns_log)
     if not workbook.typed:
-        _normalize_rows(rows, payload)
+        _match_rows_to_column_types(rows, payload)
     return ParsedWorkbook(
         rows=rows,
         extra_columns=[c.parsed_column for c in extra_columns],
@@ -217,54 +218,53 @@ def parse_workbook(payload: ParseWorkbook) -> ParsedWorkbook:
     )
 
 
-def _normalize_rows(rows: ParsedRows, payload: AnyParseWorkbook) -> None:
-    """Match column definition types to row values.
+def _match_rows_to_column_types(rows: ParsedRows, payload: AnyParseWorkbook) -> None:
+    """Turn the text in ``int``, ``float`` and ``boolean`` columns into the column's type.
 
-    The excel reader does not require this, it reads in typed values for both integers,
-    floats, and booleans, but the csv reader does not do any of that and so we should
-    validate all that here and normalize the expectations.
-
-    This does not throw exceptions on validation errors it just fixes the types if they
-    fix cleanly. Validation errors need to be uniform across both types of workbooks and
-    this code does not apply to Excel.
+    The excel reader does not require this, it reads in typed values for integers,
+    floats, and booleans, but the csv reader gives only text. The cells of those
+    columns are read by ``_typed_column_value``.
     """
-    column_definitions = payload.column_definitions
+    typed_columns = {c.name: c for c in payload.column_definitions if not _is_text_column(c)}
     for row in rows:
-        for column_definition in column_definitions:
-            column_name = column_definition.name
-            if column_name not in row:
-                continue
-            value = row[column_name]
-            if value is None and column_definition.optional:
-                continue
-            elif value is None:
-                value = ""
-            if value == "" and column_definition.optional:
-                continue
+        for column_name, value in row.items():
+            column_definition = typed_columns.get(column_name)
+            if column_definition is not None:
+                row[column_name] = _typed_column_value(value, column_definition)
 
-            if column_definition.type == "int":
-                try:
-                    row[column_name] = int(value)
-                except ValueError:
-                    # TODO: capture this and log it.
-                    pass
-            elif column_definition.type == "float":
-                try:
-                    row[column_name] = float(value)
-                except ValueError:
-                    # TODO: capture this and log it.
-                    pass
-            elif column_definition.type == "boolean":
-                if isinstance(value, bool):
-                    continue
-                if isinstance(value, str):
-                    if column_definition.optional:
-                        row[column_name] = string_as_bool_or_none(value)
-                    else:
-                        row[column_name] = string_as_bool(value)
-                else:
-                    # TODO: capture this and log it.
-                    pass
+
+_TYPED_COLUMN_TYPES = ("int", "float", "boolean")
+
+
+def _is_text_column(column_definition: SampleSheetColumnDefinitionModel) -> bool:
+    return column_definition.type not in _TYPED_COLUMN_TYPES
+
+
+def _typed_column_value(value: Any, column_definition: SampleSheetColumnDefinitionModel) -> SampleSheetColumnValueT:
+    """Return the value of a text file's cell in an ``int``, ``float`` or ``boolean`` column.
+
+    The cell's text is turned into the column's type. Text that is not of the
+    column's type is returned as it is so validation can report it.
+    """
+    column_type = column_definition.type
+    if not value and column_definition.optional:
+        return value
+    try:
+        if column_type == "int":
+            return int(value or "")
+        elif column_type == "float":
+            return float(value or "")
+        else:
+            return _boolean_from_text_file_text(value or "", column_definition.optional)
+    except ValueError:
+        # TODO: capture this and log it.
+        return value
+
+
+def _boolean_from_text_file_text(text: str, optional: bool) -> bool | None:
+    """Read a boolean cell of a text file, where any text that is not true or none is false."""
+    boolean: bool | None = string_as_bool_or_none(text) if optional else string_as_bool(text)
+    return boolean
 
 
 def _read_extra_column_headers(
