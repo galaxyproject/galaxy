@@ -480,9 +480,7 @@ def test_parse_tsv_for_existing_collection_typed_columns():
         content=base64.b64encode(tsv.encode("utf-8")).decode("utf-8"),
     )
     result = parse_workbook_for_collection(payload)
-    assert result.rows == [
-        {"list_identifiers": "s1", "replicate": "3", "condition": "x", "ratio": "2.5", "control": "TRUE"}
-    ]
+    assert result.rows == [{"list_identifiers": "s1", "replicate": 3, "condition": "x", "ratio": 2.5, "control": True}]
 
 
 def test_parse_xlsx_text_in_typed_columns_stays_text():
