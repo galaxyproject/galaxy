@@ -2,12 +2,16 @@ import base64
 import os
 
 import pytest
+from openpyxl import Workbook
 
 from galaxy.exceptions import RequestParameterInvalidException
 from galaxy.model.dataset_collections.auto_identifiers import FillIdentifiers
 from galaxy.model.dataset_collections.rule_target_columns import column_titles_to_headers
 from galaxy.model.dataset_collections.rule_target_models import target_models
-from galaxy.model.dataset_collections.workbook_util import read_column_header_titles
+from galaxy.model.dataset_collections.workbook_util import (
+    read_column_header_titles,
+    workbook_to_bytes,
+)
 from galaxy.tools.fetch.workbooks import (
     _infer_fetch_workbook_collection_type,
     _validate_parsed_column_headers,
@@ -150,6 +154,72 @@ def test_parse_skips_columns_with_unrecognized_titles():
         {"url": "https://example.org/a.fastq.gz", "dbkey": "hg38"},
         {"url": "https://example.org/b.fastq.gz", "dbkey": "mm10"},
     ]
+
+
+def _xlsx_base64(workbook: Workbook) -> str:
+    return base64.b64encode(workbook_to_bytes(workbook).getvalue()).decode("utf-8")
+
+
+def _text_base64(text: str) -> str:
+    return base64.b64encode(text.encode("utf-8")).decode("utf-8")
+
+
+def _write_rows(workbook: Workbook, rows: list[list], first_row: int) -> None:
+    """Write ``rows`` into the sheet from ``first_row`` down - a None overwrites what the cell held."""
+    for row_index, row in enumerate(rows, start=first_row):
+        for column_index, value in enumerate(row, start=1):
+            workbook.active.cell(row=row_index, column=column_index).value = value
+
+
+def _generated_list_workbook(rows: list[list[str]]) -> Workbook:
+    """A generated list workbook, filled in from row 2 on - its instructions sit beside rows 3 to 16."""
+    workbook = generate(GenerateFetchWorkbookRequest(type="collection", collection_type="list"))
+    _write_rows(workbook, rows, first_row=2)
+    return workbook
+
+
+def test_parse_generated_workbook_without_data_has_no_rows():
+    parsed = parse(ParseFetchWorkbook(content=_xlsx_base64(_generated_list_workbook([]))))
+    assert parsed.rows == []
+
+
+def test_parse_generated_workbook_reads_rows_beside_instructions():
+    data = [[f"https://example.org/{i}.fastq.gz", f"sample{i}"] for i in range(4)]
+    parsed = parse(ParseFetchWorkbook(content=_xlsx_base64(_generated_list_workbook(data))))
+    assert parsed.rows == [{"url": url, "list_identifiers": identifier} for url, identifier in data]
+
+
+def test_parse_ignores_trailing_blank_rows():
+    tsv = "URI\tName\nhttps://example.org/a.bed\ta\n\n\t\n"
+    parsed = parse(ParseFetchWorkbook(content=_text_base64(tsv)))
+    assert parsed.rows == [{"url": "https://example.org/a.bed", "name": "a"}]
+
+
+def test_parse_generated_workbook_with_added_columns_over_instructions():
+    # Columns C and D are added metadata; the instructions' labels are left in D below the data.
+    workbook = _generated_list_workbook(
+        [
+            ["https://example.org/a.fastq.gz", "a", "hg38", "first"],
+            ["https://example.org/b.fastq.gz", "b", "mm10", "second"],
+        ]
+    )
+    workbook.active.cell(row=1, column=3, value="Genome")
+    workbook.active.cell(row=1, column=4, value="Name")
+    assert workbook.active.cell(row=4, column=4).value == "> 1."
+    parsed = parse(ParseFetchWorkbook(content=_xlsx_base64(workbook)))
+    assert parsed.rows == [
+        {"url": "https://example.org/a.fastq.gz", "list_identifiers": "a", "dbkey": "hg38", "name": "first"},
+        {"url": "https://example.org/b.fastq.gz", "list_identifiers": "b", "dbkey": "mm10", "name": "second"},
+    ]
+
+
+def test_parse_ignores_formatted_cell_far_below_the_data():
+    workbook = Workbook()
+    workbook.active.append(["URI", "Name"])
+    workbook.active.append(["https://example.org/a.bed", "a"])
+    workbook.active.cell(row=100_000, column=1).number_format = "0.00"
+    parsed = parse(ParseFetchWorkbook(content=_xlsx_base64(workbook)))
+    assert [row["name"] for row in parsed.rows] == ["a"]
 
 
 def test_parse_paired_list():
