@@ -2460,6 +2460,8 @@ class Job(Base, JobLike, UsesCreateAndUpdateTime, Dictifiable, Serializable):
     def mark_deleted(self, track_jobs_in_database=False, message=None):
         """
         Mark this job as deleted, and mark any output datasets as discarded.
+
+        Outputs that reuse the dataset of another job (job cache) are left alone.
         """
         if self.finished:
             # Do not modify the state/outputs of jobs that are already terminal
@@ -2472,6 +2474,8 @@ class Job(Base, JobLike, UsesCreateAndUpdateTime, Dictifiable, Serializable):
         self.info = info
         for jtoda in self.output_datasets:
             output_hda = jtoda.dataset
+            if output_hda.dataset.job is not self:
+                continue
             output_hda.deleted = True
             output_hda.state = output_hda.states.DISCARDED
             for shared_hda in output_hda.dataset.history_associations:

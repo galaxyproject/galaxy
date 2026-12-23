@@ -1,5 +1,5 @@
 """
-Unit tests for Dataset.touch_collection_update_time() functionality.
+Unit tests for Dataset.touch_collection_update_time() and for discarding the outputs of deleted jobs.
 
 Tests both the recursive CTE approach and the Python fallback implementation
 across different database backends and collection hierarchy scenarios.
@@ -417,3 +417,51 @@ class TestJobFinalStateTouchesCollections:
         session.refresh(simple_hdca)
         assert nested_hdca.update_time > original_times[0]
         assert simple_hdca.update_time > original_times[1]
+
+
+def create_job_with_output(session, history, state=model.Job.states.QUEUED, dataset=None):
+    """Create a job with one output, which reuses ``dataset`` if given."""
+    job = model.Job()
+    job.tool_id = "cat1"
+    job.history = history
+    job.state = state
+    output = model.HistoryDatasetAssociation(
+        dataset=dataset or model.Dataset(state=model.Dataset.states.QUEUED), history=history, name="Output", hid=1
+    )
+    job.add_output_dataset("out_file1", output)
+    session.add(job)
+    session.flush()
+    return job
+
+
+def create_cached_job(session, history):
+    """Create a new job reusing the output of another user's finished job."""
+    other_user = model.User(email=f"other_{uuid.uuid4().hex[:8]}@example.com", password="password123")
+    other_history = model.History(name="Published", user=other_user)
+    original_job = create_job_with_output(session, other_history, state=model.Job.states.OK)
+    original_output = original_job.output_datasets[0].dataset
+    original_output.dataset.state = model.Dataset.states.OK
+    cached_job = create_job_with_output(session, history, state=model.Job.states.NEW, dataset=original_output.dataset)
+    cached_job.set_copied_from_job_id(original_job.id)
+    session.commit()
+    return cached_job, original_output
+
+
+def output_state(job):
+    output = job.output_datasets[0].dataset
+    return (output.dataset.state, output.deleted)
+
+
+class TestDeletedJobsDiscardOutputs:
+    """Test that deleting jobs discards only their own outputs."""
+
+    def test_mark_deleted_keeps_dataset_of_cached_job(self, session, history):
+        cached_job, original_output = create_cached_job(session, history)
+
+        cached_job.mark_deleted(track_jobs_in_database=True)
+        session.commit()
+        session.expire_all()
+
+        assert cached_job.state == model.Job.states.DELETING
+        assert output_state(cached_job) == (model.Dataset.states.OK, False)
+        assert original_output.deleted is False
