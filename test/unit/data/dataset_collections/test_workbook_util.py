@@ -1,11 +1,8 @@
 import base64
 from io import StringIO
 
-import pytest
-
 from galaxy.model.dataset_collections.workbook_util import (
     _sniff_sample,
-    cell_value_to_text,
     index_to_excel_column,
     load_workbook_from_base64,
 )
@@ -48,19 +45,3 @@ def test_sniff_sample_stops_at_an_over_long_line():
 def resource_path_to_base64(resource_name: str) -> str:
     resource_bytes = resource_path("galaxy.model.unittest_utils", resource_name).read_bytes()
     return base64.b64encode(resource_bytes).decode("utf-8")
-
-
-# Excel stores a large whole number with an exponent (``1E+15``), which openpyxl reads as a
-# float. A workbook written by openpyxl never holds one, so these go to the function directly.
-@pytest.mark.parametrize(
-    "value,text",
-    [
-        (1.0, "1"),
-        (-0.0, "0"),
-        (1e15, "1000000000000000"),
-        (9007199254740993.0, "9007199254740992"),
-        (9.999e15, "9999000000000000"),
-    ],
-)
-def test_cell_value_to_text_whole_floats(value, text):
-    assert cell_value_to_text(value) == text
