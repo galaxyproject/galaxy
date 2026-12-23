@@ -3505,7 +3505,7 @@ def test_collection_order_beats_override_specificity(tmp_path: Path, order: str)
     assert db.tool_digest(SHED_KEY, str(tool.source_path)) == patched.patch_state.digest
 
 
-@pytest.mark.parametrize("case", ["other_changeset", "other_content", "invalid_compat_file"])
+@pytest.mark.parametrize("case", ["other_changeset", "other_content"])
 def test_unusable_file_in_the_first_collection_still_shadows(
     tmp_path: Path, case: str, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -3515,7 +3515,6 @@ def test_unusable_file_in_the_first_collection_still_shadows(
         "other_content": {
             OVERRIDE_REL: security_doc(**ADVISORY_ONLY, advisory={**ADVISORY, "expanded_sha256": "0" * 64})
         },
-        "invalid_compat_file": {f"{SHED_PROBE}.yml": compat_doc({**QUOTE_LABEL, "note": "x"})},
     }
     first = write_collection(tmp_path / "first", cases[case], name="first")
     second = write_collection(tmp_path / "second", {f"{SHED_PROBE}.yml": security_doc(QUOTE_LABEL)}, name="second")
@@ -3545,6 +3544,92 @@ def test_unusable_file_in_the_first_collection_still_shadows(
         " and shadows second 2026.11.25"
     )
     assert [(r.levelname, r.getMessage()) for r in unpatched] == [("WARNING", expected)]
+
+
+def withheld_line(broken_rel: str, withheld_rel: str) -> str:
+    return (
+        f"tool patches: {SHED_PROBE} is not loaded: Galaxy can't read patches/{broken_rel} in first 2026.11.25,"
+        f" which keeps the security patch patches/{withheld_rel} in second 2026.11.25 off it. Update the collection, or"
+        " upgrade Galaxy if the collection is for a later release, then restart Galaxy."
+    )
+
+
+BROKEN_COMPAT = compat_doc({**QUOTE_LABEL, "note": "x"})
+VERSION_REL = f"{SHED_PROBE}.yml"
+
+
+@pytest.mark.parametrize(
+    "first_files,broken_rel",
+    [
+        pytest.param({VERSION_REL: BROKEN_COMPAT}, VERSION_REL, id="compat"),
+        pytest.param({VERSION_REL: python2to3_doc({**NE_OP, "note": "x"})}, VERSION_REL, id="python2to3"),
+        pytest.param({OVERRIDE_REL: BROKEN_COMPAT}, OVERRIDE_REL, id="override"),
+        pytest.param(
+            {OVERRIDE_REL: compat_doc(text_op("absent anchor", "x")), VERSION_REL: BROKEN_COMPAT},
+            VERSION_REL,
+            id="version_file_after_a_mismatching_override",
+        ),
+    ],
+)
+@pytest.mark.parametrize("withheld_rel", [VERSION_REL, OVERRIDE_REL])
+def test_a_broken_file_that_keeps_a_security_patch_off_the_tool_keeps_it_from_loading(
+    tmp_path: Path, first_files: Dict[str, Any], broken_rel: str, withheld_rel: str
+) -> None:
+    tool = shed_repo_tool(tmp_path)
+    first = write_collection(tmp_path / "first", first_files, name="first")
+    second = write_collection(tmp_path / "second", {withheld_rel: security_doc(QUOTE_LABEL)}, name="second")
+
+    assert refusal(load_db(first, second), tool, SHED_GUID) == withheld_line(broken_rel, withheld_rel)
+    # the later collection alone would have patched it
+    assert states_of(load_db(second).apply_patches(tool, guid=SHED_GUID)) == ["applied"]
+
+
+def test_a_broken_file_blocks_for_any_later_collection(tmp_path: Path) -> None:
+    tool = shed_repo_tool(tmp_path)
+    first = write_collection(tmp_path / "first", {VERSION_REL: BROKEN_COMPAT}, name="first")
+    also_broken = write_collection(tmp_path / "also_broken", {VERSION_REL: BROKEN_COMPAT}, name="also_broken")
+    second = write_collection(tmp_path / "second", {VERSION_REL: security_doc(QUOTE_LABEL)}, name="second")
+    assert refusal(load_db(first, also_broken, second), tool, SHED_GUID) == withheld_line(VERSION_REL, VERSION_REL)
+
+    # one that can't be read may hold a security patch
+    broken_security = security_doc({**QUOTE_LABEL, "note": "x"})
+    unreadable = write_collection(tmp_path / "unreadable", {VERSION_REL: broken_security}, name="unreadable")
+    assert refusal(load_db(first, unreadable), tool, SHED_GUID) == refusal_line(VERSION_REL, "unreadable", SHED_PROBE)
+
+
+@pytest.mark.parametrize(
+    "later,alone",
+    [
+        pytest.param(compat_doc(QUOTE_LABEL), "applied", id="compat"),
+        pytest.param(security_doc(text_op("absent anchor", "x")), "mismatch", id="mismatching"),
+        pytest.param(
+            security_doc(text_op("echo -- $label >>", "echo $label >>")), "already_applied", id="already_applied"
+        ),
+        pytest.param(
+            security_doc(QUOTE_LABEL, reproducibility="ordinary_inputs"), "advisory", id="held_back_by_the_site"
+        ),
+    ],
+)
+def test_a_broken_compat_file_that_keeps_no_security_patch_off_the_tool_lets_it_load(
+    tmp_path: Path, later: Dict[str, Any], alone: str
+) -> None:
+    tool = shed_repo_tool(tmp_path)
+    first = write_collection(tmp_path / "first", {VERSION_REL: BROKEN_COMPAT}, name="first")
+    second = write_collection(tmp_path / "second", {VERSION_REL: later}, name="second")
+    kwds = {"reproducibility": "unusual_inputs", "galaxy_series": "26.1"}
+    assert load_db(first, second, **kwds).apply_patches(tool, guid=SHED_GUID) is tool
+    # what the later collection's file does to the tool by itself
+    states = states_of(load_db(second, **kwds).apply_patches(tool, guid=SHED_GUID))
+    assert states == [alone]
+
+
+def test_a_broken_compat_override_gives_way_to_its_collections_version_file(tmp_path: Path) -> None:
+    files = {OVERRIDE_REL: BROKEN_COMPAT, VERSION_REL: security_doc(QUOTE_LABEL)}
+    first = write_collection(tmp_path / "first", files, name="first")
+    second = write_collection(tmp_path / "second", {VERSION_REL: security_doc(OVERRIDE_OP)}, name="second")
+    patched = load_db(first, second).apply_patches(shed_repo_tool(tmp_path), guid=SHED_GUID)
+    (state,) = patch_states(patched)
+    assert (state.state, state.collection.name, state.path) == ("applied", "first", f"patches/{VERSION_REL}")
 
 
 def test_no_unpatched_line_without_shadowing_or_with_a_state(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
@@ -6441,12 +6526,15 @@ def test_a_shadowed_file_shows_when_the_supplier_reports_nothing(
     ],
 )
 def test_a_shadowed_state_takes_the_files_security_kind_or_its_first(
-    tmp_path: Path, probe: XmlToolSource, doc: Dict[str, Any], kind: str
+    tmp_path: Path, doc: Dict[str, Any], kind: str
 ) -> None:
-    # a compat file that fails to load gives no state and doesn't keep the tool from loading
-    first = write_collection(tmp_path / "first", {LOCAL_PROBE: compat_doc({**QUOTE_LABEL, "note": "x"})}, name="first")
-    second = write_collection(tmp_path / "second", {LOCAL_PROBE: doc}, name="second")
-    patched = load_db(first, second, galaxy_series="26.1").apply_patches(probe)
+    # a file for another changeset gives no state
+    first = write_collection(
+        tmp_path / "first", {f"{SHED_PROBE}/@ffffffffffff.yml": security_doc(OVERRIDE_OP)}, name="first"
+    )
+    second = write_collection(tmp_path / "second", {f"{SHED_PROBE}.yml": doc}, name="second")
+    db = load_db(first, second, galaxy_series="26.1")
+    patched = db.apply_patches(shed_repo_tool(tmp_path), guid=SHED_GUID)
     assert [(s.state, s.kind, s.checks) for s in patch_states(patched)] == [("shadowed", kind, None)]
 
 
@@ -6594,14 +6682,16 @@ def test_runtime_models_hold_no_patch_file_models(model: Any) -> None:
     assert format_models_reached(model) == []
 
 
-def test_summary_counts_exposed_and_shadowed_states(tmp_path: Path, probe: XmlToolSource) -> None:
-    # a compat file that fails to load gives no state and doesn't keep the tool from loading
-    first = write_collection(tmp_path / "first", {LOCAL_PROBE: compat_doc({**QUOTE_LABEL, "note": "x"})}, name="first")
+def test_summary_counts_exposed_and_shadowed_states(tmp_path: Path) -> None:
+    # a file for another changeset gives no state
+    first = write_collection(
+        tmp_path / "first", {f"{SHED_PROBE}/@ffffffffffff.yml": security_doc(OVERRIDE_OP)}, name="first"
+    )
     second = write_collection(
-        tmp_path / "second", {LOCAL_PROBE: security_doc(QUOTE_LABEL, checks=PASSING_CHECKS)}, name="second"
+        tmp_path / "second", {f"{SHED_PROBE}.yml": security_doc(QUOTE_LABEL, checks=PASSING_CHECKS)}, name="second"
     )
     db = load_db(first, second)
-    db.apply_patches(probe)
+    db.apply_patches(shed_repo_tool(tmp_path), guid=SHED_GUID)
     assert db.summary().endswith(
         "; applied 0, already_applied 0, mismatch 0, skipped 0, advisory 0, exposed 1, shadowed 1"
     )

@@ -11,6 +11,7 @@ from collections import Counter
 from dataclasses import (
     dataclass,
     field,
+    replace,
 )
 from functools import partial
 from typing import (
@@ -105,7 +106,8 @@ SHADOWED: Final = "shadowed"
 
 
 class UnreadableToolPatchError(Exception):
-    """The file that supplies a tool's patch can't be read and may hold a security change, so the tool must not load."""
+    """Galaxy can't read the file that supplies a tool's patch, and loading the tool without it may leave out a
+    security change, so the tool must not load."""
 
 
 def _sha256(text: str) -> str:
@@ -216,6 +218,8 @@ class _FileResult:
     tree: Optional[ElementTree]
     # the file these states come from
     source: Optional[_FileRef] = None
+    # the file that would have supplied the patch, when it doesn't load and holds no security change
+    unreadable: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -387,6 +391,8 @@ class ToolPatchDatabase:
         scripts = _ScriptCheck(tool_dir)
         current = _Input(tree=tool_source.xml_tree, text=tool_source.to_string)
         result = self._apply_collection(supplier, key, changeset, current, scripts)
+        if result.unreadable is not None:
+            self._refuse_withheld_security_patch(supplier, others, key, result.unreadable, changeset, current, scripts)
         if others and not result.states:
             log.warning(
                 "tool patches: %s loads unpatched: %s has no usable file for it and shadows %s",
@@ -456,7 +462,7 @@ class ToolPatchDatabase:
         override = None
         if override_rel is not None:
             override = self._apply_file(c, key, override_rel, current, scripts, override=True)
-            if override is not None and _override_usable(override.states):
+            if override is not None and override.unreadable is None and _override_usable(override.states):
                 return override
             if version_rel is None:
                 return override or _FileResult([], None)
@@ -465,26 +471,46 @@ class ToolPatchDatabase:
             )
         if version_rel is None:
             return _FileResult([], None)
-        # A version file that gives nothing leaves the override's states and checks.
-        return self._apply_file(c, key, version_rel, current, scripts) or override or _FileResult([], None)
+        version = self._apply_file(c, key, version_rel, current, scripts) or _FileResult([], None)
+        if override is not None and version.unreadable is not None:
+            # A version file that gives nothing leaves the override's states and checks.
+            return replace(override, unreadable=version.unreadable)
+        return version
 
-    def _refuse_unreadable(self, c: PatchCollection, key: PatchKey, rel: str, current: _Input, override: bool) -> None:
-        """Raise when ``rel``, which would supply the tool's patch but doesn't load, may hold a security change.
+    def _unreadable_result(
+        self, c: PatchCollection, key: PatchKey, rel: str, current: _Input, override: bool
+    ) -> Optional[_FileResult]:
+        """What ``rel``, which would supply the tool's patch but doesn't load, gives: raises when it may hold a security
+        change, None for an override for other content, which says nothing about this tool.
 
-        Loading the tool without it would leave the tool usable and unprotected. A compat or python2to3 file only keeps
-        a tool working, and an override for other content says nothing about this tool, so neither stops it.
+        Loading the tool without a security file would leave the tool usable and unprotected. A compat or python2to3
+        file only keeps a tool working, so by itself it doesn't stop the tool.
         """
-        if not c.may_be_security(rel):
-            return
         unloaded = c.unloaded(rel)
         expected_sha256 = unloaded.expanded_sha256 if unloaded and override else None
         if expected_sha256 and expected_sha256 != current.sha256():
-            return
-        raise UnreadableToolPatchError(
-            f"tool patches: {key_string(key)} is not loaded: Galaxy can't read {rel} in {_collection_label(c)},"
-            " which may hold a security patch for it. Update the collection, or upgrade Galaxy if the collection is for a"
-            " later release, then restart Galaxy."
-        )
+            return None
+        if c.may_be_security(rel):
+            raise UnreadableToolPatchError(_refusal(c, key, rel, "which may hold a security patch for it"))
+        return _FileResult([], None, unreadable=rel)
+
+    def _refuse_withheld_security_patch(
+        self,
+        supplier: PatchCollection,
+        others: Sequence[PatchCollection],
+        key: PatchKey,
+        unreadable: str,
+        changeset: Optional[str],
+        current: _Input,
+        scripts: _ScriptCheck,
+    ) -> None:
+        """Raise when the supplier's ``unreadable`` file keeps off the tool a security patch that a later collection
+        would apply to it, or a file there that can't be read and may hold one."""
+        for c in others:
+            for state in self._apply_collection(c, key, changeset, current, scripts).states:
+                if state.kind == SECURITY and state.state == APPLIED:
+                    withheld = f"which keeps the security patch {state.path} in {_collection_label(c)} off it"
+                    raise UnreadableToolPatchError(_refusal(supplier, key, unreadable, withheld))
 
     def _apply_file(
         self,
@@ -497,8 +523,7 @@ class ToolPatchDatabase:
     ) -> Optional[_FileResult]:
         loaded = c.load(rel)
         if loaded is None:
-            self._refuse_unreadable(c, key, rel, current, override)
-            return None
+            return self._unreadable_result(c, key, rel, current, override)
         patch = loaded.patch
         expected_sha256 = patch.advisory.expanded_sha256 if patch.advisory else None
         if override and expected_sha256 and expected_sha256 != current.sha256():
@@ -792,6 +817,13 @@ class ToolPatchDatabase:
 
 def _collection_label(c: Union[PatchCollection, CollectionRef]) -> str:
     return f"{c.name} {c.version}"
+
+
+def _refusal(c: PatchCollection, key: PatchKey, rel: str, why: str) -> str:
+    return (
+        f"tool patches: {key_string(key)} is not loaded: Galaxy can't read {rel} in {_collection_label(c)}, {why}."
+        " Update the collection, or upgrade Galaxy if the collection is for a later release, then restart Galaxy."
+    )
 
 
 def _files_for(c: PatchCollection, key: PatchKey, changeset: Optional[str]) -> List[str]:
