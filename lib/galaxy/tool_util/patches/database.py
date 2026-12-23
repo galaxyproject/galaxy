@@ -104,6 +104,10 @@ EXPOSED: Final = "exposed"
 SHADOWED: Final = "shadowed"
 
 
+class UnreadableToolPatchError(Exception):
+    """The file that supplies a tool's patch can't be read and may hold a security change, so the tool must not load."""
+
+
 def _sha256(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
@@ -210,7 +214,7 @@ class _FileRef(NamedTuple):
 class _FileResult:
     states: List[PatchState]
     tree: Optional[ElementTree]
-    # the file these states come from or, without states, the last file tried
+    # the file these states come from
     source: Optional[_FileRef] = None
 
 
@@ -364,7 +368,10 @@ class ToolPatchDatabase:
     def apply_patches(
         self, tool_source: ToolSource, guid: Optional[str] = None, tool_path: Optional[str] = None
     ) -> ToolSource:
-        """Patched source (or ``tool_source`` itself when no op applied), with ``patch_state`` set on any match."""
+        """Patched source (or ``tool_source`` itself when no op applied), with ``patch_state`` set on any match.
+
+        Raises :class:`UnreadableToolPatchError` when the tool must not load for want of a patch file Galaxy can read.
+        """
         if not self._active or not isinstance(tool_source, XmlToolSource):
             return tool_source
         key = patch_key(tool_source, guid)
@@ -452,21 +459,30 @@ class ToolPatchDatabase:
             if override is not None and _override_usable(override.states):
                 return override
             if version_rel is None:
-                return override or _FileResult([], None, _FileRef(override_rel, override=True))
+                return override or _FileResult([], None)
             log.info(
                 "tool patches: %s override %s not used, falling back to %s", key_string(key), override_rel, version_rel
             )
         if version_rel is None:
             return _FileResult([], None)
-        fallback = self._apply_file(c, key, version_rel, current, scripts)
-        if fallback is not None:
-            return fallback
-        unloaded = c.unloaded(version_rel)
-        if override is not None and not (unloaded is not None and unloaded.checks):
-            # A version file that gives nothing leaves the override's states and checks. One that fails to load but
-            # holds checks of its own stays the collection's one file for checks, so they still run.
-            return override
-        return _FileResult([], None, _FileRef(version_rel, override=False))
+        # A version file that gives nothing leaves the override's states and checks.
+        return self._apply_file(c, key, version_rel, current, scripts) or override or _FileResult([], None)
+
+    def _refuse_unreadable(self, c: PatchCollection, key: PatchKey, rel: str, current: _Input, override: bool) -> None:
+        """Raise when ``rel``, which would supply the tool's patch but doesn't load, may hold a security change.
+
+        Loading the tool without it would leave the tool usable and unprotected. A compat or python2to3 file only keeps
+        a tool working, and an override for other content says nothing about this tool, so neither stops it.
+        """
+        unloaded = c.unloaded(rel)
+        if unloaded is not None:
+            expected_sha256 = unloaded.expanded_sha256 if override else None
+            if not unloaded.may_be_security or (expected_sha256 and expected_sha256 != current.sha256()):
+                return
+        raise UnreadableToolPatchError(
+            f"tool patches: {key_string(key)} is not loaded: Galaxy can't read {rel} in {_collection_label(c)},"
+            " which may hold a security patch for it"
+        )
 
     def _apply_file(
         self,
@@ -479,6 +495,7 @@ class ToolPatchDatabase:
     ) -> Optional[_FileResult]:
         loaded = c.load(rel)
         if loaded is None:
+            self._refuse_unreadable(c, key, rel, current, override)
             return None
         patch = loaded.patch
         expected_sha256 = patch.advisory.expanded_sha256 if patch.advisory else None
@@ -582,10 +599,10 @@ class ToolPatchDatabase:
     def _shadowed_source(
         self, c: PatchCollection, key: PatchKey, changeset: Optional[str], current: _Input
     ) -> Optional[_CheckSource]:
-        """A shadowed collection's file for the tool, as the supplier would select it: its override for the
-        changeset when that is for this content and loads, else its version file, else an override for this content
-        that fails to load (its checks that validate on their own). Its ops don't run, so whether they would apply
-        doesn't matter."""
+        """A shadowed collection's file for the tool: its override for the changeset when that is for this content
+        and loads, else its version file, else an override for this content that fails to load (its checks that
+        validate on their own). Its ops don't run, so whether they would apply doesn't matter, and a file that fails
+        to load doesn't keep the tool from loading."""
         override_rel = c.override_for(key, changeset)
         override = None
         if override_rel is not None:
@@ -594,7 +611,7 @@ class ToolPatchDatabase:
                 return override
         version_rel = c.version_file(key)
         if version_rel is None:
-            # as for the supplier, an override that fails to load counts only when there is no version file
+            # an override that fails to load counts only when there is no version file
             return override
         return self._check_source(c, _FileRef(version_rel, override=False), current)
 

@@ -30,6 +30,7 @@ from galaxy.exceptions import (
     ObjectNotFound,
     RequestParameterInvalidException,
 )
+from galaxy.tool_util.patches import UnreadableToolPatchError
 from galaxy.util import (
     etree,
     ExecutionTimer,
@@ -975,6 +976,9 @@ class AbstractToolBox(ManagesIntegratedToolPanelMixin):
         except OSError as exc:
             exc_info = exc.errno != ENOENT
             log.error("Error reading tool configuration file from path '%s': %s", path, exc, exc_info=exc_info)
+        except UnreadableToolPatchError as exc:
+            # no need for a stack trace, the message says which file to fix
+            log.error("%s", exc)
         except Exception:
             log.exception("Error reading tool from path: %s", path)
 
@@ -1162,7 +1166,7 @@ class AbstractToolBox(ManagesIntegratedToolPanelMixin):
                 return tool.id
             except ToolLoadConfigurationConflict as e:
                 log.warning(f"Configuration does not permit loading tool {tool_file} - {e}")
-            except ToolLoadError as e:
+            except (ToolLoadError, UnreadableToolPatchError) as e:
                 # no need for full stack trace - ToolLoadError corresponds to a known load
                 # error with defined cause that is included in the message
                 log.error(f"Failed to load potential tool {tool_file} - {e}")
@@ -1208,6 +1212,9 @@ class AbstractToolBox(ManagesIntegratedToolPanelMixin):
                     guid=guid,
                     **kwds,
                 )
+            except UnreadableToolPatchError:
+                # The cached tool lacks the patch Galaxy can't read, so don't recover it
+                raise
             except Exception:
                 # If the tool is broken but still exists we can load it from the cache
                 tool = self.load_tool_from_cache(config_file, recover_tool=True)

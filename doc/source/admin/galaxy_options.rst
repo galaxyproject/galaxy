@@ -1269,7 +1269,9 @@
     installed tool. An advisory-only file in an earlier collection
     keeps a later collection's patch off that tool, and a tool whose
     supplying collection has no file that applies to it loads
-    unpatched. Tool versions are unchanged. Patch state is reported to
+    unpatched. When Galaxy can't read the file that would supply a
+    tool's patch, and it may hold a security change, the tool doesn't
+    load. Tool versions are unchanged. Patch state is reported to
     admins in the tool API; for a tool with a patch state it names the
     collection that supplied the patch and any it shadowed.
     Collections are read once per process, so changes need a restart
@@ -4258,10 +4260,10 @@
     parent-side JSON decoding also adds overhead. Simple parameter
     references resolve in Python without starting a worker. When empty
     (the default), the worker runs without an OS-level jail.
-    Full JavaScript evaluation requires Python 3.10+ and the quickjs-ng
-    package. Without QuickJS, expressions requiring JavaScript fail with
-    an error; literals and simple parameter references continue to work
-    without it.
+    Full JavaScript evaluation requires Python 3.10+ and the
+    quickjs-ng package. Without QuickJS, expressions requiring
+    JavaScript fail with an error; literals and simple parameter
+    references continue to work without it.
     Set this to ``bubblewrap`` to use a built-in bubblewrap jail. It
     clears the environment, unshares the PID/IPC/UTS namespaces, and
     read-only-binds only what the worker needs to run: the Python

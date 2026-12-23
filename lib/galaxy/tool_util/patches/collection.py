@@ -34,9 +34,11 @@ from .keys import (
 from .model import (
     CodeEntry,
     CodesFile,
+    COMPAT,
     FormatModel,
     PatchCheck,
     PatchFile,
+    PYTHON2TO3,
     ScriptGuard,
     standalone_checks,
 )
@@ -82,6 +84,8 @@ class UnloadedPatch:
     checks: Optional[List[PatchCheck]]
     # the content an override is for, from the file's advisory
     expanded_sha256: Optional[str]
+    # whether the file may hold a security change: unless it says it is another kind, Galaxy can't rule it out
+    may_be_security: bool
 
     @classmethod
     def read(cls, data: Any, sha256: str) -> "UnloadedPatch":
@@ -91,6 +95,7 @@ class UnloadedPatch:
             sha256=sha256,
             checks=standalone_checks(data),
             expanded_sha256=expanded_sha256 if isinstance(expanded_sha256, str) else None,
+            may_be_security=not (isinstance(data, dict) and data.get("kind") in (COMPAT, PYTHON2TO3)),
         )
 
 

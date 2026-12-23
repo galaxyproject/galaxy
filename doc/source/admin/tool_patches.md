@@ -23,11 +23,27 @@ On startup each process logs one line per collection it loaded:
 tool patches: loaded collection <name> <version> from /srv/galaxy/tool-patches
 ```
 
-A directory that isn't a valid collection is logged at error level (`tool patches: skipping collection ...`) and ignored, and Galaxy starts without it. A single invalid patch file is skipped with an error naming the file, and the rest of the collection still loads.
+A directory that isn't a valid collection is logged at error level (`tool patches: skipping collection ...`) and ignored, and Galaxy starts without it. When Galaxy can't read a single patch file, it logs an error naming the file and still loads the rest of the collection.
+
+### Tools Galaxy refuses to load
+
+Galaxy doesn't load a tool when it can't read the patch file that applies to it and the file may hold a security change. Loading the tool without the patch would leave it usable but unprotected. Users can't run the tool, and other versions of it aren't affected. Each process logs the reason, and admins also see it under *View Error Logs* on the admin page:
+
+```
+tool patches: <owner>/<repo>/<tool_id>/<version> is not loaded: Galaxy can't read <patch_file> in <collection> <collection_version>, which may hold a security patch for it
+```
+
+The error logged just before it says what Galaxy couldn't read. To get the tool back, do one of these and restart Galaxy:
+
+- Upgrade Galaxy, if the collection was written for a later release.
+- Update the collection, or report the file to it if the file is broken.
+- List your own collection first, with a file for that tool.
+
+A file that says it holds only `compat` or `python2to3` changes doesn't stop the tool: Galaxy loads the tool without them.
 
 ### Several collections
 
-`tool_patch_paths` is ordered. For each tool version, the first listed collection that has a file for that tool supplies its patch, and later collections' patches are ignored for that tool (their [checks](#checks) still run). To override the project's patch for one tool, put your own collection first. Any file for the tool counts, even one that doesn't apply to the installed tool or fails to load, so such a file keeps a later collection's patch off that tool. When the first collection's file gives no patch state at all (it fails to load, say), Galaxy loads the tool unpatched, logs a warning (`tool patches: ... loads unpatched: ... shadows ...`), and the tool API lists each later collection's file for the tool that loads as `shadowed`. Relative paths resolve against Galaxy's `config_dir`, the directory that holds `galaxy.yml` by default. The entry `builtin` names a collection packaged with Galaxy, which holds no patches in this release.
+`tool_patch_paths` is ordered. For each tool version, the first listed collection that has a file for that tool supplies its patch, and later collections' patches are ignored for that tool (their [checks](#checks) still run). To override the project's patch for one tool, put your own collection first. Any file for the tool counts, even one that doesn't apply to the installed tool, so such a file keeps a later collection's patch off that tool. If Galaxy can't read the first collection's file, the tool [may not load](#tools-galaxy-refuses-to-load), even when a later collection has a file Galaxy can read. When the first collection's file gives no patch state at all (it is for another changeset, say), Galaxy loads the tool unpatched, logs a warning (`tool patches: ... loads unpatched: ... shadows ...`), and the tool API lists each later collection's file for the tool that loads as `shadowed`. Relative paths resolve against Galaxy's `config_dir`, the directory that holds `galaxy.yml` by default. The entry `builtin` names a collection packaged with Galaxy, which holds no patches in this release.
 
 ## Release gating
 
@@ -68,7 +84,7 @@ The outcome for each patched tool is its **patch state**:
 | `skipped` | Every compat change in the file is for a later Galaxy release (see [Release gating](#release-gating)). | Nothing. |
 | `advisory` | Nothing was applied. Either a policy limit held the patch back, or the collection has an advisory for this tool version instead of a patch. | Follow the advisory's message, which may ask you to raise a limit or upgrade the tool. |
 | `exposed` | A collection's check found the problem its patch fixes still present in the loaded tool (see [Checks](#checks)). The tool loads as usual. | Get that collection's fix onto the tool, upgrade the tool, or fix it otherwise. |
-| `shadowed` | An earlier collection supplies this tool's patch but its file gave no patch state (it fails to load, say), so this later collection's file was not applied (see [Several collections](#several-collections)). | Fix or remove the earlier collection's file, or reorder `tool_patch_paths`. |
+| `shadowed` | An earlier collection supplies this tool's patch but its file gave no patch state (it is for another changeset, say), so this later collection's file was not applied (see [Several collections](#several-collections)). | Fix or remove the earlier collection's file, or reorder `tool_patch_paths`. |
 
 A change that removes an element names that element and a selector for it, and the selector must find only the elements to remove. The change reads as already applied only when its selector finds nothing in the installed tool. When the selector finds an element that differs from the one to remove (an edited copy of it, or another element that a broader selector also finds, which would still be there after the removal), the patch is a `mismatch`. A selector that finds nothing reads as already applied, even when it never matched the tool.
 

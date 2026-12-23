@@ -50,6 +50,7 @@ from galaxy.tool_util.patches import (
     ToolPatchCollectionsSummary,
     ToolPatchDatabase,
     ToolPatchInfo,
+    UnreadableToolPatchError,
     UpstreamInfo,
     xmlutil as patch_xmlutil,
 )
@@ -1474,15 +1475,14 @@ def test_op_touches_dependencies(op: Dict[str, Any], expected: bool) -> None:
         ),
     ],
 )
-def test_a_selector_the_model_refuses_leaves_the_tool_loading(
+def test_a_selector_the_model_refuses_keeps_the_tool_from_loading(
     tmp_path: Path, probe: XmlToolSource, caplog: pytest.LogCaptureFixture, selector: str, expected: str
 ) -> None:
     for where, doc in selector_docs(selector).items():
         root = write_collection(tmp_path / where, {LOCAL_PROBE: doc})
         caplog.clear()
         with caplog.at_level(logging.ERROR, logger="galaxy.tool_util.patches"):
-            patched = load_db(root).apply_patches(probe)
-        assert patched is probe and states_of(patched) == [], where
+            assert refusal(load_db(root), probe) == refusal_line(), where
         assert any(
             "is invalid, skipped" in r.getMessage() and re.search(expected, r.getMessage()) for r in caplog.records
         ), where
@@ -1505,26 +1505,24 @@ def test_a_selector_the_model_refuses_leaves_the_tool_loading(
         ),
     ],
 )
-def test_a_check_reading_the_root_leaves_the_tool_loading(
+def test_a_check_reading_the_root_keeps_the_tool_from_loading(
     tmp_path: Path, probe: XmlToolSource, caplog: pytest.LogCaptureFixture, check: Dict[str, Any], expected: str
 ) -> None:
     root = write_collection(tmp_path / "c", {LOCAL_PROBE: security_doc(QUOTE_LABEL, checks=[check])})
     with caplog.at_level(logging.ERROR, logger="galaxy.tool_util.patches"):
-        patched = load_db(root).apply_patches(probe)
-    assert patched is probe and states_of(patched) == []
+        assert refusal(load_db(root), probe) == refusal_line()
     assert any("is invalid, skipped" in r.getMessage() and expected in r.getMessage() for r in caplog.records)
 
 
 @pytest.mark.parametrize("fragment", FRAGMENTS_WITH_A_DOCTYPE)
-def test_a_fragment_with_a_doctype_leaves_the_tool_loading(
+def test_a_fragment_with_a_doctype_keeps_the_tool_from_loading(
     tmp_path: Path, probe: XmlToolSource, caplog: pytest.LogCaptureFixture, fragment: str
 ) -> None:
     for where, (field, doc) in fragment_docs(fragment).items():
         root = write_collection(tmp_path / where, {LOCAL_PROBE: doc})
         caplog.clear()
         with caplog.at_level(logging.ERROR, logger="galaxy.tool_util.patches"):
-            patched = load_db(root).apply_patches(probe)
-        assert patched is probe and states_of(patched) == [], where
+            assert refusal(load_db(root), probe) == refusal_line(), where
         expected = f"{field} may not hold a DOCTYPE or entity declarations"
         assert any(
             "is invalid, skipped" in r.getMessage() and expected in r.getMessage() for r in caplog.records
@@ -2064,12 +2062,11 @@ def test_a_codes_file_format_version_of_another_type_is_refused(value: Any) -> N
         CodesFile.model_validate({"format_version": value, "codes": {}})
 
 
-def test_a_vulnerable_number_leaves_the_tool_unpatched(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+def test_a_vulnerable_number_keeps_the_tool_from_loading(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     doc = with_value(ADVISORY_FILE, ("advisory", "vulnerable"), 1)
     with caplog.at_level(logging.ERROR, logger="galaxy.tool_util.patches"):
         db = load_db(write_collection(tmp_path / "c", {LOCAL_PROBE: doc}))
-        probe = write_tool(tmp_path / "tools" / "probe.xml")
-        assert db.apply_patches(probe) is probe
+        assert refusal(db, write_tool(tmp_path / "tools" / "probe.xml")) == refusal_line()
     (error,) = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
     assert error.startswith(f"tool patches: test-patches: patches/{LOCAL_PROBE} is invalid, skipped: ")
     assert "advisory.vulnerable\n  Input should be True or 'unknown' [type=literal_error, input_value=1," in error
@@ -2257,13 +2254,12 @@ def test_a_null_where_galaxy_reads_nothing_loads(doc: Dict[str, Any], ignored: L
         ),
     ],
 )
-def test_a_null_in_metadata_leaves_the_tool_unpatched(
+def test_a_null_in_metadata_keeps_the_tool_from_loading(
     tmp_path: Path, caplog: pytest.LogCaptureFixture, doc: Dict[str, Any], shown: str
 ) -> None:
     with caplog.at_level(logging.ERROR, logger="galaxy.tool_util.patches"):
         db = load_db(write_collection(tmp_path / "c", {LOCAL_PROBE: doc}))
-        probe = write_tool(tmp_path / "tools" / "probe.xml")
-        assert db.apply_patches(probe) is probe
+        assert refusal(db, write_tool(tmp_path / "tools" / "probe.xml")) == refusal_line()
     (error,) = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
     assert error.startswith(f"tool patches: test-patches: patches/{LOCAL_PROBE} is invalid, skipped: ")
     assert shown in error
@@ -3255,6 +3251,20 @@ def load_db(*roots: Path, **kwds: Any) -> ToolPatchDatabase:
     return load_tool_patch_database([str(r) for r in roots], **kwds)
 
 
+def refusal(db: ToolPatchDatabase, tool_source: ToolSource, guid: Optional[str] = None) -> str:
+    """Why ``db`` keeps ``tool_source`` from loading."""
+    with pytest.raises(UnreadableToolPatchError) as e:
+        db.apply_patches(tool_source, guid=guid)
+    return str(e.value)
+
+
+def refusal_line(rel: str = LOCAL_PROBE, name: str = "test-patches", key: str = LOCAL_PROBE[: -len(".yml")]) -> str:
+    return (
+        f"tool patches: {key} is not loaded: Galaxy can't read patches/{rel} in {name} 2026.11.25,"
+        " which may hold a security patch for it"
+    )
+
+
 def patch_states(tool_source: ToolSource) -> List[PatchState]:
     assert tool_source.patch_state is not None
     return tool_source.patch_state.states
@@ -3493,7 +3503,7 @@ def test_collection_order_beats_override_specificity(tmp_path: Path, order: str)
     assert db.tool_digest(SHED_KEY, str(tool.source_path)) == patched.patch_state.digest
 
 
-@pytest.mark.parametrize("case", ["other_changeset", "other_content", "invalid_override", "invalid_version_file"])
+@pytest.mark.parametrize("case", ["other_changeset", "other_content", "invalid_compat_file"])
 def test_unusable_file_in_the_first_collection_still_shadows(
     tmp_path: Path, case: str, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -3503,8 +3513,7 @@ def test_unusable_file_in_the_first_collection_still_shadows(
         "other_content": {
             OVERRIDE_REL: security_doc(**ADVISORY_ONLY, advisory={**ADVISORY, "expanded_sha256": "0" * 64})
         },
-        "invalid_override": {OVERRIDE_REL: "kind: ["},
-        "invalid_version_file": {f"{SHED_PROBE}.yml": "kind: ["},
+        "invalid_compat_file": {f"{SHED_PROBE}.yml": compat_doc({**QUOTE_LABEL, "note": "x"})},
     }
     first = write_collection(tmp_path / "first", cases[case], name="first")
     second = write_collection(tmp_path / "second", {f"{SHED_PROBE}.yml": security_doc(QUOTE_LABEL)}, name="second")
@@ -4576,8 +4585,7 @@ def test_the_old_flag_on_ops_that_change_dependencies_rejects_the_file(
         PatchFile.model_validate(doc)
     db = load_db(write_collection(tmp_path / "c", {LOCAL_PROBE: doc}))
     with caplog.at_level(logging.ERROR, logger="galaxy.tool_util.patches"):
-        patched = db.apply_patches(write_tool(tmp_path / "req.xml", REQUIREMENT_TOOL))
-    assert states_of(patched) == []
+        refusal(db, write_tool(tmp_path / "req.xml", REQUIREMENT_TOOL))
     (error,) = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
     assert "is invalid, skipped" in error and "changes_dependencies must be True for these ops" in error
 
@@ -4817,13 +4825,81 @@ def test_advisory_only_file_uses_codes_table(tmp_path: Path, probe: XmlToolSourc
             yaml.safe_dump(security_doc(QUOTE_LABEL, checks=[{"absent": {**ABSENT_BODY, "pattern": "echo ("}}])),
             id="invalid_check",
         ),
-        pytest.param(yaml.safe_dump(compat_doc(QUOTE_LABEL, checks=[ABSENT_CHECK])), id="checks_on_a_compat_file"),
+        pytest.param(yaml.safe_dump({**security_doc(QUOTE_LABEL), "kind": None}), id="no_kind"),
+        pytest.param(yaml.safe_dump(security_doc({"future_op": {"path": "command"}})), id="later_op_type"),
+        pytest.param(
+            yaml.safe_dump(security_doc(QUOTE_LABEL, checks=[ABSENT_CHECK, {"future_check": {"path": "command"}}])),
+            id="later_check_type",
+        ),
+        pytest.param(
+            yaml.safe_dump(security_doc(QUOTE_LABEL, checks=[{"absent": {**ABSENT_BODY, "future": True}}])),
+            id="later_check_key",
+        ),
+        pytest.param(
+            yaml.safe_dump({**MIXED_SECURITY_AND_COMPAT, "needed_from": None}), id="mixed_file_with_security_ops"
+        ),
+        pytest.param("[]", id="not_a_mapping"),
     ],
 )
-def test_invalid_file_loads_tool_unpatched(
+def test_an_invalid_file_that_may_be_security_keeps_the_tool_from_loading(
     tmp_path: Path, probe: XmlToolSource, content: str, caplog: pytest.LogCaptureFixture
 ) -> None:
     db = load_db(write_collection(tmp_path / "c", {LOCAL_PROBE: content}, codes=CODES))
+    with caplog.at_level(logging.ERROR, logger="galaxy.tool_util.patches"):
+        assert refusal(db, probe) == refusal_line()
+        # and again, when the file is already known not to load
+        assert refusal(db, probe) == refusal_line()
+    assert probe.patch_state is None
+    assert len([r for r in caplog.records if LOCAL_PROBE in r.getMessage() and r.levelno == logging.ERROR]) == 1
+    # only that tool version
+    other = write_tool(tmp_path / "other" / "probe.xml", PROBE_TOOL.replace("1.0+galaxy0", "1.1+galaxy0"))
+    assert db.apply_patches(other) is other
+
+
+@pytest.mark.parametrize("change", ["removed", "edited"])
+def test_a_file_that_changed_since_startup_keeps_the_tool_from_loading(
+    tmp_path: Path, probe: XmlToolSource, change: str
+) -> None:
+    root = write_collection(tmp_path / "c", {LOCAL_PROBE: security_doc(QUOTE_LABEL)})
+    db = load_db(root)
+    assert db.tool_digest(LOCAL_KEY) is not None
+    patch_file = root / "patches" / LOCAL_PROBE
+    if change == "removed":
+        patch_file.unlink()
+    else:
+        patch_file.write_text(patch_file.read_text() + "# edited\n")
+    assert refusal(db, probe) == refusal_line()
+
+
+@pytest.mark.parametrize("sha256", ["this_content", "other_content", None])
+def test_a_broken_override_keeps_the_tool_it_is_for_from_loading(tmp_path: Path, sha256: Optional[str]) -> None:
+    tool = shed_repo_tool(tmp_path)
+    expanded = {"this_content": sha256_text(tool.to_string()), "other_content": "0" * 64}
+    advisory = {**ADVISORY, "expanded_sha256": expanded[sha256]} if sha256 else ADVISORY
+    broken = security_doc({**OVERRIDE_OP, "note": "x"}, advisory=advisory)
+    files = {OVERRIDE_REL: broken, f"{SHED_PROBE}.yml": security_doc(QUOTE_LABEL)}
+    db = load_db(write_collection(tmp_path / "c", files))
+
+    if sha256 == "other_content":
+        # the override isn't for this tool, so the version file supplies its patch
+        assert states_of(db.apply_patches(tool, guid=SHED_GUID)) == ["applied"]
+    else:
+        # the version file isn't used in its place: it was not written for this changeset
+        assert refusal(db, tool, guid=SHED_GUID) == refusal_line(OVERRIDE_REL, key=SHED_PROBE)
+
+
+@pytest.mark.parametrize(
+    "doc",
+    [
+        pytest.param(compat_doc({**QUOTE_LABEL, "note": "x"}), id="compat"),
+        pytest.param(compat_doc(QUOTE_LABEL, checks=[ABSENT_CHECK]), id="compat_with_checks"),
+        pytest.param(python2to3_doc({**NE_OP, "note": "x"}), id="python2to3"),
+    ],
+)
+def test_an_invalid_compat_or_python2to3_file_loads_the_tool_unpatched(
+    tmp_path: Path, probe: XmlToolSource, doc: Dict[str, Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    db = load_db(write_collection(tmp_path / "c", {LOCAL_PROBE: doc}))
     with caplog.at_level(logging.ERROR, logger="galaxy.tool_util.patches"):
         assert db.apply_patches(probe) is probe
     assert probe.patch_state is not None and probe.patch_state.digest is not None
@@ -4963,7 +5039,7 @@ def test_site_file_with_invalid_metadata_still_supplies_its_patch(
     assert not [r for r in caplog.records if r.levelno >= logging.ERROR or "loads unpatched" in r.getMessage()]
 
 
-def test_site_file_with_an_invalid_advisory_is_rejected_and_shadows(
+def test_site_file_with_an_invalid_advisory_keeps_the_tool_from_loading(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     fixture = (GUARD_FIXTURES / "identifier_single_unsanitized" / "patches" / GUARD_REL).read_text()
@@ -4975,17 +5051,15 @@ def test_site_file_with_an_invalid_advisory_is_rejected_and_shadows(
     tool = get_tool_source(functional_test_tool_path("identifier_single_unsanitized.xml"))
 
     with caplog.at_level(logging.WARNING, logger="galaxy.tool_util.patches"):
-        patched = load_db(site, public).apply_patches(tool)
+        # the public collection's file would load, but the site's comes first
+        assert refusal(load_db(site, public), tool) == refusal_line(GUARD_REL, "site", GUARD_REL[: -len(".yml")])
 
-    assert patched is tool
-    assert [(s.state, s.collection.name) for s in patch_states(tool)] == [("shadowed", "public")]
     (error,) = [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR]
     assert f"patches/{GUARD_REL} is invalid, skipped" in error and "advisory.reason" in error
-    assert [r for r in caplog.records if "loads unpatched" in r.getMessage()]
     assert ignored_warnings(caplog) == []
 
 
-def test_unknown_key_in_an_op_still_rejects_the_file_and_shadows(
+def test_unknown_key_in_an_op_keeps_the_tool_from_loading(
     tmp_path: Path, probe: XmlToolSource, caplog: pytest.LogCaptureFixture
 ) -> None:
     doc = security_doc({**QUOTE_LABEL, "note": "x"}, reviewed_by="someone")
@@ -4993,13 +5067,10 @@ def test_unknown_key_in_an_op_still_rejects_the_file_and_shadows(
     second = write_collection(tmp_path / "second", {LOCAL_PROBE: security_doc(QUOTE_LABEL)}, name="second")
 
     with caplog.at_level(logging.WARNING, logger="galaxy.tool_util.patches"):
-        patched = load_db(first, second).apply_patches(probe)
+        assert refusal(load_db(first, second), probe) == refusal_line(name="first")
 
-    assert patched is probe
-    assert [(s.state, s.collection.name) for s in patch_states(probe)] == [("shadowed", "second")]
     (error,) = [r.getMessage() for r in caplog.records if r.levelno == logging.ERROR]
     assert f"patches/{LOCAL_PROBE} is invalid, skipped" in error and "note" in error
-    assert [r for r in caplog.records if "loads unpatched" in r.getMessage()]
     assert ignored_warnings(caplog) == []
 
 
@@ -5599,8 +5670,7 @@ def test_engine_version_is_in_the_digests(tmp_path: Path, monkeypatch: pytest.Mo
 def test_duplicate_yaml_keys_reject_the_file(tmp_path: Path, probe: XmlToolSource) -> None:
     doc = yaml.safe_dump(security_doc(QUOTE_LABEL)) + "reproducibility_doc: A second doc.\n"
     db = load_db(write_collection(tmp_path / "c", {LOCAL_PROBE: doc}))
-    patched = db.apply_patches(probe)
-    assert patched is probe and patched.patch_state is not None and patched.patch_state.states == []
+    assert refusal(db, probe) == refusal_line()
 
 
 @pytest.mark.parametrize(
@@ -5617,8 +5687,7 @@ def test_unhashable_yaml_keys_reject_the_file(
     doc = yaml.safe_dump(security_doc(QUOTE_LABEL)) + f"metadata:\n  ? {key}\n  : b\n"
     with caplog.at_level(logging.ERROR, logger="galaxy.tool_util.patches"):
         db = load_db(write_collection(tmp_path / "c", {LOCAL_PROBE: doc}))
-        patched = db.apply_patches(probe)
-    assert patched is probe and patched.patch_state is not None and patched.patch_state.states == []
+        assert refusal(db, probe) == refusal_line()
     (error,) = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
     assert error.startswith(f"tool patches: test-patches: patches/{LOCAL_PROBE} is invalid, skipped: ")
     assert "found unhashable key" in error
@@ -5877,8 +5946,7 @@ def test_script_sha256_written_other_than_as_a_plain_key_is_refused(
     tool = guarded_probe(tmp_path)
     db = load_db(write_collection(tmp_path / "c", {LOCAL_PROBE: content}))
     with caplog.at_level(logging.ERROR, logger="galaxy.tool_util.patches"):
-        assert db.apply_patches(tool) is tool
-    assert states_of(tool) == []
+        assert refusal(db, tool) == refusal_line()
     assert any("script_sha256 must be written as a plain key" in r.getMessage() for r in caplog.records)
 
 
@@ -6188,7 +6256,6 @@ def test_a_site_file_that_fixes_the_tool_passes_the_shadowed_checks(
     assert checks_of(patched) == [("applied", "site", None, [])]
 
 
-@pytest.mark.parametrize("shadowed", [False, True], ids=["supplier", "shadowed"])
 @pytest.mark.parametrize(
     "doc,runs",
     [
@@ -6208,14 +6275,13 @@ def test_a_site_file_that_fixes_the_tool_passes_the_shadowed_checks(
         pytest.param("kind: [", False, id="not_yaml"),
     ],
 )
-def test_checks_of_a_file_that_fails_to_load_still_run(
-    tmp_path: Path, probe: XmlToolSource, doc: Any, runs: bool, shadowed: bool
+def test_checks_of_a_shadowed_file_that_fails_to_load_still_run(
+    tmp_path: Path, probe: XmlToolSource, doc: Any, runs: bool
 ) -> None:
-    roots = [write_collection(tmp_path / "broken", {LOCAL_PROBE: doc}, name="broken")]
-    if shadowed:
-        # a site collection first, with a file whose ops leave the tool as it is
-        roots.insert(0, write_collection(tmp_path / "site", {LOCAL_PROBE: security_doc(NO_ANCHOR_OP)}, name="site"))
-    db = load_db(*roots)
+    # a site collection first, with a file whose ops leave the tool as it is: it supplies the patch, so the broken
+    # file doesn't keep the tool from loading
+    site = write_collection(tmp_path / "site", {LOCAL_PROBE: security_doc(NO_ANCHOR_OP)}, name="site")
+    db = load_db(site, write_collection(tmp_path / "broken", {LOCAL_PROBE: doc}, name="broken"))
 
     patched = db.apply_patches(probe)
 
@@ -6224,14 +6290,13 @@ def test_checks_of_a_file_that_fails_to_load_still_run(
         assert states == []
         return
     (state,) = states
-    detail = "the file doesn't load, only its checks ran"
     assert (state.state, state.kind, state.checks, state.failed_checks) == (
         "exposed",
         "security",
         "failed",
         [ABSENT_REASON],
     )
-    assert state.detail == ("shadowed by site 2026.11.25; " if shadowed else "") + detail
+    assert state.detail == "shadowed by site 2026.11.25; the file doesn't load, only its checks ran"
     raw = (tmp_path / "broken" / "patches" / LOCAL_PROBE).read_bytes()
     assert (state.digest, state.upstream, state.reproducibility) == (hashlib.sha256(raw).hexdigest(), [], None)
     # on a tool the checks pass on, the broken file shows nothing
@@ -6291,7 +6356,8 @@ def test_a_shadowed_file_shows_when_the_supplier_reports_nothing(
 def test_a_shadowed_state_takes_the_files_security_kind_or_its_first(
     tmp_path: Path, probe: XmlToolSource, doc: Dict[str, Any], kind: str
 ) -> None:
-    first = write_collection(tmp_path / "first", {LOCAL_PROBE: "kind: ["}, name="first")
+    # a compat file that fails to load gives no state and doesn't keep the tool from loading
+    first = write_collection(tmp_path / "first", {LOCAL_PROBE: compat_doc({**QUOTE_LABEL, "note": "x"})}, name="first")
     second = write_collection(tmp_path / "second", {LOCAL_PROBE: doc}, name="second")
     patched = load_db(first, second, galaxy_series="26.1").apply_patches(probe)
     assert [(s.state, s.kind, s.checks) for s in patch_states(patched)] == [("shadowed", kind, None)]
@@ -6328,43 +6394,28 @@ def test_a_shadowed_collection_runs_the_checks_of_its_file_for_this_changeset(
     # only the shadowed collection has overrides, and its override decides which checks run
     assert db.changeset_for(SHED_KEY, str(tool.source_path)) == NODE_HEX
     *_, exposed = patch_states(patched)
-    # as for the supplier, an override that doesn't load gives way to the version file; without one its checks run
+    # a shadowed override that doesn't load gives way to the version file; without one its checks run
     from_override = override_for in ("this_content", "any_content", "broken_with_checks_alone")
     assert exposed.failed_checks == ["from the override" if from_override else "from the version file"]
     assert exposed.path == (f"patches/{OVERRIDE_REL}" if from_override else f"patches/{SHED_PROBE}.yml")
 
 
-@pytest.mark.parametrize("version_file", ["broken", "invalid_yaml", "unreadable", "broken_with_checks"])
-def test_a_mismatching_override_stands_when_the_version_file_gives_nothing(tmp_path: Path, version_file: str) -> None:
+@pytest.mark.parametrize("version_file", ["compat", "security"])
+def test_a_mismatching_override_with_a_version_file_that_fails_to_load(tmp_path: Path, version_file: str) -> None:
     tool = shed_repo_tool(tmp_path)
     advisory = {**PARTIAL_FIX_ADVISORY, "expanded_sha256": sha256_text(tool.to_string())}
     override_check = {"present": {"path": "help", "pattern": "never", "reason": "from the override"}}
     override = security_doc(text_op("absent anchor", "x"), checks=[override_check], advisory=advisory)
-    version_check = {"present": {"path": "help", "pattern": "never", "reason": "from the version file"}}
-    # fails to load (an unknown op key); an invalid check leaves it no checks of its own
-    broken = {
-        **security_doc(QUOTE_LABEL),
-        "ops": [{**QUOTE_LABEL, "note": "x"}],
-        "checks": [version_check] if version_file == "broken_with_checks" else [{"absent": {"path": "help"}}],
-    }
-    version = "kind: [" if version_file == "invalid_yaml" else broken
-    root = write_collection(
-        tmp_path / "c", {OVERRIDE_REL: override, f"{SHED_PROBE}.yml": version}, name="c", codes=CODES
-    )
-    db = load_db(root)
-    if version_file == "unreadable":
-        (root / "patches" / f"{SHED_PROBE}.yml").unlink()
+    make_doc = compat_doc if version_file == "compat" else security_doc
+    files = {OVERRIDE_REL: override, f"{SHED_PROBE}.yml": make_doc({**QUOTE_LABEL, "note": "x"})}
+    db = load_db(write_collection(tmp_path / "c", files, name="c", codes=CODES))
 
-    patched = db.apply_patches(tool, guid=SHED_GUID)
-
-    states = patch_states(patched)
-    if version_file == "broken_with_checks":
-        # the version file's own checks still run, and it stays the collection's one file for checks
-        assert [(s.state, s.path, s.failed_checks) for s in states] == [
-            ("exposed", f"patches/{SHED_PROBE}.yml", ["from the version file"])
-        ]
+    if version_file == "security":
+        # with the override mismatched, the version file would supply the patch
+        assert refusal(db, tool, guid=SHED_GUID) == refusal_line(f"{SHED_PROBE}.yml", "c", SHED_PROBE)
         return
     # the override's mismatch stays reported, and its checks run
+    states = patch_states(db.apply_patches(tool, guid=SHED_GUID))
     assert [(s.state, s.path, s.checks, s.failed_checks) for s in states] == [
         ("mismatch", f"patches/{OVERRIDE_REL}", "failed", ["from the override"]),
         ("advisory", f"patches/{OVERRIDE_REL}", "failed", ["from the override"]),
@@ -6457,7 +6508,8 @@ def test_runtime_models_hold_no_patch_file_models(model: Any) -> None:
 
 
 def test_summary_counts_exposed_and_shadowed_states(tmp_path: Path, probe: XmlToolSource) -> None:
-    first = write_collection(tmp_path / "first", {LOCAL_PROBE: "kind: ["}, name="first")
+    # a compat file that fails to load gives no state and doesn't keep the tool from loading
+    first = write_collection(tmp_path / "first", {LOCAL_PROBE: compat_doc({**QUOTE_LABEL, "note": "x"})}, name="first")
     second = write_collection(
         tmp_path / "second", {LOCAL_PROBE: security_doc(QUOTE_LABEL, checks=PASSING_CHECKS)}, name="second"
     )

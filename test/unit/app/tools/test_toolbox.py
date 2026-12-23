@@ -34,6 +34,7 @@ from galaxy.tool_util.unittest_utils.tool_patches import (
 )
 from galaxy.tool_util_models.dynamic_tool_models import DynamicToolCreatePayload
 from galaxy.tools.cache import ToolCache
+from galaxy.tools.evaluation import global_tool_errors
 from galaxy.workflow import modules
 
 log = logging.getLogger(__name__)
@@ -296,13 +297,12 @@ class TestToolBox(BaseToolBoxTestCase):
         )
         assert new_tool.installed_changeset_revision == old_tool.installed_changeset_revision
 
-    def _patch_shed_v1(self):
+    def _patch_shed_v1(self, op=None):
+        op = op or replace_text_op("command", 'echo "$param1"', 'echo -- "$param1"')
         collection = write_collection(
             Path(self.test_directory) / "patches",
             {
-                "galaxyproject/example/test_tool/0.1.yml": security_patch(
-                    [replace_text_op("command", 'echo "$param1"', 'echo -- "$param1"')], "unusual_inputs", PATCH_DOC
-                )
+                "galaxyproject/example/test_tool/0.1.yml": security_patch([op], "unusual_inputs", PATCH_DOC),
             },
         )
         self.app.tool_patches = load_tool_patch_database([str(collection)])
@@ -362,6 +362,36 @@ class TestToolBox(BaseToolBoxTestCase):
         assert reloaded is not old_tool
         assert reloaded.patch is not None and reloaded.patch.states[0].state == "applied"
         assert 'echo -- "$param1"' in reloaded.command
+
+    def test_tool_whose_security_patch_cant_be_read_is_not_loaded(self, caplog):
+        self._patch_shed_v1(op={"future_op": {"path": "command"}})
+        with caplog.at_level(logging.ERROR):
+            assert self.toolbox.get_tool(SHED_GUID_V1, exact=True) is None
+        # the other version has no patch file, so it still loads
+        assert self.toolbox.get_tool(SHED_GUID_V2, exact=True) is not None
+
+        (error,) = [r for r in caplog.records if "is not loaded" in r.getMessage()]
+        assert error.exc_info is None
+        assert "galaxyproject/example/test_tool/0.1 is not loaded" in error.getMessage()
+        assert "patches/galaxyproject/example/test_tool/0.1.yml" in error.getMessage()
+        # shown to admins at /admin/error_stack
+        assert global_tool_errors.error_stack[0]["error"] == error.getMessage()
+
+    def test_toolbox_reload_does_not_recover_a_tool_whose_patch_became_unreadable(self):
+        tool_dir = Path(self.test_directory)
+        tool_file = tool_dir / "patched_tool.xml"
+        tool_file.write_text(PATCHED_TOOL_TEMPLATE.format(id="patched_tool"))
+        rel = "_local/patched_tool/1.0.yml"
+        patch = security_patch([replace_text_op("command", "$param1 >", "'$param1' >")], "unusual_inputs", PATCH_DOC)
+        self.app.tool_patches = load_tool_patch_database([str(write_collection(tool_dir / "patches", {rel: patch}))])
+        self._add_config(f'<toolbox tool_path="{tool_dir}"><tool file="patched_tool.xml" /></toolbox>')
+        assert self.toolbox.get_tool("patched_tool") is not None
+
+        broken = write_collection(tool_dir / "broken", {rel: {**patch, "ops": [{"future_op": {"path": "command"}}]}})
+        self.app.tool_patches = load_tool_patch_database([str(broken)])
+        reload_callback(self)
+
+        assert self.toolbox.get_tool("patched_tool") is None
 
     def test_toolbox_reload_rechecks_a_patch_whose_guarded_script_changed(self):
         tool_dir = Path(self.test_directory)
