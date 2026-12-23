@@ -129,6 +129,21 @@ def _parse_payload(content_base64: str) -> ParseWorkbook:
     )
 
 
+def _parse_for_collection_payload(collection: DatasetCollection, rows: list[list]) -> ParseWorkbookForCollection:
+    """A workbook generated for ``collection`` with its rows below the header replaced by ``rows``."""
+    column_definitions = _column_definitions_as_models()
+    create = CreateWorkbookRequestForCollection(
+        title=DEFAULT_TITLE, dataset_collection=collection, column_definitions=column_definitions
+    )
+    workbook = generate_workbook_from_request_for_collection(create)
+    for row_index in range(2, 2 + max(len(rows), len(collection.elements))):
+        workbook.active.cell(row=row_index, column=1).value = None
+    _write_rows(workbook, rows, first_row=2)
+    return ParseWorkbookForCollection(
+        column_definitions=column_definitions, dataset_collection=collection, content=_xlsx_base64(workbook)
+    )
+
+
 class TestWorkbookGeneration:
     """Tests for workbook generation functions."""
 
@@ -443,6 +458,22 @@ class TestWorkbookParsing:
         result = parse_workbook(_parse_payload(base64.b64encode(tsv.encode("utf-8")).decode("utf-8")))
         assert [row["list_identifiers"] for row in result.rows] == ["a"]
 
+    def test_parse_xlsx_skips_blank_rows(self):
+        workbook = _generated_workbook([TEST_DATA[0], [], TEST_DATA[1], [], [], TEST_DATA[2]])
+        result = parse_workbook(_parse_payload(_xlsx_base64(workbook)))
+        assert [row["list_identifiers"] for row in result.rows] == ["DRR000770", "DRR000771", "DRR000772"]
+
+    def test_parse_tsv_skips_blank_rows(self):
+        tsv = (
+            "URI\tElement identifier\treplicate number\ttreatment\tis control?\n"
+            "https://example.org/a.fq\ta\t1\tnone\tTRUE\n"
+            "\n"
+            "\t\t\t\t\n"
+            "https://example.org/b.fq\tb\t2\tnone\tFALSE\n"
+        )
+        result = parse_workbook(_parse_payload(base64.b64encode(tsv.encode("utf-8")).decode("utf-8")))
+        assert [row["list_identifiers"] for row in result.rows] == ["a", "b"]
+
     def test_parse_generated_workbook_with_added_columns_over_instructions(self):
         # Columns F and G are added metadata; the instructions' labels are left in G below the data.
         workbook = _generated_workbook([row + ["hg38", "note"] for row in TEST_DATA[:2]])
@@ -454,6 +485,38 @@ class TestWorkbookParsing:
             ("DRR000770", "hg38", "note"),
             ("DRR000771", "hg38", "note"),
         ]
+
+    def test_parse_rejects_row_with_values_but_no_uri(self):
+        workbook = _generated_workbook([TEST_DATA[0], [None, "DRR000771", 0, None, False], TEST_DATA[2]])
+        with pytest.raises(RequestParameterInvalidException) as exception_info:
+            parse_workbook(_parse_payload(_xlsx_base64(workbook)))
+        assert str(exception_info.value).startswith('Row 3 has values but nothing in the "URI" column.')
+
+    def test_parse_rejects_row_holding_only_zero_and_false(self):
+        # 0 and FALSE are answers a user typed, so the row is not a blank one to skip.
+        workbook = _generated_workbook([TEST_DATA[0], [None, None, 0, None, False]])
+        with pytest.raises(RequestParameterInvalidException) as exception_info:
+            parse_workbook(_parse_payload(_xlsx_base64(workbook)))
+        assert str(exception_info.value).startswith('Row 3 has values but nothing in the "URI" column.')
+
+    def test_parse_for_collection_skips_blank_rows(self):
+        collection = _make_collection("list", ["sample1", "sample2"])
+        result = parse_workbook_for_collection(
+            _parse_for_collection_payload(
+                collection, [["sample1", 1, "treatment1", True], [], ["sample2", 2, "treatment2", False]]
+            )
+        )
+        assert [(row["list_identifiers"], row["treatment"]) for row in result.rows] == [
+            ("sample1", "treatment1"),
+            ("sample2", "treatment2"),
+        ]
+
+    def test_parse_for_collection_rejects_row_with_values_but_no_element_identifier(self):
+        collection = _make_collection("list", ["sample1", "sample2"])
+        payload = _parse_for_collection_payload(collection, [["sample1", 1, "none", True], [None, 2, "none", False]])
+        with pytest.raises(RequestParameterInvalidException) as exception_info:
+            parse_workbook_for_collection(payload)
+        assert str(exception_info.value).startswith('Row 3 has values but nothing in the "Element Identifier" column.')
 
 
 class TestListToSampleSheetCollectionType:

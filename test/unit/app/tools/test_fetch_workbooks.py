@@ -5,6 +5,7 @@ import pytest
 from openpyxl import Workbook
 
 from galaxy.exceptions import RequestParameterInvalidException
+from galaxy.model.dataset_collections import workbook_util
 from galaxy.model.dataset_collections.auto_identifiers import FillIdentifiers
 from galaxy.model.dataset_collections.rule_target_columns import column_titles_to_headers
 from galaxy.model.dataset_collections.rule_target_models import target_models
@@ -195,6 +196,70 @@ def test_parse_ignores_trailing_blank_rows():
     assert parsed.rows == [{"url": "https://example.org/a.bed", "name": "a"}]
 
 
+def _fetch_workbook_base64(rows: list[list[str | None]], workbook_format: str) -> str:
+    """``rows``, header row first, as an xlsx or tsv fetch workbook - None is an empty cell."""
+    if workbook_format == "tsv":
+        return _text_base64("".join("\t".join(cell or "" for cell in row) + "\n" for row in rows))
+    workbook = Workbook()
+    _write_rows(workbook, rows, first_row=1)
+    return _xlsx_base64(workbook)
+
+
+@pytest.mark.parametrize("workbook_format", ["xlsx", "tsv"])
+def test_parse_skips_blank_rows(workbook_format: str):
+    rows: list[list[str | None]] = [
+        ["URI", "List Identifier"],
+        ["https://example.org/a.fastq.gz", "a"],
+        [None, None],
+        ["https://example.org/b.fastq.gz", "b"],
+        [None, "  "],
+        [None, None],
+        ["https://example.org/c.fastq.gz", "c"],
+    ]
+    parsed = parse(ParseFetchWorkbook(content=_fetch_workbook_base64(rows, workbook_format)))
+    assert [row["list_identifiers"] for row in parsed.rows] == ["a", "b", "c"]
+
+
+@pytest.mark.parametrize("blank_line", ["", "   ", "\r"])
+def test_parse_skips_blank_lines_in_text_workbook(blank_line: str):
+    tsv = f"URI\tName\nhttps://example.org/a.bed\ta\n{blank_line}\nhttps://example.org/b.bed\tb\n"
+    parsed = parse(ParseFetchWorkbook(content=_text_base64(tsv)))
+    assert [row["name"] for row in parsed.rows] == ["a", "b"]
+
+
+@pytest.mark.parametrize("workbook_format", ["xlsx", "tsv"])
+@pytest.mark.parametrize("identifying_column_title", ["List Identifier", "Name"])
+def test_parse_rejects_row_with_values_but_no_uri(workbook_format: str, identifying_column_title: str):
+    rows: list[list[str | None]] = [
+        ["URI", identifying_column_title],
+        ["https://example.org/a.fastq.gz", "a"],
+        [None, "b"],
+        ["https://example.org/c.fastq.gz", "c"],
+    ]
+    with pytest.raises(RequestParameterInvalidException) as exception_info:
+        parse(ParseFetchWorkbook(content=_fetch_workbook_base64(rows, workbook_format)))
+    assert str(exception_info.value).startswith('Row 3 has values but nothing in the "URI" column.')
+
+
+@pytest.mark.parametrize("workbook_format", ["xlsx", "tsv"])
+def test_parse_reports_every_row_with_values_but_no_uri(workbook_format: str):
+    # The blank third row is skipped but still counted, so the rows are numbered as the sheet shows them.
+    rows: list[list[str | None]] = [["URI 1 (Forward)", "URI 2 (Reverse)", "List Identifier"]]
+    rows += [[None, f"https://example.org/{i}_2.fastq.gz", f"sample{i}"] for i in range(12)]
+    rows.insert(2, [None, None, None])
+    with pytest.raises(RequestParameterInvalidException) as exception_info:
+        parse(ParseFetchWorkbook(content=_fetch_workbook_base64(rows, workbook_format)))
+    assert str(exception_info.value).startswith(
+        'Rows 2, 4, 5, 6, 7, 8, 9, 10, 11, 12 and 2 more have values but nothing in the "URI 1 (Forward)" column.'
+    )
+
+
+def test_parse_generated_workbook_skips_blank_rows_beside_instructions():
+    data = [["https://example.org/a.fastq.gz", "a"], [], [], ["https://example.org/d.fastq.gz", "d"]]
+    parsed = parse(ParseFetchWorkbook(content=_xlsx_base64(_generated_list_workbook(data))))
+    assert [row["list_identifiers"] for row in parsed.rows] == ["a", "d"]
+
+
 def test_parse_generated_workbook_with_added_columns_over_instructions():
     # Columns C and D are added metadata; the instructions' labels are left in D below the data.
     workbook = _generated_list_workbook(
@@ -220,6 +285,24 @@ def test_parse_ignores_formatted_cell_far_below_the_data():
     workbook.active.cell(row=100_000, column=1).number_format = "0.00"
     parsed = parse(ParseFetchWorkbook(content=_xlsx_base64(workbook)))
     assert [row["name"] for row in parsed.rows] == ["a"]
+
+
+def test_parse_reads_xlsx_row_far_below_the_data():
+    workbook = Workbook()
+    workbook.active.append(["URI", "Name"])
+    workbook.active.append(["https://example.org/a.bed", "a"])
+    _write_rows(workbook, [["https://example.org/z.bed", "z"]], first_row=100_000)
+    parsed = parse(ParseFetchWorkbook(content=_xlsx_base64(workbook)))
+    assert [row["name"] for row in parsed.rows] == ["a", "z"]
+    # The rows between are not visited, or a single cell at the bottom of a sheet would make it slow to read.
+    numbered_rows = workbook_util.load_workbook_from_base64(_xlsx_base64(workbook)).iter_numbered_rows(2)
+    assert [row_number for row_number, _ in numbered_rows] == [1, 2, 100_000]
+
+
+def test_parse_reads_text_row_after_many_empty_lines():
+    tsv = "URI\tName\nhttps://example.org/a.bed\ta\n" + "\n" * 5000 + "https://example.org/z.bed\tz\n"
+    parsed = parse(ParseFetchWorkbook(content=_text_base64(tsv)))
+    assert [row["name"] for row in parsed.rows] == ["a", "z"]
 
 
 def test_parse_paired_list():
