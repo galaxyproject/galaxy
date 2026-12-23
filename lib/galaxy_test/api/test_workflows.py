@@ -7127,6 +7127,106 @@ steps:
             galaxy_slots = [m for m in job_metrics if m["name"] == "galaxy_slots"]
             assert len(galaxy_slots) == 2
 
+    @skip_without_tool("bibtex")
+    @skip_without_tool("cat1")
+    def test_invocation_citations_only_for_its_own_tools(self, history_id):
+        self.dataset_populator.run_tool("bibtex", {"input1": 8}, history_id)
+        self.dataset_populator.wait_for_history(history_id, assert_ok=True)
+        summary = self._run_workflow(WORKFLOW_SIMPLE, test_data={"input1": "hello world"}, history_id=history_id)
+        self.workflow_populator.wait_for_invocation_and_jobs(
+            history_id=history_id, workflow_id=summary.workflow_id, invocation_id=summary.invocation_id
+        )
+        assert self._has_bibtex_tool_citation(f"histories/{history_id}/citations")
+        assert self._get(f"invocations/{summary.invocation_id}/citations").json() == []
+
+    @skip_without_tool("bibtex")
+    def test_invocation_citations_with_conditional_subworkflow(self, history_id):
+        workflow_id = self.workflow_populator.upload_yaml_workflow("""
+class: GalaxyWorkflow
+inputs:
+  should_run:
+    type: boolean
+steps:
+  nested:
+    when: $(inputs.should_run)
+    in:
+      should_run: should_run
+    run:
+      class: GalaxyWorkflow
+      inputs: {}
+      steps:
+        bibtex:
+          tool_id: bibtex
+          state:
+            input1: 8
+""")
+
+        def invoke(should_run: bool, use_cached_job: bool = False) -> str:
+            return self.workflow_populator.invoke_workflow_and_wait(
+                workflow_id,
+                history_id=history_id,
+                inputs={"0": should_run},
+                request={"use_cached_job": use_cached_job},
+            ).json()["id"]
+
+        assert self._has_bibtex_tool_citation(f"invocations/{invoke(True)}/citations")
+        assert self._has_bibtex_tool_citation(f"invocations/{invoke(True, use_cached_job=True)}/citations")
+        assert self._get(f"invocations/{invoke(False)}/citations").json() == []
+
+    @skip_without_tool("multiple_versions")
+    def test_invocation_citations_of_the_tool_version_used(self, history_id):
+        workflow_id = self.workflow_populator.upload_yaml_workflow("""
+class: GalaxyWorkflow
+inputs: {}
+steps:
+  the_step:
+    tool_id: multiple_versions
+    tool_version: "0.1"
+    state:
+      inttest: 0
+""")
+        invocation = self.workflow_populator.invoke_workflow_and_wait(workflow_id, history_id=history_id).json()
+        citations = self._get(f"invocations/{invocation['id']}/citations").json()
+        assert [citation["content"] for citation in citations] == [
+            "@misc{multiple_versions_0.1, title = {Multiple versions 0.1}}"
+        ]
+
+    @skip_without_tool("bibtex")
+    def test_invocation_citations_of_user_defined_tool_with_id_of_another_tool(self, history_id):
+        tool = {
+            **TOOL_WITH_SHELL_COMMAND,
+            "id": "bibtex",
+            "shell_command": "echo 'hello' > output.fastq",
+            "inputs": [],
+        }
+        with self.dataset_populator.user_tool_execute_permissions():
+            workflow_id = self.workflow_populator.create_workflow(
+                self._build_user_defined_workflow_dict(tool_representation=tool)
+            )
+            # The references don't depend on whether the job can run its container here
+            invocation = self.workflow_populator.invoke_workflow_and_wait(
+                workflow_id, history_id=history_id, assert_ok=False
+            ).json()
+            jobs = self._get("jobs", data={"invocation_id": invocation["id"]}).json()
+            assert [job["tool_id"] for job in jobs] == ["bibtex"]
+            assert self._get(f"invocations/{invocation['id']}/citations").json() == []
+        # Without the permission to use user-defined tools, only this tool's references are missing
+        response = self._get(f"invocations/{invocation['id']}/citations")
+        self._assert_status_code_is(response, 200)
+        assert [citation["format"] for citation in response.json()] == ["error"]
+
+    @skip_without_tool("cat1")
+    def test_invocation_citations_require_access(self, history_id):
+        summary = self._run_workflow(WORKFLOW_SIMPLE, test_data={"input1": "hello world"}, history_id=history_id)
+        with self._different_user():
+            response = self._get(f"invocations/{summary.invocation_id}/citations")
+        self._assert_status_code_is(response, 403)
+
+    def _has_bibtex_tool_citation(self, path: str) -> bool:
+        response = self._get(path)
+        self._assert_status_code_is(response, 200)
+        return any("Fanstord University" in citation["content"] for citation in response.json())
+
     def test_workflow_output_dataset(self):
         with self.dataset_populator.test_history() as history_id:
             summary = self._run_workflow(WORKFLOW_SIMPLE, test_data={"input1": "hello world"}, history_id=history_id)

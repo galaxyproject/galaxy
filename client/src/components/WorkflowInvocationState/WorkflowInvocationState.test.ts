@@ -9,6 +9,7 @@ import { createMemoryHistory, createRouter } from "vue-router";
 
 import invocationData from "../Workflow/test/json/invocation.json";
 
+import CitationsList from "../Citation/CitationsList.vue";
 import HistoryPageView from "../PageEditor/HistoryPageView.vue";
 import WorkflowInvocationState from "./WorkflowInvocationState.vue";
 
@@ -429,6 +430,70 @@ describe("WorkflowInvocationState check 'Debug' tab", () => {
         const wrapper = await mountWorkflowInvocationState("terminal-error-jobs", true, true);
         expect(isInvocationAndJobTerminal(wrapper)).toBe(true);
         expect(wrapper.find(selectors.invocationDebugTab).exists()).toBe(true);
+    });
+});
+
+describe("WorkflowInvocationState 'References' tab", () => {
+    afterEach(() => {
+        invocationJobsSummaryById["finishing-jobs"] = runningJobsSummary();
+        invocationJobsSummaryById["scheduling-invocation"] = runningJobsSummary();
+        invocationById["scheduling-invocation"].state = "ready";
+    });
+
+    it("lists the references of the invocation", async () => {
+        const wrapper = await mountWorkflowInvocationState(invocationData.id, true);
+        await wrapper.setProps({ tab: "references" });
+
+        expect(wrapper.findComponent(CitationsList).props()).toMatchObject({
+            id: invocationData.id,
+            source: "invocations",
+        });
+        expect(wrapper.find(selectors.gAlertStub).exists()).toBe(false);
+    });
+
+    it("lists the references without the job states, and only warns once they show the workflow running", async () => {
+        invocationJobsSummaryById["finishing-jobs"] = null;
+        const wrapper = await mountWorkflowInvocationState("finishing-jobs", true);
+        await wrapper.setProps({ tab: "references" });
+        expect(wrapper.findComponent(CitationsList).props("updating")).toBe(false);
+        expect(wrapper.find(selectors.gAlertStub).exists()).toBe(false);
+
+        invocationJobsSummaryById["finishing-jobs"] = runningJobsSummary();
+        await flushPromises();
+        expect(wrapper.findComponent(CitationsList).props("updating")).toBe(true);
+        expect(wrapper.find(selectors.gAlertStub).exists()).toBe(true);
+    });
+
+    it("updates the references of an invocation that was still scheduling, even if its job states come once it is done", async () => {
+        invocationJobsSummaryById["scheduling-invocation"] = null;
+        const wrapper = await mountWorkflowInvocationState("scheduling-invocation", true);
+        await wrapper.setProps({ tab: "references" });
+        expect(wrapper.findComponent(CitationsList).props("updating")).toBe(true);
+
+        // once scheduled, it waits for the job states, which may show jobs still running
+        invocationById["scheduling-invocation"].state = "scheduled";
+        await flushPromises();
+        expect(wrapper.findComponent(CitationsList).props("updating")).toBe(true);
+        invocationJobsSummaryById["scheduling-invocation"] = runningJobsSummary();
+        await flushPromises();
+        expect(wrapper.findComponent(CitationsList).props("updating")).toBe(true);
+
+        invocationJobsSummaryById["scheduling-invocation"].states = { ok: 1 };
+        await flushPromises();
+        expect(wrapper.findComponent(CitationsList).props("updating")).toBe(false);
+    });
+
+    it("warns while the workflow is running, and updates the references once it is done", async () => {
+        const wrapper = await mountWorkflowInvocationState("finishing-jobs", true);
+        await wrapper.setProps({ tab: "references" });
+        expect(wrapper.find(selectors.gAlertStub).exists()).toBe(true);
+        expect(wrapper.findComponent(CitationsList).props("updating")).toBe(true);
+
+        invocationJobsSummaryById["finishing-jobs"].states = { ok: 1 };
+        await flushPromises();
+
+        expect(wrapper.find(selectors.gAlertStub).exists()).toBe(false);
+        expect(wrapper.findComponent(CitationsList).props("updating")).toBe(false);
     });
 });
 

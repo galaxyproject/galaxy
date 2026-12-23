@@ -29,6 +29,7 @@ from sqlalchemy import (
     null,
     or_,
     true,
+    union_all,
 )
 from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlalchemy.orm import aliased
@@ -1695,6 +1696,37 @@ def invocation_job_source_iter(sa_session, invocation_id):
         if row[3]:  # subworkflow_invocation_id
             # Recursively handle subworkflow
             yield from invocation_job_source_iter(sa_session, row[3])
+
+
+def get_tool_jobs_for_invocation(sa_session: galaxy_scoped_session, invocation_id: int) -> list[Job]:
+    """Return the first job of each tool (version) used by an invocation and its subworkflows.
+
+    Jobs that reused cached results count as using the tool, skipped jobs don't.
+    """
+    job_ids = []
+    implicit_collection_jobs_ids = []
+    for job_source_type, job_source_id, _ in invocation_job_source_iter(sa_session, invocation_id):
+        if job_source_type == "Job":
+            job_ids.append(job_source_id)
+        else:
+            implicit_collection_jobs_ids.append(job_source_id)
+    # A union, because PostgreSQL scans the whole job table if these are combined with OR
+    invocation_job_ids = union_all(
+        select(Job.id).where(Job.id.in_(job_ids)),
+        select(ImplicitCollectionJobsJobAssociation.job_id).where(
+            ImplicitCollectionJobsJobAssociation.implicit_collection_jobs_id.in_(implicit_collection_jobs_ids)
+        ),
+    )
+    first_job_ids = (
+        select(func.min(Job.id))
+        .where(
+            Job.id.in_(invocation_job_ids),
+            Job.state != Job.states.SKIPPED,
+            Job.tool_id.is_not(None),
+        )
+        .group_by(Job.tool_id, Job.tool_version, Job.dynamic_tool_id)
+    )
+    return list(sa_session.scalars(select(Job).where(Job.id.in_(first_job_ids)).order_by(Job.id)))
 
 
 def _get_direct_job_metrics(sa_session: galaxy_scoped_session, invocation_id: int):

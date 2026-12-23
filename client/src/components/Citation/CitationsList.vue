@@ -2,12 +2,13 @@
 import { faCopy, faDownload } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
 import { BCard, BNav, BNavItem } from "bootstrap-vue";
-import { computed, onMounted, onUpdated, ref, toRef } from "vue";
+import { computed, onMounted, onUpdated, ref, toRef, watch } from "vue";
 
 import { getCitations } from "@/components/Citation/services";
 import { useConfig } from "@/composables/config";
 import { useHistoryBreadCrumbsTo } from "@/composables/historyBreadcrumbs";
 import { copy } from "@/utils/clipboard";
+import { errorMessageAsString } from "@/utils/simple-error";
 
 import type { Citation } from ".";
 import { Cite } from "./cite";
@@ -29,10 +30,13 @@ interface Props {
     id: string;
     source: string;
     simple?: boolean;
+    /** More references may still be added. They are fetched again once this turns false. */
+    updating?: boolean;
 }
 
 const props = withDefaults(defineProps<Props>(), {
     simple: false,
+    updating: false,
 });
 
 const { config } = useConfig();
@@ -42,25 +46,51 @@ const emit = defineEmits(["rendered", "show", "shown", "hide", "hidden"]);
 const outputFormat = ref<string>(outputFormats.CITATION);
 const fetchedCitations = ref<Citation[]>([]);
 const warnings = ref<string[]>([]);
-const isLoading = ref<boolean>(false);
+const isLoading = ref<boolean>(true);
+const hasLoaded = ref(false);
+const loadError = ref("");
+const isUpdating = ref(false);
 const citationsOpen = ref(false);
 
 onUpdated(() => {
     emit("rendered");
 });
 
-onMounted(async () => {
+let latestRequest = 0;
+
+/** Fetches the references, and keeps those loaded before if that fails */
+async function loadCitations() {
+    const request = ++latestRequest;
+    isUpdating.value = hasLoaded.value;
     try {
-        isLoading.value = true;
         const result = await getCitations(props.source, props.id);
-        fetchedCitations.value = result.citations;
-        warnings.value = result.warnings;
+        if (request === latestRequest) {
+            fetchedCitations.value = result.citations;
+            warnings.value = result.warnings;
+            hasLoaded.value = true;
+            loadError.value = "";
+        }
     } catch (e) {
-        console.error(e);
+        if (request === latestRequest) {
+            loadError.value = errorMessageAsString(e);
+        }
     } finally {
-        isLoading.value = false;
+        if (request === latestRequest) {
+            isLoading.value = false;
+            isUpdating.value = false;
+        }
     }
-});
+}
+
+onMounted(loadCitations);
+watch(
+    () => props.updating,
+    (updating, wasUpdating) => {
+        if (wasUpdating && !updating) {
+            loadCitations();
+        }
+    },
+);
 
 const historyId = toRef(props, "id");
 const { breadcrumbItems } = useHistoryBreadCrumbsTo(historyId, "Citations");
@@ -132,12 +162,19 @@ function citationsToBibtexAsText() {
 
 <template>
     <div>
-        <BreadcrumbHeading :items="breadcrumbItems" />
+        <BreadcrumbHeading v-if="source === 'histories'" :items="breadcrumbItems" />
 
         <div v-if="isLoading" class="text-center">
             <LoadingSpan message="Loading references" />
         </div>
-        <div v-else>
+        <GAlert v-if="loadError" variant="danger" show>
+            {{ hasLoaded ? "Failed to update the references, some may be missing" : "Failed to load the references" }}:
+            {{ loadError }}
+        </GAlert>
+        <GAlert v-if="isUpdating" variant="info" show>
+            <LoadingSpan message="Updating references" />
+        </GAlert>
+        <div v-if="hasLoaded">
             <BCard v-if="!simple" class="citation-card" header-tag="nav">
                 <template v-slot:header>
                     <BNav card-header tabs>
@@ -190,7 +227,7 @@ function citationsToBibtexAsText() {
                     </div>
                 </template>
 
-                <div v-if="source === 'histories'" class="infomessage">
+                <div v-if="source === 'histories' || source === 'invocations'" class="infomessage">
                     <!-- eslint-disable-next-line vue/no-restricted-syntax -- citations_export_message_html only comes from the operator's galaxy.yml -->
                     <div v-no-sanitize-html="config?.citations_export_message_html"></div>
                 </div>
@@ -235,7 +272,8 @@ function citationsToBibtexAsText() {
 </template>
 
 <style scoped lang="scss">
-.citation-card .card-header {
+// BCard renders the header, so scoped styles only reach it with :deep
+.citation-card :deep(.card-header) {
     display: flex;
     justify-content: space-between;
     align-items: center;

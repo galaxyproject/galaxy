@@ -39,6 +39,7 @@ import WorkflowInvocationOverview from "./WorkflowInvocationOverview.vue";
 import WorkflowInvocationSearch from "./WorkflowInvocationSearch.vue";
 import WorkflowInvocationShare from "./WorkflowInvocationShare.vue";
 import GAlert from "@/components/BaseComponents/GAlert.vue";
+import CitationsList from "@/components/Citation/CitationsList.vue";
 import LoadingSpan from "@/components/LoadingSpan.vue";
 
 /** How many times to fetch a scheduled invocation after its jobs finish, waiting for the server to mark it `completed` */
@@ -46,7 +47,16 @@ const COMPLETION_CHECKS = 4;
 /** Below this tab height, the overview scrolls instead of fitting the graph and step details to the tab */
 const OVERVIEW_FIT_MIN_HEIGHT = 600;
 
-type InvocationViewTab = "steps" | "inputs" | "outputs" | "report" | "reports" | "export" | "metrics" | "debug";
+type InvocationViewTab =
+    | "steps"
+    | "inputs"
+    | "outputs"
+    | "report"
+    | "reports"
+    | "export"
+    | "references"
+    | "metrics"
+    | "debug";
 
 interface Props {
     invocationId: string;
@@ -132,7 +142,9 @@ const disabledTabTooltip = computed(() => {
 const onOverviewTab = computed(() => {
     return (
         !props.tab ||
-        !["steps", "inputs", "outputs", "report", "reports", "export", "metrics", "debug"].includes(props.tab)
+        !["steps", "inputs", "outputs", "report", "reports", "export", "references", "metrics", "debug"].includes(
+            props.tab,
+        )
     );
 });
 
@@ -170,6 +182,25 @@ const jobStatesTerminal = computed(() => {
     return isTerminal(jobStatesSummary.value);
 });
 const jobStatesSummary = computed(() => invocationStore.getInvocationJobsSummaryById(props.invocationId));
+/** Whether the invocation was seen scheduling, so its last jobs may come after the references were fetched */
+const seenScheduling = ref(false);
+watch(
+    () => [props.invocationId, invocation.value?.state] as const,
+    ([invocationId, state], previous) => {
+        if (previous && previous[0] !== invocationId) {
+            seenScheduling.value = false;
+        }
+        if (state && !invocationSchedulingTerminal.value) {
+            seenScheduling.value = true;
+        }
+    },
+    { immediate: true },
+);
+/** Whether more references may be added. Without the job states, a finished invocation would look like it is
+ * running and fetch them twice, so only one seen scheduling counts, until the job states show it done. */
+const referencesUpdating = computed(() =>
+    jobStatesSummary.value ? !invocationAndJobTerminal.value : seenScheduling.value,
+);
 
 /** The job summary for each step in the invocation */
 const stepsJobsSummary = computed(() => {
@@ -511,6 +542,12 @@ async function onCancel() {
                 Export
             </BNavItem>
             <BNavItem
+                title="References"
+                :active="props.tab === 'references'"
+                :to="`/workflows/invocations/${props.invocationId}/references`">
+                References
+            </BNavItem>
+            <BNavItem
                 title="Metrics"
                 :active="props.tab === 'metrics'"
                 :to="`/workflows/invocations/${props.invocationId}/metrics`">
@@ -609,6 +646,16 @@ async function onCancel() {
                 <div v-else>
                     <WorkflowInvocationExportOptions :invocation-id="invocation.id" />
                 </div>
+            </div>
+            <div v-if="props.tab === 'references'">
+                <GAlert v-if="referencesUpdating" variant="warning" show>
+                    <LoadingSpan message="More references may be added as the workflow progresses" />
+                </GAlert>
+                <CitationsList
+                    :id="invocation.id"
+                    :key="invocation.id"
+                    source="invocations"
+                    :updating="referencesUpdating" />
             </div>
             <div v-if="props.tab === 'metrics'">
                 <WorkflowInvocationMetrics :invocation-id="invocation.id" :not-terminal="!invocationAndJobTerminal" />
