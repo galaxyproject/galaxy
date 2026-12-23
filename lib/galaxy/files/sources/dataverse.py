@@ -256,14 +256,28 @@ class DataverseRDMFilesSource(RDMFilesSource):
 
     def _write_from(
         self, target_path: str, native_path: str, context: FilesSourceRuntimeContext[RDMFileSourceConfiguration]
-    ):
-        """Used when uploading files to dataverse."""
+    ) -> Optional[str]:
+        """Used when uploading files to dataverse.
+
+        Returns the path of the stored file, which identifies it by ID: Dataverse can't find files by name,
+        and it may store the file under another name.
+        """
         self._ensure_target_in_container(target_path)
         dataset_id, _ = self.parse_path(target_path)
         # parse_path expands the last segment into a dataset-scoped persistent ID, but the
         # upload needs the bare filename, without the characters Dataverse refuses.
         filename = _FORBIDDEN_FILENAME_CHARS.sub("_", target_path.rsplit("/", 1)[-1])
-        self.repository.upload_file_to_draft_container(dataset_id, filename, native_path, context)
+        stored_files = self.repository.add_file_to_dataset(dataset_id, filename, native_path, context)
+        stored_file = stored_files[0].get("dataFile") if len(stored_files) == 1 else None
+        if not stored_file:
+            return None
+        # Dataverse unpacks zip archives into their members; _realize_to reads those back as a zip of the
+        # whole dataset when given the archive's name, so keep the target path for them.
+        is_unpacked_zip = self._is_zip_archive(filename) and not self._is_zip_archive(stored_file.get("filename", ""))
+        if is_unpacked_zip:
+            return None
+        file_identifier = self.repository.file_identifier(stored_file)
+        return self.to_relative_path(self.repository.to_plugin_uri(dataset_id, file_identifier))
 
 
 class DataverseRepositoryInteractor(RDMRepositoryInteractor):
@@ -430,6 +444,19 @@ class DataverseRepositoryInteractor(RDMRepositoryInteractor):
         context: FilesSourceRuntimeContext[RDMFileSourceConfiguration],
     ):
         """Uploads a file to a draft dataset in the repository."""
+        self.add_file_to_dataset(dataset_id, filename, file_path, context)
+
+    def add_file_to_dataset(
+        self,
+        dataset_id: str,
+        filename: str,
+        file_path: str,
+        context: FilesSourceRuntimeContext[RDMFileSourceConfiguration],
+    ) -> list[dict[str, Any]]:
+        """Uploads a file to a draft dataset and returns the files Dataverse stored.
+
+        That is the file itself, or the members of a zip archive, which Dataverse unpacks.
+        """
         headers = self._get_request_headers(context, auth_required=True)
 
         with open(file_path, "rb") as file:
@@ -440,6 +467,7 @@ class DataverseRepositoryInteractor(RDMRepositoryInteractor):
             self._ensure_response_has_expected_status_code(
                 response, 200, action=f"add file '{filename}' to dataset {dataset_id}"
             )
+        return response.json().get("data", {}).get("files", [])
 
     def download_file_from_container(
         self,
@@ -504,20 +532,17 @@ class DataverseRepositoryInteractor(RDMRepositoryInteractor):
             )
         return rval
 
+    @staticmethod
+    def file_identifier(data_file: dict[str, Any]) -> str:
+        """Identify a file by its persistent ID, or by its database ID prefixed with 'id:' when it has none
+        (e.g. when FilePIDsEnabled is false on the Dataverse instance)."""
+        return data_file.get("persistentId") or f"id:{data_file.get('id')}"
+
     def _get_files_from_response(self, dataset_id: str, response: dict) -> list[RemoteFile]:
         rval: list[RemoteFile] = []
         for entry in response:
             dataFile = entry.get("dataFile")
-            # Use persistentId if available, otherwise fall back to database id
-            # The database id is prefixed with 'id:' to distinguish from DOI-based persistent IDs
-            file_persistent_id = dataFile.get("persistentId")
-            if file_persistent_id:
-                file_identifier = file_persistent_id
-            else:
-                # Fallback to database id when persistentId is not available
-                # (e.g., when FilePIDsEnabled is false on the Dataverse instance)
-                file_identifier = f"id:{dataFile.get('id')}"
-            uri = self.to_plugin_uri(dataset_id, file_identifier)
+            uri = self.to_plugin_uri(dataset_id, self.file_identifier(dataFile))
             rval.append(
                 RemoteFile(
                     name=dataFile.get("filename"),
