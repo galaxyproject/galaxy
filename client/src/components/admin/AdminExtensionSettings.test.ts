@@ -3,7 +3,7 @@ import { flushPromises, mount } from "@vue/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { components } from "@/api";
-import { useServerMock } from "@/api/client/__mocks__";
+import { HttpResponse, useServerMock } from "@/api/client/__mocks__";
 
 import AdminExtensionSettings from "./AdminExtensionSettings.vue";
 
@@ -177,5 +177,39 @@ describe("AdminExtensionSettings", () => {
 
         expect(wrapper.text()).toContain("No settings item 'batch'.");
         expect(wrapper.find("form").exists()).toBe(false);
+    });
+
+    it("displays an error instead of the loading message when the request to load fails", async () => {
+        server.use(http.get(SETTINGS_URL, () => HttpResponse.error()));
+
+        const wrapper = await mountSettings();
+
+        expect(wrapper.find(".alert-danger, [role='alert']").exists()).toBe(true);
+        expect(wrapper.text()).not.toContain("Loading settings");
+    });
+
+    it("can save again after the request to save fails", async () => {
+        let attempts = 0;
+        server.use(
+            http.get(SETTINGS_URL, ({ response }) => response(200).json(makeForm(null))),
+            http.put(SETTINGS_URL, ({ response }) => {
+                attempts += 1;
+                return attempts === 1 ? HttpResponse.error() : response(200).json(makeForm("t4"));
+            }),
+        );
+        const wrapper = await mountSettings();
+        await wrapper.find("select").setValue("t4");
+
+        await wrapper.find("form").trigger("submit");
+        await flushPromises();
+
+        expect(wrapper.text()).not.toContain("Settings saved.");
+        expect(wrapper.find("button[type='submit']").attributes("disabled")).toBeUndefined();
+
+        await wrapper.find("form").trigger("submit");
+        await flushPromises();
+
+        expect(wrapper.text()).toContain("Settings saved.");
+        expect(selectedValue(wrapper)).toBe("t4");
     });
 });
