@@ -4,12 +4,16 @@ import os
 import string
 import time
 from pathlib import Path
+from unittest import mock
 from uuid import UUID
 
 import pytest
 import routes
 
-from galaxy import model
+from galaxy import (
+    model,
+    queue_worker,
+)
 from galaxy.app import UniverseApplication
 from galaxy.app_unittest_utils.galaxy_mock import MockTrans
 from galaxy.app_unittest_utils.toolbox_support import (
@@ -460,14 +464,25 @@ class TestToolBox(BaseToolBoxTestCase):
 
         broken = write_collection(tool_dir / "broken", {rel: {**patch, "ops": [{"future_op": {"path": "command"}}]}})
         self.app.tool_patches = load_tool_patch_database([str(broken)])
-        # a reload builds a new toolbox, then takes over the old one's data managers
         self.app.tool_cache.cleanup(self.app.tool_patches)
-        new_toolbox = SimplifiedToolBox(self)
-        new_toolbox.adopt_data_manager_tools(old_toolbox.data_manager_tools)
+        # the parts of a reload that need more than this test's app
+        registry.load_datatype_converters = registry.load_external_metadata_tool = mock.Mock()
+        self.app.config.tool_path = self.test_directory
+        with mock.patch.multiple(
+            queue_worker, ToolBox=lambda *args, **kwds: SimplifiedToolBox(self), load_lib_tools=mock.Mock()
+        ):
+            queue_worker._get_new_toolbox(self.app)
 
-        assert new_toolbox.data_manager_tools == {"kept": tools["kept"]}
+        assert self.app.toolbox is not old_toolbox
+        assert self.app.toolbox.data_manager_tools == {"kept": tools["kept"]}
         assert registry.datatype_converters == {"txt": {"b": tools["kept"]}}
         assert registry.converter_tools == {tools["kept"]}
+
+        # reloading only that tool drops it from the toolbox in use
+        assert "tool_refused" in old_toolbox._tool_panel
+        assert old_toolbox.reload_tool_by_id("refused")[1] == "error"
+        assert old_toolbox.data_manager_tools == {"kept": tools["kept"]}
+        assert "tool_refused" not in old_toolbox._tool_panel
 
     def test_tool_loaded_for_its_config_entry_is_not_registered(self):
         self._patch_shed_v1(op={"future_op": {"path": "command"}})
