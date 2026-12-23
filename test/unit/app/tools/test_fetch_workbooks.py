@@ -1,13 +1,19 @@
 import base64
 import os
+from datetime import datetime
 
 import pytest
+from openpyxl import Workbook
+from pydantic import ValidationError
 
 from galaxy.exceptions import RequestParameterInvalidException
 from galaxy.model.dataset_collections.auto_identifiers import FillIdentifiers
 from galaxy.model.dataset_collections.rule_target_columns import column_titles_to_headers
 from galaxy.model.dataset_collections.rule_target_models import target_models
-from galaxy.model.dataset_collections.workbook_util import read_column_header_titles
+from galaxy.model.dataset_collections.workbook_util import (
+    read_column_header_titles,
+    workbook_to_bytes,
+)
 from galaxy.tools.fetch.workbooks import (
     _infer_fetch_workbook_collection_type,
     _validate_parsed_column_headers,
@@ -352,3 +358,44 @@ def unittest_file_to_base64(filename: str) -> str:
     example_as_bytes = path.read_bytes()
     content_base64 = base64.b64encode(example_as_bytes).decode("utf-8")
     return content_base64
+
+
+# Excel cells holding numbers, dates and booleans
+
+
+def _typed_cells_workbook_base64(rows: list[list]) -> str:
+    workbook = Workbook()
+    worksheet = workbook.active
+    for row in rows:
+        worksheet.append(row)
+    return base64.b64encode(workbook_to_bytes(workbook).getvalue()).decode("utf-8")
+
+
+def _parse_typed_cells(rows: list[list]) -> ParsedFetchWorkbook:
+    return parse(ParseFetchWorkbook(content=_typed_cells_workbook_base64(rows)))
+
+
+def test_parse_tsv_numeric_list_identifiers():
+    tsv = "URI\tList Identifier\nhttps://example.org/a.fastq.gz\t1\nhttps://example.org/b.fastq.gz\t2\n"
+    parsed = parse(ParseFetchWorkbook(content=base64.b64encode(tsv.encode("utf-8")).decode("utf-8")))
+    assert [row["list_identifiers"] for row in parsed.rows] == ["1", "2"]
+
+
+@pytest.mark.parametrize(
+    "title,cell",
+    [
+        ("List Identifier", 1),
+        ("Name", 1),
+        ("List Identifier", 1.5),
+        ("List Identifier", datetime(2026, 1, 15)),
+        ("List Identifier", True),
+    ],
+)
+def test_parse_xlsx_typed_cell_is_rejected(title, cell):
+    with pytest.raises(ValidationError):
+        _parse_typed_cells([["URI", title], ["https://example.org/a.fastq.gz", cell]])
+
+
+def test_parse_xlsx_empty_cell_stays_empty():
+    parsed = _parse_typed_cells([["URI", "List Identifier", "Genome"], ["https://example.org/a.fastq.gz", "s1", None]])
+    assert parsed.rows == [{"url": "https://example.org/a.fastq.gz", "list_identifiers": "s1", "dbkey": None}]

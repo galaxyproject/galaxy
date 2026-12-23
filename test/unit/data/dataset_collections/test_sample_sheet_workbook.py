@@ -1,7 +1,10 @@
 import base64
 import os
+from datetime import datetime
 
 import pytest
+from openpyxl import Workbook
+from pydantic import ValidationError
 
 from galaxy.exceptions import RequestParameterInvalidException
 from galaxy.model import (
@@ -22,10 +25,12 @@ from galaxy.model.dataset_collections.types.sample_sheet_workbook import (
     generate_workbook_from_request_for_collection,
     parse_workbook,
     parse_workbook_for_collection,
+    ParsedWorkbook,
     ParseWorkbook,
     ParseWorkbookForCollection,
     SAMPLE_SHEET_COLLECTION_TYPES,
 )
+from galaxy.model.dataset_collections.workbook_util import workbook_to_bytes
 from galaxy.util.resources import resource_path
 
 # Test configuration
@@ -440,3 +445,108 @@ class TestListToSampleSheetCollectionType:
         """Test that list:record raises NotImplementedError (WIP)."""
         with pytest.raises(NotImplementedError):
             _list_to_sample_sheet_collection_type("list:record")
+
+
+TYPED_CELL_COLUMN_DEFINITIONS = [
+    {"name": "replicate", "type": "int", "optional": False},
+    {"name": "condition", "type": "string", "optional": False},
+    {"name": "ratio", "type": "float", "optional": False},
+    {"name": "control", "type": "boolean", "optional": False},
+]
+TYPED_CELL_TITLES = ["URI", "Element identifier", "replicate", "condition", "ratio", "control"]
+
+
+def _typed_cells_workbook_base64(rows: list[list]) -> str:
+    workbook = Workbook()
+    worksheet = workbook.active
+    for row in rows:
+        worksheet.append(row)
+    return base64.b64encode(workbook_to_bytes(workbook).getvalue()).decode("utf-8")
+
+
+def _parse_typed_cells(rows: list[list]) -> ParsedWorkbook:
+    payload = ParseWorkbook(
+        collection_type="sample_sheet",
+        column_definitions=TYPED_CELL_COLUMN_DEFINITIONS,
+        content=_typed_cells_workbook_base64(rows),
+    )
+    return parse_workbook(payload)
+
+
+def test_parse_tsv_for_existing_collection_typed_columns():
+    tsv = "Element Identifier\treplicate\tcondition\tratio\tcontrol\ns1\t3\tx\t2.5\tTRUE\n"
+    payload = ParseWorkbookForCollection(
+        dataset_collection=_make_collection("list", ["s1"]),
+        column_definitions=SampleSheetColumnDefinitionsModel.model_validate(TYPED_CELL_COLUMN_DEFINITIONS).root,
+        content=base64.b64encode(tsv.encode("utf-8")).decode("utf-8"),
+    )
+    result = parse_workbook_for_collection(payload)
+    assert result.rows == [
+        {"list_identifiers": "s1", "replicate": "3", "condition": "x", "ratio": "2.5", "control": "TRUE"}
+    ]
+
+
+def test_parse_xlsx_text_in_typed_columns_stays_text():
+    result = _parse_typed_cells([TYPED_CELL_TITLES, ["https://example.org/a.fastq.gz", "s1", "3", "x", "2.5", "TRUE"]])
+    row = result.rows[0]
+    assert (row["replicate"], row["ratio"], row["control"]) == ("3", "2.5", "TRUE")
+
+
+def test_parse_xlsx_boolean_in_number_columns_stays_boolean():
+    result = _parse_typed_cells([TYPED_CELL_TITLES, ["https://example.org/a.fastq.gz", "s1", True, "x", False, True]])
+    row = result.rows[0]
+    assert row["replicate"] is True
+    assert row["ratio"] is False
+
+
+def test_parse_tsv_unrecognized_boolean_text_is_false():
+    tsv = "URI\tElement identifier\treplicate\tcondition\tratio\tcontrol\nhttps://example.org/a.fastq.gz\ts1\t3\tx\t2.5\tbadbool\n"
+    payload = ParseWorkbook(
+        collection_type="sample_sheet",
+        column_definitions=TYPED_CELL_COLUMN_DEFINITIONS,
+        content=base64.b64encode(tsv.encode("utf-8")).decode("utf-8"),
+    )
+    assert parse_workbook(payload).rows[0]["control"] is False
+
+
+def test_parse_xlsx_unrecognized_boolean_text_is_left_for_validation():
+    result = _parse_typed_cells([TYPED_CELL_TITLES, ["https://example.org/a.fastq.gz", "s1", 3, "x", 2.5, "badbool"]])
+    assert result.rows[0]["control"] == "badbool"
+
+
+def test_parse_xlsx_empty_cells_in_typed_columns_stay_empty():
+    result = _parse_typed_cells([TYPED_CELL_TITLES, ["https://example.org/a.fastq.gz", "s1", None, "x", None, None]])
+    row = result.rows[0]
+    assert (row["replicate"], row["ratio"], row["control"]) == (None, None, None)
+
+
+class TestTypedExcelCells:
+    """Excel cells holding numbers, dates and booleans."""
+
+    def test_number_and_boolean_columns_keep_their_types(self):
+        result = _parse_typed_cells([TYPED_CELL_TITLES, ["https://example.org/a.fastq.gz", "s1", 3, "x", 2.5, True]])
+        row = result.rows[0]
+        assert row["replicate"] == 3 and isinstance(row["replicate"], int)
+        assert row["ratio"] == 2.5
+        assert row["control"] is True
+
+    def test_wrong_number_type_in_typed_column_is_left_for_validation(self):
+        result = _parse_typed_cells([TYPED_CELL_TITLES, ["https://example.org/a.fastq.gz", "s1", 1.5, "x", 2, True]])
+        row = result.rows[0]
+        assert row["replicate"] == 1.5
+        assert row["ratio"] == 2
+
+    def test_numeric_cells_in_text_columns_stay_numbers(self):
+        result = _parse_typed_cells(
+            [TYPED_CELL_TITLES + ["Genome"], ["https://example.org/a.fastq.gz", 1, 3, 7, 2.5, False, 38]]
+        )
+        row = result.rows[0]
+        assert row["list_identifiers"] == 1 and not isinstance(row["list_identifiers"], str)
+        assert row["condition"] == 7 and not isinstance(row["condition"], str)
+        assert row["dbkey"] == 38 and not isinstance(row["dbkey"], str)
+
+    def test_date_cell_is_rejected(self):
+        with pytest.raises(ValidationError):
+            _parse_typed_cells(
+                [TYPED_CELL_TITLES, ["https://example.org/a.fastq.gz", datetime(2026, 1, 15), 3, "x", 2.5, False]]
+            )
