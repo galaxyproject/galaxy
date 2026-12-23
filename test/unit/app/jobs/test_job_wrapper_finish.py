@@ -5,6 +5,7 @@ from unittest.mock import patch
 from sqlalchemy import (
     event,
     select,
+    update,
 )
 from sqlalchemy.exc import OperationalError
 
@@ -65,6 +66,26 @@ class TestJobWrapperFinish(TestCase, UsesTools):
         assert committed[-1][:2] == (model.Job.states.OK, model.Dataset.states.OK)
         for job_state, dataset_state, _ in committed:
             assert (job_state == model.Job.states.OK) == (dataset_state == model.Dataset.states.OK)
+
+    def test_pausing_job_deleted_in_the_meantime_keeps_outputs_discarded(self):
+        self.job.state = model.Job.states.QUEUED
+        session = self.app.model.context
+        session.commit()
+        session.refresh(self.job)
+        # Another process deletes the job after this one loaded it.
+        for statement in (
+            update(model.Job).values(state=model.Job.states.DELETING),
+            update(model.Dataset).values(state=model.Dataset.states.DISCARDED),
+        ):
+            session.execute(statement.execution_options(synchronize_session=False))
+
+        paused = MinimalJobWrapper(self.job, self.app, tool=self.tool).pause(self.job, "Over quota")
+        session.commit()
+        session.expire_all()
+
+        assert paused is False
+        assert self.job.state == model.Job.states.DELETING
+        assert self.dataset.state == model.Dataset.states.DISCARDED
 
     def test_metrics_are_committed_with_final_job_state(self):
         self.app.job_metrics = FixedJobMetrics()
