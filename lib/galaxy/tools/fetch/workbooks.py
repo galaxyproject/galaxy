@@ -218,10 +218,11 @@ def parse(payload: ParseFetchWorkbook) -> ParsedFetchWorkbook:
     _validate_parsed_column_headers(column_headers)
     column_indexes = [mapping.column_index for mapping in inferred_column_log]
     raw_rows = _load_row_data(workbook, column_headers, column_indexes)
+    text_rows = _cells_to_text(raw_rows)
     # the rule builder does require splitting the paired data in this way but it might
     # be worth it to do it with an "initial rule" instead to demo how you'd do it
     # with actual rule builder rules? Not sure.
-    rows, column_headers, split_data_log_entry = _split_paired_data_if_needed(_cells_to_text(raw_rows), column_headers)
+    rows, column_headers, split_data_log_entry = _split_paired_data_if_needed(text_rows, column_headers)
     if split_data_log_entry:
         parse_log.append(split_data_log_entry)
     columns = [ParsedColumn(title=c.title, type=c.type, type_index=c.type_index) for c in column_headers]
