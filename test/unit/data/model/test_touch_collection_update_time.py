@@ -447,13 +447,86 @@ def create_cached_job(session, history):
     return cached_job, original_output
 
 
+def create_invocation(session, history, jobs):
+    """Create a workflow invocation with one step per job."""
+    workflow = model.Workflow()
+    workflow.stored_workflow = model.StoredWorkflow(user=history.user)
+    invocation = model.WorkflowInvocation()
+    invocation.workflow = workflow
+    invocation.history = history
+    for index, job in enumerate(jobs):
+        step = model.WorkflowStep()
+        step.order_index = index
+        step.type = "tool"
+        workflow.steps.append(step)
+        invocation_step = model.WorkflowInvocationStep()
+        invocation_step.workflow_step = step
+        invocation_step.job = job
+        invocation.steps.append(invocation_step)
+    session.add(invocation)
+    session.commit()
+    return invocation
+
+
 def output_state(job):
     output = job.output_datasets[0].dataset
     return (output.dataset.state, output.deleted)
 
 
 class TestDeletedJobsDiscardOutputs:
-    """Test that deleting jobs discards only their own outputs."""
+    """Test that deleting jobs, one by one or by cancelling an invocation, discards only their own outputs."""
+
+    def test_bulk_discards_outputs_of_given_jobs_only(self, session, user, history):
+        job = create_job_with_output(session, history)
+        output = job.output_datasets[0].dataset
+        # A copy of the output in another history, and the output inside a nested collection.
+        copy_id = persist(
+            session,
+            model.HistoryDatasetAssociation(
+                dataset=output.dataset, history=model.History(name="Other", user=user), name="Copy", hid=1
+            ),
+        )
+        hdca = create_nested_collection_hierarchy(session, output)
+        hdca_update_time = hdca.update_time
+        other_job = create_job_with_output(session, history)
+
+        model.Job.bulk_mark_deleting(session, [job.id], "Cancelled.", supports_skip_locked=False)
+        session.commit()
+        session.expire_all()
+
+        assert (job.state, job.info) == (model.Job.states.DELETING, "Cancelled.")
+        assert output.dataset.state == model.Dataset.states.DISCARDED
+        for hda in (output, session.get(model.HistoryDatasetAssociation, copy_id)):
+            assert (hda.deleted, hda.blurb, hda.peek, hda.info) == (True, "deleted", "Job deleted", "Cancelled.")
+        assert hdca.update_time > hdca_update_time
+        assert other_job.state == model.Job.states.QUEUED
+        assert output_state(other_job) == (model.Dataset.states.QUEUED, False)
+
+    def test_bulk_matches_mark_deleted(self, session, history):
+        bulk_job = create_job_with_output(session, history)
+        orm_job = create_job_with_output(session, history)
+
+        model.Job.bulk_mark_deleting(session, [bulk_job.id], "Cancelled.", supports_skip_locked=False)
+        orm_job.mark_deleted(track_jobs_in_database=True, message="Cancelled.")
+        session.commit()
+        session.expire_all()
+
+        def deleted_fields(job):
+            output = job.output_datasets[0].dataset
+            return (job.state, job.info, output.state, output.deleted, output.blurb, output.peek, output.info)
+
+        assert deleted_fields(bulk_job) == deleted_fields(orm_job)
+
+    def test_cancelled_invocation_keeps_dataset_of_cached_job(self, session, history):
+        cached_job, original_output = create_cached_job(session, history)
+        invocation = create_invocation(session, history, [cached_job])
+
+        invocation.cancel_invocation_steps()
+        session.expire_all()
+
+        assert cached_job.state == model.Job.states.DELETING
+        assert output_state(cached_job) == (model.Dataset.states.OK, False)
+        assert original_output.deleted is False
 
     def test_mark_deleted_keeps_dataset_of_cached_job(self, session, history):
         cached_job, original_output = create_cached_job(session, history)
@@ -465,3 +538,25 @@ class TestDeletedJobsDiscardOutputs:
         assert cached_job.state == model.Job.states.DELETING
         assert output_state(cached_job) == (model.Dataset.states.OK, False)
         assert original_output.deleted is False
+
+    @pytest.mark.parametrize(
+        "job_state, dataset_state",
+        [
+            (model.Job.states.SKIPPED, model.Dataset.states.OK),
+            (model.Job.states.FAILED, model.Dataset.states.ERROR),
+        ],
+    )
+    def test_cancelled_invocation_keeps_complete_outputs(self, session, history, job_state, dataset_state):
+        complete_job = create_job_with_output(
+            session, history, state=job_state, dataset=model.Dataset(state=dataset_state)
+        )
+        queued_job = create_job_with_output(session, history)
+        invocation = create_invocation(session, history, [complete_job, queued_job])
+
+        invocation.cancel_invocation_steps()
+        session.expire_all()
+
+        assert complete_job.state == job_state
+        assert output_state(complete_job) == (dataset_state, False)
+        assert queued_job.state == model.Job.states.DELETING
+        assert output_state(queued_job) == (model.Dataset.states.DISCARDED, True)
