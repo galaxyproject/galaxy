@@ -33,7 +33,6 @@ from openai.types.chat import (
     ChatCompletionToolChoiceOptionParam,
     ChatCompletionToolParam,
 )
-from openai.types.shared_params import ReasoningEffort
 from pydantic import BaseModel
 
 from galaxy.config import GalaxyAppConfiguration
@@ -52,6 +51,7 @@ from galaxy.model import (
 from galaxy.schema.fields import DecodedDatabaseIdField
 from galaxy.schema.visualization import VisualizationPluginResponse
 from galaxy.structured_app import StructuredApp
+from galaxy.visualization.plugins.plugin import VisualizationPlugin
 from galaxy.webapps.base.api import (
     GalaxyStreamingResponse,
     release_request_sessions,
@@ -78,8 +78,7 @@ Respond only to scientific, computational, or data analysis related questions.
 
 # Set constants
 MAX_MESSAGES = 1024
-MAX_TOOLS = 128
-MAX_TOOL_BYTES = 16384
+REASONING_FIELDS = ("reasoning", "reasoning_content", "reasoning_details", "reasoning_opaque", "reasoning_text")
 TEMPERATURE = 0.3
 TIMEOUT = 120.0
 TOKENS_DEFAULT = 1024
@@ -111,14 +110,57 @@ class ChatTool(BaseModel):
     model_config = dict(extra="allow")
 
 
+def _message(message: dict[str, Any], registered_tools: dict[str, Any], tool_calls: dict[str, str]) -> dict[str, Any]:
+    """Rebuilds a message from its role, text, reasoning, tool calls and the id of a tool call it answers.
+
+    Keeps the unanswered tool calls of the latest assistant message by id in ``tool_calls``. A call to an unregistered
+    tool keeps its name but gets empty arguments, and a tool message that answers it gets a fixed text in place of the
+    client's content.
+    """
+    rebuilt: dict[str, Any] = {"role": message["role"]}
+    content = message.get("content")
+    if isinstance(content, list):
+        content = [{"type": "text", "text": part["text"]} for part in content]
+    if content is not None:
+        rebuilt["content"] = content
+    if message["role"] == "assistant":
+        rebuilt.update({key: message[key] for key in REASONING_FIELDS if isinstance(message.get(key), (list, str))})
+        tool_calls.clear()
+        rebuilt_calls = []
+        for tool_call in message.get("tool_calls") or []:
+            function = tool_call.get("function") if isinstance(tool_call, dict) else None
+            name = function.get("name") if isinstance(function, dict) else None
+            arguments = function.get("arguments") if isinstance(function, dict) else None
+            tool_call_id = tool_call.get("id") if isinstance(tool_call, dict) else None
+            if not (isinstance(name, str) and isinstance(arguments, str) and isinstance(tool_call_id, str)):
+                raise ValueError(f"Tool call is not well formed: {name}.")
+            if tool_call_id in tool_calls:
+                raise ValueError(f"Tool call id is not unique: {tool_call_id}.")
+            tool_calls[tool_call_id] = name
+            if name not in registered_tools:
+                arguments = "{}"
+            rebuilt_calls.append(
+                {"id": tool_call_id, "type": "function", "function": {"name": name, "arguments": arguments}}
+            )
+        if rebuilt_calls:
+            rebuilt["tool_calls"] = rebuilt_calls
+    if message["role"] == "tool":
+        tool_call_id = message.get("tool_call_id")
+        name = tool_calls.pop(tool_call_id, None) if isinstance(tool_call_id, str) else None
+        if name is None:
+            raise ValueError("Tool message does not answer an open tool call.")
+        if name not in registered_tools:
+            rebuilt["content"] = f"Tool {name} is not available."
+        rebuilt["tool_call_id"] = tool_call_id
+    return rebuilt
+
+
 class ChatCompletionRequest(BaseModel):
     messages: list[ChatMessage]
     tools: list[ChatTool] | None = None
     stream: bool | None = False
     stream_options: ChatCompletionStreamOptionsParam | None = None
     max_tokens: int | None = None
-    parallel_tool_calls: bool | None = None
-    reasoning_effort: ReasoningEffort | None = None
     tool_choice: ChatCompletionToolChoiceOptionParam | None = None
     model_config = dict(extra="allow")
 
@@ -166,7 +208,7 @@ class FastAPIPlugins:
             plugin_specs = plugin and plugin.config.get("specs")
             plugin_ai_prompt = plugin_specs and plugin_specs.get("ai_prompt")
             if plugin_ai_prompt:
-                return await self._open_ai_adapter(trans, payload, plugin_ai_prompt, plugin_name)
+                return await self._open_ai_adapter(trans, payload, plugin, plugin_name)
             else:
                 return self._create_error("Selected plugin has no AI prompt.")
         else:
@@ -202,10 +244,11 @@ class FastAPIPlugins:
         self,
         trans: SessionRequestContext,
         payload: ChatCompletionRequest,
-        prompt: str,
+        plugin: VisualizationPlugin,
         plugin_name: str,
     ):
         """Galaxy managed chat completion adapter with prompt injection"""
+        specs = plugin.config["specs"]
 
         # Collect configuration via inference_services fallback chain
         ai_api_key = self._get_plugin_config(plugin_name, "api_key")
@@ -230,13 +273,18 @@ class FastAPIPlugins:
             list[ChatCompletionMessageParam],
             [
                 dict(role="system", content=GALAXY_PROMPT),
-                dict(role="system", content=prompt),
+                dict(role="system", content=specs["ai_prompt"]),
             ],
         )
+        registered_tools = plugin.ai_tools()
+        tool_calls: dict[str, str] = {}
         for msg in payload.messages:
             if msg.role == "system":
                 continue
-            msg_dict = msg.model_dump(exclude_none=True)
+            try:
+                msg_dict = _message(msg.model_dump(exclude_none=True), registered_tools, tool_calls)
+            except ValueError as e:
+                return self._create_error(str(e))
             if msg.role == "assistant" and not ({"content", "tool_calls"} & msg_dict.keys()):
                 continue
             if msg.role in ("user", "tool") and "content" not in msg_dict:
@@ -248,21 +296,20 @@ class FastAPIPlugins:
         # Detect streaming flag
         stream = payload.stream is True
 
-        # Limit number and size of tools
+        # Use the registered definitions of the tools the client names
         tools: list[ChatCompletionToolParam] = []
-        original_tools = payload.tools or []
-        if len(original_tools) <= MAX_TOOLS:
-            for tool in original_tools:
-                tool_dict = tool.model_dump()
-                func = tool_dict.get("function", {})
-                if func.get("parameters") is None:
-                    func["parameters"] = {"type": "object", "properties": {}}
-                size = len(json.dumps(tool_dict, separators=(",", ":")).encode("utf-8"))
-                if size > MAX_TOOL_BYTES:
-                    return self._create_error("Tool schema too large.")
-                tools.append(cast(ChatCompletionToolParam, tool_dict))
-        else:
-            return self._create_error("Number of tools exceeded or invalid tools list.")
+        offered = list(dict.fromkeys(tool.function.name for tool in payload.tools or []))
+        for name in offered:
+            if name not in registered_tools:
+                return self._create_error(f"Tool is not registered for {plugin_name}: {name}.")
+            tools.append(cast(ChatCompletionToolParam, registered_tools[name]))
+        tool_choice = payload.tool_choice or omit
+        if isinstance(tool_choice, dict):
+            function = tool_choice.get("function")
+            if not (isinstance(function, dict) and function.get("name") in offered):
+                return self._create_error("Tool choice names no offered tool.")
+        reasoning_effort = self._get_plugin_config(plugin_name, "reasoning_effort") or omit
+        parallel_tool_calls = self._get_plugin_config(plugin_name, "parallel_tool_calls", omit)
 
         # Build openai client with timeout
         try:
@@ -292,12 +339,12 @@ class FastAPIPlugins:
                 max_tokens=max_tokens,
                 messages=messages,
                 model=ai_model,
-                parallel_tool_calls=omit if payload.parallel_tool_calls is None else payload.parallel_tool_calls,
-                reasoning_effort=payload.reasoning_effort or omit,
+                parallel_tool_calls=parallel_tool_calls,
+                reasoning_effort=reasoning_effort,
                 stream=stream,
                 stream_options=payload.stream_options if stream and payload.stream_options else omit,
                 temperature=temperature,
-                tool_choice=payload.tool_choice or omit,
+                tool_choice=tool_choice,
                 tools=tools or omit,
                 top_p=top_p,
             )
