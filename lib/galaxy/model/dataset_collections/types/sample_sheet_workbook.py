@@ -231,10 +231,11 @@ def _match_rows_to_column_types(workbook: ReadOnlyWorkbook, rows: ParsedRows, pa
     sample named ``1`` is the same identifier from an Excel file as from a text
     file. The cells of ``int``, ``float`` and ``boolean`` columns are read by
     ``_typed_column_value``. Empty cells are not made to agree: they stay ``None``
-    from an Excel file and ``""`` from a text file.
+    from an Excel file, and from a text file they are ``""``, or false in a
+    required ``boolean`` column.
 
     Boolean text that is neither true nor false stays text in an Excel file, for
-    validation to report, and is false in a text file as it always has been.
+    validation to report, and is false in a text file.
     """
     boolean_from_text = _boolean_from_excel_text if workbook.typed else _boolean_from_text_file_text
     typed_columns = {c.name: c for c in payload.column_definitions if not _is_text_column(c)}
@@ -247,7 +248,6 @@ def _match_rows_to_column_types(workbook: ReadOnlyWorkbook, rows: ParsedRows, pa
                 row[column_name] = _typed_column_value(value, column_definition, boolean_from_text)
 
 
-# A boolean is an ``int`` to Python but not to a sample sheet.
 _NUMBER_COLUMN_TYPES = ("int", "float")
 _TYPED_COLUMN_TYPES = (*_NUMBER_COLUMN_TYPES, "boolean")
 
@@ -258,6 +258,7 @@ def _is_text_column(column_definition: SampleSheetColumnDefinitionModel) -> bool
 
 def _is_cell_of_column_type(value: Any, column_type: str) -> TypeGuard[int | float | bool]:
     """Whether an Excel file stored ``value`` as a number for a number column or a boolean for a boolean column."""
+    # A boolean is an ``int`` to Python but not to a sample sheet.
     if isinstance(value, bool):
         return column_type == "boolean"
     return column_type in _NUMBER_COLUMN_TYPES and isinstance(value, (int, float))
@@ -270,12 +271,14 @@ def _typed_column_value(
 ) -> SampleSheetColumnValueT:
     """Return the value of a cell in an ``int``, ``float`` or ``boolean`` column.
 
-    A cell an Excel file stored as the column's type is returned as it is, for
-    validation to check. Anything else is text, or is turned into it, and then
-    into the column's type: that is every cell of a text file, a number stored
-    as text in an Excel file, and a 1 or 0 in a ``boolean`` column of an Excel
-    file. Text that is not of the column's type, such as a date or a boolean in
-    a number column, is returned as text so validation can report it.
+    A number in a number column or a boolean in a ``boolean`` column of an Excel
+    file is returned as it is, for validation to check, except that a whole
+    float in an ``int`` column becomes an integer. Anything else is text, or is
+    turned into it, and then into the column's type: that is every cell of a
+    text file, a number stored as text in an Excel file, and a 1 or 0 in a
+    ``boolean`` column of an Excel file. Text that is not of the column's type,
+    such as a date or a boolean in a number column, is returned as text so
+    validation can report it.
     """
     column_type = column_definition.type
     if column_type == "int" and isinstance(value, float) and value.is_integer():
@@ -301,8 +304,8 @@ def _typed_column_value(
 def _boolean_from_text_file_text(text: str, optional: bool) -> bool | None:
     """Read a boolean cell of a text file, where any text that is not true or none is false.
 
-    This is how these files have always been read, so it is not made to agree with
-    ``_boolean_from_excel_text``: a 1 in an optional column is false here.
+    It is not made to agree with ``_boolean_from_excel_text``, so that sheets which
+    load keep loading: a 1 in an optional column is false here.
     """
     boolean: bool | None = string_as_bool_or_none(text) if optional else string_as_bool(text)
     return boolean

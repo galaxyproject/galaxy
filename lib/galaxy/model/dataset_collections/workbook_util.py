@@ -316,9 +316,11 @@ def cell_value_to_text(value: Any) -> str | None:
 
     - an empty cell stays ``None`` and text is returned unchanged,
     - a whole number becomes its digits (``1`` and ``1.0`` both give ``"1"``),
+      except that a float of 1e16 or more keeps its exponent (``1e+16``),
     - other numbers use the shortest text that reads back as the same number,
     - booleans become ``TRUE`` or ``FALSE``, as Excel shows them,
-    - dates and times use ISO 8601, with the time left off a date at midnight,
+    - dates and times read ``2026-01-15`` and ``2026-01-15 13:30:00``, with the
+      time left off a date at midnight,
     - durations use hours, minutes and seconds (``30:00:00``), as Excel shows them.
 
     How a number or date was formatted in the sheet is not kept, so leading
