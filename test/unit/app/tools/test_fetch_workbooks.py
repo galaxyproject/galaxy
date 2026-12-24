@@ -409,6 +409,12 @@ def test_parse_xlsx_numeric_identifiers_of_paired_data():
     assert [row["list_identifiers"] for row in parsed.rows] == ["1", "1"]
 
 
+def test_parse_xlsx_identifier_of_zero_is_read_with_the_rows_around_it():
+    rows = [[f"https://example.org/{name}.fastq.gz", name] for name in (1, 0, False, 2)]
+    parsed = _parse_typed_cells([["URI", "List Identifier"]] + rows)
+    assert [row["list_identifiers"] for row in parsed.rows] == ["1", "0", "FALSE", "2"]
+
+
 def test_parse_xlsx_empty_cell_stays_empty():
     parsed = _parse_typed_cells([["URI", "List Identifier", "Genome"], ["https://example.org/a.fastq.gz", "s1", None]])
     assert parsed.rows == [{"url": "https://example.org/a.fastq.gz", "list_identifiers": "s1", "dbkey": None}]

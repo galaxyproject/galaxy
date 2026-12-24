@@ -568,6 +568,11 @@ class TestTypedExcelCells:
         assert row["replicate"] == 1.5
         assert row["ratio"] == 2
 
+    def test_sample_named_zero_is_read_with_the_rows_around_it(self):
+        rows = [[f"https://example.org/{name}.fastq.gz", name, 3, "x", 2.5, True] for name in (1, 0, False, 2)]
+        result = _parse_typed_cells([TYPED_CELL_TITLES] + rows)
+        assert [row["list_identifiers"] for row in result.rows] == ["1", "0", "FALSE", "2"]
+
     def test_numeric_identifiers_for_existing_collection(self):
         collection = _make_collection("list", ["1", "2"])
         content = _typed_cells_workbook_base64([["Element Identifier", "condition"], [1, 7], [2, "x"]])
