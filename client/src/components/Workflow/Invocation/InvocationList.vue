@@ -37,6 +37,8 @@ import {
 import { useInvocationListItemActions } from "@/components/Workflow/Invocation/useInvocationListItemActions";
 import { useFilterTextValidation } from "@/composables/filterTextValidation";
 import { Toast } from "@/composables/toast";
+import { useCollapsibleSearch } from "@/composables/useCollapsibleSearch";
+import { useCompactViewport } from "@/composables/useCompactViewport";
 import { useInvocationStore } from "@/stores/invocationStore";
 import { useUserStore } from "@/stores/userStore";
 import { useWorkflowStore } from "@/stores/workflowStore";
@@ -54,6 +56,7 @@ import FilterMenu from "@/components/Common/FilterMenu.vue";
 import GTable from "@/components/Common/GTable.vue";
 import Heading from "@/components/Common/Heading.vue";
 import LoadingOverlay from "@/components/Common/LoadingOverlay.vue";
+import SearchToggle from "@/components/Common/SearchToggle.vue";
 import StatusGroupFilter, { type StatusGroup } from "@/components/Common/StatusGroupFilter.vue";
 import TimeRangeFilter from "@/components/Common/TimeRangeFilter.vue";
 import GridColumnFilter from "@/components/Grid/GridColumnFilter.vue";
@@ -144,7 +147,12 @@ const listColumns: (ColumnFilterField & { sortable?: boolean })[] = [
     { key: "state", title: "State" },
 ];
 const columns = batch ? batchColumns : listColumns;
-const fields: TableField[] = columns.map(({ key, title, sortable }) => ({ key, label: title ?? "", sortable }));
+const fields: TableField[] = columns.map(({ key, title, sortable }) => ({
+    key,
+    label: title ?? "",
+    sortable,
+    cellClass: `invocation-cell-${key}`,
+}));
 
 /** The listed invocations; a batch run's are copies, so updating their state leaves the run's page as it was */
 const listedInvocations = ref<WorkflowInvocation[]>(props.invocations?.map((invocation) => ({ ...invocation })) ?? []);
@@ -169,6 +177,12 @@ const expandedIds = computed<string[]>({
 
 const filterText = ref("");
 const showAdvanced = ref(false);
+const filterMenu = ref<InstanceType<typeof FilterMenu> | null>(null);
+const { searchCollapsible, searchVisible, searchActive, toggleSearch } = useCollapsibleSearch(filterText, filterMenu, {
+    showAdvanced,
+});
+// The table stacks in the phone layout only: a narrow center panel on a desktop keeps the columns.
+const { isCompact } = useCompactViewport();
 
 const filterBar = ref<HTMLElement>();
 const { width: filterBarWidth } = useElementSize(filterBar);
@@ -417,7 +431,7 @@ watch([currentPage, filterText, sortBy, sortDesc], ([page], [oldPage]) => {
         <GAlert v-if="props.headerMessage" variant="success" fade :show="HEADER_MESSAGE_SECONDS">
             {{ props.headerMessage }}
         </GAlert>
-        <div v-if="!scoped && !batch" class="flex-shrink-0 mb-2">
+        <div v-if="!scoped && !batch" class="collapsible-search-group flex-shrink-0 mb-2">
             <BreadcrumbHeading :items="[{ title: TITLE }]">
                 <GButton
                     size="small"
@@ -431,10 +445,13 @@ watch([currentPage, filterText, sortBy, sortDesc], ([page], [oldPage]) => {
             </BreadcrumbHeading>
             <FilterMenu
                 v-if="filterable"
+                v-show="searchVisible"
+                ref="filterMenu"
                 v-model:filter-text="filterText"
                 v-model:show-advanced="showAdvanced"
                 :name="TITLE"
                 :placeholder="`search ${TITLE.toLowerCase()}`"
+                class="collapsible-search-field"
                 :filter-class="invocationsFiltering"
                 :loading="initDataLoading || resultsLoading"
                 has-help
@@ -492,10 +509,17 @@ watch([currentPage, filterText, sortBy, sortDesc], ([page], [oldPage]) => {
                     noun="invocations"
                     :active-range="activeTimeRange"
                     @update:active-range="setActiveTimeRange" />
+                <SearchToggle
+                    v-if="searchCollapsible"
+                    outline
+                    color="blue"
+                    :pressed="searchVisible"
+                    :active="searchActive"
+                    @toggle="toggleSearch" />
             </div>
             <GridColumnFilterChips
                 v-if="filterable && (showAdvanced || narrowFilterBar)"
-                class="mt-2"
+                class="invocation-filter-chips-row mt-2"
                 :chips="activeColumnFilters"
                 @remove="removeColumnFilterOption" />
         </div>
@@ -527,6 +551,8 @@ watch([currentPage, filterText, sortBy, sortDesc], ([page], [oldPage]) => {
             <GTable
                 v-if="!initDataLoading && showTable"
                 id="invocations-table"
+                class="invocation-table"
+                :stacked="isCompact ? 'sm' : false"
                 :fields="fields"
                 :items="listedInvocations"
                 :sort-by="sortBy"
@@ -699,6 +725,8 @@ watch([currentPage, filterText, sortBy, sortDesc], ([page], [oldPage]) => {
 </template>
 
 <style scoped lang="scss">
+@import "@/style/scss/_breakpoints.scss";
+
 // only the list scrolls; the header and pager stay put
 .invocation-list-content {
     min-height: 0;
@@ -729,6 +757,118 @@ watch([currentPage, filterText, sortBy, sortDesc], ([page], [oldPage]) => {
     display: flex;
     flex-direction: column;
     gap: 0.5rem;
+}
+
+// A stacked table gives every column a line of its own, which shows one invocation on a phone
+// screen. The row is a card instead: the workflow is its title, between the checkbox and the
+// controls of the row, and the other columns follow with their label.
+@container g-table (max-width: #{$breakpoint-sm}) {
+    .invocation-table :deep(.g-table-stacked-sm tbody tr:not(.g-table-details-row)) {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.25rem 0.75rem;
+        padding: 0.5rem 0.75rem;
+
+        td {
+            display: block;
+            flex: none;
+            width: auto;
+            max-width: 100%;
+            padding: 0;
+            border: none;
+            text-align: left;
+
+            &[data-label]::before {
+                content: attr(data-label) ":";
+                float: none;
+                margin-right: 0.375rem;
+                font-weight: normal;
+                color: var(--color-grey-600);
+            }
+        }
+
+        td.g-table-select-column,
+        td.g-table-actions-column {
+            display: block;
+            width: auto;
+        }
+
+        td.invocation-cell-workflow_id {
+            flex: 1 1 0;
+            min-width: 0;
+            font-weight: bold;
+        }
+
+        td.invocation-cell-workflow_id::before,
+        td.invocation-cell-view::before,
+        td.invocation-cell-expand::before {
+            content: none;
+        }
+
+        // the controls of the row end its first line
+        td.invocation-cell-expand {
+            order: 1;
+            margin-left: auto;
+        }
+
+        td.g-table-actions-column {
+            order: 2;
+        }
+
+        td.invocation-cell-history_id {
+            display: flex;
+            flex-basis: 100%;
+            order: 3;
+        }
+
+        td.invocation-cell-create_time,
+        td.invocation-cell-state {
+            order: 4;
+        }
+    }
+
+    // the row and its details are one card
+    .invocation-table :deep(.g-table-stacked-sm tbody tr:has(+ .g-table-details-row)) {
+        margin-bottom: 0;
+        border-bottom-style: none;
+        border-bottom-left-radius: 0;
+        border-bottom-right-radius: 0;
+    }
+
+    .invocation-table :deep(.g-table-stacked-sm .g-table-details-row) {
+        border-top-style: none;
+        border-top-left-radius: 0;
+        border-top-right-radius: 0;
+
+        > td {
+            border: none;
+            text-align: left;
+        }
+    }
+}
+
+// The search opens under the filter bar, which holds its toggle, and the chips follow the search.
+@include compact-viewport {
+    // A phone held on its side is too short for a header and a pager pinned around the rows: they
+    // scroll with the rows.
+    @include short-viewport {
+        #invocations-grid {
+            height: auto !important;
+        }
+
+        .invocation-list-content {
+            overflow: visible !important;
+        }
+    }
+
+    .collapsible-search-field {
+        margin-top: 0.5rem;
+    }
+
+    .invocation-filter-chips-row {
+        order: 2;
+    }
 }
 
 // as wide as the workflow list's preview modal
