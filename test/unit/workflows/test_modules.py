@@ -23,8 +23,16 @@ from galaxy.tool_util.parameters import (
 from galaxy.tool_util.parser.output_objects import ToolOutput
 from galaxy.tool_util.unittest_utils.parameters import parameter_tool_source
 from galaxy.tool_util_models.parameters import create_job_internal_model
-from galaxy.tools.parameters import populate_state
-from galaxy.tools.parameters.basic import ParameterValueError
+from galaxy.tools.parameters import (
+    params_from_strings,
+    populate_state,
+)
+from galaxy.tools.parameters.basic import (
+    HiddenDataToolParameter,
+    HiddenToolParameter,
+    ParameterValueError,
+    TextToolParameter,
+)
 from galaxy.tools.parameters.meta import to_decoded_json
 from galaxy.tools.parameters.workflow_utils import (
     ConnectedValue,
@@ -34,6 +42,7 @@ from galaxy.tools.parameters.workflow_utils import (
 )
 from galaxy.util import (
     bunch,
+    XML,
 )
 from galaxy.workflow import modules
 from galaxy.workflow.workflow_parameter_input_definitions import split_numeric_bounds
@@ -332,6 +341,45 @@ def test_view_only_tool_module_cannot_execute():
     assert module.tool
     with pytest.raises(InternalServerError):
         module.execute(trans, mock.Mock(), mock.Mock())
+
+
+HIDDEN_PARAMETERS = [
+    pytest.param(
+        HiddenDataToolParameter, '<param name="hidden" type="hidden_data" optional="true"/>', id="hidden_data"
+    ),
+    pytest.param(HiddenToolParameter, '<param name="hidden" type="hidden" value="1"/>', id="hidden"),
+]
+
+
+@pytest.mark.parametrize("parameter_class, xml", HIDDEN_PARAMETERS)
+def test_tool_step_with_runtime_value_for_hidden_parameter_loads(parameter_class, xml):
+    # Old workflows, e.g. with cufflinks steps, stored runtime values for hidden parameters.
+    trans = MockTrans()
+    tool = __mock_tool(id="cufflinks", version="1.0")
+    tool.inputs = {
+        "hidden": parameter_class(None, XML(xml)),
+        "title": TextToolParameter(None, XML('<param name="title" type="text" value=""/>')),
+    }
+    trans.app.toolbox.tools["cufflinks"] = tool
+    step = __step(
+        type="tool",
+        tool_id="cufflinks",
+        tool_version="1.0",
+        config=None,
+        tool_inputs={"hidden": {"__class__": "RuntimeValue"}, "title": "kept"},
+    )
+
+    module = modules.module_factory.from_workflow_step(trans, step, view_only=True)
+
+    # The hidden parameter is left out, so check_and_update_state fills in its default.
+    assert module.state.inputs == {"title": "kept"}
+
+
+@pytest.mark.parametrize("parameter_class, xml", HIDDEN_PARAMETERS)
+def test_runtime_value_for_hidden_parameter_is_an_error_for_job_parameters(parameter_class, xml):
+    inputs = {"hidden": parameter_class(None, XML(xml))}
+    with pytest.raises(ParameterValueError, match="Runtime Parameter not valid"):
+        params_from_strings(inputs, {"hidden": '{"__class__": "RuntimeValue"}'}, None)
 
 
 def test_tool_version_latest_resolves_toolshed_guid():

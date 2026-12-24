@@ -10829,6 +10829,38 @@ steps:
             content = self.dataset_populator.get_history_dataset_content(history_id, hid=1)
             assert content == "1\n"
 
+    @skip_without_tool("gx_hidden_data")
+    @skip_without_tool("hidden_param")
+    def test_runtime_value_for_hidden_params_in_workflow(self):
+        def tool_step(order_index: int, tool_id: str, tool_version: str, parameter: str) -> dict[str, Any]:
+            return {
+                "id": order_index,
+                "type": "tool",
+                "tool_id": tool_id,
+                "tool_version": tool_version,
+                "tool_state": dumps({parameter: {"__class__": "RuntimeValue"}}),
+                "input_connections": {},
+                "position": {"left": 0, "top": 0},
+            }
+
+        workflow_id = self.workflow_populator.create_workflow(
+            {
+                "a_galaxy_workflow": "true",
+                "format-version": "0.1",
+                "name": "runtime values for hidden parameters",
+                "steps": {
+                    "0": tool_step(0, "gx_hidden_data", "1.0.0", "parameter"),
+                    "1": tool_step(1, "hidden_param", "0.1.0", "hidden_param"),
+                },
+            }
+        )
+        for step in self._download_workflow(workflow_id)["steps"].values():
+            assert "RuntimeValue" not in step["tool_state"]
+        with self.dataset_populator.test_history() as history_id:
+            self.workflow_populator.invoke_workflow_and_wait(workflow_id, history_id=history_id)
+            assert self.dataset_populator.get_history_dataset_content(history_id, hid=1) == "NO_DATA\n"
+            assert self.dataset_populator.get_history_dataset_content(history_id, hid=2) == "1\n"
+
     @skip_without_tool("output_filter")
     def test_optional_workflow_output(self):
         with self.dataset_populator.test_history() as history_id:

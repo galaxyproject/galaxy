@@ -25,6 +25,7 @@ from .basic import (
     DataCollectionToolParameter,
     DataToolParameter,
     DirectoryUriToolParameter,
+    ParameterValueError,
     SelectToolParameter,
     TextToolParameter,
     ToolParameter,
@@ -464,8 +465,15 @@ def params_from_strings(
             # This would resolve a lot of back and forth in the various to/from methods.
             value = safe_loads(value)
         if param:
-            # if ignore_error is true we return the value unmodified
-            value = value_from_basic(param, value, app, ignore_errors, dropped_case_values)
+            try:
+                # if ignore_error is true we return the value unmodified
+                value = value_from_basic(param, value, app, ignore_errors, dropped_case_values)
+            except ParameterValueError:
+                if not ignore_errors:
+                    raise
+                # A runtime value for a hidden parameter, e.g. in the state of an old workflow step. It can't be
+                # set at runtime, so leave it out and let check_and_update_param_values fill in the default.
+                continue
         rval[key] = value
     return rval
 
