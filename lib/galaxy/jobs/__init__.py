@@ -170,6 +170,7 @@ from galaxy.work.context import WorkRequestContext
 if TYPE_CHECKING:
     from galaxy.jobs.handler import BaseJobHandlerQueue
     from galaxy.model import HistoryDatasetAssociation
+    from galaxy.tool_util.deps.container_classes import Container
     from galaxy.tools import Tool
     from galaxy.util import (
         Element,
@@ -1125,6 +1126,9 @@ class MinimalJobWrapper(HasResourceParameters):
         self.interactivetools: list[dict[str, Any]] = []
         self.command_line: str | None = None
         self.version_command_line = None
+        # The container the job script was built for. Runners that submit jobs in a container use this
+        # one instead of resolving it again, which could give a different result.
+        self.container: Container | None = None
         self._dependency_shell_commands = None
         # Tool versioning variables
         self.version_string = ""

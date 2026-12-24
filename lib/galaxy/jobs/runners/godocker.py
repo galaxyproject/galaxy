@@ -366,7 +366,7 @@ class GodockerJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
             except Exception:
                 docker_ram = 1
             try:
-                docker_image = self._find_container(job_wrapper).container_id
+                docker_image = job_wrapper.container.container_id
                 log.debug("GoDocker runner using container %s.", docker_image)
             except Exception:
                 log.error(f"Unable to find docker_image for job {job_wrapper.job_id}, failing.")

@@ -566,7 +566,7 @@ class KubernetesJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
         Setting these variables changes the described behaviour in the job file shell script
         used to execute the tool inside the container.
         """
-        container = self._find_container(ajs.job_wrapper)
+        container = ajs.job_wrapper.container
 
         mounts = get_volume_mounts_for_job(
             ajs.job_wrapper,

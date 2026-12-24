@@ -328,7 +328,6 @@ class GoogleCloudBatchJobRunner(AsynchronousJobRunner):
         """Create a Google Cloud Batch job specification."""
         log.debug("Starting _create_batch_job_spec for job %s", job_wrapper.get_id_tag())
 
-        # Get container image from Galaxy's container finder
         container_image = self._get_container_image(ajs.job_wrapper)
         log.debug("Using container image: %s for job %s", container_image, job_wrapper.get_id_tag())
 
@@ -535,19 +534,18 @@ class GoogleCloudBatchJobRunner(AsynchronousJobRunner):
         return job
 
     def _get_container_image(self, job_wrapper):
-        """Get the container image using Galaxy's container finder.
+        """Get the image of the container resolved while preparing the job.
 
         Uses Galaxy's standard container resolution system. Tools must have
         container requirements configured for containerized execution.
 
-        The finder is passed the destination params, so a GPU tool whose default
+        Container resolution uses the destination params, so a GPU tool whose default
         container is a CPU build can be pointed at a CUDA-enabled image per-tool from
         TPV with `container_override` / `docker_container_id_override`. That is
         inherently tool-specific and cannot be decided here: `--gpus all` exposes the
         device, but only a CUDA-capable image can use it.
         """
-        # Use Galaxy's container finder system (same approach as Kubernetes runner)
-        container = self._find_container(job_wrapper)
+        container = job_wrapper.container
         if container and hasattr(container, "container_id") and container.container_id:
             log.info(
                 "Using tool-specific container: %s for job %s",
