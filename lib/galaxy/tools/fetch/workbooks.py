@@ -323,23 +323,17 @@ def _load_row_data(
     of the columns after them. Rows with no identifying column filled in are
     skipped and a row with one but no first URI is rejected, see ``read_data_rows``.
     """
-    rows: ParsedRows = []
-
     first_uri = _index_of_fist_uri_column(column_headers)
-    data_rows = read_data_rows(
+    column_names = [column.name for column in column_headers]
+    rows = read_data_rows(
         workbook,
-        max(column_indexes) + 1,
+        dict(zip(column_indexes, column_names)),
         identifying_column_indexes=_identifying_column_indexes(column_headers, column_indexes),
         required_column_index=column_indexes[first_uri],
         required_column_title=column_headers[first_uri].title,
     )
-    for row in data_rows:
-        parsed_row: ParsedRow = {}
-        for column, column_index in zip(column_headers, column_indexes):
-            # A line of a text workbook can be shorter than the header, the cells it lacks are empty.
-            parsed_row[column.name] = row[column_index] if column_index < len(row) else None
-        rows.append(parsed_row)
-    return rows
+    # A line of a text workbook can be shorter than the header, the cells it lacks are empty.
+    return [{column_name: row.get(column_name) for column_name in column_names} for row in rows]
 
 
 def _split_paired_data_if_needed(

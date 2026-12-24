@@ -9,6 +9,7 @@ from collections.abc import (
     Collection,
     Generator,
     Iterator,
+    Mapping,
 )
 from csv import (
     Dialect,
@@ -452,13 +453,17 @@ def _is_blank_row(row: tuple[Any, ...], sorted_column_indexes: list[int]) -> boo
 
 def read_data_rows(
     workbook: ReadOnlyWorkbook,
-    num_columns: int,
+    column_names_by_index: Mapping[int, str],
     *,
     identifying_column_indexes: Collection[int],
     required_column_index: int,
     required_column_title: str,
-) -> list[tuple[Any, ...]]:
-    """Return the rows below the header row that hold data, as ``iter_numbered_rows`` gives them.
+) -> list[dict[str, Any]]:
+    """Return the rows below the header row that hold data, each as its values by column name.
+
+    ``column_names_by_index`` names the columns to keep by their position counted from 0,
+    and they must include the identifying and required columns. A row shorter than a
+    column leaves that name out and an empty Excel cell is None.
 
     A row with ``required_column_index`` filled in holds data. Of the other rows, only
     the cells in ``identifying_column_indexes`` decide whether one is blank. Callers
@@ -468,14 +473,20 @@ def read_data_rows(
     filled in is rejected rather than dropped, and all such rows are reported together
     by their row number in the sheet.
     """
-    rows: list[tuple[Any, ...]] = []
+    rows: list[dict[str, Any]] = []
     incomplete_row_numbers: list[int] = []
     sorted_identifying_column_indexes = sorted(identifying_column_indexes)
-    for row_number, row in workbook.iter_numbered_rows(num_columns):
+    for row_number, row in workbook.iter_numbered_rows(max(column_names_by_index) + 1):
         if row_number == 1:  # skip column headers
             continue
         if not _is_empty_cell(row, required_column_index):
-            rows.append(row)
+            rows.append(
+                {
+                    column_name: row[column_index]
+                    for column_index, column_name in column_names_by_index.items()
+                    if column_index < len(row)
+                }
+            )
         elif not _is_blank_row(row, sorted_identifying_column_indexes):
             incomplete_row_numbers.append(row_number)
     if incomplete_row_numbers:

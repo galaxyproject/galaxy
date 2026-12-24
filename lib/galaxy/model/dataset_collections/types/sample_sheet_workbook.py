@@ -566,8 +566,6 @@ def _add_validation(column: str, data_validation: DataValidation, worksheet: Wor
 def _load_row_data(
     workbook: ReadOnlyWorkbook, payload: AnyParseWorkbook, extra_columns: list[InferredColumnMapping]
 ) -> ParsedRows:
-    rows: ParsedRows = []
-
     the_prefix_columns = prefix_columns(payload)
     column_names = [c.name for c in the_prefix_columns] + [c.name for c in payload.column_definitions]
     # Extra columns keep their own position, so a column with an unrecognized title
@@ -575,20 +573,13 @@ def _load_row_data(
     column_names_by_index = dict(enumerate(column_names))
     for extra_column in extra_columns:
         column_names_by_index[extra_column.column_index] = extra_column.parsed_column.name
-    data_rows = read_data_rows(
+    return read_data_rows(
         workbook,
-        max(column_names_by_index) + 1,
+        column_names_by_index,
         identifying_column_indexes=range(len(column_names)),
         required_column_index=0,
         required_column_title=the_prefix_columns[0].title,
     )
-    for row in data_rows:
-        parsed_row: ParsedRow = {}
-        for column_index, column_name in column_names_by_index.items():
-            if column_index < len(row):
-                parsed_row[column_name] = row[column_index]
-        rows.append(parsed_row)
-    return rows
 
 
 SAMPLE_SHEET_COLLECTION_TYPES: set[SampleSheetCollectionType] = {
