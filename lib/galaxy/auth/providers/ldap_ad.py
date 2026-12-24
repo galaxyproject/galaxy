@@ -44,6 +44,12 @@ def _get_subs(d, k, params):
     return str(d[k]).format(**params)
 
 
+def _get_search_filter(options, params):
+    # The client libraries have helpers for this too, but both are optional dependencies (see RFC 4515 for the syntax)
+    literal = str.maketrans({c: f"\\{ord(c):02x}" for c in "\\*()\0"})
+    return _get_subs(options, "search-filter", {k: str(v).translate(literal) for k, v in params.items()})
+
+
 def _parse_ldap_options(options_unparsed):
     # Tag is defined in the XML but is empty
     if not options_unparsed:
@@ -187,7 +193,7 @@ class LDAP(AuthProvider):
                 suser = conn.search_ext_s(
                     _get_subs(options, "search-base", params),
                     ldap.SCOPE_SUBTREE,
-                    _get_subs(options, "search-filter", params),
+                    _get_search_filter(options, params),
                     attributes,
                     timeout=60,
                     sizelimit=1,
@@ -369,7 +375,7 @@ class LDAP3(LDAP):
                 conn.search(
                     search_base=_get_subs(options, "search-base", params),
                     search_scope=ldap3.SUBTREE,
-                    search_filter=_get_subs(options, "search-filter", params),
+                    search_filter=_get_search_filter(options, params),
                     attributes=attributes,
                     time_limit=60,
                     size_limit=1,
