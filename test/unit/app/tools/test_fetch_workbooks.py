@@ -342,6 +342,81 @@ def test_parse_reads_text_row_after_many_empty_lines():
     assert [row["name"] for row in parsed.rows] == ["a", "z"]
 
 
+def _wide_fetch_rows() -> list[list[str | None]]:
+    """A URI column, 60 columns Galaxy does not recognize and a Name column - with notes in the columns between."""
+    unrecognized: list[str | None] = [f"note {i}" for i in range(60)]
+    blank: list[str | None] = [None] * 60
+    return [
+        ["URI", *unrecognized, "Name"],
+        ["https://example.org/a.bed", *blank, "a"],
+        [None, *unrecognized, None],
+        ["https://example.org/b.bed", *unrecognized, "b"],
+        ["https://example.org/c.bed", *blank, None],
+    ]
+
+
+def test_parse_xlsx_with_many_unrecognized_columns_between_recognized_ones():
+    parsed = parse(ParseFetchWorkbook(content=_fetch_workbook_base64(_wide_fetch_rows(), "xlsx")))
+    assert [column.type for column in parsed.columns] == ["url", "name"]
+    assert parsed.rows == [
+        {"url": "https://example.org/a.bed", "name": "a"},
+        {"url": "https://example.org/b.bed", "name": "b"},
+        {"url": "https://example.org/c.bed", "name": None},
+    ]
+
+
+def test_parse_tsv_with_many_unrecognized_columns_between_recognized_ones():
+    parsed = parse(ParseFetchWorkbook(content=_fetch_workbook_base64(_wide_fetch_rows(), "tsv")))
+    assert [column.type for column in parsed.columns] == ["url", "name"]
+    assert parsed.rows == [
+        {"url": "https://example.org/a.bed", "name": "a"},
+        {"url": "https://example.org/b.bed", "name": "b"},
+        {"url": "https://example.org/c.bed", "name": ""},
+    ]
+
+
+def test_parse_text_row_shorter_than_the_header_past_an_unrecognized_column():
+    # The short row has to come after the lines the delimiter is detected from.
+    full_rows = "".join(f"https://example.org/{i}.bed\tnote\tsample{i}\n" for i in range(40))
+    assert len(full_rows) > workbook_util.SNIFF_SAMPLE_SIZE
+    tsv = "URI\tNotes\tName\n" + full_rows + "https://example.org/short.bed\n"
+    parsed = parse(ParseFetchWorkbook(content=_text_base64(tsv)))
+    assert parsed.rows[39] == {"url": "https://example.org/39.bed", "name": "sample39"}
+    assert parsed.rows[40] == {"url": "https://example.org/short.bed", "name": None}
+
+
+def test_parse_rejects_row_with_identifier_past_many_unrecognized_columns():
+    rows = _wide_fetch_rows()
+    rows[2][-1] = "orphan"
+    with pytest.raises(RequestParameterInvalidException) as exc_info:
+        parse(ParseFetchWorkbook(content=_fetch_workbook_base64(rows, "xlsx")))
+    assert 'Row 3 has values but nothing in the "URI" column' in str(exc_info.value)
+
+
+WIDE_SHEET_COLUMNS = 400
+
+
+def test_parse_creates_no_cells_for_the_empty_positions_of_a_wide_xlsx_sheet(monkeypatch):
+    # One filled cell per row below a wide header row - reading must not fill in the rest of each row.
+    workbook = Workbook()
+    workbook.active.append(["URI", *[f"note {i}" for i in range(WIDE_SHEET_COLUMNS - 2)], "Name"])
+    for i in range(50):
+        workbook.active.append([f"https://example.org/{i}.bed"])
+    loaded: list[workbook_util.ExcelReadOnlyWorkbook] = []
+
+    def load(content: str) -> workbook_util.ExcelReadOnlyWorkbook:
+        workbook = workbook_util.load_workbook_from_base64(content)
+        assert isinstance(workbook, workbook_util.ExcelReadOnlyWorkbook)
+        loaded.append(workbook)
+        return workbook
+
+    monkeypatch.setattr("galaxy.tools.fetch.workbooks.load_workbook_from_base64", load)
+    parsed = parse(ParseFetchWorkbook(content=_xlsx_base64(workbook)))
+    assert len(parsed.rows) == 50
+    # Reading the titles looks at one cell past the last title.
+    assert len(loaded[0]._workbook.active._cells) <= WIDE_SHEET_COLUMNS + 50 + 1
+
+
 def test_parse_paired_list():
     # workbook has URI 1 and URI 2 columns - make sure they are broken out and have a paired_indicator column
     # for the rule builder.

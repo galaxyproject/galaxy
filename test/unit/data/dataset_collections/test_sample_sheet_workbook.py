@@ -9,6 +9,7 @@ from galaxy.model import (
     DatasetCollection,
     DatasetCollectionElement,
 )
+from galaxy.model.dataset_collections import workbook_util
 from galaxy.model.dataset_collections.types.sample_sheet_util import (
     SampleSheetColumnDefinitionsModel,
 )
@@ -111,6 +112,15 @@ def _write_rows(workbook: Workbook, rows: list[list], first_row: int) -> None:
     for row_index, row in enumerate(rows, start=first_row):
         for column_index, value in enumerate(row, start=1):
             workbook.active.cell(row=row_index, column=column_index).value = value
+
+
+def _workbook_base64(rows: list[list[str]], workbook_format: str) -> str:
+    """``rows``, header row first, as an xlsx or tsv workbook - an empty string is an empty cell."""
+    if workbook_format == "tsv":
+        return base64.b64encode("\n".join("\t".join(row) for row in rows).encode("utf-8")).decode("utf-8")
+    workbook = Workbook()
+    _write_rows(workbook, [[cell or None for cell in row] for row in rows], first_row=1)
+    return _xlsx_base64(workbook)
 
 
 def _generated_workbook(rows: list[list]) -> Workbook:
@@ -405,6 +415,47 @@ class TestWorkbookParsing:
         assert [column.type for column in result.extra_columns] == ["dbkey"]
         assert result.rows[0]["dbkey"] == "hg38"
         assert result.rows[0]["is control?"] is False
+
+    @pytest.mark.parametrize("workbook_format", ["xlsx", "tsv"])
+    def test_parse_extra_column_after_many_unrecognized_columns(self, workbook_format: str):
+        unrecognized = [f"note {i}" for i in range(60)]
+        blank = [""] * 60
+        rows = [
+            ["URI", "Element identifier", "replicate number", "treatment", "is control?", *unrecognized, "dbkey"],
+            ["https://example.org/s1.fastq.gz", "s1", "1", "treatment1", "false", *unrecognized, "hg38"],
+            ["", "", "", "", "", *unrecognized, ""],
+            ["https://example.org/s2.fastq.gz", "s2", "2", "none", "true", *blank, "mm10"],
+        ]
+        result = parse_workbook(_parse_payload(_workbook_base64(rows, workbook_format)))
+        assert [column.type for column in result.extra_columns] == ["dbkey"]
+        assert [(row["list_identifiers"], row["treatment"], row["dbkey"]) for row in result.rows] == [
+            ("s1", "treatment1", "hg38"),
+            ("s2", "none", "mm10"),
+        ]
+
+    def test_parse_creates_no_cells_for_the_empty_positions_of_a_wide_xlsx_sheet(self, monkeypatch):
+        width = 400
+        titles = ["URI", "Element identifier", "replicate number", "treatment", "is control?"]
+        workbook = Workbook()
+        workbook.active.append([*titles, *[f"note {i}" for i in range(width - len(titles) - 1)], "dbkey"])
+        for i in range(50):
+            workbook.active.append([f"https://example.org/s{i}.fastq.gz", f"s{i}", 1, "none", True])
+        loaded: list[workbook_util.ExcelReadOnlyWorkbook] = []
+
+        def load(content: str) -> workbook_util.ExcelReadOnlyWorkbook:
+            workbook = workbook_util.load_workbook_from_base64(content)
+            assert isinstance(workbook, workbook_util.ExcelReadOnlyWorkbook)
+            loaded.append(workbook)
+            return workbook
+
+        monkeypatch.setattr(
+            "galaxy.model.dataset_collections.types.sample_sheet_workbook.load_workbook_from_base64", load
+        )
+        result = parse_workbook(_parse_payload(_xlsx_base64(workbook)))
+        assert len(result.rows) == 50
+        assert result.rows[0]["dbkey"] is None
+        # Reading the titles looks at one cell past the last title.
+        assert len(loaded[0]._workbook.active._cells) <= width + 50 * len(titles) + 1
 
     def test_parse_from_collection(self):
         content_base64 = _unittest_file_to_base64("filled_in_workbook_from_collection.xlsx")
