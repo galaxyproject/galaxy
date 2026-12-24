@@ -1012,6 +1012,8 @@ $breakpoint-xl: 1200px;
         display: block;
         overflow-x: visible;
 
+        // What is left of the header are its controls, in a row that wraps: select all, the
+        // columns that sort, and the columns marked with `g-table-stacked-header`.
         thead {
             display: block;
             position: sticky;
@@ -1020,26 +1022,49 @@ $breakpoint-xl: 1200px;
             z-index: 9;
 
             tr {
-                display: block;
+                display: flex;
+                flex-wrap: wrap;
+                align-items: center;
+                gap: 0.25rem 0.5rem;
                 border: none;
+
+                &:has(th.g-table-select-column, th.g-table-sortable, th.g-table-stacked-header) {
+                    padding: 0.5rem 0.75rem;
+                    border-bottom: 2px solid var(--color-grey-200);
+                }
             }
 
             th {
                 display: none;
+                position: static;
+                // a flex item with a z-index would cover the menu that a header before it opens
+                z-index: auto;
+                border: none;
 
                 &.g-table-select-column {
                     display: flex;
                     align-items: center;
                     gap: 0.5rem;
-                    width: 100%;
-                    padding: 0.75rem;
-                    border-bottom: 2px solid var(--color-grey-200);
+                    width: auto;
+                    margin-right: 0.5rem;
+                    padding: 0.25rem 0;
 
                     &::after {
                         content: "Select all";
                         font-weight: 500;
                         color: inherit;
                     }
+                }
+
+                &.g-table-sortable,
+                &.g-table-stacked-header {
+                    display: block;
+                    // a column sets its width for the table layout
+                    width: auto !important;
+                    min-width: 0 !important;
+                    padding: 0.25rem 0.5rem;
+                    border-radius: 0.25rem;
+                    white-space: nowrap;
                 }
             }
         }

@@ -46,7 +46,10 @@ export interface TableField {
     sortable?: boolean;
     /** Custom CSS classes for the column */
     class?: TableClassValue;
-    /** Custom CSS classes for the header cell */
+    /**
+     * Custom CSS classes for the header cell. A stacked table shows the headers of its sortable
+     * columns only; `g-table-stacked-header` keeps another one, for a header that holds a control.
+     */
     headerClass?: string;
     /** Custom CSS classes for data cells */
     cellClass?: TableClassValue;

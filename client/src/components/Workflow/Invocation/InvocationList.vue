@@ -147,10 +147,12 @@ const listColumns: (ColumnFilterField & { sortable?: boolean })[] = [
     { key: "state", title: "State" },
 ];
 const columns = batch ? batchColumns : listColumns;
-const fields: TableField[] = columns.map(({ key, title, sortable }) => ({
+const fields: TableField[] = columns.map(({ key, title, sortable, filter }) => ({
     key,
     label: title ?? "",
     sortable,
+    // a stacked table keeps the headers that hold a column filter
+    headerClass: filter ? "g-table-stacked-header" : undefined,
     cellClass: `invocation-cell-${key}`,
 }));
 
