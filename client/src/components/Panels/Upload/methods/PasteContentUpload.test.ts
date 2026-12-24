@@ -66,6 +66,13 @@ async function ensureRowExpanded(wrapper: Wrapper<Vue>, displayIndex: number, it
     expect(wrapper.find(textareaSelector).exists()).toBe(true);
 }
 
+async function collapseRow(wrapper: Wrapper<Vue>, displayIndex: number, itemId: number) {
+    await wrapper.find(`[data-test-id="paste-content-toggle-${displayIndex}"]`).trigger("click");
+    await flushPromises();
+    await nextTick();
+    expect(wrapper.find(`#paste-content-${itemId}`).exists()).toBe(false);
+}
+
 describe("PasteContentUpload", () => {
     it("keeps expanded row details with the same item after sorting by name", async () => {
         const wrapper = await mountPaste();
@@ -76,6 +83,7 @@ describe("PasteContentUpload", () => {
         await flushPromises();
 
         await ensureRowExpanded(wrapper, 1, 1);
+        await collapseRow(wrapper, 2, 2);
 
         const marker = "paste-content-for-item-1";
         await wrapper.find("#paste-content-1").setValue(marker);
@@ -95,6 +103,7 @@ describe("PasteContentUpload", () => {
         await addDatasets(wrapper, 1);
 
         await ensureRowExpanded(wrapper, 2, 2);
+        await collapseRow(wrapper, 1, 1);
 
         const marker = "paste-content-stays-with-item-2";
         await wrapper.find("#paste-content-2").setValue(marker);
