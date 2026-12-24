@@ -102,8 +102,10 @@ class TestPhoneLayout(SeleniumTestCase):
         invocations.invocations_table.wait_for_visible()
         self._assert_center_panel_fills_screen()
 
-        # Each invocation is a card, so the columns have no headers.
-        self.wait_for_selector_absent_or_hidden("#invocations-grid thead th:not(.g-table-select-column)")
+        # Each invocation is a card. Of the column headers, those that sort or filter are left.
+        self.wait_for_selector_absent_or_hidden("#invocations-grid thead th.g-table-actions-column")
+        self.wait_for_selector_visible("#invocations-grid thead th.g-table-sortable")
+        invocations.column_filter_toggle(key="workflow_id").wait_for_visible()
 
         # The search takes no room until it is asked for.
         search = "#invocations-grid [data-description='filter text input']"
