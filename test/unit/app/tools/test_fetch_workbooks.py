@@ -332,7 +332,7 @@ def test_parse_reads_xlsx_row_far_below_the_data():
     parsed = parse(ParseFetchWorkbook(content=_xlsx_base64(workbook)))
     assert [row["name"] for row in parsed.rows] == ["a", "z"]
     # The rows between are not visited, or a single cell at the bottom of a sheet would make it slow to read.
-    numbered_rows = workbook_util.load_workbook_from_base64(_xlsx_base64(workbook)).iter_numbered_rows(2)
+    numbered_rows = workbook_util.load_workbook_from_base64(_xlsx_base64(workbook)).iter_numbered_rows([0, 1])
     assert [row_number for row_number, _ in numbered_rows] == [1, 2, 100_000]
 
 
@@ -415,6 +415,32 @@ def test_parse_creates_no_cells_for_the_empty_positions_of_a_wide_xlsx_sheet(mon
     assert len(parsed.rows) == 50
     # Reading the titles looks at one cell past the last title.
     assert len(loaded[0]._workbook.active._cells) <= WIDE_SHEET_COLUMNS + 50 + 1
+
+
+def _peak_memory_of_parsing_sparse_xlsx(num_columns: int, num_rows: int) -> int:
+    """Peak memory of parsing a sheet with recognized titles in its first and last columns and one filled cell per row."""
+    import tracemalloc
+
+    workbook = Workbook()
+    workbook.active.append(["URI", *[f"note {i}" for i in range(num_columns - 2)], "Name"])
+    for i in range(num_rows):
+        workbook.active.append([f"https://example.org/{i}.bed"])
+    payload = ParseFetchWorkbook(content=_xlsx_base64(workbook))
+    tracemalloc.start()
+    try:
+        parsed = parse(payload)
+        peak_memory = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert len(parsed.rows) == num_rows
+    return peak_memory
+
+
+def test_parse_memory_does_not_follow_the_width_of_a_mostly_empty_xlsx_sheet():
+    narrow = _peak_memory_of_parsing_sparse_xlsx(num_columns=10, num_rows=1500)
+    wide = _peak_memory_of_parsing_sparse_xlsx(num_columns=300, num_rows=1500)
+    # The wide sheet holds 290 more titles and nothing else. Rows as wide as the sheet made this about 3.
+    assert wide / narrow < 1.5
 
 
 def test_parse_paired_list():
