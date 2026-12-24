@@ -70,13 +70,30 @@ const { showPanels } = usePanels();
 const historyPanel = ref(null);
 
 // On a compact viewport the side panels cover the center panel instead of sitting next to it.
-const { isCompact, activityStore } = useCompactShell(() => onShow(false));
+const { isCompact, activityStore } = useCompactShell(closeCompactPanels);
 const isHistoryPanelShown = computed(() => historyPanel.value?.show ?? false);
+
+function closeDockedChat() {
+    if (isRightPanelOpen.value) {
+        chatStore.hideChat();
+    }
+}
+
+function closeCompactPanels(fromPath) {
+    onShow(false);
+    // Docking the center chat leaves its route to show the docked chat: that one stays.
+    if (!fromPath?.startsWith("/galaxyai")) {
+        closeDockedChat();
+    }
+}
 
 function toggleCompactHistory() {
     const open = !isHistoryPanelShown.value;
-    if (open && activityStore.isSideBarOpen) {
-        activityStore.closeSideBar();
+    if (open) {
+        if (activityStore.isSideBarOpen) {
+            activityStore.closeSideBar();
+        }
+        closeDockedChat();
     }
     onShow(open);
 }
@@ -87,9 +104,31 @@ watch(
     (open) => {
         if (open && isCompact.value) {
             onShow(false);
+            closeDockedChat();
         }
     },
 );
+watch(isRightPanelOpen, (open) => {
+    if (open && isCompact.value) {
+        if (activityStore.isSideBarOpen) {
+            activityStore.closeSideBar();
+        }
+        onShow(false);
+    }
+});
+
+// The history panel is as the user left it when the window is wide again.
+const historyShownWhenWide = ref(true);
+watch(isHistoryPanelShown, (shown) => {
+    if (!isCompact.value) {
+        historyShownWhenWide.value = shown;
+    }
+});
+watch(isCompact, (compact) => {
+    if (!compact) {
+        onShow(historyShownWhenWide.value);
+    }
+});
 
 // methods
 function hideCenter() {

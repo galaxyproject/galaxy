@@ -1,4 +1,5 @@
-import { useMediaQuery } from "@vueuse/core";
+import { createSharedComposable, useMediaQuery } from "@vueuse/core";
+import type { Ref } from "vue";
 
 /**
  * Viewports narrower than `$breakpoint-md` (see `style/scss/_breakpoints.scss`), such as phones in
@@ -7,7 +8,13 @@ import { useMediaQuery } from "@vueuse/core";
  */
 export const COMPACT_VIEWPORT_QUERY = "(max-width: 767.98px)";
 
+// One ref for every caller. A browser reports a change to each media query list in turn and runs
+// watchers in between, so a ref per caller would have some callers act on the new viewport while
+// others, the stores among them, still answer for the old one.
+let useCompactQuery: (() => Ref<boolean>) | undefined;
+
 export function useCompactViewport() {
-    const isCompact = useMediaQuery(COMPACT_VIEWPORT_QUERY);
+    useCompactQuery ??= createSharedComposable(() => useMediaQuery(COMPACT_VIEWPORT_QUERY));
+    const isCompact = useCompactQuery();
     return { isCompact };
 }

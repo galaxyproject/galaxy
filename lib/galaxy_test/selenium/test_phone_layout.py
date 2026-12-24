@@ -39,6 +39,13 @@ const box = element.getBoundingClientRect();
 return element.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
 """
 
+# The side panel a wide window opens with, as local storage has it for each user of this browser.
+REMEMBERED_SIDE_PANEL_JS = """
+return Object.keys(localStorage)
+    .filter((key) => key.startsWith("activity-store-current-side-bar-default-"))
+    .map((key) => localStorage.getItem(key));
+"""
+
 
 class TestPhoneLayout(SeleniumTestCase):
     mobile_viewport = True
@@ -66,6 +73,23 @@ class TestPhoneLayout(SeleniumTestCase):
         self.display_dataset(2)
         history_panel._.wait_for_absent_or_hidden()
         self._assert_center_panel_fills_screen()
+
+        # The panels that opened and closed here are not what a wide window remembers.
+        assert "closed" not in self.execute_script(REMEMBERED_SIDE_PANEL_JS)
+
+    @selenium_test
+    def test_history_item_opened_again(self):
+        self.dataset_populator.new_dataset(self.current_history_id(), content="1\t2\n", name="phone again", wait=True)
+        self.home()
+        history_panel = self.components.history_panel
+
+        # The second round asks for the page that is already showing, which uncovers it all the same.
+        for _ in range(2):
+            history_panel.compact_toggle.wait_for_and_click()
+            self.history_panel_wait_for_hid_ok(1)
+            self.history_panel_item_component(hid=1).edit_button.wait_for_and_click()
+            history_panel._.wait_for_absent_or_hidden()
+            self.components.edit_dataset_attributes._.wait_for_visible()
 
     @selenium_test
     def test_history_search_behind_toggle(self):
