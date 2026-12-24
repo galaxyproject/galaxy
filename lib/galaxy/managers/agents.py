@@ -1,23 +1,47 @@
 """Agent service layer for AI agent management."""
 
 import logging
+import math
 from functools import partial
 from typing import (
     Any,
 )
 
 import anyio
+from pydantic_ai.exceptions import ModelHTTPError
 
 from galaxy.agents import GalaxyAgentDependencies
+from galaxy.agents.base import (
+    AgentResponse as AgentResult,
+    BaseGalaxyAgent,
+)
 from galaxy.agents.registry import AgentRegistry
 from galaxy.agents.router import QueryRouterAgent
 from galaxy.config import GalaxyAppConfiguration
+from galaxy.exceptions import TooManyRequestsException
 from galaxy.managers.jobs import JobManager
 from galaxy.model import User
 from galaxy.schema.agents import AgentResponse
 from galaxy.work.context import SessionRequestContext
 
 log = logging.getLogger(__name__)
+
+
+def provider_rate_limit(e: ModelHTTPError) -> TooManyRequestsException:
+    """Galaxy's 429 for an inference provider's 429, keeping the provider's Retry-After."""
+    error = TooManyRequestsException("The AI service is busy. Please try again in a minute.")
+    error.retry_after = math.ceil(e.retry_after) if e.retry_after else None
+    return error
+
+
+async def _process(agent: BaseGalaxyAgent, query: str, context: dict[str, Any]) -> AgentResult:
+    try:
+        return await agent.process(query, context)
+    except ModelHTTPError as e:
+        if e.status_code != 429:
+            raise
+        log.warning(f"Inference provider rate-limited agent {agent.agent_type}: {e}")
+        raise provider_rate_limit(e) from e
 
 
 class AgentService:
@@ -65,7 +89,7 @@ class AgentService:
             # Agent setup reads prompts/capabilities and initializes provider
             # clients. Only inference belongs on the event loop.
             agent = await anyio.to_thread.run_sync(partial(self.registry.get_agent, agent_type, deps))
-            response = await agent.process(query, context)
+            response = await _process(agent, query, context)
 
             return AgentResponse(
                 content=response.content,
@@ -80,7 +104,7 @@ class AgentService:
             log.warning(f"Unknown agent type {agent_type}, falling back to router: {e}")
             # Fallback to router for unknown agents - it handles general queries
             router = await anyio.to_thread.run_sync(partial(QueryRouterAgent, deps))
-            response = await router.process(query, context)
+            response = await _process(router, query, context)
             metadata = response.metadata.copy()
             metadata["fallback"] = True
             metadata["original_agent_type"] = agent_type
