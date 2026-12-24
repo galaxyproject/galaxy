@@ -156,8 +156,10 @@ function resolvePath(path: RouteLocationRaw): string {
             }
         }
 
+        // the buttons keep their height next to a title of two lines
         :slotted(*) {
             flex-shrink: 0;
+            align-self: center;
         }
     }
 }

@@ -1,6 +1,7 @@
 """The layout on a phone-sized screen, where the side panels cover the center panel."""
 
 from galaxy.selenium.driver_factory import MOBILE_WINDOW_WIDTH
+from galaxy_test.base.workflow_fixtures import WORKFLOW_RENAME_ON_INPUT
 from .framework import (
     selenium_test,
     SeleniumTestCase,
@@ -90,6 +91,25 @@ class TestPhoneLayout(SeleniumTestCase):
             self.history_panel_item_component(hid=1).edit_button.wait_for_and_click()
             history_panel._.wait_for_absent_or_hidden()
             self.components.edit_dataset_attributes._.wait_for_visible()
+
+    @selenium_test
+    def test_invocation_list(self):
+        self.workflow_populator.run_workflow(
+            WORKFLOW_RENAME_ON_INPUT, history_id=self.current_history_id(), assert_ok=True, wait=True
+        )
+        self.get("workflows/invocations")
+        invocations = self.components.invocations
+        invocations.invocations_table.wait_for_visible()
+        self._assert_center_panel_fills_screen()
+
+        # Each invocation is a card, so the columns have no headers.
+        self.wait_for_selector_absent_or_hidden("#invocations-grid thead th:not(.g-table-select-column)")
+
+        # The search takes no room until it is asked for.
+        search = "#invocations-grid [data-description='filter text input']"
+        self.wait_for_selector_absent_or_hidden(search)
+        self.wait_for_and_click_selector("#invocations-grid [data-description='toggle search']")
+        self.wait_for_selector_visible(search)
 
     @selenium_test
     def test_history_search_behind_toggle(self):
