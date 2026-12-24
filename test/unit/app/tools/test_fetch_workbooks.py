@@ -227,6 +227,43 @@ def test_parse_skips_blank_lines_in_text_workbook(blank_line: str):
     assert [row["name"] for row in parsed.rows] == ["a", "b"]
 
 
+@pytest.mark.parametrize("blank_line", ["", "\n"])
+@pytest.mark.parametrize(
+    "short_line",
+    ["https://example.org/x_1.fastq.gz", "https://example.org/x_1.fastq.gz\thttps://example.org/x_2.fastq.gz"],
+)
+def test_parse_paired_text_workbook_reads_line_shorter_than_header(blank_line: str, short_line: str):
+    # The pairs fill the sample the delimiter is detected from, so the short line cannot upset that.
+    tsv = "URI 1 (Forward)\tURI 2 (Reverse)\tList Identifier\tMD5 Sum 1 (Forward)\tMD5 Sum 2 (Reverse)\n"
+    tsv += "".join(
+        f"https://example.org/{i}_1.fastq.gz\thttps://example.org/{i}_2.fastq.gz\tsample{i}\t{i:032x}\t{i:032x}\n"
+        for i in range(40)
+    )
+    tsv += f"{blank_line}{short_line}\n"
+    parsed = parse(ParseFetchWorkbook(content=_text_base64(tsv)))
+    assert len(parsed.rows) == 82
+    assert parsed.rows[1]["hash_md5"] == f"{0:032x}"
+    short_cells = short_line.split("\t")
+    reverse_url = short_cells[1] if len(short_cells) > 1 else None
+    # A pair with no identifier is named after what its two links share.
+    identifier = "x" if reverse_url else None
+    # Every row holds every column, as the rule builder expects - the cells the line lacks are None.
+    assert parsed.rows[-2:] == [
+        {"url": short_cells[0], "paired_identifier": "1", "list_identifiers": identifier, "hash_md5": None},
+        {"url": reverse_url, "paired_identifier": "2", "list_identifiers": identifier, "hash_md5": None},
+    ]
+
+
+@pytest.mark.parametrize("blank_line", ["", "\n"])
+def test_parse_text_workbook_reads_line_shorter_than_header(blank_line: str):
+    tsv = "URI\tList Identifier\tGenome\n"
+    tsv += "".join(f"https://example.org/{i}.fastq.gz\tsample{i}\thg38\n" for i in range(40))
+    tsv += f"{blank_line}https://example.org/x.fastq.gz\n"
+    parsed = parse(ParseFetchWorkbook(content=_text_base64(tsv)))
+    assert len(parsed.rows) == 41
+    assert parsed.rows[-1] == {"url": "https://example.org/x.fastq.gz", "list_identifiers": None, "dbkey": None}
+
+
 @pytest.mark.parametrize("workbook_format", ["xlsx", "tsv"])
 @pytest.mark.parametrize("identifying_column_title", ["List Identifier", "Name"])
 def test_parse_rejects_row_with_values_but_no_uri(workbook_format: str, identifying_column_title: str):

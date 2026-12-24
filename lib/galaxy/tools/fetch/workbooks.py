@@ -336,8 +336,8 @@ def _load_row_data(
     for row in data_rows:
         parsed_row: ParsedRow = {}
         for column, column_index in zip(column_headers, column_indexes):
-            if column_index < len(row):
-                parsed_row[column.name] = row[column_index]
+            # A line of a text workbook can be shorter than the header, the cells it lacks are empty.
+            parsed_row[column.name] = row[column_index] if column_index < len(row) else None
         rows.append(parsed_row)
     return rows
 
