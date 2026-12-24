@@ -5,6 +5,7 @@ import { useDebounceFn, watchImmediate } from "@vueuse/core";
 import { computed, type Ref, ref } from "vue";
 
 import { useHashedUserId } from "@/composables/hashedUserIdFromUserStore";
+import { usePanelState } from "@/composables/usePanelState";
 import { useUserLocalStorage } from "@/composables/userLocalStorage";
 import { ensureDefined } from "@/utils/assertions";
 
@@ -38,7 +39,7 @@ export const useActivityStore = defineScopedStore("activityStore", (scope) => {
         specialPanelActivityIds.value = new Set(ids);
     }
 
-    const toggledSideBar = useUserLocalStorage(`activity-store-current-side-bar-${scope}`, "tools");
+    const toggledSideBar = usePanelState<string>(`activity-store-current-side-bar-${scope}`, "tools", "closed");
     const sidePanelWidth = useUserLocalStorage(`activity-store-side-panel-width-${scope}`, 300);
 
     function toggleSideBar(currentOpen = "") {
