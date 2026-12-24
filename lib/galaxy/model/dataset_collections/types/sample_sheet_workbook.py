@@ -6,6 +6,7 @@ from typing import (
     Literal,
     Protocol,
     TYPE_CHECKING,
+    TypeGuard,
     Union,
 )
 
@@ -255,7 +256,7 @@ def _is_text_column(column_definition: SampleSheetColumnDefinitionModel) -> bool
     return column_definition.type not in _TYPED_COLUMN_TYPES
 
 
-def _is_cell_of_column_type(value: Any, column_type: str) -> bool:
+def _is_cell_of_column_type(value: Any, column_type: str) -> TypeGuard[int | float | bool]:
     """Whether an Excel file stored ``value`` as a number for a number column or a boolean for a boolean column."""
     if isinstance(value, bool):
         return column_type == "boolean"
