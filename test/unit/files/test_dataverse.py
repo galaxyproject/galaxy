@@ -38,6 +38,11 @@ def test_build_title_search_query(query, expected):
     assert build_title_search_query(query) == expected
 
 
+def _add_file_reply(*data_files: dict) -> dict:
+    """The reply of Dataverse's add-file call, listing the files it stored."""
+    return {"status": "OK", "data": {"files": [{"label": f["filename"], "dataFile": f} for f in data_files]}}
+
+
 def _uploaded_filename(request) -> str:
     match = re.search(rb'filename="([^"]*)"', request.body)
     assert match, "the upload request has no file name"
@@ -54,7 +59,7 @@ def _uploaded_filename(request) -> str:
 )
 @responses.activate
 def test_upload_replaces_characters_dataverse_refuses_in_file_names(filename, uploaded_as):
-    upload = responses.post(ADD_FILE_URL, json={"status": "OK"})
+    upload = responses.post(ADD_FILE_URL, json=_add_file_reply({"id": 42, "filename": uploaded_as}))
     file_sources = configured_file_sources(FILE_SOURCES_CONF)
 
     write_from(file_sources, f"dataverse://test_dataverse/{DATASET_PID}/{filename}", "content")
@@ -74,3 +79,55 @@ def test_upload_refused_by_dataverse_names_the_file():
         f"Could not add file 'reads.fastq' to dataset {DATASET_PID}. "
         f"Request to {ADD_FILE_URL} failed with status code 400: Failed to add file to dataset."
     )
+
+
+@pytest.mark.parametrize(
+    "stored_file, written_path",
+    [
+        ({"id": 42, "persistentId": f"{DATASET_PID}/NVM5RY"}, f"/{DATASET_PID}/NVM5RY"),
+        ({"id": 42, "persistentId": ""}, f"/{DATASET_PID}/id:42"),
+    ],
+)
+@responses.activate
+def test_upload_returns_the_path_of_the_stored_file(stored_file, written_path):
+    # Dataverse can't find files by name, and renames a file whose name is taken.
+    responses.post(ADD_FILE_URL, json=_add_file_reply({**stored_file, "filename": "history-1.tar.gz"}))
+    file_sources = configured_file_sources(FILE_SOURCES_CONF)
+
+    path = write_from(file_sources, f"dataverse://test_dataverse/{DATASET_PID}/history.tar.gz", "content")
+
+    assert path == written_path
+
+
+@pytest.mark.parametrize("member_count", [1, 2])
+@responses.activate
+def test_upload_of_unpacked_zip_archive_returns_the_archive_path(member_count):
+    # Dataverse unpacks zip archives; reading the archive's name back downloads the whole dataset as a zip.
+    members = [{"id": i, "persistentId": f"{DATASET_PID}/FILE{i}", "filename": f"{i}.txt"} for i in range(member_count)]
+    responses.post(ADD_FILE_URL, json=_add_file_reply(*members))
+    file_sources = configured_file_sources(FILE_SOURCES_CONF)
+
+    path = write_from(file_sources, f"dataverse://test_dataverse/{DATASET_PID}/history.rocrate.zip", "content")
+
+    assert path == f"/{DATASET_PID}/history.rocrate.zip"
+
+
+@responses.activate
+def test_upload_of_zip_archive_stored_as_is_returns_the_path_of_the_stored_file():
+    stored_archive = {"id": 42, "persistentId": f"{DATASET_PID}/NVM5RY", "filename": "history.rocrate.zip"}
+    responses.post(ADD_FILE_URL, json=_add_file_reply(stored_archive))
+    file_sources = configured_file_sources(FILE_SOURCES_CONF)
+
+    path = write_from(file_sources, f"dataverse://test_dataverse/{DATASET_PID}/history.rocrate.zip", "content")
+
+    assert path == f"/{DATASET_PID}/NVM5RY"
+
+
+@responses.activate
+def test_upload_with_reply_listing_no_files_returns_the_target_path():
+    responses.post(ADD_FILE_URL, json={"status": "OK"})
+    file_sources = configured_file_sources(FILE_SOURCES_CONF)
+
+    path = write_from(file_sources, f"dataverse://test_dataverse/{DATASET_PID}/history.tar.gz", "content")
+
+    assert path == f"/{DATASET_PID}/history.tar.gz"
