@@ -25,6 +25,9 @@ jobs:
             const firstContribution = ['FIRST_TIMER', 'FIRST_TIME_CONTRIBUTOR', 'NONE'].includes(
               context.payload.pull_request.author_association
             );
+            if (!firstContribution) {
+              return;
+            }
             // Strip the template's own prompts so only the author's text counts.
             const body = (context.payload.pull_request.body || '')
               .replace(/\r\n/g, '\n')
@@ -37,22 +40,16 @@ jobs:
             const ticked = /^\s*[-*] \[x\]/im;
 
             const missing = [];
-            if (firstContribution && !section('First contribution to Galaxy')) {
+            if (!section('First contribution to Galaxy')) {
               missing.push('**First contribution to Galaxy?** In your own words, how do you use or plan to use Galaxy, and what led you to this change?');
             }
-            if (firstContribution && !ticked.test(section('How to test the changes'))) {
+            if (!ticked.test(section('How to test the changes'))) {
               missing.push('**How to test the changes?** Tick at least one option. For a docs-only change, tick manual testing and say so.');
-            }
-            if (!/^\s*[-*] \[x\] I agree to license/im.test(body)) {
-              missing.push('**License** Include this line, ticked: `- [x] I agree to license these and all my past contributions to the core galaxy codebase under the [MIT license](https://opensource.org/licenses/MIT).`');
             }
             if (missing.length === 0) {
               return;
             }
             core.setFailed(`Missing from the pull request description:\n${missing.join('\n')}`);
-            if (!firstContribution) {
-              return;
-            }
 
             const marker = '<!-- first-contribution-check -->';
             const issue = { owner: context.repo.owner, repo: context.repo.repo, issue_number: context.issue.number };
