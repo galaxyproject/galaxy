@@ -79,7 +79,7 @@ dependencies = [
     "pulsar-galaxy-lib>=0.16.4",
     "pycryptodome",
     "pydantic[email]>=2.7.4",  # https://github.com/pydantic/pydantic/pull/9639
-    "pydantic-ai>=1.56.0",  # https://github.com/pydantic/pydantic-ai/security/advisories/GHSA-2jrp-274c-jhv3
+    "pydantic-ai>=2.80.0",  # https://github.com/pydantic/pydantic-ai/security/advisories/GHSA-hhg5-78fg-8wp7
     "pydantic-extra-types",
     "pydicom",
     "PyJWT",

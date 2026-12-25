@@ -245,7 +245,7 @@ class Test_LimitedOffsetDataProvider(Test_FilteredDataProvider):
             # self.assertCounters(provider, read, valid, returned)
 
         result_data = self.parses_default_content_as()
-        test_data = [
+        test_data: list[tuple[int, int, list[str], int, int, int]] = [
             (0, 0, [], 0, 0, 0),
             (1, 0, result_data[:1], 1, 1, 1),
             (2, 0, result_data[:2], 2, 2, 2),
