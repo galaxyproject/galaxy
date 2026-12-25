@@ -26,7 +26,9 @@ KEYCLOAK_ADMIN_USERNAME = "admin"
 KEYCLOAK_ADMIN_PASSWORD = "admin"
 KEYCLOAK_TEST_USERNAME = "gxyuser"
 KEYCLOAK_TEST_PASSWORD = "gxypass"
-KEYCLOAK_HOST_PORT = 9443
+# Outside the 8000-10000 range Galaxy test servers pick their ports from (see
+# galaxy_test.driver.driver_util) and below the kernel's ephemeral port range.
+KEYCLOAK_HOST_PORT = 19443
 KEYCLOAK_URL = f"https://localhost:{KEYCLOAK_HOST_PORT}/realms/gxyrealm"
 
 
