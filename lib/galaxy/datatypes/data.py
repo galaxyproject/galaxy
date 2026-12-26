@@ -47,7 +47,10 @@ from galaxy.datatypes.sniff import (
     build_sniff_from_prefix,
     FilePrefix,
 )
-from galaxy.exceptions import ObjectNotFound
+from galaxy.exceptions import (
+    InternalServerError,
+    ObjectNotFound,
+)
 from galaxy.objectstore import ObjectStoreAuth
 from galaxy.util import (
     compression_utils,
@@ -408,13 +411,13 @@ class Data(metaclass=DataMeta):
         except OSError:
             error = True
             log.exception("Unable to add composite parent %s to temporary library download archive", data_filename)
-            msg = "Unable to create archive for download, please report this error"
+            msg = "Unable to create archive for download"
             messagetype = "error"
         return error, msg, messagetype
 
     def _archive_composite_dataset(
         self, trans: "GalaxyWebTransaction", data: DatasetHasHidProtocol, headers: Headers, do_action: str = "zip"
-    ) -> tuple[ZipstreamWrapper | str, Headers]:
+    ) -> tuple[ZipstreamWrapper, Headers]:
         # save a composite object into a compressed archive for downloading
         assert data.name
         outfname = data.name[0:150]
@@ -436,20 +439,18 @@ class Data(metaclass=DataMeta):
             display_name = f"{display_name}_{ext}"
 
         error, msg = self._archive_main_file(archive, display_name, path)[:2]
-        if not error:
-            # Add any child files to the archive,
-            for fpath, rpath in self.__archive_extra_files_path(extra_files_path=efp):
-                try:
-                    archive.write(fpath, rpath)
-                except OSError:
-                    error = True
-                    log.exception("Unable to add %s to temporary library download archive", rpath)
-                    msg = "Unable to create archive for download, please report this error"
-                    continue
-        if not error:
-            headers.update(archive.get_headers())
-            return archive, headers
-        return trans.show_error_message(msg), headers
+        if error:
+            raise InternalServerError(msg, type="error")
+        try:
+            # Add any child files to the archive while it streams: listing a
+            # large extra files directory can outlast a proxy's read timeout.
+            # With mod_zip they are listed here, so a missing file fails now.
+            archive.write_deferred(self.__archive_extra_files_path(extra_files_path=efp))
+        except OSError:
+            log.exception("Unable to add extra files of %s to download archive", efp)
+            raise InternalServerError("Unable to create archive for download", type="error")
+        headers.update(archive.get_headers())
+        return archive, headers
 
     def __archive_extra_files_path(self, extra_files_path: str) -> Generator[tuple[str, str], None, None]:
         """Yield filepaths and relative filepaths for files in extra_files_path"""
