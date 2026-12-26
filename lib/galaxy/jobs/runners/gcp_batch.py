@@ -22,22 +22,31 @@ from galaxy.jobs.runners import (
     AsynchronousJobState,
 )
 from galaxy.jobs.runners.util.gcp_batch import (
+    ATTACHED_GPU_ACCELERATORS,
+    bundled_gpu_type,
+    check_flex_start_duration,
+    check_gpu_count,
+    check_gpu_machine_type,
     compute_gpu_machine_type,
     compute_machine_type,
     CONTAINER_SCRIPT_TEMPLATE,
     convert_cpu_to_milli,
     convert_memory_to_mib,
     DEFAULT_CVMFS_DOCKER_VOLUME,
+    DEFAULT_GPU_TYPE,
     DEFAULT_MAX_RUN_DURATION,
     DEFAULT_MEMORY_MIB,
     DEFAULT_NFS_MOUNT_PATH,
     DEFAULT_NFS_PATH,
+    DEFAULT_PROVISIONING_MODEL,
     DIRECT_SCRIPT_TEMPLATE,
     gpu_count_for_machine_type,
     parse_docker_volumes_param,
     parse_volumes_param,
     resolve_gpu_count,
+    resolve_gpu_type,
     resolve_max_run_duration,
+    resolve_provisioning_model,
     sanitize_label_value,
 )
 from galaxy.util import string_as_bool
@@ -72,16 +81,21 @@ RUNNER_PARAM_SPECS: dict[str, dict[str, Any]] = {
     # Compute resource configuration (defaults - will be overridden by job requirements)
     "vcpu": dict(map=float, default=1.0),
     "memory_mib": dict(map=int, default=DEFAULT_MEMORY_MIB),
-    # Number of NVIDIA L4 GPUs to attach (0 = none). GPU jobs run on the G2
-    # machine family, which bundles L4 GPUs with fixed vCPU/memory shapes.
+    # Number of NVIDIA GPUs to attach (0 = none), of the type set by gpu_type.
     # Mapped with resolve_gpu_count so a fractional TPV request (gpus: 0.25, "a share
     # of a GPU") rounds up to a whole device instead of raising, as int() would.
     "gpus": dict(map=resolve_gpu_count, default=0),
+    # Type of GPU given to jobs that request one: t4, l4 or a100. It does not by itself
+    # give a job a GPU; gpus does.
+    "gpu_type": dict(map=resolve_gpu_type, default=DEFAULT_GPU_TYPE),
     # Whether GCP Batch installs the NVIDIA GPU drivers at boot. Set false when the
-    # (custom) VM image already has the L4 drivers baked in to skip the boot-time install.
+    # (custom) VM image already has the drivers baked in to skip the boot-time install.
     # Mapped with string_as_bool, not bool: config and destination values arrive as
     # strings, and bool("false") is True.
     "install_gpu_drivers": dict(map=string_as_bool, default=True),
+    # How Compute Engine provisions the VMs: standard, spot or flex_start. flex_start only
+    # applies to jobs with GPUs; other jobs get standard VMs.
+    "provisioning_model": dict(map=resolve_provisioning_model, default=DEFAULT_PROVISIONING_MODEL),
     # Job-specific resource requests (same as Kubernetes runner)
     "requests_cpu": dict(map=str, default=None),
     "requests_memory": dict(map=str, default=None),
@@ -280,7 +294,9 @@ class GoogleCloudBatchJobRunner(AsynchronousJobRunner):
             "vcpu",
             "memory_mib",
             "gpus",
+            "gpu_type",
             "install_gpu_drivers",
+            "provisioning_model",
             "use_container",
             "galaxy_user_id",
             "galaxy_group_id",
@@ -328,12 +344,36 @@ class GoogleCloudBatchJobRunner(AsynchronousJobRunner):
         # be started with --gpus when a GPU was requested, and the same resolved count
         # selects the machine type below. Resolving it once keeps the two in agreement.
         gpus = self._get_gpus(params, job_wrapper.get_resource_parameters())
-        # An explicitly configured G2 machine type carries L4 GPUs whether or not the
+        # An explicitly configured G2 or A2 machine type carries GPUs whether or not the
         # job asked for any, and the container must still be started with --gpus for
         # the tool to see them. Without this a destination with machine_type:
         # g2-standard-4 and no gpus would provision the GPU VM but run blind to it.
         if not gpus:
             gpus = gpu_count_for_machine_type(params.get("machine_type"))
+
+        # Select the machine before building the script: a GPU shape can have fewer vCPUs
+        # than requested, and GALAXY_SLOTS has to reflect what the job actually gets.
+        accelerator = None
+        if gpus:
+            # May raise ValueError if the GPU type / count / mem cannot be satisfied;
+            # queue_job fails the job with that message.
+            machine_type, cpu_milli, accelerator = self._select_gpu_machine(
+                job_wrapper, params, gpus, cpu_milli, memory_mib
+            )
+        else:
+            machine_type = compute_machine_type(cpu_milli, memory_mib)
+        log.debug(
+            "Selected machine type %s for job %s (%d GPU(s), %d mCPU, %d MiB)",
+            machine_type,
+            job_wrapper.get_id_tag(),
+            gpus,
+            cpu_milli,
+            memory_mib,
+        )
+
+        provisioning_model = self._get_provisioning_model(params, gpus)
+        if provisioning_model == "flex_start":
+            check_flex_start_duration(max_run_duration)
 
         # Create the execution script based on whether we use containers or not
         if params.get("use_container", True):
@@ -431,46 +471,19 @@ class GoogleCloudBatchJobRunner(AsynchronousJobRunner):
         instance_template = batch_v1.AllocationPolicy.InstancePolicyOrTemplate()
         instance_policy = batch_v1.AllocationPolicy.InstancePolicy()
 
-        # L4 GPUs live on the G2 machine family, so a GPU job (gpus resolved above,
-        # which is nonzero whenever a G2 machine type is configured) either honors an
-        # explicitly configured g2 machine type or selects the smallest g2 shape
-        # satisfying the requested GPU count, cores and memory.
-        configured_machine_type = params.get("machine_type")
-        is_gpu_machine_type = bool(configured_machine_type) and configured_machine_type.startswith("g2-")
-
+        instance_policy.machine_type = machine_type
+        if accelerator:
+            instance_policy.accelerators = [accelerator]
+        if provisioning_model == "spot":
+            instance_policy.provisioning_model = batch_v1.AllocationPolicy.ProvisioningModel.SPOT  # type: ignore[assignment]
+        elif provisioning_model == "flex_start":
+            instance_policy.provisioning_model = batch_v1.AllocationPolicy.ProvisioningModel.FLEX_START  # type: ignore[assignment]
+            # Flex-start VMs cannot consume reservations, and Batch requires saying so.
+            instance_policy.reservation = "NO_RESERVATION"
         if gpus:
-            if is_gpu_machine_type:
-                machine_type = configured_machine_type
-            else:
-                # May raise ValueError if the GPU count / cores / mem cannot be
-                # satisfied; queue_job fails the job with that message.
-                machine_type = compute_gpu_machine_type(gpus, cpu_milli, memory_mib)
-            # For the G2 family the L4 GPUs are bundled with the machine type, so no
-            # accelerators block is set; only the driver install flag is required.
             # Batch installs the drivers at boot unless the VM image already has them.
             # Destination params bypass the runner param spec mapping, so parse here too.
-            install_gpu_drivers = string_as_bool(params.get("install_gpu_drivers", True))
-            instance_template.install_gpu_drivers = install_gpu_drivers
-            log.debug(
-                "Selected GPU machine type %s (install_gpu_drivers=%s) for job %s (requested: %d L4 GPU(s), %d mCPU, %d MiB)",
-                machine_type,
-                install_gpu_drivers,
-                job_wrapper.get_id_tag(),
-                gpus,
-                cpu_milli,
-                memory_mib,
-            )
-        else:
-            # Compute appropriate machine type based on resource requirements
-            machine_type = compute_machine_type(cpu_milli, memory_mib)
-            log.debug(
-                "Selected machine type %s for job %s (requested: %d mCPU, %d MiB)",
-                machine_type,
-                job_wrapper.get_id_tag(),
-                cpu_milli,
-                memory_mib,
-            )
-        instance_policy.machine_type = machine_type
+            instance_template.install_gpu_drivers = string_as_bool(params.get("install_gpu_drivers", True))
 
         # Use custom VM image if specified
         if params.get("custom_vm_image"):
@@ -643,6 +656,80 @@ class GoogleCloudBatchJobRunner(AsynchronousJobRunner):
             return resolve_gpu_count(resource_gpus)
         return resolve_gpu_count(params.get("gpus"))
 
+    def _get_provisioning_model(self, params: dict[str, Any], gpus: int) -> str:
+        """Get the provisioning model for a job that gets ``gpus`` GPUs.
+
+        Raises ValueError if the configured model is invalid.
+        """
+        # A blank destination value falls back to the runner's model, not to the default.
+        provisioning_model = resolve_provisioning_model(
+            params.get("provisioning_model") or self.runner_params["provisioning_model"]
+        )
+        # Flex-start is not offered for the N2 machines CPU jobs run on. Falling back lets
+        # an admin set it for the whole runner without breaking those jobs.
+        if provisioning_model == "flex_start" and not gpus:
+            return "standard"
+        return provisioning_model
+
+    def _select_gpu_machine(
+        self, job_wrapper, params, gpus: int, cpu_milli: int, memory_mib: int
+    ) -> tuple[str, int, batch_v1.AllocationPolicy.Accelerator | None]:
+        """Select the VM for a job that gets ``gpus`` GPUs.
+
+        Returns the machine type, the CPU allocation in milli-cores (lowered if the
+        machine has fewer vCPUs than ``cpu_milli``), and the accelerator to attach, which
+        is None when the GPUs come with the machine type.
+
+        Raises ValueError if the GPU type is invalid, or if it or the configured machine type
+        cannot satisfy the request.
+        """
+        configured_machine_type = params.get("machine_type")
+        # A blank destination value falls back to the runner's type, not to the default.
+        gpu_type = resolve_gpu_type(params.get("gpu_type") or self.runner_params["gpu_type"])
+
+        pinned_gpu_type = bundled_gpu_type(configured_machine_type)
+        if pinned_gpu_type and pinned_gpu_type != gpu_type:
+            log.warning(
+                "Job %s: machine_type %s provides %s GPUs, ignoring gpu_type %s",
+                job_wrapper.get_id_tag(),
+                configured_machine_type,
+                pinned_gpu_type,
+                gpu_type,
+            )
+            gpu_type = pinned_gpu_type
+
+        accelerator = None
+        is_pinned = pinned_gpu_type is not None
+        if accelerator_type := ATTACHED_GPU_ACCELERATORS.get(gpu_type):
+            check_gpu_count(gpu_type, gpus)
+            accelerator = batch_v1.AllocationPolicy.Accelerator(type_=accelerator_type, count=gpus)
+            is_pinned = bool(configured_machine_type) and configured_machine_type.startswith("n1-")
+
+        if is_pinned:
+            shape = check_gpu_machine_type(gpu_type, configured_machine_type, gpus, memory_mib)
+            if shape is None:
+                log.warning(
+                    "Job %s: the GPUs, vCPUs and memory of machine_type %s are not known, not checking the request",
+                    job_wrapper.get_id_tag(),
+                    configured_machine_type,
+                )
+                return configured_machine_type, cpu_milli, accelerator
+        else:
+            shape = compute_gpu_machine_type(gpu_type, gpus, cpu_milli, memory_mib)
+
+        if cpu_milli > shape.vcpus * 1000:
+            log.warning(
+                "Job %s requested %d mCPU but %s with %d %s GPU(s) has %d vCPUs, reducing the request",
+                job_wrapper.get_id_tag(),
+                cpu_milli,
+                shape.machine_type,
+                shape.gpu_count,
+                gpu_type,
+                shape.vcpus,
+            )
+            cpu_milli = shape.vcpus * 1000
+        return shape.machine_type, cpu_milli, accelerator
+
     def _create_container_execution_script(
         self, job_wrapper, ajs, params, container_image, cpu_milli, memory_mib, gpus=0
     ):
@@ -682,8 +769,8 @@ class GoogleCloudBatchJobRunner(AsynchronousJobRunner):
 
         # Expose the host GPUs to the container when the job requested any. This is the
         # analog of Singularity's --nv: without it the job runs blind to the device even
-        # on a correctly provisioned G2 VM with drivers installed. The G2 shapes bundle
-        # every GPU on the VM with the job, so "all" is the right scope.
+        # on a correctly provisioned VM with drivers installed. Every GPU on the VM belongs
+        # to the job, so "all" is the right scope.
         docker_gpu_flag = "--gpus all" if gpus else ""
 
         # Compute galaxy_slots from allocated CPU (at least 1 slot)
@@ -709,7 +796,7 @@ class GoogleCloudBatchJobRunner(AsynchronousJobRunner):
     def _create_direct_execution_script(self, job_wrapper, ajs, params, cpu_milli, memory_mib):
         """Create a script that runs the Galaxy job directly on the VM (without container).
 
-        No GPU-conditional branch is needed here: the job runs on the host, where the L4
+        No GPU-conditional branch is needed here: the job runs on the host, where the GPU
         devices are already visible once the drivers are present (installed at boot by
         Batch, or baked into a custom VM image). Only the container path needs --gpus.
         """
@@ -813,6 +900,15 @@ class GoogleCloudBatchJobRunner(AsynchronousJobRunner):
                     instance_data = {}
                     if instance.policy:
                         instance_data["policy"] = {"machine_type": instance.policy.machine_type}
+                        if instance.policy.provisioning_model:
+                            instance_data["policy"]["provisioning_model"] = instance.policy.provisioning_model.name
+                        if instance.policy.reservation:
+                            instance_data["policy"]["reservation"] = instance.policy.reservation
+                        if instance.policy.accelerators:
+                            instance_data["policy"]["accelerators"] = [
+                                {"type": accelerator.type_, "count": accelerator.count}
+                                for accelerator in instance.policy.accelerators
+                            ]
                         if instance.policy.boot_disk:
                             instance_data["policy"]["boot_disk"] = {
                                 "size_gb": instance.policy.boot_disk.size_gb,
