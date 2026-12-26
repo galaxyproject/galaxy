@@ -53,7 +53,7 @@ chronos-python==1.2.1
 pykube-ng==23.6.0
 
 # Cloud object store
-# 4.6.1 gives each thread its own Swift connection, which threads shared before (CloudVE/cloudbridge#353).
+# 4.6.1 checks each part's size when completing a direct upload, and gives each thread its own Swift connection (CloudVE/cloudbridge#353).
 cloudbridge>=4.6.1
 
 # Synnefo / Pithos+ object store client
