@@ -1387,6 +1387,8 @@ GALAXY_TEST_STORIES_DIRECTORY=database/stories ./run_tests.sh -playwright \
 open database/stories/latest/story.html
 ```
 
+``gx-dump-tour <tour.yaml>`` writes a Galaxy tour up the same way.
+
 ### Smart Component System
 
 Access UI elements through ``self.components``, a hierarchical tree that mirrors
