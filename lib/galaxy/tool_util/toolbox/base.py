@@ -605,6 +605,25 @@ class AbstractToolBox(ManagesIntegratedToolPanelMixin):
 
         return None
 
+    def get_tool_by_uuid(self, tool_uuid: UUID | str, user: Optional["User"] = None) -> ToolLike | None:
+        """Find the tool with this uuid only: a user-defined tool of ``user``, else a public dynamic tool.
+
+        Unlike ``get_tool``, a public dynamic tool that is not loaded yet is not registered,
+        so reading it cannot change which tool its id names.
+        """
+        if user:
+            unprivileged_tool = self.get_unprivileged_tool_or_none(user, tool_uuid=tool_uuid)
+            if unprivileged_tool:
+                return unprivileged_tool
+        tool_uuid = tool_uuid if isinstance(tool_uuid, UUID) else UUID(tool_uuid)
+        # One read, as a concurrent deactivation may remove the entry.
+        if (loaded_tool := self._tools_by_uuid.get(tool_uuid)) is not None:
+            return loaded_tool
+        dynamic_tool = self.app.dynamic_tool_manager.get_tool_by_uuid(tool_uuid)
+        if dynamic_tool is None or not dynamic_tool.active or not dynamic_tool.public:
+            return None
+        return self.create_dynamic_tool(dynamic_tool)
+
     def panel_views(self) -> list[ToolPanelViewModel]:
         return [v.to_model() for v in self._tool_panel_views.values()]
 
