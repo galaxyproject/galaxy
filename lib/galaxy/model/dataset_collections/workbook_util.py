@@ -12,6 +12,12 @@ from csv import (
     Sniffer,
 )
 from dataclasses import dataclass
+from datetime import (
+    date,
+    datetime,
+    time,
+    timedelta,
+)
 from io import (
     BytesIO,
     StringIO,
@@ -27,7 +33,9 @@ from openpyxl import (
     load_workbook,
     Workbook,
 )
+from openpyxl.cell.cell import Cell
 from openpyxl.styles import Font
+from openpyxl.styles.numbers import FORMAT_TEXT
 from openpyxl.worksheet.datavalidation import DataValidation
 from openpyxl.worksheet.worksheet import Worksheet
 from pydantic import BaseModel
@@ -89,6 +97,21 @@ def add_column_validation(column: str, data_validation: DataValidation, workshee
 
 def set_column_width(worksheet: Worksheet, column_index: int, width: int):
     worksheet.column_dimensions[index_to_excel_column(column_index)].width = width
+
+
+def format_column_as_text(worksheet: Worksheet, column_index: int) -> None:
+    """Have spreadsheet programs keep what is typed in this column as text.
+
+    Without it a sample named ``001`` is stored as the number 1 and ``1-2`` as a
+    date. The format is set on the column, not on its cells, so the sheet gains
+    no rows. A cell that is written or styled on its own does not take the
+    column's format and needs ``format_cell_as_text``.
+    """
+    worksheet.column_dimensions[index_to_excel_column(column_index)].number_format = FORMAT_TEXT
+
+
+def format_cell_as_text(cell: Cell) -> None:
+    cell.number_format = FORMAT_TEXT
 
 
 KnownContentTypes = Literal[
@@ -280,6 +303,56 @@ def load_workbook_from_base64(content: str) -> ReadOnlyWorkbook:
     return workbook
 
 
+# From here up ``repr`` of a float uses an exponent, which is also how Excel shows it.
+_FIRST_EXPONENT_FLOAT = 1e16
+
+
+def cell_value_to_text(value: Any) -> str | None:
+    """Return the text for a cell that is read as text, whatever type the workbook gave it.
+
+    Excel stores numbers, dates and booleans as typed values, so a sample named
+    ``1`` arrives as an integer. Text files only ever hold text. This gives both
+    the same result for the same sheet:
+
+    - an empty cell stays ``None`` and text is returned unchanged,
+    - a whole number becomes its digits (``1`` and ``1.0`` both give ``"1"``),
+      except that a float of 1e16 or more keeps its exponent (``1e+16``),
+    - other numbers use the shortest text that reads back as the same number,
+    - booleans become ``TRUE`` or ``FALSE``, as Excel shows them,
+    - dates and times read ``2026-01-15`` and ``2026-01-15 13:30:00``, with the
+      time left off a date at midnight,
+    - durations use hours, minutes and seconds (``30:00:00``), as Excel shows them.
+
+    How a number or date was formatted in the sheet is not kept, so leading
+    zeros and locale date formats cannot be restored here.
+    """
+    if value is None or isinstance(value, str):
+        return value
+    if isinstance(value, bool):
+        return "TRUE" if value else "FALSE"
+    if isinstance(value, float) and value.is_integer() and abs(value) < _FIRST_EXPONENT_FLOAT:
+        return str(int(value))
+    if isinstance(value, (int, float)):
+        return repr(value)
+    if isinstance(value, datetime):
+        if value.time() == time.min:
+            return value.date().isoformat()
+        return value.isoformat(sep=" ")
+    if isinstance(value, (date, time)):
+        return value.isoformat()
+    if isinstance(value, timedelta):
+        return _duration_to_text(value)
+    return str(value)
+
+
+def _duration_to_text(duration: timedelta) -> str:
+    sign = "-" if duration < timedelta(0) else ""
+    minutes, seconds = divmod(abs(duration).total_seconds(), 60)
+    hours, minutes = divmod(int(minutes), 60)
+    seconds_text = f"{seconds:02.0f}" if seconds.is_integer() else f"{seconds:09.6f}".rstrip("0")
+    return f"{sign}{hours}:{minutes:02d}:{seconds_text}"
+
+
 def workbook_to_bytes(workbook: "Workbook") -> BytesIO:
     output = BytesIO()
     workbook.save(output)
@@ -393,9 +466,9 @@ def read_column_header_titles(worksheet: Worksheet) -> list[str]:
     index = 1
     titles: list[str] = []
     while True:
-        value = worksheet.cell(1, index).value
-        if not value:
+        title = cell_value_to_text(worksheet.cell(1, index).value)
+        if not title:
             break
-        titles.append(value)
+        titles.append(title)
         index += 1
     return titles

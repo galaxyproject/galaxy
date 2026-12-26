@@ -1,9 +1,12 @@
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import (
+    Any,
     cast,
     Literal,
     Protocol,
     TYPE_CHECKING,
+    TypeGuard,
     Union,
 )
 
@@ -33,9 +36,12 @@ from galaxy.model.dataset_collections.workbook_util import (
     add_extra_column_help_as_new_sheet,
     add_instructions_to_sheet,
     Base64StringT,
+    cell_value_to_text,
     ContentTypeMessage,
     CsvDialectInferenceMessage,
     ExtraColumnsHelpConfiguration,
+    format_cell_as_text,
+    format_column_as_text,
     freeze_header_row,
     HasHelp,
     HelpConfiguration,
@@ -208,8 +214,7 @@ def parse_workbook(payload: ParseWorkbook) -> ParsedWorkbook:
     extra_columns, inferred_columns_log = _read_extra_column_headers(workbook, payload)
     parse_log.extend(inferred_columns_log)
     rows = _load_row_data(workbook, payload, inferred_columns_log)
-    if not workbook.typed:
-        _normalize_rows(rows, payload)
+    _match_rows_to_column_types(workbook, rows, payload)
     return ParsedWorkbook(
         rows=rows,
         extra_columns=[c.parsed_column for c in extra_columns],
@@ -217,54 +222,110 @@ def parse_workbook(payload: ParseWorkbook) -> ParsedWorkbook:
     )
 
 
-def _normalize_rows(rows: ParsedRows, payload: AnyParseWorkbook) -> None:
-    """Match column definition types to row values.
+def _match_rows_to_column_types(workbook: ReadOnlyWorkbook, rows: ParsedRows, payload: AnyParseWorkbook) -> None:
+    """Give both kinds of workbook the same row values for the same sheet.
 
-    The excel reader does not require this, it reads in typed values for both integers,
-    floats, and booleans, but the csv reader does not do any of that and so we should
-    validate all that here and normalize the expectations.
+    An Excel file holds typed cells, so the cells of its text columns are turned
+    into text. Those are the URI and element identifier columns, the extra
+    metadata columns and the ``string`` and ``element_identifier`` columns, so a
+    sample named ``1`` is the same identifier from an Excel file as from a text
+    file. The cells of ``int``, ``float`` and ``boolean`` columns are read by
+    ``_typed_column_value``. Empty cells are not made to agree: they stay ``None``
+    from an Excel file, and from a text file they are ``""``, or false in a
+    required ``boolean`` column.
 
-    This does not throw exceptions on validation errors it just fixes the types if they
-    fix cleanly. Validation errors need to be uniform across both types of workbooks and
-    this code does not apply to Excel.
+    Boolean text that is neither true nor false stays text in an Excel file, for
+    validation to report, and is false in a text file.
     """
-    column_definitions = payload.column_definitions
+    boolean_from_text = _boolean_from_excel_text if workbook.typed else _boolean_from_text_file_text
+    typed_columns = {c.name: c for c in payload.column_definitions if not _is_text_column(c)}
     for row in rows:
-        for column_definition in column_definitions:
-            column_name = column_definition.name
-            if column_name not in row:
-                continue
-            value = row[column_name]
-            if value is None and column_definition.optional:
-                continue
-            elif value is None:
-                value = ""
-            if value == "" and column_definition.optional:
-                continue
+        for column_name, value in row.items():
+            column_definition = typed_columns.get(column_name)
+            if column_definition is None:
+                row[column_name] = cell_value_to_text(value)
+            else:
+                row[column_name] = _typed_column_value(value, column_definition, boolean_from_text)
 
-            if column_definition.type == "int":
-                try:
-                    row[column_name] = int(value)
-                except ValueError:
-                    # TODO: capture this and log it.
-                    pass
-            elif column_definition.type == "float":
-                try:
-                    row[column_name] = float(value)
-                except ValueError:
-                    # TODO: capture this and log it.
-                    pass
-            elif column_definition.type == "boolean":
-                if isinstance(value, bool):
-                    continue
-                if isinstance(value, str):
-                    if column_definition.optional:
-                        row[column_name] = string_as_bool_or_none(value)
-                    else:
-                        row[column_name] = string_as_bool(value)
-                else:
-                    # TODO: capture this and log it.
-                    pass
+
+_NUMBER_COLUMN_TYPES = ("int", "float")
+_TYPED_COLUMN_TYPES = (*_NUMBER_COLUMN_TYPES, "boolean")
+
+
+def _is_text_column(column_definition: SampleSheetColumnDefinitionModel) -> bool:
+    return column_definition.type not in _TYPED_COLUMN_TYPES
+
+
+def _is_cell_of_column_type(value: Any, column_type: str) -> TypeGuard[int | float | bool]:
+    """Whether an Excel file stored ``value`` as a number for a number column or a boolean for a boolean column."""
+    # A boolean is an ``int`` to Python but not to a sample sheet.
+    if isinstance(value, bool):
+        return column_type == "boolean"
+    return column_type in _NUMBER_COLUMN_TYPES and isinstance(value, (int, float))
+
+
+def _typed_column_value(
+    value: Any,
+    column_definition: SampleSheetColumnDefinitionModel,
+    boolean_from_text: Callable[[str, bool], bool | None],
+) -> SampleSheetColumnValueT:
+    """Return the value of a cell in an ``int``, ``float`` or ``boolean`` column.
+
+    A number in a number column or a boolean in a ``boolean`` column of an Excel
+    file is returned as it is, for validation to check, except that a whole
+    float in an ``int`` column becomes an integer. Anything else is text, or is
+    turned into it, and then into the column's type: that is every cell of a
+    text file, a number stored as text in an Excel file, and a 1 or 0 in a
+    ``boolean`` column of an Excel file. Text that is not of the column's type,
+    such as a date or a boolean in a number column, is returned as text so
+    validation can report it.
+    """
+    column_type = column_definition.type
+    if column_type == "int" and isinstance(value, float) and value.is_integer():
+        # A whole number that the Excel file stored as a float, such as 3.0.
+        return int(value)
+    if _is_cell_of_column_type(value, column_type):
+        return value
+    text = cell_value_to_text(value)
+    if not text and column_definition.optional:
+        return text
+    try:
+        if column_type == "int":
+            return int(text or "")
+        elif column_type == "float":
+            return float(text or "")
+        else:
+            return boolean_from_text(text or "", column_definition.optional)
+    except ValueError:
+        # TODO: capture this and log it.
+        return text
+
+
+def _boolean_from_text_file_text(text: str, optional: bool) -> bool | None:
+    """Read a boolean cell of a text file, where any text that is not true or none is false.
+
+    It is not made to agree with ``_boolean_from_excel_text``, so that sheets which
+    load keep loading: a 1 in an optional column is false here.
+    """
+    boolean: bool | None = string_as_bool_or_none(text) if optional else string_as_bool(text)
+    return boolean
+
+
+_TRUE_TEXT = ("true", "yes", "on", "1")
+_FALSE_TEXT = ("false", "no", "off", "0")
+_NONE_TEXT = ("none", "null")
+
+
+def _boolean_from_excel_text(text: str, optional: bool) -> bool | None:
+    """Read a boolean cell of an Excel file that holds text or a number, raising ``ValueError`` for other text."""
+    normalized_text = text.strip().lower()
+    if normalized_text in _TRUE_TEXT:
+        return True
+    if normalized_text in _FALSE_TEXT:
+        return False
+    if optional and normalized_text in _NONE_TEXT:
+        return None
+    raise ValueError(f"Not a boolean: {text}")
 
 
 def _read_extra_column_headers(
@@ -283,6 +344,7 @@ def parse_workbook_for_collection(payload: ParseWorkbookForCollection) -> Parsed
     parse_log: SampleSheetParseLog = []
     parse_log.extend(parse_format_messages(workbook))
     rows = _load_row_data(workbook, payload, [])
+    _match_rows_to_column_types(workbook, rows, payload)
     return ParsedWorkbook(rows=rows, extra_columns=[], parse_log=parse_log)
 
 
@@ -354,6 +416,14 @@ def generate_workbook(payload: CreateWorkbook) -> Workbook:
             width = 20
         set_column_width(worksheet, index, width)
 
+    text_column_indexes = list(range(num_initial_columns)) + [
+        num_initial_columns + index
+        for index, column_definition in enumerate(column_definitions)
+        if _is_text_column(column_definition)
+    ]
+    for index in text_column_indexes:
+        format_column_as_text(worksheet, index)
+
     _add_prefix_column_validations(payload, worksheet)
     freeze_header_row(worksheet)
 
@@ -408,7 +478,9 @@ def generate_workbook(payload: CreateWorkbook) -> Workbook:
         for column_index, col_value in enumerate(row):
             if isinstance(col_value, ModelObjectPrefixValue):
                 col_value = col_value.element_identifier
-            worksheet.cell(row=row_index + prefix_rows_offset, column=column_index + 1, value=col_value)
+            cell = worksheet.cell(row=row_index + prefix_rows_offset, column=column_index + 1, value=col_value)
+            if column_index in text_column_indexes:
+                format_cell_as_text(cell)
 
     if prefix_column_types == "ModelObjects":
         model_object_prefix_values = cast(list[ModelObjectPrefixValue], payload.prefix_values)
@@ -555,6 +627,8 @@ def _lock_sheet_for_existing_collection(
             # advance one more for 1-based indices in format
             cell = worksheet.cell(sheet_row_prefix_index + 1, sheet_column_prefix_index + 1)
             cell.protection = Protection(locked=False)
+            if _is_text_column(column_definitions[column_prefix_index]):
+                format_cell_as_text(cell)
 
 
 def _add_validation(column: str, data_validation: DataValidation, worksheet: Worksheet):

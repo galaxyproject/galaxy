@@ -1307,6 +1307,12 @@ class BaseDatasetPopulator(BasePopulator):
         api_asserts.assert_status_code_is_ok(download_response)
         return self._get_response_to_tempfile(download_response)
 
+    def parse_fetch_workbook(self, workbook_content: bytes) -> dict[str, Any]:
+        payload = {"content": base64.b64encode(workbook_content).decode("utf-8")}
+        parse_response = self._post("tools/fetch/workbook/parse", data=payload, json=True)
+        api_asserts.assert_status_code_is_ok(parse_response)
+        return parse_response.json()
+
     def run_tool_payload(self, tool_id: str | None, inputs: dict, history_id: str, **kwds) -> dict:
         # Remove files_%d|file_data parameters from inputs dict and attach
         # as __files dictionary.

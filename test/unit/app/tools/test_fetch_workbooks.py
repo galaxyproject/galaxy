@@ -1,13 +1,22 @@
 import base64
 import os
+from datetime import (
+    datetime,
+    time,
+    timedelta,
+)
 
 import pytest
+from openpyxl import Workbook
 
 from galaxy.exceptions import RequestParameterInvalidException
 from galaxy.model.dataset_collections.auto_identifiers import FillIdentifiers
 from galaxy.model.dataset_collections.rule_target_columns import column_titles_to_headers
 from galaxy.model.dataset_collections.rule_target_models import target_models
-from galaxy.model.dataset_collections.workbook_util import read_column_header_titles
+from galaxy.model.dataset_collections.workbook_util import (
+    read_column_header_titles,
+    workbook_to_bytes,
+)
 from galaxy.tools.fetch.workbooks import (
     _infer_fetch_workbook_collection_type,
     _validate_parsed_column_headers,
@@ -352,3 +361,118 @@ def unittest_file_to_base64(filename: str) -> str:
     example_as_bytes = path.read_bytes()
     content_base64 = base64.b64encode(example_as_bytes).decode("utf-8")
     return content_base64
+
+
+# Excel cells holding numbers, dates and booleans
+
+
+def _typed_cells_workbook_base64(rows: list[list]) -> str:
+    workbook = Workbook()
+    worksheet = workbook.active
+    for row in rows:
+        worksheet.append(row)
+    return base64.b64encode(workbook_to_bytes(workbook).getvalue()).decode("utf-8")
+
+
+def _parse_typed_cells(rows: list[list]) -> ParsedFetchWorkbook:
+    return parse(ParseFetchWorkbook(content=_typed_cells_workbook_base64(rows)))
+
+
+def test_parse_tsv_numeric_list_identifiers():
+    tsv = "URI\tList Identifier\nhttps://example.org/a.fastq.gz\t1\nhttps://example.org/b.fastq.gz\t2\n"
+    parsed = parse(ParseFetchWorkbook(content=base64.b64encode(tsv.encode("utf-8")).decode("utf-8")))
+    assert [row["list_identifiers"] for row in parsed.rows] == ["1", "2"]
+
+
+@pytest.mark.parametrize(
+    "title,column,cell,text",
+    [
+        ("Name", "name", 1, "1"),
+        ("List Identifier", "list_identifiers", 1.5, "1.5"),
+        ("List Identifier", "list_identifiers", datetime(2026, 1, 15), "2026-01-15"),
+        ("List Identifier", "list_identifiers", True, "TRUE"),
+        ("Genome", "dbkey", 38, "38"),
+    ],
+)
+def test_parse_xlsx_typed_cell_is_read_as_text(title, column, cell, text):
+    parsed = _parse_typed_cells([["URI", title], ["https://example.org/a.fastq.gz", cell]])
+    assert parsed.rows == [{"url": "https://example.org/a.fastq.gz", column: text}]
+
+
+def test_parse_xlsx_numeric_identifiers_of_paired_data():
+    parsed = _parse_typed_cells(
+        [
+            ["URI 1", "URI 2", "List Identifier"],
+            ["https://example.org/1_R1.fastq.gz", "https://example.org/1_R2.fastq.gz", 1],
+        ]
+    )
+    assert [row["list_identifiers"] for row in parsed.rows] == ["1", "1"]
+
+
+def test_parse_xlsx_identifier_of_zero_is_read_with_the_rows_around_it():
+    rows = [[f"https://example.org/{name}.fastq.gz", name] for name in (1, 0, False, 2)]
+    parsed = _parse_typed_cells([["URI", "List Identifier"]] + rows)
+    assert [row["list_identifiers"] for row in parsed.rows] == ["1", "0", "FALSE", "2"]
+
+
+def test_parse_xlsx_empty_cell_stays_empty():
+    parsed = _parse_typed_cells([["URI", "List Identifier", "Genome"], ["https://example.org/a.fastq.gz", "s1", None]])
+    assert parsed.rows == [{"url": "https://example.org/a.fastq.gz", "list_identifiers": "s1", "dbkey": None}]
+
+
+def test_parse_xlsx_numeric_column_title_is_an_unrecognized_column():
+    parsed = _parse_typed_cells([["URI", 2024, "Genome"], ["https://example.org/a.fastq.gz", 5, "hg38"]])
+    assert parsed.rows == [{"url": "https://example.org/a.fastq.gz", "dbkey": "hg38"}]
+
+
+@pytest.mark.parametrize(
+    "cell,text",
+    [
+        (0, "0"),
+        (-3, "-3"),
+        (0.1, "0.1"),
+        (1e-07, "1e-07"),
+        (1e16, "1e+16"),
+        (False, "FALSE"),
+        (datetime(2026, 1, 15, 13, 30), "2026-01-15 13:30:00"),
+        (time(13, 30), "13:30:00"),
+        (timedelta(hours=1, minutes=30), "1:30:00"),
+        (timedelta(hours=30), "30:00:00"),
+        (timedelta(seconds=-5), "-0:00:05"),
+        (timedelta(seconds=1, milliseconds=500), "0:00:01.5"),
+    ],
+)
+def test_parse_xlsx_list_identifier_text(cell, text):
+    parsed = _parse_typed_cells([["URI", "List Identifier"], ["https://example.org/a.fastq.gz", cell]])
+    assert parsed.rows == [{"url": "https://example.org/a.fastq.gz", "list_identifiers": text}]
+
+
+# openpyxl writes a whole number as its digits and reads those back as an integer. Excel
+# stores a large one with an exponent and other programs with a decimal point, and both
+# are read as a float, so the stored text of the cell is set here.
+@pytest.mark.parametrize(
+    "stored_number,text",
+    [
+        ("1E+15", "1000000000000000"),
+        ("9.007199254740993E+15", "9007199254740992"),
+        ("9.999E+15", "9999000000000000"),
+        ("1.0", "1"),
+        ("-0.0", "0"),
+    ],
+)
+def test_parse_xlsx_whole_number_stored_as_a_float_has_no_decimal_point(stored_number, text):
+    workbook = Workbook()
+    worksheet = workbook.active
+    worksheet.append(["URI", "List Identifier"])
+    worksheet.append(["https://example.org/a.fastq.gz", 0])
+    worksheet.cell(2, 2)._value = stored_number
+    content = base64.b64encode(workbook_to_bytes(workbook).getvalue()).decode("utf-8")
+    parsed = parse(ParseFetchWorkbook(content=content))
+    assert parsed.rows == [{"url": "https://example.org/a.fastq.gz", "list_identifiers": text}]
+
+
+def test_generated_workbook_columns_are_formatted_as_text():
+    workbook = generate(GenerateFetchWorkbookRequest(type="collection", collection_type="list"))
+    worksheet = workbook.active
+    assert read_column_header_titles(worksheet) == ["URI", "List Identifier"]
+    assert [worksheet.column_dimensions[column].number_format for column in "AB"] == ["@", "@"]

@@ -14,6 +14,7 @@ from uuid import uuid4
 import pytest
 from jsonschema import validate
 from jsonschema.exceptions import ValidationError
+from openpyxl import Workbook
 from requests import get
 
 from galaxy.tool_util.verify.interactor import ValidToolTestDict
@@ -985,6 +986,20 @@ class TestToolsApi(ApiTestCase, TestsTools):
     def test_fetch_workbook_generate(self):
         workbook_path = self.dataset_populator.download_fetch_workbook()
         assert_file_looks_like_xlsx(workbook_path)
+
+    def test_fetch_workbook_parse_xlsx_numeric_identifiers(self):
+        workbook = Workbook()
+        worksheet = workbook.active
+        worksheet.append(["URI", "List Identifier"])
+        worksheet.append(["https://example.org/a.fastq.gz", 1])
+        worksheet.append(["https://example.org/b.fastq.gz", 2])
+        content = BytesIO()
+        workbook.save(content)
+        parsed = self.dataset_populator.parse_fetch_workbook(content.getvalue())
+        assert parsed["rows"] == [
+            {"url": "https://example.org/a.fastq.gz", "list_identifiers": "1"},
+            {"url": "https://example.org/b.fastq.gz", "list_identifiers": "2"},
+        ]
 
     @skip_without_tool("composite_output")
     def test_test_data_filepath_security(self):
