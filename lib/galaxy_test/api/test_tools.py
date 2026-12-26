@@ -3,6 +3,7 @@ import base64
 import contextlib
 import json
 import os
+import tempfile
 import zipfile
 from io import BytesIO
 from typing import (
@@ -2916,6 +2917,47 @@ class TestToolsApi(ApiTestCase, TestsTools):
         self.dataset_populator.wait_for_history(history_id, assert_ok=True)
         output_content = self.dataset_populator.get_history_dataset_content(history_id)
         assert output_content == "Hello World\n"
+
+    def test_dynamic_tool_citations_without_login(self):
+        bibtex = "@misc{dynamic, title = {Dynamic tool}}"
+        tool = {
+            **MINIMAL_TOOL,
+            "id": f"cited_tool_{uuid4().hex}",
+            "citations": [{"type": "bibtex", "content": bibtex}] * 2,
+        }
+        tool_uuid = self.dataset_populator.create_tool(tool)["uuid"]
+        with self._different_user(anon=True):
+            response = self._get(f"tools/{tool['id']}/citations", data={"tool_uuid": tool_uuid})
+        self._assert_status_code_is(response, 200)
+        assert response.json() == [{"format": "bibtex", "content": bibtex}]
+
+    def test_dynamic_tool_citations_with_invalid_uuid(self):
+        tool_uuid = self.dataset_populator.create_tool(MINIMAL_TOOL)["uuid"]
+        for invalid_uuid in ("", "not-a-uuid", [tool_uuid, tool_uuid]):
+            response = self._get("tools/minimal_tool/citations", data={"tool_uuid": invalid_uuid})
+            self._assert_status_code_is(response, 400)
+        response = self._get("tools/minimal_tool/citations?tool_uuid")
+        self._assert_status_code_is(response, 400)
+
+    def test_dynamic_tool_citations_by_uuid_not_by_id(self):
+        if os.environ.get("GALAXY_TEST_EXTERNAL"):
+            pytest.skip("Needs to write a tool file that the server can read")
+        cited_tool = {
+            **MINIMAL_TOOL,
+            "id": f"cited_tool_{uuid4().hex}",
+            "citations": [{"type": "bibtex", "content": "@misc{cited, title = {Cited tool}}"}],
+        }
+        tool_uuid = self.dataset_populator.create_tool(cited_tool)["uuid"]
+        # Another tool whose id is the uuid of the first one; such an id is only accepted from a file
+        other_citations = [{"type": "bibtex", "content": "@misc{other, title = {Other tool}}"}]
+        with tempfile.TemporaryDirectory() as tool_directory:
+            other_tool_path = os.path.join(tool_directory, "other_tool.json")
+            with open(other_tool_path, "w") as f:
+                json.dump({**MINIMAL_TOOL, "id": tool_uuid, "citations": other_citations}, f)
+            self.dataset_populator.create_tool_from_path(other_tool_path)
+        response = self._get(f"tools/{cited_tool['id']}/citations", data={"tool_uuid": tool_uuid})
+        self._assert_status_code_is(response, 200)
+        assert response.json() == [{"format": "bibtex", "content": "@misc{cited, title = {Cited tool}}"}]
 
     def test_dynamic_tool_from_path(self):
         # Create tool.

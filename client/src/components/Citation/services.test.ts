@@ -35,6 +35,17 @@ describe("Citation", () => {
             // TODO: actually test formatting here, too.
         });
 
+        it("Should request the citations of a user-defined tool by its uuid", async () => {
+            server.use(
+                http.untyped.get("/api/tools/user_tool/citations", ({ request }) => {
+                    const toolUuid = new URL(request.url).searchParams.get("tool_uuid");
+                    return HttpResponse.json(toolUuid === "user-tool-uuid" ? mockCitationResponseJson : []);
+                }),
+            );
+            const result = await getCitations("tools", "user_tool", "user-tool-uuid");
+            expect(result.citations).toHaveLength(1);
+        });
+
         it("Should separate error entries into warnings", async () => {
             const mockResponseWithErrors = [
                 ...mockCitationResponseJson,

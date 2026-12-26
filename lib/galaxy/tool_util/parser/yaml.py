@@ -1,4 +1,5 @@
 import json
+import logging
 from collections.abc import MutableMapping
 from copy import deepcopy
 from typing import (
@@ -37,6 +38,7 @@ from galaxy.tool_util_models.testing_types import (
 )
 from galaxy.tool_util_models.tool_outputs import lift_legacy_collection_structure
 from galaxy.tool_util_models.tool_source import (
+    Citation,
     HelpContent,
     JsonTestCollectionDefDict,
     XrefDict,
@@ -67,6 +69,8 @@ from .output_objects import (
 from .parameter_validators import parse_dict_validators
 from .stdio import error_on_exit_code
 from .util import is_dict
+
+log = logging.getLogger(__name__)
 
 # The parser honours more root keys than the user-defined tool schema allows
 # (``command``, ``base_command``, ``runtime_version``, ``entry_points``, ...),
@@ -417,6 +421,29 @@ class YamlToolSource(ToolSource):
 
     def parse_license(self) -> str | None:
         return self.root_dict.get("license")
+
+    def parse_citations(self) -> list[Citation]:
+        citations: list[Citation] = []
+        raw_citations = self.root_dict.get("citations")
+        if raw_citations is None:
+            return citations
+        if not isinstance(raw_citations, list):
+            self._skip_invalid_citation(ParseException("Tool citations must be a list."))
+            return citations
+        for citation in raw_citations:
+            try:
+                citations.append(Citation(type=citation["type"], content=citation["content"].strip()))
+            except Exception as e:
+                self._skip_invalid_citation(e)
+        return citations
+
+    def _skip_invalid_citation(self, error: Exception) -> None:
+        # Same as for XML tools: only fatal for tools targeting 26.1+.
+        if packaging.version.Version(self.parse_profile()) >= packaging.version.Version("26.1"):
+            raise error
+        log.warning(
+            "Tool '%s' has an invalid citation that will be skipped: %s", self._source_path or self.parse_id(), error
+        )
 
     def parse_interactivetool(self):
         return self.root_dict.get("entry_points", [])
