@@ -2,8 +2,10 @@
 
 import collections
 import hashlib
+import json
 import logging
 import os
+import platform as _platform_module
 import re
 import sys
 import threading
@@ -51,12 +53,65 @@ NAMESPACE_HAS_REPO_NAME_KEY = "galaxy.tool_util.deps.container_resolvers.mulled.
 TAG_CACHE_KEY = "galaxy.tool_util.deps.container_resolvers.mulled.util:tag_cache"
 CONDA_IMAGE = os.environ.get("CONDA_IMAGE", "quay.io/condaforge/miniforge3:latest")
 
+DEFAULT_DOCKER_PLATFORM = "linux/amd64"
+DOCKER_PLATFORM_TAG_SUFFIXES: dict[str, str] = {
+    "amd64": "linux/amd64",
+    "arm64": "linux/arm64",
+    "arm-v7": "linux/arm/v7",
+    "ppc64le": "linux/ppc64le",
+    "riscv64": "linux/riscv64",
+}
+MACHINE_TO_DOCKER_PLATFORM: dict[str, str] = {
+    "x86_64": "linux/amd64",
+    "amd64": "linux/amd64",
+    "aarch64": "linux/arm64",
+    "arm64": "linux/arm64",
+    "armv7l": "linux/arm/v7",
+    "ppc64le": "linux/ppc64le",
+    "riscv64": "linux/riscv64",
+}
+DOCKER_PLATFORM_ALIASES: dict[str, str] = dict(MACHINE_TO_DOCKER_PLATFORM)
+for _platform in DOCKER_PLATFORM_TAG_SUFFIXES.values():
+    DOCKER_PLATFORM_ALIASES[_platform] = _platform
+DOCKER_PLATFORM_ALIASES.update(DOCKER_PLATFORM_TAG_SUFFIXES)
+QUAY_PLATFORM_CACHE_EXPIRY = 300
+
+
+def host_docker_platform() -> str:
+    """Return the Docker/OCI platform of the host, defaulting to linux/amd64."""
+    return MACHINE_TO_DOCKER_PLATFORM.get(_platform_module.machine().lower(), DEFAULT_DOCKER_PLATFORM)
+
+
+def resolve_target_platform(target_platform: str | None) -> str:
+    """Normalize an explicit target platform, falling back to the host platform."""
+    if not target_platform:
+        return host_docker_platform()
+    normalized = target_platform.lower()
+    if normalized in DOCKER_PLATFORM_ALIASES:
+        return DOCKER_PLATFORM_ALIASES[normalized]
+    return normalized
+
+
+def split_platform_suffix(tag: str) -> tuple[str, str | None]:
+    """Split a platform suffix (e.g. ``-arm64``) from a mulled tag fragment.
+
+    Returns the tag without the suffix and the normalized Docker platform, or
+    ``(tag, None)`` when no known platform suffix is present.
+    """
+    lower_tag = tag.lower()
+    for suffix, platform in DOCKER_PLATFORM_TAG_SUFFIXES.items():
+        marker = f"-{suffix}"
+        if lower_tag.endswith(marker) and len(tag) > len(marker):
+            return tag[: -len(marker)], platform
+    return tag, None
+
 
 class PARSED_TAG(NamedTuple):
     tag: str
     version: LegacyVersion | Version
     build_string: LegacyVersion | Version
     build_number: int
+    platform: str | None = None
 
 
 def default_mulled_conda_channels_from_env() -> list[str] | None:
@@ -109,17 +164,23 @@ def create_repository(namespace: str, repo_name: str, oauth_token: str) -> None:
     response.raise_for_status()
 
 
-def quay_versions(namespace: str, pkg_name: str, session: Session | None = None) -> list[str]:
-    """Get all version tags for a Docker image stored on quay.io for supplied package name."""
+def quay_tag_metadata(namespace: str, pkg_name: str, session: Session | None = None) -> dict[str, dict[str, Any]]:
+    """Return the tag metadata mapping (tag -> Quay metadata) for a repository."""
     data = quay_repository(namespace, pkg_name, session=session)
 
     if "error_type" in data and data["error_type"] == "invalid_token":
-        return []
+        return {}
 
     if "tags" not in data:
         raise Exception(f"Unexpected response from quay.io - no tags description found [{data}]")
 
-    return [tag for tag in data["tags"].keys() if tag != "latest"]
+    return data["tags"]
+
+
+def quay_versions(namespace: str, pkg_name: str, session: Session | None = None) -> list[str]:
+    """Get all version tags for a Docker image stored on quay.io for supplied package name."""
+    tags = quay_tag_metadata(namespace, pkg_name, session=session)
+    return [tag for tag in tags.keys() if tag != "latest"]
 
 
 def quay_repository(namespace: str, pkg_name: str, session: Session | None = None) -> dict[str, Any]:
@@ -156,6 +217,153 @@ def quay_repositories(namespace: str) -> list[str]:
         next_page = repos_response_json.get("next_page")
         if not next_page:
             return repo_names
+
+
+def _platform_cache(resolution_cache: Optional["ResolutionCache"]):
+    if resolution_cache is None:
+        return None
+    if resolution_cache.mulled_resolution_cache is not None:
+        return resolution_cache.mulled_resolution_cache._get_cache(
+            "mulled_platform_cache", {"expire": QUAY_PLATFORM_CACHE_EXPIRY}
+        )
+    return resolution_cache
+
+
+def _cache_get(cache: Any, key: str) -> Any:
+    if cache is None:
+        return None
+    try:
+        return cache.get(key)
+    except KeyError:
+        return None
+
+
+def _cache_set(cache: Any, key: str, value: Any) -> None:
+    if cache is None:
+        return
+    cache[key] = value
+
+
+def quay_tag_metadata_cached(
+    namespace: str,
+    image: str,
+    resolution_cache: Optional["ResolutionCache"] = None,
+    session: Session | None = None,
+) -> dict[str, dict[str, Any]]:
+    cache = _platform_cache(resolution_cache)
+    cache_key = f"tags:{namespace}/{image}"
+    cached = _cache_get(cache, cache_key)
+    if cached is not None:
+        return cached
+    metadata = quay_tag_metadata(namespace, image, session=session)
+    _cache_set(cache, cache_key, metadata)
+    return metadata
+
+
+def quay_manifest_platforms(
+    namespace: str,
+    image: str,
+    manifest_digest: str,
+    resolution_cache: Optional["ResolutionCache"] = None,
+    session: Session | None = None,
+) -> frozenset[str] | None:
+    """Return the Docker platforms supported by a manifest, or None if unknown."""
+    cache = _platform_cache(resolution_cache)
+    cache_key = f"manifest:{namespace}/{image}/{manifest_digest}"
+    cached = _cache_get(cache, cache_key)
+    if cached is not None:
+        return frozenset(cached)
+
+    url = f"{QUAY_REPOSITORY_API_ENDPOINT}/{namespace}/{image}/manifest/{manifest_digest}"
+    if session is None:
+        session = requests.Session()
+    response = session.get(url, timeout=MULLED_SOCKET_TIMEOUT)
+    response.raise_for_status()
+    data = response.json()
+    if not data.get("is_manifest_list"):
+        return None
+    manifest_data_raw = data.get("manifest_data")
+    if not manifest_data_raw:
+        return None
+    manifest_data = json.loads(manifest_data_raw)
+    platforms: set[str] = set()
+    for manifest in manifest_data.get("manifests", []):
+        platform = manifest.get("platform") or {}
+        os_name = platform.get("os")
+        architecture = platform.get("architecture")
+        variant = platform.get("variant")
+        if os_name != "linux" or not architecture:
+            continue
+        if architecture == "arm" and variant:
+            platforms.add(f"linux/arm/{variant}")
+        else:
+            platforms.add(f"linux/{architecture}")
+    if not platforms:
+        return None
+    _cache_set(cache, cache_key, sorted(platforms))
+    return frozenset(platforms)
+
+
+def filter_tags_for_platform(
+    tags: Iterable[str],
+    target_platform: str | None = None,
+    *,
+    namespace: str | None = None,
+    image: str | None = None,
+    resolution_cache: Optional["ResolutionCache"] = None,
+    session: Session | None = None,
+) -> list[str]:
+    """Keep tags compatible with the target Docker platform.
+
+    Explicit platform suffixes are filtered first. Unsuffixed tags are verified
+    against the registry manifest when metadata is available; unknown legacy
+    unsuffixed tags remain acceptable on linux/amd64 only.
+    """
+    target = resolve_target_platform(target_platform)
+    tag_list = list(tags)
+    if not tag_list:
+        return []
+
+    tag_metadata: dict[str, dict[str, Any]] = {}
+    metadata_available = False
+    if namespace and image and resolution_cache is not None:
+        try:
+            tag_metadata = quay_tag_metadata_cached(namespace, image, resolution_cache, session)
+            metadata_available = bool(tag_metadata)
+        except Exception as e:
+            log.debug(f"Unable to fetch tag metadata for {namespace}/{image}: {e}")
+
+    filtered: list[str] = []
+    for tag in tag_list:
+        _, suffix_platform = split_platform_suffix(tag)
+        if suffix_platform is not None:
+            if suffix_platform == target:
+                filtered.append(tag)
+            continue
+
+        platforms: frozenset[str] | None = None
+        if metadata_available:
+            metadata = tag_metadata.get(tag)
+            if metadata:
+                digest = metadata.get("manifest_digest")
+                if digest:
+                    try:
+                        platforms = quay_manifest_platforms(namespace, image, digest, resolution_cache, session)
+                    except Exception as e:
+                        log.debug(f"Unable to inspect manifest for {namespace}/{image}:{tag}: {e}")
+
+        if platforms is not None:
+            if target in platforms:
+                filtered.append(tag)
+            continue
+
+        # Unknown platform metadata: preserve legacy behaviour on the default
+        # platform, but do not risk pulling an unsuffixed image on other
+        # architectures unless we can verify it.
+        if not metadata_available or target == DEFAULT_DOCKER_PLATFORM:
+            filtered.append(tag)
+
+    return filtered
 
 
 def _namespace_has_repo_name(namespace: str, repo_name: str, resolution_cache: "ResolutionCache") -> bool:
@@ -241,8 +449,9 @@ def split_tag(tag: str) -> list[str]:
 
 
 def parse_tag(tag: str) -> PARSED_TAG:
-    """Decompose tag of mulled images into version, build string and build number."""
+    """Decompose tag of mulled images into version, build string, build number and platform."""
     version = tag.rsplit(":")[-1]
+    version, platform = split_platform_suffix(version)
     build_string = "-1"
     build_number = -1
     if match := BUILD_NUMBER_REGEX.search(version):
@@ -262,6 +471,7 @@ def parse_tag(tag: str) -> PARSED_TAG:
         version=parse_version(version),
         build_string=parse_version(build_string),
         build_number=build_number,
+        platform=platform,
     )
 
 
@@ -441,6 +651,11 @@ class MulledNameMatch(NamedTuple):
     exact: bool
 
 
+def _tag_version(tag: str) -> str:
+    base_tag, _ = split_platform_suffix(tag)
+    return split_tag(base_tag)[0]
+
+
 def select_single_package_tag(
     tags: list[str], version: str | None, *, allow_newest_fallback: bool = False
 ) -> tuple[str | None, bool]:
@@ -448,12 +663,18 @@ def select_single_package_tag(
 
     Returns ``(tag, exact)``: an exact version match when ``version`` is found, otherwise the
     newest tag with ``exact=False`` if ``allow_newest_fallback`` else ``(None, False)``.
+    A version-level tag (without a conda build suffix) is preferred over
+    build-specific tags when available.
     """
     if not tags:
         return None, False
     if version is not None:
         for tag in tags:
-            if split_tag(tag)[0] == version:
+            base_tag, _ = split_platform_suffix(tag)
+            if base_tag == version:
+                return tag, True
+        for tag in tags:
+            if _tag_version(tag) == version:
                 return tag, True
     if allow_newest_fallback:
         return tags[0], False
@@ -475,7 +696,12 @@ def select_mulled_v2_tag(
         return None, False
     if version_hash:
         for tag in tags:
-            if tag == version_hash or tag.startswith(f"{version_hash}-"):
+            base_tag, _ = split_platform_suffix(tag)
+            if base_tag == version_hash:
+                return tag, True
+        for tag in tags:
+            base_tag, _ = split_platform_suffix(tag)
+            if base_tag == version_hash or base_tag.startswith(f"{version_hash}-"):
                 return tag, True
         if allow_newest_fallback:
             return tags[0], False
@@ -491,6 +717,7 @@ def find_remote_mulled_name(
     allow_newest_fallback: bool = False,
     resolution_cache: Optional["ResolutionCache"] = None,
     session: Session | None = None,
+    target_platform: str | None = None,
 ) -> MulledNameMatch | None:
     """Resolve conda targets to a remote quay mulled image name (unnamespaced).
 
@@ -503,6 +730,14 @@ def find_remote_mulled_name(
     if len(targets) == 1:
         target = targets[0]
         tags = mulled_tags_for(namespace, target.package, resolution_cache=resolution_cache, session=session)
+        tags = filter_tags_for_platform(
+            tags,
+            target_platform,
+            namespace=namespace,
+            image=target.package,
+            resolution_cache=resolution_cache,
+            session=session,
+        )
         tag, exact = select_single_package_tag(tags, target.version, allow_newest_fallback=allow_newest_fallback)
         return MulledNameMatch(f"{target.package}:{tag}", exact) if tag is not None else None
 
@@ -518,6 +753,14 @@ def find_remote_mulled_name(
     else:
         repo_name, version_hash = base_image_name, None
     tags = mulled_tags_for(namespace, repo_name, resolution_cache=resolution_cache, session=session)
+    tags = filter_tags_for_platform(
+        tags,
+        target_platform,
+        namespace=namespace,
+        image=repo_name,
+        resolution_cache=resolution_cache,
+        session=session,
+    )
     tag, exact = select_mulled_v2_tag(tags, version_hash, allow_newest_fallback=allow_newest_fallback)
     return MulledNameMatch(f"{repo_name}:{tag}", exact) if tag is not None else None
 
@@ -588,11 +831,17 @@ __all__ = (
     "conda_build_target_str",
     "CondaInDockerContext",
     "DEFAULT_CHANNELS",
+    "filter_tags_for_platform",
     "get_files_from_conda_package",
+    "host_docker_platform",
     "image_name",
     "mulled_tags_for",
+    "quay_manifest_platforms",
+    "quay_tag_metadata",
     "quay_versions",
+    "resolve_target_platform",
     "split_container_name",
+    "split_platform_suffix",
     "split_tag",
     "v1_image_name",
     "v2_image_name",
