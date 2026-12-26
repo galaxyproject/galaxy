@@ -351,3 +351,44 @@ describe("SampleSheetWizard pasted table with a header row", () => {
         expect(wrapper.find(".go-next-btn").attributes("disabled")).toBeDefined();
     });
 });
+
+describe("SampleSheetWizard uploaded workbook", () => {
+    const WORKBOOK_CONTENT = btoa("URI\tElement identifier\nhttps://example.org/sample1.fastq\tsample1\n\tsample2\n");
+    const PARSE_ERROR =
+        'Row 3 has values but nothing in the "URI" column. Fill in that column or clear the other cells.';
+
+    async function uploadWorkbook(wrapper: VueWrapper) {
+        await wrapper.find("[data-import-source-from='workbook']").trigger("click");
+        await clickNext(wrapper);
+        wrapper.findComponent({ name: "UploadSampleSheet" }).vm.$emit("workbookContents", WORKBOOK_CONTENT);
+        await flushPromises();
+    }
+
+    it("shows why a workbook was rejected and stays on the upload step", async () => {
+        server.use(
+            http.post("/api/sample_sheet_workbook/parse", ({ response }) =>
+                response("4XX").json({ err_msg: PARSE_ERROR, err_code: 400008 }, { status: 400 }),
+            ),
+        );
+        const wrapper = mountWizard("sample_sheet");
+        await uploadWorkbook(wrapper);
+
+        expect(wrapper.find("[data-description='sample sheet workbook upload error']").text()).toContain(PARSE_ERROR);
+        expect(wrapper.findComponent({ name: "UploadSampleSheet" }).exists()).toBe(true);
+        expect(wrapper.findComponent({ name: "SampleSheetGrid" }).exists()).toBe(false);
+    });
+
+    it("fills the sheet from a workbook that parses", async () => {
+        const rows = [{ url: "https://example.org/sample1.fastq", list_identifiers: "sample1" }];
+        server.use(
+            http.post("/api/sample_sheet_workbook/parse", ({ response }) =>
+                response(200).json({ rows, extra_columns: [], parse_log: [] }),
+            ),
+        );
+        const wrapper = mountWizard("sample_sheet");
+        await uploadWorkbook(wrapper);
+
+        expect(wrapper.find("[data-description='sample sheet workbook upload error']").exists()).toBe(false);
+        expect((gridInitialElements(wrapper) as ParsedSampleSheetWorkbook).rows).toEqual(rows);
+    });
+});

@@ -5,7 +5,11 @@ workbooks.
 """
 
 import base64
-from collections.abc import Generator
+from collections.abc import (
+    Collection,
+    Iterator,
+    Mapping,
+)
 from csv import (
     Dialect,
     reader,
@@ -99,6 +103,11 @@ KnownContentTypes = Literal[
 ]
 
 
+# The cells of one row by column position counted from 0, holding only the columns asked for.
+# A text row shorter than a position leaves it out, an Excel row holds None for an empty cell.
+MappedRow = dict[int, Any]
+
+
 class ReadOnlyWorkbook(Protocol):
     typed: bool
     content_type: KnownContentTypes
@@ -106,8 +115,13 @@ class ReadOnlyWorkbook(Protocol):
     def column_titles(self) -> list[str]:
         """Return the column titles from the first (or only) worksheet."""
 
-    def iter_rows(self, num_columns: int) -> Generator[tuple[Any, ...], None, None]:
-        """Iterate over the rows in the first (or only) worksheet, returning tuples of values."""
+    def iter_numbered_rows(self, column_indexes: Collection[int]) -> Iterator[tuple[int, MappedRow]]:
+        """Iterate over the rows in the first (or only) worksheet, each with its row number counted from 1.
+
+        A row holds only the columns in ``column_indexes``, so a sheet costs what its
+        mapped columns hold however wide it is. Rows holding no values in those
+        columns may be left out.
+        """
 
 
 class ExcelReadOnlyWorkbook(ReadOnlyWorkbook):
@@ -126,9 +140,23 @@ class ExcelReadOnlyWorkbook(ReadOnlyWorkbook):
         """Return the column titles from the first worksheet."""
         return read_column_header_titles(self._workbook.active)
 
-    def iter_rows(self, num_columns: int) -> Generator[tuple[Any, ...], None, None]:
-        """Iterate over the rows in the first worksheet, returning tuples of values."""
-        return self._workbook.active.iter_rows(max_col=num_columns, values_only=True)
+    def iter_numbered_rows(self, column_indexes: Collection[int]) -> Iterator[tuple[int, MappedRow]]:
+        """Iterate over the rows holding a value in ``column_indexes`` of the first worksheet.
+
+        This reads the cells the worksheet already holds. The worksheet's own ``iter_rows``
+        visits every row up to the last formatted one and creates a cell for each position
+        on the way, so a nearly empty sheet with one cell far down or far to the right is
+        expensive to read through it.
+        """
+        wanted_column_indexes = set(column_indexes)
+        values_by_row: dict[int, MappedRow] = {}
+        for (row_number, column_number), cell in self._workbook.active._cells.items():
+            column_index = column_number - 1
+            if column_index in wanted_column_indexes and cell.value is not None:
+                values_by_row.setdefault(row_number, {})[column_index] = cell.value
+        for row_number in sorted(values_by_row):
+            values = values_by_row[row_number]
+            yield row_number, {column_index: values.get(column_index) for column_index in column_indexes}
 
 
 class CsvDialect(BaseModel):
@@ -172,13 +200,15 @@ def _sniff_sample(file_like: StringIO) -> str:
 
     The sniffer only accepts a delimiter that every sampled line contains equally often,
     so the sample must not end in a partial line. A line is read up to ``CHUNK_SIZE``
-    characters; a longer line ends the sample there.
+    characters; a longer line ends the sample there. Blank lines are left out, since a
+    line of only spaces holds no delimiter at all.
     """
     lines: list[str] = []
     size = 0
     for line in iter_start_of_line(file_like, CHUNK_SIZE):
-        lines.append(line)
-        size += len(line)
+        if line.strip():
+            lines.append(line)
+            size += len(line)
         if size >= SNIFF_SAMPLE_SIZE or not line.endswith("\n"):
             break
     return "".join(lines)
@@ -212,13 +242,12 @@ class CsvReaderReadOnlyWorkbook(ReadOnlyWorkbook):
         self._file_like.seek(0)  # Reset the file pointer after reading
         return titles
 
-    def iter_rows(self, num_columns: int) -> Generator[tuple[Any, ...], None, None]:
-        """Iterate over the rows in the CSV file, returning tuples of values."""
-        csv_reader = reader(self._file_like, self._dialect)
-        for row in csv_reader:
-            if len(row) > num_columns:
-                row = row[:num_columns]
-            yield tuple(row)
+    def iter_numbered_rows(self, column_indexes: Collection[int]) -> Iterator[tuple[int, MappedRow]]:
+        """Iterate over every row in the CSV file, blank ones included."""
+        for row_number, row in enumerate(reader(self._file_like, self._dialect), start=1):
+            yield row_number, {
+                column_index: row[column_index] for column_index in column_indexes if column_index < len(row)
+            }
 
 
 def parse_format_messages(
@@ -399,3 +428,60 @@ def read_column_header_titles(worksheet: Worksheet) -> list[str]:
         titles.append(value)
         index += 1
     return titles
+
+
+MAX_ROW_NUMBERS_IN_EXCEPTION = 10
+
+
+def _is_empty_cell(row: MappedRow, column_index: int) -> bool:
+    """Whether ``row`` holds nothing at ``column_index``. 0 and False are values, whitespace is not."""
+    value = row.get(column_index)
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
+def read_data_rows(
+    workbook: ReadOnlyWorkbook,
+    column_names_by_index: Mapping[int, str],
+    *,
+    identifying_column_indexes: Collection[int],
+    required_column_index: int,
+    required_column_title: str,
+) -> list[dict[str, Any]]:
+    """Return the rows below the header row that hold data, each as its values by column name.
+
+    ``column_names_by_index`` names the columns to read by their position counted from 0.
+    Only their cells are read and kept, and they must include the identifying and required
+    columns. A row holds what ``iter_numbered_rows`` gives for it, so a text row shorter
+    than a column leaves that name out and an empty Excel cell is None.
+
+    A row with ``required_column_index`` filled in holds data. Of the other rows, only
+    the cells in ``identifying_column_indexes`` decide whether one is blank. Callers
+    leave out the columns users add for extra metadata, because the instructions a
+    generated workbook carries beside its own columns sit under them. A row with no
+    identifying cell filled in is blank and skipped wherever it is. A row with some
+    filled in is rejected rather than dropped, and all such rows are reported together
+    by their row number in the sheet.
+    """
+    rows: list[dict[str, Any]] = []
+    incomplete_row_numbers: list[int] = []
+    for row_number, row in workbook.iter_numbered_rows(column_names_by_index.keys()):
+        if row_number == 1:  # skip column headers
+            continue
+        if not _is_empty_cell(row, required_column_index):
+            rows.append({column_names_by_index[column_index]: value for column_index, value in row.items()})
+        elif not all(_is_empty_cell(row, column_index) for column_index in identifying_column_indexes):
+            incomplete_row_numbers.append(row_number)
+    if incomplete_row_numbers:
+        raise RequestParameterInvalidException(_incomplete_rows_message(incomplete_row_numbers, required_column_title))
+    return rows
+
+
+def _incomplete_rows_message(row_numbers: list[int], required_column_title: str) -> str:
+    listed = [str(row_number) for row_number in row_numbers[:MAX_ROW_NUMBERS_IN_EXCEPTION]]
+    if len(row_numbers) > len(listed):
+        listed.append(f"{len(row_numbers) - len(listed)} more")
+    if len(listed) > 1:
+        which_rows = f"Rows {', '.join(listed[:-1])} and {listed[-1]} have"
+    else:
+        which_rows = f"Row {listed[0]} has"
+    return f'{which_rows} values but nothing in the "{required_column_title}" column. Fill in that column or clear the other cells.'

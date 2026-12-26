@@ -70,9 +70,10 @@ interface Props {
 }
 
 async function handleUploadFromWizard(workbookContents: string) {
-    workbookCompleted.value = true;
-    await handleWorkbook(workbookContents);
-    wizard.goTo("fill-grid");
+    if (await handleWorkbook(workbookContents)) {
+        workbookCompleted.value = true;
+        wizard.goTo("fill-grid");
+    }
 }
 
 const props = defineProps<Props>();
@@ -86,7 +87,9 @@ const sourceInstructions = computed(() => {
     return `Sample sheets can be initialized from a set or files, URIs, or existing collections of datasets.`;
 });
 
-async function handleWorkbook(base64Content: string) {
+/** Parses the workbook into the sheet - false, with the reason shown, when it could not be parsed. */
+async function handleWorkbook(base64Content: string): Promise<boolean> {
+    uploadErrorMessage.value = undefined;
     const { data, error } = await parseWorkbook(
         props.collectionType,
         props.extendedCollectionType.columnDefinitions,
@@ -102,12 +105,13 @@ async function handleWorkbook(base64Content: string) {
         } catch (error) {
             Toast.error(errorMessageAsString(error));
         }
+        return true;
     } else {
-        console.log(error);
+        uploadErrorMessage.value = "There was an error processing the file. " + errorMessageAsString(error);
+        return false;
     }
 }
 
-// TODO: import and use uploadErrorMessage
 const {
     browseFiles,
     dropZoneClasses,
@@ -117,6 +121,7 @@ const {
     HiddenWorkbookUploadInput,
     isDragging,
     onFileUpload,
+    uploadErrorMessage,
     uploadRef,
 } = useWorkbookDropHandling(handleUploadFromWizard);
 
@@ -493,6 +498,15 @@ async function download() {
 
 <template>
     <GenericWizard :use="wizard" :is-busy="wizardIsBusy" :submit-button-label="importButtonLabel" @submit="submit">
+        <GAlert
+            :show="!!uploadErrorMessage"
+            variant="danger"
+            class="my-2"
+            data-description="sample sheet workbook upload error"
+            dismissible
+            @dismissed="uploadErrorMessage = undefined">
+            {{ uploadErrorMessage }}
+        </GAlert>
         <div v-if="wizard.isCurrent('select-source')">
             <BCardGroup columns>
                 <SourceFromRemoteFiles
