@@ -3176,7 +3176,6 @@ class DataToolParameter(BaseDataToolParameter):
         Collection matching needs per-row Python inspection (subcollection
         mapping, implicit conversion), so this always uses chunked pagination.
         """
-        multiple = self.multiple
         _offset, _limit, hdca_search = builder.page("hdca")
 
         def hdca_query(*, offset, limit):
@@ -3189,8 +3188,10 @@ class DataToolParameter(BaseDataToolParameter):
             if not match:
                 return None
             subcollection_type = None
-            if multiple and hdca.collection.collection_type != "list":
-                collection_type_description = self._history_query(trans).can_map_over(hdca)
+            # Matching already treats a flat sample sheet as a list, so it feeds a multiple parameter directly.
+            history_query = self._history_query(trans) if self.multiple else None
+            if history_query and not history_query.direct_match(hdca):
+                collection_type_description = history_query.can_map_over(hdca)
                 if collection_type_description:
                     subcollection_type = collection_type_description.collection_type
                 else:

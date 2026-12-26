@@ -736,6 +736,23 @@ class TestToolsApi(ApiTestCase, TestsTools):
                 else:
                     assert entry.get("map_over_type") == "paired", entry
 
+    @skip_without_tool("multi_data_param")
+    def test_build_multiple_data_options_offer_a_sample_sheet_like_a_list(self):
+        with self.dataset_populator.test_history() as history_id:
+            list_hdca = self._create_hdca(history_id, "list")
+            sheet_id = self._build_sample_sheet(
+                history_id, [{"name": "replicate", "type": "int", "optional": False}], {"s0": [1], "s1": [2]}
+            )
+            self.dataset_populator.wait_for_history(history_id, assert_ok=True)
+
+            f1 = self._build_tool_param("multi_data_param", history_id)
+
+            # Offered directly, as a list is, rather than as a collection to map over.
+            entries = {entry["id"]: entry for entry in f1["options"]["hdca"]}
+            for hdca_id in (list_hdca["id"], sheet_id):
+                assert hdca_id in entries, f1["options"]["hdca"]
+                assert "map_over_type" not in entries[hdca_id], entries[hdca_id]
+
     @skip_without_tool("collection_paired_test")
     def test_build_collection_options_pagination_preserves_interleaved_order(self):
         """Pagination must return contiguous slices of the same merged
@@ -4177,6 +4194,20 @@ class TestToolsApi(ApiTestCase, TestsTools):
             output2_content = self.dataset_populator.get_history_dataset_content(history_id, dataset=output2)
             assert output1_content.strip() == "123\n456\nTestData123\nTestData123\nTestData123"
             assert output2_content.strip() == "123\n456"
+
+    @skip_without_tool("multi_data_param")
+    def test_reduce_sample_sheet_on_multi_data(self):
+        with self.dataset_populator.test_history() as history_id:
+            sheet_id = self._build_sample_sheet(
+                history_id, [{"name": "replicate", "type": "int", "optional": False}], {"s0": [1], "s1": [2]}
+            )
+            inputs = {"f1": {"src": "hdca", "id": sheet_id}, "f2": {"src": "hdca", "id": sheet_id}}
+            create = self._run("multi_data_param", history_id, inputs, assert_ok=True)
+            assert len(create["jobs"]) == 1, create["jobs"]
+            output1_content = self.dataset_populator.get_history_dataset_content(
+                history_id, dataset=create["outputs"][0]
+            )
+            assert output1_content.count("1\t2\t3") == 2, output1_content
 
     def _check_simple_reduce_job(self, history_id, inputs):
         create = self._run("multi_data_param", history_id, inputs, assert_ok=True)
