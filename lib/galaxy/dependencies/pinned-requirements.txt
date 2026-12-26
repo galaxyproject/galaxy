@@ -152,6 +152,8 @@ markupsafe==3.0.3
 mcp==1.27.1
 mdurl==0.1.2
 mercurial==7.2.6
+meteorjson==3.13.0
+meteorjson-orjson==0.1.0
 mistralai==2.4.5
 mistune==3.3.3
 more-itertools==11.0.2
@@ -180,7 +182,6 @@ opentelemetry-proto==1.39.1
 opentelemetry-sdk==1.39.1
 opentelemetry-semantic-conventions==0.60b1
 opentelemetry-util-http==0.60b1
-orjson==3.11.9
 packaging==25.0
 paramiko==5.0.0
 parsley==1.3
