@@ -360,8 +360,8 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         """Build URL to the target Galaxy."""
 
     @abstractmethod
-    def screenshot(self, label: str) -> None:
-        """Take a screenshot of the current browser with the specified label."""
+    def screenshot(self, label: str) -> str | None:
+        """Take a screenshot of the current browser with the specified label, returning its path if saved."""
 
     def screenshot_if(self, label: str | None) -> str | None:
         target = None
