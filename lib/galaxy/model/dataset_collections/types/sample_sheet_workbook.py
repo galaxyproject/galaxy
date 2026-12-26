@@ -43,6 +43,7 @@ from galaxy.model.dataset_collections.workbook_util import (
     load_workbook_from_base64,
     make_headers_bold,
     parse_format_messages,
+    read_data_rows,
     ReadOnlyWorkbook,
     set_column_width,
 )
@@ -574,12 +575,14 @@ def _load_row_data(
     column_names_by_index = dict(enumerate(column_names))
     for extra_column in extra_columns:
         column_names_by_index[extra_column.column_index] = extra_column.parsed_column.name
-    columns_to_read = max(column_names_by_index) + 1
-    for row_index, row in enumerate(workbook.iter_rows(columns_to_read)):
-        if row_index == 0:  # skip column headers
-            continue
-        if not row[0]:
-            break
+    data_rows = read_data_rows(
+        workbook,
+        max(column_names_by_index) + 1,
+        identifying_column_indexes=range(len(column_names)),
+        required_column_index=0,
+        required_column_title=the_prefix_columns[0].title,
+    )
+    for row in data_rows:
         parsed_row: ParsedRow = {}
         for column_index, column_name in column_names_by_index.items():
             if column_index < len(row):

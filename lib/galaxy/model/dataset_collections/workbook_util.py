@@ -5,7 +5,11 @@ workbooks.
 """
 
 import base64
-from collections.abc import Generator
+from collections.abc import (
+    Collection,
+    Generator,
+    Iterator,
+)
 from csv import (
     Dialect,
     reader,
@@ -109,6 +113,13 @@ class ReadOnlyWorkbook(Protocol):
     def iter_rows(self, num_columns: int) -> Generator[tuple[Any, ...], None, None]:
         """Iterate over the rows in the first (or only) worksheet, returning tuples of values."""
 
+    def iter_numbered_rows(self, num_columns: int) -> Iterator[tuple[int, tuple[Any, ...]]]:
+        """Iterate over the rows as ``iter_rows`` does, each with its row number counted from 1.
+
+        Rows holding no values may be left out.
+        """
+        return enumerate(self.iter_rows(num_columns), start=1)
+
 
 class ExcelReadOnlyWorkbook(ReadOnlyWorkbook):
     """A protocol for a read-only workbook, used to ensure compatibility with load_workbook."""
@@ -129,6 +140,21 @@ class ExcelReadOnlyWorkbook(ReadOnlyWorkbook):
     def iter_rows(self, num_columns: int) -> Generator[tuple[Any, ...], None, None]:
         """Iterate over the rows in the first worksheet, returning tuples of values."""
         return self._workbook.active.iter_rows(max_col=num_columns, values_only=True)
+
+    def iter_numbered_rows(self, num_columns: int) -> Iterator[tuple[int, tuple[Any, ...]]]:
+        """Iterate over the rows holding a value in the first ``num_columns`` columns of the first worksheet.
+
+        This reads the cells the worksheet already holds. ``iter_rows`` visits every row
+        up to the last formatted one and creates a cell for each position on the way, so
+        a nearly empty sheet with one cell far down is expensive to read through it.
+        """
+        values_by_row: dict[int, dict[int, Any]] = {}
+        for (row_number, column_number), cell in self._workbook.active._cells.items():
+            if column_number <= num_columns and cell.value is not None:
+                values_by_row.setdefault(row_number, {})[column_number] = cell.value
+        for row_number in sorted(values_by_row):
+            values = values_by_row[row_number]
+            yield row_number, tuple(values.get(column_number) for column_number in range(1, num_columns + 1))
 
 
 class CsvDialect(BaseModel):
@@ -172,13 +198,15 @@ def _sniff_sample(file_like: StringIO) -> str:
 
     The sniffer only accepts a delimiter that every sampled line contains equally often,
     so the sample must not end in a partial line. A line is read up to ``CHUNK_SIZE``
-    characters; a longer line ends the sample there.
+    characters; a longer line ends the sample there. Blank lines are left out, since a
+    line of only spaces holds no delimiter at all.
     """
     lines: list[str] = []
     size = 0
     for line in iter_start_of_line(file_like, CHUNK_SIZE):
-        lines.append(line)
-        size += len(line)
+        if line.strip():
+            lines.append(line)
+            size += len(line)
         if size >= SNIFF_SAMPLE_SIZE or not line.endswith("\n"):
             break
     return "".join(lines)
@@ -399,3 +427,68 @@ def read_column_header_titles(worksheet: Worksheet) -> list[str]:
         titles.append(value)
         index += 1
     return titles
+
+
+MAX_ROW_NUMBERS_IN_EXCEPTION = 10
+
+
+def _is_empty_cell(row: tuple[Any, ...], column_index: int) -> bool:
+    """Whether ``row`` holds nothing at ``column_index``. 0 and False are values, whitespace is not."""
+    if column_index >= len(row):
+        return True
+    value = row[column_index]
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
+def _is_blank_row(row: tuple[Any, ...], sorted_column_indexes: list[int]) -> bool:
+    """Whether ``row`` holds nothing in any of the columns, looking no further than the row is long."""
+    for column_index in sorted_column_indexes:
+        if column_index >= len(row):
+            break
+        if not _is_empty_cell(row, column_index):
+            return False
+    return True
+
+
+def read_data_rows(
+    workbook: ReadOnlyWorkbook,
+    num_columns: int,
+    *,
+    identifying_column_indexes: Collection[int],
+    required_column_index: int,
+    required_column_title: str,
+) -> list[tuple[Any, ...]]:
+    """Return the rows below the header row that hold data, as ``iter_numbered_rows`` gives them.
+
+    A row with ``required_column_index`` filled in holds data. Of the other rows, only
+    the cells in ``identifying_column_indexes`` decide whether one is blank. Callers
+    leave out the columns users add for extra metadata, because the instructions a
+    generated workbook carries beside its own columns sit under them. A row with no
+    identifying cell filled in is blank and skipped wherever it is. A row with some
+    filled in is rejected rather than dropped, and all such rows are reported together
+    by their row number in the sheet.
+    """
+    rows: list[tuple[Any, ...]] = []
+    incomplete_row_numbers: list[int] = []
+    sorted_identifying_column_indexes = sorted(identifying_column_indexes)
+    for row_number, row in workbook.iter_numbered_rows(num_columns):
+        if row_number == 1:  # skip column headers
+            continue
+        if not _is_empty_cell(row, required_column_index):
+            rows.append(row)
+        elif not _is_blank_row(row, sorted_identifying_column_indexes):
+            incomplete_row_numbers.append(row_number)
+    if incomplete_row_numbers:
+        raise RequestParameterInvalidException(_incomplete_rows_message(incomplete_row_numbers, required_column_title))
+    return rows
+
+
+def _incomplete_rows_message(row_numbers: list[int], required_column_title: str) -> str:
+    listed = [str(row_number) for row_number in row_numbers[:MAX_ROW_NUMBERS_IN_EXCEPTION]]
+    if len(row_numbers) > len(listed):
+        listed.append(f"{len(row_numbers) - len(listed)} more")
+    if len(listed) > 1:
+        which_rows = f"Rows {', '.join(listed[:-1])} and {listed[-1]} have"
+    else:
+        which_rows = f"Row {listed[0]} has"
+    return f'{which_rows} values but nothing in the "{required_column_title}" column. Fill in that column or clear the other cells.'
