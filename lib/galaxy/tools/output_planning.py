@@ -214,6 +214,12 @@ class OutputPlanner:
             if not filter_output(self.tool, output, self.incoming):
                 yield name, output
 
+    def excluded_outputs(self) -> Iterator[tuple[str, "ToolOutputBase"]]:
+        """Yield the tool outputs that the output filters drop, in tool order."""
+        for name, output in self.tool.outputs.items():
+            if filter_output(self.tool, output, self.incoming):
+                yield name, output
+
     def format(self, output: "ToolOutput") -> str | None:
         """Return the format of a dataset output, before ``<actions>`` run on the created dataset."""
         return determine_output_format(
