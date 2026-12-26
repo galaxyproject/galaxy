@@ -810,7 +810,10 @@ class TestDefaultDataTestToolLoader(FunctionalTestToolTestCase):
         data_input = input_sources[0]
         default_dict = data_input.parse_default()
         assert default_dict
-        assert default_dict["location"] == "https://raw.githubusercontent.com/galaxyproject/galaxy/dev/test-data/1.bed"
+        assert (
+            default_dict["location"]
+            == "base64://Y2hyMQkxNDc5NjIxOTIJMTQ3OTYyNTgwCUNDRFM5ODkuMV9jZHNfMF8wX2NocjFfMTQ3OTYyMTkzX3IJMAktCg=="
+        )
 
 
 class TestDefaultCollectionDataTestToolLoader(FunctionalTestToolTestCase):
@@ -832,10 +835,16 @@ class TestDefaultCollectionDataTestToolLoader(FunctionalTestToolTestCase):
         assert len(elements) == 2
         element0 = elements[0]
         assert element0["identifier"] == "forward"
-        assert element0["location"] == "https://raw.githubusercontent.com/galaxyproject/galaxy/dev/test-data/1.bed"
+        assert (
+            element0["location"]
+            == "base64://Y2hyMQkxNDc5NjIxOTIJMTQ3OTYyNTgwCUNDRFM5ODkuMV9jZHNfMF8wX2NocjFfMTQ3OTYyMTkzX3IJMAktCg=="
+        )
         element1 = elements[1]
         assert element1["identifier"] == "reverse"
-        assert element1["location"] == "https://raw.githubusercontent.com/galaxyproject/galaxy/dev/test-data/1.fasta"
+        assert (
+            element1["location"]
+            == "base64://PmhnMTcKZ3R0dGdjY2F0Y3R0dHRnY3RnY3RjdGFnZ2dhYXRjY2FnY2FnY3RndGNhY2NhdGd0YWFhY2FhZ2NjY2FnZ2N0YWdhY2NhRwo="
+        )
 
 
 class TestDefaultNestedCollectionDataTestToolLoader(FunctionalTestToolTestCase):
