@@ -1,12 +1,19 @@
 """Pytest-specific utility functions and decorators for selenium unit tests."""
 
+import os
+import tempfile
 from collections.abc import Callable
+from pathlib import Path
 from typing import (
     TypeVar,
     Union,
 )
 
 import pytest
+from selenium import webdriver
+from selenium.common.exceptions import WebDriverException
+from selenium.webdriver.chrome.options import Options as ChromeOptions
+from selenium.webdriver.chrome.service import Service as ChromeService
 from typing_extensions import ParamSpec
 
 from galaxy.selenium.availability import (
@@ -20,6 +27,33 @@ from galaxy.selenium.availability import (
 
 P = ParamSpec("P")
 T = TypeVar("T")
+
+CHROMEDRIVER_START_ATTEMPTS = 3
+
+
+def start_chrome_driver(options: ChromeOptions, attempts: int = CHROMEDRIVER_START_ATTEMPTS) -> webdriver.Chrome:
+    """Start Chrome, retrying with a new port when chromedriver exits during start-up.
+
+    Selenium picks chromedriver's port by binding port 0 and closing the socket. Under
+    pytest-xdist another process can take that port before chromedriver binds it, and
+    chromedriver then exits with status 1. Each attempt uses a new Service, so a new port.
+    If every attempt fails, the error includes chromedriver's output from each attempt.
+    """
+    failures = []
+    for attempt in range(1, attempts + 1):
+        log_fd, log_path = tempfile.mkstemp(prefix="chromedriver-", suffix=".log")
+        try:
+            # The Service closes the file when it stops, so read the log back by path. Don't pass
+            # the bare fd: Service.stop() runs again from __del__ and would close a reused fd.
+            log_file = os.fdopen(log_fd, "w")
+            return webdriver.Chrome(options=options, service=ChromeService(log_output=log_file))
+        except WebDriverException as e:
+            if "unexpectedly exited" not in str(e.msg):
+                raise
+            failures.append(f"Attempt {attempt}: {e.msg}\nchromedriver output:\n{Path(log_path).read_text()}")
+        finally:
+            os.unlink(log_path)
+    raise WebDriverException(f"chromedriver failed to start {attempts} times.\n" + "\n".join(failures))
 
 
 def _identity(func: Callable[P, T]) -> Callable[P, T]:
@@ -89,4 +123,5 @@ __all__ = (
     "skip_unless_playwright_browser_cached",
     "check_selenium_cached",
     "check_playwright_cached",
+    "start_chrome_driver",
 )
