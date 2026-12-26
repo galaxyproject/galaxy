@@ -257,7 +257,7 @@ class Cloud(CachingConcreteObjectStore, UsesAxel):
             if not self._caching_allowed(rel_path, remote_size):
                 return False
             log.debug("Pulled key '%s' into cache to %s", rel_path, local_destination)
-            with self._atomic_download(local_destination) as tmp:
+            with self._atomic_download(local_destination, remote_size) as tmp:
                 self._download_to(key, tmp)
             return True
         except Exception:
@@ -270,7 +270,7 @@ class Cloud(CachingConcreteObjectStore, UsesAxel):
             remote_file_path = obj.name
             local_file_path = os.path.join(cache_path, os.path.relpath(remote_file_path, rel_path))
             os.makedirs(os.path.dirname(local_file_path), exist_ok=True)
-            with self._atomic_download(local_file_path) as tmp:
+            with self._atomic_download(local_file_path, obj.size) as tmp:
                 self._download_to(obj, tmp)
 
     def _download_to(self, key, local_destination):
