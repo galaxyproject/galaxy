@@ -241,7 +241,8 @@ class DatasetInstanceMaterializer:
             # we have checked that we don't need to regenerate metadata in the get_replacement_dataset call
             materialized_dataset_instance.metadata_deferred = False
             return materialized_dataset_instance
-        require_metadata_regeneration = (
+        # Without a file, setting metadata can raise and hide why the materialization failed.
+        require_metadata_regeneration = exception_materializing is None and (
             materialized_dataset_instance.has_metadata_files or materialized_dataset_instance.metadata_deferred
         )
         if require_metadata_regeneration:
