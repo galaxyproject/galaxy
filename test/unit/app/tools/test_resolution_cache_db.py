@@ -13,7 +13,7 @@ from galaxy.model.unittest_utils.model_testing_utils import (  # noqa: F401  (ur
 )
 from galaxy.tool_util.deps.container_resolvers import ResolutionCache
 from galaxy.tool_util.deps.mulled.util import (
-    _namespace_has_repo_name,
+    _namespace_may_have_repo_name,
     mulled_tags_for,
     NAMESPACE_HAS_REPO_NAME_KEY,
     TAG_CACHE_KEY,
@@ -50,7 +50,7 @@ def resolution_cache(url_factory, appconfig):  # noqa: F811
 
 def test_resolution_cache_namepace_has_repo_name(resolution_cache):
     resolution_cache.mulled_resolution_cache[NAMESPACE_HAS_REPO_NAME_KEY] = ["mytool3000"]
-    assert _namespace_has_repo_name("bioconda", "mytool3000", resolution_cache=resolution_cache)
+    assert _namespace_may_have_repo_name("bioconda", "mytool3000", resolution_cache=resolution_cache)
 
 
 def test_resolution_cache_expires(resolution_cache):
