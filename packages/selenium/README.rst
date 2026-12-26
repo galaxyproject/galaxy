@@ -205,11 +205,12 @@ The ``cli.py`` module provides infrastructure for building command-line automati
     - ``--selenium-remote``: Remote execution (Selenium only)
 
 **DriverWrapper**
-    Adapts argparse args to a NavigatesGalaxy instance:
+    Adapts argparse args to a ``GalaxySeleniumContext``:
 
     - Handles backend selection
     - Manages virtual display (for headless Selenium)
     - Provides Galaxy navigation utilities
+    - Writes ``screenshot()`` calls into an assigned story
     - Cleanup via ``finish()`` method
 
 .. rubric:: Example: dump_tour.py
