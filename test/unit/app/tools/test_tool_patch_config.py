@@ -9,6 +9,7 @@ from typing import (
 import pytest
 
 from galaxy.config import GalaxyAppConfiguration
+from galaxy.tool_util.patches import CollectionError
 from galaxy.tool_util.patches.database import BUILTIN_COLLECTION_DIR
 from galaxy.tool_util.unittest_utils.tool_patches import write_collection
 from galaxy.tools.patches import tool_patch_database_from_config
@@ -57,6 +58,14 @@ def test_the_database_cache_keys_by_resolved_paths(tmp_path: Path) -> None:
     raw.config_dir = str(tmp_path / "second")
     moved = tool_patch_database_from_config(config)
     assert moved is not None and [c.name for c in moved.collections] == ["second"]
+
+
+def test_a_listed_collection_galaxy_cant_read_is_an_error(tmp_path: Path) -> None:
+    # Galaxy's app doesn't catch it, so Galaxy doesn't start
+    config = config_for(tmp_path, ["builtin", "tool-patches"])
+    for _ in range(2):
+        with pytest.raises(CollectionError, match="can't read collection .*/tool-patches: "):
+            tool_patch_database_from_config(config)
 
 
 @pytest.mark.parametrize("enabled", [None, True, False])

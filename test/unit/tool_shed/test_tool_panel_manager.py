@@ -1,11 +1,23 @@
 import os
+from pathlib import Path
 from typing import Optional
+from unittest import mock
 
 from galaxy.app_unittest_utils.toolbox_support import (
     BaseToolBoxTestCase,
     SimplifiedToolBox,
 )
+from galaxy.tool_shed.galaxy_install.metadata.installed_repository_metadata_manager import (
+    InstalledRepositoryMetadataManager,
+)
 from galaxy.tool_shed.galaxy_install.tools import tool_panel_manager
+from galaxy.tool_shed.galaxy_install.tools.data_manager import DataManagerHandler
+from galaxy.tool_util.patches import load_tool_patch_database
+from galaxy.tool_util.unittest_utils.tool_patches import (
+    security_patch,
+    write_collection,
+)
+from galaxy.tools.data_manager.manager import DataManagers
 from galaxy.util import parse_xml
 from tool_shed.tools import tool_version_manager
 from ._util import TestToolShedApp
@@ -74,6 +86,130 @@ class TestToolPanelManager(BaseToolBoxTestCase):
             tool_panel_dict=tool_panel_dict,
         )
         self._verify_tool_confs()
+
+    def test_tool_with_an_unreadable_patch_file_keeps_its_config_entry(self):
+        """The toolbox refuses the tool, but once the patch file can be read a restart loads it."""
+        guids = {v: f"github.com/repos/galaxyproject/example/test_tool/{v}" for v in ("0.1", "0.2")}
+        for version in guids:
+            self._init_tool(filename=f"tool_{version}.xml", version=version)
+        self._init_dynamic_tool_conf()
+        self._repo_install("1")
+        broken = security_patch([{"future_op": {"path": "command"}}], "unusual_inputs", "A test patch.")
+        collection = write_collection(
+            Path(self.test_directory) / "patches", {"galaxyproject/example/test_tool/0.1.yml": broken}
+        )
+        self.app.tool_patches = load_tool_patch_database([str(collection)])
+        toolbox = self.toolbox
+        tool_conf = self._tool_conf_path()
+        tool_dicts = [{"guid": guid, "tool_config": f"tool_{version}.xml"} for version, guid in guids.items()]
+        tpm = self.tpm
+        irmm = InstalledRepositoryMetadataManager(
+            app=self.app, tpm=tpm, metadata_dict={"tools": tool_dicts, "shed_config_filename": tool_conf}
+        )
+
+        repository_tools_tups = irmm.get_repository_tools_tups()
+        tpm.add_to_tool_panel(
+            repository_name="example",
+            repository_clone_url="github.com/repos/galaxyproject/example",
+            changeset_revision="1",
+            repository_tools_tups=repository_tools_tups,
+            owner="galaxyproject",
+            shed_tool_conf=tool_conf,
+            tool_panel_dict=tpm.generate_tool_panel_dict_for_new_install(tool_dicts=tool_dicts),
+        )
+
+        entries = parse_xml(tool_conf).getroot().findall("tool")
+        assert [(e.get("file"), e.get("guid"), e.findtext("version")) for e in entries] == [
+            (f"tool_{version}.xml", guid, version) for version, guid in guids.items()
+        ]
+        assert toolbox.get_tool(guids["0.1"], exact=True) is None
+        assert toolbox.get_tool(guids["0.2"], exact=True) is not None
+
+    def test_data_manager_with_an_unreadable_patch_file_keeps_its_config_entry(self, caplog):
+        guid = "github.com/repos/galaxyproject/example/test_tool/0.1"
+        self._init_tool(version="0.1")
+        self._init_dynamic_tool_conf()
+        repository = self._repo_install("1")
+        (Path(self.test_directory) / "data_manager_conf.xml").write_text(
+            """<data_managers><data_manager tool_file="tool.xml" id="dm" /></data_managers>"""
+        )
+        broken = security_patch([{"future_op": {"path": "command"}}], "unusual_inputs", "A test patch.")
+        collection = write_collection(
+            Path(self.test_directory) / "patches", {"galaxyproject/example/test_tool/0.1.yml": broken}
+        )
+        self.app.tool_patches = load_tool_patch_database([str(collection)])
+        toolbox = self.toolbox
+        self.app.config.data_manager_config_file = None  # type: ignore[attr-defined]
+        shed_conf = Path(self.test_directory) / "shed_data_manager_conf.xml"
+        self.app.config.shed_data_manager_config_file = str(shed_conf)  # type: ignore[attr-defined]
+        # stands in for the watcher that reloads data managers once their config is written
+        self.app.data_managers = DataManagers(self.app, reload_count=1)
+        metadata = {
+            "tools": [{"guid": guid, "tool_config": "tool.xml"}],
+            "shed_config_filename": self._tool_conf_path(),
+            "data_manager": {
+                "config_filename": "data_manager_conf.xml",
+                "data_managers": {"dm": {"guid": "dm_guid", "tool_guid": guid}},
+            },
+        }
+        irmm = InstalledRepositoryMetadataManager(app=self.app, tpm=self.tpm, metadata_dict=metadata)
+        handler = DataManagerHandler(self.app)
+
+        with mock.patch.object(DataManagers, "_reload_count", new_callable=mock.PropertyMock, side_effect=[1, 2]):
+            loaded = handler.install_data_managers(
+                str(shed_conf),
+                metadata,
+                {"tool_path": self.test_directory, "config_filename": self._tool_conf_path()},
+                "",
+                repository,
+                irmm.get_repository_tools_tups(),
+            )
+
+        assert loaded == []
+        (error,) = [r.getMessage() for r in caplog.records if r.name == DataManagers.__module__]
+        assert "galaxyproject/example/test_tool/0.1 is not loaded" in error
+        (entry,) = parse_xml(shed_conf).getroot().findall("data_manager")
+        assert (entry.get("guid"), [tool.get("guid") for tool in entry.findall("tool")]) == ("dm_guid", [guid])
+        assert toolbox.get_tool(guid, exact=True) is None
+
+    def test_updating_a_repository_to_an_unreadable_patch_file_removes_the_loaded_tool(self):
+        guid = "github.com/repos/galaxyproject/example/test_tool/0.1"
+        self._init_tool(version="0.1")
+        self._add_config(
+            f"""<toolbox tool_path="{self.test_directory}">
+            <tool file="tool.xml" guid="{guid}">
+                <tool_shed>github.com</tool_shed>
+                <repository_name>example</repository_name>
+                <repository_owner>galaxyproject</repository_owner>
+                <installed_changeset_revision>1</installed_changeset_revision>
+                <id>{guid}</id>
+                <version>0.1</version>
+            </tool>
+        </toolbox>"""
+        )
+        self._repo_install("1")
+        toolbox = self.toolbox
+        assert toolbox.get_tool(guid, exact=True) is not None
+
+        broken = security_patch([{"future_op": {"path": "command"}}], "unusual_inputs", "A test patch.")
+        collection = write_collection(
+            Path(self.test_directory) / "patches", {"galaxyproject/example/test_tool/0.1.yml": broken}
+        )
+        self.app.tool_patches = load_tool_patch_database([str(collection)])
+        irmm = InstalledRepositoryMetadataManager(
+            app=self.app,
+            tpm=self.tpm,
+            metadata_dict={
+                "tools": [{"guid": guid, "tool_config": "tool.xml"}],
+                "shed_config_filename": self._tool_conf_path(),
+            },
+        )
+        # an update reads the repository's tools this way, and doesn't load them into the toolbox again
+        ((_, tup_guid, _),) = irmm.get_repository_tools_tups()
+
+        assert tup_guid == guid
+        assert toolbox.get_tool(guid, exact=True) is None
+        assert toolbox.get_tool("test_tool") is None
 
     def test_add_twice(self):
         self._init_dynamic_tool_conf()

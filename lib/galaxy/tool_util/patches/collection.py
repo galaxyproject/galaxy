@@ -7,7 +7,10 @@ import re
 import stat
 import threading
 from collections.abc import Hashable
-from dataclasses import dataclass
+from dataclasses import (
+    dataclass,
+    replace,
+)
 from typing import (
     Any,
     Dict,
@@ -34,9 +37,12 @@ from .keys import (
 from .model import (
     CodeEntry,
     CodesFile,
+    COMPAT,
     FormatModel,
+    is_sha256,
     PatchCheck,
     PatchFile,
+    PYTHON2TO3,
     ScriptGuard,
     standalone_checks,
 )
@@ -49,6 +55,8 @@ PATCH_SUFFIX = ".yml"
 EXCLUSIONS_SUFFIX = ".exclusions.yml"
 SCRIPT_GUARD_FIELD = b"script_sha256"
 REFUSED_LOCAL_PREFIXES = ("CONVERTER_", "__")
+# the kind line of a file whose changes are all of that kind
+_NON_SECURITY_KIND = re.compile(rb"^kind: *(compat|python2to3) *\r?$", re.MULTILINE)
 _OVERRIDE_NAME = re.compile(r"^@([0-9a-f]{12}|[0-9a-f]{40})\.yml$")
 # collection.yml keys Galaxy knows but doesn't read: the collection's own digest (Galaxy computes its own)
 _UNREAD_COLLECTION_KEYS = frozenset({"digest"})
@@ -82,16 +90,36 @@ class UnloadedPatch:
     checks: Optional[List[PatchCheck]]
     # the content an override is for, from the file's advisory
     expanded_sha256: Optional[str]
+    # whether the file may hold a security change: unless it says it is another kind, Galaxy can't rule it out
+    may_be_security: bool
 
     @classmethod
     def read(cls, data: Any, sha256: str) -> "UnloadedPatch":
+        """What ``data`` (a file's parsed YAML, None when it doesn't parse) still tells."""
         advisory = data.get("advisory") if isinstance(data, dict) else None
         expanded_sha256 = advisory.get("expanded_sha256") if isinstance(advisory, dict) else None
         return cls(
             sha256=sha256,
             checks=standalone_checks(data),
-            expanded_sha256=expanded_sha256 if isinstance(expanded_sha256, str) else None,
+            # a malformed one doesn't say which content the override is for
+            expanded_sha256=expanded_sha256 if is_sha256(expanded_sha256) else None,
+            may_be_security=_may_be_security(data),
         )
+
+
+def _may_be_security(data: Any) -> bool:
+    """Whether a file that fails to load may hold a security change: it names one, or a part doesn't name its kind."""
+    if not isinstance(data, dict):
+        return True
+    ops = data.get("ops")
+    parts = list(ops) if isinstance(ops, list) else [] if ops is None else [ops]
+    if data.get("advisory") is not None:
+        parts.append(data["advisory"])
+    kinds = [part.get("kind") if isinstance(part, dict) else None for part in parts]
+    if data.get("kind") != "mixed":
+        # the file's kind is the kind of every part that doesn't name its own
+        kinds = [data.get("kind"), *(kind for kind in kinds if kind is not None)]
+    return not kinds or any(kind not in (COMPAT, PYTHON2TO3) for kind in kinds)
 
 
 class _UniqueKeyLoader(yaml.SafeLoader):
@@ -111,12 +139,18 @@ class _UniqueKeyLoader(yaml.SafeLoader):
 
 
 def parse_patch_yaml(data: bytes) -> Any:
-    return yaml.load(data, Loader=_UniqueKeyLoader)
+    try:
+        return yaml.load(data, Loader=_UniqueKeyLoader)
+    except yaml.YAMLError:
+        raise
+    except Exception as e:
+        # an explicit tag on a value it doesn't fit, such as !!bool maybe, raises a KeyError and the like
+        raise yaml.YAMLError(f"{type(e).__name__}: {e}") from e
 
 
 def _read_yaml(path: str) -> Any:
     with open(path, "rb") as f:
-        return yaml.load(f, Loader=_UniqueKeyLoader)
+        return parse_patch_yaml(f.read())
 
 
 def _file_sha256(path: str) -> Optional[str]:
@@ -163,9 +197,13 @@ class PatchCollection:
         self._files: Dict[PatchKey, str] = {}
         self._overrides: Dict[PatchKey, Dict[str, str]] = {}
         self._resolved: Dict[str, str] = {}
+        # files indexed under their key but never read, since they don't resolve to a regular file in the collection
+        self._refused: Set[str] = set()
         self._lock = threading.Lock()
         self._sha256: Dict[str, Optional[str]] = {}
         self._names_script_guard: Dict[str, bool] = {}
+        # whether each file may have held a security change when it was hashed
+        self._was_security: Dict[str, bool] = {}
         self._loaded: Dict[str, Optional[LoadedPatch]] = {}
         self._unloaded: Dict[str, UnloadedPatch] = {}
         self._digest: Optional[str] = None
@@ -230,21 +268,23 @@ class PatchCollection:
         with os.scandir(path) as entries:
             return sorted(entries, key=lambda e: e.name)
 
-    def _register(self, entry: "os.DirEntry[str]") -> Optional[str]:
-        """Relative path of a patch file whose resolved target is a regular file inside the root."""
-        resolved = os.path.realpath(entry.path)
-        if os.path.commonpath([resolved, self.root]) != self.root:
-            self._refuse(entry.path, "it resolves outside the collection")
-            return None
-        try:
-            if not stat.S_ISREG(os.stat(resolved).st_mode):
-                self._refuse(entry.path, "it is not a regular file")
-                return None
-        except OSError as e:
-            self._refuse(entry.path, str(e))
-            return None
+    def _register(self, entry: "os.DirEntry[str]") -> str:
+        """Relative path of a patch file. One whose resolved target isn't a regular file inside the root is never read,
+        but stays indexed, so its tool isn't taken for one without a patch file."""
         rel = os.path.relpath(entry.path, self.root).replace(os.sep, "/")
-        self._resolved[rel] = resolved
+        self._resolved[rel] = resolved = os.path.realpath(entry.path)
+        problem = None
+        if os.path.commonpath([resolved, self.root]) != self.root:
+            problem = "it resolves outside the collection"
+        else:
+            try:
+                if not stat.S_ISREG(os.stat(resolved).st_mode):
+                    problem = "it is not a regular file"
+            except OSError as e:
+                problem = str(e)
+        if problem is not None:
+            self._refuse(entry.path, problem)
+            self._refused.add(rel)
         return rel
 
     def _add_version_file(self, prefix: PatchKey, entry: "os.DirEntry[str]") -> None:
@@ -252,8 +292,8 @@ class PatchCollection:
             log.debug("tool patches: ignoring %s", entry.path)
             return
         version = self._segment(entry, entry.name[: -len(PATCH_SUFFIX)])
-        if version is not None and (rel := self._register(entry)):
-            self._files[(*prefix, version)] = rel
+        if version is not None:
+            self._files[(*prefix, version)] = self._register(entry)
 
     def _add_overrides(self, key: PatchKey, directory: "os.DirEntry[str]") -> None:
         for entry in self._files_in(directory.path):
@@ -262,13 +302,18 @@ class PatchCollection:
                 if entry.name.endswith(PATCH_SUFFIX) or entry.is_dir(follow_symlinks=False):
                     self._refuse(entry.path, "override names are @<12 or 40 hex digits>.yml")
                 continue
-            if rel := self._register(entry):
-                self._overrides.setdefault(key, {})[match.group(1)] = rel
+            self._overrides.setdefault(key, {})[match.group(1)] = self._register(entry)
 
     def _walk(self) -> None:
         patches = os.path.join(self.root, "patches")
-        if not os.path.isdir(patches):
+        try:
+            is_dir = stat.S_ISDIR(os.stat(patches).st_mode)
+        except FileNotFoundError:
+            if os.path.islink(patches):
+                raise CollectionError("patches is a broken link")
             return
+        if not is_dir:
+            raise CollectionError("patches is not a directory")
         for owner in self._dirs(patches):
             if owner.name == LOCAL:
                 self._walk_local(owner)
@@ -342,6 +387,8 @@ class PatchCollection:
     # --- content ---
 
     def _read(self, rel: str) -> Optional[bytes]:
+        if rel in self._refused:
+            return None
         try:
             with open(self._resolved[rel], "rb") as f:
                 return f.read()
@@ -352,10 +399,14 @@ class PatchCollection:
     def file_sha256(self, rel: str) -> Optional[str]:
         with self._lock:
             if rel not in self._sha256:
-                data = self._read(rel)
-                self._sha256[rel] = hashlib.sha256(data).hexdigest() if data is not None else None
-                self._names_script_guard[rel] = data is not None and SCRIPT_GUARD_FIELD in data
+                self._record(rel, self._read(rel))
             return self._sha256[rel]
+
+    def _record(self, rel: str, data: Optional[bytes]) -> None:
+        """Keep what the first read of a file tells without parsing it."""
+        self._sha256[rel] = hashlib.sha256(data).hexdigest() if data is not None else None
+        self._names_script_guard[rel] = data is not None and SCRIPT_GUARD_FIELD in data
+        self._was_security[rel] = data is None or b"security" in data or not _NON_SECURITY_KIND.search(data)
 
     def script_guard(self, rel: str) -> Optional[ScriptGuard]:
         """The file's script_sha256 guard. Only files whose bytes name the field are parsed for it."""
@@ -380,18 +431,27 @@ class PatchCollection:
         with self._lock:
             return self._unloaded.get(rel)
 
+    def may_be_security(self, rel: str) -> bool:
+        """Whether a file that fails to load may hold a security change, by its first read when it is gone since."""
+        unloaded = self.unloaded(rel)
+        with self._lock:
+            return unloaded.may_be_security if unloaded else self._was_security[rel]
+
     def _parse(self, rel: str) -> Optional[LoadedPatch]:
         data = self._read(rel)
         if data is None:
+            if rel not in self._sha256:
+                self._record(rel, None)
             return None
         sha256 = hashlib.sha256(data).hexdigest()
-        self._names_script_guard.setdefault(rel, SCRIPT_GUARD_FIELD in data)
-        if self._sha256.setdefault(rel, sha256) != sha256:
-            log.error("tool patches: %s: %s changed after it was hashed, skipped", self.name, rel)
-            return None
+        if rel not in self._sha256:
+            self._record(rel, data)
+        changed = self._sha256[rel] != sha256
         raw: Any = None
         try:
             raw = parse_patch_yaml(data)
+            if changed:
+                raise ValueError("it changed since this process read the collection; restart Galaxy to use it")
             patch = PatchFile.model_validate(raw)
             if patch.advisory and patch.advisory.expanded_sha256 and not os.path.basename(rel).startswith("@"):
                 raise ValueError("expanded_sha256 is only for per-changeset overrides")
@@ -400,7 +460,15 @@ class PatchCollection:
                 raise ValueError("script_sha256 must be written as a plain key")
         except (yaml.YAMLError, ValidationError, ValueError) as e:
             log.error("tool patches: %s: %s is invalid, skipped: %s", self.name, rel, e)
-            self._unloaded[rel] = UnloadedPatch.read(raw, sha256)
+            unloaded = UnloadedPatch.read(raw, sha256)
+            if changed:
+                # the new content doesn't say what the file held, or for which content
+                unloaded = replace(
+                    unloaded,
+                    expanded_sha256=None,
+                    may_be_security=unloaded.may_be_security or self._was_security[rel],
+                )
+            self._unloaded[rel] = unloaded
             return None
         self._warn_ignored(rel, patch.ignored + patch.dropped)
         return LoadedPatch(patch=patch, path=rel, sha256=sha256)

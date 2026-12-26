@@ -11,6 +11,7 @@ from collections import Counter
 from dataclasses import (
     dataclass,
     field,
+    replace,
 )
 from functools import partial
 from typing import (
@@ -102,6 +103,11 @@ BUILTIN_COLLECTION_DIR = os.path.join(os.path.dirname(__file__), "builtin")
 ADVISORY: Final = "advisory"
 EXPOSED: Final = "exposed"
 SHADOWED: Final = "shadowed"
+
+
+class UnreadableToolPatchError(Exception):
+    """Galaxy can't read the file that supplies a tool's patch, and loading the tool without it may leave out a
+    security change, so the tool must not load."""
 
 
 def _sha256(text: str) -> str:
@@ -210,8 +216,10 @@ class _FileRef(NamedTuple):
 class _FileResult:
     states: List[PatchState]
     tree: Optional[ElementTree]
-    # the file these states come from or, without states, the last file tried
+    # the file these states come from
     source: Optional[_FileRef] = None
+    # the file that would have supplied the patch, when it doesn't load and holds no security change
+    unreadable: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -364,7 +372,10 @@ class ToolPatchDatabase:
     def apply_patches(
         self, tool_source: ToolSource, guid: Optional[str] = None, tool_path: Optional[str] = None
     ) -> ToolSource:
-        """Patched source (or ``tool_source`` itself when no op applied), with ``patch_state`` set on any match."""
+        """Patched source (or ``tool_source`` itself when no op applied), with ``patch_state`` set on any match.
+
+        Raises :class:`UnreadableToolPatchError` when the tool must not load for want of a patch file Galaxy can read.
+        """
         if not self._active or not isinstance(tool_source, XmlToolSource):
             return tool_source
         key = patch_key(tool_source, guid)
@@ -380,6 +391,8 @@ class ToolPatchDatabase:
         scripts = _ScriptCheck(tool_dir)
         current = _Input(tree=tool_source.xml_tree, text=tool_source.to_string)
         result = self._apply_collection(supplier, key, changeset, current, scripts)
+        if result.unreadable is not None:
+            self._refuse_withheld_security_patch(supplier, others, key, result.unreadable, changeset, current, scripts)
         if others and not result.states:
             log.warning(
                 "tool patches: %s loads unpatched: %s has no usable file for it and shadows %s",
@@ -449,24 +462,60 @@ class ToolPatchDatabase:
         override = None
         if override_rel is not None:
             override = self._apply_file(c, key, override_rel, current, scripts, override=True)
-            if override is not None and _override_usable(override.states):
+            if override is not None and override.unreadable is None and _override_usable(override.states):
                 return override
             if version_rel is None:
-                return override or _FileResult([], None, _FileRef(override_rel, override=True))
+                return override or _FileResult([], None)
             log.info(
                 "tool patches: %s override %s not used, falling back to %s", key_string(key), override_rel, version_rel
             )
         if version_rel is None:
             return _FileResult([], None)
-        fallback = self._apply_file(c, key, version_rel, current, scripts)
-        if fallback is not None:
-            return fallback
-        unloaded = c.unloaded(version_rel)
-        if override is not None and not (unloaded is not None and unloaded.checks):
-            # A version file that gives nothing leaves the override's states and checks. One that fails to load but
-            # holds checks of its own stays the collection's one file for checks, so they still run.
-            return override
-        return _FileResult([], None, _FileRef(version_rel, override=False))
+        version = self._apply_file(c, key, version_rel, current, scripts) or _FileResult([], None)
+        if override is not None and version.unreadable is not None:
+            # A version file that gives nothing leaves the override's states and checks.
+            return replace(override, unreadable=version.unreadable)
+        return version
+
+    def _unreadable_result(
+        self, c: PatchCollection, key: PatchKey, rel: str, current: _Input, override: bool
+    ) -> Optional[_FileResult]:
+        """What ``rel``, which would supply the tool's patch but doesn't load, gives: raises when it may hold a security
+        change, None for an override for other content, which says nothing about this tool.
+
+        Loading the tool without a security file would leave the tool usable and unprotected. A compat or python2to3
+        file only keeps a tool working, so by itself it doesn't stop the tool.
+        """
+        unloaded = c.unloaded(rel)
+        expected_sha256 = unloaded.expanded_sha256 if unloaded and override else None
+        if expected_sha256 and expected_sha256 != current.sha256():
+            return None
+        if c.may_be_security(rel):
+            raise UnreadableToolPatchError(_refusal(c, key, rel, "which may hold a security patch for it"))
+        return _FileResult([], None, unreadable=rel)
+
+    def _refuse_withheld_security_patch(
+        self,
+        supplier: PatchCollection,
+        others: Sequence[PatchCollection],
+        key: PatchKey,
+        unreadable: str,
+        changeset: Optional[str],
+        current: _Input,
+        scripts: _ScriptCheck,
+    ) -> None:
+        """Raise when the supplier's ``unreadable`` file keeps off the tool a security patch that a later collection
+        would apply to it, or a file there that can't be read and may hold one.
+
+        Checks every later collection, not only the first with a file for the tool. That one may hold only compat
+        changes and, were ``unreadable`` gone, keep a security patch further down off the tool too. The tool is then
+        refused all the same, which is the safe direction, and the error names only ``unreadable``.
+        """
+        for c in others:
+            for state in self._apply_collection(c, key, changeset, current, scripts).states:
+                if state.kind == SECURITY and state.state == APPLIED:
+                    withheld = f"which keeps the security patch {state.path} in {_collection_label(c)} off it"
+                    raise UnreadableToolPatchError(_refusal(supplier, key, unreadable, withheld))
 
     def _apply_file(
         self,
@@ -479,7 +528,7 @@ class ToolPatchDatabase:
     ) -> Optional[_FileResult]:
         loaded = c.load(rel)
         if loaded is None:
-            return None
+            return self._unreadable_result(c, key, rel, current, override)
         patch = loaded.patch
         expected_sha256 = patch.advisory.expanded_sha256 if patch.advisory else None
         if override and expected_sha256 and expected_sha256 != current.sha256():
@@ -582,10 +631,10 @@ class ToolPatchDatabase:
     def _shadowed_source(
         self, c: PatchCollection, key: PatchKey, changeset: Optional[str], current: _Input
     ) -> Optional[_CheckSource]:
-        """A shadowed collection's file for the tool, as the supplier would select it: its override for the
-        changeset when that is for this content and loads, else its version file, else an override for this content
-        that fails to load (its checks that validate on their own). Its ops don't run, so whether they would apply
-        doesn't matter."""
+        """A shadowed collection's file for the tool: its override for the changeset when that is for this content
+        and loads, else its version file, else an override for this content that fails to load (its checks that
+        validate on their own). Its ops don't run, so whether they would apply doesn't matter, and a file that fails
+        to load doesn't keep the tool from loading."""
         override_rel = c.override_for(key, changeset)
         override = None
         if override_rel is not None:
@@ -594,7 +643,7 @@ class ToolPatchDatabase:
                 return override
         version_rel = c.version_file(key)
         if version_rel is None:
-            # as for the supplier, an override that fails to load counts only when there is no version file
+            # an override that fails to load counts only when there is no version file
             return override
         return self._check_source(c, _FileRef(version_rel, override=False), current)
 
@@ -775,6 +824,13 @@ def _collection_label(c: Union[PatchCollection, CollectionRef]) -> str:
     return f"{c.name} {c.version}"
 
 
+def _refusal(c: PatchCollection, key: PatchKey, rel: str, why: str) -> str:
+    return (
+        f"tool patches: {key_string(key)} is not loaded: Galaxy can't read {rel} in {_collection_label(c)}, {why}."
+        " Update the collection, or upgrade Galaxy if the collection is for a later release, then restart Galaxy."
+    )
+
+
 def _files_for(c: PatchCollection, key: PatchKey, changeset: Optional[str]) -> List[str]:
     """A collection's files that can serve key at changeset: its override for the changeset, then its version file."""
     return [rel for rel in (c.override_for(key, changeset), c.version_file(key)) if rel is not None]
@@ -829,6 +885,9 @@ def load_tool_patch_database(
     """Load collections in order; ``builtin`` names the collection shipped with this package.
 
     The order decides which collection supplies a tool's patch: the first with a file for the tool's key.
+
+    Raises ``CollectionError`` when a collection can't be read. Going on without it would leave every tool it has a
+    security patch for usable and unprotected, so Galaxy doesn't start.
     """
     policy = PatchPolicy.model_validate({"reproducibility": reproducibility, "dependency_changes": dependency_changes})
     collections = []
@@ -836,9 +895,10 @@ def load_tool_patch_database(
         directory = BUILTIN_COLLECTION_DIR if path == BUILTIN else path
         try:
             collection = PatchCollection(directory)
-        except CollectionError as e:
-            log.error("tool patches: skipping collection %s: %s", path, e)
-            continue
+        except (CollectionError, OSError) as e:
+            raise CollectionError(
+                f"tool patches: can't read collection {path}: {e}. Fix it or remove it from tool_patch_paths."
+            ) from e
         log.info("tool patches: loaded collection %s %s from %s", collection.name, collection.version, directory)
         collections.append(collection)
     return ToolPatchDatabase(collections, policy=policy, galaxy_series=galaxy_series)

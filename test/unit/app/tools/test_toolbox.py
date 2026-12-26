@@ -4,23 +4,29 @@ import os
 import string
 import time
 from pathlib import Path
+from unittest import mock
 from uuid import UUID
 
 import pytest
 import routes
 
-from galaxy import model
+from galaxy import (
+    model,
+    queue_worker,
+)
 from galaxy.app import UniverseApplication
 from galaxy.app_unittest_utils.galaxy_mock import MockTrans
 from galaxy.app_unittest_utils.toolbox_support import (
     BaseToolBoxTestCase,
     reload_callback,
+    SimplifiedToolBox,
 )
 from galaxy.app_unittest_utils.tools_support import SIMPLE_TOOL_CONTENTS
 from galaxy.managers.tools import DynamicToolManager
 from galaxy.tool_util.patches import (
     load_tool_patch_database,
     patches_as_dicts,
+    UnreadableToolPatchError,
 )
 from galaxy.tool_util.unittest_utils import mock_trans
 from galaxy.tool_util.unittest_utils.sample_data import (
@@ -34,6 +40,7 @@ from galaxy.tool_util.unittest_utils.tool_patches import (
 )
 from galaxy.tool_util_models.dynamic_tool_models import DynamicToolCreatePayload
 from galaxy.tools.cache import ToolCache
+from galaxy.tools.evaluation import global_tool_errors
 from galaxy.workflow import modules
 
 log = logging.getLogger(__name__)
@@ -296,13 +303,12 @@ class TestToolBox(BaseToolBoxTestCase):
         )
         assert new_tool.installed_changeset_revision == old_tool.installed_changeset_revision
 
-    def _patch_shed_v1(self):
+    def _patch_shed_v1(self, op=None):
+        op = op or replace_text_op("command", 'echo "$param1"', 'echo -- "$param1"')
         collection = write_collection(
             Path(self.test_directory) / "patches",
             {
-                "galaxyproject/example/test_tool/0.1.yml": security_patch(
-                    [replace_text_op("command", 'echo "$param1"', 'echo -- "$param1"')], "unusual_inputs", PATCH_DOC
-                )
+                "galaxyproject/example/test_tool/0.1.yml": security_patch([op], "unusual_inputs", PATCH_DOC),
             },
         )
         self.app.tool_patches = load_tool_patch_database([str(collection)])
@@ -362,6 +368,168 @@ class TestToolBox(BaseToolBoxTestCase):
         assert reloaded is not old_tool
         assert reloaded.patch is not None and reloaded.patch.states[0].state == "applied"
         assert 'echo -- "$param1"' in reloaded.command
+
+    def test_tool_whose_security_patch_cant_be_read_is_not_loaded(self, caplog):
+        self._patch_shed_v1(op={"future_op": {"path": "command"}})
+        with caplog.at_level(logging.ERROR):
+            assert self.toolbox.get_tool(SHED_GUID_V1, exact=True) is None
+        # the other version has no patch file, so it still loads
+        assert self.toolbox.get_tool(SHED_GUID_V2, exact=True) is not None
+
+        (error,) = [r for r in caplog.records if "is not loaded" in r.getMessage()]
+        assert error.exc_info is None
+        assert "galaxyproject/example/test_tool/0.1 is not loaded" in error.getMessage()
+        assert "patches/galaxyproject/example/test_tool/0.1.yml" in error.getMessage()
+        # shown to admins at /admin/error_stack
+        assert global_tool_errors.error_stack[0]["error"] == error.getMessage()
+
+    def test_toolbox_reload_does_not_recover_a_tool_whose_patch_became_unreadable(self):
+        tool_dir = Path(self.test_directory)
+        tool_file = tool_dir / "patched_tool.xml"
+        tool_file.write_text(PATCHED_TOOL_TEMPLATE.format(id="patched_tool"))
+        rel = "_local/patched_tool/1.0.yml"
+        patch = security_patch([replace_text_op("command", "$param1 >", "'$param1' >")], "unusual_inputs", PATCH_DOC)
+        self.app.tool_patches = load_tool_patch_database([str(write_collection(tool_dir / "patches", {rel: patch}))])
+        self._add_config(f'<toolbox tool_path="{tool_dir}"><tool file="patched_tool.xml" /></toolbox>')
+        assert self.toolbox.get_tool("patched_tool") is not None
+
+        broken = write_collection(tool_dir / "broken", {rel: {**patch, "ops": [{"future_op": {"path": "command"}}]}})
+        self.app.tool_patches = load_tool_patch_database([str(broken)])
+        reload_callback(self)
+
+        assert self.toolbox.get_tool("patched_tool") is None
+
+    def _break_shed_v1_patch(self):
+        broken = write_collection(
+            Path(self.test_directory) / "broken",
+            {
+                "galaxyproject/example/test_tool/0.1.yml": security_patch(
+                    [{"future_op": {"path": "command"}}], "unusual_inputs", PATCH_DOC
+                )
+            },
+        )
+        self.app.tool_patches = load_tool_patch_database([str(broken)])
+
+    def test_reloading_a_tool_whose_patch_became_unreadable_removes_every_copy(self):
+        self._patch_shed_v1()
+        # each reload registers another copy under the tool's old id
+        assert self.toolbox.reload_tool_by_id(SHED_GUID_V1)[1] == "done"
+        assert self.toolbox.get_tool("test_tool", tool_version="0.1").version == "0.1"
+
+        self._break_shed_v1_patch()
+        message, status = self.toolbox.reload_tool_by_id(SHED_GUID_V1)
+
+        assert status == "error"
+        assert "galaxyproject/example/test_tool/0.1 is not loaded" in message
+        assert self.toolbox.get_tool(SHED_GUID_V1, exact=True) is None
+        assert self.toolbox.get_tool(SHED_GUID_V2, exact=True) is not None
+        assert {t.version for t in self.toolbox.get_tool("test_tool", get_all_versions=True)} == {"0.2"}
+
+    def test_removing_a_refused_version_keeps_the_other_versions_of_a_local_tool(self):
+        tool_dir = Path(self.test_directory)
+        for version in ("1.0", "2.0"):
+            contents = PATCHED_TOOL_TEMPLATE.format(id="local_tool").replace('version="1.0"', f'version="{version}"')
+            (tool_dir / f"tool_{version}.xml").write_text(contents)
+        self._add_config(
+            f'<toolbox tool_path="{tool_dir}"><tool file="tool_1.0.xml" /><tool file="tool_2.0.xml" /></toolbox>'
+        )
+        assert self.toolbox.get_tool("local_tool").version == "2.0"
+
+        patch = security_patch([{"future_op": {"path": "command"}}], "unusual_inputs", PATCH_DOC)
+        broken = write_collection(tool_dir / "broken", {"_local/local_tool/2.0.yml": patch})
+        self.app.tool_patches = load_tool_patch_database([str(broken)])
+        assert self.toolbox.reload_tool_by_id("local_tool")[1] == "error"
+
+        assert self.toolbox.get_tool("local_tool").version == "1.0"
+        assert self.toolbox.get_tool("local_tool", tool_version="2.0").version == "1.0"
+        assert self.toolbox._tool_panel["tool_local_tool"].version == "1.0"
+        assert self.app.tool_cache.get_tool(tool_dir / "tool_2.0.xml") is None
+        assert self.app.tool_cache.get_tool(tool_dir / "tool_1.0.xml") is not None
+
+    def test_toolbox_reload_drops_a_refused_data_manager_and_converter(self):
+        tool_dir = Path(self.test_directory)
+        for tool_id in ("refused", "kept"):
+            (tool_dir / f"{tool_id}.xml").write_text(PATCHED_TOOL_TEMPLATE.format(id=tool_id))
+        rel = "_local/refused/1.0.yml"
+        patch = security_patch([QUOTED_PARAM], "unusual_inputs", PATCH_DOC)
+        self.app.tool_patches = load_tool_patch_database([str(write_collection(tool_dir / "patches", {rel: patch}))])
+        self._add_config(
+            f'<toolbox tool_path="{tool_dir}"><tool file="refused.xml" /><tool file="kept.xml" /></toolbox>'
+        )
+        old_toolbox = self.toolbox
+        tools = {tool_id: old_toolbox.get_tool(tool_id) for tool_id in ("refused", "kept")}
+        old_toolbox.data_manager_tools = dict(tools)
+        registry = self.app.datatypes_registry
+        registry.converter_tools = set(tools.values())
+        registry.datatype_converters = {"txt": {"a": tools["refused"], "b": tools["kept"]}}
+        assert set(registry.get_converters_by_datatype("txt")) == {"a", "b"}
+
+        broken = write_collection(tool_dir / "broken", {rel: {**patch, "ops": [{"future_op": {"path": "command"}}]}})
+        self.app.tool_patches = load_tool_patch_database([str(broken)])
+        self.app.tool_cache.cleanup(self.app.tool_patches)
+        # the parts of a reload that need more than this test's app
+        self.app.config.tool_path = self.test_directory
+        stubbed_toolbox = mock.patch.multiple(
+            queue_worker, ToolBox=lambda *args, **kwds: SimplifiedToolBox(self), load_lib_tools=mock.Mock()
+        )
+        stubbed_registry = mock.patch.multiple(
+            registry, load_datatype_converters=mock.Mock(), load_external_metadata_tool=mock.Mock()
+        )
+        with stubbed_toolbox, stubbed_registry:
+            queue_worker._get_new_toolbox(self.app)
+
+        assert self.app.toolbox is not old_toolbox
+        assert self.app.toolbox.data_manager_tools == {"kept": tools["kept"]}
+        assert registry.datatype_converters == {"txt": {"b": tools["kept"]}}
+        assert registry.converter_tools == {tools["kept"]}
+        assert set(registry.get_converters_by_datatype("txt")) == {"b"}
+
+        # reloading only that tool drops it from the toolbox in use
+        assert "tool_refused" in old_toolbox._tool_panel
+        assert old_toolbox.reload_tool_by_id("refused")[1] == "error"
+        assert old_toolbox.data_manager_tools == {"kept": tools["kept"]}
+        assert "tool_refused" not in old_toolbox._tool_panel
+
+    def test_refusing_a_file_drops_a_copy_loaded_through_a_link_without_resolving_other_tools(self):
+        tool_dir = Path(self.test_directory).resolve()
+        (tool_dir / "release").mkdir()
+        for tool_id in ("refused", "kept"):
+            (tool_dir / "release" / f"{tool_id}.xml").write_text(PATCHED_TOOL_TEMPLATE.format(id=tool_id))
+        linked = tool_dir / "current"
+        linked.symlink_to(tool_dir / "release")
+        self._add_config(f'<toolbox tool_path="{linked}"><tool file="refused.xml" /><tool file="kept.xml" /></toolbox>')
+        assert self.toolbox.get_tool("refused") is not None
+        assert self.app.tool_cache.get_tool(linked / "refused.xml") is not None
+
+        patch = security_patch([{"future_op": {"path": "command"}}], "unusual_inputs", PATCH_DOC)
+        broken = write_collection(tool_dir / "broken", {"_local/refused/1.0.yml": patch})
+        self.app.tool_patches = load_tool_patch_database([str(broken)])
+        with mock.patch("os.path.realpath", wraps=os.path.realpath) as realpath:
+            with pytest.raises(UnreadableToolPatchError):
+                self.toolbox.load_tool(tool_dir / "release" / "refused.xml")
+
+        assert self.toolbox.get_tool("refused") is None
+        assert self.app.tool_cache.get_tool(linked / "refused.xml") is None
+        assert self.app.tool_cache.get_tool_by_id("refused") is None
+        assert self.toolbox.get_tool("kept") is not None
+        assert self.app.tool_cache.get_tool(linked / "kept.xml") is not None
+        # a server has thousands of other tools, and each refusal would resolve them all
+        assert not [call for call in realpath.call_args_list if str(call.args[0]).endswith("kept.xml")]
+
+    def test_tool_loaded_for_its_config_entry_is_not_registered(self):
+        self._patch_shed_v1(op={"future_op": {"path": "command"}})
+        assert self.toolbox.get_tool(SHED_GUID_V1, exact=True) is None
+        shed_dir = Path(self.test_directory) / "toolshed.example.org"
+        config_file = shed_dir / "repos/galaxyproject/example/1/example/tool.xml"
+        # nor is its code run
+        config_file.write_text(config_file.read_text().replace("</tool>", '<code file="broken.py" /></tool>'))
+        (config_file.parent / "broken.py").write_text("raise Exception('code of a refused tool ran')")
+
+        tool = self.toolbox.load_tool_for_config(config_file, guid=SHED_GUID_V1)
+
+        assert (tool.guid, tool.version) == (SHED_GUID_V1, "0.1")
+        assert self.toolbox.get_tool(SHED_GUID_V1, exact=True) is None
+        assert self.app.tool_cache.get_tool_by_id(SHED_GUID_V1) is None
 
     def test_toolbox_reload_rechecks_a_patch_whose_guarded_script_changed(self):
         tool_dir = Path(self.test_directory)
