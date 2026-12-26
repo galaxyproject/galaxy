@@ -58,6 +58,7 @@ dependencies = [
     "Markdown",
     "MarkupSafe",
     "mercurial>=7.2.6",  # Security fixes
+    "meteorjson[orjson]",  # Patched replacement for orjson, required by h5grove
     "mrcfile",
     "more-itertools",
     "msal",
@@ -274,6 +275,7 @@ constraint-dependencies = [
     "scipy>=1.14.1; python_version>='3.10'",  # Python 3.13 support
 ]
 default-groups = []
+exclude-dependencies = ["orjson"]  # Unpatched vulnerabilities, replaced by meteorjson[orjson]
 extra-index-url = ["https://wheels.galaxyproject.org/simple"]
 index-strategy = "unsafe-best-match"
 package = false
