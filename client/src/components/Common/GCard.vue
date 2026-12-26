@@ -18,6 +18,7 @@ import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { sizeToGSize, variantToColor } from "@/components/BaseComponents/variantToColor";
 import type { BootstrapSize } from "@/components/Common";
 import { useMarkdown } from "@/composables/markdown";
+import { useCompactViewport } from "@/composables/useCompactViewport";
 import { useUid } from "@/composables/utils/uid";
 import localize from "@/utils/localization";
 
@@ -430,6 +431,7 @@ const badgeListElement = ref<HTMLElement | null>(null);
 const indicatorsElement = ref<HTMLElement | null>(null);
 const actionsElement = ref<HTMLElement | null>(null);
 const headerLayout = ref<GCardHeaderLayout>("inline");
+const { isCompact } = useCompactViewport();
 let headerFrame: number | undefined;
 
 /**
@@ -445,6 +447,11 @@ function measureHeader() {
         return;
     }
     if (header.clientWidth === 0) {
+        return;
+    }
+    if (isCompact.value) {
+        // A phone has no room for badges next to the title: the title would get two short lines.
+        setHeaderLayout("stacked");
         return;
     }
     const rootFontSize = parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
@@ -490,7 +497,7 @@ watch(
     },
 );
 
-watch([() => props.selectable, () => props.showBookmark, hasExtraActions, badgesElement], measureHeader, {
+watch([() => props.selectable, () => props.showBookmark, hasExtraActions, badgesElement, isCompact], measureHeader, {
     flush: "post",
 });
 
@@ -849,7 +856,7 @@ function onKeyDown(event: KeyboardEvent) {
 
                 <div
                     :id="getElementId(props.id, 'footer')"
-                    class="align-items-end align-items-sm-stretch d-flex flex-sm-column justify-content-between">
+                    class="g-card-footer align-items-end align-items-sm-stretch d-flex flex-sm-column justify-content-between">
                     <slot name="tags">
                         <StatelessTags
                             :id="getElementId(props.id, 'tags')"
@@ -864,7 +871,7 @@ function onKeyDown(event: KeyboardEvent) {
 
                     <div
                         :id="getElementId(props.id, 'footer-update-time-actions')"
-                        class="align-items-center d-flex flex-gapy-1 flex-sm-wrap justify-content-between">
+                        class="g-card-footer-row align-items-center d-flex flex-gapy-1 flex-sm-wrap justify-content-between">
                         <slot name="update-time">
                             <div
                                 v-if="props.updateTime"
@@ -1140,6 +1147,19 @@ function onKeyDown(event: KeyboardEvent) {
 
     .g-card-rename {
         align-self: flex-start;
+    }
+
+    // Below the sm breakpoint the utility classes put the tags next to the update time and the
+    // actions. A card that narrow has no room for that: it stacks them like a wider card does.
+    @media (max-width: #{$breakpoint-sm - 0.02px}) {
+        .g-card-footer {
+            flex-direction: column;
+            align-items: stretch !important;
+        }
+
+        .g-card-footer-row {
+            flex-wrap: wrap;
+        }
     }
 
     .g-card-content {

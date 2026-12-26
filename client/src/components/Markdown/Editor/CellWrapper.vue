@@ -1,7 +1,9 @@
 <template>
     <div tabindex="0" role="presentation" @mouseenter="hover = true" @mouseleave="hover = false">
         <div class="d-flex">
-            <div class="d-flex flex-column justify-content-end px-1" :class="{ 'cell-wrapper-hover': hover }">
+            <div
+                class="cell-wrapper-buttons d-flex flex-column justify-content-end px-1"
+                :class="{ 'cell-wrapper-hover': hover }">
                 <GButtonGroup vertical class="py-1">
                     <GButton
                         transparent
@@ -18,14 +20,14 @@
                 </GButtonGroup>
             </div>
             <SectionWrapper
-                class="m-2 w-100"
+                class="cell-wrapper-content m-2 w-100"
                 :name="name"
                 :content="content"
                 :labels="labels"
                 @change="$emit('change', $event)" />
         </div>
         <div v-if="toggle" class="d-flex">
-            <GButtonGroup vertical class="py-1 px-1" :class="{ 'cell-wrapper-hover': hover }">
+            <GButtonGroup vertical class="cell-wrapper-buttons py-1 px-1" :class="{ 'cell-wrapper-hover': hover }">
                 <GButton
                     v-if="configurable"
                     transparent
@@ -48,7 +50,7 @@
                     @delete="$emit('delete')"
                     @move="$emit('move', $event)" />
             </GButtonGroup>
-            <div class="w-100 position-relative">
+            <div class="cell-wrapper-content w-100 position-relative">
                 <hr v-if="!configure" class="solid m-0" />
                 <component
                     :is="configureComponent"
@@ -141,6 +143,22 @@ function handleConfigure(newValue: string) {
 
 <style lang="scss">
 @import "@/style/scss/theme/blue.scss";
+@import "@/style/scss/_breakpoints.scss";
+
+// Next to its buttons a cell takes the rest of a narrow screen, and what is wider scrolls inside it.
+@include compact-viewport {
+    .cell-wrapper-buttons {
+        flex: none;
+        width: min-content;
+    }
+
+    .cell-wrapper-content {
+        flex: 1 1 0;
+        width: auto !important;
+        min-width: 0;
+        overflow-x: auto;
+    }
+}
 
 .cell-wrapper-hover {
     background-color: $gray-100;

@@ -4,3 +4,30 @@ $breakpoint-md: 768px;
 $breakpoint-lg: 992px;
 $breakpoint-xl: 1200px;
 $breakpoint-xxl: 1400px;
+
+// Viewports too narrow for side panels next to the center panel, such as phones in portrait
+// orientation. Matches COMPACT_VIEWPORT_QUERY in composables/useCompactViewport.ts.
+@mixin compact-viewport {
+    @media (max-width: #{$breakpoint-md - 0.02px}) {
+        @content;
+    }
+}
+
+// A viewport that is wider than it is high and short, such as a phone held on its side. Every row
+// pinned above or below the content costs it a large share of its height. Combine with
+// compact-viewport: a short desktop window keeps the desktop layout.
+$short-viewport-max-height: 480px;
+$short-viewport-query: "(max-height: #{$short-viewport-max-height - 0.02px}) and (orientation: landscape)";
+
+@mixin short-viewport {
+    @media #{$short-viewport-query} {
+        @content;
+    }
+}
+
+// The opposite of short-viewport.
+@mixin tall-viewport {
+    @media not all and #{$short-viewport-query} {
+        @content;
+    }
+}

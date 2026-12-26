@@ -9,6 +9,7 @@ import { computed, nextTick, onMounted, ref, watch } from "vue";
 import type { StepJobSummary, WorkflowInvocationElementView } from "@/api/invocations";
 import type { StoredWorkflowDetailed } from "@/api/workflows";
 import { useDatatypesMapper } from "@/composables/datatypesMapper";
+import { useCompactViewport } from "@/composables/useCompactViewport";
 import { useInvocationGraph } from "@/composables/useInvocationGraph";
 import { useUid } from "@/composables/utils/uid";
 import { useWorkflowStateStore } from "@/stores/workflowEditorStateStore";
@@ -58,6 +59,10 @@ const props = withDefaults(defineProps<Props>(), {
     stepModal: false,
     graphHeight: undefined,
 });
+
+const { isCompact } = useCompactViewport();
+/** Graph height in vh without a fixed height. A phone leaves room around the graph to scroll the page by, since a drag on the graph pans it. */
+const windowGraphHeight = computed(() => (isCompact.value ? 45 : 60));
 
 const loadingGraph = ref(true);
 const initialLoading = ref(true);
@@ -234,10 +239,10 @@ function toggleDetailedView() {
                             :datatypes-mapper="datatypesMapper"
                             :initial-position="initialPosition"
                             :scroll-to-id="activeNodeId"
-                            :show-minimap="props.showMinimap"
+                            :show-minimap="props.showMinimap && !isCompact"
                             :show-zoom-controls="props.showZoomControls"
                             :detailed-view="detailedViewEnabled"
-                            :fixed-height="props.fitToPage || props.graphHeight ? undefined : 60"
+                            :fixed-height="props.fitToPage || props.graphHeight ? undefined : windowGraphHeight"
                             is-invocation
                             readonly
                             @stepClicked="stepClicked" />
@@ -274,7 +279,7 @@ function toggleDetailedView() {
                             :workflow-step="activeStep"
                             :graph-step="steps[activeNodeId]"
                             :invocation-step="activeInvocationStep" />
-                        <div class="d-flex flex-gapx-1">
+                        <div class="invocation-step-header-actions d-flex flex-gapx-1">
                             <GButton
                                 v-if="!props.fitToPage"
                                 title="Scroll to Step"
@@ -352,6 +357,7 @@ function toggleDetailedView() {
 <style scoped lang="scss">
 @import "@/style/scss/theme/blue.scss";
 @import "@/style/scss/mixins";
+@import "@/style/scss/_breakpoints.scss";
 
 .container-root {
     container-type: inline-size;
@@ -438,5 +444,15 @@ function toggleDetailedView() {
     position: sticky;
     top: 0;
     z-index: 100;
+
+    // The step title and the step actions do not fit one row.
+    @include compact-viewport {
+        flex-wrap: wrap;
+        row-gap: var(--spacing-1);
+
+        .invocation-step-header-actions {
+            margin-left: auto;
+        }
+    }
 }
 </style>

@@ -14,6 +14,8 @@ interface Props {
     minWidth?: number;
     maxWidth?: number;
     reactiveWidth?: number;
+    /** Whether the panel starts out open */
+    initiallyShown?: boolean;
 }
 const props = withDefaults(defineProps<Props>(), {
     collapsible: true,
@@ -22,6 +24,7 @@ const props = withDefaults(defineProps<Props>(), {
     minWidth: 200,
     maxWidth: 800,
     reactiveWidth: undefined,
+    initiallyShown: true,
 });
 
 const emit = defineEmits<{
@@ -48,7 +51,7 @@ const panelWidth = computed({
 });
 
 const root = ref<HTMLElement | null>(null);
-const show = ref(true);
+const show = ref(props.initiallyShown);
 
 const showToggle = ref(false);
 const hoverToggle = ref(false);

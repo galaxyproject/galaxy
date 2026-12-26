@@ -1,5 +1,5 @@
 <template>
-    <div v-if="currentUser && history" class="d-flex flex-column h-100">
+    <div v-if="currentUser && history" class="history-view d-flex flex-column h-100">
         <BreadcrumbHeading :items="breadcrumbItems">
             <div class="d-flex flex-gapx-1">
                 <GButton
@@ -138,3 +138,20 @@ export default {
     },
 };
 </script>
+
+<style scoped lang="scss">
+@import "@/style/scss/_breakpoints.scss";
+
+// On a phone the heading scrolls away with the history, which scrolls with the page.
+@include compact-viewport {
+    .history-view {
+        height: auto !important;
+
+        :deep(.history-layout),
+        :deep(.dataset-collection-panel) {
+            height: auto !important;
+            overflow: visible;
+        }
+    }
+}
+</style>

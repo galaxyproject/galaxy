@@ -3,6 +3,7 @@ import { computed, ref } from "vue";
 
 import { GalaxyApi } from "@/api/client";
 import type { ChatHistoryItem } from "@/components/GalaxyAI/chatTypes";
+import { usePanelState } from "@/composables/usePanelState";
 import { useUserLocalStorage } from "@/composables/userLocalStorage";
 import { rethrowSimple } from "@/utils/simple-error";
 
@@ -10,7 +11,7 @@ export type ChatLocation = "center" | "right" | "bottom";
 
 export const useChatStore = defineStore("chatStore", () => {
     const chatLocation = useUserLocalStorage<ChatLocation>("chat-location", "center");
-    const chatVisible = useUserLocalStorage("chat-visible", false);
+    const chatVisible = usePanelState<boolean>("chat-visible", false, false);
     const cachedActiveChatId = useUserLocalStorage<string>("active-chat-id", "");
     const chatHistory = ref<ChatHistoryItem[]>([]);
     const loading = ref(false);

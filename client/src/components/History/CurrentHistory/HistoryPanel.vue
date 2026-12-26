@@ -7,6 +7,7 @@ import ExpandedItems from "@/components/History/Content/ExpandedItems";
 import { getClientFilters, HistoryFilters, itemPassesFilters } from "@/components/History/HistoryFilters";
 import { deleteContent, updateContentFields } from "@/components/History/model/queries";
 import { useSelectedItems } from "@/composables/selectedItems/selectedItems";
+import { useCollapsibleSearch } from "@/composables/useCollapsibleSearch";
 import { useHistoryItemsStore } from "@/stores/historyItemsStore";
 import { useHistoryStore } from "@/stores/historyStore";
 import { useStorageOperationsStore } from "@/stores/storageOperationsStore";
@@ -71,6 +72,12 @@ const isLoading = ref(false);
 const offsetQueryParam = ref(0);
 const searchError = ref<BackendFilterError | undefined>(undefined);
 const showAdvanced = ref(false);
+const filterMenu = ref<InstanceType<typeof FilterMenu> | null>(null);
+// The toggle of the search is with the other filters, in the counters of the history.
+const { searchCollapsible, searchVisible, searchActive, toggleSearch } = useCollapsibleSearch(filterText, filterMenu, {
+    showAdvanced,
+    enabled: computed(() => props.filterable),
+});
 const operationRunning = ref<string | null>(null);
 const operationError = ref(null);
 const querySelectionBreak = ref(false);
@@ -443,6 +450,8 @@ const {
 
             <FilterMenu
                 v-if="filterable"
+                v-show="searchVisible"
+                ref="filterMenu"
                 :key="props.history.id"
                 v-model:filter-text="filterText"
                 v-model:show-advanced="showAdvanced"
@@ -453,7 +462,7 @@ const {
                 :loading="isLoading"
                 :search-error="searchError" />
 
-            <section v-if="!showAdvanced">
+            <section v-if="!showAdvanced" class="history-panel-details">
                 <HistoryDetails :history="history" :writeable="canEditHistory" :summarized="detailsSummarized" />
 
                 <HistoryMessages v-if="!isMultiViewItem" :history="history" :current-user="currentUser" />
@@ -466,10 +475,15 @@ const {
                     :show-controls="canEditHistory"
                     :owned-by-current-user="userOwnsHistory(currentUser, history)"
                     :hide-reload="isMultiViewItem"
-                    @reloadContents="reloadContents" />
+                    :search-collapsible="searchCollapsible"
+                    :search-visible="searchVisible"
+                    :search-active="searchActive"
+                    @toggle-search="toggleSearch"
+                    @reload-contents="reloadContents" />
 
                 <HistoryOperations
                     v-model:operation-running="operationRunning"
+                    class="history-panel-operations"
                     :history="history"
                     :editable="canEditHistory"
                     :is-multi-view-item="isMultiViewItem"
@@ -510,7 +524,9 @@ const {
                     @hide="operationError = null" />
             </section>
 
-            <section v-show="!showAdvanced" class="position-relative flex-grow-1 scroller overflow-hidden">
+            <section
+                v-show="!showAdvanced"
+                class="history-panel-items position-relative flex-grow-1 scroller overflow-hidden">
                 <HistoryDropZone v-if="showDropZone" />
                 <div class="h-100">
                     <div v-if="isLoading && historyItems && historyItems.length === 0">
@@ -569,7 +585,7 @@ const {
                                 @init-key-selection="initKeySelection"
                                 @tag-click="updateFilterValue('tag', $event)"
                                 @tag-change="onTagChange"
-                                @toggleHighlights="updateFilterValue('related', item.hid)"
+                                @toggle-highlights="updateFilterValue('related', item.hid)"
                                 @update:expand-dataset="setExpanded(item, $event)"
                                 @update:selected="setSelected(item, $event)"
                                 @view-collection="emit('view-collection', item, currentOffset)"
@@ -601,8 +617,54 @@ const {
 
 <style scoped lang="scss">
 @import "@/style/scss/theme/blue.scss";
+@import "@/style/scss/_breakpoints.scss";
 
 .sub-items-content {
     background: $body-bg;
+}
+
+// The name, tags and counters above the items take half of a phone screen. There they scroll away
+// with the items, and only the operations stay in reach.
+@include compact-viewport {
+    .history-layout {
+        overflow-y: auto;
+    }
+
+    .history-panel-details {
+        // lets the operations stick to the panel instead of to this block
+        display: contents;
+    }
+
+    // The search opens under its toggle in the counters, not above the name of the history.
+    .content-operations-filters {
+        order: 1;
+    }
+
+    .history-panel-operations,
+    .history-panel-operations ~ *,
+    .history-panel-items {
+        order: 2;
+    }
+
+    .history-panel-operations {
+        position: sticky;
+        top: calc(-1 * var(--center-scroll-padding, 0px));
+        z-index: 10;
+    }
+
+    .history-panel-items {
+        flex: none !important;
+        overflow: visible !important;
+
+        > div {
+            height: auto !important;
+        }
+
+        :deep(.listing-layout) {
+            position: static;
+            height: auto;
+            overflow: visible;
+        }
+    }
 }
 </style>

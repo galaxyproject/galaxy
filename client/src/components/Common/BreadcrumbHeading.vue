@@ -32,7 +32,7 @@ function resolvePath(path: RouteLocationRaw): string {
 <template>
     <div class="breadcrumb-heading mb-2">
         <Heading h1 separator inline size="lg" class="breadcrumb-heading-header mr-2 mb-0">
-            <template v-for="(item, index) in props.items" :key="index">
+            <span v-for="(item, index) in props.items" :key="index" class="breadcrumb-heading-crumb">
                 <GLink
                     v-if="item.to && !isPathActive(item.to)"
                     v-g-tooltip.hover.bottom
@@ -47,14 +47,12 @@ function resolvePath(path: RouteLocationRaw): string {
                     {{ localize(item.title) }}
                 </span>
 
-                <template v-if="item.superText">
-                    <sup :key="'sup-' + index" class="breadcrumb-heading-header-beta">
-                        {{ localize(item.superText) }}
-                    </sup>
-                </template>
+                <sup v-if="item.superText" class="breadcrumb-heading-header-beta">
+                    {{ localize(item.superText) }}
+                </sup>
 
-                <span v-if="index < items.length - 1" :key="'sep-' + index" class="breadcrumb-separator"> / </span>
-            </template>
+                <span v-if="index < items.length - 1" class="breadcrumb-separator"> / </span>
+            </span>
         </Heading>
 
         <slot />
@@ -62,6 +60,8 @@ function resolvePath(path: RouteLocationRaw): string {
 </template>
 
 <style scoped lang="scss">
+@import "@/style/scss/_breakpoints.scss";
+
 .breadcrumb-heading {
     display: flex;
 
@@ -75,6 +75,11 @@ function resolvePath(path: RouteLocationRaw): string {
 
         :deep(h1) {
             overflow: hidden;
+        }
+
+        // A crumb is a unit only when the trail wraps (compact viewports).
+        .breadcrumb-heading-crumb {
+            display: contents;
         }
 
         .breadcrumb-heading-header-active {
@@ -104,6 +109,57 @@ function resolvePath(path: RouteLocationRaw): string {
             color: var(--color-grey-500);
             white-space: nowrap;
             flex-shrink: 0;
+        }
+    }
+
+    // One line cannot hold the trail on a phone, and what it cut off was the current page: the
+    // trail wraps between crumbs, the ancestors are shortened and the current page gets its lines.
+    @include compact-viewport {
+        flex-wrap: wrap;
+        gap: 0.25rem 0.5rem;
+
+        .breadcrumb-heading-header {
+            flex-basis: 10rem;
+            margin-right: 0 !important;
+
+            :deep(.separator) {
+                grid-template-columns: 0 1fr 0;
+                gap: 0.25rem;
+            }
+
+            :deep(h1) {
+                flex-wrap: wrap;
+                row-gap: 0;
+            }
+
+            .breadcrumb-heading-crumb {
+                display: flex;
+                align-items: baseline;
+                gap: 0.4em;
+                min-width: 0;
+            }
+
+            .breadcrumb-heading-header-active {
+                max-width: 9rem;
+            }
+
+            .breadcrumb-heading-header-inactive {
+                // two lines at most: a long name would take the screen from the page below it
+                display: -webkit-box;
+                -webkit-box-orient: vertical;
+                -webkit-line-clamp: 2;
+                flex-shrink: 1;
+                min-width: 0;
+                overflow: hidden;
+                white-space: normal;
+                overflow-wrap: anywhere;
+            }
+        }
+
+        // the buttons keep their height next to a title of two lines
+        :slotted(*) {
+            flex-shrink: 0;
+            align-self: center;
         }
     }
 }

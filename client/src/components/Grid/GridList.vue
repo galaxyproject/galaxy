@@ -8,6 +8,7 @@ import { useRouter } from "vue-router";
 
 import { useFilterTextValidation } from "@/composables/filterTextValidation";
 import { useSerialTagSaves } from "@/composables/serialTagSaves";
+import { useCollapsibleSearch } from "@/composables/useCollapsibleSearch";
 import localize from "@/utils/localization";
 
 import type { BatchOperation, FieldEntry, FieldHandler, GridConfig, Operation, RowData } from "./configs/types";
@@ -29,6 +30,7 @@ import GCheckbox from "@/components/BaseComponents/GCheckbox.vue";
 import GPagination from "@/components/BaseComponents/GPagination.vue";
 import FilterMenu from "@/components/Common/FilterMenu.vue";
 import Heading from "@/components/Common/Heading.vue";
+import SearchToggle from "@/components/Common/SearchToggle.vue";
 import SharingIndicators from "@/components/Indices/SharingIndicators.vue";
 import StatelessTags from "@/components/TagsMultiselect/StatelessTags.vue";
 import UtcDate from "@/components/UtcDate.vue";
@@ -104,6 +106,13 @@ const sortDesc = ref(props.gridConfig ? props.gridConfig.sortDesc : false);
 // filtering refs and handlers
 const filterText = ref("");
 const showAdvanced = ref(false);
+const filterMenu = ref<InstanceType<typeof FilterMenu> | null>(null);
+const { searchCollapsible, searchVisible, searchActive, toggleSearch } = useCollapsibleSearch(filterText, filterMenu, {
+    showAdvanced,
+});
+// The toggle is one of the buttons next to the title. An embedded grid has no title: whoever embeds
+// it shows the toggle next to its own.
+defineExpose({ searchCollapsible, searchVisible, searchActive, toggleSearch });
 const filterClass = props.gridConfig.filtering;
 const { rawFilters, invalidFilters, hasInvalidFilters, validatedFilterText } = useFilterTextValidation(
     filterClass,
@@ -179,6 +188,23 @@ function fieldTitle(fieldEntry: FieldEntry): string | null {
     } else {
         return null;
     }
+}
+
+function isSortable(fieldEntry: FieldEntry): boolean {
+    return props.gridConfig.sortKeys.includes(fieldEntry.key);
+}
+
+/**
+ * A compact viewport shows each row as a card: the primary field is the card's title and the other
+ * fields follow it with their column title as a label.
+ */
+const primaryFieldIndex = computed(() =>
+    props.gridConfig.fields.findIndex((fieldEntry) => ["operations", "link", "text"].includes(fieldEntry.type)),
+);
+
+function cellLabel(fieldEntry: FieldEntry): string | undefined {
+    const hasOwnLabel = ["expand", "button", "operations"].includes(fieldEntry.type);
+    return hasOwnLabel ? undefined : (fieldTitle(fieldEntry) ?? undefined);
 }
 
 // only the newest `getGridData` request may update the grid
@@ -380,7 +406,15 @@ watch(operationMessage, () => {
                 <Heading h1 separator inline size="lg" class="flex-grow-1 m-0" data-description="grid title">
                     <span v-localize>{{ gridConfig.title }}</span>
                 </Heading>
-                <div class="d-flex justify-content-between">
+                <div class="grid-header-actions d-flex justify-content-between">
+                    <SearchToggle
+                        v-if="filterClass && searchCollapsible"
+                        class="m-1"
+                        outline
+                        color="blue"
+                        :pressed="searchVisible"
+                        :active="searchActive"
+                        @toggle="toggleSearch" />
                     <GButton
                         v-for="(action, actionIndex) in gridConfig.actions"
                         :key="actionIndex"
@@ -397,6 +431,8 @@ watch(operationMessage, () => {
             </div>
             <FilterMenu
                 v-if="filterClass"
+                v-show="searchVisible"
+                ref="filterMenu"
                 v-model:filter-text="filterText"
                 v-model:show-advanced="showAdvanced"
                 :class="{ 'py-2': !embedded }"
@@ -457,8 +493,9 @@ watch(operationMessage, () => {
                             v-for="(fieldEntry, fieldIndex) in gridConfig.fields"
                             :key="fieldIndex"
                             class="text-nowrap px-2"
+                            :class="{ 'grid-header-label': !isSortable(fieldEntry) && !fieldEntry.filter }"
                             :data-description="`grid header ${fieldIndex}`">
-                            <span v-if="gridConfig.sortKeys.includes(fieldEntry.key)">
+                            <span v-if="isSortable(fieldEntry)">
                                 <GButton
                                     transparent
                                     color="blue"
@@ -499,6 +536,11 @@ watch(operationMessage, () => {
                                 v-for="(fieldEntry, fieldIndex) in gridConfig.fields"
                                 :key="fieldIndex"
                                 class="px-2 py-3"
+                                :class="[
+                                    `grid-cell-${fieldEntry.type}`,
+                                    { 'grid-cell-primary': fieldIndex === primaryFieldIndex },
+                                ]"
+                                :data-label="fieldIndex === primaryFieldIndex ? undefined : cellLabel(fieldEntry)"
                                 :style="{ width: `${fieldEntry.width}%` }">
                                 <div
                                     v-if="!fieldEntry.condition || fieldEntry.condition(rowData)"
@@ -560,7 +602,7 @@ watch(operationMessage, () => {
                                 <FontAwesomeIcon v-else :icon="faShieldAlt" />
                             </td>
                         </tr>
-                        <tr v-if="expanded.has(rowData)" data-description="grid expanded row">
+                        <tr v-if="expanded.has(rowData)" class="grid-expanded-row" data-description="grid expanded row">
                             <td :colspan="gridConfig.fields.length + 2">
                                 <BCard class="p-2">
                                     <slot name="expanded" :row-data="rowData" />
@@ -581,7 +623,7 @@ watch(operationMessage, () => {
                                 selected.size > 0 &&
                                 (!batchOperation.condition || batchOperation.condition(Array.from(selected)))
                             "
-                            class="mr-2"
+                            class="grid-batch-operation mr-2"
                             size="small"
                             color="blue"
                             :data-description="`grid batch ${batchOperation.title.toLowerCase()}`"
@@ -604,6 +646,7 @@ watch(operationMessage, () => {
 
 <style scoped lang="scss">
 @import "@/style/scss/theme/blue.scss";
+@import "@/style/scss/_breakpoints.scss";
 
 .grid-footer {
     @extend .grid-sticky;
@@ -622,5 +665,106 @@ watch(operationMessage, () => {
 }
 .grid-dark-row {
     background: $gray-200;
+}
+
+// A phone has no room for the columns next to each other: each row becomes a card, with the
+// primary field as its title and the other fields labelled by their column title below it.
+@include compact-viewport {
+    .grid-header-actions {
+        flex-wrap: wrap;
+        justify-content: flex-end !important;
+        white-space: nowrap;
+    }
+
+    // A phone held on its side is too short for a header and a footer pinned around the rows: they
+    // scroll with the rows, and the footer only stays in reach while it holds the operations on a
+    // selection.
+    @include short-viewport {
+        .grid-header,
+        .grid-footer:not(:has(.grid-batch-operation)) {
+            position: static;
+        }
+    }
+
+    .grid-table {
+        display: block;
+
+        // What is left of the header are the controls: select all, sort keys and column filters.
+        thead {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 0.25rem 1rem;
+            padding-bottom: 0.5rem;
+
+            th {
+                display: block;
+                padding: 0 !important;
+            }
+
+            .grid-header-label {
+                display: none;
+            }
+        }
+
+        tbody {
+            display: block;
+            margin-bottom: 0.5rem;
+            border: $border-default;
+            border-radius: $border-radius-base;
+            overflow: hidden;
+        }
+
+        tr {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 0.25rem 1rem;
+            padding: 0.5rem 0.75rem;
+        }
+
+        td {
+            display: flex;
+            flex: 0 1 auto;
+            align-items: baseline;
+            gap: 0.375rem;
+            width: auto !important;
+            min-width: 0;
+            max-width: 100%;
+            padding: 0 !important;
+            overflow-wrap: anywhere;
+
+            &[data-label]::before {
+                flex: none;
+                content: attr(data-label) ":";
+                color: $text-muted;
+            }
+
+            > div {
+                min-width: 0;
+            }
+        }
+
+        .grid-cell-primary {
+            flex: 1 1 60%;
+            font-weight: bold;
+
+            // titles are kept on one line for the columns
+            :deep(.text-nowrap) {
+                white-space: normal !important;
+                text-align: left;
+            }
+        }
+
+        .grid-cell-history,
+        .grid-cell-tags,
+        .grid-expanded-row td {
+            flex-basis: 100%;
+        }
+
+        .grid-cell-button {
+            margin-left: auto;
+        }
+    }
 }
 </style>

@@ -11,7 +11,7 @@ import {
     faWrench,
 } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
-import { until, whenever } from "@vueuse/core";
+import { until, useMediaQuery, whenever } from "@vueuse/core";
 import { logicAnd, logicNot, logicOr } from "@vueuse/math";
 import { BFormTextarea } from "bootstrap-vue";
 import type { ZoomTransform } from "d3-zoom";
@@ -44,6 +44,7 @@ import { useConfig } from "@/composables/config";
 import { useConfirmDialog } from "@/composables/confirmDialog";
 import { useDatatypesMapper } from "@/composables/datatypesMapper";
 import { useToast } from "@/composables/toast";
+import { useCompactShell } from "@/composables/useCompactShell";
 import { useMagicKeys } from "@/composables/useMagicKeys";
 import { useUid } from "@/composables/utils/uid";
 import { provideScopedWorkflowStores } from "@/composables/workflowStores";
@@ -62,6 +63,7 @@ import { getWorkflowFull } from "../workflows.services";
 import { type BoundingBoxBounds, useWorkflowBoundingBox } from "./composables/workflowBoundingBox";
 import { getWorkflowInputs, type WorkflowInput } from "./modules/inputs";
 import { fromSteps } from "./modules/labels";
+import { STEP_FORM_SHEET } from "./modules/stepFormSheet";
 import { useLintData } from "./modules/useLinting";
 
 import ReadmeEditor from "./ReadmeEditor.vue";
@@ -91,6 +93,7 @@ import NodeInspector from "@/components/Workflow/Editor/NodeInspector.vue";
 import RefactorConfirmationModal from "@/components/Workflow/Editor/RefactorConfirmationModal.vue";
 import SaveChangesModal from "@/components/Workflow/Editor/SaveChangesModal.vue";
 import StateUpgradeModal from "@/components/Workflow/Editor/StateUpgradeModal.vue";
+import StepActionBar from "@/components/Workflow/Editor/StepActionBar.vue";
 import WorkflowAttributes from "@/components/Workflow/Editor/WorkflowAttributes.vue";
 import WorkflowGraph from "@/components/Workflow/Editor/WorkflowGraph.vue";
 
@@ -152,6 +155,20 @@ const workflowGraph = ref<InstanceType<typeof WorkflowGraph> | null>(null);
 
 // Activity bar and sidebar state
 const activityBar = ref<InstanceType<typeof ActivityBar> | null>(null);
+
+// On a compact viewport the side panel and the step form each cover the canvas, one at a time.
+const {
+    isCompact,
+    activityStore: editorActivityStore,
+    closeOverlayPanels,
+} = useCompactShell(undefined, "workflow-editor");
+
+/** Uncovers the canvas when it has something new to show. */
+function showCanvas() {
+    if (isCompact.value) {
+        closeOverlayPanels();
+    }
+}
 function isActiveSideBar(activityBarId: string) {
     return Boolean(activityBar.value?.isActiveSideBar(activityBarId));
 }
@@ -373,6 +390,88 @@ const activeStep = computed(() => {
     }
     return null;
 });
+watch(
+    () => editorActivityStore.isSideBarOpen,
+    (open) => {
+        if (open && isCompact.value && !reportActive.value) {
+            stateStore.activeNodeId = null;
+        }
+    },
+);
+// On a compact viewport a tap on a step selects it, and its form opens from the bar of the selected
+// step: the form covers part of the canvas, and a tap can as well be meant for a connection.
+const stepFormOpen = ref(false);
+watch(activeNodeId, (nodeId) => {
+    stepFormOpen.value = false;
+    if (nodeId !== null) {
+        showCanvas();
+    }
+});
+
+const showStepForm = computed(() => Boolean(activeStep.value) && (!isCompact.value || stepFormOpen.value));
+const showStepActionBar = computed(
+    () => isCompact.value && Boolean(activeStep.value) && !stepFormOpen.value && !readmeActive.value,
+);
+const isLandscape = useMediaQuery("(orientation: landscape)");
+
+async function openStepForm() {
+    const step = activeStep.value;
+    if (!step) {
+        return;
+    }
+    stepFormOpen.value = true;
+    // the bar gives its room back to the canvas before the form is placed on it
+    await nextTick();
+    revealBesideStepForm(step);
+}
+
+function closeStepForm() {
+    if (isCompact.value) {
+        // back to the selected step
+        stepFormOpen.value = false;
+    } else {
+        activeNodeId.value = null;
+    }
+}
+
+/** Moves the canvas so that the step is in the part of it that its form leaves uncovered. */
+function revealBesideStepForm(step: Step) {
+    const canvasElement = workflowGraph.value?.$el;
+    const size = stateStore.stepPosition[step.id];
+    if (!(canvasElement instanceof HTMLElement) || !size || !step.position) {
+        return;
+    }
+    const margin = 12;
+    const free = isLandscape.value
+        ? {
+              width: canvasElement.clientWidth * (1 - STEP_FORM_SHEET.landscapeWidth),
+              height: canvasElement.clientHeight,
+          }
+        : {
+              width: canvasElement.clientWidth,
+              height: canvasElement.clientHeight * (1 - STEP_FORM_SHEET.portraitHeight),
+          };
+    const { x, y, k } = transform.value;
+    const shown = {
+        left: x + step.position.left * k,
+        top: y + step.position.top * k,
+        width: size.width * k,
+        height: size.height * k,
+    };
+    // centered where it fits, and from its top left corner where it does not
+    const target = {
+        left: Math.max(margin, (free.width - shown.width) / 2),
+        top: Math.max(margin, (free.height - shown.height) / 2),
+    };
+    const isInView =
+        shown.left >= margin &&
+        shown.top >= margin &&
+        shown.left + shown.width <= free.width - margin &&
+        shown.top + shown.height <= free.height - margin;
+    if (!isInView) {
+        workflowGraph.value?.panBy({ x: (target.left - shown.left) / k, y: (target.top - shown.top) / k });
+    }
+}
 const hasInvalidConnections = computed(() => Object.keys(connectionStore.invalidConnections).length > 0);
 const hasDuplicateOutputs = computed(() => duplicateLabels.value.size > 0);
 
@@ -500,10 +599,12 @@ const scrollToId = ref<number | null>(null);
 
 function onHighlightRegion(result: SearchData) {
     stateStore.pendingHighlight = { bounds: result.bounds };
+    showCanvas();
 }
 
 function onScrollTo(stepId: number) {
     scrollToId.value = stepId;
+    showCanvas();
 }
 
 function onToolClick(toolId: number) {
@@ -776,6 +877,7 @@ async function copyIntoWorkflow(workflowId: string) {
         const data = await getWorkflowFull(workflowId);
         const action = new CopyIntoWorkflowAction(id.value, data, defaultPosition(graphOffset.value, transform.value));
         undoRedoStore.applyAction(action);
+        showCanvas();
         // Determine if any parameters were 'upgraded' and provide message
         const insertedStateMessagesGotten = getStateUpgradeMessages(data);
         insertedStateMessages.value = insertedStateMessagesGotten;
@@ -1208,6 +1310,7 @@ async function insertStep(contentId: string, name: string, type: NewStep["type"]
     });
 
     undoRedoStore.applyAction(action);
+    showCanvas();
     const stepData = action.getNewStepData();
 
     const response = await getModule(
@@ -1242,7 +1345,11 @@ async function insertStep(contentId: string, name: string, type: NewStep["type"]
     stepStore.updateStep(updatedStep);
     action.updateStepData = updatedStep;
 
-    stateStore.activeNodeId = stepData.id;
+    // The form of the new step opens next to it. Where it would cover the canvas, the step is
+    // shown where it landed instead, and a tap opens its form.
+    if (!isCompact.value) {
+        stateStore.activeNodeId = stepData.id;
+    }
 }
 
 function applyWorkflowAttributes(data: any) {
@@ -1409,7 +1516,7 @@ initializeWorkflowEditor();
 </script>
 
 <template>
-    <div class="workflow-editor">
+    <div class="workflow-editor" :class="{ 'compact-shell': isCompact }">
         <StateUpgradeModal
             :state-messages="stateMessages"
             :filled-defaults="filledDefaults"
@@ -1479,7 +1586,7 @@ initializeWorkflowEditor();
             options-heading="Workflow Options"
             options-tooltip="View additional workflow options"
             options-search-placeholder="Search options"
-            initial-activity="workflow-editor-attributes"
+            :initial-activity="isCompact ? undefined : 'workflow-editor-attributes'"
             :options-icon="faCog"
             :hide-panel="reportActive || initialLoading"
             :header-icon="faSitemap"
@@ -1682,6 +1789,7 @@ initializeWorkflowEditor();
                     :datatypes-mapper="datatypesMapper"
                     :scroll-to-id="scrollToId"
                     :initial-position="{ x: 50, y: 50 }"
+                    :show-minimap="!isCompact"
                     :loading="loadingWorkflow || initialLoading"
                     @scrollTo="scrollToId = null"
                     @transform="(value: ZoomTransform) => (transform = value)"
@@ -1692,7 +1800,7 @@ initializeWorkflowEditor();
                     @onRemove="onRemove"
                     @onUpdateStepPosition="onUpdateStepPosition">
                     <NodeInspector
-                        v-if="activeStep"
+                        v-if="showStepForm && activeStep"
                         :step="activeStep"
                         :datatypes="datatypes"
                         @postJobActionsChanged="onChangePostJobActions"
@@ -1702,8 +1810,16 @@ initializeWorkflowEditor();
                         @stepUpdated="updateStep"
                         @editSubworkflow="onEditSubWorkflow"
                         @attemptRefactor="onAttemptRefactor"
-                        @close="activeNodeId = null" />
+                        @close="closeStepForm" />
                 </WorkflowGraph>
+
+                <StepActionBar
+                    v-if="showStepActionBar && activeStep"
+                    :step="activeStep"
+                    @edit="openStepForm"
+                    @clone="onClone(String(activeStep.id))"
+                    @remove="onRemove(String(activeStep.id))"
+                    @close="activeNodeId = null" />
             </div>
         </template>
     </div>

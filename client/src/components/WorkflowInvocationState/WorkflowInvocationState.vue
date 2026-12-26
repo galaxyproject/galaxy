@@ -10,6 +10,7 @@ import { isWorkflowInvocationElementView } from "@/api/invocations";
 import { provideInvocationSelection } from "@/composables/invocationSelection";
 import { usePersistentToggle } from "@/composables/persistentToggle";
 import { useResourceWatcher } from "@/composables/resourceWatcher";
+import { useCompactViewport } from "@/composables/useCompactViewport";
 import { useInvocationStore } from "@/stores/invocationStore";
 import { useWorkflowStore } from "@/stores/workflowStore";
 import { errorMessageAsString } from "@/utils/simple-error";
@@ -80,7 +81,11 @@ let pollGeneration = 0;
 
 const tabContent = ref<HTMLElement | null>(null);
 const { height: tabContentHeight } = useElementSize(tabContent);
-const fitOverviewToTab = computed(() => props.isFullPage && tabContentHeight.value >= OVERVIEW_FIT_MIN_HEIGHT);
+const { isCompact } = useCompactViewport();
+// On a compact viewport the whole page scrolls, so there is no tab area to fit into.
+const fitOverviewToTab = computed(
+    () => props.isFullPage && !isCompact.value && tabContentHeight.value >= OVERVIEW_FIT_MIN_HEIGHT,
+);
 
 const { toggled: headerCollapsed, toggle: toggleHeaderCollapse } = usePersistentToggle("invocation-header-collapsed");
 
@@ -569,6 +574,7 @@ async function onCancel() {
 
 <style scoped lang="scss">
 @import "@/style/scss/mixins";
+@import "@/style/scss/_breakpoints.scss";
 
 .full-page {
     min-height: 400px;
@@ -577,6 +583,12 @@ async function onCancel() {
 .tab-content-container {
     flex: 1;
     min-height: 0;
+
+    // Below the header and tabs a phone has a sliver left, so the page scrolls instead.
+    @include compact-viewport {
+        flex: none;
+        overflow: visible !important;
+    }
 }
 
 // Overview fills the tab area; the graph and step details size themselves within it.

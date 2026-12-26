@@ -6,6 +6,7 @@ import { computed, ref, watch, watchEffect } from "vue";
 
 import { useConfig } from "@/composables/config";
 import { usePersistentToggle } from "@/composables/persistentToggle";
+import { usePdfViewer } from "@/composables/usePdfViewer";
 import { useDatasetStore } from "@/stores/datasetStore";
 import { useDatatypesMapperStore } from "@/stores/datatypesMapperStore";
 import { useDatatypeStore } from "@/stores/datatypeStore";
@@ -51,6 +52,8 @@ const dataset = computed(() => datasetStore.getDataset(props.datasetId));
 const loadError = computed(() => datasetStore.getDatasetError(props.datasetId));
 const downloadUrl = computed(() => withPrefix(`/api/datasets/${props.datasetId}/download`));
 const headerState = computed(() => (headerCollapsed.value ? "closed" : "open"));
+/** A preview fills the panel and scrolls by itself; the other tabs are documents. */
+const fillsPanel = computed(() => props.tab === "preview" || props.tab === "raw");
 
 // Track datatype loading state
 const isDatatypeLoading = ref(false);
@@ -97,6 +100,10 @@ const isPdfDataset = computed(() => {
 const preferredVisualization = computed(
     () => dataset.value && datatypeStore.getPreferredVisualization(dataset.value.file_ext),
 );
+
+// A PDF goes to the PDF viewer where the browser can't show it in a frame.
+const { pdfViewer, pdfViewerPending } = usePdfViewer(isPdfDataset);
+const previewVisualization = computed(() => preferredVisualization.value || pdfViewer.value);
 
 // Match dataset state
 const showError = computed(() => dataset.value && STATES.ERROR === dataset.value.state);
@@ -148,7 +155,7 @@ const isFirstLoad = computed(() => isLoading.value && loadedDatasetId.value !== 
         </p>
     </div>
     <LoadingSpan v-else-if="!dataset || isFirstLoad" message="Loading dataset details" />
-    <div v-else class="dataset-view d-flex flex-column">
+    <div v-else class="dataset-view d-flex flex-column" :class="{ 'dataset-view-document': !fillsPanel }">
         <header v-if="!displayOnly" :key="`dataset-header-${dataset.id}`" class="dataset-header flex-shrink-0">
             <div class="d-flex">
                 <Heading
@@ -195,7 +202,7 @@ const isFirstLoad = computed(() => isLoading.value && loadedDatasetId.value !== 
                 </div>
             </transition>
         </header>
-        <BNav v-if="!displayOnly" pills class="my-2 p-2 bg-light border-bottom">
+        <BNav v-if="!displayOnly" pills class="dataset-tabs my-2 p-2 bg-light border-bottom">
             <BNavItem
                 v-if="showOk"
                 title="View a preview of the dataset contents"
@@ -251,10 +258,11 @@ const isFirstLoad = computed(() => isLoading.value && loadedDatasetId.value !== 
             Unable to load datatypes: {{ datatypesLoadError }}
         </GAlert>
         <div v-if="tab === 'preview'" class="tab-content-panel">
+            <LoadingSpan v-if="pdfViewerPending" message="Loading dataset content" />
             <VisualizationDisplay
-                v-if="preferredVisualization"
+                v-else-if="previewVisualization"
                 :dataset-id="datasetId"
-                :visualization="preferredVisualization"
+                :visualization="previewVisualization"
                 @load="iframeLoading = false" />
             <div v-else-if="isAutoDownloadType && !isPdfDataset" class="auto-download-message p-4">
                 <div class="alert alert-info">
@@ -319,6 +327,32 @@ const isFirstLoad = computed(() => isLoading.value && loadedDatasetId.value !== 
 
 <style lang="scss" scoped>
 @import "@/style/scss/theme/blue.scss";
+@import "@/style/scss/_breakpoints.scss";
+
+// On a phone the header and tabs take half the screen.
+@include compact-viewport {
+    .dataset-tabs {
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        scrollbar-width: none;
+        white-space: nowrap;
+    }
+
+    // Tabs that are a document scroll with the page, header included.
+    .dataset-view-document {
+        height: auto !important;
+
+        .tab-content-panel {
+            height: auto;
+            overflow: visible;
+        }
+    }
+
+    // A preview scrolls by itself and needs the room: the details are a tab away.
+    .dataset-view:not(.dataset-view-document) .header-details {
+        display: none;
+    }
+}
 
 .header-details {
     padding-left: 1rem;

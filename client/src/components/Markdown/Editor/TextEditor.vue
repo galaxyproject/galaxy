@@ -1,7 +1,7 @@
 <template>
-    <div class="d-flex h-100 w-100">
-        <FlexPanel v-if="!hideToolbox" ref="markdownFlexPanel" side="left">
-            <MarkdownToolBox :steps="steps" @close-panel="onClosePanel" @insert="insertMarkdown" />
+    <div class="markdown-text-editor d-flex h-100 w-100">
+        <FlexPanel v-if="!hideToolbox" ref="markdownFlexPanel" side="left" :initially-shown="!isCompact">
+            <MarkdownToolBox :steps="steps" @close-panel="onClosePanel" @insert="onInsertFromToolBox" />
         </FlexPanel>
         <textarea
             id="workflow-report-editor"
@@ -24,6 +24,7 @@ import { nextTick, ref, watch } from "vue";
 
 import { isHistoryItem } from "@/api";
 import type { DirectiveMode } from "@/components/Markdown/directives";
+import { useCompactViewport } from "@/composables/useCompactViewport";
 import { useEventStore } from "@/stores/eventStore";
 
 import MarkdownToolBox from "@/components/Markdown/MarkdownToolBox.vue";
@@ -61,10 +62,29 @@ watch(
     },
 );
 
+// On a compact viewport the toolbox covers the text instead of sitting next to it: it starts out
+// closed, the editor's Insert button opens it, and it closes again once it has inserted something.
+const { isCompact } = useCompactViewport();
+
 function onClosePanel() {
     if (markdownFlexPanel.value) {
         markdownFlexPanel.value.show = false;
     }
+}
+
+function openToolBox() {
+    if (markdownFlexPanel.value) {
+        markdownFlexPanel.value.show = true;
+    }
+}
+
+defineExpose({ openToolBox });
+
+function onInsertFromToolBox(markdown: string) {
+    if (isCompact.value) {
+        onClosePanel();
+    }
+    insertMarkdown(markdown);
 }
 
 function insertMarkdown(markdown: string) {
@@ -144,7 +164,37 @@ function onDrop(_evt: DragEvent) {
 }
 </script>
 
-<style scoped>
+<style scoped lang="scss">
+@import "@/style/scss/_breakpoints.scss";
+
+@include compact-viewport {
+    .markdown-text-editor {
+        position: relative;
+        flex-direction: column;
+
+        :deep(.flex-panel) {
+            position: absolute;
+            inset: 0;
+            // the shell keeps its own panels above its bottom bar; this one is inside the center panel
+            bottom: 0 !important;
+            z-index: 10;
+            width: auto;
+            border-style: none;
+            background: var(--body-bg, white);
+        }
+
+        :deep(.flex-panel-closed) {
+            display: none;
+        }
+    }
+
+    .markdown-textarea {
+        flex: 1 1 0;
+        min-height: 0;
+        padding: 1rem !important;
+    }
+}
+
 .markdown-textarea {
     border: none;
     resize: none;

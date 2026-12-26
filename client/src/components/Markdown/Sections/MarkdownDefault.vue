@@ -65,6 +65,21 @@ const { internalHelpReferences, MarkdownHelpPopovers } = useGxUris(renderedMarkd
 
 <style scoped lang="scss">
 @import "@/style/scss/theme/blue.scss";
+@import "@/style/scss/_breakpoints.scss";
+
+@include compact-viewport {
+    // Justified lines of four or five words are mostly gaps.
+    .markdown-rendered-content {
+        text-align: left !important;
+    }
+
+    // A wide table scrolls sideways by itself instead of widening the page.
+    .markdown-rendered-content :deep(table) {
+        display: block;
+        max-width: 100%;
+        overflow-x: auto;
+    }
+}
 
 // markdown-it emits plain <table> elements with no class, so they get no
 // Bootstrap .table styling and no border at all by default. $table-border-color

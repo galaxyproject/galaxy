@@ -1224,7 +1224,12 @@ const noOptionsWarningMessage = computed(() => {
         @dragleave.prevent="onDragLeave"
         @dragover.prevent
         @drop.prevent="onDrop">
-        <div class="d-flex flex-gapx-1" :class="{ 'form-data-field-toolbar': toolbarAbove }">
+        <div
+            class="d-flex flex-gapx-1"
+            :class="{
+                'form-data-field-toolbar': toolbarAbove,
+                'form-data-field-buttons-beside': props.workflowRun && !toolbarAbove,
+            }">
             <FormDataContextButtons
                 v-model:workflow-tab="workflowTab"
                 :variant="variant"
@@ -1245,7 +1250,7 @@ const noOptionsWarningMessage = computed(() => {
                 @on-browse="onBrowse"
                 @set-current-field="(value: number) => (currentField = value)" />
 
-            <div class="w-100 d-flex flex-gapx-1">
+            <div class="form-data-field-select w-100 d-flex flex-gapx-1">
                 <FormSelect
                     v-if="currentVariant && !currentVariant.multiple"
                     v-model="currentValue"
@@ -1389,10 +1394,29 @@ const noOptionsWarningMessage = computed(() => {
 </template>
 
 <style scoped lang="scss">
+@import "@/style/scss/_breakpoints.scss";
+
 .form-data {
     .form-data-field-toolbar {
         flex-direction: column;
         gap: var(--spacing-2);
+    }
+
+    // Between two groups of buttons the select is too narrow on a phone to read a dataset name.
+    @include compact-viewport {
+        .form-data-field-buttons-beside {
+            flex-wrap: wrap;
+            align-items: center;
+            row-gap: var(--spacing-1);
+
+            .form-data-field-select {
+                order: 1;
+            }
+
+            .form-data-context:last-child {
+                margin-left: auto;
+            }
+        }
     }
 
     .default-file-location {

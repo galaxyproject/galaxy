@@ -4,6 +4,7 @@ import { createTestRouter, getLocalVue } from "@tests/vitest/helpers";
 import { mount } from "@vue/test-utils";
 import flushPromises from "flush-promises";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { ref } from "vue";
 
 import type { AnyHistory } from "@/api";
 import type { StoredWorkflowDetailed } from "@/api/workflows";
@@ -24,6 +25,8 @@ const router = createTestRouter();
 const push = vi.spyOn(router, "push").mockResolvedValue(undefined);
 
 const { confirm } = vi.hoisted(() => ({ confirm: vi.fn() }));
+const isCompact = ref(false);
+vi.mock("@/composables/useCompactViewport", () => ({ useCompactViewport: () => ({ isCompact }) }));
 vi.mock("@/composables/toast");
 vi.mock("@/composables/confirmDialog", () => ({ useConfirmDialog: () => ({ confirm }) }));
 
@@ -114,6 +117,7 @@ describe("InvocationList", () => {
         vi.mocked(fetchInvocations).mockResolvedValue([INVOCATIONS, 2] as unknown as InvocationsPage);
         // expanded invocations are kept in session storage
         sessionStorage.clear();
+        isCompact.value = false;
     });
 
     it("lists the user's invocations, newest first", async () => {
@@ -289,6 +293,28 @@ describe("InvocationList", () => {
             expect((options[0]!.element as HTMLOptionElement).selected).toBe(true);
         },
     );
+
+    it("keeps the search behind a toggle and stacks the rows on a compact viewport", async () => {
+        isCompact.value = true;
+        const wrapper = mountTarget();
+        await flushPromises();
+        const searchField = wrapper.find(".collapsible-search-field").element as HTMLElement;
+
+        expect(wrapper.find("table").classes()).toContain("g-table-stacked-sm");
+        expect(searchField.style.display).toBe("none");
+
+        await wrapper.find("[data-description='toggle search']").trigger("click");
+        expect(searchField.style.display).toBe("");
+    });
+
+    it("shows the search and the columns on a wide viewport", async () => {
+        const wrapper = mountTarget();
+        await flushPromises();
+
+        expect(wrapper.find("table").classes()).not.toContain("g-table-stacked-sm");
+        expect((wrapper.find(".collapsible-search-field").element as HTMLElement).style.display).toBe("");
+        expect(wrapper.find("[data-description='toggle search']").exists()).toBe(false);
+    });
 
     it("sorts by invocation time when the Invoked header is clicked", async () => {
         const wrapper = mountTarget();

@@ -4,6 +4,7 @@ import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
 import { storeToRefs } from "pinia";
 import { computed, ref } from "vue";
 
+import { useCompactViewport } from "@/composables/useCompactViewport";
 import type { FavoriteObjectKind } from "@/composables/useFavoriteObjects";
 import { type ToolSection, useToolStore } from "@/stores/toolStore";
 import type Filtering from "@/utils/filtering";
@@ -31,6 +32,8 @@ const props = defineProps<{
 const emit = defineEmits<{
     (e: "apply-filter", filter: string, value: string): void;
 }>();
+
+const { isCompact } = useCompactViewport();
 
 const toolStore = useToolStore();
 const { panels, panelSections } = storeToRefs(toolStore);
@@ -107,7 +110,8 @@ function ontologyFavoriteKind(ontologyId: string): FavoriteObjectKind | undefine
                         <template v-slot:button-content>
                             <span class="sr-only">Select a tool ontology to filter by</span>
                             <FontAwesomeIcon :icon="faSitemap" />
-                            <i> Select an ontology to filter by </i>
+                            <i v-if="isCompact"> Ontology </i>
+                            <i v-else> Select an ontology to filter by </i>
                         </template>
 
                         <GDropdownGroup

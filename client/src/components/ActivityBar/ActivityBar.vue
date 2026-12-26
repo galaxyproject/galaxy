@@ -289,7 +289,7 @@ defineExpose({
 </script>
 
 <template>
-    <div class="d-flex">
+    <div class="activity-bar-container d-flex">
         <!-- while this warning is correct, it is hiding too many other errors -->
         <!-- eslint-disable-next-line vuejs-accessibility/no-static-element-interactions -->
         <div

@@ -156,6 +156,7 @@ onMounted(() => {
             <MastheadItem
                 v-if="windowTab"
                 :id="windowTab.id"
+                class="masthead-wide-only"
                 :icon="windowTab.icon"
                 :toggle="windowToggle"
                 :tooltip="windowTab.tooltip"
@@ -250,6 +251,7 @@ onMounted(() => {
 
 <style scoped lang="scss">
 @import "@/style/scss/theme/blue.scss";
+@import "@/style/scss/_breakpoints.scss";
 
 #masthead {
     padding: 0;
@@ -325,6 +327,8 @@ onMounted(() => {
         .masthead-search-button {
             display: flex;
             align-items: center;
+            // the minimum touch target, which the icon alone does not reach on a compact viewport
+            min-height: 24px;
             gap: var(--spacing-1);
             margin: 0 var(--spacing-1);
             padding: var(--spacing-1) var(--spacing-2);
@@ -367,6 +371,52 @@ onMounted(() => {
                     display: none;
                 }
             }
+        }
+    }
+
+    // Phones: drop what needs a wide screen (the window manager) and keep the user menu to its icon,
+    // so that the whole masthead stays within reach.
+    @include compact-viewport {
+        .masthead-wide-only {
+            display: none !important;
+        }
+
+        &:deep(#user .text-short-component) {
+            display: none;
+        }
+
+        &:deep(.navbar-nav > li .nav-link) {
+            padding-right: 0.25rem;
+            padding-left: 0.25rem;
+        }
+
+        // However many items a server adds, the user menu has to stay on screen: the logo gives way.
+        &:deep(.navbar-nav:first-child) {
+            flex: 0 1 auto;
+            min-width: 4rem;
+            overflow: hidden;
+        }
+
+        &:deep(.navbar-nav:last-child) {
+            flex: none;
+        }
+
+        .navbar-brand {
+            display: flex;
+            flex: 0 1 auto;
+            align-items: center;
+            min-width: 0;
+
+            img {
+                flex: 0 1 auto;
+                min-width: 0;
+                object-fit: contain;
+                object-position: left center;
+            }
+        }
+
+        .navbar-text {
+            display: none;
         }
     }
 }

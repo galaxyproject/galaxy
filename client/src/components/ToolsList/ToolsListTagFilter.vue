@@ -3,6 +3,8 @@ import { faTags } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
 import { computed, ref } from "vue";
 
+import { useCompactViewport } from "@/composables/useCompactViewport";
+
 import ToolFilterChip from "./ToolFilterChip.vue";
 import GFormInput from "@/components/BaseComponents/Form/GFormInput.vue";
 import GDropdown from "@/components/BaseComponents/GDropdown.vue";
@@ -21,6 +23,8 @@ const props = defineProps<{
 const emit = defineEmits<{
     (e: "toggle-tag", tag: string): void;
 }>();
+
+const { isCompact } = useCompactViewport();
 
 const search = ref("");
 const matches = computed(() => {
@@ -53,7 +57,8 @@ function pickTag(tag: string) {
             <template v-slot:button-content>
                 <span class="sr-only">Search tags/categories</span>
                 <FontAwesomeIcon :icon="faTags" />
-                <i> Search tags/categories </i>
+                <i v-if="isCompact"> Tags </i>
+                <i v-else> Search tags/categories </i>
             </template>
 
             <GDropdownText>

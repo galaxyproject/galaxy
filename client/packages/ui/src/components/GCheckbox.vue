@@ -151,6 +151,7 @@ function onChange(event: Event) {
 
 <style scoped lang="scss">
 @use "../styles/focus-ring" as *;
+@use "../styles/touch-target" as *;
 
 .g-checkbox {
     display: inline-flex;
@@ -259,6 +260,22 @@ function onChange(event: Event) {
 .g-checkbox.g-switch.g-small > .g-checkbox-input {
     --g-switch-width: 1.5rem;
     --g-switch-height: 0.875rem;
+}
+
+// On a compact viewport every size is the minimum touch target; a switch keeps its proportions.
+@media (max-width: $compact-viewport-max) {
+    .g-checkbox-input,
+    .g-checkbox.g-small:not(.g-switch) > .g-checkbox-input,
+    .g-checkbox.g-large:not(.g-switch) > .g-checkbox-input {
+        width: $touch-target-min;
+        height: $touch-target-min;
+    }
+
+    .g-checkbox.g-switch > .g-checkbox-input,
+    .g-checkbox.g-switch.g-small > .g-checkbox-input {
+        --g-switch-width: calc(#{$touch-target-min} * 16 / 9);
+        --g-switch-height: #{$touch-target-min};
+    }
 }
 
 .g-checkbox.g-switch.g-large > .g-checkbox-input {

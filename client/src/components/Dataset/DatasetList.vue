@@ -12,6 +12,8 @@ import { STATES } from "@/components/History/Content/model/states";
 import { useConfirmDialog } from "@/composables/confirmDialog";
 import { useSerialTagSaves } from "@/composables/serialTagSaves";
 import { Toast } from "@/composables/toast";
+import { useCollapsibleSearch } from "@/composables/useCollapsibleSearch";
+import { useCompactViewport } from "@/composables/useCompactViewport";
 import { useHistoryStore } from "@/stores/historyStore";
 import localize from "@/utils/localization";
 
@@ -24,6 +26,7 @@ import BreadcrumbHeading from "@/components/Common/BreadcrumbHeading.vue";
 import DelayedInput from "@/components/Common/DelayedInput.vue";
 import GTable from "@/components/Common/GTable.vue";
 import ListHeader from "@/components/Common/ListHeader.vue";
+import SearchToggle from "@/components/Common/SearchToggle.vue";
 import SelectorModal from "@/components/History/Modals/SelectorModal.vue";
 import SwitchToHistoryLink from "@/components/History/SwitchToHistoryLink.vue";
 import LoadingSpan from "@/components/LoadingSpan.vue";
@@ -65,6 +68,10 @@ const columnOptions = allFields.map((field) => ({ key: field.key, label: field.l
 const { confirm } = useConfirmDialog();
 
 const query = ref("");
+const searchInput = ref<InstanceType<typeof DelayedInput> | null>(null);
+const { searchCollapsible, searchVisible, searchActive, toggleSearch } = useCollapsibleSearch(query, searchInput);
+// The table stacks in the phone layout only: a narrow center panel on a desktop keeps the columns.
+const { isCompact } = useCompactViewport();
 const limit = ref(24);
 const offset = ref(0);
 const loading = ref(true);
@@ -334,8 +341,14 @@ onMounted(() => {
 <template>
     <div class="dataset-list-container h-100 d-flex flex-column">
         <BreadcrumbHeading :items="breadcrumbItems" />
-        <div class="dataset-list-header">
-            <DelayedInput class="m-2 mb-3" placeholder="Search Datasets" @change="onQuery" />
+        <div class="dataset-list-header collapsible-search-group">
+            <DelayedInput
+                v-show="searchVisible"
+                ref="searchInput"
+                class="collapsible-search-field m-2 mb-3"
+                placeholder="Search Datasets"
+                :model-value="query"
+                @change="onQuery" />
 
             <ListHeader
                 list-id="datasets"
@@ -346,7 +359,17 @@ onMounted(() => {
                 :visible-columns="visibleColumns"
                 @select-all="onSelectAll"
                 @reset-columns="onResetColumns"
-                @toggle-column="onToggleColumn" />
+                @toggle-column="onToggleColumn">
+                <template v-slot:extra-filter>
+                    <SearchToggle
+                        v-if="searchCollapsible"
+                        outline
+                        color="blue"
+                        :pressed="searchVisible"
+                        :active="searchActive"
+                        @toggle="toggleSearch" />
+                </template>
+            </ListHeader>
         </div>
 
         <div v-if="loading" class="dataset-list-content">
@@ -368,6 +391,7 @@ onMounted(() => {
             <GTable
                 id="dataset-table"
                 striped
+                :stacked="isCompact ? 'sm' : false"
                 selectable
                 show-select-all
                 no-sort-reset
@@ -456,11 +480,25 @@ onMounted(() => {
             hide-deleted
             title="Copy selected datasets to history"
             selection-instruction="Click a history to copy selected datasets"
-            @selectHistory="onBulkCopy" />
+            @select-history="onBulkCopy" />
     </div>
 </template>
 
 <style scoped lang="scss">
+@import "@/style/scss/_breakpoints.scss";
+
+// On a phone the list scrolls with the page instead of in a window under the heading and search.
+@include compact-viewport {
+    .dataset-list-container {
+        height: auto !important;
+
+        .dataset-list-content {
+            flex: none;
+            overflow: visible !important;
+        }
+    }
+}
+
 .dataset-list-container {
     display: flex;
     flex-direction: column;

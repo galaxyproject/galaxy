@@ -47,6 +47,8 @@ import { useConfirmDialog } from "@/composables/confirmDialog";
 import { useFilterTextValidation } from "@/composables/filterTextValidation";
 import { useSelectedItems } from "@/composables/selectedItems/selectedItems";
 import { Toast } from "@/composables/toast";
+import { useCollapsibleSearch } from "@/composables/useCollapsibleSearch";
+import { useCompactViewport } from "@/composables/useCompactViewport";
 import { useHistoryStore } from "@/stores/historyStore";
 import { updateHistoryFields } from "@/stores/services/history.services";
 import { useUserStore } from "@/stores/userStore";
@@ -65,6 +67,7 @@ import FilterMenu from "@/components/Common/FilterMenu.vue";
 import Heading from "@/components/Common/Heading.vue";
 import ListHeader from "@/components/Common/ListHeader.vue";
 import LoginRequired from "@/components/Common/LoginRequired.vue";
+import SearchToggle from "@/components/Common/SearchToggle.vue";
 import TagsSelectionDialog from "@/components/Common/TagsSelectionDialog.vue";
 import HistoryCardList from "@/components/History/HistoryCardList.vue";
 import LoadingSpan from "@/components/LoadingSpan.vue";
@@ -105,6 +108,7 @@ const breadcrumbItems = [{ title: "Histories", to: "/histories/list" }];
 
 const router = useRouter();
 const userStore = useUserStore();
+const { isCompact } = useCompactViewport();
 const historyStore = useHistoryStore();
 const { confirm } = useConfirmDialog();
 
@@ -116,6 +120,10 @@ let loadGeneration = 0;
 const filterText = ref("");
 const totalHistories = ref(0);
 const showAdvanced = ref(false);
+const filterMenu = ref<InstanceType<typeof FilterMenu> | null>(null);
+const { searchCollapsible, searchVisible, searchActive, toggleSearch } = useCollapsibleSearch(filterText, filterMenu, {
+    showAdvanced,
+});
 const listHeader = ref<typeof ListHeader | null>(null);
 const showBulkAddTagsModal = ref(false);
 const bulkTagsLoading = ref(false);
@@ -614,7 +622,7 @@ onMounted(async () => {
 
 <template>
     <div id="history-list" class="overflow-auto d-flex flex-column">
-        <div id="history-list-header" class="mb-2">
+        <div id="history-list-header" class="collapsible-search-group mb-2">
             <BreadcrumbHeading :items="breadcrumbItems">
                 <GButton
                     v-if="!userStore.isAnonymous"
@@ -630,7 +638,7 @@ onMounted(async () => {
 
             <BNav pills justified class="mb-2">
                 <BNavItem id="histories-my-tab" :active="myView" :disabled="userStore.isAnonymous" to="/histories/list">
-                    My Histories
+                    <span aria-label="My Histories">{{ isCompact ? "Mine" : "My Histories" }}</span>
                     <LoginRequired
                         v-if="userStore.isAnonymous"
                         target="histories-my-tab"
@@ -641,7 +649,9 @@ onMounted(async () => {
                     :active="sharedView"
                     :disabled="userStore.isAnonymous"
                     to="/histories/list_shared">
-                    Histories Shared with Me
+                    <span aria-label="Histories Shared with Me">
+                        {{ isCompact ? "Shared with me" : "Histories Shared with Me" }}
+                    </span>
                     <LoginRequired
                         v-if="userStore.isAnonymous"
                         target="histories-shared-tab"
@@ -652,7 +662,7 @@ onMounted(async () => {
                     :active="publishedView"
                     :disabled="userStore.isAnonymous"
                     to="/histories/list_published">
-                    Public Histories
+                    <span aria-label="Public Histories">{{ isCompact ? "Public" : "Public Histories" }}</span>
                     <LoginRequired
                         v-if="userStore.isAnonymous"
                         target="histories-published-tab"
@@ -663,7 +673,7 @@ onMounted(async () => {
                     :active="archivedView"
                     :disabled="userStore.isAnonymous"
                     to="/histories/archived">
-                    Archived Histories
+                    <span aria-label="Archived Histories">{{ isCompact ? "Archived" : "Archived Histories" }}</span>
                     <LoginRequired
                         v-if="userStore.isAnonymous"
                         target="histories-archived-tab"
@@ -672,9 +682,12 @@ onMounted(async () => {
             </BNav>
 
             <FilterMenu
+                v-show="searchVisible"
                 id="history-list-filter"
+                ref="filterMenu"
                 v-model:filter-text="filterText"
                 v-model:show-advanced="showAdvanced"
+                class="collapsible-search-field"
                 name="history-list-filter"
                 :filter-class="historyListFilters"
                 :loading="loading || overlay"
@@ -695,20 +708,29 @@ onMounted(async () => {
                 "
                 @select-all="onSelectAllHistories">
                 <template v-slot:extra-filter>
-                    <div v-if="activeList === 'my'">
-                        Filter:
-                        <GButton
-                            id="show-deleted"
-                            v-g-tooltip.hover
-                            size="small"
-                            :title="deleteButtonTitle"
-                            :pressed="showDeleted"
-                            color="blue"
+                    <div v-if="searchCollapsible || activeList === 'my'">
+                        <SearchToggle
+                            v-if="searchCollapsible"
                             outline
-                            @click="onToggleDeleted">
-                            <FontAwesomeIcon :icon="faTrash" fixed-width />
-                            Show deleted
-                        </GButton>
+                            color="blue"
+                            :pressed="searchVisible"
+                            :active="searchActive"
+                            @toggle="toggleSearch" />
+                        <template v-if="activeList === 'my'">
+                            <span class="list-header-label">Filter:</span>
+                            <GButton
+                                id="show-deleted"
+                                v-g-tooltip.hover
+                                size="small"
+                                :title="deleteButtonTitle"
+                                :pressed="showDeleted"
+                                color="blue"
+                                outline
+                                @click="onToggleDeleted">
+                                <FontAwesomeIcon :icon="faTrash" fixed-width />
+                                <span aria-label="Show deleted">{{ isCompact ? "Deleted" : "Show deleted" }}</span>
+                            </GButton>
+                        </template>
                     </div>
                 </template>
             </ListHeader>
@@ -771,8 +793,10 @@ onMounted(async () => {
                 @tagClick="(tag: string) => updateFilterValue('tag', `'${tag}'`)" />
         </GOverlay>
 
-        <div class="d-flex mt-1 align-items-center">
-            <div v-if="myView && selectedHistories.length" class="d-flex flex-gapx-1 w-100 position-absolute">
+        <div class="history-list-footer d-flex mt-1 align-items-center">
+            <div
+                v-if="myView && selectedHistories.length"
+                class="history-list-footer-bulk-actions d-flex flex-gapx-1 w-100 position-absolute">
                 <GButton
                     v-if="!showDeleted"
                     id="history-list-footer-bulk-delete-button"
@@ -848,7 +872,9 @@ onMounted(async () => {
                     Open in Multiview ({{ selectedHistories.length }})
                 </GButton>
             </div>
-            <div v-else-if="sharedView && selectedHistories.length" class="d-flex flex-gapx-1 w-100 position-absolute">
+            <div
+                v-else-if="sharedView && selectedHistories.length"
+                class="history-list-footer-bulk-actions d-flex flex-gapx-1 w-100 position-absolute">
                 <GButton
                     id="history-list-footer-bulk-unshare-button"
                     v-g-tooltip.hover
@@ -888,11 +914,56 @@ onMounted(async () => {
 </template>
 
 <style scoped lang="scss">
+@import "@/style/scss/theme/blue.scss";
+@import "@/style/scss/_breakpoints.scss";
+
 .history-list-overlay {
     scroll-behavior: smooth;
     min-height: 150px;
 
     overflow-y: auto;
     overflow-x: hidden;
+}
+
+// On a phone the header would leave the cards a sliver of the screen, so the whole list scrolls.
+@include compact-viewport {
+    .history-list-overlay {
+        flex: none;
+        height: auto !important;
+        overflow: visible;
+    }
+
+    .history-list-footer {
+        position: sticky;
+        bottom: 0;
+        z-index: 2;
+        flex-wrap: wrap;
+        gap: 0.25rem;
+        padding: 0.25rem 0;
+        background: $body-bg;
+
+        .history-list-footer-bulk-actions {
+            position: static !important;
+            flex-wrap: wrap;
+        }
+    }
+
+    // A phone held on its side is too short for a pinned footer: the pages follow the cards, and
+    // the footer only stays in reach while it holds the actions on a selection.
+    @include short-viewport {
+        .history-list-footer:not(:has(.history-list-footer-bulk-actions)) {
+            position: static;
+        }
+
+        // The screen is wide enough for those actions next to the pages.
+        .history-list-footer {
+            flex-wrap: nowrap;
+
+            .history-list-footer-bulk-actions {
+                flex: none;
+                width: auto !important;
+            }
+        }
+    }
 }
 </style>

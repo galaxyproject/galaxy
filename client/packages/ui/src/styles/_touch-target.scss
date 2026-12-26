@@ -1,0 +1,24 @@
+// Touch targets on a compact viewport, where a finger is the pointer: phones in portrait
+// orientation. The width matches the client's compact-viewport mixin.
+$compact-viewport-max: 767.98px;
+
+// The minimum target size of WCAG 2.2, success criterion 2.5.8 (level AA).
+$touch-target-min: 24px;
+
+/// A control that is at least the minimum target size on a compact viewport.
+@mixin touch-target {
+    @media (max-width: $compact-viewport-max) {
+        min-width: $touch-target-min;
+        min-height: $touch-target-min;
+        @content;
+    }
+}
+
+/// The same for an inline element in a line of text, such as a link: its box grows above and
+/// below the text, and the lines stay where they are. The box of an inline element is as tall as
+/// its font, which is a little more than 1em.
+@mixin touch-target-inline {
+    @media (max-width: $compact-viewport-max) {
+        padding-block: max(0px, calc((#{$touch-target-min} - 1em) / 2));
+    }
+}

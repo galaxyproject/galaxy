@@ -126,8 +126,14 @@ const pluralizedItem = computed(() => {
 
 <style lang="scss" scoped>
 @import "@/style/scss/theme/blue.scss";
+@import "@/style/scss/_breakpoints.scss";
 
 .description {
     font-size: $h6-font-size;
+
+    // not below 12px where it is read on a phone
+    @include compact-viewport {
+        font-size: max(0.75rem, #{$h6-font-size});
+    }
 }
 </style>

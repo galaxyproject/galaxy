@@ -125,6 +125,7 @@ const toneLabel = computed(() => {
 
 <style scoped lang="scss">
 @use "../styles/focus-ring" as *;
+@use "../styles/touch-target" as *;
 
 .g-badge {
     display: inline-block;
@@ -169,6 +170,14 @@ const toneLabel = computed(() => {
 a.g-badge,
 button.g-badge {
     cursor: pointer;
+
+    @include touch-target {
+        display: inline-flex;
+        // the space between an icon and the text, which is white space otherwise
+        gap: 0.25em;
+        align-items: center;
+        justify-content: center;
+    }
 
     &:hover {
         text-decoration: underline;

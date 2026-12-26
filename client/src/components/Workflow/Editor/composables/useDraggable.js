@@ -16,6 +16,7 @@ export function useDraggable(target, options = {}) {
     const pressedDelta = ref();
     const cleanUpPointerMove = ref();
     const cleanUpDragMove = ref();
+    let nativeDrag = false;
 
     const filterEvent = (e) => {
         if (options.pointerTypes) {
@@ -40,6 +41,7 @@ export function useDraggable(target, options = {}) {
         if (resolveUnref(options.exact) && e.target !== resolveUnref(target)) {
             return;
         }
+        nativeDrag = e.type === "dragstart";
         const rect = resolveUnref(target)?.getBoundingClientRect();
         const pos = {
             x: e.clientX - rect.left,
@@ -88,10 +90,20 @@ export function useDraggable(target, options = {}) {
             return;
         }
         pressedDelta.value = undefined;
+        nativeDrag = false;
         options.onEnd?.(position.value, e);
         handleEvent(e);
         cleanUpPointerMove.value && cleanUpPointerMove.value();
         cleanUpDragMove.value && cleanUpDragMove.value();
+    };
+
+    // The browser cancels a pointer it takes over, a touch it scrolls with for example, and no
+    // pointerup follows. A native drag cancels the pointer as well, after its dragstart, and goes
+    // on until its dragend.
+    const cancel = (e) => {
+        if (!nativeDrag) {
+            end(e);
+        }
     };
 
     if (isClient) {
@@ -100,6 +112,7 @@ export function useDraggable(target, options = {}) {
         useEventListener(draggingHandle, "pointerdown", start, useCapture);
         useEventListener(draggingElement, "dragend", end, useCapture);
         useEventListener(draggingElement, "pointerup", end, useCapture);
+        useEventListener(draggingElement, "pointercancel", cancel, useCapture);
     }
 
     return {
