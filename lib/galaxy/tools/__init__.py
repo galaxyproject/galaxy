@@ -738,6 +738,7 @@ class ToolBox(AbstractToolBox):
         view_sources = StaticToolBoxViewSources(
             view_directories=app.config.panel_views_dir,
             view_dicts=app.config.panel_views,
+            galaxy_root=app.config.root,
         )
         default_panel_view = app.config.default_panel_view
 

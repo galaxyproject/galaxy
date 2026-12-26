@@ -8,6 +8,7 @@ import os
 import yaml
 
 from galaxy.util import config_directories_from_setting
+from galaxy.util.path import StrPath
 
 log = logging.getLogger(__name__)
 
@@ -37,11 +38,11 @@ class Webhook:
 
 
 class WebhooksRegistry:
-    def __init__(self, webhooks_dirs):
-        self.webhooks = []
+    def __init__(self, webhooks_dirs, galaxy_root: StrPath | None = None):
+        self.webhooks: list[Webhook] = []
         self.webhooks_directories = []
 
-        for webhook_dir in config_directories_from_setting(webhooks_dirs):
+        for webhook_dir in config_directories_from_setting(webhooks_dirs, galaxy_root):
             for plugin_dir in os.listdir(webhook_dir):
                 path = os.path.join(webhook_dir, plugin_dir)
                 if os.path.isdir(path):
