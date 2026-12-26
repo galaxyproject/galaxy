@@ -1,6 +1,6 @@
 <template>
     <BInputGroup size="sm">
-        <BFormInput
+        <GFormInput
             id="filterInput"
             v-model="search"
             class="mr-1"
@@ -11,13 +11,15 @@
 </template>
 
 <script>
-import { BFormInput, BInputGroup } from "bootstrap-vue";
+import { BInputGroup } from "bootstrap-vue";
 
 import _l from "@/utils/localization";
 
+import GFormInput from "@/components/BaseComponents/Form/GFormInput.vue";
+
 export default {
     name: "SearchField",
-    components: { BFormInput, BInputGroup },
+    components: { BInputGroup, GFormInput },
     props: {
         typingDelay: {
             type: Number,

@@ -279,6 +279,11 @@ class HistoriesService(ServiceBase, ConsumesModelStores, ServesExportStores):
             hist_name = restore_text(payload.name)
 
         if payload.archive_source is not None or hasattr(payload.archive_file, "file"):
+            if payload.annotation:
+                # A history archive is imported into a history of its own, not the one created for `name`.
+                raise glx_exceptions.RequestParameterInvalidException(
+                    "An import can't be annotated; annotate the imported history once the import is done."
+                )
             archive_source = payload.archive_source
             archive_file = payload.archive_file
             if archive_source:
@@ -328,6 +333,10 @@ class HistoriesService(ServiceBase, ConsumesModelStores, ServesExportStores):
         trans.app.security_agent.history_set_default_permissions(new_history)
         trans.sa_session.add(new_history)
         trans.sa_session.commit()
+        if payload.annotation is not None:
+            # After the commit, so that it replaces an annotation copied from the source history.
+            # An empty one is no annotation: it removes the copied one and stores nothing.
+            self.manager.annotate(new_history, payload.annotation or None, user=trans.user)
 
         # an anonymous user can only have one history
         if self.user_manager.is_anonymous(trans.user):
@@ -869,6 +878,11 @@ class HistoriesService(ServiceBase, ConsumesModelStores, ServesExportStores):
                 "The given archive export record is temporal, only persistent sources can be used to archive a history."
             )
         # TODO: should we also ensure the export was requested to include files with `include_files`, `include_hidden`, etc.?
+
+    def resume_paused_jobs(self, trans: ProvidesHistoryContext, history_id: DecodedDatabaseIdField) -> None:
+        """Resumes the paused jobs of a mutable history owned by the user, or of their current one if they are anonymous."""
+        history = self.manager.get_mutable(history_id, trans.user, current_history=trans.history)
+        history.resume_paused_jobs()
 
     def restore_archived_history(
         self,

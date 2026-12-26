@@ -64,5 +64,5 @@ Admin Notes
   code such as metadata setting, when Galaxy's virtualenv is not shared with them.
   Since Python 3.11 will in turn reach its end-of-life in October 2027, during
   the support period of Galaxy 26.2, we recommend using Python 3.12 or 3.13.
-  Some optional dependencies, such as TensorFlow (used for tool
-  recommendations), do not support Python 3.14 yet.
+  Tool recommendations in the workflow editor no longer need TensorFlow, so
+  the TensorFlow conditional dependency is not installed any more.

@@ -236,7 +236,7 @@ function onArchiveHistoryWithExport() {
                     </p>
                     <p>
                         You may need to setup your credentials for the selected repository in your
-                        <GLink to="/user/information">settings page</GLink> to be able to export.
+                        <GLink to="/user/extra_preferences">Extra Configurations</GLink> to be able to export.
                     </p>
                     <ExportToRDMRepositoryForm
                         what="history"

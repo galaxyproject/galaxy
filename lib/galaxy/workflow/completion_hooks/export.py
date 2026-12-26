@@ -16,10 +16,12 @@ from typing import (
 
 from galaxy.exceptions import RequestParameterInvalidException
 from galaxy.managers.export_tracker import StoreExportTracker
+from galaxy.managers.notification import public_galaxy_url
 from galaxy.schema.schema import (
     ExportObjectType,
     ModelStoreFormat,
 )
+from galaxy.schema.states import InvocationState
 from galaxy.schema.tasks import (
     RequestUser,
     WriteInvocationTo,
@@ -30,6 +32,9 @@ if TYPE_CHECKING:
     from galaxy.model import WorkflowInvocationCompletion
 
 log = logging.getLogger(__name__)
+
+# Invocations in these states have partial results, which are not exported.
+PARTIAL_INVOCATION_STATES = (InvocationState.FAILED, InvocationState.CANCELLING, InvocationState.CANCELLED)
 
 
 class ExportToFileSourceHook(WorkflowCompletionHook):
@@ -119,8 +124,8 @@ class ExportToFileSourceHook(WorkflowCompletionHook):
             )
             return
 
-        # Get galaxy URL for RO-Crate metadata
-        galaxy_url = self.app.config.galaxy_infrastructure_url or ""
+        # BCO exports append API paths to this URL, so it needs the trailing slash.
+        galaxy_url = f"{public_galaxy_url(self.app.config) or ''}/"
 
         # Create export association for tracking in "Recent Exports"
         export_tracker = StoreExportTracker(self.app)
@@ -178,7 +183,9 @@ class ExportToFileSourceHook(WorkflowCompletionHook):
 
     def is_applicable(self, completion: "WorkflowInvocationCompletion") -> bool:
         """
-        Only export if requested in on_complete and configuration is present.
+        Only export if requested in on_complete and configuration is present,
+        and the invocation was not failed or cancelled, which would export
+        partial results.
 
         Args:
             completion: The completion record.
@@ -187,5 +194,8 @@ class ExportToFileSourceHook(WorkflowCompletionHook):
             True if export was requested and configuration is present.
         """
         invocation = completion.workflow_invocation
+        if invocation.state in PARTIAL_INVOCATION_STATES:
+            log.info("Not exporting invocation %d, it is %s", invocation.id, invocation.state)
+            return False
         # Configuration is embedded in the on_complete action object
         return self._get_export_config(invocation) is not None

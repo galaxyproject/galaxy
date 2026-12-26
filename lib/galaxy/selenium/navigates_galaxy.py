@@ -31,6 +31,10 @@ from typing import (
     TYPE_CHECKING,
     TypeVar,
 )
+from urllib.parse import (
+    quote,
+    urlencode,
+)
 
 import yaml
 from selenium.webdriver.common.by import By
@@ -69,6 +73,7 @@ from .clipboard import (
 from .has_driver import (
     exception_indicates_click_intercepted,
     exception_indicates_not_clickable,
+    exception_indicates_playwright_timeout,
     exception_indicates_stale_element,
     SeleniumTimeoutException,
 )
@@ -77,6 +82,11 @@ from .smart_components import (
     SmartComponent,
     SmartTarget,
 )
+from .tool_form import (
+    tool_form_parameters_from_build,
+    ToolFormParameter,
+)
+from .tool_form_filler import ToolFormFiller
 from .web_element_protocol import WebElementProtocol
 
 P = ParamSpec("P")
@@ -166,15 +176,6 @@ class NullTourCallback(TourCallbackProtocol):
         pass
 
 
-def _exception_indicates_playwright_timeout(e):
-    try:
-        from playwright._impl._errors import TimeoutError as PlaywrightTimeoutError
-
-        return isinstance(e, PlaywrightTimeoutError)
-    except ImportError:
-        return False
-
-
 def exception_seems_to_indicate_transition(e: Exception) -> bool:
     """True if exception seems to indicate the page state is transitioning.
 
@@ -194,7 +195,7 @@ def exception_seems_to_indicate_transition(e: Exception) -> bool:
         exception_indicates_stale_element(e)
         or exception_indicates_not_clickable(e)
         or exception_indicates_click_intercepted(e)
-        or _exception_indicates_playwright_timeout(e)
+        or exception_indicates_playwright_timeout(e)
     )
 
 
@@ -217,7 +218,7 @@ def retry_call_during_transitions(
                 raise
 
             # A Playwright timeout already spent a whole action timeout retrying; allow one more.
-            if _exception_indicates_playwright_timeout(e):
+            if exception_indicates_playwright_timeout(e):
                 playwright_timeouts += 1
                 if playwright_timeouts > 1:
                     raise
@@ -764,19 +765,16 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
                 raise Exception(f"Expected list of contents, got {type(contents)} for {contents}")
             return [d["hid"] for d in contents]
 
+        # Return None, not False, while the hid is missing: the Playwright backend polls
+        # until the condition is not None, so a False would end the wait on the first poll.
         def history_has_hid(driver=None):
-            hids = get_hids()
-            # Return True or None (not False) so wait_on keeps polling
-            # wait_on treats any non-None value as success, including False
-            return True if any(h == hid for h in hids) else None
+            return True if hid in get_hids() else None
 
-        timeout = self.wait_length(wait_type=WAIT_TYPES.JOB_COMPLETION)
         try:
-            if self.backend_type == "playwright":
-                wait_on(history_has_hid, f"history {history_id} to have hid {hid}", timeout)
-            else:
-                self.wait(timeout).until(history_has_hid)
-        except SeleniumTimeoutException as e:
+            self._wait_on_custom(
+                history_has_hid, f"history {history_id} to have hid {hid}", wait_type=WAIT_TYPES.JOB_COMPLETION
+            )
+        except (SeleniumTimeoutException, TimeoutAssertionError) as e:
             hids = get_hids()
             message = f"Timeout waiting for history {history_id} to have hid {hid} - have hids {hids}"
             raise self.prepend_timeout_message(e, message)
@@ -926,7 +924,7 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
             target_card.find_element(By.CSS_SELECTOR, '[id^="g-card-extra-actions-history-"]').click()
             action_element = target_card.find_element(By.CSS_SELECTOR, action_selector)
             self._wait_on(
-                lambda *_: action_element.is_displayed(),
+                lambda *_: True if action_element.is_displayed() else None,
                 f"history card action [{action_selector}] to be displayed",
                 wait_type=self.wait_types.UX_TRANSITION,
             )
@@ -2639,9 +2637,7 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
             input_element.send_keys(value)
 
     def tool_form_select_collection(self, expanded_parameter_id, name):
-        tool_form = self.components.tool_form
-        tool_form.parameter_data_input_collection(parameter=expanded_parameter_id).wait_for_and_click()
-        tool_form.parameter_data_input_collection_pressed(parameter=expanded_parameter_id).wait_for_visible()
+        ToolFormFiller(self).enter_collection_mode(expanded_parameter_id)
         # multiple=True sends escape so the select's dropdown closes rather than lingering open
         self.tool_form_select_data(expanded_parameter_id, name, multiple=True)
 
@@ -2722,6 +2718,40 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
             self.set_element_value(tool_form.parameter_color_input(parameter=parameter).wait_for_present(), str(value))
         else:
             self.set_element_value(tool_form.parameter_text_input(parameter=parameter).wait_for_present(), str(value))
+
+    def tool_form_parameters(
+        self, tool_id: str | None = None, tool_version: str | None = None, job_id: str | None = None
+    ) -> list[ToolFormParameter]:
+        """Describe a tool's form fields (path, label, type, value, options) for the current history.
+
+        With ``job_id``, describe the rerun form instead: the fields hold that job's settings.
+        """
+        if job_id:
+            suffix = f"?{urlencode({'tool_version': tool_version})}" if tool_version else ""
+            build = self.api_get(f"jobs/{job_id}/build_for_rerun{suffix}")
+        else:
+            if not tool_id:
+                raise ValueError("pass tool_id or job_id")
+            query = {"history_id": self.current_history_id()}
+            if tool_version:
+                query["tool_version"] = tool_version
+            build = self.api_get(f"tools/{quote(tool_id, safe='')}/build?{urlencode(query)}")
+        return tool_form_parameters_from_build(build["inputs"])
+
+    def tool_form_fill(self, values: dict[str, Any] | None = None, data: dict[str, int | str] | None = None) -> None:
+        """Fill the open tool form by parameter path, such as ``cond|param`` or ``repeat_0|param``.
+
+        ``values`` sets non-data parameters, detecting each one's widget. ``data`` selects a dataset or
+        collection per parameter, by integer hid, digit-only string hid, or option label such as
+        ``"3: reads.fq"``. Adds the repeat instances the paths need, expands sections, and retries
+        parameters a conditional reveals late.
+        ``values`` paths the form never shows, such as inactive conditional cases, are skipped.
+        """
+        ToolFormFiller(self).fill(values, data)
+
+    def tool_form_set_parameter(self, expanded_parameter_id: str, value: Any) -> None:
+        """Set a non-data parameter of the open tool form by path, detecting its widget type."""
+        ToolFormFiller(self).set_parameter(expanded_parameter_id, value)
 
     def tool_form_generate_tour(self):
         self.components.tool_form.options.wait_for_and_click()
@@ -2928,9 +2958,12 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         self.components.workflow_extract.workflow_name_input.wait_for_and_clear_and_send_keys(name)
 
     def extract_workflow_submit(self):
-        """Submit the extraction form."""
+        """Submit the extraction form and wait for the new workflow to open in the editor."""
         self.components.workflow_extract.create_button.wait_for_and_click()
-        self.sleep_for(self.wait_types.UX_TRANSITION)
+        editor = self.components.workflow_editor
+        editor.canvas_body.wait_for_visible()
+        # The canvas renders before the workflow loads; let it finish before the test moves on.
+        editor.canvas_loading.wait_for_absent()
 
     def extract_workflow_name_and_submit(self, name: str):
         """Set the workflow name and submit the extraction form."""
@@ -3832,6 +3865,7 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
             container_elem = container_elem.find_element(
                 By.XPATH, "ancestor::*[contains(concat(' ', normalize-space(@class), ' '), ' multiselect ')][1]"
             )
+        option_selector = "[role='option'] .multiselect__option span"
         trigger_elem = container_elem.find_element(By.CSS_SELECTOR, ".multiselect__select")
         self.scroll_into_view(trigger_elem)
         trigger_elem.click()
@@ -3844,13 +3878,23 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
                 self.send_backspace(text_input)
                 self.send_backspace(text_input)
             text_input.send_keys(value)
+            # Let the option list filter on the typed value; the old options stay present meanwhile.
             self.sleep_for(WAIT_TYPES.UX_RENDER)
-            self.send_enter(text_input)
+            # Enter takes the first match, which may only contain the value (txt -> metacyto_clr.txt).
+            exact = [
+                option
+                for option in container_elem.find_elements(By.CSS_SELECTOR, option_selector)
+                if option.text == value and option.is_displayed()
+            ]
+            if exact:
+                exact[0].click()
+            else:
+                self.send_enter(text_input)
             if multiple:
                 self.send_escape(text_input)
         else:
             self.sleep_for(WAIT_TYPES.UX_RENDER)
-            elems = container_elem.find_elements(By.CSS_SELECTOR, "[role='option'] .multiselect__option span")
+            elems = container_elem.find_elements(By.CSS_SELECTOR, option_selector)
             discovered_options = []
             found = False
             for elem in elems:

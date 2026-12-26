@@ -34,8 +34,8 @@ describe("validateUploadItem", () => {
         expect(validateUploadItem(makeRemoteFilesItem({ url: "  " }))).toMatch(/No URL provided/);
     });
 
-    it("rejects data-library with no lddaId", () => {
-        expect(validateUploadItem(makeLibraryItem({ lddaId: "" }))).toMatch(/No library dataset ID/);
+    it("rejects data-library with no libraryDatasetId", () => {
+        expect(validateUploadItem(makeLibraryItem({ libraryDatasetId: "" }))).toMatch(/No library dataset ID/);
     });
 
     it("rejects local-file with no file data", () => {

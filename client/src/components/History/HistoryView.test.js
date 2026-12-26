@@ -359,6 +359,16 @@ describe("History center panel View", () => {
         expect(wrapper.find("[data-description='history messages']").exists()).toBe(false);
     });
 
+    it("links to the histories list after an import", async () => {
+        const history = create_history("history_2", "user_2", false);
+        const wrapper = await createWrapper(localVue, "user_1", history);
+        await wrapper.setData({ copySuccess: true });
+
+        const link = wrapper.findAll(".g-link").find((element) => element.text() === "View here");
+        expect(link?.element.tagName).toBe("A");
+        expect(link?.attributes("href")).toBe("/histories/list");
+    });
+
     it("should display archived message and should not be importable when user is owner and history is archived", async () => {
         const history = create_history("history_2", "user_1", false, true);
         const wrapper = await createWrapper(localVue, "user_1", history);

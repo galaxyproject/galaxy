@@ -62,6 +62,18 @@ const styleClasses = computed(() => {
             margin-right: -1px;
             border-right-width: 1px;
         }
+
+        // A GDropdown renders its own .btn-group, so its outer toggles join the neighbours like a GButton does
+        &:deep(> .btn-group:not(:first-child) > .btn:first-of-type) {
+            border-top-left-radius: 0;
+            border-bottom-left-radius: 0;
+        }
+
+        &:deep(> .btn-group:not(:last-child) > .btn:last-of-type) {
+            border-top-right-radius: 0;
+            border-bottom-right-radius: 0;
+            border-right-width: 0;
+        }
     }
 
     &.g-vertical {

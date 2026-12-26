@@ -27,13 +27,91 @@ from galaxy.workflow.modules import module_factory
 log = logging.getLogger(__name__)
 
 
-class ToolRecommendations:
-    max_seq_len = 25
-    ff_dim = 128
-    embed_dim = 128
-    num_heads = 4
-    dropout = 0.1
+def _layer_norm(x: np.ndarray, gamma: np.ndarray, beta: np.ndarray, epsilon: float = 1e-6) -> np.ndarray:
+    mean = x.mean(axis=-1, keepdims=True)
+    variance = x.var(axis=-1, keepdims=True)
+    return np.asarray((x - mean) / np.sqrt(variance + epsilon) * gamma + beta)
 
+
+def _relu(x: np.ndarray) -> np.ndarray:
+    return np.asarray(np.maximum(x, 0))
+
+
+class ToolRecommendationModel:
+    """Predict the next tools with the trained tool recommendation transformer.
+
+    The model is trained with Keras (https://github.com/anuprulez/galaxy_tool_recommendation_transformers).
+    This runs the same forward pass in numpy, using the weights from the HDF5 file Keras saved:
+    token and position embeddings, one transformer block (multi-head self-attention and a
+    feed-forward network, each followed by a residual connection and layer normalization),
+    average pooling over the sequence and two dense layers. Dropout does nothing at inference.
+
+    The Keras model Galaxy built to load these weights loses the embedding mask when it adds the
+    position embeddings, so padding positions take part in attention and pooling. This does the
+    same, so that scores match the ones Galaxy computed with TensorFlow.
+    """
+
+    max_seq_len = 25
+
+    def __init__(self, model_file: h5py.File):
+        def weight(name: str) -> np.ndarray:
+            return np.asarray(model_file[name][()], dtype=np.float64)
+
+        embedding = "token_and_position_embedding/token_and_position_embedding"
+        block = "transformer_block/transformer_block"
+        attention = f"{block}/multi_head_attention"
+        self.token_embedding = weight(f"{embedding}/embedding/embeddings:0")
+        self.position_embedding = weight(f"{embedding}/embedding_1/embeddings:0")
+        # query, key and value kernels have shape (embed_dim, num_heads, key_dim)
+        self.query = weight(f"{attention}/query/kernel:0"), weight(f"{attention}/query/bias:0")
+        self.key = weight(f"{attention}/key/kernel:0"), weight(f"{attention}/key/bias:0")
+        self.value = weight(f"{attention}/value/kernel:0"), weight(f"{attention}/value/bias:0")
+        # the output kernel has shape (num_heads, key_dim, embed_dim)
+        self.attention_output = (
+            weight(f"{attention}/attention_output/kernel:0"),
+            weight(f"{attention}/attention_output/bias:0"),
+        )
+        self.layer_norm_1 = (
+            weight(f"{block}/layer_normalization/gamma:0"),
+            weight(f"{block}/layer_normalization/beta:0"),
+        )
+        self.layer_norm_2 = (
+            weight(f"{block}/layer_normalization_1/gamma:0"),
+            weight(f"{block}/layer_normalization_1/beta:0"),
+        )
+        self.feed_forward_1 = weight("transformer_block/dense/kernel:0"), weight("transformer_block/dense/bias:0")
+        self.feed_forward_2 = weight("transformer_block/dense_1/kernel:0"), weight("transformer_block/dense_1/bias:0")
+        self.dense = weight("dense_2/dense_2/kernel:0"), weight("dense_2/dense_2/bias:0")
+        self.output = weight("dense_3/dense_3/kernel:0"), weight("dense_3/dense_3/bias:0")
+
+    def predict(self, sample: np.ndarray) -> np.ndarray:
+        """Return a score between 0 and 1 for each tool, given a sequence of tool indices padded with zeros."""
+        # sigmoid, in a form that cannot overflow
+        return np.asarray(0.5 * (1 + np.tanh(self.logits(sample) / 2)))
+
+    def logits(self, sample: np.ndarray) -> np.ndarray:
+        tool_indices = np.asarray(sample, dtype=np.int64)
+        x = self.token_embedding[tool_indices] + self.position_embedding[np.arange(len(tool_indices))]
+        x = _layer_norm(x + self._self_attention(x), *self.layer_norm_1)
+        feed_forward = _relu(x @ self.feed_forward_1[0] + self.feed_forward_1[1])
+        feed_forward = feed_forward @ self.feed_forward_2[0] + self.feed_forward_2[1]
+        x = _layer_norm(x + feed_forward, *self.layer_norm_2)
+        hidden = _relu(x.mean(axis=0) @ self.dense[0] + self.dense[1])
+        return np.asarray(hidden @ self.output[0] + self.output[1])
+
+    def _self_attention(self, x: np.ndarray) -> np.ndarray:
+        query = np.einsum("td,dhk->thk", x, self.query[0]) + self.query[1]
+        key = np.einsum("td,dhk->thk", x, self.key[0]) + self.key[1]
+        value = np.einsum("td,dhk->thk", x, self.value[0]) + self.value[1]
+        key_dim = query.shape[-1]
+        scores = np.einsum("qhk,shk->hqs", query / np.sqrt(key_dim), key)
+        scores = np.exp(scores - scores.max(axis=-1, keepdims=True))
+        attention = scores / scores.sum(axis=-1, keepdims=True)
+        heads = np.einsum("hqs,shk->qhk", attention, value)
+        return np.asarray(np.einsum("qhk,hkd->qd", heads, self.attention_output[0]) + self.attention_output[1])
+
+
+class ToolRecommendations:
     def __init__(self):
         self.tool_recommendation_model_path = None
         self.admin_tool_recommendations_path = None
@@ -43,85 +121,10 @@ class ToolRecommendations:
         self.reverse_dictionary = {}
         self.all_tools = {}
         self.tool_weights_sorted = {}
-        self.loaded_model = None
+        self.loaded_model: ToolRecommendationModel | None = None
         self.compatible_tools = None
         self.standard_connections = None
         self.model_ok = None
-
-    def create_transformer_model(self, vocab_size):
-        try:
-            from tensorflow.keras.layers import (
-                Dense,
-                Dropout,
-                Embedding,
-                GlobalAveragePooling1D,
-                Input,
-                Layer,
-                LayerNormalization,
-                MultiHeadAttention,
-            )
-            from tensorflow.keras.models import (
-                Model,
-                Sequential,
-            )
-        except Exception as e:
-            log.exception(e)
-            return None
-
-        class TransformerBlock(Layer):
-            def __init__(self, embed_dim, num_heads, ff_dim, rate=0.1):
-                super().__init__()
-                self.att = MultiHeadAttention(num_heads=num_heads, key_dim=embed_dim, dropout=rate)
-                self.ffn = Sequential([Dense(ff_dim, activation="relu"), Dense(embed_dim)])
-                self.layernorm1 = LayerNormalization(epsilon=1e-6)
-                self.layernorm2 = LayerNormalization(epsilon=1e-6)
-                self.dropout1 = Dropout(rate)
-                self.dropout2 = Dropout(rate)
-
-            def call(self, inputs, training: bool = False):
-                attn_output, attention_scores = self.att(
-                    inputs, inputs, inputs, return_attention_scores=True, training=training
-                )
-                attn_output = self.dropout1(attn_output, training=training)
-                out1 = self.layernorm1(inputs + attn_output)
-                ffn_output = self.ffn(out1)
-                ffn_output = self.dropout2(ffn_output, training=training)
-                return self.layernorm2(out1 + ffn_output), attention_scores
-
-        class TokenAndPositionEmbedding(Layer):
-            def __init__(self, maxlen, vocab_size, embed_dim):
-                super().__init__()
-                self.token_emb = Embedding(input_dim=vocab_size, output_dim=embed_dim, mask_zero=True)
-                self.pos_emb = Embedding(input_dim=maxlen, output_dim=embed_dim, mask_zero=True)
-
-            def call(self, x):
-                try:
-                    import tensorflow as tf
-
-                    maxlen = tf.shape(x)[-1]
-                    positions = tf.range(start=0, limit=maxlen, delta=1)
-                    positions = self.pos_emb(positions)
-                    x = self.token_emb(x)
-                    return x + positions
-                except Exception as e:
-                    log.exception(e)
-                    return None
-
-        inputs = Input(shape=(ToolRecommendations.max_seq_len,))
-        embedding_layer = TokenAndPositionEmbedding(
-            ToolRecommendations.max_seq_len, vocab_size, ToolRecommendations.embed_dim
-        )
-        x = embedding_layer(inputs)
-        transformer_block = TransformerBlock(
-            ToolRecommendations.embed_dim, ToolRecommendations.num_heads, ToolRecommendations.ff_dim
-        )
-        x, weights = transformer_block(x)
-        x = GlobalAveragePooling1D()(x)
-        x = Dropout(ToolRecommendations.dropout)(x)
-        x = Dense(ToolRecommendations.ff_dim, activation="relu")(x)
-        x = Dropout(ToolRecommendations.dropout)(x)
-        outputs = Dense(vocab_size, activation="sigmoid")(x)
-        return Model(inputs=inputs, outputs=[outputs, weights])
 
     def get_predictions(self, trans: ProvidesHistoryContext, tool_sequence, remote_model_url):
         """
@@ -141,8 +144,7 @@ class ToolRecommendations:
         self.tool_recommendation_model_path = self.__download_model(remote_model_url)
         with h5py.File(self.tool_recommendation_model_path, "r", locking=False) as model_file:
             self.reverse_dictionary = json.loads(model_file["reverse_dict"][()].decode("utf-8"))
-            self.loaded_model = self.create_transformer_model(len(self.reverse_dictionary) + 1)
-            self.loaded_model.load_weights(self.tool_recommendation_model_path)
+            self.loaded_model = ToolRecommendationModel(model_file)
 
             self.model_data_dictionary = {v: k for k, v in self.reverse_dictionary.items()}
             # set the list of compatible tools
@@ -351,7 +353,7 @@ class ToolRecommendations:
         last_tool_name = tool_sequence[-1]
         # do prediction only if the last is present in the collections of tools
         if last_tool_name in self.model_data_dictionary:
-            sample = np.zeros(self.max_seq_len)
+            sample = np.zeros(ToolRecommendationModel.max_seq_len)
             # get tool names without slashes and create a sequence vector
             for idx, tool_name in enumerate(tool_sequence):
                 if tool_name.find("/") > -1:
@@ -361,20 +363,11 @@ class ToolRecommendations:
                 except Exception:
                     log.exception(f"Failed to find tool {tool_name} in model")
                     return prediction_data
-            model_input = np.reshape(sample, (1, self.max_seq_len))
             # boost the predicted scores using tools' usage
             weight_values = list(self.tool_weights_sorted.values())
             # predict next tools for a test path
-            try:
-                import tensorflow as tf
-
-                prediction, _ = self.loaded_model(tf.convert_to_tensor(model_input, dtype=tf.int64), training=False)
-            except Exception as e:
-                log.exception(e)
-                return prediction_data
-            # get dimensions
-            nw_dimension = prediction.shape[1]
-            prediction = np.reshape(prediction, (nw_dimension,))
+            assert self.loaded_model
+            prediction = self.loaded_model.predict(sample)
             # get recommended tools from published workflows
             pub_t, pub_v = self.__separate_predictions(
                 self.standard_connections, prediction, last_tool_name, weight_values, topk

@@ -18,6 +18,8 @@ from collections.abc import (
 from dataclasses import dataclass
 from datetime import datetime
 
+from cachetools import LRUCache
+
 from galaxy.util import now
 from galaxy.web.statsd_client import VanillaGalaxyStatsdClient
 
@@ -67,6 +69,36 @@ class SSEEvent:
         return frame + "\n"
 
 
+class LatestStates:
+    """The newest state each worker has pushed per entity, so a late update never takes it back.
+
+    Each Galaxy process sends the events of its own commits after committing, so the control queue
+    can deliver them out of commit order: the ``cancelled`` event of a workflow handler can arrive
+    before the ``cancelling`` event of the web request that cancelled the invocation. Updates are
+    ordered by the entity's ``update_time`` in the committing transaction, set by the committing
+    process; like history polling, this relies on Galaxy hosts' clocks agreeing. An update older than one
+    already pushed still wakes its recipients, since its other changes (steps, messages) may be new
+    to them, but carries the newer state.
+    """
+
+    def __init__(self, maxsize: int = 10000) -> None:
+        # Bounded: an entity evicted after ``maxsize`` others changed is no longer protected.
+        self._latest: LRUCache[int, tuple[datetime, str]] = LRUCache(maxsize=maxsize)
+        self._lock = threading.Lock()
+
+    def resolve(self, entity_id: int, update_time: str | None, state: str) -> str:
+        """Return the state to push for an update of ``entity_id`` made at ``update_time``."""
+        if update_time is None:
+            return state
+        changed = datetime.fromisoformat(update_time)
+        with self._lock:
+            latest = self._latest.get(entity_id)
+            if latest is not None and latest[0] > changed:
+                return latest[1]
+            self._latest[entity_id] = (changed, state)
+            return state
+
+
 class SSEConnectionManager:
     """Per-worker manager for SSE connections.
 
@@ -96,6 +128,8 @@ class SSEConnectionManager:
         # to the set of user_ids / session_ids that have asked for events.
         self._history_viewers_user: dict[str, set[int]] = defaultdict(set)
         self._history_viewers_session: dict[str, set[int]] = defaultdict(set)
+        # The newest invocation states this worker pushed; see ``LatestStates``.
+        self.invocation_states = LatestStates()
         self._shutting_down = False
 
     def _ensure_loop(self) -> None:

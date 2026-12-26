@@ -8,21 +8,15 @@ Only active when ``enable_sse_updates`` is True in the Galaxy config.
 """
 
 import logging
-import select
 import threading
 import time
 from collections import (
     defaultdict,
     OrderedDict,
 )
-from collections.abc import Iterator
 from datetime import timedelta
-from typing import (
-    Any,
-)
 
 from sqlalchemy import select as sa_select
-from sqlalchemy.engine import Engine
 
 from galaxy.config import GalaxyAppConfiguration
 from galaxy.managers.sse_dispatch import SSEEventDispatcher
@@ -31,6 +25,7 @@ from galaxy.model import (
     History,
     HistoryAudit,
 )
+from galaxy.model.database_listener import PgListenConnection
 from galaxy.model.mapping import GalaxyModelMapping
 from galaxy.util import now
 
@@ -39,66 +34,6 @@ log = logging.getLogger(__name__)
 CHANNEL_NAME = "galaxy_history_update"
 OWNER_CACHE_MAX = 10_000
 DEBOUNCE_SECONDS = 0.2
-
-
-class _PgListenAdapter:
-    """Thin DBAPI-level adapter for PostgreSQL LISTEN/NOTIFY.
-
-    Hides the receiving-API differences between psycopg2 (``conn.poll()`` +
-    ``conn.notifies`` list, driven by ``select.select``) and psycopg3
-    (``conn.notifies(timeout=...)`` generator). The SA URL is used to inherit
-    DSN / SSL / auth config, but the connection itself is opened directly with
-    the DBAPI driver so it stays outside the SA pool — LISTEN connections must
-    live for the lifetime of the monitor and never be returned to the pool.
-    """
-
-    # Typed once at the class level so both driver branches can assign without
-    # re-annotating the same attribute.
-    _conn: Any
-    driver: str
-
-    def __init__(self, engine: Engine) -> None:
-        # Strip the SA ``+driver`` suffix so the raw DBAPI libraries accept the URL.
-        dsn = engine.url.set(drivername="postgresql").render_as_string(hide_password=False)
-        driver = engine.dialect.driver
-        if driver == "psycopg":
-            import psycopg  # conditional: psycopg3 driver
-
-            self._conn = psycopg.connect(dsn, autocommit=True)
-            self.driver = "psycopg3"
-        else:
-            import psycopg2  # conditional: psycopg2 driver
-
-            self._conn = psycopg2.connect(dsn)
-            self._conn.autocommit = True  # same effect as set_isolation_level(AUTOCOMMIT)
-            self.driver = "psycopg2"
-
-    def listen(self, channel: str) -> None:
-        with self._conn.cursor() as cursor:
-            cursor.execute(f"LISTEN {channel};")
-
-    def close(self) -> None:
-        try:
-            self._conn.close()
-        except Exception:
-            log.debug("Error closing LISTEN connection", exc_info=True)
-
-    def poll(self, timeout: float) -> Iterator[str]:
-        """Block up to ``timeout`` seconds and yield notification payloads.
-
-        Returns an empty iterator on timeout so callers can uniformly treat
-        "nothing received in this tick" regardless of driver.
-        """
-        if self.driver == "psycopg3":
-            # psycopg3: notifies() is a blocking generator bounded by ``timeout``.
-            yield from (n.payload for n in self._conn.notifies(timeout=timeout))
-            return
-        # psycopg2: block on the socket via select(), then drain notifies list.
-        if select.select([self._conn], [], [], timeout) == ([], [], []):
-            return
-        self._conn.poll()
-        while self._conn.notifies:
-            yield self._conn.notifies.pop(0).payload
 
 
 class HistoryAuditMonitor:
@@ -173,7 +108,7 @@ class HistoryAuditMonitor:
         DBAPI driver can't be imported or the initial LISTEN fails.
         """
         try:
-            adapter = _PgListenAdapter(self._model.engine)
+            adapter = PgListenConnection(self._model.engine)
             adapter.listen(CHANNEL_NAME)
         except Exception:
             log.warning(
@@ -189,7 +124,7 @@ class HistoryAuditMonitor:
         try:
             while not self._exit.is_set():
                 received_any = False
-                for payload in adapter.poll(self.poll_interval):
+                for _channel, payload in adapter.poll(self.poll_interval):
                     received_any = True
                     try:
                         history_id = int(payload)

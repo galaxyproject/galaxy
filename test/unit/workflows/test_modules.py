@@ -16,9 +16,13 @@ from galaxy.exceptions import (
 from galaxy.managers.workflows import WorkflowContentsManager
 from galaxy.objectstore.unittest_utils import Config as ObjectStoreConfig
 from galaxy.schema.invocation import FailureReason
-from galaxy.tool_util.parameters import input_models_for_tool_source
+from galaxy.tool_util.parameters import (
+    input_models_for_tool_source,
+    state as parameter_state,
+)
 from galaxy.tool_util.parser.output_objects import ToolOutput
 from galaxy.tool_util.unittest_utils.parameters import parameter_tool_source
+from galaxy.tool_util_models.parameters import create_job_internal_model
 from galaxy.tools.parameters import populate_state
 from galaxy.tools.parameters.basic import ParameterValueError
 from galaxy.tools.parameters.meta import to_decoded_json
@@ -290,6 +294,116 @@ def test_parameter_input_ordered_bounds_have_no_errors():
     assert __numeric_editor_module("float", 2.5, 2.5).get_errors() is None
 
 
+@pytest.mark.parametrize(
+    "parameter_type,min,max,default,reason",
+    [
+        ("integer", 1, 5, 7, "Value ('7') must fulfill (1 <= value <= 5)"),
+        ("integer", 1, 5, 0, "Value ('0') must fulfill (1 <= value <= 5)"),
+        ("integer", 5, None, 3, "Value ('3') must fulfill (5 <= value <= +infinity)"),
+        ("integer", None, 5, 7, "Value ('7') must fulfill (-infinity <= value <= 5)"),
+        ("integer", 5, 5, 6, "Value ('6') must fulfill (5 <= value <= 5)"),
+        ("float", 0.5, 2.5, 3.0, "Value ('3.0') must fulfill (0.5 <= value <= 2.5)"),
+        ("float", 0.5, None, 0.25, "Value ('0.25') must fulfill (0.5 <= value <= +infinity)"),
+        ("float", 0.5, 2.5, float("nan"), "Value ('nan') must fulfill (0.5 <= value <= 2.5)"),
+        ("integer", 1, 5, 2.7, "an integer is required"),
+        ("integer", 1, 5, True, "an integer is required"),
+        ("integer", 1, 5, "7.0", "an integer is required"),
+        ("integer", 1, 5, "not-a-number", "an integer is required"),
+        ("integer", 1, 5, "${param}", "an integer is required"),
+        ("integer", 1, 5, [1, 2], "an integer is required"),
+        ("integer", None, None, 2.7, "an integer is required"),
+        ("float", 0.5, 2.5, False, "a float is required"),
+        ("float", 0.5, 2.5, "not-a-number", "a float is required"),
+    ],
+)
+def test_parameter_input_invalid_default_error(parameter_type, min, max, default, reason):
+    module = __numeric_editor_module(parameter_type, min, max, default=default)
+    assert module.get_errors() == f"Workflow input 'Count' has an invalid default value ({default}): {reason}."
+
+
+@pytest.mark.parametrize(
+    "parameter_type,min,max,default,reason",
+    [
+        ("integer", 1, 5, [2, 7], "Value ('7') must fulfill (1 <= value <= 5)"),
+        ("integer", 1, 5, ["2", "7"], "Value ('7') must fulfill (1 <= value <= 5)"),
+        ("integer", 1, 5, [2, 4.5], "an integer is required"),
+        ("integer", 1, 5, ["2", "not-a-number"], "an integer is required"),
+        ("integer", 1, 5, "2,4", "an integer is required"),
+        ("float", 0.5, 2.5, ["1.0", "3.0"], "Value ('3.0') must fulfill (0.5 <= value <= 2.5)"),
+    ],
+)
+def test_parameter_input_invalid_multiple_default_error(parameter_type, min, max, default, reason):
+    module = __numeric_editor_module(parameter_type, min, max, multiple=True, default=default)
+    assert module.get_errors() == f"Workflow input 'Count' has an invalid default value ({default}): {reason}."
+
+
+@pytest.mark.parametrize(
+    "parameter_type,min,max,tool_inputs",
+    [
+        ("integer", 1, 5, {"default": 3}),
+        ("integer", 0, 5, {"default": 0}),
+        ("integer", 5, 5, {"default": 5}),
+        ("integer", 1, 5, {"default": "3"}),
+        ("integer", 1, 5, {"default": 3.0}),
+        ("integer", 1, 5, {"default": ""}),
+        ("integer", 1, 5, {"default": None}),
+        ("integer", 1, 5, {}),
+        ("float", 0.0, 2.5, {"default": 0.0}),
+        ("float", 0.5, 2.5, {"default": 1}),
+        ("integer", 1, 5, {"multiple": True, "default": [1, 5]}),
+        ("integer", 1, 5, {"multiple": True, "default": ["1", "5"]}),
+        ("float", 0.5, 2.5, {"multiple": True, "default": ["0.5", 2.5]}),
+    ],
+)
+def test_parameter_input_valid_or_absent_default_has_no_errors(parameter_type, min, max, tool_inputs):
+    assert __numeric_editor_module(parameter_type, min, max, **tool_inputs).get_errors() is None
+
+
+@pytest.mark.parametrize(
+    "parameter_type,default",
+    [("integer", 2.7), ("integer", True), ("float", True), ("integer", "7.0"), ("integer", "not-a-number")],
+)
+def test_parameter_input_invalid_default_is_kept_as_saved(parameter_type, default):
+    module = __numeric_editor_module(parameter_type, 1, 5, default=default)
+    exported_default = module.get_export_state()["default"]
+    assert (type(exported_default), exported_default) == (type(default), default)
+
+
+def test_parameter_input_inverted_bounds_error_precedes_invalid_default():
+    for default in (3, 7):
+        module = __numeric_editor_module("integer", 5, 1, default=default)
+        assert module.get_errors() == "Workflow input 'Count' has a minimum (5) greater than its maximum (1)."
+
+
+@pytest.mark.parametrize(
+    "parameter_type,min,max,default,warning",
+    [
+        ("integer", 1, 5, 9, None),
+        ("integer", 1, 5, [2, 9], None),
+        ("integer", 1, 5, 3, None),
+        ("integer", 1, 5, 2.7, "Workflow input 'Count' has an invalid default value (2.7): an integer is required."),
+        ("integer", 5, 1, 3, "Workflow input 'Count' has a minimum (5) greater than its maximum (1)."),
+    ],
+)
+def test_parameter_input_run_form_warning_leaves_range_to_number_field(parameter_type, min, max, default, warning):
+    multiple = isinstance(default, list)
+    module = __numeric_editor_module(parameter_type, min, max, multiple=multiple, default=default)
+    assert module.get_run_form_warning() == warning
+
+
+def test_parameter_input_unlabeled_invalid_default_error():
+    step = __step(
+        type="parameter_input",
+        label=None,
+        tool_inputs=__numeric_tool_inputs("integer", 1, 5, default=7),
+    )
+    module = modules.module_factory.from_workflow_step(MockTrans(), step)
+    assert (
+        module.get_errors()
+        == "A workflow input has an invalid default value (7): Value ('7') must fulfill (1 <= value <= 5)."
+    )
+
+
 @pytest.mark.parametrize("form_value,negate", [("true", True), ("false", False)])
 def test_text_input_regex_validator_negate_from_tool_form(form_value, negate):
     trans = MockTrans()
@@ -526,6 +640,34 @@ def test_parameter_input_list_default_after_disabling_multiple():
     module = modules.module_factory.from_workflow_step(MockTrans(), step)
     with pytest.raises(ParameterValueError, match="the attribute 'value' must be an integer"):
         module.get_runtime_inputs(mock.MagicMock())
+
+
+@pytest.mark.parametrize(
+    "tool_inputs,expected_value",
+    [
+        ({"optional": False}, None),
+        ({"optional": True}, None),
+        ({"optional": False, "multiple": True}, None),
+        ({"optional": False, "default": "unstranded"}, "unstranded"),
+    ],
+)
+def test_parameter_input_restricted_text_selects_only_its_default(tool_inputs, expected_value):
+    trans = MockTrans()
+    trans.workflow_building_mode = workflow_building_modes.USE_HISTORY
+    module = __from_step(
+        trans=trans,
+        type="parameter_input",
+        label="Strandedness",
+        tool_inputs={
+            "parameter_type": "text",
+            "restrictions": ["stranded - forward", "stranded - reverse", "unstranded"],
+            **tool_inputs,
+        },
+    )
+    field = module.get_runtime_inputs(module.test_step)["input"].to_dict(trans)
+    assert field["type"] == "select"
+    assert field["value"] == expected_value
+    assert field["default_to_first_option"] is False
 
 
 def test_parameter_input_text_list_default_after_disabling_multiple():
@@ -1135,32 +1277,37 @@ class _PersistableFakeTool(_CaptureFakeTool):
     tool_source = bunch.Bunch(to_string=lambda: "<tool/>")
 
 
-def test_capture_persists_request_for_implicit_false_branch():
-    """An omitted false XML branch must not prevent mapped workflow request capture."""
+def _capture_tool_step(tool_id, mapped_paths, template_inputs, job_states):
+    """Capture a step of the parameter tool ``tool_id``, mapping an hdca (id 7) over each of ``mapped_paths``."""
     tool = _PersistableFakeTool()
-    tool.tool_source = parameter_tool_source("gx_conditional_boolean_implicit")
+    tool.tool_source = parameter_tool_source(tool_id)
     tool.parameters = input_models_for_tool_source(tool.tool_source).parameters
     trans = MockTrans()
     history = model.History(name="target")
     trans.sa_session.add(history)
-    collection_info = bunch.Bunch(collections={"input": bunch.Bunch(id=7)}, subcollection_types={})
-    job_state = {"input": {"src": "hda", "id": 13}, "conditional_parameter": {"test_parameter": False}}
+    collection_info = bunch.Bunch(
+        collections={path: bunch.Bunch(id=7) for path in mapped_paths}, subcollection_types={}
+    )
 
     def resolve(iteration_elements):
-        return (
-            bunch.Bunch(
-                inputs={
-                    "input": None,
-                    "conditional_parameter": {"test_parameter": False, "__current_case__": 1},
-                }
-            ),
-            None,
-            None,
-        )
+        return bunch.Bunch(inputs=template_inputs), None, None
 
-    template, combinations, request = modules._capture_workflow_tool_request_state(
-        trans, tool, None, collection_info, history, resolve, [job_state]
+    return modules._capture_workflow_tool_request_state(
+        trans, tool, None, collection_info, history, resolve, job_states
     )
+
+
+def _capture_mapped_conditional_tool(job_states):
+    """Capture a step mapping an hdca (id 7) over ``gx_conditional_boolean_implicit``'s ``input``."""
+    template_inputs = {"input": None, "conditional_parameter": {"test_parameter": False}}
+    return _capture_tool_step("gx_conditional_boolean_implicit", ["input"], template_inputs, job_states)
+
+
+def test_capture_persists_request_for_implicit_false_branch():
+    """An omitted false XML branch must not prevent mapped workflow request capture."""
+    job_state = {"input": {"src": "hda", "id": 13}, "conditional_parameter": {"test_parameter": False}}
+
+    template, combinations, request = _capture_mapped_conditional_tool([job_state])
 
     assert request is not None
     assert request.id is not None
@@ -1173,6 +1320,67 @@ def test_capture_persists_request_for_implicit_false_branch():
     assert template.input_state == request.request
     assert combinations is not None
     assert [combination.input_state for combination in combinations] == [job_state]
+
+
+def test_capture_builds_job_internal_model_once_for_all_mapped_jobs(monkeypatch):
+    model_builds = []
+
+    def counting_create_job_internal_model(parameters, name=None):
+        model_builds.append(name)
+        return create_job_internal_model(parameters, name)
+
+    monkeypatch.setattr(parameter_state, "create_job_internal_model", counting_create_job_internal_model)
+    job_states = [
+        {"input": {"src": "hda", "id": 13}, "conditional_parameter": {"test_parameter": False}},
+        {"input": {"src": "hda", "id": 14}, "conditional_parameter": {"test_parameter": False}},
+    ]
+
+    _, combinations, request = _capture_mapped_conditional_tool(job_states)
+
+    assert request is not None
+    assert request.request_state == "validated"
+    assert combinations is not None
+    assert [combination.input_state for combination in combinations] == job_states
+    assert model_builds == ["test_tool (job internal model)"]
+
+
+HDCA_7_BATCH = {"__class__": "Batch", "values": [{"src": "hdca", "id": 7}], "linked": True}
+
+
+@pytest.mark.parametrize(
+    "tool_id, mapped_paths, template_inputs, job_state, expected_request, expected_job_state",
+    [
+        pytest.param(
+            "gx_section_data",
+            ["parameter|data_parameter"],
+            {"parameter": {"data_parameter": {"src": "hdca", "id": 7}}},
+            {"parameter": {"data_parameter": {"src": "dce", "id": 21}}},
+            {"parameter": {"data_parameter": HDCA_7_BATCH}},
+            {"parameter": {"data_parameter": {"src": "dce", "id": 21}}},
+            id="input mapped inside a section",
+        ),
+        pytest.param(
+            "gx_repeat_data",
+            ["parameter_0|data_parameter"],
+            {"parameter": [{"__index__": 0, "data_parameter": {"src": "hdca", "id": 7}}]},
+            {"parameter": [{"__index__": 0, "data_parameter": {"src": "dce", "id": 21}}]},
+            {"parameter": [{"data_parameter": HDCA_7_BATCH}]},
+            {"parameter": [{"data_parameter": {"src": "dce", "id": 21}}]},
+            id="input mapped inside a repeat",
+        ),
+    ],
+)
+def test_capture_validates_workflow_execution_state(
+    tool_id, mapped_paths, template_inputs, job_state, expected_request, expected_job_state
+):
+    """The resolved workflow state is recorded as validated, without the repeat ``__index__`` key."""
+    _, combinations, request = _capture_tool_step(tool_id, mapped_paths, template_inputs, [job_state])
+
+    assert request is not None
+    assert request.request_state == "validated"
+    assert request.request == expected_request
+    assert combinations is not None
+    assert [combination.input_state for combination in combinations] == [expected_job_state]
 
 
 def test_capture_propagates_failure_flushing_unrelated_pending_objects():

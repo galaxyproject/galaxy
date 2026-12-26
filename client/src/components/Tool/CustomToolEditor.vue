@@ -24,6 +24,7 @@ import { useUnprivilegedToolStore } from "@/stores/unprivilegedToolStore";
 
 import { linkedAuthoringHelpSection } from "./authoringHelp";
 import { CLEAR_TOOL_YAML, NEW_TOOL_YAML } from "./customToolEditorDefaults";
+import { readGeneratedTool } from "./generatedTool";
 import { setupMonaco } from "./YamlJs";
 
 import GAlert from "@/components/BaseComponents/GAlert.vue";
@@ -198,24 +199,12 @@ async function generateViaLLM() {
             return;
         }
 
-        // Check if the response contains tool YAML in metadata
-        const metadata = response.data?.metadata as { tool_yaml?: string; error?: string } | undefined;
-        const toolYaml = metadata?.tool_yaml;
-        if (toolYaml) {
-            yamlRepresentation.value = toolYaml;
-        } else if (metadata?.error === "model_capability") {
-            // Model doesn't support structured output
-            errorMsg.value = {
-                err_code: -1,
-                err_msg:
-                    "The configured AI model doesn't support tool generation. Please contact your administrator to configure a compatible model.",
-            };
-        } else {
-            const content = response.data?.content as string | undefined;
-            errorMsg.value = {
-                err_code: -1,
-                err_msg: content ?? "Failed to generate tool definition",
-            };
+        const generated = readGeneratedTool(response.data);
+        if (generated.yaml) {
+            yamlRepresentation.value = generated.yaml;
+        }
+        if (generated.errorMessage) {
+            errorMsg.value = { err_code: -1, err_msg: generated.errorMessage };
         }
     } catch (error) {
         errorMsg.value = { err_code: -1, err_msg: `Couldn't generate YAML: ${error}` };

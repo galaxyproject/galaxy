@@ -1,3 +1,4 @@
+import json
 import logging
 import time
 from pathlib import Path
@@ -21,7 +22,11 @@ from galaxy import (
 )
 from galaxy.app import UniverseApplication
 from galaxy.app_unittest_utils.galaxy_mock import MockTrans
-from galaxy.app_unittest_utils.toolbox_support import BaseToolBoxTestCase
+from galaxy.app_unittest_utils.toolbox_support import (
+    BaseToolBoxTestCase,
+    CONFIG_TEST_TOOL_VERSION_1,
+    CONFIG_TEST_TOOL_VERSION_2,
+)
 from galaxy.app_unittest_utils.tools_support import SIMPLE_CAT_TOOL_CONTENTS
 from galaxy.managers.context import ProvidesHistoryContext
 from galaxy.managers.tools import DynamicToolManager
@@ -288,6 +293,92 @@ class TestToolBox(BaseToolBoxTestCase):
         self.toolbox.remove_tool_by_id("test_tool")
         after = self.toolbox.to_dict(mock_trans(), in_panel=False)
         assert not any(entry["id"] == "test_tool" for entry in after)
+
+    def test_to_dict_latest_only(self):
+        self._init_tool()
+        self._setup_two_versions_in_config(section=False)
+        self._setup_two_versions()
+        guid = "github.com/galaxyproject/example/test_tool"
+
+        all_versions = [entry["id"] for entry in self.toolbox.to_dict(mock_trans(), in_panel=False)]
+        assert all_versions == [f"{guid}/0.1", f"{guid}/0.2"]
+        latest = [entry["id"] for entry in self.toolbox.to_dict(mock_trans(), in_panel=False, latest_only=True)]
+        assert latest == [f"{guid}/0.2"]
+
+    def test_panel_shows_newest_version_placed_in_another_section(self):
+        # An update installed into another section leaves the older version in
+        # its section; the panel shows the newest version in both, so the
+        # latest_only listing covers every tool the panel lists.
+        self._init_tool()
+        self._add_config(f"""<toolbox tool_path="{self.test_directory}">
+    <section id="old" name="Old" version="">
+        {CONFIG_TEST_TOOL_VERSION_1}
+    </section>
+    <section id="new" name="New" version="">
+        {CONFIG_TEST_TOOL_VERSION_2}
+    </section>
+</toolbox>""")
+        self._setup_two_versions()
+        guid = "github.com/galaxyproject/example/test_tool"
+        trans = mock_trans()
+
+        panel = self.toolbox.to_panel_view(trans, view="default")
+        assert panel["old"]["tools"] == [f"{guid}/0.2"]
+        assert panel["new"]["tools"] == [f"{guid}/0.2"]
+        latest = [entry["id"] for entry in self.toolbox.to_dict(trans, in_panel=False, latest_only=True)]
+        assert latest == [f"{guid}/0.2"]
+
+    def test_newest_version_the_user_can_see_replaces_older_versions(self):
+        self._init_tool()
+        self._add_config(f"""<toolbox tool_path="{self.test_directory}">
+    <section id="old" name="Old" version="">
+        {CONFIG_TEST_TOOL_VERSION_1}
+    </section>
+    <section id="new" name="New" version="">
+        {CONFIG_TEST_TOOL_VERSION_2}
+    </section>
+</toolbox>""")
+        self._setup_two_versions()
+        guid = "github.com/galaxyproject/example/test_tool"
+        self.toolbox.get_tool(f"{guid}/0.2").allow_user_access = lambda user, attempting_access=True: False
+        trans = mock_trans()
+
+        panel = self.toolbox.to_panel_view(trans, view="default")
+        assert {section_id: section["tools"] for section_id, section in panel.items()} == {"old": [f"{guid}/0.1"]}
+        latest = [entry["id"] for entry in self.toolbox.to_dict(trans, in_panel=False, latest_only=True)]
+        assert latest == [f"{guid}/0.1"]
+
+    def test_list_tools_by_id(self):
+        self._init_tool()
+        self._setup_two_versions_in_config(section=False)
+        self._setup_two_versions()
+        guid = "github.com/galaxyproject/example/test_tool"
+        trans = mock_trans()
+
+        entries = self.toolbox.list_tools_by_id(trans, [f"{guid}/0.1", "not_installed", f"{guid}/0.1"])
+        assert entries == [self.toolbox.get_tool_to_dict(trans, self.toolbox.get_tool(f"{guid}/0.1"))]
+
+    def test_tool_list_response(self):
+        self._init_tool()
+        self._setup_two_versions_in_config(section=False)
+        self._setup_two_versions()
+        guid = "github.com/galaxyproject/example/test_tool"
+        trans = mock_trans()
+
+        response = self.toolbox.tool_list_response(trans)
+        assert json.loads(response.body()) == self.toolbox.to_dict(trans, in_panel=False)
+        assert self.toolbox.tool_list_response(trans).etag == response.etag
+
+        latest = self.toolbox.tool_list_response(trans, latest_only=True)
+        assert json.loads(latest.body()) == self.toolbox.to_dict(trans, in_panel=False, latest_only=True)
+        assert latest.etag != response.etag
+
+        self.toolbox.remove_tool_by_id(f"{guid}/0.1")
+        after_removal = self.toolbox.tool_list_response(trans)
+        assert [entry["id"] for entry in json.loads(after_removal.body())] == [f"{guid}/0.2"]
+        assert after_removal.etag != response.etag
+        # The ETag is derived from content only: the same listing gets the same tag.
+        assert after_removal.etag == latest.etag
 
     def test_my_tools_panel_view_is_registered(self):
         self._init_tool_in_section()

@@ -25,6 +25,7 @@ from collections import (
 from collections.abc import (
     Callable,
     Iterable,
+    Sequence,
 )
 from dataclasses import dataclass
 from datetime import (
@@ -113,7 +114,10 @@ from sqlalchemy import (
     VARCHAR,
 )
 from sqlalchemy.dialects.postgresql import JSONB
-from sqlalchemy.engine import CursorResult
+from sqlalchemy.engine import (
+    CursorResult,
+    Row,
+)
 from sqlalchemy.exc import (
     CompileError,
     OperationalError,
@@ -1848,7 +1852,7 @@ class Job(Base, JobLike, UsesCreateAndUpdateTime, Dictifiable, Serializable):
     exit_code: Mapped[int | None]
     traceback: Mapped[str | None] = mapped_column(TEXT)
     session_id: Mapped[int | None] = mapped_column(ForeignKey("galaxy_session.id", ondelete="SET NULL"), index=True)
-    user_id: Mapped[int | None] = mapped_column(ForeignKey("galaxy_user.id"), index=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("galaxy_user.id"))
     job_runner_name: Mapped[str | None] = mapped_column(String(255))
     job_runner_external_id: Mapped[str | None] = mapped_column(String(255), index=True)
     destination_id: Mapped[str | None] = mapped_column(String(255))
@@ -1861,6 +1865,8 @@ class Job(Base, JobLike, UsesCreateAndUpdateTime, Dictifiable, Serializable):
     object_store_id_overrides: Mapped[dict[str, str | None] | None] = mapped_column(JSONType)
     tool_request_id: Mapped[int | None] = mapped_column(ForeignKey("tool_request.id"), index=True)
     tool_state: Mapped[dict[str, Any] | None] = mapped_column(JSON().with_variant(JSONB, "postgresql"))
+
+    __table_args__ = (Index("ix_job_user_id_update_time", "user_id", "update_time"),)
 
     dynamic_tool: Mapped[Optional["DynamicTool"]] = relationship()
     tool_request: Mapped[Optional["ToolRequest"]] = relationship(back_populates="jobs")
@@ -1978,6 +1984,11 @@ class Job(Base, JobLike, UsesCreateAndUpdateTime, Dictifiable, Serializable):
     finished_states = terminal_states + [states.DELETING]
     # States a job won't leave without outside action, such as the user resuming a paused job.
     settled_states = (states.OK, states.ERROR, states.DELETED, states.SKIPPED, states.PAUSED, states.STOPPED)
+    #: job states in which the job no longer reads its inputs or writes its outputs, so their metadata can be edited.
+    #: A stopped job that a runner submitted still collects its outputs and moves on to ok or error.
+    metadata_editable_states = (*terminal_states, states.SKIPPED, states.FAILED)
+    #: a paused job reads its inputs only once resumed, so they can be fixed (e.g. failed metadata) while it waits.
+    metadata_editable_input_states = (*metadata_editable_states, states.PAUSED)
     #: job states where the job hasn't finished and the model may still change
     non_ready_states = [
         states.NEW,
@@ -3747,7 +3758,10 @@ class ChatExchange(Base, RepresentById):
     page_id: Mapped[int | None] = mapped_column(ForeignKey("page.id"), index=True, nullable=True)
 
     user: Mapped["User"] = relationship(back_populates="chat_exchanges")
-    messages: Mapped[list["ChatExchangeMessage"]] = relationship(back_populates="chat_exchange")
+    # Routing reads the last turn off this list, so it must not depend on the database's row order.
+    messages: Mapped[list["ChatExchangeMessage"]] = relationship(
+        back_populates="chat_exchange", order_by=lambda: asc(ChatExchangeMessage.id)
+    )
     page: Mapped[Optional["Page"]] = relationship()
 
     def __init__(self, user, job_id=None, page_id=None, message=None, **kwargs):
@@ -5889,13 +5903,13 @@ class DatasetInstance(RepresentById, UsesCreateAndUpdateTime, _HasTable):
     states = Dataset.states
     conversion_messages = Dataset.conversion_messages
     permitted_actions = Dataset.permitted_actions
-    creating_job_associations: list[JobToOutputDatasetCollectionAssociation | JobToOutputDatasetAssociation]
+    creating_job_associations: Mapped[list[JobToOutputDatasetCollectionAssociation | JobToOutputDatasetAssociation]]
     dataset: Mapped[Dataset | None]
-    copied_from_history_dataset_association: Optional["HistoryDatasetAssociation"]
+    copied_from_history_dataset_association: Mapped[Optional["HistoryDatasetAssociation"]]
     copied_from_library_dataset_dataset_association: Optional["LibraryDatasetDatasetAssociation"]
     dependent_jobs: list[JobToInputLibraryDatasetAssociation]
     implicitly_converted_datasets: list["ImplicitlyConvertedDatasetAssociation"]
-    implicitly_converted_parent_datasets: list["ImplicitlyConvertedDatasetAssociation"]
+    implicitly_converted_parent_datasets: Mapped[list["ImplicitlyConvertedDatasetAssociation"]]
 
     validated_states = DatasetValidatedState
     _metadata_collection: "galaxy.model.metadata.MetadataCollection"
@@ -6147,30 +6161,59 @@ class DatasetInstance(RepresentById, UsesCreateAndUpdateTime, _HasTable):
 
     def ok_to_edit_metadata(self):
         """
-        Prevent modifying metadata when dataset is queued or running as input/output:
-        return `False` if there exists an associated job with a non-terminal state.
+        Return `False` while a job that hasn't finished may still read or write this dataset.
+
+        Besides jobs reading or writing this instance, that covers the job creating a copy of it
+        (when the job finishes, it sets its results on every instance of its outputs) and jobs reading
+        one of its implicit conversions (editing the dataset clears them, so the job would lose its input).
         """
 
-        def exists_clause(dataset_id_column):
-            return (
-                select(dataset_id_column)
-                .join(Job)
-                .where(dataset_id_column == self.id)
-                .where(Job.state.not_in(Job.terminal_states))
-                .exists()
-            )
+        def locked_by_job(query, editable_states=Job.metadata_editable_states):
+            return query.where(
+                Job.state.not_in(editable_states),
+                # A job stopped before a runner submitted it never runs, so it reads and writes nothing.
+                or_(Job.state != Job.states.STOPPED, Job.job_runner_external_id.is_not(None)),
+            ).exists()
 
         input_dataset_id, output_dataset_id = self._job_association_dataset_id_columns()
         stmt = select(
             or_(
-                exists_clause(input_dataset_id),
-                exists_clause(output_dataset_id),
+                locked_by_job(
+                    select(input_dataset_id).join(Job).where(input_dataset_id == self.id),
+                    Job.metadata_editable_input_states,
+                ),
+                locked_by_job(select(output_dataset_id).join(Job).where(output_dataset_id == self.id)),
+                # The job creating this dataset's file, found through `Dataset.job_id` so copies don't need a scan.
+                locked_by_job(
+                    select(Job.id).join(Dataset, Dataset.job_id == Job.id).where(Dataset.id == self.dataset_id)
+                ),
+                # Jobs writing library datasets don't set `Dataset.job_id`, so match them through the library copies.
+                locked_by_job(
+                    select(Job.id)
+                    .join(JobToOutputLibraryDatasetAssociation)
+                    .join(LibraryDatasetDatasetAssociation)
+                    .where(LibraryDatasetDatasetAssociation.dataset_id == self.dataset_id)
+                ),
+                # Jobs reading an implicit conversion; paused ones count, as they can't start once it is cleared.
+                locked_by_job(
+                    select(Job.id)
+                    .join(JobToInputDatasetAssociation)
+                    .join(
+                        ImplicitlyConvertedDatasetAssociation,
+                        ImplicitlyConvertedDatasetAssociation.hda_id == JobToInputDatasetAssociation.dataset_id,
+                    )
+                    .where(self._implicit_conversion_parent_id_column() == self.id)
+                    .where(ImplicitlyConvertedDatasetAssociation.deleted.is_not(true()))
+                ),
             )
         )
         return not required_object_session(self).scalar(stmt)
 
     def _job_association_dataset_id_columns(self):
         return JobToInputDatasetAssociation.dataset_id, JobToOutputDatasetAssociation.dataset_id
+
+    def _implicit_conversion_parent_id_column(self):
+        return ImplicitlyConvertedDatasetAssociation.hda_parent_id
 
     def change_datatype(self, new_ext):
         self.clear_associated_files()
@@ -6625,6 +6668,7 @@ class HistoryDatasetAssociation(DatasetInstance, HasTags, UsesAnnotations, HasNa
     hid: Mapped[int | None]
     hidden_beneath_collection_instance: Mapped[Optional["HistoryDatasetCollectionAssociation"]]
     tags: Mapped[list["HistoryDatasetAssociationTagAssociation"]]
+    annotations: Mapped[list["HistoryDatasetAssociationAnnotationAssociation"]]
     copied_to_history_dataset_associations: Mapped[list["HistoryDatasetAssociation"]]
     history: Mapped[Optional["History"]]
     _copy_lock_transaction: SessionTransaction | None = None
@@ -7509,6 +7553,9 @@ class LibraryDatasetDatasetAssociation(DatasetInstance, HasName, Serializable):
 
     def _job_association_dataset_id_columns(self):
         return JobToInputLibraryDatasetAssociation.ldda_id, JobToOutputLibraryDatasetAssociation.ldda_id
+
+    def _implicit_conversion_parent_id_column(self):
+        return ImplicitlyConvertedDatasetAssociation.ldda_parent_id
 
     def to_history_dataset_association(
         self, target_history, parent_id=None, add_to_history=False, visible=None, commit=True
@@ -10482,6 +10529,9 @@ class WorkflowInvocation(Base, UsesCreateAndUpdateTime, Dictifiable, Serializabl
         back_populates="workflow_invocation",
         uselist=False,
     )
+    completion_watch: Mapped[Optional["WorkflowInvocationCompletionWatch"]] = relationship(
+        back_populates="workflow_invocation", uselist=False
+    )
 
     dict_collection_visible_keys = [
         "id",
@@ -10750,7 +10800,8 @@ class WorkflowInvocation(Base, UsesCreateAndUpdateTime, Dictifiable, Serializabl
         return list(sa_session.scalars(stmt))
 
     @staticmethod
-    def poll_active_workflow_ids(engine, scheduler=None, handler=None):
+    def poll_active_workflows(engine, scheduler=None, handler=None) -> Sequence[Row[tuple[int, int]]]:
+        """Return the id and history id of each active workflow invocation."""
         and_conditions = [
             or_(
                 WorkflowInvocation.state == WorkflowInvocation.states.NEW,
@@ -10764,11 +10815,15 @@ class WorkflowInvocation(Base, UsesCreateAndUpdateTime, Dictifiable, Serializabl
         if handler is not None:
             and_conditions.append(WorkflowInvocation.handler == handler)
 
-        stmt = select(WorkflowInvocation.id).filter(and_(*and_conditions)).order_by(WorkflowInvocation.id.asc())
+        stmt = (
+            select(WorkflowInvocation.id, WorkflowInvocation.history_id)
+            .filter(and_(*and_conditions))
+            .order_by(WorkflowInvocation.id.asc())
+        )
         # Immediately just load all ids into memory so time slicing logic
         # is relatively intutitive.
         with engine.connect() as conn:
-            return conn.scalars(stmt).all()
+            return conn.execute(stmt).all()
 
     def add_output(self, workflow_output, step, output_object):
         if not hasattr(output_object, "history_content_type"):
@@ -11252,8 +11307,28 @@ class WorkflowInvocationCompletion(Base, RepresentById):
     job_state_summary: Mapped[dict[str, Any] | None] = mapped_column(JSON)
     # Hooks that have been executed (for idempotency)
     hooks_executed: Mapped[list[str] | None] = mapped_column(JSON)
+    # Hooks that will not be run again, after a permanent error or too many attempts.
+    hooks_failed: Mapped[list[str] | None] = mapped_column(JSON)
+    # The last error of each hook that has not run, by hook name.
+    hook_errors: Mapped[dict[str, str] | None] = mapped_column(JSON)
 
     workflow_invocation: Mapped["WorkflowInvocation"] = relationship(back_populates="completion")
+
+
+class WorkflowInvocationCompletionWatch(Base, RepresentById):
+    """Marks an invocation that requested on_complete actions until its completion is recorded.
+
+    Created with the invocation, so the completion monitor records the completion of failed and cancelled
+    invocations that asked for actions, and of no others. Deleted when the completion is recorded.
+    """
+
+    __tablename__ = "workflow_invocation_completion_watch"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    workflow_invocation_id: Mapped[int] = mapped_column(
+        ForeignKey("workflow_invocation.id", ondelete="CASCADE"), unique=True
+    )
+    workflow_invocation: Mapped["WorkflowInvocation"] = relationship(back_populates="completion_watch")
 
 
 class EffectiveOutput(TypedDict):
@@ -12947,7 +13022,7 @@ class ToolTagAssociation(Base, ItemTagAssociation, RepresentById):
 
 # Item annotation classes.
 class ItemAnnotationAssociation:
-    """Enforce the annotation limit for legacy API and internal writes that bypass input schemas."""
+    """Enforce the annotation limits for legacy API and internal writes that bypass input schemas."""
 
     @validates("annotation")
     def validates_annotation(self, key, annotation):
@@ -12955,6 +13030,9 @@ class ItemAnnotationAssociation:
             raise galaxy.exceptions.RequestParameterInvalidException(
                 f"Annotation too large ({size}), maximum allowed length ({MAX_ANNOTATION_SIZE})."
             )
+        if annotation is not None and "\x00" in annotation:
+            # PostgreSQL text can't hold U+0000.
+            raise galaxy.exceptions.RequestParameterInvalidException("Annotation can't contain U+0000.")
         return annotation
 
 
@@ -13272,7 +13350,9 @@ class HasConfigEnvironment(RepresentById):
             return TemplateEnvironment.model_validate(environment)
 
 
-T = TypeVar("T", bound=ConfigTemplate, covariant=True)
+# A string bound, so that defining the TypeVar does not import the configuration
+# templates (and with them jinja2 and pydantic) when imports are lazy.
+T = TypeVar("T", bound="ConfigTemplate", covariant=True)
 
 
 class HasConfigTemplate(HasConfigSecrets, HasConfigEnvironment, RepresentById, Generic[T]):

@@ -33,6 +33,9 @@ class TestToolShedToolIds(SeleniumIntegrationTestCase, UsesShed):
         tools_list = self.components.tools_list
         tools_list._.wait_for_visible()
         tools_list.search_input.wait_for_and_send_keys("FastQC")
+        # FastQC is already listed before the debounced search lands. Its results replace
+        # the cards, which would collapse the help expanded below, so wait for them.
+        self._wait_on(lambda: len(tools_list.tool_cards.all()) == 1, "search results to list only FastQC")
         tools_list.tool_card(tool_id=FASTQC_GUID).wait_for_visible()
         tools_list.version_button(tool_id=FASTQC_GUID).wait_for_visible()
         tools_list.favorite_tool_button(tool_id=FASTQC_GUID).wait_for_visible()

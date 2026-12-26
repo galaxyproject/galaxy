@@ -14,6 +14,7 @@
             "@fortawesome/fontawesome-common-types": [
                 "./node_modules/@fortawesome/fontawesome-common-types/index"
             ],
+            "vega-embed": ["./node_modules/vega-embed/build/module"],
             "vite": ["./node_modules/vite/dist/node/index"]
         },
         "outDir": "./dist/build",

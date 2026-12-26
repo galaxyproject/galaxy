@@ -1,9 +1,7 @@
+import hashlib
 import logging
 import os
-from datetime import (
-    datetime,
-    UTC,
-)
+from collections.abc import Callable
 from json import (
     dumps,
     loads,
@@ -85,18 +83,21 @@ from galaxy.tools.fetch.workbooks import (
     ParsedFetchWorkbook,
     ParseFetchWorkbook,
 )
+from galaxy.tools.help_images import HELP_IMAGE_SECURITY_HEADERS
 from galaxy.tools.job_parameters import TARGET_DATATYPE
 from galaxy.tools.parameters.pagination import OptionsPaginationT
-from galaxy.util.hash_util import (
-    HashFunctionNameEnum,
-    memory_bound_hexdigest,
-)
+from galaxy.util.json import safe_dumps
 from galaxy.util.zipstream import ZipstreamWrapper
 from galaxy.web import (
     expose_api,
     expose_api_anonymous,
     expose_api_anonymous_and_sessionless,
     expose_api_raw_anonymous_and_sessionless,
+    format_return_as_json,
+)
+from galaxy.webapps.base.api import (
+    cached_file_response,
+    etag_matches,
 )
 from galaxy.webapps.base.controller import UsesVisualizationMixin
 from galaxy.webapps.base.webapp import GalaxyWebTransaction
@@ -127,7 +128,17 @@ log = logging.getLogger(__name__)
 # Tool search bypasses the fulltext for the following list of terms
 SEARCH_RESERVED_TERMS_FAVORITES = ["#favs", "#favorites", "#favourites"]
 
-ICON_CACHE_MAX_AGE = 86400  # 1 day
+# The icon URL is not versioned, so the icon may change under the same URL.
+ICON_HEADERS = {"Cache-Control": "public, max-age=86400"}  # 1 day
+HELP_IMAGE_HEADERS = {
+    # Private: the tool may be access controlled.
+    "Cache-Control": "private, max-age=3600",
+    **HELP_IMAGE_SECURITY_HEADERS,
+}
+
+# Tool listings depend on who is asking, so shared caches must not keep them,
+# but browsers may, provided they revalidate with the ETag on every use.
+TOOL_LISTING_CACHE_CONTROL = "private, no-cache"
 
 
 class FormDataApiRoute(APIContentTypeRoute):
@@ -142,17 +153,15 @@ class PNGIconResponse(FileResponse):
     media_type = "image/png"
 
 
-def _etag_matches(if_none_match: str, file_hash: str) -> bool:
-    """Weak comparison of an If-None-Match header against an opaque tag."""
-    for candidate in if_none_match.split(","):
-        candidate = candidate.strip()
-        if candidate == "*":
-            return True
-        if candidate.startswith("W/"):
-            candidate = candidate[2:]
-        if candidate.strip('"') == file_hash:
-            return True
-    return False
+def _conditional_json_response(trans: GalaxyWebTransaction, etag: str, body: Callable[[], bytes]) -> bytes:
+    """Answer with ``body()`` or, if the client holds this version already, a bodiless 304."""
+    trans.response.headers["Cache-Control"] = TOOL_LISTING_CACHE_CONTROL
+    trans.response.headers["ETag"] = etag
+    if_none_match = trans.request.headers.get("If-None-Match")
+    if if_none_match is not None and etag_matches(if_none_match, etag.strip('"')):
+        trans.response.status = 304
+        return b""
+    return body()
 
 
 FetchWorkbookTypeQueryParam: FetchWorkbookType = Query(
@@ -186,6 +195,11 @@ ToolVersionPathParam: str = Path(
     description="The full version string defined on the Galaxy tool wrapper.",
 )
 ToolVersionQueryParam: str | None = Query(default=None, title="Tool Version", description="")
+ToolIdsQueryParam: list[str] | None = Query(
+    default=None,
+    title="Tool IDs",
+    description="Full ids of the tools to return, including the version of tool shed tools.",
+)
 ToolTypeQueryParam: str | None = Query(
     default=None,
     title="Tool Type",
@@ -296,35 +310,32 @@ class FetchTools:
         client-side caching. The icon image is expected to be in PNG format.
         """
         tool_icon_path = self.service.get_tool_icon_path(trans=trans, tool_id=tool_id)
-        if tool_icon_path is None:
-            raise exceptions.ObjectNotFound(f"Tool icon file not found or not provided by the tool: {tool_id}")
+        return cached_file_response(request, tool_icon_path, PNGIconResponse.media_type, ICON_HEADERS)
 
-        # Get file modification time
-        file_stat = os.stat(tool_icon_path)
-        last_modified = datetime.fromtimestamp(file_stat.st_mtime, tz=UTC).strftime("%a, %d %b %Y %H:%M:%S GMT")
-
-        # Generate ETag based on file content
-        file_hash = memory_bound_hexdigest(hash_func_name=HashFunctionNameEnum.md5, path=tool_icon_path)
-        etag = f'"{file_hash}"'
-        cache_headers = {
-            # The icon URL is not versioned, so the icon may change under the same URL.
-            "Cache-Control": f"public, max-age={ICON_CACHE_MAX_AGE}",
-            "ETag": etag,
-            "Last-Modified": last_modified,
-        }
-
-        # If-None-Match takes precedence over If-Modified-Since (RFC 9110, section 13.2.2)
-        if_none_match = request.headers.get("If-None-Match")
-        if if_none_match is not None:
-            if _etag_matches(if_none_match, file_hash):
-                return Response(status_code=304, headers=cache_headers)
-        elif request.headers.get("If-Modified-Since") == last_modified:
-            return Response(status_code=304, headers=cache_headers)
-
-        # Serve the file with caching headers
-        response = PNGIconResponse(tool_icon_path)
-        response.headers.update(cache_headers)
-        return response
+    @router.get(
+        "/api/tools/{tool_id:path}/help_image",
+        summary="Get an image referenced by a tool's help",
+        response_class=FileResponse,
+        responses={
+            200: {"content": {"image/*": {}}, "description": "The image file"},
+            304: {"description": "The image has not been modified since the last request"},
+            404: {"description": "The tool or the image wasn't found, or the file isn't a servable image"},
+        },
+    )
+    def get_help_image(
+        self,
+        request: Request,
+        tool_id: str,
+        path: str = Query(
+            ...,
+            description="Path relative to the tool's directory. A path outside `static/images/` is looked up there first.",
+        ),
+        tool_version: str | None = Query(default=None, description="The tool version."),
+        trans: ProvidesHistoryContext = DependsOnTrans,
+    ):
+        """Return an image shipped with a tool that its help references by a relative path."""
+        image_path, media_type = self.service.get_tool_help_image(trans, tool_id, path, tool_version)
+        return cached_file_response(request, image_path, media_type, HELP_IMAGE_HEADERS)
 
     @router.post("/api/file_landings", public=True, allow_cors=LandingCorsRoute)
     def create_file_landing(
@@ -559,6 +570,23 @@ class FetchTools:
         return self.service.data_inputs_by_tool_id(trans, tool_type=tool_type)
 
     @router.get(
+        "/api/tools/entries",
+        operation_id="tools__entries",
+        summary="Return the flat tool listing entries of the given tool ids.",
+        description=(
+            "Entries have the shape of `GET /api/tools?in_panel=false`. Ids of tools that are not installed or "
+            "that the user cannot see are left out. A client that loads the listing with `latest_only=true` "
+            "uses this to add the older tool versions that favorites or recently used tools refer to."
+        ),
+    )
+    def entries(
+        self,
+        trans: ProvidesHistoryContext = DependsOnTrans,
+        tool_ids: list[str] | None = ToolIdsQueryParam,
+    ) -> list[dict[str, Any]]:
+        return self.service.list_tools_by_id(trans, tool_ids or [])
+
+    @router.get(
         "/api/tools/{tool_id:path}/interop",
         operation_id="tools__interop",
         summary="Return Galaxy's meta model description of the tool's metadata, inputs, and outputs.",
@@ -593,7 +621,7 @@ class ToolsController(BaseGalaxyAPIController, UsesVisualizationMixin):
     hdca_manager: DatasetCollectionManager = depends(DatasetCollectionManager)
     service: ToolsService = depends(ToolsService)
 
-    @expose_api_anonymous_and_sessionless
+    @expose_api_raw_anonymous_and_sessionless
     def index(self, trans: GalaxyWebTransaction, **kwds):
         """
         GET /api/tools
@@ -608,9 +636,15 @@ class ToolsController(BaseGalaxyAPIController, UsesVisualizationMixin):
                         all installed versions
         :param tool_help: if true, include each tool's help as written (``help``)
                           and its format (``help_format``)
+        :param latest_only: only with ``in_panel=false``: list each tool in its
+                            newest version only, the version the panel shows;
+                            ``GET /api/tools/entries`` returns other versions
 
         Note: When cached toolbox is enabled, search and flat listing use a
         pre-computed index for O(1) access instead of iterating over all tools.
+
+        The flat listing (``in_panel=false`` without ``tool_help``) carries an
+        ETag, and a request whose ``If-None-Match`` matches it gets a 304.
         """
 
         # Read params.
@@ -618,6 +652,7 @@ class ToolsController(BaseGalaxyAPIController, UsesVisualizationMixin):
         q = kwds.get("q", "")
         tool_id = kwds.get("tool_id", "")
         tool_help = util.string_as_bool(kwds.get("tool_help", "False"))
+        latest_only = util.string_as_bool(kwds.get("latest_only", "False"))
         view = kwds.get("view", None)
 
         # Find whether to search.
@@ -639,23 +674,32 @@ class ToolsController(BaseGalaxyAPIController, UsesVisualizationMixin):
                             pass
                         except exceptions.ObjectNotFound:
                             pass
-                return results
-            return self.service.search_tools(trans, q, view=view)
+                return format_return_as_json(results, pretty=trans.debug)
+            return format_return_as_json(self.service.search_tools(trans, q, view=view), pretty=trans.debug)
 
         # Find whether to detect.
         if tool_id:
             detected_versions = self.service._detect(trans, tool_id)
-            return detected_versions
+            return format_return_as_json(detected_versions, pretty=trans.debug)
+
+        if latest_only and in_panel:
+            raise exceptions.RequestParameterInvalidException("latest_only requires in_panel=false")
 
         # Return everything.
         try:
-            return self.service.list_tools(trans, in_panel=in_panel, tool_help=tool_help, view=view)
+            if in_panel or tool_help:
+                tools = self.service.list_tools(
+                    trans, in_panel=in_panel, tool_help=tool_help, view=view, latest_only=latest_only
+                )
+                return format_return_as_json(tools, pretty=trans.debug)
+            listing = self.service.tool_list_response(trans, latest_only=latest_only)
         except exceptions.MessageException:
             raise
         except Exception:
             msg = "Error: Could not convert toolbox to dictionary"
             log.exception(msg)
             raise exceptions.InternalServerError(msg)
+        return _conditional_json_response(trans, listing.etag, listing.body)
 
     @expose_api_anonymous_and_sessionless
     def panel_views(self, trans: GalaxyWebTransaction, **kwds):
@@ -668,22 +712,27 @@ class ToolsController(BaseGalaxyAPIController, UsesVisualizationMixin):
         """
         return self.service.get_panel_views(trans)
 
-    @expose_api_anonymous_and_sessionless
+    @expose_api_raw_anonymous_and_sessionless
     def panel_view(self, trans: GalaxyWebTransaction, view, **kwds):
         """
         GET /api/tool_panels/{view}
 
         returns a dictionary of tools and tool sections for the given view
 
+        The response carries an ETag, and a request whose ``If-None-Match``
+        matches it gets a 304.
         """
 
         # Return panel view.
         try:
-            return self.app.toolbox.to_panel_view(trans, view=view)
+            panel = self.app.toolbox.to_panel_view(trans, view=view)
         except exceptions.MessageException:
             raise
         except Exception:
             raise exceptions.InternalServerError("Error: Could not convert toolbox to dictionary")
+        body = safe_dumps(panel).encode()
+        etag = f'"{hashlib.blake2b(body, digest_size=16).hexdigest()}"'
+        return _conditional_json_response(trans, etag, lambda: body)
 
     @expose_api_anonymous_and_sessionless
     def show(self, trans: GalaxyWebTransaction, id, **kwd):

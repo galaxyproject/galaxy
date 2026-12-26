@@ -29,21 +29,19 @@ from galaxy.tool_util.deps.image_references import (
     ContainerAllowlist,
     ImageReferenceError,
 )
-from galaxy.tool_util.lint import lint_user_tool_source
 from galaxy.tool_util.parser.yaml import YamlToolSource
 from galaxy.tool_util.toolbox import AbstractToolBox
-from galaxy.tool_util_models import UserToolSource
 from galaxy.tool_util_models.dynamic_tool_models import (
     DynamicToolPayload,
     DynamicUnprivilegedToolCreatePayload,
 )
+from galaxy.tool_util_models.user_tool_check import (
+    format_user_tool_problems,
+    save_would_accept,
+)
 from galaxy.tools import (
     create_tool_from_source,
     Tool,
-)
-from galaxy.tools.expressions import (
-    ExpressionTemplateError,
-    validate_expression_template,
 )
 from .base import (
     ModelManager,
@@ -54,22 +52,12 @@ from .deferred_commits import (
     on_rollback,
 )
 from .executables import artifact_class
+from .user_tool_check import check_user_tool_source
 
 log = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from galaxy.managers.base import OrmFilterParsersType
-
-
-def _validate_tool_templates(representation: UserToolSource) -> None:
-    """Refuse a tool whose templates cannot be evaluated, rather than storing one that cannot run."""
-    try:
-        validate_expression_template(representation.shell_command, "shell_command")
-        for index, configfile in enumerate(representation.configfiles or []):
-            name = configfile.name or configfile.filename or f"#{index + 1}"
-            validate_expression_template(configfile.content, f"configfile '{name}'")
-    except ExpressionTemplateError as exc:
-        raise exceptions.RequestParameterInvalidException(str(exc)) from exc
 
 
 def tool_payload_to_tool(app, tool_dict: dict[str, Any]) -> Tool | None:
@@ -114,11 +102,9 @@ class DynamicToolManager(ModelManager[DynamicTool]):
                 f"Invalid user_defined_tool_allowed_containers or user_defined_tool_denied_containers entry: {e}"
             ) from e
 
-    def ensure_container_allowed(self, container: str) -> None:
-        if rejection := self.container_allowlist.rejection(container):
-            raise exceptions.RequestParameterInvalidException(rejection)
-
     def ensure_can_use_unprivileged_tool(self, user: model.User | None):
+        if user is not None and self.app.config.allow_user_defined_tools_for_all_users:
+            return
         if user is None or not any(
             role.type == model.Role.types.USER_TOOL_EXECUTE and not role.deleted for role in user.all_roles()
         ):
@@ -236,10 +222,12 @@ class DynamicToolManager(ModelManager[DynamicTool]):
     ) -> DynamicTool:
         self.ensure_beta_tool_formats_enabled()
         self.ensure_can_use_unprivileged_tool(user)
-        if lint_errors := lint_user_tool_source(tool_payload.representation):
-            raise exceptions.RequestParameterInvalidException("Tool failed lint checks: " + "; ".join(lint_errors))
-        self.ensure_container_allowed(tool_payload.representation.container)
-        _validate_tool_templates(tool_payload.representation)
+        result = check_user_tool_source(tool_payload.representation, self.container_allowlist)
+        if not save_would_accept(result):
+            raise exceptions.RequestParameterInvalidException(
+                format_user_tool_problems(result.problems),
+                problems=[problem.model_dump(mode="json") for problem in result.problems],
+            )
         dynamic_tool = self.create(
             tool_format=tool_payload.representation.class_,
             tool_id=tool_payload.representation.id,

@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { BCardGroup, BLink } from "bootstrap-vue";
+import { useDebounceFn } from "@vueuse/core";
+import { BCardGroup } from "bootstrap-vue";
 import { storeToRefs } from "pinia";
 import { computed, nextTick, ref, watch } from "vue";
 
-import type { CreateNewCollectionPayload, HDCADetailed } from "@/api";
+import type { CreateNewCollectionPayload, HDCADetailed, HDCASummary } from "@/api";
 import {
     createHistoryDatasetCollectionInstanceFull,
     fetchCollectionDetails,
@@ -32,11 +33,13 @@ import { errorMessageAsString } from "@/utils/simple-error";
 
 import { attemptCreate, type CollectionCreatorComponent } from "./common/useCollectionCreator";
 import { useAutoPairing } from "./usePairing";
+import { checkPastedHeader, sampleSheetPasteHeader, tableToBase64Tsv } from "./wizard/pastedSampleSheet";
 import type { RulesSourceFrom } from "./wizard/types";
 import { useFileSetSources } from "./wizard/useFileSetSources";
 
 import SampleSheetGrid from "./sheet/SampleSheetGrid.vue";
 import PasteData from "./wizard/PasteData.vue";
+import PasteSampleSheetHeaderHelp from "./wizard/PasteSampleSheetHeaderHelp.vue";
 import SelectCollection from "./wizard/SelectCollection.vue";
 import SelectDataset from "./wizard/SelectDataset.vue";
 import SelectFolder from "./wizard/SelectFolder.vue";
@@ -47,6 +50,7 @@ import SourceFromRemoteFiles from "./wizard/SourceFromRemoteFiles.vue";
 import SourceFromWorkbook from "./wizard/SourceFromWorkbook.vue";
 import UploadSampleSheet from "./wizard/UploadSampleSheet.vue";
 import GAlert from "@/components/BaseComponents/GAlert.vue";
+import GLink from "@/components/BaseComponents/GLink.vue";
 import GenericWizard from "@/components/Common/Wizard/GenericWizard.vue";
 import LoadingSpan from "@/components/LoadingSpan.vue";
 
@@ -73,6 +77,11 @@ async function handleUploadFromWizard(workbookContents: string) {
 }
 
 const props = defineProps<Props>();
+
+const emit = defineEmits<{
+    (e: "created-collection", collection: HDCASummary): void;
+    (e: "failed-collection", collectionId: string): void;
+}>();
 
 const sourceInstructions = computed(() => {
     return `Sample sheets can be initialized from a set or files, URIs, or existing collections of datasets.`;
@@ -114,8 +123,17 @@ const {
 
 type UriForAutoPairing = { name: string; uri: string };
 
-const { countPaired, currentForwardFilter, currentReverseFilter, AutoPairing, autoPair, onFilters, pairs, unpaired } =
-    useAutoPairing<UriForAutoPairing>();
+const {
+    countPaired,
+    currentForwardFilter,
+    currentReverseFilter,
+    AutoPairing,
+    autoPair,
+    clearPairs,
+    onFilters,
+    pairs,
+    unpaired,
+} = useAutoPairing<UriForAutoPairing>();
 
 const sourceFrom = ref<RulesSourceFrom>("remote_files");
 const prefixColumnsType = ref<PrefixColumnsType>("URI");
@@ -185,7 +203,10 @@ const wizard = useWizard({
     "paste-data": {
         label: "Paste data",
         instructions: "Paste data containing URIs and optional extra metadata.",
-        isValid: () => sourceFrom.value === "pasted_table" && pasteData.value.length > 0,
+        isValid: () =>
+            sourceFrom.value === "pasted_table" &&
+            pasteData.value.length > 0 &&
+            (!pastedTableHasHeader.value || Boolean(pastedWorkbook.value)),
         isSkippable: () => sourceFrom.value !== "pasted_table",
     },
     "select-dataset": {
@@ -234,6 +255,8 @@ const initialElements = computed<InitialElements>(() => {
     if (parsedWorkbook.value) {
         // just short cut all the rest - we have an upload with actual sample sheet data...
         return parsedWorkbook.value;
+    } else if (pastedTableHasHeader.value && pastedWorkbook.value) {
+        return pastedWorkbook.value;
     } else {
         if (pairs.value) {
             // if we have pairs, we return them as initial elements.
@@ -288,6 +311,49 @@ const pastedDataLooksPrePaired = computed(() => {
     }
 });
 
+const pasteHeader = computed(() => sampleSheetPasteHeader(props.collectionType, columnDefinitions.value));
+const pastedHeaderCheck = computed(() =>
+    checkPastedHeader(pasteData.value, props.collectionType, columnDefinitions.value),
+);
+const pastedTableHasHeader = computed(() => sourceFrom.value === "pasted_table" && pastedHeaderCheck.value.hasHeader);
+const pastedWorkbook = ref<AnyParsedSampleSheetWorkbook | undefined>(undefined);
+const pastedWorkbookError = ref<string | undefined>(undefined);
+const parsingPastedWorkbook = ref<boolean>(false);
+const pasteError = computed(
+    () => (pastedHeaderCheck.value.hasHeader && pastedHeaderCheck.value.error) || pastedWorkbookError.value,
+);
+let pastedWorkbookRequest = 0;
+
+const parsePastedWorkbook = useDebounceFn(async (request: number, table: string[][]) => {
+    let result: Awaited<ReturnType<typeof parseWorkbook>> | undefined;
+    let failure: unknown;
+    try {
+        result = await parseWorkbook(props.collectionType, columnDefinitions.value, "URI", tableToBase64Tsv(table));
+    } catch (error) {
+        failure = error;
+    }
+    if (request !== pastedWorkbookRequest) {
+        return;
+    }
+    parsingPastedWorkbook.value = false;
+    if (result?.data) {
+        pastedWorkbook.value = result.data;
+    } else {
+        pastedWorkbookError.value = errorMessageAsString(failure ?? result?.error);
+    }
+}, 300);
+
+watch(pasteData, (table) => {
+    pastedWorkbookRequest++;
+    pastedWorkbook.value = undefined;
+    pastedWorkbookError.value = undefined;
+    const check = pastedHeaderCheck.value;
+    parsingPastedWorkbook.value = check.hasHeader && !check.error;
+    if (parsingPastedWorkbook.value) {
+        parsePastedWorkbook(pastedWorkbookRequest, table);
+    }
+});
+
 function guessUriFilename(uri: string): string {
     const parts = uri.split("/");
     const last_part = parts[parts.length - 1] ?? uri;
@@ -305,8 +371,9 @@ function adaptUriToAutoPair(uri: string): { name: string; uri: string } {
 
 const toAutoPair = computed(() => {
     if (props.collectionType === "sample_sheet:paired" || props.collectionType === "sample_sheet:paired_or_unpaired") {
-        if (pastedDataLooksPrePaired.value) {
-            // don't auto-pair anything - the data was pasted in two clean columns - take it as is.
+        if (pastedDataLooksPrePaired.value || pastedTableHasHeader.value) {
+            // don't auto-pair anything - the data was pasted in two clean columns or with
+            // sample sheet headers - take it as is.
             return undefined;
         }
         if (sourceFrom.value == "pasted_table") {
@@ -323,13 +390,16 @@ const toAutoPair = computed(() => {
     }
 });
 
-const allPaired = computed<boolean>(() => {
-    return !!(toAutoPair.value && countPaired.value === toAutoPair.value.length / 2);
-});
+// Whether the built-in filters paired every URI, which makes the auto-pairing step skippable.
+const allPaired = ref<boolean>(false);
 
 watch(toAutoPair, (value) => {
     if (value !== undefined) {
         autoPair(value);
+        allPaired.value = countPaired.value === value.length / 2;
+    } else {
+        clearPairs();
+        allPaired.value = false;
     }
 });
 
@@ -349,14 +419,16 @@ const isSimpleSampleSheet = computed(() => {
 const waitingOnCollectionCreateApi = ref<boolean>(false);
 const collectionCreateError = ref<string | undefined>(undefined);
 const collectionCreated = ref<boolean>(false);
+const importingCollection = ref<HDCASummary | undefined>(undefined);
 
-const { fetchAndWatch, fetchComplete, fetchError, waitingOnFetch } = useFetchJobMonitor();
+const { fetchAndWatch, fetchComplete, fetchError, fetchFailed, fetchResponse, waitingOnFetch } = useFetchJobMonitor();
 
 async function onFetchTarget(fetchTarget: HdcaUploadTarget) {
     const fetchPayload: FetchDataPayload = {
         history_id: currentHistoryId.value as string,
         targets: [fetchTarget],
     };
+    collectionCreateError.value = undefined;
     fetchAndWatch(fetchPayload);
 }
 
@@ -366,17 +438,38 @@ watch(fetchComplete, (newValue) => {
     }
 });
 
+// The fetch API creates the collection before its job runs: announce it right away
+// so the collection can be selected while its data is imported.
+watch(fetchResponse, (response) => {
+    const collection = (response?.output_collections as HDCASummary[] | undefined)?.[0];
+    if (collection) {
+        importingCollection.value = collection;
+        emit("created-collection", collection);
+    }
+});
+
 watch(fetchError, (newValue) => {
     if (newValue) {
         collectionCreateError.value = newValue;
     }
 });
 
+// Only drop the selected collection once its import has failed for good, not when one
+// status poll of a still running job fails.
+watch(fetchFailed, (newValue) => {
+    if (newValue && importingCollection.value) {
+        emit("failed-collection", importingCollection.value.id);
+        importingCollection.value = undefined;
+    }
+});
+
 async function onCollectionCreatePayload(payload: CreateNewCollectionPayload) {
     waitingOnCollectionCreateApi.value = true;
+    collectionCreateError.value = undefined;
     try {
-        await createHistoryDatasetCollectionInstanceFull(payload);
+        const collection = await createHistoryDatasetCollectionInstanceFull(payload);
         collectionCreated.value = true;
+        emit("created-collection", collection);
     } catch (error) {
         collectionCreateError.value = errorMessageAsString(error);
     }
@@ -386,6 +479,7 @@ async function onCollectionCreatePayload(payload: CreateNewCollectionPayload) {
 const wizardIsBusy = computed(() => {
     return (
         sourceIsBusy.value ||
+        parsingPastedWorkbook.value ||
         fetchingCollection.value ||
         waitingOnCollectionCreateApi.value ||
         waitingOnFetch.value ||
@@ -424,6 +518,7 @@ async function download() {
             </BCardGroup>
         </div>
         <div v-else-if="wizard.isCurrent('paste-data')">
+            <PasteSampleSheetHeaderHelp v-if="pasteHeader" :header="pasteHeader" :error="pasteError" />
             <PasteData @onChange="setPasteTable" />
         </div>
         <div v-else-if="wizard.isCurrent('select-remote-files-folder')">
@@ -466,8 +561,16 @@ async function download() {
                     >Sample sheet collection successfully created!</GAlert
                 >
             </div>
+            <GAlert
+                v-else-if="waitingOnFetch && importingCollection"
+                variant="info"
+                data-description="collection importing"
+                show>
+                <LoadingSpan
+                    :message="`Sample sheet collection ${importingCollection.name} created, its data is being imported`" />
+            </GAlert>
             <div v-else-if="waitingOnFetch">
-                <LoadingSpan message="Waiting on data import job for sample sheet collection" />
+                <LoadingSpan message="Submitting data import job for sample sheet collection" />
             </div>
             <div v-else-if="waitingOnCollectionCreateApi">
                 <LoadingSpan message="Creating sample sheet collection from supplied inputs" />
@@ -493,10 +596,10 @@ async function download() {
                 @drop.prevent="handleDrop"
                 @dragover.prevent="isDragging = true"
                 @dragleave.prevent="isDragging = false">
-                <BLink href="#" @click.prevent="browseFiles">
+                <GLink @click="browseFiles">
                     <FontAwesomeIcon size="xl" :icon="faUpload" />
                     Already have a completed workbook? Upload it here.
-                </BLink>
+                </GLink>
                 <HiddenWorkbookUploadInput
                     ref="uploadRef"
                     data-description="sample sheet workbook file input"

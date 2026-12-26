@@ -66,6 +66,7 @@ from galaxy.tool_util_models.tool_source import (
 )
 from galaxy.util import requests
 from galaxy.util.bunch import Bunch
+from galaxy.util.checkers import ZIP_LEADING_SIGNATURES
 from galaxy.util.compression_utils import CompressedFile
 from galaxy.util.hash_util import (
     memory_bound_hexdigest,
@@ -361,7 +362,20 @@ class GalaxyInteractorApi:
 
         self._target_galaxy_version = None
 
-        self.uploads = {}
+        # Per thread: test cases run concurrently on one interactor (``--parallel-tests``),
+        # and a shared mapping let one case submit with another case's staged inputs.
+        self._uploads = threading.local()
+
+    @property
+    def uploads(self) -> dict:
+        """Test input filenames mapped to the datasets staged for them by the current thread."""
+        if not hasattr(self._uploads, "value"):
+            self._uploads.value = {}
+        return self._uploads.value
+
+    @uploads.setter
+    def uploads(self, value: dict) -> None:
+        self._uploads.value = value
 
     @property
     def target_galaxy_version(self):
@@ -704,7 +718,7 @@ class GalaxyInteractorApi:
                     prefix = os.path.basename(filename)
                     path = tempfile.mkdtemp(prefix=prefix)
                     fileobj = io.BytesIO(response.content)
-                    if zipfile.is_zipfile(fileobj):
+                    if response.content[:4] in ZIP_LEADING_SIGNATURES and zipfile.is_zipfile(fileobj):
                         with zipfile.ZipFile(fileobj) as contents:
                             contents.extractall(path=path)
                     else:

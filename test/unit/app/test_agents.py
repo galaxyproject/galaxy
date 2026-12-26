@@ -19,6 +19,7 @@ and emits comparison reports.
     export GALAXY_TEST_ENABLE_LIVE_LLM=1
 """
 
+import dataclasses
 import json
 import os
 import re
@@ -41,7 +42,11 @@ from markdown_it import MarkdownIt
 pydantic_ai = pytest.importorskip("pydantic_ai")
 from pydantic import ValidationError
 from pydantic_ai import Agent
-from pydantic_ai.exceptions import UnexpectedModelBehavior
+from pydantic_ai.exceptions import (
+    ModelAPIError,
+    ModelHTTPError,
+    UnexpectedModelBehavior,
+)
 from pydantic_ai.messages import (
     ModelMessage,
     ModelRequest,
@@ -70,18 +75,26 @@ from galaxy.agents.base import (
     truncate_middle,
 )
 from galaxy.agents.custom_tool import (
+    check_user_tool_source_for_agent,
+    collect_script_invocation_problems,
     CritiqueReport,
     ToolEdit,
 )
 from galaxy.agents.registry import build_default_registry
 from galaxy.agents.tools import SimplifiedToolRecommendationResult
 from galaxy.managers.agents import AgentService
+from galaxy.managers.user_tool_check import check_user_tool_source
+from galaxy.tool_util.deps.image_references import ContainerAllowlist
 from galaxy.tool_util.deps.mulled.recommend import (
     ContainerRecommendation,
     MatchQuality,
     RecommendationSource,
 )
 from galaxy.tool_util_models import CondaPackage
+from galaxy.tool_util_models.user_tool_check import (
+    passes_all_checks,
+    save_would_accept,
+)
 
 agent_registry = build_default_registry()
 from galaxy.agents import base as agents_base
@@ -138,6 +151,53 @@ def _stub_error_analysis_run(agent, captured_prompts: list[str]):
     return mock.patch.object(agent, "_run_with_retry", side_effect=fake_run_with_retry)
 
 
+# The shape of a real support chat: a generic first answer, then the History agent names the
+# failing tool, then the router asks which tool -- after which every follow-up leaves it unnamed.
+MIRDEEP2_TOOL_ID = "toolshed.g2.bx.psu.edu/repos/rnateam/mirdeep2_quantifier/rbc_mirdeep2_quantifier/2.0.0"
+SUBJECT_THEN_CLARIFICATION_HISTORY: list[ModelMessage] = [
+    ModelRequest(parts=[UserPromptPart(content="galaxy builds these indexes at runtime, is this a wrapper flaw?")]),
+    ModelResponse(parts=[TextPart(content="Some wrappers never expose the index they build as an output.")]),
+    ModelRequest(parts=[UserPromptPart(content="can you see the full job details? which tool are we looking at?")]),
+    ModelResponse(
+        parts=[
+            TextPart(
+                content=f"Tool: MiRDeep2 Quantifier ({MIRDEEP2_TOOL_ID}). State: error (exit code 1). "
+                "stderr: Mature mapping file dataset_0270.dat.dummy_mapped.bwt not found"
+            )
+        ]
+    ),
+    ModelRequest(parts=[UserPromptPart(content="did the upstream tool not need or create this index?")]),
+    ModelResponse(parts=[TextPart(content="Which upstream tool generated this dataset?")]),
+]
+
+
+def _structured_error_analysis(seen: list[ModelMessage]):
+    """A FunctionModel callback that records what error analysis was sent and returns a canned diagnosis."""
+
+    def model_fn(messages, info):
+        seen.extend(messages)
+        return ModelResponse(
+            parts=[
+                ToolCallPart(
+                    tool_name=info.output_tools[0].name,
+                    args={
+                        "error_category": "tool_configuration",
+                        "error_severity": "high",
+                        "likely_cause": "The wrapper never stages the index.",
+                        "solution_steps": ["Report it as a tool bug."],
+                        "confidence": "medium",
+                    },
+                )
+            ]
+        )
+
+    return model_fn
+
+
+def _message_texts(messages: list[ModelMessage]) -> str:
+    return "\n".join(str(getattr(part, "content", "")) for message in messages for part in message.parts)
+
+
 def _rendered_link_targets(text: str) -> list[str]:
     """Every href/src the chat's markdown-it (default preset: no HTML, no linkify) would render."""
     targets: list[str] = []
@@ -181,6 +241,7 @@ class TestAgentUnitMocked:
             config=self.mock_config,
             get_agent=agent_registry.get_agent,
             job_manager=None,
+            container_allowlist=ContainerAllowlist(["*"]),
         )
 
     def test_agent_config_fallback_chain(self):
@@ -995,8 +1056,8 @@ class TestAgentUnitMocked:
 
     @pytest.mark.asyncio
     async def test_router_does_not_leak_routing_flags_into_prompt(self):
-        """Routing-only bookkeeping (responding_to_clarification) is for the router's own
-        logic, not the model -- it must never surface in the prompt text."""
+        """Routing-only bookkeeping (clarification_turns) is for
+        the router's own logic, not the model -- it must never surface in the prompt text."""
         router = QueryRouterAgent(self.deps)
 
         with mock.patch.object(router, "_run_with_retry") as mock_run:
@@ -1006,11 +1067,11 @@ class TestAgentUnitMocked:
 
             await router.process(
                 "the second one",
-                context={"responding_to_clarification": True},
+                context={"clarification_turns": 1},
             )
 
             prompt = mock_run.call_args[0][0]
-            assert "responding_to_clarification" not in prompt
+            assert "clarification_turns" not in prompt
 
     @pytest.mark.asyncio
     async def test_router_asks_for_clarification(self):
@@ -1044,10 +1105,9 @@ class TestAgentUnitMocked:
             assert kwargs["message_history"] is None
 
     @pytest.mark.asyncio
-    async def test_router_includes_last_turn_when_responding_to_clarification(self):
-        """When the previous turn asked a clarifying question, the router includes just that
-        turn (the original request + the question) in routing context so an elliptical answer
-        like "the second one" can be routed -- a narrow exception to history-withholding."""
+    async def test_router_routes_on_the_last_turn_only(self):
+        """The router routes on the last turn (the original request + the question it asked), so
+        an elliptical answer like "the second one" can be routed, but not on older turns."""
         router = QueryRouterAgent(self.deps)
         history: list[ModelMessage] = [
             ModelRequest(parts=[UserPromptPart(content="What histories do I have?")]),
@@ -1063,7 +1123,7 @@ class TestAgentUnitMocked:
 
             await router.process(
                 "the second one",
-                context={"conversation_history": history, "responding_to_clarification": True},
+                context={"conversation_history": history},
             )
 
             _, kwargs = mock_run.call_args
@@ -1091,6 +1151,437 @@ class TestAgentUnitMocked:
 
             assert response.agent_type == "clarification"
             assert response.metadata["options"] == ["Tool recommendation", "Tutorial"]
+
+    @pytest.mark.asyncio
+    async def test_router_keeps_the_subject_turn_behind_a_clarification(self):
+        """Once the router has asked a clarifying question, the last turn is just that question,
+        so a follow-up that doesn't name the tool loses it. The turn the clarification followed
+        (where the tool was named) has to stay in the routing window -- but not the whole chat."""
+        router = QueryRouterAgent(self.deps)
+        seen: list[ModelMessage] = []
+
+        def model_fn(messages, info):
+            seen.extend(messages)
+            return ModelResponse(parts=[TextPart(content="Routed.")])
+
+        with router.agent.override(model=FunctionModel(model_fn)):
+            await router.process(
+                "correcting the wrapper seems to be the only solution",
+                context={"conversation_history": SUBJECT_THEN_CLARIFICATION_HISTORY, "clarification_turns": 1},
+            )
+
+        routed_on = _message_texts(seen)
+        assert MIRDEEP2_TOOL_ID in routed_on
+        assert "Which upstream tool" in routed_on
+        # The older, unrelated first turn stays out of the routing decision.
+        assert "wrapper flaw" not in routed_on
+
+    @pytest.mark.asyncio
+    async def test_router_keeps_its_prompt_when_routing_on_recent_turns(self):
+        """Any follow-up routes with some history, and pydantic-ai drops ``system_prompt=`` from
+        runs that have message_history -- the routing rules have to reach the model anyway."""
+        router = QueryRouterAgent(self.deps)
+        sent: list[str] = []
+
+        def model_fn(messages, info):
+            sent.extend(
+                part.content for message in messages for part in message.parts if isinstance(part, SystemPromptPart)
+            )
+            sent.append(info.instructions or "")
+            return ModelResponse(parts=[TextPart(content="Routed.")])
+
+        with router.agent.override(model=FunctionModel(model_fn)):
+            await router.process(
+                "why did it fail?",
+                context={"conversation_history": SUBJECT_THEN_CLARIFICATION_HISTORY, "clarification_turns": 1},
+            )
+
+        assert any("## What You Remember" in text for text in sent)
+
+    def test_router_keeps_a_run_of_clarifications_and_the_turn_before_it(self):
+        """Several "which tool?" questions in a row: the routing window is the whole run plus the
+        turn it followed, but nothing older."""
+        router = QueryRouterAgent(self.deps)
+        history = SUBJECT_THEN_CLARIFICATION_HISTORY + [
+            ModelRequest(parts=[UserPromptPart(content="correcting the wrapper seems to be the only solution")]),
+            ModelResponse(parts=[TextPart(content="Could you share the name of the tool?")]),
+            ModelRequest(parts=[UserPromptPart(content="review our chat and try again")]),
+            ModelResponse(parts=[TextPart(content="Could you remind me which tool you're troubleshooting?")]),
+        ]
+
+        routing_history = router._routing_history(history, clarification_turns=3)
+        assert routing_history is not None
+        window = _message_texts(routing_history)
+
+        assert MIRDEEP2_TOOL_ID in window
+        assert "Which upstream tool" in window
+        assert "review our chat and try again" in window
+        assert "wrapper flaw" not in window
+
+    def test_router_keeps_the_answers_to_earlier_clarifications(self):
+        """The subject can be the request that started the run ("variant calling"), and each
+        answer narrows it ("somatic"); both have to survive the second question."""
+        router = QueryRouterAgent(self.deps)
+        history: list[ModelMessage] = [
+            ModelRequest(parts=[UserPromptPart(content="What histories do I have?")]),
+            ModelResponse(parts=[TextPart(content="You have 3.")]),
+            ModelRequest(parts=[UserPromptPart(content="I need help with variant calling")]),
+            ModelResponse(parts=[TextPart(content="Germline or somatic?")]),
+            ModelRequest(parts=[UserPromptPart(content="somatic")]),
+            ModelResponse(parts=[TextPart(content="A tool recommendation or a tutorial?")]),
+        ]
+
+        routing_history = router._routing_history(history, clarification_turns=2)
+        assert routing_history is not None
+        window = _message_texts(routing_history)
+
+        assert "variant calling" in window
+        assert "somatic" in window
+        assert "A tool recommendation or a tutorial?" in window
+
+    def test_router_routing_window_caps_a_long_run_of_clarifications(self):
+        """A long run of clarifications can't widen the window into the whole chat."""
+        router = QueryRouterAgent(self.deps)
+        history: list[ModelMessage] = []
+        for i in range(10):
+            history.append(ModelRequest(parts=[UserPromptPart(content=f"answer {i}")]))
+            history.append(ModelResponse(parts=[TextPart(content=f"question {i}?")]))
+
+        routing_history = router._routing_history(history, clarification_turns=10)
+        # The request that started the run plus the last three clarifications, two messages a turn.
+        assert routing_history == history[:2] + history[-6:]
+
+    def test_router_keeps_the_subject_past_the_clarification_cap(self):
+        """A fourth "which tool?" in a row mustn't push the turn that named the tool out of the
+        window -- that's the loop this window exists to break."""
+        router = QueryRouterAgent(self.deps)
+        history = list(SUBJECT_THEN_CLARIFICATION_HISTORY)
+        for i in range(4):
+            history.append(ModelRequest(parts=[UserPromptPart(content=f"answer {i}")]))
+            history.append(ModelResponse(parts=[TextPart(content=f"Which tool is it, {i}?")]))
+
+        routing_history = router._routing_history(history, clarification_turns=5)
+        assert routing_history is not None
+        window = _message_texts(routing_history)
+
+        assert MIRDEEP2_TOOL_ID in window
+        assert "Which tool is it, 3?" in window
+        # Still bounded: the middle of the run and the unrelated first turn stay out.
+        assert "Which tool is it, 0?" not in window
+        assert "wrapper flaw" not in window
+
+    @pytest.mark.parametrize("earlier_turn", [True, False])
+    def test_router_keeps_the_request_that_started_a_long_clarification_run(self, earlier_turn):
+        """The subject is often the request that started the run ("a tutorial on somatic variant
+        calling"), not the turn before it. Past the cap that request has to stay too, whether or
+        not anything came before it."""
+        router = QueryRouterAgent(self.deps)
+        history: list[ModelMessage] = []
+        if earlier_turn:
+            history += [
+                ModelRequest(parts=[UserPromptPart(content="Show my workflows")]),
+                ModelResponse(parts=[TextPart(content="You have 2 workflows.")]),
+            ]
+        history += [
+            ModelRequest(parts=[UserPromptPart(content="Need a tutorial on somatic variant calling")]),
+            ModelResponse(parts=[TextPart(content="Which caller?")]),
+        ]
+        for i in range(4):
+            history.append(ModelRequest(parts=[UserPromptPart(content=f"answer {i}")]))
+            history.append(ModelResponse(parts=[TextPart(content=f"question {i}?")]))
+
+        routing_history = router._routing_history(history, clarification_turns=5)
+        assert routing_history is not None
+        window = _message_texts(routing_history)
+
+        assert "somatic variant calling" in window
+        assert "question 3?" in window
+        # Still bounded: the middle of the run drops out.
+        assert "question 0?" not in window
+
+    def test_router_routing_window_wider_than_the_history_keeps_all_of_it(self):
+        """A window reaching back past the first turn routes on the whole (short) conversation."""
+        router = QueryRouterAgent(self.deps)
+        history = SUBJECT_THEN_CLARIFICATION_HISTORY
+
+        assert router._routing_history(history, clarification_turns=3) == history
+
+    @pytest.mark.asyncio
+    async def test_error_analysis_sees_the_conversation_on_a_vague_handoff(self):
+        """A vague follow-up ("the tool for the current error") hands error analysis a task that
+        names nothing. It has to see the conversation to know which tool and error it's about."""
+        self.mock_config.ai_model = "gpt-4o"
+        agent = ErrorAnalysisAgent(self.deps)
+        seen: list[ModelMessage] = []
+
+        with agent.agent.override(model=FunctionModel(_structured_error_analysis(seen))):
+            await agent.process(
+                "the tool for the current error we are investigating",
+                context={"conversation_history": SUBJECT_THEN_CLARIFICATION_HISTORY},
+            )
+
+        assert MIRDEEP2_TOOL_ID in _message_texts(seen)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("ai_model", ["gpt-4o", "deepseek-r1"])
+    async def test_error_analysis_keeps_its_prompt_when_given_the_conversation(self, ai_model):
+        """pydantic-ai only adds ``system_prompt=`` to a run with no message_history, so once error
+        analysis gets the conversation its own prompt has to reach the model some other way."""
+        self.mock_config.ai_model = ai_model
+        agent = ErrorAnalysisAgent(self.deps)
+        expected_prompt = (
+            agent.get_system_prompt() if agent._supports_structured_output() else agent._get_simple_system_prompt()
+        )
+        sent: list[str] = []
+
+        def model_fn(messages, info):
+            sent.extend(
+                part.content for message in messages for part in message.parts if isinstance(part, SystemPromptPart)
+            )
+            sent.append(info.instructions or "")
+            if info.output_tools:
+                return _structured_error_analysis([])(messages, info)
+            return ModelResponse(parts=[TextPart(content="CAUSE: missing index\nCONFIDENCE: medium")])
+
+        with agent.agent.override(model=FunctionModel(model_fn)):
+            await agent.process(
+                "why did it fail?",
+                context={"conversation_history": SUBJECT_THEN_CLARIFICATION_HISTORY},
+            )
+
+        assert any(expected_prompt.strip() in text for text in sent)
+
+    @pytest.mark.asyncio
+    async def test_error_analysis_trims_a_pasted_log_in_the_conversation(self):
+        """A raw stderr dump posted as the first query is trimmed when it's analyzed, but the
+        stored chat keeps all of it. Replayed as history it has to be trimmed again, keeping the
+        tail where the failure is, or every later turn re-sends the whole log."""
+        self.mock_config.ai_model = "gpt-4o"
+        agent = ErrorAnalysisAgent(self.deps)
+        seen: list[ModelMessage] = []
+        pasted_log = "progress line\n" * 20_000 + "FATAL: bowtie index not found"
+        history: list[ModelMessage] = [
+            ModelRequest(parts=[UserPromptPart(content=pasted_log)]),
+            ModelResponse(parts=[TextPart(content="The index is missing.")]),
+        ]
+
+        with agent.agent.override(model=FunctionModel(_structured_error_analysis(seen))):
+            await agent.process("what else could cause it?", context={"conversation_history": history})
+
+        replayed = _message_texts(seen)
+        assert "FATAL: bowtie index not found" in replayed
+        assert len(replayed) < len(pasted_log) // 10
+
+    @pytest.mark.asyncio
+    async def test_error_analysis_keeps_a_long_history_reply_whole(self):
+        """The subject usually comes from a History agent reply, which can run long and name the
+        failed job anywhere in it. The log trim is for pasted stderr, not for those replies."""
+        self.mock_config.ai_model = "gpt-4o"
+        agent = ErrorAnalysisAgent(self.deps)
+        seen: list[ModelMessage] = []
+        datasets = "".join(f"{i}: ok dataset {i}, state ok\n" for i in range(150))
+        history_reply = datasets + f"151: failed, tool {MIRDEEP2_TOOL_ID}, exit code 1\n" + datasets
+        history: list[ModelMessage] = [
+            ModelRequest(parts=[UserPromptPart(content="did anything in my history fail?")]),
+            ModelResponse(parts=[TextPart(content=history_reply)]),
+        ]
+
+        with agent.agent.override(model=FunctionModel(_structured_error_analysis(seen))):
+            await agent.process("why did it fail?", context={"conversation_history": history})
+
+        assert MIRDEEP2_TOOL_ID in _message_texts(seen)
+
+    @pytest.mark.asyncio
+    async def test_error_analysis_bounds_the_whole_replayed_conversation(self):
+        """Each pasted log is trimmed, but a chat full of them still adds up -- 40 trimmed logs
+        is ~160k characters, past a 32k-token model's context. The oldest turns go first."""
+        self.mock_config.ai_model = "gpt-4o"
+        agent = ErrorAnalysisAgent(self.deps)
+        seen: list[ModelMessage] = []
+        history: list[ModelMessage] = []
+        for i in range(20):
+            history.append(ModelRequest(parts=[UserPromptPart(content=f"log {i}\n" + "progress line\n" * 2_000)]))
+            history.append(ModelResponse(parts=[TextPart(content=f"reply {i}")]))
+
+        with agent.agent.override(model=FunctionModel(_structured_error_analysis(seen))):
+            await agent.process("why did it fail?", context={"conversation_history": history})
+
+        replayed = _message_texts(seen)
+        assert "reply 19" in replayed
+        assert "reply 0\n" not in replayed
+        assert len(replayed) < 50_000
+
+    @pytest.mark.asyncio
+    async def test_error_analysis_keeps_the_newest_turn_when_it_nearly_fills_the_budget(self):
+        """A History reply that fits the budget alone but not with its request mustn't take the
+        request down with it -- then the reply dangles, gets dropped too, and nothing is replayed."""
+        self.mock_config.ai_model = "gpt-4o"
+        agent = ErrorAnalysisAgent(self.deps)
+        seen: list[ModelMessage] = []
+        history: list[ModelMessage] = [
+            ModelRequest(parts=[UserPromptPart(content="did anything in my history fail? " + "x" * 3_000)]),
+            ModelResponse(parts=[TextPart(content=f"tool {MIRDEEP2_TOOL_ID} failed\n" + "ok dataset\n" * 3_400)]),
+        ]
+
+        with agent.agent.override(model=FunctionModel(_structured_error_analysis(seen))):
+            await agent.process("why did it fail?", context={"conversation_history": history})
+
+        assert MIRDEEP2_TOOL_ID in _message_texts(seen)
+
+    @pytest.mark.asyncio
+    async def test_subject_survives_routing_into_error_analysis(self):
+        """End to end through the router: tool named by a History reply, then a clarification,
+        then a follow-up without the tool's name that routes to error analysis. The tool has to
+        reach both the routing decision and the error analysis run."""
+        self.mock_config.ai_model = "gpt-4o"
+        router = QueryRouterAgent(self.deps)
+        error_agent = ErrorAnalysisAgent(self.deps)
+        self.deps.get_agent = MagicMock(return_value=error_agent)
+        routed_on: list[ModelMessage] = []
+        analyzed_with: list[ModelMessage] = []
+
+        def router_fn(messages, info):
+            routed_on.extend(messages)
+            return ModelResponse(
+                parts=[
+                    ToolCallPart(
+                        tool_name="final_result_hand_off_to_error_analysis", args={"task": "Diagnose the error."}
+                    )
+                ]
+            )
+
+        with (
+            router.agent.override(model=FunctionModel(router_fn)),
+            error_agent.agent.override(model=FunctionModel(_structured_error_analysis(analyzed_with))),
+        ):
+            response = await router.process(
+                "the tool for the error we are investigating, we discussed this already",
+                context={"conversation_history": SUBJECT_THEN_CLARIFICATION_HISTORY, "clarification_turns": 1},
+            )
+
+        assert response.agent_type == AgentType.ERROR_ANALYSIS
+        assert MIRDEEP2_TOOL_ID in _message_texts(routed_on)
+        assert MIRDEEP2_TOOL_ID in _message_texts(analyzed_with)
+
+    @pytest.mark.asyncio
+    async def test_error_analysis_sees_past_the_routing_window(self):
+        """The router routes on a narrow window, but the specialist it hands to gets the whole
+        conversation -- so a subject the router can't see still reaches error analysis."""
+        self.mock_config.ai_model = "gpt-4o"
+        router = QueryRouterAgent(self.deps)
+        error_agent = ErrorAnalysisAgent(self.deps)
+        self.deps.get_agent = MagicMock(return_value=error_agent)
+        routed_on: list[ModelMessage] = []
+        analyzed_with: list[ModelMessage] = []
+
+        def router_fn(messages, info):
+            routed_on.extend(messages)
+            return ModelResponse(
+                parts=[
+                    ToolCallPart(
+                        tool_name="final_result_hand_off_to_error_analysis", args={"task": "Diagnose the error."}
+                    )
+                ]
+            )
+
+        with (
+            router.agent.override(model=FunctionModel(router_fn)),
+            error_agent.agent.override(model=FunctionModel(_structured_error_analysis(analyzed_with))),
+        ):
+            await router.process(
+                "why did it fail?",
+                context={"conversation_history": SUBJECT_THEN_CLARIFICATION_HISTORY, "clarification_turns": 0},
+            )
+
+        assert MIRDEEP2_TOOL_ID not in _message_texts(routed_on)
+        assert MIRDEEP2_TOOL_ID in _message_texts(analyzed_with)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "written_out",
+        [
+            '{"tool": "final_result_hand_off_to_error_analysis", "arguments": {"task": "Analyze the failed HISAT2 job."}}',
+            '{"task": "Analyze the failed HISAT2 job and provide troubleshooting guidance."}',
+            '```json\n{"name": "hand_off_to_error_analysis", "arguments": {"task": "Analyze it."}}\n```',
+            '{"type": "function", "function": {"name": "hand_off_to_error_analysis", "arguments": {"task": "x"}}}',
+            '{"function": "hand_off_to_error_analysis", "arguments": {"task": "x"}}',
+        ],
+    )
+    async def test_router_retries_a_handoff_written_out_as_text(self, written_out):
+        """gpt-oss sometimes decides to hand off but writes the call out as text. That text must
+        not reach the user as the router's answer -- the model gets told to make the call."""
+        self.mock_config.ai_model = "gpt-4o"
+        router = QueryRouterAgent(self.deps)
+        error_agent = ErrorAnalysisAgent(self.deps)
+        self.deps.get_agent = MagicMock(return_value=error_agent)
+        calls: list[list[ModelMessage]] = []
+
+        def router_fn(messages, info):
+            calls.append(messages)
+            if len(calls) == 1:
+                return ModelResponse(parts=[TextPart(content=written_out)])
+            return ModelResponse(
+                parts=[
+                    ToolCallPart(
+                        tool_name="final_result_hand_off_to_error_analysis", args={"task": "Diagnose the error."}
+                    )
+                ]
+            )
+
+        with (
+            router.agent.override(model=FunctionModel(router_fn)),
+            error_agent.agent.override(model=FunctionModel(_structured_error_analysis([]))),
+        ):
+            response = await router.process(
+                "the one you just found",
+                context={"conversation_history": SUBJECT_THEN_CLARIFICATION_HISTORY, "clarification_turns": 1},
+            )
+
+        assert len(calls) == 2
+        assert response.agent_type == AgentType.ERROR_ANALYSIS
+
+    @pytest.mark.asyncio
+    async def test_router_asks_the_user_when_it_keeps_writing_handoffs_out(self):
+        """If every retry is another written-out hand-off, the user mustn't be told the AI
+        service is down -- it isn't. Ask them to say what they need instead."""
+        self.mock_config.ai_model = "gpt-4o"
+        router = QueryRouterAgent(self.deps)
+
+        def router_fn(messages, info):
+            return ModelResponse(parts=[TextPart(content='{"task": "Analyze the failed job."}')])
+
+        with router.agent.override(model=FunctionModel(router_fn)):
+            response = await router.process("the one you just found")
+
+        assert response.agent_type == "clarification"
+        assert "unavailable" not in response.content
+        assert '"task"' not in response.content
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "answer",
+        [
+            "A workflow is a chain of tools you can rerun on new data.",
+            '{"name": "sample1", "reads": 1200}',
+            'Use a JSON body like {"task": "x"} when you call the API.',
+        ],
+    )
+    async def test_router_keeps_direct_answers_that_are_not_handoffs(self, answer):
+        self.mock_config.ai_model = "gpt-4o"
+        router = QueryRouterAgent(self.deps)
+        calls = 0
+
+        def router_fn(messages, info):
+            nonlocal calls
+            calls += 1
+            return ModelResponse(parts=[TextPart(content=answer)])
+
+        with router.agent.override(model=FunctionModel(router_fn)):
+            response = await router.process("what is a workflow?")
+
+        assert calls == 1
+        assert response.agent_type == AgentType.ROUTER
+        assert response.content == answer
 
     @pytest.mark.asyncio
     async def test_custom_tool_rejects_prompt_injection_query(self):
@@ -2557,6 +3048,7 @@ class TestAgentUnitLiveLLM:
             config=self.mock_config,
             get_agent=agent_registry.get_agent,
             job_manager=None,
+            container_allowlist=ContainerAllowlist(["*"]),
         )
 
     @pytest.mark.asyncio
@@ -2643,6 +3135,9 @@ def _producer_validation_failure() -> UnexpectedModelBehavior:
     return exc
 
 
+BIOCONTAINERS_ONLY = ContainerAllowlist(["quay.io/biocontainers/*"])
+
+
 def _valid_tool(name: str = "Echo Tool") -> UserToolSource:
     return UserToolSource(
         **{
@@ -2662,6 +3157,12 @@ def _valid_tool(name: str = "Echo Tool") -> UserToolSource:
             "citations": [{"type": "doi", "content": "10.1093/bioinformatics/btx123"}],
         }
     )
+
+
+OFF_LIST = _valid_tool().model_copy(update={"container": "ubuntu:latest"})
+# Unterminated at line 1, column 7; it still passes the schema.
+BAD_COMMAND = 'echo "$(inputs.message" > out.txt'
+RECOMMENDED_IMAGE = "quay.io/biocontainers/samtools:1.17--h00cdaf9_0"
 
 
 def _mock_run_result(tool: UserToolSource) -> mock.Mock:
@@ -2729,6 +3230,7 @@ class TestCustomToolAgentReflection:
             config=self.mock_config,
             get_agent=agent_registry.get_agent,
             job_manager=None,
+            container_allowlist=ContainerAllowlist(["*"]),
         )
 
     @pytest.mark.asyncio
@@ -2764,16 +3266,12 @@ class TestCustomToolAgentReflection:
             agent.agent,
             "run",
             side_effect=[
-                _mock_run_result(_valid_tool()),
+                # Tool validates both times; lint fails the first attempt, passes the second.
+                _mock_run_result(_valid_tool().model_copy(update={"container": "totally bogus value"})),
                 _mock_run_result(_valid_tool()),
             ],
         ) as mock_run:
-            # Tool validates both times; lint fails the first attempt, passes the second.
-            with mock.patch(
-                "galaxy.agents.custom_tool.lint_user_tool_source",
-                side_effect=[["container 'busybox' has an unexpected shape"], []],
-            ):
-                response = await agent.process("Create a tool")
+            response = await agent.process("Create a tool")
 
         assert mock_run.call_count == 2
         retry_prompt = mock_run.call_args_list[1][0][0]
@@ -2781,7 +3279,7 @@ class TestCustomToolAgentReflection:
         assert "```yaml" in retry_prompt
         assert "fix it in place" in retry_prompt.lower()
         # The specific lint error is carried through as a numbered problem.
-        assert "unexpected shape" in retry_prompt
+        assert "does not match a recognized shape" in retry_prompt
         assert response.confidence == ConfidenceLevel.HIGH
 
     def test_invalid_attempt_yaml_recovers_rejected_tool_call_args(self):
@@ -3290,15 +3788,37 @@ class TestCustomToolAgentReflection:
     def test_unmaterialized_script_detected(self):
         """The script-by-name check flags a command running a script no configfile
         provides, and stays quiet otherwise."""
-        flagged = CustomToolAgent._unmaterialized_scripts(self._script_tool(with_configfile=False))
-        assert len(flagged) == 1 and "boxplot.R" in flagged[0]
+        (problem,) = collect_script_invocation_problems(self._script_tool(with_configfile=False))
+        assert (problem.check, problem.severity, problem.path) == ("script_invocation", "error", ["shell_command"])
+        assert problem.message.startswith("shell_command runs 'boxplot.R' but no configfile creates it.")
 
-        assert CustomToolAgent._unmaterialized_scripts(self._script_tool(with_configfile=True)) == []
+        assert collect_script_invocation_problems(self._script_tool(with_configfile=True)) == []
 
         # Inline interpreter code and commands referencing inputs are not scripts-by-name.
         inline = _valid_tool().model_copy(update={"shell_command": 'python -c "import pandas; print(1)"'})
-        assert CustomToolAgent._unmaterialized_scripts(inline) == []
-        assert CustomToolAgent._unmaterialized_scripts(_valid_tool()) == []  # echo > out.txt
+        assert collect_script_invocation_problems(inline) == []
+        assert collect_script_invocation_problems(_valid_tool()) == []  # echo > out.txt
+
+    def test_agent_check_adds_the_script_check_to_the_shared_result(self):
+        tool = self._script_tool(with_configfile=False)
+        result = check_user_tool_source_for_agent(tool, BIOCONTAINERS_ONLY)
+        assert (result.stage, result.not_run) == ("rest", [])
+        assert [p.check for p in result.problems] == ["container_allowlist", "script_invocation"]
+        assert result.problems[:1] == check_user_tool_source(tool, BIOCONTAINERS_ONLY).problems
+        as_mapping = tool.model_dump(by_alias=True, exclude_none=True)
+        assert check_user_tool_source_for_agent(as_mapping, BIOCONTAINERS_ONLY) == result
+
+    def test_agent_script_problem_does_not_change_what_save_accepts(self):
+        result = check_user_tool_source_for_agent(self._script_tool(with_configfile=False), ContainerAllowlist(["*"]))
+        assert [p.check for p in result.problems] == ["script_invocation"]
+        assert save_would_accept(result) and not passes_all_checks(result)
+
+    def test_agent_check_lists_the_script_check_as_not_run_on_a_schema_failure(self):
+        broken = {"class": "GalaxyUserTool", "shell_command": "Rscript boxplot.R"}
+        result = check_user_tool_source_for_agent(broken, ContainerAllowlist(["*"]))
+        assert result.stage == "schema"
+        assert result.not_run == ["lint", "templates", "container_allowlist", "script_invocation"]
+        assert [p.code for p in result.problems] == ["dynamic_tool.container_required"]
 
     @pytest.mark.asyncio
     async def test_missing_configfile_triggers_validator_retry(self):
@@ -3308,18 +3828,386 @@ class TestCustomToolAgentReflection:
         broken = self._script_tool(with_configfile=False)
         fixed = self._script_tool(with_configfile=True)
 
-        # Isolate the script check from the lint pipeline so the test is deterministic.
-        with mock.patch("galaxy.agents.custom_tool.lint_user_tool_source", return_value=[]):
-            with mock.patch.object(
-                agent.agent, "run", side_effect=[_mock_run_result(broken), _mock_run_result(fixed)]
-            ) as mock_run:
-                response = await agent.process("Create a boxplot tool")
+        with mock.patch.object(
+            agent.agent, "run", side_effect=[_mock_run_result(broken), _mock_run_result(fixed)]
+        ) as mock_run:
+            response = await agent.process("Create a boxplot tool")
 
         assert mock_run.call_count == 2
         retry_prompt = mock_run.call_args_list[1][0][0]
         assert "boxplot.R" in retry_prompt
         assert "configfile" in retry_prompt
         assert response.confidence == ConfidenceLevel.HIGH
+
+    def _restricted(self, allowlist: ContainerAllowlist | None = BIOCONTAINERS_ONLY) -> GalaxyAgentDependencies:
+        return dataclasses.replace(self.deps, container_allowlist=allowlist)
+
+    @staticmethod
+    async def _process_with_samtools_inferred(agent: CustomToolAgent, produced: UserToolSource):
+        with mock.patch.object(agent.agent, "run", return_value=_mock_run_result(produced)) as mock_run:
+            with mock.patch.object(
+                agent, "_infer_packages", new_callable=mock.AsyncMock, return_value=[CondaPackage(name="samtools")]
+            ):
+                response = await agent.process("Create a samtools tool")
+        return mock_run, response
+
+    @pytest.mark.asyncio
+    async def test_generate_retries_an_off_list_container(self):
+        agent = CustomToolAgent(self._restricted())
+        results = [_mock_run_result(OFF_LIST), _mock_run_result(_valid_tool())]
+        with mock.patch.object(agent.agent, "run", side_effect=results) as mock_run:
+            response = await agent.process("Create a tool")
+        assert mock_run.call_count == 2
+        assert "Container 'ubuntu:latest' is not allowed for user defined tools" in mock_run.call_args_list[1][0][0]
+        assert response.confidence == ConfidenceLevel.HIGH
+        # A retry replaces the draft; nothing that had passed was dropped.
+        assert "dropped_changes" not in response.metadata
+
+    @pytest.mark.asyncio
+    async def test_generate_refuses_an_off_list_container_after_the_retry(self):
+        agent = CustomToolAgent(self._restricted())
+        with mock.patch.object(agent.agent, "run", return_value=_mock_run_result(OFF_LIST)) as mock_run:
+            response = await agent.process("Create a tool")
+        assert mock_run.call_count == 2
+        assert response.metadata["error"] == "validation_failed"
+        assert response.metadata["validation_errors"] == [BIOCONTAINERS_ONLY.rejection("ubuntu:latest")]
+
+    @pytest.mark.asyncio
+    async def test_generate_hands_back_the_tool_it_refused(self):
+        agent = CustomToolAgent(self._restricted())
+        broken = _valid_tool().model_copy(update={"shell_command": BAD_COMMAND})
+        with mock.patch.object(agent.agent, "run", side_effect=[_mock_run_result(OFF_LIST), _mock_run_result(broken)]):
+            response = await agent.process("Create a tool")
+        assert response.metadata["error"] == "validation_failed"
+        (error,) = response.metadata["validation_errors"]
+        assert "Unterminated expression in tool shell_command at line 1, column 7" in error
+        # The retry's draft, which is the one the errors describe, and not under the key that means ready to save.
+        assert yaml.safe_load(response.metadata["rejected_tool_yaml"])["shell_command"] == BAD_COMMAND
+        assert "tool_yaml" not in response.metadata
+
+    @pytest.mark.asyncio
+    async def test_generate_hands_back_the_first_draft_when_the_retry_is_off(self):
+        self.mock_config.inference_services = {"custom_tool": {"validator_retry_enabled": False}}
+        agent = CustomToolAgent(self._restricted())
+        with mock.patch.object(agent.agent, "run", return_value=_mock_run_result(OFF_LIST)) as mock_run:
+            response = await agent.process("Create a tool")
+        assert mock_run.call_count == 1
+        assert response.metadata["error"] == "validation_failed"
+        assert yaml.safe_load(response.metadata["rejected_tool_yaml"])["container"] == "ubuntu:latest"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("retry", [True, False])
+    async def test_generate_lists_an_off_list_image_with_a_tool_it_hands_back(self, retry):
+        # A draft's gate leaves the image to the container stage, which a draft refused here never reaches.
+        self.mock_config.inference_services = {
+            "custom_tool": {"container_recommendation_enabled": True, "validator_retry_enabled": retry},
+        }
+        agent = CustomToolAgent(self._restricted())
+        broken = OFF_LIST.model_copy(update={"shell_command": BAD_COMMAND})
+        with mock.patch.object(agent.agent, "run", return_value=_mock_run_result(broken)) as mock_run:
+            response = await agent.process("Create a tool")
+        assert mock_run.call_count == (2 if retry else 1)
+        # The producer is only asked for what its gate holds it to.
+        assert all("is not allowed" not in call[0][0] for call in mock_run.call_args_list)
+        assert response.metadata["error"] == "validation_failed"
+        allowlist_error, template_error = response.metadata["validation_errors"]
+        assert allowlist_error == BIOCONTAINERS_ONLY.rejection("ubuntu:latest")
+        assert "Unterminated expression in tool shell_command at line 1, column 7" in template_error
+        assert yaml.safe_load(response.metadata["rejected_tool_yaml"])["container"] == "ubuntu:latest"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("recovered", ["id: Bad-ID-Caps\n", None])
+    async def test_generate_hands_back_what_it_can_read_of_a_draft_the_schema_refused(self, recovered):
+        # No tool was built, so all there is to return is the model's own arguments, when they can be read.
+        agent = CustomToolAgent(self._restricted())
+        failures = [_producer_validation_failure(), _producer_validation_failure()]
+        with mock.patch.object(agent.agent, "run", side_effect=failures):
+            with mock.patch("galaxy.agents.custom_tool._invalid_attempt_yaml", return_value=recovered):
+                response = await agent.process("Create a tool")
+        assert response.metadata["error"] == "validation_failed"
+        assert response.metadata.get("rejected_tool_yaml") == recovered
+
+    @pytest.mark.asyncio
+    async def test_generate_retries_a_template_error(self):
+        agent = CustomToolAgent(self._restricted())
+        broken = _valid_tool().model_copy(update={"shell_command": BAD_COMMAND})
+        results = [_mock_run_result(broken), _mock_run_result(_valid_tool())]
+        with mock.patch.object(agent.agent, "run", side_effect=results) as mock_run:
+            response = await agent.process("Create a tool")
+        assert "Unterminated expression in tool shell_command at line 1, column 7" in mock_run.call_args_list[1][0][0]
+        assert response.confidence == ConfidenceLevel.HIGH
+        assert "dropped_changes" not in response.metadata
+
+    @pytest.mark.asyncio
+    async def test_generate_drops_a_critic_edit_that_fails_the_checker(self):
+        self.mock_config.inference_services = {"custom_tool": {"quality_critic_enabled": True}}
+        agent = CustomToolAgent(self._restricted())
+        critique = CritiqueReport(edits=[ToolEdit(target="tool", attribute="shell_command", value=BAD_COMMAND)])
+        with mock.patch.object(agent.agent, "run", return_value=_mock_run_result(_valid_tool())) as mock_run:
+            with mock.patch.object(agent, "_run_critic", new_callable=mock.AsyncMock, return_value=critique):
+                response = await agent.process("Create a tool")
+        # The draft passed before the critic touched it, so that draft comes back, with no second producer call.
+        assert mock_run.call_count == 1
+        assert response.confidence == ConfidenceLevel.HIGH
+        assert yaml.safe_load(response.metadata["tool_yaml"])["shell_command"] == _valid_tool().shell_command
+        (dropped,) = response.metadata["dropped_changes"]
+        assert dropped["stage"] == "critic"
+        (error,) = dropped["errors"]
+        assert "Unterminated expression in tool shell_command at line 1, column 7" in error
+
+    @pytest.mark.asyncio
+    async def test_generate_keeps_the_critic_edits_that_pass_when_its_command_edit_fails(self):
+        self.mock_config.inference_services = {"custom_tool": {"quality_critic_enabled": True}}
+        agent = CustomToolAgent(self._restricted())
+        critique = CritiqueReport(
+            edits=[
+                ToolEdit(target="tool", attribute="description", value="better words"),
+                ToolEdit(target="tool", attribute="shell_command", value=BAD_COMMAND),
+                ToolEdit(target="input", name="message", attribute="label", value="Message"),
+            ]
+        )
+        with mock.patch.object(agent.agent, "run", return_value=_mock_run_result(_valid_tool())) as mock_run:
+            with mock.patch.object(agent, "_run_critic", new_callable=mock.AsyncMock, return_value=critique):
+                response = await agent.process("Create a tool")
+        assert mock_run.call_count == 1
+        assert response.confidence == ConfidenceLevel.HIGH
+        tool = yaml.safe_load(response.metadata["tool_yaml"])
+        assert (tool["description"], tool["inputs"][0]["label"]) == ("better words", "Message")
+        assert tool["shell_command"] == _valid_tool().shell_command
+        (dropped,) = response.metadata["dropped_changes"]
+        assert dropped["stage"] == "critic"
+        assert "Unterminated expression in tool shell_command at line 1, column 7" in dropped["errors"][0]
+
+    @pytest.mark.asyncio
+    async def test_generate_drops_a_full_refine_that_fails_the_checker(self):
+        self.mock_config.inference_services = {"custom_tool": {"quality_critic_enabled": True}}
+        agent = CustomToolAgent(self._restricted())
+        critique = CritiqueReport(clarity_issues=["the help text is vague"], needs_full_refine=True)
+        broken = _valid_tool().model_copy(update={"shell_command": BAD_COMMAND})
+        results = [_mock_run_result(_valid_tool()), _mock_run_result(broken)]
+        with mock.patch.object(agent.agent, "run", side_effect=results) as mock_run:
+            with mock.patch.object(agent, "_run_critic", new_callable=mock.AsyncMock, return_value=critique):
+                response = await agent.process("Create a tool")
+        assert mock_run.call_count == 2
+        assert response.confidence == ConfidenceLevel.HIGH
+        assert yaml.safe_load(response.metadata["tool_yaml"])["shell_command"] == _valid_tool().shell_command
+        (dropped,) = response.metadata["dropped_changes"]
+        assert dropped["stage"] == "critic"
+        assert "Unterminated expression in tool shell_command at line 1, column 7" in dropped["errors"][0]
+
+    @pytest.mark.asyncio
+    async def test_generate_lets_the_container_stage_fix_an_off_list_container(self):
+        self.mock_config.inference_services = {"custom_tool": {"container_recommendation_enabled": True}}
+        recommender = _RecordingRecommender(_quay_recommendation(RECOMMENDED_IMAGE))
+        agent = CustomToolAgent(self._restricted(), recommender=recommender)
+        mock_run, response = await self._process_with_samtools_inferred(agent, OFF_LIST)
+        assert mock_run.call_count == 1
+        assert response.confidence == ConfidenceLevel.HIGH
+        assert RECOMMENDED_IMAGE in response.metadata["tool_yaml"]
+
+    async def _process_with_no_image_recommended(self, *drafts: UserToolSource | str | Exception, **options):
+        """Container recommendation on, and finding nothing to put in place of the image a draft came with.
+
+        A draft given as text stands for a reply with no tool in it, and an exception for a call that fails.
+        """
+        self.mock_config.inference_services = {"custom_tool": {"container_recommendation_enabled": True, **options}}
+        agent = CustomToolAgent(self._restricted(), recommender=_RecordingRecommender(_quay_recommendation(None)))
+        results = [draft if isinstance(draft, Exception) else mock.Mock(output=draft) for draft in drafts]
+        with mock.patch.object(agent.agent, "run", side_effect=results) as mock_run:
+            with mock.patch.object(
+                agent, "_infer_packages", new_callable=mock.AsyncMock, return_value=[CondaPackage(name="samtools")]
+            ):
+                response = await agent.process("Create a samtools tool")
+        return mock_run, response
+
+    @pytest.mark.asyncio
+    async def test_generate_retries_an_off_list_container_the_container_stage_left(self):
+        # The same draft gets this retry with container recommendation off; having it on must not cost it one.
+        mock_run, response = await self._process_with_no_image_recommended(OFF_LIST, _valid_tool())
+        assert mock_run.call_count == 2
+        assert "Container 'ubuntu:latest' is not allowed for user defined tools" in mock_run.call_args_list[1][0][0]
+        assert response.confidence == ConfidenceLevel.HIGH
+        assert response.metadata["attempts"] == 2
+        assert yaml.safe_load(response.metadata["tool_yaml"])["container"] == _valid_tool().container
+
+    @pytest.mark.asyncio
+    async def test_generate_refuses_an_off_list_container_the_container_stage_left(self):
+        # The retried draft's own gate leaves the image to the container stage, so it is checked in full here.
+        mock_run, response = await self._process_with_no_image_recommended(OFF_LIST, OFF_LIST)
+        assert mock_run.call_count == 2
+        assert response.metadata["error"] == "validation_failed"
+        assert response.metadata["attempts"] == 2
+        assert response.metadata["validation_errors"] == [BIOCONTAINERS_ONLY.rejection("ubuntu:latest")]
+        assert yaml.safe_load(response.metadata["rejected_tool_yaml"])["container"] == "ubuntu:latest"
+
+    @pytest.mark.asyncio
+    async def test_generate_reports_everything_wrong_with_the_draft_that_retry_wrote(self):
+        # The retried draft fails its gate on the command alone, and is still on the image the retry was for.
+        broken = OFF_LIST.model_copy(update={"shell_command": BAD_COMMAND})
+        mock_run, response = await self._process_with_no_image_recommended(OFF_LIST, broken)
+        assert mock_run.call_count == 2
+        assert response.metadata["error"] == "validation_failed"
+        allowlist_error, template_error = response.metadata["validation_errors"]
+        assert allowlist_error == BIOCONTAINERS_ONLY.rejection("ubuntu:latest")
+        assert "Unterminated expression in tool shell_command at line 1, column 7" in template_error
+        assert yaml.safe_load(response.metadata["rejected_tool_yaml"])["shell_command"] == BAD_COMMAND
+
+    @pytest.mark.asyncio
+    async def test_generate_keeps_the_off_list_draft_when_that_retry_writes_no_tool(self):
+        mock_run, response = await self._process_with_no_image_recommended(OFF_LIST, "prose, not a tool")
+        assert mock_run.call_count == 2
+        assert response.metadata["error"] == "validation_failed"
+        assert response.metadata["validation_errors"] == [BIOCONTAINERS_ONLY.rejection("ubuntu:latest")]
+        assert yaml.safe_load(response.metadata["rejected_tool_yaml"])["container"] == "ubuntu:latest"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "failed_call",
+        [
+            pytest.param(ModelHTTPError(status_code=400, model_name="gpt-4o"), id="refused"),
+            pytest.param(ModelAPIError("gpt-4o", "no answer from the model"), id="unreachable"),
+        ],
+    )
+    async def test_generate_keeps_the_off_list_draft_when_that_retry_fails(self, failed_call):
+        # The first call's draft and its problem are what there is to report.
+        mock_run, response = await self._process_with_no_image_recommended(OFF_LIST, failed_call)
+        assert mock_run.call_count == 2
+        assert response.metadata["error"] == "validation_failed"
+        assert response.metadata["validation_errors"] == [BIOCONTAINERS_ONLY.rejection("ubuntu:latest")]
+        assert yaml.safe_load(response.metadata["rejected_tool_yaml"])["container"] == "ubuntu:latest"
+
+    @pytest.mark.asyncio
+    async def test_generate_reports_nothing_dropped_from_a_draft_that_retry_replaced(self):
+        # The critic's edit was dropped from the first draft, which the retry then replaces outright.
+        critique = CritiqueReport(edits=[ToolEdit(target="tool", attribute="shell_command", value=BAD_COMMAND)])
+        with mock.patch.object(CustomToolAgent, "_run_critic", new_callable=mock.AsyncMock, return_value=critique):
+            mock_run, response = await self._process_with_no_image_recommended(
+                OFF_LIST, _valid_tool(), quality_critic_enabled=True
+            )
+        assert mock_run.call_count == 2
+        assert response.confidence == ConfidenceLevel.HIGH
+        assert "dropped_changes" not in response.metadata
+
+    @pytest.mark.asyncio
+    async def test_generate_does_not_retry_an_off_list_container_twice(self):
+        # The one retry went on the template error, and the draft it produced is the one handed back.
+        broken = OFF_LIST.model_copy(update={"shell_command": BAD_COMMAND})
+        mock_run, response = await self._process_with_no_image_recommended(broken, OFF_LIST)
+        assert mock_run.call_count == 2
+        assert response.metadata["error"] == "validation_failed"
+        assert response.metadata["validation_errors"] == [BIOCONTAINERS_ONLY.rejection("ubuntu:latest")]
+        assert yaml.safe_load(response.metadata["rejected_tool_yaml"])["shell_command"] == OFF_LIST.shell_command
+
+    @pytest.mark.asyncio
+    async def test_generate_leaves_an_off_list_container_alone_when_the_retry_is_off(self):
+        mock_run, response = await self._process_with_no_image_recommended(OFF_LIST, validator_retry_enabled=False)
+        assert mock_run.call_count == 1
+        assert response.metadata["error"] == "validation_failed"
+        assert response.metadata["attempts"] == 1
+
+    @pytest.mark.asyncio
+    async def test_generate_keeps_an_allowed_container_over_an_off_list_recommendation(self):
+        self.mock_config.inference_services = {"custom_tool": {"container_recommendation_enabled": True}}
+        allowlist = ContainerAllowlist(["ghcr.io/example/*"])
+        recommender = _RecordingRecommender(_quay_recommendation(RECOMMENDED_IMAGE))
+        agent = CustomToolAgent(self._restricted(allowlist), recommender=recommender)
+        produced = _valid_tool().model_copy(update={"container": "ghcr.io/example/echo:1"})
+        _, response = await self._process_with_samtools_inferred(agent, produced)
+        assert response.confidence == ConfidenceLevel.HIGH
+        assert "ghcr.io/example/echo:1" in response.metadata["tool_yaml"]
+        assert "quay.io/biocontainers/samtools" not in response.metadata["tool_yaml"]
+        (dropped,) = response.metadata["dropped_changes"]
+        assert dropped["stage"] == "container"
+        assert dropped["errors"] == [allowlist.rejection(RECOMMENDED_IMAGE)]
+
+    @pytest.mark.asyncio
+    async def test_generate_drops_a_critic_edit_before_the_container_stage_fixes_the_image(self):
+        self.mock_config.inference_services = {
+            "custom_tool": {"quality_critic_enabled": True, "container_recommendation_enabled": True},
+        }
+        recommender = _RecordingRecommender(_quay_recommendation(RECOMMENDED_IMAGE))
+        agent = CustomToolAgent(self._restricted(), recommender=recommender)
+        critique = CritiqueReport(edits=[ToolEdit(target="tool", attribute="shell_command", value=BAD_COMMAND)])
+        with mock.patch.object(agent, "_run_critic", new_callable=mock.AsyncMock, return_value=critique):
+            mock_run, response = await self._process_with_samtools_inferred(agent, OFF_LIST)
+        # The off-list draft is the version to keep: it passed the attempt's gate, which leaves the image to
+        # the container stage.
+        assert mock_run.call_count == 1
+        assert response.confidence == ConfidenceLevel.HIGH
+        tool = yaml.safe_load(response.metadata["tool_yaml"])
+        assert tool["container"] == RECOMMENDED_IMAGE
+        assert tool["shell_command"] == _valid_tool().shell_command
+        assert [dropped["stage"] for dropped in response.metadata["dropped_changes"]] == ["critic"]
+
+    @pytest.mark.asyncio
+    async def test_generate_applies_a_critic_edit_to_a_draft_waiting_for_the_container_stage(self):
+        self.mock_config.inference_services = {
+            "custom_tool": {"quality_critic_enabled": True, "container_recommendation_enabled": True},
+        }
+        recommender = _RecordingRecommender(_quay_recommendation(RECOMMENDED_IMAGE))
+        agent = CustomToolAgent(self._restricted(), recommender=recommender)
+        critique = CritiqueReport(edits=[ToolEdit(target="tool", attribute="description", value="better words")])
+        with mock.patch.object(agent, "_run_critic", new_callable=mock.AsyncMock, return_value=critique):
+            mock_run, response = await self._process_with_samtools_inferred(agent, OFF_LIST)
+        # The edit is held to the attempt's gate, so the off-list image the container stage is about to
+        # replace does not cost the draft a good edit.
+        assert mock_run.call_count == 1
+        assert response.confidence == ConfidenceLevel.HIGH
+        tool = yaml.safe_load(response.metadata["tool_yaml"])
+        assert tool["description"] == "better words"
+        assert tool["container"] == RECOMMENDED_IMAGE
+        assert "dropped_changes" not in response.metadata
+
+    async def _process_with_an_off_list_full_refine(self, recommendation: ContainerRecommendation):
+        """A draft that passes every check, then a full refine that moves it to an off-list image."""
+        self.mock_config.inference_services = {
+            "custom_tool": {"quality_critic_enabled": True, "container_recommendation_enabled": True},
+        }
+        agent = CustomToolAgent(self._restricted(), recommender=_RecordingRecommender(recommendation))
+        critique = CritiqueReport(clarity_issues=["the help text is vague"], needs_full_refine=True)
+        refined = OFF_LIST.model_copy(update={"description": "refined words"})
+        results = [_mock_run_result(_valid_tool()), _mock_run_result(refined)]
+        with mock.patch.object(agent.agent, "run", side_effect=results) as mock_run:
+            with mock.patch.object(agent, "_run_critic", new_callable=mock.AsyncMock, return_value=critique):
+                with mock.patch.object(
+                    agent, "_infer_packages", new_callable=mock.AsyncMock, return_value=[CondaPackage(name="samtools")]
+                ):
+                    response = await agent.process("Create a samtools tool")
+        return mock_run, response
+
+    @pytest.mark.asyncio
+    async def test_generate_returns_the_draft_when_a_full_refine_leaves_an_off_list_container(self):
+        mock_run, response = await self._process_with_an_off_list_full_refine(_quay_recommendation(None))
+        # The refine got past the attempt's gate, which leaves the image to the container stage, and that
+        # stage found nothing to replace it with. The draft had passed everything, so it comes back.
+        assert mock_run.call_count == 2
+        assert response.confidence == ConfidenceLevel.HIGH
+        tool = yaml.safe_load(response.metadata["tool_yaml"])
+        assert (tool["container"], tool["description"]) == (_valid_tool().container, _valid_tool().description)
+        assert response.metadata["dropped_changes"] == [
+            {"stage": "critic", "errors": [BIOCONTAINERS_ONLY.rejection("ubuntu:latest")]}
+        ]
+
+    @pytest.mark.asyncio
+    async def test_generate_lets_the_container_stage_fix_an_off_list_full_refine(self):
+        mock_run, response = await self._process_with_an_off_list_full_refine(_quay_recommendation(RECOMMENDED_IMAGE))
+        assert mock_run.call_count == 2
+        assert response.confidence == ConfidenceLevel.HIGH
+        # The refine is kept: only its image was off the list, and the container stage owns that.
+        tool = yaml.safe_load(response.metadata["tool_yaml"])
+        assert (tool["container"], tool["description"]) == (RECOMMENDED_IMAGE, "refined words")
+        assert "dropped_changes" not in response.metadata
+
+    @pytest.mark.asyncio
+    async def test_generate_without_an_allowlist_says_which_check_did_not_run(self):
+        agent = CustomToolAgent(self._restricted(allowlist=None))
+        with mock.patch.object(agent.agent, "run", return_value=_mock_run_result(_valid_tool())) as mock_run:
+            response = await agent.process("Create a tool")
+        assert mock_run.call_count == 1
+        assert response.metadata["error"] == "validation_failed"
+        assert response.metadata["validation_errors"] == [
+            "The 'container_allowlist' check did not run, so this tool cannot be confirmed."
+        ]
 
 
 @pytestmark_live_llm
@@ -3368,6 +4256,7 @@ class TestAgentConsistencyLiveLLM:
             config=mock_config,
             get_agent=agent_registry.get_agent,
             job_manager=None,
+            container_allowlist=ContainerAllowlist(["*"]),
         )
 
     @pytest.mark.asyncio

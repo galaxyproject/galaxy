@@ -53,6 +53,7 @@ from typing import (
 from urllib.parse import (
     quote,
     SplitResult,
+    unquote,
     urlencode,
     urlparse,
     urlsplit,
@@ -851,6 +852,65 @@ def mask_password_from_url(url):
     return url
 
 
+# The authority ends at the first "/", "?" or "#"; its userinfo runs up to the last "@" in it.
+URL_USERINFO_RE = re.compile(r"^([^:/?#]*://)[^/?#]*@")
+
+
+def url_without_userinfo(url: str) -> str:
+    """
+    Remove the userinfo (``user:password@``) from the authority of ``url``, for messages that show the URL.
+
+    >>> url_without_userinfo('https://user:secret@example.org/a.bed')
+    'https://example.org/a.bed'
+    >>> url_without_userinfo('https://example.org/a.bed?mail=a@b.org')
+    'https://example.org/a.bed?mail=a@b.org'
+    """
+    return URL_USERINFO_RE.sub(r"\1", url, count=1)
+
+
+# Userinfo may hold quotes, brackets, "," and ";", so only whitespace and "/" end a fragment.
+USERINFO_FRAGMENT_BOUNDARY_RE = re.compile(r"([\s/]+)")
+MASKED_TEXT_MAX_LENGTH = 4096
+
+
+def mask_userinfo_fragments(text: str, url: str) -> str:
+    """
+    Mask what can be userinfo in ``text`` (anything up to an ``@``), for error messages that may quote part of ``url``.
+
+    The userinfo of ``url`` is masked first: whole, from after its first ``:`` and from after its last ``:``, each
+    also percent-decoded, as errors can quote it so. Then, in each fragment ended by whitespace or ``/``, the text
+    before the last ``@`` is masked, so an e-mail address is masked too. Text longer than
+    ``MASKED_TEXT_MAX_LENGTH`` is cut after masking.
+
+    >>> mask_userinfo_fragments("nonnumeric port: 'sec ret@example.org'", 'https://user:sec%20ret@example.org/a')
+    "nonnumeric port: '***@example.org'"
+    >>> mask_userinfo_fragments('HTTP Error 404: Not Found', 'https://user:secret@example.org/a')
+    'HTTP Error 404: Not Found'
+    >>> mask_userinfo_fragments('no mail for a@b.org', 'https://example.org/a')
+    'no mail for ***@b.org'
+    """
+    match = URL_USERINFO_RE.match(url)
+    if match:
+        userinfo = match.group(0)[len(match.group(1)) : -1]
+        fragments: set[str] = set()
+        for form in (userinfo, unquote(userinfo)):
+            fragments.update((form, form.partition(":")[2], form.rpartition(":")[2]))
+        for fragment in sorted(fragments, key=len, reverse=True):
+            if fragment:
+                text = text.replace(f"{fragment}@", "***@")
+    # Even items are fragments, odd items the whitespace and "/" between them.
+    parts = USERINFO_FRAGMENT_BOUNDARY_RE.split(text)
+    for i in range(0, len(parts), 2):
+        head, at, tail = parts[i].rpartition("@")
+        quote = head[:1] if head[:1] in ("'", '"') else ""
+        if at and len(head) > len(quote):
+            parts[i] = f"{quote}***@{tail}"
+    text = "".join(parts)
+    if len(text) > MASKED_TEXT_MAX_LENGTH:
+        text = f"{text[:MASKED_TEXT_MAX_LENGTH]} [truncated]"
+    return text
+
+
 def ready_name_for_url(raw_name: str) -> str:
     """General method to convert a string (i.e. object name) to a URL-ready
     slug.
@@ -1410,6 +1470,16 @@ def compare_urls(url1, url2, compare_scheme=True, compare_hostname=True, compare
     return True
 
 
+def instance_url_for(instance_access_url: str | None, path: str, **params) -> str | None:
+    """Return an absolute URL for ``path`` under ``instance_access_url``, or None if it is unset."""
+    if not instance_access_url:
+        return None
+    url = f"{instance_access_url.rstrip('/')}/{path.lstrip('/')}"
+    if params:
+        url = f"{url}?{urlencode(params)}"
+    return url
+
+
 CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
 # RFC 3986 reserved characters plus "%" and "~", the safe set requests.utils.requote_uri uses.
 # Keeping "%" leaves existing escapes, valid or not, exactly as given.
@@ -1965,11 +2035,11 @@ def safe_str_cmp(a, b):
 GALAXY_INCLUDES_ROOT = os.environ.get("GALAXY_INCLUDES_ROOT")
 
 
-#  Don't use this directly, prefer method version that "works" with packaged Galaxy.
-galaxy_root_path = Path(GALAXY_INCLUDES_ROOT) if GALAXY_INCLUDES_ROOT else Path(__file__).parent.parent.parent.parent
-
-
-GALAXY_ROOT_MARKERS = ("run.sh", "lib/galaxy", "scripts/common_startup.sh")
+GALAXY_ROOT_MARKERS = ("run.sh", "scripts/common_startup.sh")
+# The source tree has lived under ``lib/`` and now moves into the owning
+# workspace packages. Accept either marker so checkout discovery is independent
+# of the source layout.
+GALAXY_SOURCE_MARKERS = ("lib/galaxy", "packages/util/pyproject.toml")
 
 
 class GalaxyRootNotFound(Exception):
@@ -1977,28 +2047,38 @@ class GalaxyRootNotFound(Exception):
 
 
 def is_galaxy_root(path: StrPath) -> bool:
-    return all(os.path.exists(os.path.join(path, marker)) for marker in GALAXY_ROOT_MARKERS)
+    path = os.fspath(path)
+    return all(os.path.exists(os.path.join(path, marker)) for marker in GALAXY_ROOT_MARKERS) and any(
+        os.path.exists(os.path.join(path, marker)) for marker in GALAXY_SOURCE_MARKERS
+    )
+
+
+# Editable installs resolve to the owning package's source tree. Locate the
+# checkout by its markers rather than assuming a fixed source directory depth.
+_source_checkout = next((parent for parent in Path(__file__).resolve().parents if is_galaxy_root(parent)), None)
+
+#  Don't use this directly, prefer method version that "works" with packaged Galaxy.
+galaxy_root_path = (
+    Path(GALAXY_INCLUDES_ROOT)
+    if GALAXY_INCLUDES_ROOT
+    else (_source_checkout or Path(__file__).parent.parent.parent.parent)
+)
 
 
 def galaxy_directory() -> str:
     """Root of the Galaxy checkout backing this install, if there is one."""
-    if in_packages() and not GALAXY_INCLUDES_ROOT:
-        # pytest runs from <galaxy_root>/packages/<package_name>/; an installed Galaxy may
-        # also simply be run from a checkout.
-        cwd = Path.cwd()
-        for candidate in (cwd.parent.parent, cwd):
-            if is_galaxy_root(candidate):
-                path = candidate
-                break
-        else:
-            raise GalaxyRootNotFound(
-                f"No Galaxy checkout at {cwd.parent.parent} or {cwd}. Installed packages ship no "
-                "checkout content; set GALAXY_INCLUDES_ROOT to a Galaxy source directory if this "
-                "code path needs one."
-            )
-    else:
-        path = galaxy_root_path
-    return os.path.abspath(path)
+    if GALAXY_INCLUDES_ROOT:
+        return os.path.abspath(GALAXY_INCLUDES_ROOT)
+    if _source_checkout is not None:
+        return str(_source_checkout)
+    cwd = Path.cwd()
+    for candidate in (cwd, *cwd.parents):
+        if is_galaxy_root(candidate):
+            return str(candidate)
+    raise GalaxyRootNotFound(
+        f"No Galaxy checkout backing this install or containing {cwd}. "
+        "Set GALAXY_INCLUDES_ROOT to a Galaxy source directory if this code path needs one."
+    )
 
 
 def in_packages() -> bool:

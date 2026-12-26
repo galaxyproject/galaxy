@@ -25,7 +25,11 @@ const emit = defineEmits<{
             :labels="props.labels"
             mode="display"
             @edit="emit('edit')"
-            @back="emit('back')" />
+            @back="emit('back')">
+            <template v-slot:extra-actions>
+                <slot name="extra-actions" />
+            </template>
+        </PageDisplayToolbar>
         <div class="page-display-content" data-description="page rendered view">
             <Markdown
                 v-if="markdownConfig"

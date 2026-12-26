@@ -199,6 +199,8 @@ def generate_tests_image_diff():
         (f6, f9, {"metric": "iou", "eps": 1.0, "pin_labels": "200, 1"}, AssertionError),
         (f6, f9, {"metric": "iou", "eps": 1.0, "pin_labels": "200, 255"}, AssertionError),
     ]
+    # test for symmetries
+    tests += [(test[1], test[0], *test[2:]) for test in tests]
     return tests
 
 

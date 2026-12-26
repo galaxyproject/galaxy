@@ -13,6 +13,7 @@ from galaxy.model.unittest_utils.store_fixtures import (
     history_model_store_dict,
     TEST_HISTORY_NAME,
 )
+from galaxy.schema.schema import MAX_ANNOTATION_SIZE
 from galaxy_test.api.sharable import SharingApiTests
 from galaxy_test.base.api_asserts import assert_has_keys
 from galaxy_test.base.api_mixins import (
@@ -29,6 +30,7 @@ from galaxy_test.base.populators import (
     DatasetCollectionPopulator,
     DatasetPopulator,
     LibraryPopulator,
+    skip_without_tool,
 )
 from ._framework import ApiTestCase
 
@@ -38,6 +40,68 @@ class TestHistoriesApi(ApiTestCase, BaseHistories):
         super().setUp()
         self.dataset_populator = DatasetPopulator(self.galaxy_interactor)
         self.dataset_collection_populator = DatasetCollectionPopulator(self.galaxy_interactor)
+
+    @skip_without_tool("cat_data_and_sleep")
+    def test_resume_paused_jobs(self):
+        history_id = self.dataset_populator.new_history()
+        input_id, paused_dataset_id = self._new_dataset_paused_on_deleted_input(history_id)
+        self._put(f"histories/{history_id}/contents/{input_id}", data={"deleted": False}, json=True).raise_for_status()
+
+        resume_response = self._put(f"histories/{history_id}/resume_paused_jobs")
+
+        self._assert_status_code_is(resume_response, 204)
+        self.dataset_populator.wait_for_history_jobs(history_id)
+        assert self._dataset_state(history_id, paused_dataset_id) == "ok"
+
+    @skip_without_tool("cat_data_and_sleep")
+    def test_paused_jobs_count_includes_jobs_with_hidden_outputs(self):
+        history_id = self.dataset_populator.new_history()
+        _, paused_dataset_id = self._new_dataset_paused_on_deleted_input(history_id)
+        self.dataset_populator.hide_dataset(paused_dataset_id)
+
+        # The view the history panel's updates use
+        history = self._get(f"histories/{history_id}", data={"view": "dev-detailed"}).json()
+
+        assert history["paused_jobs_count"] == 1
+
+    def test_other_users_cannot_resume_paused_jobs(self):
+        history_id = self.dataset_populator.new_history()
+
+        with self._different_user():
+            resume_response = self._put(f"histories/{history_id}/resume_paused_jobs")
+            self._assert_status_code_is(resume_response, 403)
+
+    def test_cannot_resume_paused_jobs_of_archived_history(self):
+        history_id = self.dataset_populator.new_history()
+        self.dataset_populator.archive_history(history_id).raise_for_status()
+
+        resume_response = self._put(f"histories/{history_id}/resume_paused_jobs")
+
+        self._assert_status_code_is(resume_response, 403)
+
+    def _new_dataset_paused_on_deleted_input(self, history_id: str) -> tuple[str, str]:
+        """Pause a job by deleting its input while it waits on another job; return the input and its output."""
+        input_1 = self.dataset_populator.new_dataset(history_id, content="1\n", wait=True)
+        input_2 = self.dataset_populator.new_dataset(history_id, content="2\n", wait=True)
+        running = self.dataset_populator.run_tool(
+            "cat_data_and_sleep", {"sleep_time": 5, "input1": {"src": "hda", "id": input_2["id"]}}, history_id
+        )
+        waiting = self.dataset_populator.run_tool(
+            "cat1",
+            {
+                "input1": {"src": "hda", "id": input_1["id"]},
+                "queries_0|input2": {"src": "hda", "id": running["outputs"][0]["id"]},
+            },
+            history_id,
+        )
+        self.dataset_populator.delete_dataset(history_id, input_1["id"])
+        self.dataset_populator.wait_for_history_jobs(history_id)
+        paused_dataset_id = waiting["outputs"][0]["id"]
+        assert self._dataset_state(history_id, paused_dataset_id) == "paused"
+        return input_1["id"], paused_dataset_id
+
+    def _dataset_state(self, history_id: str, dataset_id: str) -> str:
+        return self._get(f"histories/{history_id}/contents/{dataset_id}").json()["state"]
 
     def test_create_history(self):
         # Create a history.
@@ -55,6 +119,11 @@ class TestHistoriesApi(ApiTestCase, BaseHistories):
         create_response = self._post("histories", data=post_data, json=True).json()
         self._assert_has_keys(create_response, "name", "id")
         assert create_response["name"] == name
+
+    def test_create_history_json_invalid_field(self):
+        post_data = dict(name="TestHistoryJsonInvalid", all_datasets="neither")
+        create_response = self._post("histories", data=post_data, json=True)
+        self._assert_status_code_is(create_response, 400)
 
     def test_show_history(self):
         history_id = self._create_history("TestHistoryForShow")["id"]
@@ -527,6 +596,7 @@ class TestHistoriesApi(ApiTestCase, BaseHistories):
         history_id = self._create_history("TestHistoryForUpdatingInvalidTypes")["id"]
         for str_key in ["name", "annotation"]:
             assert self._update(history_id, {str_key: False}).status_code == 400
+        assert self._update(history_id, {"annotation": "a\x00b"}).status_code == 400
 
         for bool_key in ["deleted", "importable", "published"]:
             assert self._update(history_id, {bool_key: "a string"}).status_code == 400
@@ -553,6 +623,39 @@ class TestHistoriesApi(ApiTestCase, BaseHistories):
         # Using admin=True will boostrap an Admin user without session
         create_response = self._post("histories", data=post_data, admin=True, json=True)
         self._assert_status_code_is(create_response, 400)
+
+    def test_create_with_annotation(self):
+        annotation = "Compare liver and kidney expression"
+        for as_json in [True, False]:
+            create_response = self._post("histories", data=dict(name="Annotated", annotation=annotation), json=as_json)
+            self._assert_status_code_is(create_response, 200)
+            assert self._show(create_response.json()["id"])["annotation"] == annotation
+            # An empty annotation is none, however the payload is sent.
+            for name, unannotated in [("Unannotated", {}), ("Empty", dict(annotation=""))]:
+                create_response = self._post("histories", data=dict(name=name, **unannotated), json=as_json)
+                self._assert_status_code_is(create_response, 200)
+                assert self._show(create_response.json()["id"])["annotation"] is None
+        too_long = dict(name="Too long", annotation="a" * (MAX_ANNOTATION_SIZE + 1))
+        self._assert_status_code_is(self._post("histories", data=too_long), 400)
+
+    def test_import_history_refuses_annotation(self):
+        # The history an import fills isn't the one created for `name`, so neither could carry the annotation.
+        for named in [{}, dict(name=f"import_target_{uuid4()}")]:
+            payload = dict(archive_source="https://example.org/history.tar.gz", annotation="Imported", **named)
+            response = self._post("histories", data=payload)
+            self._assert_status_code_is(response, 400)
+            assert "annotat" in response.json()["err_msg"]
+
+    def test_copy_history_with_annotation(self):
+        history_id = self._post("histories", data=dict(name="Source", annotation="Original"), json=True).json()["id"]
+        kept = self.dataset_populator.copy_history(history_id).json()
+        assert self._show(kept["id"])["annotation"] == "Original"
+        replaced = self.dataset_populator.copy_history(history_id, annotation="Rerun with stricter filtering").json()
+        assert self._show(replaced["id"])["annotation"] == "Rerun with stricter filtering"
+        # An empty form field is no field at all, so copying without the annotation takes JSON.
+        cleared = self._post("histories", data=dict(name="Cleared", history_id=history_id, annotation=""), json=True)
+        assert self._show(cleared.json()["id"])["annotation"] is None
+        assert self._show(history_id)["annotation"] == "Original"
 
     def test_create_tag(self):
         post_data = dict(name="TestHistoryForTag")

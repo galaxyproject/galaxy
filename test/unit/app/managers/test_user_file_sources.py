@@ -9,7 +9,12 @@ from uuid import (
 
 import pytest
 import responses
+from pydantic import (
+    UUID4,
+    ValidationError,
+)
 from requests.exceptions import HTTPError
+from sqlalchemy import select
 from yaml import safe_load
 
 from galaxy.exceptions import (
@@ -48,6 +53,7 @@ from galaxy.model import (
     UserFileSource,
 )
 from galaxy.schema.schema import OAuth2State
+from galaxy.security.vault import NullVault
 from galaxy.util import config_templates
 from galaxy.util.config_templates import (
     RawTemplateConfig,
@@ -562,6 +568,16 @@ class TestFileSourcesTestCase(BaseTestCase):
         self._modify(user_file_source, hide)
         assert user_file_source.uri_root not in self._uri_roots()
 
+    def test_purged_not_listed(self, tmp_path):
+        self.init_user_in_database()
+        self._init_managers(tmp_path)
+        user_file_source = self._create_user_file_source()
+        assert user_file_source.uuid in self._index_uuids()
+        assert user_file_source.uri_root in self._uri_roots()
+        self.manager.purge_instance(self.trans, user_file_source.uuid)
+        assert user_file_source.uuid not in self._index_uuids()
+        assert user_file_source.uri_root not in self._uri_roots()
+
     def test_find_best_match_not_filters_hidden(self, tmp_path):
         self.init_user_in_database()
         self._init_managers(tmp_path)
@@ -579,6 +595,9 @@ class TestFileSourcesTestCase(BaseTestCase):
         self._modify(user_file_source, deactivate)
         match = self.file_sources.find_best_match(user_file_source.uri_root)
         assert not match
+
+    def _index_uuids(self) -> list[UUID4]:
+        return [s.uuid for s in self.manager.index(self.trans)]
 
     def _uri_roots(self) -> list[str]:
         sources_as_dicts = self.file_sources.user_file_sources_to_dicts(
@@ -719,6 +738,98 @@ class TestFileSourcesTestCase(BaseTestCase):
         self._assert_secret_is(user_file_source, "sec1", "foosec")
         self.manager.purge_instance(self.trans, user_file_source.uuid)
         self._assert_secret_absent(user_file_source, "sec1")
+
+    def test_purge_removes_oauth2_refresh_token(self, tmp_path, monkeypatch):
+        self._init_dropbox_env(tmp_path, monkeypatch)
+        uuid = uuid4().hex
+        self._create_dropbox_oauth_source(uuid)
+        refresh_token_key = UserFileSource.vault_key_from_uuid(uuid, "_oauth2_refresh_token", None)
+        assert self.trans.user_vault.read_secret(refresh_token_key)
+        self.manager.purge_instance(self.trans, UUID(uuid))
+        assert self.trans.user_vault.read_secret(refresh_token_key) is None
+
+    def test_purge_user_instances_without_vault(self, tmp_path):
+        # A file source with a secret, and then the vault was disabled.
+        self._init_managers(tmp_path, simple_vault_template(tmp_path))
+        user_file_source = self._create_instance(SIMPLE_VAULT_CREATE_PAYLOAD)
+        manager = FileSourceInstancesManager(
+            self.app[ConfiguredFileSourceTemplates],
+            self.app.model.session,
+            NullVault(),
+            self.app[UserDefinedFileSourcesConfig],
+            self.file_sources,
+        )
+        manager.purge_user_instances(self.trans.user)
+        assert self.manager.show(self.trans, user_file_source.uuid).purged
+
+    def test_purge_user_instances_with_outdated_template_definition(self, tmp_path):
+        self._init_managers(tmp_path, simple_vault_template(tmp_path))
+        user_file_source = self._create_instance(SIMPLE_VAULT_CREATE_PAYLOAD)
+        # Saved by an earlier Galaxy, with a field the template model no longer has.
+        session = self.app.model.session
+        persisted_file_source = session.scalars(select(UserFileSource).filter_by(user_id=self.trans.user.id)).one()
+        persisted_file_source.template_definition = {**persisted_file_source.template_definition, "form_alerts": None}
+        session.commit()
+        with pytest.raises(ValidationError):
+            _ = persisted_file_source.template
+
+        self.manager.purge_user_instances(self.trans.user)
+
+        session.refresh(persisted_file_source)
+        assert persisted_file_source.purged
+        self._assert_secret_absent(user_file_source, "sec1")
+
+    def test_purge_user_instances(self, tmp_path):
+        self._init_managers(tmp_path, simple_vault_template(tmp_path))
+        user = self.trans.user
+        user_file_sources = [self._create_instance(SIMPLE_VAULT_CREATE_PAYLOAD) for _ in range(2)]
+        other_user = self.user_manager.create(email="other@user.email", username="other", password="password")
+        self.trans.set_user(other_user)
+        other_file_source = self._create_instance(SIMPLE_VAULT_CREATE_PAYLOAD)
+
+        # As another user, like an admin purging the user.
+        self.manager.purge_user_instances(user)
+
+        self._assert_secret_is(other_file_source, "sec1", "foosec")
+        assert not self.manager.show(self.trans, other_file_source.uuid).purged
+        self.trans.set_user(user)
+        for user_file_source in user_file_sources:
+            self._assert_secret_absent(user_file_source, "sec1")
+            user_file_source_showed = self.manager.show(self.trans, user_file_source.uuid)
+            assert user_file_source_showed.purged
+            assert not user_file_source_showed.active
+
+    def test_purge_user_instances_clears_user_input(self, tmp_path):
+        self._init_managers(tmp_path, simple_variable_template(tmp_path))
+        create_payload = CreateInstancePayload(
+            name=SIMPLE_FILE_SOURCE_NAME,
+            description=SIMPLE_FILE_SOURCE_DESCRIPTION,
+            template_id="simple_variable",
+            template_version=0,
+            variables={"var1": "originalvarval"},
+            secrets={},
+        )
+        user = self.trans.user
+        user_file_source = self._create_instance(create_payload)
+        purged_file_source = self._create_instance(create_payload)
+        self.manager.purge_instance(self.trans, purged_file_source.uuid)
+        other_user = self.user_manager.create(email="other@user.email", username="other", password="password")
+        self.trans.set_user(other_user)
+        other_file_source = self._create_instance(create_payload)
+
+        self.manager.purge_user_instances(user)
+
+        other_file_source_showed = self.manager.show(self.trans, other_file_source.uuid)
+        assert other_file_source_showed.name == SIMPLE_FILE_SOURCE_NAME
+        assert other_file_source_showed.description == SIMPLE_FILE_SOURCE_DESCRIPTION
+        assert other_file_source_showed.variables == {"var1": "originalvarval"}
+        self.trans.set_user(user)
+        for uuid in (user_file_source.uuid, purged_file_source.uuid):
+            user_file_source_showed = self.manager.show(self.trans, uuid)
+            assert user_file_source_showed.purged
+            assert user_file_source_showed.name == ""
+            assert user_file_source_showed.description is None
+            assert user_file_source_showed.variables is None
 
     def test_create_multiline_secret(self, tmp_path):
         self._init_managers(tmp_path, simple_vault_template(tmp_path))
@@ -1215,9 +1326,7 @@ class TestFileSourcesTestCase(BaseTestCase):
         assert self._read_secret(user_file_source, secret_name) == expected_value
 
     def _assert_secret_absent(self, user_file_source: UserFileSourceModel, secret_name: str):
-        sec_val = self._read_secret(user_file_source, secret_name)
-        # deleting vs never inserted...
-        assert sec_val in ["", None]
+        assert self._read_secret(user_file_source, secret_name) is None
 
     def _assert_modify_throws_exception(
         self, user_file_source: UserFileSourceModel, modify: ModifyInstancePayload, exception_type: type[Exception]

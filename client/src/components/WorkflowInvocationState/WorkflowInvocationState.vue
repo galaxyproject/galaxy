@@ -6,20 +6,15 @@ import { BBadge, BNav, BNavItem } from "bootstrap-vue";
 import { computed, onUnmounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 
-import { type InvocationStep, isWorkflowInvocationElementView } from "@/api/invocations";
+import { isWorkflowInvocationElementView } from "@/api/invocations";
+import { provideInvocationSelection } from "@/composables/invocationSelection";
 import { usePersistentToggle } from "@/composables/persistentToggle";
+import { useResourceWatcher } from "@/composables/resourceWatcher";
 import { useInvocationStore } from "@/stores/invocationStore";
 import { useWorkflowStore } from "@/stores/workflowStore";
 import { errorMessageAsString } from "@/utils/simple-error";
 
-import {
-    errorCount as jobStatesSummaryErrorCount,
-    isTerminal,
-    jobCount as jobStatesSummaryJobCount,
-    numTerminal,
-    okCount as jobStatesSummaryOkCount,
-    runningCount as jobStatesSummaryRunningCount,
-} from "./util";
+import { useInvocationProgress } from "./useInvocationProgress";
 
 import GButton from "../BaseComponents/GButton.vue";
 import HistoryPageView from "../PageEditor/HistoryPageView.vue";
@@ -39,6 +34,8 @@ import WorkflowInvocationShare from "./WorkflowInvocationShare.vue";
 import GAlert from "@/components/BaseComponents/GAlert.vue";
 import LoadingSpan from "@/components/LoadingSpan.vue";
 
+/** How many times to fetch a scheduled invocation after its jobs finish, waiting for the server to mark it `completed` */
+const COMPLETION_CHECKS = 4;
 /** Below this tab height, the overview scrolls instead of fitting the graph and step details to the tab */
 const OVERVIEW_FIT_MIN_HEIGHT = 600;
 
@@ -47,19 +44,14 @@ type InvocationViewTab = "steps" | "inputs" | "outputs" | "report" | "reports" |
 interface Props {
     invocationId: string;
     tab?: InvocationViewTab;
-    isSubworkflow?: boolean;
     isFullPage?: boolean;
     success?: boolean;
+    syncSelection?: boolean;
 }
 
 const props = withDefaults(defineProps<Props>(), {
     tab: undefined,
-    isSubworkflow: false,
 });
-
-const emit = defineEmits<{
-    (e: "invocation-cancelled"): void;
-}>();
 
 const route = useRoute();
 
@@ -71,6 +63,20 @@ const invocationLoaded = ref(false);
 const errorMessage = ref<string | null>(null);
 const cancellingInvocation = ref(false);
 const isPolling = ref(false);
+// Selection sync drops `success` from the URL without remounting; keep the banner for this visit.
+const justInvoked = props.success;
+/**
+ * Whether this view saw the invocation still running (non-terminal).
+ *
+ * Used to determine if a final polling should continue after the invocation's jobs have finished,
+ * to mark the invocation as `completed` once the server updates its state as such.
+ */
+let sawRunning = false;
+/** Completion checks left before giving up on the server marking the invocation `completed` */
+let completionChecksLeft = 0;
+const completionWatcher = useResourceWatcher(checkCompleted);
+/** Bumped when the shown invocation changes or the view unmounts, so polls started before then stop */
+let pollGeneration = 0;
 
 const tabContent = ref<HTMLElement | null>(null);
 const { height: tabContentHeight } = useElementSize(tabContent);
@@ -125,30 +131,20 @@ const invocation = computed(() => {
         return null;
     }
 });
-const invocationState = computed(() => invocation.value?.state || "new");
-const invocationAndJobTerminal = computed(() => invocationSchedulingTerminal.value && jobStatesTerminal.value);
-const invocationSchedulingTerminal = computed(() => {
-    return (
-        invocationState.value == "scheduled" ||
-        invocationState.value == "cancelled" ||
-        invocationState.value == "failed" ||
-        invocationState.value == "completed"
-    );
-});
-const jobStatesTerminal = computed(() => {
-    // If the job states summary is null, we haven't fetched it yet
-    // If the `populated_state` for the summary is `new`, we haven't finished scheduling all jobs
-    if (jobStatesSummary.value === null || jobStatesSummary.value.populated_state === "new") {
-        return false;
-    }
+provideInvocationSelection(invocation, Boolean(props.syncSelection));
 
-    if (invocationSchedulingTerminal.value && jobCount.value === 0) {
-        // no jobs for this invocation (think it has just subworkflows/inputs)
-        return true;
-    }
-    return isTerminal(jobStatesSummary.value);
-});
-const jobStatesSummary = computed(() => invocationStore.getInvocationJobsSummaryById(props.invocationId));
+const {
+    invocationState,
+    invocationSchedulingTerminal,
+    invocationAndJobTerminal,
+    jobStatesTerminal,
+    jobCount,
+    stateCounts,
+    jobStatesStr,
+    stepStates,
+    stepCount,
+    stepStatesStr,
+} = useInvocationProgress(() => props.invocationId, invocation);
 
 /** The job summary for each step in the invocation */
 const stepsJobsSummary = computed(() => {
@@ -169,69 +165,18 @@ const canSubmitFeedback = computed(
         (invocationState.value === "failed" || Boolean(stateCounts.value?.errorCount)),
 );
 
-type StepStateType = { [state: string]: number };
-
-const stepStates = computed<StepStateType>(() => {
-    const stepStates: StepStateType = {};
-    const steps: InvocationStep[] = invocation.value?.steps || [];
-    for (const step of steps) {
-        if (!step) {
-            continue;
-        }
-        // the API defined state here allowing null and undefined is odd...
-        const stepState: string = step.state || "unknown";
-        if (!stepStates[stepState]) {
-            stepStates[stepState] = 1;
-        } else {
-            stepStates[stepState] += 1;
-        }
-    }
-    return stepStates;
-});
-
-const stepCount = computed<number>(() => {
-    return invocation.value?.steps.length || 0;
-});
-
-const stepStatesStr = computed<string>(() => {
-    return `${stepStates.value?.scheduled || 0} of ${stepCount.value} steps successfully scheduled.`;
-});
-
-const stateCounts = computed<{
-    okCount: number;
-    errorCount: number;
-    runningCount: number;
-    newCount: number;
-} | null>(() => {
-    if (jobStatesSummary.value === null) {
-        return null;
-    }
-    const okCount = jobStatesSummaryOkCount(jobStatesSummary.value);
-    const errorCount = jobStatesSummaryErrorCount(jobStatesSummary.value);
-    const runningCount = jobStatesSummaryRunningCount(jobStatesSummary.value);
-    const newCount = jobCount.value - okCount - runningCount - errorCount;
-    return { okCount, errorCount, runningCount, newCount };
-});
-
-const jobCount = computed<number>(() => {
-    return jobStatesSummaryJobCount(jobStatesSummary.value);
-});
-
-const jobStatesStr = computed(() => {
-    if (jobStatesSummary.value === null) {
-        return "No jobs summary available yet.";
-    }
-
-    let jobStr = `${numTerminal(jobStatesSummary.value) || 0} of ${jobCount.value} jobs complete`;
-    if (!invocationSchedulingTerminal.value) {
-        jobStr += " (total number of jobs will change until all steps fully scheduled)";
-    }
-    return `${jobStr}.`;
-});
-
 watch(
     () => props.invocationId,
     async (id) => {
+        // Drop the previous invocation's polling, so it isn't run against this one too
+        const generation = ++pollGeneration;
+        clearTimeout(stepStatesInterval.value);
+        clearTimeout(jobStatesInterval.value);
+        completionWatcher.stopWatchingResource();
+        sawRunning = false;
+        completionChecksLeft = 0;
+        errorMessage.value = null;
+
         // Prevent the page from reloading when you switch tabs. We set the boolean as soon as we know that
         // the invocation exists in the store, and with this, when we change tabs there isn't a refresh every time.
         const storedInvocation = invocationStore.getInvocationById(id);
@@ -243,28 +188,41 @@ watch(
 
         try {
             await invocationStore.fetchInvocationById({ id });
+            if (generation !== pollGeneration) {
+                return;
+            }
             invocationLoaded.value = true;
             // Only start polling if there is a valid invocation
             if (invocation.value) {
-                await pollStepStatesUntilTerminal();
-                await pollJobStatesUntilTerminal();
+                await pollStepStatesUntilTerminal(generation);
+                await pollJobStatesUntilTerminal(generation);
             }
         } catch (e) {
-            errorMessage.value = errorMessageAsString(e);
+            if (generation === pollGeneration) {
+                errorMessage.value = errorMessageAsString(e);
+            }
         }
     },
     { immediate: true },
 );
 
+// Whichever poll sees it last, start the completion checks once the invocation is scheduled and its jobs are done
 watch(
-    () => invocationSchedulingTerminal.value,
-    async (newVal, oldVal) => {
-        if (oldVal && !newVal) {
-            // If the invocation was terminal and now is not, start polling again
-            await pollStepStatesUntilTerminal();
+    () => invocationState.value === "scheduled" && jobStatesTerminal.value,
+    (awaitingCompletion) => {
+        if (awaitingCompletion) {
+            startCompletionChecks();
         }
     },
 );
+
+watch([() => props.invocationId, invocationSchedulingTerminal], async ([id, isTerminal], [oldId, wasTerminal]) => {
+    // If the invocation was terminal and now is not, start polling again; a switch to
+    // another invocation is left to the `invocationId` watcher, which starts its own polling
+    if (id === oldId && wasTerminal && !isTerminal) {
+        await pollStepStatesUntilTerminal();
+    }
+});
 
 // If a workflow is run just now (success prop), we want to have the header expanded
 watch(
@@ -280,25 +238,60 @@ watch(
 );
 
 onUnmounted(() => {
+    pollGeneration++;
     clearTimeout(stepStatesInterval.value);
     clearTimeout(jobStatesInterval.value);
+    completionWatcher.dispose();
 });
 
-async function pollStepStatesUntilTerminal() {
-    if (!invocationSchedulingTerminal.value) {
+async function pollStepStatesUntilTerminal(generation = pollGeneration) {
+    if (generation === pollGeneration && !invocationSchedulingTerminal.value) {
+        sawRunning = true;
         await invocationStore.fetchInvocationById({ id: props.invocationId });
-        stepStatesInterval.value = setTimeout(pollStepStatesUntilTerminal, 3000);
+        if (generation !== pollGeneration) {
+            return;
+        }
+        stepStatesInterval.value = setTimeout(() => pollStepStatesUntilTerminal(generation), 3000);
     }
 }
-async function pollJobStatesUntilTerminal() {
-    if (!jobStatesTerminal.value && invocation.value) {
+/** Polls jobs until they and scheduling are done, since scheduling can still add jobs */
+async function pollJobStatesUntilTerminal(generation = pollGeneration) {
+    if (generation !== pollGeneration) {
+        return;
+    }
+    if (!invocationAndJobTerminal.value && invocation.value) {
         isPolling.value = true;
         await invocationStore.fetchInvocationJobsSummaryForId({ id: props.invocationId });
+        if (generation !== pollGeneration) {
+            return;
+        }
         await invocationStore.fetchInvocationStepJobsSummaryForId({ id: props.invocationId });
-        jobStatesInterval.value = setTimeout(pollJobStatesUntilTerminal, 3000);
+        if (generation !== pollGeneration) {
+            return;
+        }
+        if (!jobStatesTerminal.value) {
+            sawRunning = true;
+        }
+        jobStatesInterval.value = setTimeout(() => pollJobStatesUntilTerminal(generation), 3000);
     } else {
         isPolling.value = false;
     }
+}
+/** The server marks a scheduled invocation `completed` a few seconds after its jobs finish, so check a few times. */
+function startCompletionChecks() {
+    // Only check if we've seen the invocation running since this view was mounted
+    if (sawRunning && invocationState.value === "scheduled") {
+        completionChecksLeft = COMPLETION_CHECKS;
+        completionWatcher.startWatchingResource();
+    }
+}
+async function checkCompleted() {
+    if (invocationState.value !== "scheduled" || completionChecksLeft <= 0) {
+        completionWatcher.stopWatchingResource();
+        return;
+    }
+    completionChecksLeft--;
+    await invocationStore.fetchInvocationById({ id: props.invocationId });
 }
 function onError(e: any) {
     console.error(e);
@@ -310,7 +303,6 @@ async function onCancel() {
     } catch (e) {
         onError(e);
     } finally {
-        emit("invocation-cancelled");
         cancellingInvocation.value = false;
     }
 }
@@ -326,7 +318,7 @@ async function onCancel() {
             v-if="props.isFullPage"
             :invocation="invocation"
             :workflow-id="invocation.workflow_id"
-            :success="props.success"
+            :success="justInvoked"
             collapsible
             :collapsed="headerCollapsed"
             @toggle="toggleHeaderCollapse">
@@ -477,7 +469,10 @@ async function onCancel() {
             </li>
         </BNav>
 
-        <div ref="tabContent" class="mt-1 d-flex flex-column overflow-auto tab-content-container">
+        <div
+            ref="tabContent"
+            class="d-flex flex-column overflow-auto tab-content-container"
+            :class="{ 'mt-1': props.isFullPage }">
             <div v-if="onOverviewTab" :class="{ 'overview-tab-content': fitOverviewToTab }">
                 <WorkflowInvocationOverview
                     class="invocation-overview"
@@ -485,15 +480,11 @@ async function onCancel() {
                     :steps-jobs-summary="stepsJobsSummary || undefined"
                     :is-full-page="props.isFullPage"
                     :fit-to-page="fitOverviewToTab"
-                    :is-subworkflow="isSubworkflow"
                     :invocation-messages="uniqueMessages" />
             </div>
             <div v-if="props.tab === 'steps'" class="steps-tab-content">
-                <GAlert v-if="isSubworkflow" variant="info" show>
-                    <span v-localize>Subworkflow steps are not available.</span>
-                </GAlert>
                 <WorkflowInvocationSteps
-                    v-else-if="invocation && stepsJobsSummary"
+                    v-if="invocation && stepsJobsSummary"
                     :invocation="invocation"
                     :steps-jobs-summary="stepsJobsSummary"
                     :is-full-page="props.isFullPage" />
@@ -504,11 +495,8 @@ async function onCancel() {
                 :terminal="invocationAndJobTerminal"
                 :tab="props.tab" />
             <div v-if="props.tab === 'report' || props.tab === 'reports'" class="steps-tab-content">
-                <GAlert v-if="isSubworkflow" variant="info" show>
-                    <span v-localize>Report is not available for subworkflow.</span>
-                </GAlert>
                 <TabsDisabledAlert
-                    v-else-if="tabsDisabled"
+                    v-if="tabsDisabled"
                     :invocation-id="props.invocationId"
                     :tooltip="disabledTabTooltip" />
                 <InvocationReport

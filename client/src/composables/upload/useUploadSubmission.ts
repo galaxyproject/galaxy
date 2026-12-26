@@ -183,7 +183,7 @@ export function useUploadSubmission() {
             uploadState.updateProgress(tracked.id, 50);
             let copied;
             try {
-                copied = await copyDataset(tracked.item.lddaId, historyId, "dataset", "library", itemSignal);
+                copied = await copyDataset(tracked.item.libraryDatasetId, historyId, "dataset", "library", itemSignal);
             } catch (err) {
                 if (itemSignal?.aborted) {
                     continue;

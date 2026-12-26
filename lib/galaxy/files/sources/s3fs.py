@@ -8,7 +8,10 @@ from galaxy.files.sources._fsspec import (
     FsspecBaseFileSourceTemplateConfiguration,
     FsspecFilesSource,
 )
-from galaxy.files.templates.models import S3FSConfigMixin
+from galaxy.files.templates.models import (
+    S3AddressingStyle,
+    S3FSConfigMixin,
+)
 from galaxy.util.config_templates import TemplateExpansion
 from galaxy.util.s3_checksum import (
     s3_checksum_config_kwargs,
@@ -28,12 +31,17 @@ REQUIRED_PACKAGE = FS_PLUGIN_TYPE = "s3fs"
 log = logging.getLogger(__name__)
 
 
+class S3FsConfigKwargs(S3ChecksumConfigKwargs, total=False):
+    s3: dict[str, S3AddressingStyle]
+
+
 class S3FSFileSourceTemplateConfiguration(S3FSConfigMixin, FsspecBaseFileSourceTemplateConfiguration):
     anon: bool | TemplateExpansion = False
     endpoint_url: str | TemplateExpansion | None = None
     bucket: str | TemplateExpansion | None = None
     secret: str | TemplateExpansion | None = None
     key: str | TemplateExpansion | None = None
+    addressing_style: S3AddressingStyle | None = None
 
 
 class S3FSFileSourceConfiguration(S3FSConfigMixin, FsspecBaseFileSourceConfiguration):
@@ -42,6 +50,7 @@ class S3FSFileSourceConfiguration(S3FSConfigMixin, FsspecBaseFileSourceConfigura
     bucket: str | None = None
     secret: str | None = None
     key: str | None = None
+    addressing_style: S3AddressingStyle | None = None
 
 
 class S3FsFilesSource(FsspecFilesSource[S3FSFileSourceTemplateConfiguration, S3FSFileSourceConfiguration]):
@@ -74,9 +83,12 @@ class S3FsFilesSource(FsspecFilesSource[S3FSFileSourceTemplateConfiguration, S3F
         return fs
 
     @staticmethod
-    def _config_kwargs(config: S3FSFileSourceConfiguration) -> S3ChecksumConfigKwargs | None:
-        """botocore Config kwargs (forwarded to S3FileSystem) for checksum behavior."""
-        return s3_checksum_config_kwargs(config.endpoint_url) or None
+    def _config_kwargs(config: S3FSFileSourceConfiguration) -> S3FsConfigKwargs | None:
+        """botocore Config kwargs (forwarded to S3FileSystem) for checksum behavior and addressing style."""
+        kwargs = S3FsConfigKwargs(**s3_checksum_config_kwargs(config.endpoint_url))
+        if config.addressing_style:
+            kwargs["s3"] = {"addressing_style": config.addressing_style}
+        return kwargs or None
 
     def _to_filesystem_path(self, path: str, config: S3FSFileSourceConfiguration) -> str:
         """Convert an entry path to the S3 filesystem path format."""

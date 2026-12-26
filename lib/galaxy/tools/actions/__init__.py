@@ -57,6 +57,7 @@ from galaxy.tools.execute import (
 from galaxy.tools.execution_helpers import (
     on_text_for_dataset_and_collections,
     ToolExecutionCache,
+    UNRESOLVED_EXTENSIONS,
 )
 from galaxy.tools.job_parameters import (
     CHROM_INFO,
@@ -88,6 +89,7 @@ from galaxy.tools.parameters.wrapped import (
 )
 from galaxy.util import ExecutionTimer
 from galaxy.workflow.scheduling_dependencies import (
+    dataset_dependencies,
     input_readiness_dependencies,
     ToolInputsNotReadyWithDependencies,
 )
@@ -429,7 +431,7 @@ class DefaultToolAction(ToolAction):
                 conversion_required = False
                 for ext in extensions:
                     if ext:
-                        if ext in ("auto", "_sniff_"):
+                        if ext in UNRESOLVED_EXTENSIONS:
                             # A member that finished without resolving its datatype
                             # must not hide another one that may still resolve.
                             dependencies = input_readiness_dependencies(
@@ -450,8 +452,19 @@ class DefaultToolAction(ToolAction):
                         if not datatype.matches_any(input.formats):
                             conversion_required = True
                             break
+                dataset_instances = collection.dataset_instances
+                for dataset_instance in dataset_instances:
+                    # The summary above is queried, but a dataset this session loaded before its datatype
+                    # was resolved keeps the unresolved one. Everything decided on a dataset (conversions,
+                    # output filters and formats) would be wrong, so wait for an attempt with a new session.
+                    ext = dataset_instance.extension
+                    if ext in UNRESOLVED_EXTENSIONS and ext not in extensions:
+                        raise ToolInputsNotReadyWithDependencies(
+                            f"Extension '{ext}' was only just resolved, cannot use dataset collection as input yet",
+                            dependencies=dataset_dependencies(dataset_instance),
+                        )
                 processed_dataset_dict: dict[DatasetInstance, DatasetInstance] = {}
-                for i, v in enumerate(collection.dataset_instances):
+                for i, v in enumerate(dataset_instances):
                     processed_dataset = None
                     if conversion_required:
                         processed_dataset = process_dataset(v)

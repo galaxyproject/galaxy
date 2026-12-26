@@ -3,8 +3,8 @@ galaxy.tool\_shed.galaxy\_install.repository\_dependencies package
 
 .. automodule:: galaxy.tool_shed.galaxy_install.repository_dependencies
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
 
 Submodules
 ----------
@@ -14,5 +14,5 @@ galaxy.tool\_shed.galaxy\_install.repository\_dependencies.repository\_dependenc
 
 .. automodule:: galaxy.tool_shed.galaxy_install.repository_dependencies.repository_dependency_manager
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:

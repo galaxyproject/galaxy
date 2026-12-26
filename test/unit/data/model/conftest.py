@@ -20,7 +20,7 @@ def database_name():
 
 @pytest.fixture
 def postgres_url():
-    return os.environ.get("GALAXY_TEST_CONNECT_POSTGRES_URI")
+    return os.environ.get("GALAXY_TEST_DBURI")
 
 
 @pytest.fixture

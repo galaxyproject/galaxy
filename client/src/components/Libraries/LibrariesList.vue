@@ -169,38 +169,33 @@
             </template>
         </GTable>
 
-        <BContainer>
-            <BRow class="justify-content-md-center">
-                <BCol md="auto">
-                    <BPagination v-model="currentPage" :total-rows="totalRows" :per-page="perPage" />
-                </BCol>
+        <div class="libraries-pagination">
+            <div class="libraries-pagination-row">
+                <GPagination
+                    v-model="currentPage"
+                    class="libraries-pagination-pages"
+                    :total-rows="totalRows"
+                    :per-page="Number(perPage)" />
 
-                <BCol cols="1.5">
-                    <table>
-                        <tr>
-                            <td class="m-0 p-0">
-                                <BFormInput
-                                    id="paginationPerPage"
-                                    v-model="perPage"
-                                    class="pagination-input-field"
-                                    autocomplete="off"
-                                    type="number"
-                                    onkeyup="
-                                        this.value |= 0;
-                                        if (this.value < 1) this.value = 1;
-                                    " />
-                            </td>
+                <div class="libraries-pagination-per-page">
+                    <BFormInput
+                        id="paginationPerPage"
+                        v-model="perPage"
+                        class="pagination-input-field"
+                        aria-labelledby="paginationPerPageText"
+                        autocomplete="off"
+                        type="number"
+                        onkeyup="
+                            this.value |= 0;
+                            if (this.value < 1) this.value = 1;
+                        " />
 
-                            <td class="text-muted ml-1 paginator-text">
-                                <span class="pagination-total-pages-text">
-                                    {{ titlePerPage }}, {{ totalRows }} {{ titleTotal }}
-                                </span>
-                            </td>
-                        </tr>
-                    </table>
-                </BCol>
-            </BRow>
-        </BContainer>
+                    <span id="paginationPerPageText" class="text-muted pagination-total-pages-text">
+                        {{ titlePerPage }}, {{ totalRows }} {{ titleTotal }}
+                    </span>
+                </div>
+            </div>
+        </div>
     </div>
 </template>
 
@@ -217,7 +212,7 @@ import {
     faUsers,
 } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
-import { BCard, BCol, BContainer, BFormInput, BInputGroup, BPagination, BRow } from "bootstrap-vue";
+import { BCard, BFormInput, BInputGroup } from "bootstrap-vue";
 import { mapState } from "pinia";
 
 import { DEFAULT_PER_PAGE, onError } from "@/components/Libraries/library-utils";
@@ -233,6 +228,7 @@ import GButton from "@/components/BaseComponents/GButton.vue";
 import GCheckbox from "@/components/BaseComponents/GCheckbox.vue";
 import GCollapse from "@/components/BaseComponents/GCollapse.vue";
 import GLink from "@/components/BaseComponents/GLink.vue";
+import GPagination from "@/components/BaseComponents/GPagination.vue";
 import GTable from "@/components/Common/GTable.vue";
 import LibraryEditField from "@/components/Libraries/LibraryEditField.vue";
 import SearchField from "@/components/Libraries/LibraryFolder/SearchField.vue";
@@ -240,17 +236,14 @@ import SearchField from "@/components/Libraries/LibraryFolder/SearchField.vue";
 export default {
     components: {
         BCard,
-        BCol,
-        BContainer,
         BFormInput,
         BInputGroup,
-        BPagination,
-        BRow,
         FontAwesomeIcon,
         GButton,
         GCheckbox,
         GCollapse,
         GLink,
+        GPagination,
         GTable,
         LibraryEditField,
         SearchField,
@@ -422,5 +415,46 @@ export default {
 .deleted-item {
     cursor: not-allowed;
     color: gray;
+}
+
+.libraries-pagination {
+    container-type: inline-size;
+    padding-bottom: var(--spacing-4);
+}
+
+/* Side columns of equal width keep the pager at the exact centre while the per-page field sits to its right */
+.libraries-pagination-row {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    column-gap: var(--spacing-4);
+}
+
+/* Drop GPagination's bottom margin so the pages and the per-page field share one centre line */
+.libraries-pagination-pages {
+    grid-column: 2;
+    margin-bottom: 0;
+}
+
+.libraries-pagination-per-page {
+    grid-column: 3;
+    justify-self: start;
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-1);
+}
+
+/* Too narrow for three columns (768px = md breakpoint): wrap and centre instead of overflowing */
+@container (max-width: 768px) {
+    .libraries-pagination-row {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        row-gap: var(--spacing-2);
+    }
+}
+
+.pagination-input-field {
+    max-width: 60px;
 }
 </style>

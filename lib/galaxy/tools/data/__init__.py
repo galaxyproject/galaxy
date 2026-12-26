@@ -57,7 +57,16 @@ class RefgenieToolDataTable(TabularToolDataTable):
 
     dict_collection_visible_keys = ["name"]
     dict_element_visible_keys = ["name", "fields"]
-    dict_export_visible_keys = ["name", "data", "rg_asset", "largest_index", "columns", "missing_index_file"]
+    dict_export_visible_keys = [
+        "name",
+        "data",
+        "rg_asset",
+        "largest_index",
+        "columns",
+        "missing_index_file",
+        "user_accessible",
+        "opened_by_configuration",
+    ]
 
     type_key = "refgenie"
 
@@ -69,6 +78,7 @@ class RefgenieToolDataTable(TabularToolDataTable):
         from_shed_config=False,
         filename=None,
         other_config_dict=None,
+        user_tool_access=None,
     ) -> None:
         super().__init__(
             config_element,
@@ -77,6 +87,7 @@ class RefgenieToolDataTable(TabularToolDataTable):
             from_shed_config,
             filename,
             other_config_dict=other_config_dict,
+            user_tool_access=user_tool_access,
         )
         self.config_element = config_element
         self.data: list[list[str]] = []

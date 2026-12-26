@@ -3,8 +3,8 @@ galaxy.forms package
 
 .. automodule:: galaxy.forms
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
 
 Submodules
 ----------
@@ -14,5 +14,5 @@ galaxy.forms.forms module
 
 .. automodule:: galaxy.forms.forms
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:

@@ -90,6 +90,13 @@ class TestErrorEmailReportIntegration(integration_util.IntegrationTestCase, inte
         cls._configure_mock_emails(config)
         config["error_email_to"] = "jsonfiles@thefilesystem.org"
 
+    def test_configuration_flags_for_email_plugin(self):
+        response = self._get("configuration")
+        self._assert_status_code_is(response, 200)
+        config = response.json()
+        assert config["enable_user_error_reports"] is True
+        assert config["enable_user_invocation_error_reports"] is True
+
     def test_tool_error_custom_message_and_email(self):
         with self.dataset_populator.test_history() as history_id:
             response = self.dataset_populator.run_detect_errors(history_id, 6, "my stdout", "my stderr")

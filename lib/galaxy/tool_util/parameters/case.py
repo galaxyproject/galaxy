@@ -46,7 +46,11 @@ from galaxy.util import (
     string_as_bool,
 )
 from .factory import input_models_for_tool_source
-from .state import TestCaseToolState
+from .model_validation import validate_against_model
+from .state import (
+    ParameterModelFactory,
+    TestCaseToolState,
+)
 from .visitor import (
     flat_state_path,
     repeat_inputs_to_array,
@@ -62,6 +66,13 @@ COLUMN_NAME_STR_PATTERN = compile(r"^c(\d+): .*$")
 # unambigious test cases are being loaded.
 WARN_ON_UNTYPED_XML_STRINGS = False
 
+TestCaseModelFactory = ParameterModelFactory
+
+
+def lazy_test_case_model(tool_parameter_bundle: list[ToolParameterT], name: str | None = None) -> TestCaseModelFactory:
+    """Return a function that builds the tool's test-case model once, to share across all tests of a tool."""
+    return TestCaseToolState.lazy_parameter_model_for(tool_parameter_bundle, name=name)
+
 
 @dataclass
 class TestCaseStateAndWarnings:
@@ -70,7 +81,7 @@ class TestCaseStateAndWarnings:
     unhandled_inputs: list[str]
     expect_failure: bool = False
 
-    def validate(self, tool_parameter_bundle: list[ToolParameterT], name: str | None = None) -> None:
+    def validate(self, test_case_model: TestCaseModelFactory) -> None:
         """Run the full validation sequence against this built state.
 
         Shared by ``test_case_state`` (the request parsing path) and ``test_case_validation``
@@ -82,7 +93,7 @@ class TestCaseStateAndWarnings:
         for input_name in self.unhandled_inputs:
             raise RequestParameterInvalidException(f"Invalid parameter name found {input_name}")
         if not self.expect_failure:
-            self.tool_state.validate(tool_parameter_bundle, name=name)
+            validate_against_model(test_case_model(), self.tool_state.input_state)
 
 
 @dataclass
@@ -329,6 +340,7 @@ def test_case_state(
     profile: str,
     validate: bool = True,
     name: str | None = None,
+    test_case_model: TestCaseModelFactory | None = None,
 ) -> TestCaseStateAndWarnings:
     warnings: list[str] = []
     inputs: ToolSourceTestInputs = test_dict["inputs"]
@@ -350,7 +362,7 @@ def test_case_state(
         TestCaseToolState(state), warnings, unhandled_inputs, expect_failure=test_dict.get("expect_failure", False)
     )
     if validate:
-        result.validate(tool_parameter_bundle, name=name)
+        result.validate(test_case_model or lazy_test_case_model(tool_parameter_bundle, name))
     return result
 
 
@@ -373,13 +385,17 @@ def _input_name_was_handled_by_legacy_fallback(input_name: str, handled_inputs: 
 
 
 def test_case_validation(
-    test_dict: ToolSourceTest, tool_parameter_bundle: list[ToolParameterT], profile: str, name: str | None = None
+    test_dict: ToolSourceTest,
+    tool_parameter_bundle: list[ToolParameterT],
+    profile: str,
+    name: str | None = None,
+    test_case_model: TestCaseModelFactory | None = None,
 ) -> TestCaseStateValidationResult:
     exception: Exception | None = None
     built = TestCaseStateAndWarnings(TestCaseToolState({}), [], [])
     try:
         built = test_case_state(test_dict, tool_parameter_bundle, profile, validate=False)
-        built.validate(tool_parameter_bundle, name=name)
+        built.validate(test_case_model or lazy_test_case_model(tool_parameter_bundle, name))
     except Exception as e:
         exception = e
     return TestCaseStateValidationResult(
@@ -685,21 +701,21 @@ def _is_conditional_elided_match(input_name: str, path_segments: list[str]) -> b
 
 
 def validate_test_cases_for_tool_source(
-    tool_source: ToolSource, use_latest_profile: bool = False, name: str | None = None
+    tool_source: ToolSource, use_latest_profile: bool = False, name: str | None = None, profile: str | None = None
 ) -> list[TestCaseStateValidationResult]:
     name = name or f"PydanticModelFor[{tool_source.parse_id()}]"
-    if use_latest_profile:
+    if profile is None:
         # this might get old but it is fine, just needs to be updated when test case changes are made
-        profile = "26.1"
-    else:
-        profile = tool_source.parse_profile()
+        profile = "26.1" if use_latest_profile else tool_source.parse_profile()
     try:
         tool_parameter_bundle = input_models_for_tool_source(tool_source)
         test_cases: list[ToolSourceTest] = tool_source.parse_tests_to_dict()["tests"]
     except Exception as e:
         return [TestCaseStateValidationResult(TestCaseToolState({}), [], e, [], profile)]
+    parameters = tool_parameter_bundle.parameters
+    test_case_model = lazy_test_case_model(parameters, name)
     results_by_test: list[TestCaseStateValidationResult] = []
     for test_case in test_cases:
-        validation_result = test_case_validation(test_case, tool_parameter_bundle.parameters, profile, name=name)
+        validation_result = test_case_validation(test_case, parameters, profile, test_case_model=test_case_model)
         results_by_test.append(validation_result)
     return results_by_test

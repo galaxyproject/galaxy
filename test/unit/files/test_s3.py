@@ -1,7 +1,11 @@
 import os
 
 import pytest
+from yaml import safe_load
 
+from galaxy.files.templates.examples import get_example
+from galaxy.files.templates.manager import raw_config_to_catalog
+from galaxy.files.templates.models import template_to_configuration
 from galaxy.util.unittest_utils import skip_unless_environ
 from ._util import (
     assert_can_write_and_read_to_conf,
@@ -31,6 +35,21 @@ def _s3fs_config(**kwargs) -> S3FSFileSourceConfiguration:
 def test_config_kwargs_defaults_when_required_for_non_aws_endpoint():
     config = _s3fs_config(endpoint_url="https://storage.googleapis.com/")
     assert S3FsFilesSource._config_kwargs(config) == {"request_checksum_calculation": "when_required"}
+
+
+def test_coscine_template_uses_virtual_host_urls():
+    catalog = raw_config_to_catalog(safe_load(get_example("production_coscine_s3.yml")))
+    configuration = template_to_configuration(
+        catalog.root[0],
+        {"bucket": "my-resource", "access_key": "k"},
+        {"secret_key": "s"},
+        user_details={},
+        environment={},
+    )
+    file_sources = configured_file_sources([{**configuration.model_dump(), "id": "coscine"}])
+    file_source = file_sources.get_file_source_path("gxfiles://coscine").file_source
+    fs = file_source._open_fs(file_source._get_runtime_context(), {})
+    assert fs.url("my-resource/dir/a.txt").startswith("https://my-resource.global.datastorage.nrw/dir/a.txt")
 
 
 def test_config_kwargs_none_for_aws_endpoint():

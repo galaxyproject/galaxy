@@ -17,7 +17,10 @@ class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-def _check_collection_type(v: str) -> str:
+def _check_collection_type(v: str | None) -> str | None:
+    if v is None:
+        # The fields this guards default to None, so a null that is written out is the field left unset.
+        return v
     if len(v) == 0:
         raise ValueError("Invalid empty collection_type specified.")
     for level in v.split(":"):

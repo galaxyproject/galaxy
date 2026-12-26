@@ -337,7 +337,7 @@ def expand_pretty_datetime_format(value):
 OptStr = TypeVar("OptStr", None, str)
 
 
-def container_entries(value) -> list:
+def list_entries(value) -> list:
     """Split a comma-separated string into stripped entries, dropping blank ones."""
     entries = (entry.strip() if isinstance(entry, str) else entry for entry in listify(value))
     return [entry for entry in entries if entry != ""]
@@ -997,8 +997,9 @@ class GalaxyAppConfiguration(GalaxyAppConfigurationAttributes, BaseAppConfigurat
         # through the environment is a comma-separated string.
         if self.user_defined_tool_allowed_containers is None:
             self.user_defined_tool_allowed_containers = self.schema.defaults["user_defined_tool_allowed_containers"]
-        self.user_defined_tool_allowed_containers = container_entries(self.user_defined_tool_allowed_containers)
-        self.user_defined_tool_denied_containers = container_entries(self.user_defined_tool_denied_containers)
+        self.user_defined_tool_allowed_containers = list_entries(self.user_defined_tool_allowed_containers)
+        self.user_defined_tool_denied_containers = list_entries(self.user_defined_tool_denied_containers)
+        self.user_defined_tool_denied_data_tables = list_entries(self.user_defined_tool_denied_data_tables)
 
         self.password_expiration_period = timedelta(days=int(cast(SupportsInt, self.password_expiration_period)))
 
@@ -1050,6 +1051,11 @@ class GalaxyAppConfiguration(GalaxyAppConfigurationAttributes, BaseAppConfigurat
         ]:
             log.warning("preserve_python_environment set to unknown value [%s], defaulting to legacy_only")
             self.preserve_python_environment = "legacy_only"
+        if self.smtp_server and not self.instance_access_url:
+            log.warning(
+                "smtp_server is set but instance_access_url is not, so account emails contain paths instead of links. "
+                "Set instance_access_url to the public URL of this Galaxy server."
+            )
         self.nodejs_path = kwargs.get("nodejs_path")
         self.container_image_cache_path = self._in_data_dir(kwargs.get("container_image_cache_path", "container_cache"))
         self.output_size_limit = int(kwargs.get("output_size_limit", 0))

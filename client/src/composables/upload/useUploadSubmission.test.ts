@@ -91,7 +91,7 @@ describe("useUploadSubmission", () => {
             http.post("/api/histories/hist_1/contents/datasets", async ({ request }) => {
                 const body = await request.json();
                 expect(body).toMatchObject({
-                    content: "ldda_1",
+                    content: "library_dataset_1",
                     source: "library",
                     type: "dataset",
                 });
@@ -201,8 +201,8 @@ describe("useUploadSubmission", () => {
         const wrapper = mountHarness({
             apiItems: [],
             uploadItems: [
-                makeLibraryItem({ name: "first.txt", lddaId: "ldda_1" }),
-                makeLibraryItem({ name: "second.txt", lddaId: "ldda_2" }),
+                makeLibraryItem({ name: "first.txt", libraryDatasetId: "library_dataset_1" }),
+                makeLibraryItem({ name: "second.txt", libraryDatasetId: "library_dataset_2" }),
             ],
         });
         await flushPromises();
@@ -225,7 +225,7 @@ describe("useUploadSubmission", () => {
             http.post("/api/histories/hist_1/contents/datasets", async ({ request }) => {
                 const body = await request.json();
                 expect(body).toMatchObject({
-                    content: "ldda_3",
+                    content: "library_dataset_3",
                     source: "library",
                     type: "dataset",
                 });
@@ -235,7 +235,7 @@ describe("useUploadSubmission", () => {
 
         const wrapper = mountHarness({
             apiItems: [],
-            uploadItems: [makeLibraryItem({ name: "fallback-name.txt", lddaId: "ldda_3" })],
+            uploadItems: [makeLibraryItem({ name: "fallback-name.txt", libraryDatasetId: "library_dataset_3" })],
         });
         await flushPromises();
 
@@ -424,7 +424,7 @@ describe("useUploadSubmission", () => {
         );
 
         const apiItem = makeUrlItem({ name: "api-first.txt" });
-        const libraryItem = makeLibraryItem({ name: "library-second.txt", lddaId: "ldda_2" });
+        const libraryItem = makeLibraryItem({ name: "library-second.txt", libraryDatasetId: "library_dataset_2" });
         const wrapper = mountHarness(buildPreparedUpload([apiItem, libraryItem], makeSubmissionCollectionConfig()));
         await flushPromises();
 
@@ -450,7 +450,10 @@ describe("useUploadSubmission", () => {
         );
 
         const wrapper = mountHarness(
-            buildPreparedUpload([makeLibraryItem({ lddaId: "ldda_3" })], makeSubmissionCollectionConfig()),
+            buildPreparedUpload(
+                [makeLibraryItem({ libraryDatasetId: "library_dataset_3" })],
+                makeSubmissionCollectionConfig(),
+            ),
         );
         await flushPromises();
 

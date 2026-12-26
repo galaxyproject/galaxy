@@ -19,7 +19,10 @@ from sqlalchemy import (
     update,
 )
 
-from galaxy.managers.notification import NotificationManager
+from galaxy.managers.notification import (
+    NotificationManager,
+    public_galaxy_url,
+)
 from galaxy.model import (
     History,
     ImplicitCollectionJobs,
@@ -314,7 +317,6 @@ class RunNotificationManager:
 
     def _build_notification(self, request: RunNotificationRequest, status: RunStatus) -> NotificationCreateRequest:
         encode_id = self.app.security.encode_id
-        galaxy_url = self.app.config.galaxy_infrastructure_url
         event: Literal["needs_attention", "completed"] = "needs_attention" if status.needs_attention else "completed"
         outcome = "needs attention" if status.needs_attention else "completed"
         warning = status.needs_attention or bool(status.counts.get("error")) or status.population_failed
@@ -335,7 +337,9 @@ class RunNotificationManager:
                 )
             if status.needs_attention:
                 message += "\n\nSome jobs are paused. Review the run to continue."
-            link = f"{galaxy_url or ''}/workflows/invocations/{encode_id(invocation.id)}"
+            # Links are relative so the in-app notification keeps the user on the origin they are signed in on;
+            # the completion email prefixes them with galaxy_url.
+            link = f"/workflows/invocations/{encode_id(invocation.id)}"
             content = WorkflowCompletionNotificationContent(
                 invocation_id=encode_id(invocation.id),
                 event=event,
@@ -355,7 +359,7 @@ class RunNotificationManager:
             message = f"Your tool run {('needs attention' if status.needs_attention else 'has completed')} ({summary})."
             if status.needs_attention:
                 message += "\n\nSome jobs are paused. Review the run to continue."
-            link = f"{galaxy_url or ''}/histories/view?id={encode_id(request.history_id)}"
+            link = f"/histories/view?id={encode_id(request.history_id)}"
             content = ToolCompletionNotificationContent(
                 job_id=encode_id(request.job_id) if request.job_id is not None else None,
                 implicit_collection_jobs_id=(
@@ -376,7 +380,7 @@ class RunNotificationManager:
                 variant=NotificationVariant.warning if warning else NotificationVariant.info,
                 content=content,
             ),
-            galaxy_url=galaxy_url,
+            galaxy_url=public_galaxy_url(self.app.config),
             dispatch_now=True,
         )
 

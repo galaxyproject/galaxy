@@ -688,22 +688,26 @@ def invocation_update(app: "MinimalManagerApp", **kwargs) -> None:
     """Push ``invocation_update`` SSE events to the owners and history viewers connected to this worker.
 
     The event data is ``{"invocations": [{"id": <encoded id>, "state": <state>}, ...]}``. An entry
-    means the invocation's state, steps or messages changed; ``state`` is its current state.
+    means the invocation's state, steps or messages changed; ``state`` is its current state, or the
+    newer state of an update this worker pushed already if this one arrived late.
     """
     payload = cast(InvocationUpdatePayload, kwargs)
+    sse_manager = app[SSEConnectionManager]
     encode = app.security.encode_id
+    latest = sse_manager.invocation_states
     routed = (
         RoutedItem(
-            {"id": encode(update["invocation_id"]), "state": update["state"]},
+            {
+                "id": encode(update["invocation_id"]),
+                "state": latest.resolve(update["invocation_id"], update.get("update_time"), update["state"]),
+            },
             update["user_id"],
             None,
             update["history_id"],
         )
         for update in payload["updates"]
     )
-    _push_routed_items(
-        app[SSEConnectionManager], encode, "invocation_update", "invocations", routed, payload.get("event_id")
-    )
+    _push_routed_items(sse_manager, encode, "invocation_update", "invocations", routed, payload.get("event_id"))
 
 
 def job_update(app: "MinimalManagerApp", **kwargs) -> None:
@@ -770,6 +774,10 @@ class GalaxyQueueWorker(ConsumerProducerMixin, threading.Thread):  # type: ignor
     tasks.
     """
 
+    # Seconds to wait before consuming again after an error that kombu does
+    # not treat as a lost connection.
+    restart_interval = 5.0
+
     def __init__(self, app, task_mapping=None):
         super().__init__()
         log.info(
@@ -789,6 +797,7 @@ class GalaxyQueueWorker(ConsumerProducerMixin, threading.Thread):  # type: ignor
         self.direct_queue = None
         self.control_queues = []
         self.epoch = 0
+        self._stopped = threading.Event()
 
     def send_control_task(
         self,
@@ -835,6 +844,24 @@ class GalaxyQueueWorker(ConsumerProducerMixin, threading.Thread):  # type: ignor
         self.bind_publisher()
         self.epoch = time.time()
         self.start()
+
+    def run(self):
+        # kombu's ``run`` reconnects only after connection and channel errors;
+        # any other error (a ``QueuePool`` timeout while declaring the queues,
+        # say) would end the thread, and this process would stop running
+        # control tasks for good.
+        while not self.should_stop:
+            try:
+                super().run()
+            except Exception:
+                if self.should_stop:
+                    break
+                log.exception(
+                    "Galaxy control queue consumer of %s failed, restarting in %s seconds",
+                    self.app.config.server_name,
+                    self.restart_interval,
+                )
+                self._stopped.wait(self.restart_interval)
 
     def get_consumers(self, Consumer, channel):
         return [
@@ -899,4 +926,5 @@ class GalaxyQueueWorker(ConsumerProducerMixin, threading.Thread):  # type: ignor
 
     def shutdown(self):
         self.should_stop = True
+        self._stopped.set()
         self.join()

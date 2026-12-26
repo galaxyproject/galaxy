@@ -67,6 +67,12 @@ execution:
       - condition: 'attempt == 3 and walltime_reached'
         environment: retry_test_generic
 
+    # Maps to an environment that is not in this file and fails twice.
+    generate_fail_twice:
+      runner: dynamic
+      type: python
+      function: generated_fail_twice
+
     # Resubmit only jobs shorter than 5 seconds.
     resubmit_if_short:
       runner: failure_runner
@@ -94,6 +100,11 @@ execution:
       - condition: any_failure
         environment: retry_after_delay
 
+    fail_first_destination_key:
+      runner: dynamic
+      type: python
+      function: fail_first_destination_key
+
     fails_without_resubmission:
       runner: failure_runner
 
@@ -116,6 +127,10 @@ execution:
     retry_test_generic:
       runner: assertion_runner
       dest_name: retry_test_generic
+
+    retry_destination_key:
+      runner: assertion_runner
+      dest_name: retry_destination_key
 
     local:
       runner: local

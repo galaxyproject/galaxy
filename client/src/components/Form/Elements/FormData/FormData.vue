@@ -41,6 +41,7 @@ import FormSelection from "../FormSelection.vue";
 import FormSelectionPreference from "../FormSelectionPreference.vue";
 import FormDataContextButtons from "./FormDataContextButtons.vue";
 import FormDataExtensions from "./FormDataExtensions.vue";
+import FormDataSampleSheetSummary from "./FormDataSampleSheetSummary.vue";
 import FormDataWorkflowRunTabs from "./FormDataWorkflowRunTabs.vue";
 import GAlert from "@/components/BaseComponents/GAlert.vue";
 import GCheckbox from "@/components/BaseComponents/GCheckbox.vue";
@@ -442,6 +443,9 @@ const usingSimpleSelect = computed(
         ("displayMany" in formSelectionRef.value && formSelectionRef.value.displayMany === false),
 );
 
+/** The view and create buttons of a column select sit in a row above it, not in a column beside it */
+const toolbarAbove = computed(() => props.workflowRun && !usingSimpleSelect.value);
+
 /**
  * Mirrors `FormSelection`'s simple/column select preference so the control can be
  * rendered below the "accepted formats" row instead of inside the select field.
@@ -763,6 +767,27 @@ function handleUploadedDataOptions(uploadedOptions: DataOption[]): void {
     updateCurrentValue(normalized);
 }
 
+/**
+ * Forget a history item that can no longer become a valid input, such as a collection
+ * whose data import failed after it was selected.
+ */
+function handleFailedData(failed: Pick<DataOption, "id" | "src">): void {
+    if (currentValue.value?.some((value) => isSameItem(value, failed))) {
+        const remaining = currentValue.value.filter((value) => !isSameItem(value, failed));
+        currentValue.value = remaining.length > 0 ? remaining : undefined;
+    }
+    let changed = false;
+    for (const [key, option] of Object.entries(keepOptions)) {
+        if (option.value && isSameItem(option.value, failed)) {
+            delete keepOptions[key];
+            changed = true;
+        }
+    }
+    if (changed) {
+        keepOptionsUpdate.value++;
+    }
+}
+
 function isUnavailableName(name: string | undefined): boolean {
     return Boolean(name && name.toLowerCase().startsWith("(unavailable)"));
 }
@@ -979,6 +1004,19 @@ function canAcceptSrc(
     }
 }
 
+/** The selected collection, when this input takes a sample sheet and one is used directly */
+const selectedSampleSheetId = computed(() => {
+    if (props.type !== "data_collection" || !props.collectionTypes?.some((t) => t.startsWith("sample_sheet"))) {
+        return null;
+    }
+    const values = currentValue.value ?? [];
+    const [single] = values;
+    if (values.length !== 1 || !single || single.src !== SOURCE.COLLECTION || single.map_over_type) {
+        return null;
+    }
+    return single.id;
+});
+
 const collectionTypesWithBuilders: CollectionBuilderType[] = [
     "list",
     "list:paired",
@@ -1186,7 +1224,7 @@ const noOptionsWarningMessage = computed(() => {
         @dragleave.prevent="onDragLeave"
         @dragover.prevent
         @drop.prevent="onDrop">
-        <div class="d-flex flex-gapx-1">
+        <div class="d-flex flex-gapx-1" :class="{ 'form-data-field-toolbar': toolbarAbove }">
             <FormDataContextButtons
                 v-model:workflow-tab="workflowTab"
                 :variant="variant"
@@ -1200,7 +1238,8 @@ const noOptionsWarningMessage = computed(() => {
                 :extensions="props.extensions"
                 :multiple="Boolean(currentVariant?.multiple)"
                 show-field-options
-                :show-view-create-options="props.workflowRun && !usingSimpleSelect"
+                :show-view-create-options="toolbarAbove"
+                :toolbar="toolbarAbove"
                 @create-collection-type="handleCollectionTypeChange"
                 @uploaded-data="handleUploadedDataOptions"
                 @on-browse="onBrowse"
@@ -1295,6 +1334,8 @@ const noOptionsWarningMessage = computed(() => {
                 @use-many="setFormSelectionUseMany" />
         </div>
 
+        <FormDataSampleSheetSummary v-if="selectedSampleSheetId" :collection-id="selectedSampleSheetId" />
+
         <div :class="{ 'd-flex justify-content-between': props.workflowRun }">
             <div v-if="showBatchInfo">
                 <GCheckbox
@@ -1342,12 +1383,18 @@ const noOptionsWarningMessage = computed(() => {
             :extended-collection-type="extendedCollectionType"
             :step-title="props.userDefinedTitle"
             @focus="$emit('focus')"
-            @uploaded-data="handleUploadedDataOptions" />
+            @uploaded-data="handleUploadedDataOptions"
+            @failed-data="handleFailedData" />
     </div>
 </template>
 
 <style scoped lang="scss">
 .form-data {
+    .form-data-field-toolbar {
+        flex-direction: column;
+        gap: var(--spacing-2);
+    }
+
     .default-file-location {
         border-left: 3px solid var(--brand-primary, #2c6087);
         padding-left: 0.75rem;

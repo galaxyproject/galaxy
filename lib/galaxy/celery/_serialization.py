@@ -1,10 +1,36 @@
 import json
-from importlib import import_module
 from uuid import UUID
 
 from pydantic import BaseModel
 
-SCHEMA_MODELS_PACKAGE_BASE = "galaxy.schema."
+from galaxy.schema import (
+    notifications,
+    tasks,
+)
+
+# Models that Galaxy tasks take as arguments. A message names the class to
+# rebuild, so the decoder must never resolve that name any other way. The test
+# that keeps this in step only sees galaxy.celery.tasks, so a task defined
+# elsewhere must also take a model from this list.
+TASK_PAYLOAD_MODELS: tuple[type[BaseModel], ...] = (
+    notifications.NotificationCreateRequest,
+    tasks.ComputeDatasetHashTaskRequest,
+    tasks.GenerateHistoryContentDownload,
+    tasks.GenerateHistoryDownload,
+    tasks.GenerateInvocationDownload,
+    tasks.GeneratePdfDownload,
+    tasks.ImportModelStoreTaskRequest,
+    tasks.MaterializeDatasetInstanceTaskRequest,
+    tasks.PrepareDatasetCollectionDownload,
+    tasks.PurgeDatasetsTaskRequest,
+    tasks.PurgeHistoryDatasetsTaskRequest,
+    tasks.QueueJobs,
+    tasks.SetupHistoryExportJob,
+    tasks.WriteHistoryContentTo,
+    tasks.WriteHistoryTo,
+    tasks.WriteInvocationTo,
+)
+_TASK_PAYLOAD_MODELS_BY_NAME = {f"{clazz.__module__}.{clazz.__qualname__}": clazz for clazz in TASK_PAYLOAD_MODELS}
 
 
 # https://stackoverflow.com/a/2020083
@@ -31,18 +57,12 @@ class SchemaEncoder(json.JSONEncoder):
 
 
 def schema_decoder(obj):
-    if "__type__" in obj:
-        if obj["__type__"] == "__pydantic_object__":
-            clazz_str = obj["__class__"]
-            assert (
-                clazz_str.startswith(SCHEMA_MODELS_PACKAGE_BASE) and ".." not in clazz_str
-            ), f"Invalid class str {clazz_str}"
-            module_name, class_name = clazz_str.rsplit(".", 1)
-            module = import_module(module_name)
-            clazz = getattr(module, class_name)
-            obj = clazz(**obj["__object__"])
-            return obj
-
+    if obj.get("__type__") == "__pydantic_object__":
+        clazz_str = obj["__class__"]
+        clazz = _TASK_PAYLOAD_MODELS_BY_NAME.get(clazz_str)
+        if clazz is None:
+            raise ValueError(f"Refusing to decode {clazz_str!r}, it is not a task payload model")
+        return clazz(**obj["__object__"])
     return obj
 
 

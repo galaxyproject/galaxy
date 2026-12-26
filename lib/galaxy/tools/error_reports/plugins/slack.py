@@ -25,7 +25,11 @@ class SlackPlugin(BaseGitPlugin):
         self.redact_user_details_in_bugreport = self.app.config.redact_user_details_in_bugreport
         self.verbose = string_as_bool(kwargs.get("verbose", False))
         self.user_submission = string_as_bool(kwargs.get("user_submission", False))
+        self._webhook_configured = bool(kwargs.get("webhook_url"))
         self.webhook_url = kwargs.get("webhook_url", "https://localhost/")
+
+    def can_submit(self) -> bool:
+        return self._webhook_configured
 
     def _append_issue(self, *args, **kwargs):
         pass

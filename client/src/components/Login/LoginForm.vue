@@ -1,17 +1,7 @@
 <script setup lang="ts">
 import { useElementSize } from "@vueuse/core";
 import axios from "axios";
-import {
-    BCard,
-    BCardBody,
-    BCardFooter,
-    BCardHeader,
-    BEmbed,
-    BForm,
-    BFormGroup,
-    BFormInput,
-    BFormText,
-} from "bootstrap-vue";
+import { BCard, BCardBody, BCardFooter, BCardHeader, BEmbed, BForm, BFormGroup, BFormText } from "bootstrap-vue";
 import { computed, ref } from "vue";
 import { useRouter } from "vue-router";
 
@@ -21,6 +11,7 @@ import localize from "@/utils/localization";
 import { withPrefix } from "@/utils/redirect";
 import { errorMessageAsString } from "@/utils/simple-error";
 
+import GFormInput from "../BaseComponents/Form/GFormInput.vue";
 import GButton from "../BaseComponents/GButton.vue";
 import GLink from "../BaseComponents/GLink.vue";
 import VerticalSeparator from "../Common/VerticalSeparator.vue";
@@ -188,24 +179,24 @@ function goToResetPassword() {
                                     <BFormGroup
                                         :label="localize('Public Name or Email Address')"
                                         label-for="login-form-name">
-                                        <BFormInput
+                                        <GFormInput
                                             v-if="!connectExternalProvider"
                                             id="login-form-name"
                                             v-model="login"
                                             required
                                             name="login"
                                             type="text" />
-                                        <BFormInput
+                                        <GFormInput
                                             v-else
                                             id="login-form-name"
                                             disabled
-                                            :value="connectExternalEmail"
+                                            :model-value="connectExternalEmail"
                                             name="login"
                                             type="text" />
                                     </BFormGroup>
 
                                     <BFormGroup :label="localize('Password')" label-for="login-form-password">
-                                        <BFormInput
+                                        <GFormInput
                                             id="login-form-password"
                                             v-model="password"
                                             required

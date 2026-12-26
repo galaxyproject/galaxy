@@ -5,6 +5,7 @@ API operations for Workflows
 import json
 import logging
 import os
+from datetime import date
 from io import BytesIO
 from typing import (
     Annotated,
@@ -41,6 +42,7 @@ from galaxy.managers.context import (
 )
 from galaxy.managers.landing import LandingRequestManager
 from galaxy.managers.workflows import (
+    CreatedWorkflow,
     MissingToolsException,
     RefactorRequest,
     RefactorResponse,
@@ -85,6 +87,8 @@ from galaxy.schema.schema import (
     WorkflowLandingRequest,
     WorkflowSortByEnum,
 )
+from galaxy.schema.states import InvocationState
+from galaxy.schema.types import OffsetNaiveDatetime
 from galaxy.schema.workflows import (
     InvokeWorkflowPayload,
     StoredWorkflowDetailed,
@@ -631,12 +635,12 @@ class WorkflowsAPIController(
             raise exceptions.MessageException("The data content is missing.")
         raw_workflow_description = self.__normalize_workflow(trans, data)
         workflow_create_options = WorkflowCreateOptions(**payload)
-        workflow, missing_tool_tups = self._workflow_from_dict(
+        created_workflow = self._workflow_from_dict(
             trans, raw_workflow_description, workflow_create_options, source=source
         )
-        return self.__api_import_response(workflow)
+        return self.__api_import_response(created_workflow.stored_workflow, created_workflow.input_errors)
 
-    def __api_import_response(self, stored_workflow: model.StoredWorkflow):
+    def __api_import_response(self, stored_workflow: model.StoredWorkflow, input_errors: list[str] | None = None):
         workflow = stored_workflow.latest_workflow
         assert workflow
         response = {
@@ -645,7 +649,8 @@ class WorkflowsAPIController(
             "id": self.app.security.encode_id(stored_workflow.id),
         }
         if workflow.has_errors:
-            response["message"] = "Imported, but some steps in this workflow have validation errors."
+            message = "Imported, but some steps in this workflow have validation errors."
+            response["message"] = " ".join([message, *(input_errors or [])])
             response["status"] = "error"
         elif len(workflow.steps) == 0:
             response["message"] = "Imported, but this workflow has no steps."
@@ -659,11 +664,11 @@ class WorkflowsAPIController(
         data = payload["workflow"]
         raw_workflow_description = self.__normalize_workflow(trans, data)
         workflow_create_options = WorkflowCreateOptions(**payload)
-        workflow, missing_tool_tups = self._workflow_from_dict(
+        workflow = self._workflow_from_dict(
             trans,
             raw_workflow_description,
             workflow_create_options,
-        )
+        ).stored_workflow
         # galaxy workflow newly created id
         workflow_id = workflow.id
         # api encoded, id
@@ -712,7 +717,9 @@ class WorkflowsAPIController(
         item["url"] = url_for("workflow", id=encoded_id)
         return item
 
-    def _workflow_from_dict(self, trans: ProvidesHistoryContext, data, workflow_create_options, source=None):
+    def _workflow_from_dict(
+        self, trans: ProvidesHistoryContext, data, workflow_create_options, source=None
+    ) -> CreatedWorkflow:
         """Creates a workflow from a dict.
 
         Created workflow is stored in the database and returned.
@@ -735,7 +742,7 @@ class WorkflowsAPIController(
             trans.sa_session.commit()
 
         self._import_tools_if_needed(trans, workflow_create_options, raw_workflow_description)
-        return created_workflow.stored_workflow, created_workflow.missing_tools
+        return created_workflow
 
     def _import_tools_if_needed(self, trans: ProvidesUserContext, workflow_create_options, raw_workflow_description):
         if not workflow_create_options.import_tools:
@@ -1387,6 +1394,39 @@ InvocationsSearchQueryParam = Annotated[
     ),
 ]
 
+InvocationsStateQueryParam = Annotated[
+    list[InvocationState] | None,
+    Query(
+        title="States",
+        description=(
+            "Return only invocations in one of these states. Repeat the parameter for several states. "
+            "With `include_terminal=false`, only the non-terminal states given here can match."
+        ),
+    ),
+]
+
+InvocationsDateRangeMinQueryParam = Annotated[
+    OffsetNaiveDatetime | date | None,
+    Query(
+        title="Date Range Minimum",
+        description=(
+            "Return only invocations created on or after this date or time (e.g. '2014-01-01'). "
+            "A date without a time means 00:00 UTC on that day."
+        ),
+    ),
+]
+
+InvocationsDateRangeMaxQueryParam = Annotated[
+    OffsetNaiveDatetime | date | None,
+    Query(
+        title="Date Range Maximum",
+        description=(
+            "Return only invocations created on or before this date or time (e.g. '2014-01-31T23:59:59'). "
+            "A date without a time means 00:00 UTC on that day, so the rest of that day is left out."
+        ),
+    ),
+]
+
 JobIdQueryParam = Annotated[
     DecodedDatabaseIdField | None,
     Query(
@@ -1502,6 +1542,9 @@ class FastAPIInvocations:
         step_details: StepDetailQueryParam = False,
         include_nested_invocations: bool = True,
         search: InvocationsSearchQueryParam = None,
+        date_range_min: InvocationsDateRangeMinQueryParam = None,
+        date_range_max: InvocationsDateRangeMaxQueryParam = None,
+        state: InvocationsStateQueryParam = None,
         trans: SessionRequestContext = DependsOnTrans,
     ) -> list[WorkflowInvocationResponse]:
         if not trans.user:
@@ -1514,6 +1557,9 @@ class FastAPIInvocations:
             search=search,
             job_id=job_id,
             user_id=user_id,
+            date_range_min=date_range_min,
+            date_range_max=date_range_max,
+            state=state,
             sort_by=sort_by,
             sort_desc=sort_desc,
             include_terminal=include_terminal,
@@ -1556,6 +1602,9 @@ class FastAPIInvocations:
         instance: InvocationsInstanceQueryParam = False,
         view: SerializationViewQueryParam = None,
         step_details: StepDetailQueryParam = False,
+        date_range_min: InvocationsDateRangeMinQueryParam = None,
+        date_range_max: InvocationsDateRangeMaxQueryParam = None,
+        state: InvocationsStateQueryParam = None,
         trans: SessionRequestContext = DependsOnTrans,
     ) -> list[WorkflowInvocationResponse]:
         invocations = self.index_invocations(
@@ -1572,6 +1621,9 @@ class FastAPIInvocations:
             instance=instance,
             view=view,
             step_details=step_details,
+            date_range_min=date_range_min,
+            date_range_max=date_range_max,
+            state=state,
             trans=trans,
         )
         return invocations
@@ -1993,7 +2045,9 @@ class FastAPIInvocations:
 
         Returns None if the invocation has not completed yet.
         Completion occurs when all jobs have reached terminal states
-        (ok, error, deleted, skipped, paused, stopped).
+        (ok, error, deleted, skipped, paused, stopped). Invocations that
+        requested on_complete actions also complete when they fail or are
+        cancelled, once the jobs already created have reached terminal states.
         """
         # Verify invocation exists and is accessible
         invocation = self.invocations_service.get_invocation(trans, invocation_id)
@@ -2007,8 +2061,13 @@ class FastAPIInvocations:
         if completion is None:
             return None
 
+        # Errors can quote what the hook's target answered, which is the owner's business only,
+        # also when the history is shared.
+        is_owner = trans.user_is_admin or (trans.user is not None and invocation.history.user_id == trans.user.id)
         return WorkflowInvocationCompletionResponse(
             completion_time=completion.completion_time,
             job_state_summary=completion.job_state_summary or {},
             hooks_executed=completion.hooks_executed or [],
+            hooks_failed=completion.hooks_failed or [],
+            hook_errors=(completion.hook_errors or {}) if is_owner else {},
         )

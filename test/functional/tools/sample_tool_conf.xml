@@ -31,6 +31,10 @@
   <tool file="bibtex.xml" />
   <tool file="help_features_rst.xml" />
   <tool file="help_features_markdown.xml" />
+  <tool file="help_images/help_images_markdown.xml" />
+  <tool file="help_images/help_images_rst.xml" />
+  <tool file="help_images/icon_outside_tool_dir.xml" />
+  <tool file="help_images/help_images_require_login.xml" />
   <tool file="select_from_url.xml" />
   <tool file="multi_select.xml" />
   <tool file="multi_select_numeric.xml" />
@@ -153,6 +157,8 @@
   <tool file="output_empty_work_dir.xml" />
   <tool file="output_filter_with_input.xml" />
   <tool file="output_filter_with_input_optional.xml" />
+  <tool file="output_filter_on_input_ext.xml" />
+  <tool file="output_filter_on_converted_input_ext.xml" />
   <tool file="output_filter_all_by_param.xml" />
   <tool file="output_filter_exception_1.xml" />
   <tool file="output_collection_filter.xml" />
@@ -323,6 +329,7 @@
   <tool file="interactivetool_conditional_input.xml" />
   <tool file="interactivetool_hidden_input.xml" hidden="true" />
   <tool file="interactivetool_login_input.xml" />
+  <tool file="interactivetool_output_and_sleep.xml" />
   <tool file="converter_target_datatype.xml" />
   <tool file="tool_directory_copy.xml" />
   <tool file="directory_listing.xml" />

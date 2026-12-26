@@ -17,12 +17,19 @@ from galaxy.model import (
     User,
 )
 from galaxy.model.unittest_utils import GalaxyDataTestApp
+from galaxy.tool_util.data import (
+    ToolDataTableConfigSource,
+    UserToolTableAccess,
+)
 from galaxy.tool_util.parameters import input_models_for_tool_source
 from galaxy.tool_util.parameters.factory import ParameterDefinitionError
 from galaxy.tool_util.parser import get_tool_source
 from galaxy.tool_util_models.parameters import ReferenceDataParameterModel
 from galaxy.tools import create_tool_from_source
-from galaxy.tools.data import ToolDataTableManager
+from galaxy.tools.data import (
+    from_dict,
+    ToolDataTableManager,
+)
 from galaxy.tools.evaluation import UserToolEvaluator
 from galaxy.tools.parameters.basic import (
     ParameterValueError,
@@ -48,6 +55,10 @@ TABLES = """<tables>
   <table name="no_paths" user_accessible="true">
     <columns>value, name</columns>
     <file path="{names_loc}" />
+  </table>
+  <table name="other_refs">
+    <columns>value, dbkey, name, path</columns>
+    <file path="{loc}" />
   </table>
 </tables>
 """
@@ -80,8 +91,16 @@ class ToolApp(GalaxyDataTestApp):
     is_webapp = True
 
 
+# Open only the tables the XML marks user_accessible, so tests can tell open tables from closed ones.
+ATTRIBUTE_ONLY = UserToolTableAccess(denied=["*"])
+
+
 @pytest.fixture
 def app(tmp_path):
+    return _app(tmp_path, ATTRIBUTE_ONLY)
+
+
+def _app(tmp_path, user_tool_access=None, from_config_sources=False):
     loc = tmp_path / "refs.loc"
     loc.write_text("hg38\thg38\tHuman\t/refs/hg38/hg38.fa\nmm10\tmm10\tMouse\t/refs/mm10/mm10.fa\n")
     names_loc = tmp_path / "names.loc"
@@ -89,7 +108,15 @@ def app(tmp_path):
     config = tmp_path / "tables.xml"
     config.write_text(TABLES.format(loc=loc, names_loc=names_loc))
     app = ToolApp()
-    app.tool_data_tables = ToolDataTableManager(tmp_path, str(config))
+    if from_config_sources:
+        # The app loads its tables from config sources, so their reloads go through a staging manager.
+        app.tool_data_tables = ToolDataTableManager(
+            str(tmp_path),
+            config_sources=[ToolDataTableConfigSource(str(config))],
+            user_tool_access=user_tool_access,
+        )
+    else:
+        app.tool_data_tables = ToolDataTableManager(str(tmp_path), str(config), user_tool_access=user_tool_access)
     return app
 
 
@@ -156,6 +183,40 @@ def test_renders_as_a_select_offering_the_table_entries(app):
 
 def test_user_tool_is_offered_nothing_from_a_table_admins_have_not_opened(app):
     assert _values(app, _tool(app, table="closed_refs")) == []
+
+
+def test_user_tool_reads_every_table_by_default(tmp_path):
+    app = _app(tmp_path)
+    tool = _tool(app, table="closed_refs")
+    assert _values(app, tool) == ["hg38", "mm10"]
+    assert _evaluated_reference(app, tool, _job("hg38"), tmp_path)["path"] == "/refs/hg38/hg38.fa"
+
+
+@pytest.mark.parametrize("denied", [["closed_refs"], ["*"]], ids=["named", "star"])
+def test_galaxy_config_denied_table_is_closed_to_user_tools(tmp_path, denied):
+    app = _app(tmp_path, UserToolTableAccess(denied=denied))
+    assert _values(app, _tool(app, table="closed_refs")) == []
+    with pytest.raises(ValueError, match="not available to user-defined tools"):
+        setup_for_reference_data(app, None, trusted=False)("closed_refs", "hg38")
+
+
+def test_galaxy_config_denying_a_table_keeps_the_others_open(tmp_path):
+    app = _app(tmp_path, UserToolTableAccess(denied=["other_refs"]))
+    assert _values(app, _tool(app, table="other_refs")) == []
+    assert _values(app, _tool(app, table="closed_refs")) == ["hg38", "mm10"]
+
+
+def test_reloaded_table_stays_closed_when_denied(tmp_path):
+    app = _app(tmp_path, UserToolTableAccess(denied=["closed_refs"]), from_config_sources=True)
+    app.tool_data_tables.reload_tables(["closed_refs"])
+    assert _values(app, _tool(app, table="closed_refs")) == []
+    assert _values(app, _tool(app, table="other_refs")) == ["hg38", "mm10"]
+
+
+@pytest.mark.parametrize("denied", [["open_refs"], ["*"]], ids=["named", "star"])
+def test_table_marked_user_accessible_stays_open_when_denied(tmp_path, denied):
+    app = _app(tmp_path, UserToolTableAccess(denied=denied))
+    assert _values(app, _tool(app)) == ["hg38", "mm10"]
 
 
 def test_admin_installed_tool_can_read_any_table(app):
@@ -363,3 +424,26 @@ def test_nested_reference_data_loads_through_its_authoring_model(app, wrapper, p
         nested = nested[step] if isinstance(step, int) else getattr(nested, step)
     assert isinstance(nested[0], ReferenceDataParameterModel)
     assert nested[0].table == "open_refs"
+
+
+def _as_remote_tool_evaluation_sees_it(app):
+    # Remote tool evaluation rebuilds the tables from the JSON the job handler writes.
+    app.tool_data_tables = from_dict(json.loads(json.dumps(app.tool_data_tables.to_dict())))
+    return app
+
+
+@pytest.mark.parametrize(
+    "user_tool_access, table",
+    [(ATTRIBUTE_ONLY, "open_refs"), (None, "closed_refs")],
+    ids=["attribute", "default"],
+)
+def test_remote_evaluation_resolves_an_entry_of_an_opened_table(tmp_path, user_tool_access, table):
+    app = _as_remote_tool_evaluation_sees_it(_app(tmp_path, user_tool_access))
+    adapt = setup_for_reference_data(app, None, trusted=False)
+    assert adapt(table, "hg38").path == "/refs/hg38/hg38.fa"
+
+
+def test_remote_evaluation_keeps_a_closed_table_closed(app):
+    adapt = setup_for_reference_data(_as_remote_tool_evaluation_sees_it(app), None, trusted=False)
+    with pytest.raises(ValueError, match="not available to user-defined tools"):
+        adapt("closed_refs", "hg38")

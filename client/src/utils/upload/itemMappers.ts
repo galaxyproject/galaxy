@@ -114,7 +114,7 @@ export function mapToLibraryDatasetUpload(item: LibraryDatasetItem, targetHistor
         autoDecompress: false, // Not applicable to library imports
         libraryId: item.libraryId,
         folderId: item.folderId,
-        lddaId: item.lddaId,
+        libraryDatasetId: item.libraryDatasetId,
         url: item.url,
         deferred: false,
     };

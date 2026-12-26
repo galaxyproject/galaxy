@@ -51,6 +51,7 @@ from galaxy.model import (
     ToolRequest,
     Workflow,
     WorkflowInvocationStep,
+    WorkflowOutput,
     WorkflowStep,
     WorkflowStepConnection,
 )
@@ -68,6 +69,7 @@ from galaxy.schema.invocation import (
     CancelReason,
     FailureReason,
     InvocationCancellationReviewFailed,
+    InvocationFailureCollectionFailed,
     InvocationFailureDatasetFailed,
     InvocationFailureExpressionEvaluationFailed,
     InvocationFailureOutputNotFound,
@@ -86,6 +88,9 @@ from galaxy.tool_util.parameters import (
     RequestInternalToolState,
     RequestInternalToWorkflowStateError,
     ToolParameterBundleModel,
+    validate_against_model,
+    visit_input_values_with_path,
+    VISITOR_NO_REPLACEMENT,
 )
 from galaxy.tool_util.parser import get_input_source
 from galaxy.tool_util.parser.output_objects import (
@@ -128,6 +133,7 @@ from galaxy.tools.parameters import (
     populate_state,
     ToolInputsT,
     visit_input_values,
+    without_repeat_indexes,
 )
 from galaxy.tools.parameters.basic import (
     BaseDataToolParameter,
@@ -181,12 +187,15 @@ from galaxy.workflow.scheduling_dependencies import (
     DependencyType,
     SchedulingDependency,
     ToolInputsNotReadyWithDependencies,
+    unpopulated_collection_dependencies,
 )
 from galaxy.workflow.workflow_parameter_input_definitions import (
     check_validators,
     get_default_parameter,
     INPUT_PARAMETER_TYPES,
     numeric_bounds_inverted,
+    numeric_default_changes_when_parsed,
+    numeric_default_error,
     NumericBounds,
     split_numeric_bounds,
     validators_from_form,
@@ -834,12 +843,91 @@ class WorkflowModule:
         return MapOverPlanner(self.trans).plan_map_over(progress, step, all_inputs)
 
 
+def is_null_or_skipped(value: Any, step: WorkflowStep) -> bool:
+    """Whether a replacement is a skipped or null output: no replacement, or an expression.json dataset holding null."""
+    if value is NO_REPLACEMENT:
+        return True
+    if isinstance(value, model.HistoryDatasetAssociation):
+        return value.is_null_expression(read_value=lambda dataset: read_expression_json(dataset, step=step))
+    return False
+
+
+def subworkflow_output_label(workflow_output: WorkflowOutput) -> str:
+    """Return the name of a subworkflow output on the subworkflow step that runs it."""
+    return workflow_output.label or f"{workflow_output.workflow_step.order_index}:{workflow_output.output_name}"
+
+
+def wait_for_elements(
+    hdca: model.HistoryDatasetCollectionAssociation, input_step_id: int | None, output_step_id: int | None
+) -> None:
+    """Delay a step that needs the elements of a collection until it has them, fail the step if it never will."""
+    if hdca.collection.populated:
+        return
+    if not hdca.waiting_for_elements:
+        # If we are not waiting for elements, there was some
+        # problem creating the collection. Collection will never
+        # be populated.
+        # We want to be certain of this however, so refresh attribute ...
+        hdca.collection.expire_populated_state()
+        # ... and repeat check to avoid race condition
+        if not hdca.collection.populated:
+            raise FailWorkflowEvaluation(
+                why=InvocationFailureCollectionFailed(
+                    reason=FailureReason.collection_failed,
+                    hdca_id=hdca.id,
+                    workflow_step_id=input_step_id,
+                    dependent_workflow_step_id=output_step_id,
+                )
+            )
+    raise DelayedWorkflowEvaluation(
+        why=f"dependent collection [{hdca.id}] not yet populated with datasets",
+        dependencies=unpopulated_collection_dependencies(hdca.collection),
+    )
+
+
+def subworkflow_step_outputs(step: WorkflowStep, subworkflow_progress: "WorkflowProgress") -> dict[str, Any]:
+    """Return the outputs of a subworkflow step from the progress of its subworkflow invocation."""
+    assert step.subworkflow
+    outputs = {}
+    for workflow_output in step.subworkflow.workflow_outputs:
+        try:
+            replacement = subworkflow_progress.get_replacement_workflow_output(workflow_output)
+        except KeyError:
+            raise FailWorkflowEvaluation(
+                why=InvocationFailureOutputNotFound(
+                    reason=FailureReason.output_not_found,
+                    workflow_step_id=workflow_output.workflow_step_id,
+                    output_name=workflow_output.output_name,
+                    dependent_workflow_step_id=step.id,
+                )
+            )
+        outputs[subworkflow_output_label(workflow_output)] = replacement
+    return outputs
+
+
 def workflow_step_name(step: WorkflowStep) -> str:
     """Return the step label, a legacy input step's name, or its 1-based position."""
     name = step.label
     if not name and step.is_input_type and step.tool_inputs:
         name = step.tool_inputs.get("name")
     return str(name or step.order_index + 1)
+
+
+def subworkflow_input_default(step: WorkflowStep, input_step: WorkflowStep) -> Any:
+    """Return the default that subworkflow ``step`` passes to its ``input_step``, or ``NO_REPLACEMENT``.
+
+    Only a parameter input gets one, looked up by the input's label. Data defaults are out of scope.
+    A null default doesn't count for a required input.
+    """
+    step_input = step.inputs_by_name.get(input_step.label)
+    if (
+        input_step.type != "parameter_input"
+        or not step_input
+        or not step_input.default_value_set
+        or (step_input.default_value is None and not input_step.input_optional)
+    ):
+        return NO_REPLACEMENT
+    return step_input.default_value
 
 
 def disconnected_required_subworkflow_inputs(step: WorkflowStep, subworkflow: Workflow) -> list[WorkflowStep]:
@@ -852,12 +940,32 @@ def disconnected_required_subworkflow_inputs(step: WorkflowStep, subworkflow: Wo
         if input_step.id not in connected_input_step_ids
         and not input_step.input_optional
         and input_step.get_input_default_value(default_not_set) is default_not_set
+        and subworkflow_input_default(step, input_step) is NO_REPLACEMENT
     ]
 
 
 def disconnected_subworkflow_inputs_message(input_steps: list[WorkflowStep]) -> str:
     input_names = ", ".join(f"'{workflow_step_name(input_step)}'" for input_step in input_steps)
     return f"Subworkflow has disconnected required input {input_names}"
+
+
+def _missing_element_failure(
+    step: WorkflowStep, input_name: str, element_identifier: str | None
+) -> InvocationFailureOutputNotFound | InvocationUnexpectedFailure:
+    """Build the failure for a map-over element of ``input_name`` that holds no dataset or collection."""
+    if connections := step.input_connections_by_name.get(input_name):
+        connection = connections[0]
+        return InvocationFailureOutputNotFound(
+            reason=FailureReason.output_not_found,
+            workflow_step_id=step.id,
+            output_name=connection.output_name,
+            dependent_workflow_step_id=connection.output_step_id,
+        )
+    return InvocationUnexpectedFailure(
+        reason=FailureReason.unexpected_failure,
+        workflow_step_id=step.id,
+        details=f"Collection element '{element_identifier}' provided for input '{input_name}' is empty.",
+    )
 
 
 class SubWorkflowModule(WorkflowModule):
@@ -1037,9 +1145,13 @@ class SubWorkflowModule(WorkflowModule):
         # The subworkflow invocation receives only connected inputs, so only those can be mapped over.
         # Evaluating an unconnected input would materialize its data default into the history on every
         # scheduling pass while this step is delayed.
+        subworkflow_inputs = self.get_all_inputs()
         all_inputs = [
-            input_dict for input_dict in self.get_all_inputs() if input_dict["name"] in step.input_connections_by_name
+            input_dict for input_dict in subworkflow_inputs if input_dict["name"] in step.input_connections_by_name
         ]
+        all_inputs_by_name: dict[str | None, InputDescription] = {
+            input_dict["name"]: input_dict for input_dict in subworkflow_inputs
+        }
         collection_info = self.plan_map_over(progress, step, all_inputs)
 
         if collection_info:
@@ -1065,8 +1177,15 @@ class SubWorkflowModule(WorkflowModule):
                     step_input_name = step_input.name
                     if iteration_elements and step_input_name in iteration_elements:  # noqa: B023
                         value = iteration_elements[step_input_name]  # noqa: B023
-                    else:
+                    elif step_input.connections:
                         value = progress.replacement_for_connection(step_input.connections[0], is_data=True)
+                    elif input_dict := all_inputs_by_name.get(step_input_name):
+                        # What the subworkflow receives for this input.
+                        input_step = self.subworkflow.step_by_index(input_dict["input_subworkflow_step_id"])
+                        value = subworkflow_input_default(step, input_step)
+                    else:
+                        # Read raw, so this doesn't materialize a data default.
+                        value = progress.replacement_for_step_input_default(trans, step, step_input_name, is_data=False)
                     extra_step_state[step_input_name] = value
 
                 when_values.append(
@@ -1085,27 +1204,8 @@ class SubWorkflowModule(WorkflowModule):
             when_values=when_values,
         )
         subworkflow_invoker.invoke()
-        subworkflow = subworkflow_invoker.workflow
-        subworkflow_progress = subworkflow_invoker.progress
-        progress.record_subworkflow_delays(subworkflow_progress)
-        outputs = {}
-        for workflow_output in subworkflow.workflow_outputs:
-            workflow_output_label = (
-                workflow_output.label or f"{workflow_output.workflow_step.order_index}:{workflow_output.output_name}"
-            )
-            try:
-                replacement = subworkflow_progress.get_replacement_workflow_output(workflow_output)
-            except KeyError:
-                raise FailWorkflowEvaluation(
-                    why=InvocationFailureOutputNotFound(
-                        reason=FailureReason.output_not_found,
-                        workflow_step_id=workflow_output.workflow_step_id,
-                        output_name=workflow_output.output_name,
-                        dependent_workflow_step_id=step.id,
-                    )
-                )
-            outputs[workflow_output_label] = replacement
-        progress.set_step_outputs(invocation_step, outputs)
+        progress.record_subworkflow_delays(subworkflow_invoker.progress)
+        progress.set_step_outputs(invocation_step, subworkflow_step_outputs(step, subworkflow_invoker.progress))
         return None
 
     def get_runtime_state(self):
@@ -1479,6 +1579,19 @@ class InputParameterModule(WorkflowModule):
     optional = default_optional
     default_value = default_default_value
 
+    def recover_state(self, state, **kwds):
+        super().recover_state(state, **kwds)
+        if kwds.get("from_tool_form", False):
+            return
+        # Decoding parses the default as the input's type. A default that parsing would change stays as saved,
+        # so it is reported by get_errors and exported unchanged.
+        saved_state = safe_loads(state)
+        if "default" in saved_state and numeric_default_changes_when_parsed(
+            saved_state["parameter_type"], saved_state["default"]
+        ):
+            specify_default = self.state.inputs["parameter_definition"]["optional"]["specify_default"]
+            specify_default["default"] = saved_state["default"]
+
     def populate_state_from_tool_form(
         self, incoming: ToolStateJobInstanceT, errors: ParameterValidationErrorsT
     ) -> dict[str, Any]:
@@ -1831,14 +1944,36 @@ class InputParameterModule(WorkflowModule):
             log.debug("Failed to generate options for text parameter, falling back to free text.", exc_info=True)
 
     def get_errors(self, **kwargs):
-        bounds, _ = split_numeric_bounds(self._parse_state_into_dict())
-        return self._inverted_bounds_error(bounds) if bounds else None
+        return self._definition_error(check_default_range=True)
+
+    def get_run_form_warning(self) -> str | None:
+        """The step error to show with the input on the run form.
+
+        The run form's number fields report a value outside the input's bounds themselves, so an out-of-range
+        default is left to them.
+        """
+        return self._definition_error(check_default_range=False)
+
+    def _definition_error(self, check_default_range: bool) -> str | None:
+        parameter_def = self._parse_state_into_dict()
+        bounds, _ = split_numeric_bounds(parameter_def)
+        if bounds and (inverted_bounds_error := self._inverted_bounds_error(bounds)):
+            return inverted_bounds_error
+        return self._default_error(parameter_def, check_range=check_default_range)
+
+    def _input_name(self) -> str:
+        return f"Workflow input '{self.label}'" if self.label else "A workflow input"
 
     def _inverted_bounds_error(self, bounds: NumericBounds) -> str | None:
         if not numeric_bounds_inverted(bounds):
             return None
-        input_name = f"Workflow input '{self.label}'" if self.label else "A workflow input"
-        return f"{input_name} has a minimum ({bounds['min']}) greater than its maximum ({bounds['max']})."
+        return f"{self._input_name()} has a minimum ({bounds['min']}) greater than its maximum ({bounds['max']})."
+
+    def _default_error(self, parameter_def: dict[str, Any], check_range: bool) -> str | None:
+        reason = numeric_default_error(parameter_def, check_range=check_range)
+        if reason is None:
+            return None
+        return f"{self._input_name()} has an invalid default value ({parameter_def['default']}): {reason}."
 
     def get_runtime_inputs(self, step, connections: Iterable[WorkflowStepConnection] | None = None):
         parameter_def = self._parse_state_into_dict()
@@ -1906,6 +2041,8 @@ class InputParameterModule(WorkflowModule):
         )
         input_source = get_input_source(input_source_dict, trusted=False)
         input = parameter_class(None, input_source)
+        if isinstance(input, SelectToolParameter):
+            input.default_to_first_option = False
         return dict(input=input)
 
     def get_runtime_state(self):
@@ -1940,7 +2077,8 @@ class InputParameterModule(WorkflowModule):
         input_param = self.get_runtime_inputs(self)["input"]
         # TODO: raise DelayedWorkflowEvaluation if replacement not ready ? Need test
         try:
-            if not isinstance(
+            is_unset_optional = input_value is NO_REPLACEMENT and input_param.optional
+            if not is_unset_optional and not isinstance(
                 input_value,
                 (
                     model.DatasetInstance,
@@ -2295,19 +2433,10 @@ class PickValueModule(WorkflowModule):
         state.inputs = {}
         return state
 
-    @staticmethod
-    def _is_null_or_skipped(value, step: WorkflowStep) -> bool:
-        """Check if a replacement value represents a skipped/null output."""
-        if value is NO_REPLACEMENT:
-            return True
-        if isinstance(value, model.HistoryDatasetAssociation):
-            return value.is_null_expression(read_value=lambda dataset: read_expression_json(dataset, step=step))
-        return False
-
     def _pick_from_replacements(self, trans: "ProvidesHistoryContext", invocation_step, mode, replacements):
         """Apply pick logic to a list of replacement values. Returns the picked output."""
         step = invocation_step.workflow_step
-        non_null = [r for r in replacements if not self._is_null_or_skipped(r, step)]
+        non_null = [r for r in replacements if not is_null_or_skipped(r, step)]
 
         if mode == "first_non_null":
             if not non_null:
@@ -2387,7 +2516,7 @@ class PickValueModule(WorkflowModule):
             if (
                 stops_at_first_value
                 and isinstance(replacement, model.HistoryDatasetAssociation)
-                and not self._is_null_or_skipped(replacement, step)
+                and not is_null_or_skipped(replacement, step)
             ):
                 return
 
@@ -2521,7 +2650,7 @@ class PickValueModule(WorkflowModule):
         Uses execute_on_mapped_over which operates on step_outputs dict
         rather than requiring a Job object. Skipped outputs are left untouched.
         """
-        if self._is_null_or_skipped(output, step):
+        if is_null_or_skipped(output, step):
             return
         step_outputs = {"output": output}
         step_inputs: dict[str, Any] = {}
@@ -2625,17 +2754,18 @@ def _capture_workflow_tool_request_state(
         # job). Mapped inputs are overwritten by the converter from
         # collection_info, so their resolved value is irrelevant - null them
         # before projection so a parent collection sitting at a data parameter
-        # does not trip state serialization.
+        # does not trip state serialization. collection_info names them by
+        # their flat path, so look them up by path at any depth.
         resolved_state, _, _ = resolve_execution_state(None)
-        template_inputs = resolved_state.inputs
-        for input_name in mapped_inputs:
-            if input_name in template_inputs:
-                template_inputs[input_name] = None
+        template_inputs = visit_input_values_with_path(
+            parameter_bundle,
+            JobInternalToolState(resolved_state.inputs),
+            lambda parameter, value, path: None if path in mapped_inputs else VISITOR_NO_REPLACEMENT,
+        )
         # to_decoded_json maps resolved model objects -> {src, id} (the same
         # projection expand_meta_parameters_async uses to build job_internal);
         # params_to_json_internal would emit the legacy value_to_basic shape.
         template_json = to_decoded_json(template_inputs)
-        template_json.pop("__when_value__", None)
         request_internal = from_workflow_execution_state(template_json, mapped_inputs, parameter_bundle)
         validated_template = RequestInternalDereferencedToolState(request_internal.input_state)
         validated_template.validate(parameter_bundle, f"{tool.id} (request internal model)")
@@ -2643,12 +2773,16 @@ def _capture_workflow_tool_request_state(
         # Per-job leg, in lockstep with the workflow's own param_combinations
         # (zipped by position in execute.py); no re-expansion.
         validated_combinations = []
+        # The model depends only on the tool and can take a second to build, so build it once for all jobs.
+        job_internal_model = JobInternalToolState.lazy_parameter_model_for(
+            parameter_bundle, name=f"{tool.id} (job internal model)"
+        )
         for param_combination in param_combinations:
-            job_json = to_decoded_json(param_combination)
+            job_json = without_repeat_indexes(to_decoded_json(param_combination))
             job_json.pop("__when_value__", None)
             job_json = fill_static_defaults(job_json, parameter_bundle, tool.profile)
             job_internal = JobInternalToolState(job_json)
-            job_internal.validate(parameter_bundle, f"{tool.id} (job internal model)")
+            validate_against_model(job_internal_model(), job_internal.input_state)
             validated_combinations.append(job_internal)
         request_state = WorkflowToolRequestState.VALIDATED
     except SkipWorkflowStepEvaluation:
@@ -3412,6 +3546,12 @@ class ToolModule(WorkflowModule):
                 replacement: StepInputReplacement = NO_REPLACEMENT
                 if iteration_elements and prefixed_name in iteration_elements:
                     replacement = iteration_elements[prefixed_name]
+                    if isinstance(replacement, model.DatasetCollectionElement) and replacement.element_object is None:
+                        # The job that should have created this element filtered the output out.
+                        # Fail before any job of this step is created.
+                        raise FailWorkflowEvaluation(
+                            why=_missing_element_failure(step, prefixed_name, replacement.element_identifier)
+                        )
                     # When mapping flat collections over paired_or_unpaired via
                     # single_datasets, wrap each element in an adapter so the
                     # tool sees a paired_or_unpaired collection.

@@ -9,6 +9,7 @@ import logging
 import sys
 from typing import Any
 
+from galaxy.exceptions import ConfigDoesNotAllowException
 from galaxy.managers import base
 from galaxy.managers.context import ProvidesUserContext
 from galaxy.managers.markdown_util import weasyprint_available
@@ -17,6 +18,17 @@ from galaxy.short_term_storage import effective_storage_duration
 from galaxy.structured_app import StructuredApp
 
 log = logging.getLogger(__name__)
+
+
+def llm_api_configured(config) -> bool:
+    """Whether an LLM backend is configured, i.e. whether AI features can be used."""
+    return bool(config.ai_api_key or config.ai_api_base_url or getattr(config, "inference_services", None))
+
+
+def ensure_llm_api_configured(config) -> None:
+    """Refuse an AI request with a 403 when no LLM backend is configured."""
+    if not llm_api_configured(config):
+        raise ConfigDoesNotAllowException("AI features are not configured on this Galaxy server.")
 
 
 def _get_registry_type(config) -> str:
@@ -206,6 +218,12 @@ class ConfigSerializer(base.ModelSerializer):
             "server_starttime": lambda item, key, **context: self.app.server_starttime,
             "mailing_join_addr": _defaults_to("galaxy-announce-join@bx.psu.edu"),  # should this be the schema default?
             "server_mail_configured": lambda item, key, **context: bool(item.smtp_server),
+            "enable_user_error_reports": lambda item, key, **context: (
+                self.app.error_reports.default_error_plugin.can_submit_user_reports()
+            ),
+            "enable_user_invocation_error_reports": lambda item, key, **context: (
+                self.app.error_reports.default_error_plugin.can_submit_user_invocation_reports()
+            ),
             "registration_warning_message": _use_config,
             "welcome_url": _use_config,
             "show_welcome_with_login": _defaults_to(True),  # schema default is False
@@ -255,9 +273,7 @@ class ConfigSerializer(base.ModelSerializer):
             "help_forum_api_url": _use_config,
             "enable_help_forum_tool_panel_integration": _use_config,
             "enable_tool_installation_request_form": _use_config,
-            "llm_api_configured": lambda item, key, **context: bool(
-                item.ai_api_key or item.ai_api_base_url or getattr(item, "inference_services", None)
-            ),
+            "llm_api_configured": lambda item, key, **context: llm_api_configured(item),
             "llm_registry_type": lambda item, key, **context: _get_registry_type(item),
             "install_tool_dependencies": _use_config,
             "install_repository_dependencies": _use_config,

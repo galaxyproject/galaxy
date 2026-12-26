@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { faArrowLeft, faEdit, faEye, faHistory, faPen, faSave, faSpinner } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
-import { BBadge } from "bootstrap-vue";
 import { storeToRefs } from "pinia";
 import { computed, ref } from "vue";
 
@@ -11,6 +10,7 @@ import { usePageEditorStore } from "@/stores/pageEditorStore.js";
 import GButton from "../BaseComponents/GButton.vue";
 import GButtonGroup from "../BaseComponents/GButtonGroup.vue";
 import RenameModal from "../Common/RenameModal.vue";
+import GBadge from "@/components/BaseComponents/GBadge.vue";
 import ChangesIndicator from "@/components/Common/ChangesIndicator.vue";
 
 const props = defineProps<{
@@ -105,13 +105,9 @@ function handleTitleChange(newTitle: string): Promise<void> {
                 @click="pageEditorStore.toggleRevisions">
                 <FontAwesomeIcon :icon="faHistory" />
                 Revisions
-                <BBadge
-                    v-if="revisionCount > 0"
-                    variant="light"
-                    style="top: 0"
-                    data-description="page revision count badge">
+                <GBadge v-if="revisionCount > 0" variant="light" data-description="page revision count badge">
                     {{ revisionCount }}
-                </BBadge>
+                </GBadge>
             </GButton>
 
             <GButtonGroup data-description="revision view mode toggle">

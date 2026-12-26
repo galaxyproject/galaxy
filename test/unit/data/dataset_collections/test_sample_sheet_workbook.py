@@ -312,6 +312,56 @@ class TestWorkbookParsing:
         assert result.rows[1]["treatment"] == "treatment2"
         assert result.rows[1]["is control?"] is True
 
+    def test_parse_paired_tsv_longer_than_sniff_sample(self):
+        header = [
+            "URI 1 (forward)",
+            "URI 2 (reverse)",
+            "Element identifier",
+            "replicate number",
+            "treatment",
+            "is control?",
+        ]
+        rows = [
+            [
+                f"https://ftp.sra.ebi.ac.uk/vol1/fastq/SRR123/00{i}/SRR12345{i:02d}/SRR12345{i:02d}_1.fastq.gz",
+                f"https://ftp.sra.ebi.ac.uk/vol1/fastq/SRR123/00{i}/SRR12345{i:02d}/SRR12345{i:02d}_2.fastq.gz",
+                f"SRR12345{i:02d}",
+                str(i),
+                "treatment1",
+                "false",
+            ]
+            for i in range(1, 21)
+        ]
+        tsv = "\n".join("\t".join(row) for row in [header, *rows])
+        assert len(tsv) > 1024
+        parse_payload = ParseWorkbook(
+            collection_type="sample_sheet:paired",
+            column_definitions=TEST_COLUMN_DEFINITIONS_1,
+            content=base64.b64encode(tsv.encode("utf-8")).decode("utf-8"),
+        )
+        result = parse_workbook(parse_payload)
+        assert len(result.rows) == 20
+        assert result.rows[19]["url_1"] == rows[19][1]
+        assert result.rows[19]["list_identifiers"] == "SRR1234520"
+        assert result.rows[19]["replicate number"] == 20
+
+    def test_parse_extra_columns_after_unrecognized_column(self):
+        tsv = "\n".join(
+            [
+                "URI\tElement identifier\treplicate number\ttreatment\tis control?\tNotes\tdbkey",
+                "https://example.org/s1.fastq.gz\ts1\t1\ttreatment1\tfalse\tlow coverage\thg38",
+            ]
+        )
+        parse_payload = ParseWorkbook(
+            collection_type="sample_sheet",
+            column_definitions=TEST_COLUMN_DEFINITIONS_1,
+            content=base64.b64encode(tsv.encode("utf-8")).decode("utf-8"),
+        )
+        result = parse_workbook(parse_payload)
+        assert [column.type for column in result.extra_columns] == ["dbkey"]
+        assert result.rows[0]["dbkey"] == "hg38"
+        assert result.rows[0]["is control?"] is False
+
     def test_parse_from_collection(self):
         content_base64 = _unittest_file_to_base64("filled_in_workbook_from_collection.xlsx")
         collection = _make_collection("list", ["sample1"])
@@ -323,6 +373,31 @@ class TestWorkbookParsing:
         result = parse_workbook_for_collection(parse_payload)
         rows = result.rows
         assert rows
+
+    def test_parse_tsv_with_quoted_text_in_last_column(self):
+        column_definitions = [{"name": "notes", "type": "string", "optional": True}]
+        tsv = 'URI\tElement identifier\tnotes\nhttps://example.org/a.fq\ta\tsay "hi"\nhttps://example.org/b.fq\tb\tok\n'
+        parse_payload = ParseWorkbook(
+            collection_type="sample_sheet",
+            column_definitions=column_definitions,
+            content=base64.b64encode(tsv.encode("utf-8")).decode("utf-8"),
+        )
+        result = parse_workbook(parse_payload)
+        assert result.rows == [
+            {"url": "https://example.org/a.fq", "list_identifiers": "a", "notes": 'say "hi"'},
+            {"url": "https://example.org/b.fq", "list_identifiers": "b", "notes": "ok"},
+        ]
+
+    def test_parse_semicolon_csv(self):
+        column_definitions = [{"name": "notes", "type": "string", "optional": True}]
+        csv = "URI;Element identifier;notes\nhttps://example.org/a.fq;a;first\nhttps://example.org/b.fq;b;second\n"
+        parse_payload = ParseWorkbook(
+            collection_type="sample_sheet",
+            column_definitions=column_definitions,
+            content=base64.b64encode(csv.encode("utf-8")).decode("utf-8"),
+        )
+        result = parse_workbook(parse_payload)
+        assert [row["notes"] for row in result.rows] == ["first", "second"]
 
 
 class TestListToSampleSheetCollectionType:

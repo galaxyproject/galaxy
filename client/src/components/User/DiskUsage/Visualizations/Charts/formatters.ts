@@ -1,11 +1,11 @@
-import * as vega from "vega";
+import { expressionFunction } from "vega";
 
 import { bytesToString } from "@/utils/utils";
 
 import type { DataValuePoint } from ".";
 
 // Register bytesToString as a Vega expression function so axis labels can use it
-(vega as any).expressionFunction("bytesToString", (value: number) => bytesToString(value));
+expressionFunction("bytesToString", (value: number) => bytesToString(value));
 
 export function bytesLabelFormatter(dataPoint?: DataValuePoint | null): string {
     return dataPoint ? `${dataPoint.label}: ${bytesToString(dataPoint.value)}` : "No data";

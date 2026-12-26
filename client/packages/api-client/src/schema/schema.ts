@@ -3208,6 +3208,27 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/histories/{history_id}/resume_paused_jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Resume the paused jobs of a history.
+         * @description Resumes the paused jobs of the history, for example the ones paused because the user was over their
+         *     quota, and the jobs waiting on their outputs. A job that still can't run is paused again.
+         */
+        put: operations["resume_paused_jobs_api_histories__history_id__resume_paused_jobs_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/histories/{history_id}/share_with_users": {
         parameters: {
             query?: never;
@@ -3464,7 +3485,9 @@ export interface paths {
          *
          *     Returns None if the invocation has not completed yet.
          *     Completion occurs when all jobs have reached terminal states
-         *     (ok, error, deleted, skipped, paused, stopped).
+         *     (ok, error, deleted, skipped, paused, stopped). Invocations that
+         *     requested on_complete actions also complete when they fail or are
+         *     cancelled, once the jobs already created have reached terminal states.
          */
         get: operations["show_invocation_completion_api_invocations__invocation_id__completion_get"];
         put?: never;
@@ -5796,6 +5819,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/tools/entries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Return the flat tool listing entries of the given tool ids.
+         * @description Entries have the shape of `GET /api/tools?in_panel=false`. Ids of tools that are not installed or that the user cannot see are left out. A client that loads the listing with `latest_only=true` uses this to add the older tool versions that favorites or recently used tools refer to.
+         */
+        get: operations["tools__entries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/tools/fetch": {
         parameters: {
             query?: never;
@@ -5861,6 +5904,26 @@ export interface paths {
          * @description **Warning**: This API is unstable and may change without notice.
          */
         post: operations["tools__outputs_preview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/tools/{tool_id}/help_image": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get an image referenced by a tool's help
+         * @description Return an image shipped with a tool that its help references by a relative path.
+         */
+        get: operations["get_help_image_api_tools__tool_id__help_image_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -8819,6 +8882,8 @@ export interface components {
              * @default true
              */
             all_datasets: unknown;
+            /** Annotation */
+            annotation?: unknown;
             /** Archive File */
             archive_file?: unknown;
             /** Archive Source */
@@ -11186,6 +11251,11 @@ export interface components {
              */
             nice_size?: string | null;
             /**
+             * Paused Jobs Count
+             * @description The number of paused jobs in this history, including those with only hidden outputs.
+             */
+            paused_jobs_count?: number | null;
+            /**
              * Preferred Object Store ID
              * @description The ID of the object store that should be used to store new datasets in this history.
              */
@@ -11429,6 +11499,11 @@ export interface components {
              * @description The total size of the contents of this history in a human-readable format.
              */
             nice_size?: string | null;
+            /**
+             * Paused Jobs Count
+             * @description The number of paused jobs in this history, including those with only hidden outputs.
+             */
+            paused_jobs_count?: number | null;
             /**
              * Preferred Object Store ID
              * @description The ID of the object store that should be used to store new datasets in this history.
@@ -14215,7 +14290,8 @@ export interface components {
                 | "gitlab"
                 | "arc"
                 | "nomad"
-                | "dspace";
+                | "dspace"
+                | "figshare";
             /** Variables */
             variables?:
                 | (
@@ -15744,6 +15820,11 @@ export interface components {
          */
         HDCACustom: {
             /**
+             * Annotation
+             * @description An annotation to provide details or to help understand the purpose and usage of this item.
+             */
+            annotation?: string | null;
+            /**
              * Dataset Collection ID
              * @example 0123456789ABCDEF
              */
@@ -15915,6 +15996,11 @@ export interface components {
          * @description History Dataset Collection Association detailed information.
          */
         HDCADetailed: {
+            /**
+             * Annotation
+             * @description An annotation to provide details or to help understand the purpose and usage of this item.
+             */
+            annotation?: string | null;
             /**
              * Dataset Collection ID
              * @example 0123456789ABCDEF
@@ -18817,7 +18903,7 @@ export interface components {
             no_add_to_history: boolean | null;
             /**
              * On Complete Actions
-             * @description List of actions to execute when the workflow invocation completes. Each action is an object with the action name as key and configuration as value. Available actions: 'send_notification' (notify user, no config required), 'export_to_file_source' (export results, requires target_uri). Example: [{'send_notification': {}}, {'export_to_file_source': {'target_uri': 'gxfiles://my_storage/exports/', 'format': 'rocrate.zip'}}]
+             * @description List of actions to execute when the workflow invocation completes, fails or is cancelled, once the jobs it created have finished. Each action is an object with the action name as key and configuration as value. Available actions: 'send_notification' (notify user, no config required), 'export_to_file_source' (export results, requires target_uri). Example: [{'send_notification': {}}, {'export_to_file_source': {'target_uri': 'gxfiles://my_storage/exports/', 'format': 'rocrate.zip'}}]
              */
             on_complete?:
                 | {
@@ -19349,8 +19435,8 @@ export interface components {
              */
             value?:
                 | (components["schemas"]["EncodedJobParameterHistoryItem"] | null)[]
-                | number
                 | boolean
+                | number
                 | string
                 | null;
         };
@@ -28206,7 +28292,8 @@ export interface components {
                 | "gitlab"
                 | "arc"
                 | "nomad"
-                | "dspace";
+                | "dspace"
+                | "figshare";
             /** Uri Root */
             uri_root: string;
             /**
@@ -29700,10 +29787,22 @@ export interface components {
              */
             completion_time: string;
             /**
+             * Hook Errors
+             * @description The last error of each completion hook that has not run, by hook name. Only shown to the invocation's owner and to admins.
+             */
+            hook_errors?: {
+                [key: string]: string;
+            };
+            /**
              * Hooks Executed
-             * @description List of completion hook names that have been executed.
+             * @description Completion hooks that ran, or that did not apply to the invocation, such as an export of a failed or cancelled invocation.
              */
             hooks_executed?: string[];
+            /**
+             * Hooks Failed
+             * @description Completion hooks that will not be run again, after an error that retrying cannot fix or after the last attempt.
+             */
+            hooks_failed?: string[];
             /**
              * Job State Summary
              * @description Summary of job states, mapping state names to counts.
@@ -44774,6 +44873,48 @@ export interface operations {
             };
         };
     };
+    resume_paused_jobs_api_histories__history_id__resume_paused_jobs_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The user ID that will be used to effectively make this API call. Only admins and designated users can make API calls on behalf of other users. */
+                "run-as"?: string | null;
+            };
+            path: {
+                /** @description The encoded database identifier of the History. */
+                history_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Request Error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExceptionModel"];
+                };
+            };
+            /** @description Server Error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExceptionModel"];
+                };
+            };
+        };
+    };
     share_with_users_api_histories__history_id__share_with_users_put: {
         parameters: {
             query?: never;
@@ -45347,6 +45488,12 @@ export interface operations {
                 include_nested_invocations?: boolean;
                 /** @description Return only invocations matching every term. `workflow:<name>` and `history:<name>` match the name of the invocation's workflow or history, as a substring or, when the name is quoted, exactly. Text without a key matches the workflow name. `workflow_id:<id>` and `history_id:<id>` can repeat, and match any of the given ids. At most 10 keyed or quoted terms are used. */
                 search?: string | null;
+                /** @description Return only invocations created on or after this date or time (e.g. '2014-01-01'). A date without a time means 00:00 UTC on that day. */
+                date_range_min?: string | null;
+                /** @description Return only invocations created on or before this date or time (e.g. '2014-01-31T23:59:59'). A date without a time means 00:00 UTC on that day, so the rest of that day is left out. */
+                date_range_max?: string | null;
+                /** @description Return only invocations in one of these states. Repeat the parameter for several states. With `include_terminal=false`, only the non-terminal states given here can match. */
+                state?: components["schemas"]["InvocationState"][] | null;
             };
             header?: {
                 /** @description The user ID that will be used to effectively make this API call. Only admins and designated users can make API calls on behalf of other users. */
@@ -52683,6 +52830,52 @@ export interface operations {
             };
         };
     };
+    tools__entries: {
+        parameters: {
+            query?: {
+                /** @description Full ids of the tools to return, including the version of tool shed tools. */
+                tool_ids?: string[] | null;
+            };
+            header?: {
+                /** @description The user ID that will be used to effectively make this API call. Only admins and designated users can make API calls on behalf of other users. */
+                "run-as"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    }[];
+                };
+            };
+            /** @description Request Error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExceptionModel"];
+                };
+            };
+            /** @description Server Error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExceptionModel"];
+                };
+            };
+        };
+    };
     fetch_form_api_tools_fetch_post: {
         parameters: {
             query?: never;
@@ -52845,6 +53038,68 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ToolOutputsPreview"];
                 };
+            };
+            /** @description Request Error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExceptionModel"];
+                };
+            };
+            /** @description Server Error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExceptionModel"];
+                };
+            };
+        };
+    };
+    get_help_image_api_tools__tool_id__help_image_get: {
+        parameters: {
+            query: {
+                /** @description Path relative to the tool's directory. A path outside `static/images/` is looked up there first. */
+                path: string;
+                /** @description The tool version. */
+                tool_version?: string | null;
+            };
+            header?: {
+                /** @description The user ID that will be used to effectively make this API call. Only admins and designated users can make API calls on behalf of other users. */
+                "run-as"?: string | null;
+            };
+            path: {
+                tool_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The image file */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/*": unknown;
+                };
+            };
+            /** @description The image has not been modified since the last request */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The tool or the image wasn't found, or the file isn't a servable image */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Request Error */
             "4XX": {
@@ -57115,6 +57370,12 @@ export interface operations {
                 view?: string | null;
                 /** @description Include details for individual invocation steps and populate a steps attribute in the resulting dictionary. */
                 step_details?: boolean;
+                /** @description Return only invocations created on or after this date or time (e.g. '2014-01-01'). A date without a time means 00:00 UTC on that day. */
+                date_range_min?: string | null;
+                /** @description Return only invocations created on or before this date or time (e.g. '2014-01-31T23:59:59'). A date without a time means 00:00 UTC on that day, so the rest of that day is left out. */
+                date_range_max?: string | null;
+                /** @description Return only invocations in one of these states. Repeat the parameter for several states. With `include_terminal=false`, only the non-terminal states given here can match. */
+                state?: components["schemas"]["InvocationState"][] | null;
             };
             header?: {
                 /** @description The user ID that will be used to effectively make this API call. Only admins and designated users can make API calls on behalf of other users. */
@@ -58265,6 +58526,12 @@ export interface operations {
                 view?: string | null;
                 /** @description Include details for individual invocation steps and populate a steps attribute in the resulting dictionary. */
                 step_details?: boolean;
+                /** @description Return only invocations created on or after this date or time (e.g. '2014-01-01'). A date without a time means 00:00 UTC on that day. */
+                date_range_min?: string | null;
+                /** @description Return only invocations created on or before this date or time (e.g. '2014-01-31T23:59:59'). A date without a time means 00:00 UTC on that day, so the rest of that day is left out. */
+                date_range_max?: string | null;
+                /** @description Return only invocations in one of these states. Repeat the parameter for several states. With `include_terminal=false`, only the non-terminal states given here can match. */
+                state?: components["schemas"]["InvocationState"][] | null;
             };
             header?: {
                 /** @description The user ID that will be used to effectively make this API call. Only admins and designated users can make API calls on behalf of other users. */

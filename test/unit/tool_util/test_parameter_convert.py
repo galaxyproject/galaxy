@@ -3,6 +3,8 @@ from typing import (
     Any,
 )
 
+import pytest
+
 from galaxy.tool_util.parameters import (
     DataRequestCollectionUri,
     DataRequestInternalHda,
@@ -12,11 +14,13 @@ from galaxy.tool_util.parameters import (
     dereference,
     encode,
     fill_static_defaults,
+    from_workflow_execution_state,
     input_models_for_tool_source,
     landing_decode,
     landing_encode,
     LandingRequestInternalToolState,
     LandingRequestToolState,
+    MappedCollectionInput,
     RelaxedRequestToolState,
     RequestInternalDereferencedToolState,
     RequestInternalToolState,
@@ -338,6 +342,56 @@ def test_dereference_conditional_url_default():
             "data_parameter": {"src": "hda", "id": EXAMPLE_ID_1},
         }
     }
+
+
+MAPPED_HDCA = MappedCollectionInput(src="hdca", id=EXAMPLE_ID_1)
+MAPPED_HDCA_BATCH = {"__class__": "Batch", "values": [{"src": "hdca", "id": EXAMPLE_ID_1}], "linked": True}
+
+
+@pytest.mark.parametrize(
+    "tool_path, mapped_path, resolved_state, expected_state",
+    [
+        pytest.param(
+            "top_level_data",
+            "library|f1",
+            {"library": {"type": "no", "f1": None, "f2": "text"}},
+            {"library": {"type": "no", "f1": MAPPED_HDCA_BATCH, "f2": "text"}},
+            id="conditional",
+        ),
+        pytest.param(
+            "parameters/gx_section_data",
+            "parameter|data_parameter",
+            {"parameter": {"data_parameter": None}},
+            {"parameter": {"data_parameter": MAPPED_HDCA_BATCH}},
+            id="section",
+        ),
+        pytest.param(
+            "parameters/gx_repeat_data",
+            "parameter_0|data_parameter",
+            {"parameter": [{"data_parameter": None}]},
+            {"parameter": [{"data_parameter": MAPPED_HDCA_BATCH}]},
+            id="repeat",
+        ),
+    ],
+)
+def test_from_workflow_execution_state_wraps_nested_mapped_input_in_batch(
+    tool_path, mapped_path, resolved_state, expected_state
+):
+    bundle = input_models_for_tool_source(tool_source_for(tool_path))
+
+    request_internal = from_workflow_execution_state(resolved_state, {mapped_path: MAPPED_HDCA}, bundle)
+
+    assert request_internal.input_state == expected_state
+
+
+def test_from_workflow_execution_state_keeps_nested_input_named_like_a_mapped_one():
+    # A mapped top-level "f1" says nothing about the conditional's "library|f1".
+    bundle = input_models_for_tool_source(tool_source_for("top_level_data"))
+    resolved_state = {"library": {"type": "no", "f1": {"src": "hda", "id": EXAMPLE_ID_2}, "f2": "text"}}
+
+    request_internal = from_workflow_execution_state(resolved_state, {"f1": MAPPED_HDCA}, bundle)
+
+    assert request_internal.input_state == resolved_state
 
 
 def test_fill_defaults():

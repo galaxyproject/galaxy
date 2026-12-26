@@ -507,6 +507,8 @@ def test_failure_without_runner_state_has_no_message(full_status):
         JobState.runner_states.NODE_FAILURE,
         JobState.runner_states.PREEMPTED,
         JobState.runner_states.CANCELLED,
+        JobState.runner_states.INPUT_STAGING_FAILED,
+        JobState.runner_states.OUTPUT_STAGING_FAILED,
     ],
 )
 def test_failure_with_runner_state_is_classified(runner_state):
@@ -551,6 +553,14 @@ def test_failed_job_is_failed_with_the_remote_message_and_full_status():
     assert job_state.runner_state == JobState.runner_states.MEMORY_LIMIT_REACHED
     assert _fail_message(runner) == RUNNER_STATE_DEFINITIONS[JobState.runner_states.MEMORY_LIMIT_REACHED].fail_message
     assert runner.fail_job.call_args.kwargs["full_status"] == full_status
+
+
+@pytest.mark.parametrize("runner_state", ["input_staging_failed", "output_staging_failed"])
+def test_staging_failure_is_failed_with_the_registered_message(runner_state):
+    job_state = _failing_job_state()
+    runner = _update(job_state, "failed", {"status": "failed", "runner_state": runner_state})
+    assert job_state.runner_state == runner_state
+    assert _fail_message(runner) == RUNNER_STATE_DEFINITIONS[runner_state].fail_message
 
 
 def test_failed_job_without_runner_state_keeps_generic_message():
@@ -784,6 +794,37 @@ def test_failed_job_without_a_job_directory_fails_without_staging(tmp_path, monk
     assert runner.work_queue.empty()
     assert staged == []
     assert job_state.job_wrapper.fail.call_args.args == (FAILED_REMOTE_ERROR,)
+
+
+def test_interactive_tool_at_walltime_without_job_files_is_failed(tmp_path, monkeypatch):
+    runner, job_state, _ = _staged_failure(tmp_path, monkeypatch)
+    job_state.job_wrapper.tool.produces_entry_points = True
+    # What Pulsar's Kubernetes client reports for a job that exceeded its deadline.
+    full_status = {"complete": "true", "status": "failed", "runner_state": JobState.runner_states.WALLTIME_REACHED}
+    PulsarJobRunner._update_job_state_for_status(runner, job_state, "failed", full_status=full_status)
+    assert runner.work_queue.empty()
+    message = RUNNER_STATE_DEFINITIONS[JobState.runner_states.WALLTIME_REACHED].fail_message
+    assert job_state.job_wrapper.fail.call_args.args == (message,)
+
+
+def test_error_finishing_interactive_tool_at_walltime_is_not_a_walltime_failure(tmp_path, monkeypatch):
+    runner, staged_job_state, _ = _staged_failure(tmp_path, monkeypatch)
+    job_wrapper = staged_job_state.job_wrapper
+    job_wrapper.tool.produces_entry_points = True
+    job_state = AsynchronousJobState(job_wrapper, MagicMock(), files_dir=str(tmp_path), job_id="1")
+    full_status = {**FAILED_JOB_FULL_STATUS, "runner_state": JobState.runner_states.WALLTIME_REACHED}
+    PulsarJobRunner._update_job_state_for_status(runner, job_state, "failed", full_status=full_status)
+    assert job_wrapper.change_state.call_args.args == (model.Job.states.STOPPED,)
+
+    offered_runner_states = []
+    runner.app = None
+    runner.runner_state_handlers = {
+        "failure": [lambda app, runner, state: offered_runner_states.append(state.runner_state)]
+    }
+    runner.get_client_from_state = MagicMock(side_effect=OSError("Pulsar went away"))
+    _run_queued(runner)
+    assert offered_runner_states == [None]
+    job_wrapper.fail.assert_called_once()
 
 
 def test_lost_job_fails_without_staging(tmp_path, monkeypatch):

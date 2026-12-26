@@ -207,7 +207,7 @@ def parse_workbook(payload: ParseWorkbook) -> ParsedWorkbook:
     parse_log.extend(parse_format_messages(workbook))
     extra_columns, inferred_columns_log = _read_extra_column_headers(workbook, payload)
     parse_log.extend(inferred_columns_log)
-    rows = _load_row_data(workbook, payload, extra_columns)
+    rows = _load_row_data(workbook, payload, inferred_columns_log)
     if not workbook.typed:
         _normalize_rows(rows, payload)
     return ParsedWorkbook(
@@ -563,23 +563,27 @@ def _add_validation(column: str, data_validation: DataValidation, worksheet: Wor
 
 
 def _load_row_data(
-    workbook: ReadOnlyWorkbook, payload: AnyParseWorkbook, extra_columns: list[HeaderColumn]
+    workbook: ReadOnlyWorkbook, payload: AnyParseWorkbook, extra_columns: list[InferredColumnMapping]
 ) -> ParsedRows:
     rows: ParsedRows = []
 
     the_prefix_columns = prefix_columns(payload)
     column_names = [c.name for c in the_prefix_columns] + [c.name for c in payload.column_definitions]
-    if extra_columns:
-        column_names += [c.name for c in extra_columns]
-    columns_to_read = len(column_names)
+    # Extra columns keep their own position, so a column with an unrecognized title
+    # between them is skipped instead of shifting the values of the columns after it.
+    column_names_by_index = dict(enumerate(column_names))
+    for extra_column in extra_columns:
+        column_names_by_index[extra_column.column_index] = extra_column.parsed_column.name
+    columns_to_read = max(column_names_by_index) + 1
     for row_index, row in enumerate(workbook.iter_rows(columns_to_read)):
         if row_index == 0:  # skip column headers
             continue
         if not row[0]:
             break
         parsed_row: ParsedRow = {}
-        for value, column_name in zip(row, column_names):
-            parsed_row[column_name] = value
+        for column_index, column_name in column_names_by_index.items():
+            if column_index < len(row):
+                parsed_row[column_name] = row[column_index]
         rows.append(parsed_row)
     return rows
 

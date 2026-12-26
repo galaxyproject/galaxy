@@ -1,3 +1,4 @@
+import { faBan } from "@fortawesome/free-solid-svg-icons";
 import { createTestingPinia } from "@pinia/testing";
 import { getLocalVue } from "@tests/vitest/helpers";
 import { mount } from "@vue/test-utils";
@@ -469,6 +470,38 @@ describe("GCard", () => {
         expect(wrapper.find("#g-card-badge-named-card").attributes("aria-label")).toBe("Filter by owner jdoe");
         expect(wrapper.find("#g-card-badge-plain-card").attributes("aria-label")).toBeUndefined();
     });
+
+    it.each(["titleBadges", "badges"])("gives an icon-only %s badge its title as hidden text", (prop) => {
+        const wrapper = mountCard({
+            [prop]: [
+                { id: "gone", label: "", title: "Permanently deleted", icon: faBan, variant: "warning" },
+                { id: "named", label: "", title: "Deleted", ariaLabel: "Deleted history", icon: faBan },
+                { id: "text", label: "3 items", title: "Amount of items" },
+            ],
+        });
+
+        const text = (id: string) => wrapper.find(`#g-card-badge-${id}-card`).text().replace(/\s+/g, " ");
+        // The pill reads as "Warning: Permanently deleted", not as the tone alone.
+        expect(text("gone")).toBe("Warning: Permanently deleted");
+        expect(wrapper.find("#g-card-badge-named-card .sr-only").exists()).toBe(false);
+        expect(wrapper.find("#g-card-badge-text-card .sr-only").exists()).toBe(false);
+    });
+
+    it.each(["titleBadges", "badges"])(
+        "draws the status icon of a warning in %s only when it has no icon of its own",
+        (prop) => {
+            const wrapper = mountCard({
+                [prop]: [
+                    { id: "plain", label: "Plain", title: "Plain", variant: "warning" },
+                    { id: "iconed", label: "Iconed", title: "Iconed", variant: "warning", icon: faBan },
+                ],
+            });
+
+            // One icon each: the plain badge's is the status icon, the other's is its own with no status icon beside it.
+            expect(wrapper.find("#g-card-badge-plain-card").findAll("font-awesome-icon-stub")).toHaveLength(1);
+            expect(wrapper.find("#g-card-badge-iconed-card").findAll("font-awesome-icon-stub")).toHaveLength(1);
+        },
+    );
 
     it.each(["titleBadges", "badges"])("leaves Enter alone on link %s so they still navigate", (prop) => {
         const wrapper = mountCard({

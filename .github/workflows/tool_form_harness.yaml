@@ -62,6 +62,8 @@ jobs:
       || github.ref_name == 'dev'
       || startsWith(github.ref_name, 'release_')
     uses: $/.github/workflows/_build_client.yaml
+    permissions:
+      contents: read
   test:
     if: >-
       github.event_name != 'push'
@@ -70,6 +72,8 @@ jobs:
       || startsWith(github.ref_name, 'release_')
     name: Test
     needs: [build-client]
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -94,7 +98,7 @@ jobs:
           path: 'galaxy root'
           persist-credentials: false
       - name: Install uv
-        uses: astral-sh/setup-uv@v10.4.0
+        uses: astral-sh/setup-uv@v10.4.2
         with:
           version-file: galaxy root/.tool-versions
           python-version: ${{ matrix.python-version }}
@@ -117,7 +121,7 @@ jobs:
           path: 'galaxy root/static'
       - name: Set up Node.js to rebuild the client
         if: steps.client-cache.outputs.cache-hit != 'true'
-        uses: actions/setup-node@v7.1.0
+        uses: actions/setup-node@v7.2.0
         with:
           node-version-file: 'galaxy root/client/.node_version'
       - name: Set up pnpm to rebuild the client
@@ -126,8 +130,10 @@ jobs:
         with:
           package_json_file: 'galaxy root/client/package.json'
       - name: Run tests
-        run: ./run_tests.sh -playwright lib/galaxy_test/selenium/test_tool_form_harness.py -- -n 3
+        run: ./run_tests.sh -playwright lib/galaxy_test/selenium/test_tool_form_harness.py -- -n "$XDIST_WORKERS"
         env:
+          # GitHub gives private repositories 2-vCPU runners (4 for public ones).
+          XDIST_WORKERS: ${{ github.event.repository.private && 2 || 3 }}
           # Coverage slows the tests down; collect it for pushes and scheduled runs only.
           GALAXY_TEST_COVERAGE: ${{ github.event_name != 'pull_request' && '1' || '' }}
         working-directory: 'galaxy root'

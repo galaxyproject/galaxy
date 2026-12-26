@@ -10,7 +10,6 @@ import {
     type IconDefinition,
 } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
-import { BBadge } from "bootstrap-vue";
 import { computed } from "vue";
 import { useRouter } from "vue-router";
 
@@ -19,6 +18,7 @@ import { useUserStore } from "@/stores/userStore";
 import { copy } from "@/utils/clipboard";
 import { isUrl } from "@/utils/url";
 
+import GBadge from "@/components/BaseComponents/GBadge.vue";
 import GButton from "@/components/BaseComponents/GButton.vue";
 import UtcDate from "@/components/UtcDate.vue";
 
@@ -27,7 +27,7 @@ interface BadgeData {
     url?: string;
     icon: IconDefinition;
     title?: string;
-    class?: Record<string, boolean>;
+    variant?: "outline-primary";
 }
 
 interface Props {
@@ -112,7 +112,7 @@ const creatorBadges = computed<BadgeData[] | undefined>(() => {
                     url,
                     icon: creator.class === "Organization" ? faBuilding : faUserEdit,
                     title: `${url ? "Click to view " : ""}${titleEnd}`,
-                    class: { "cursor-pointer": !!url, "outline-badge": !!url },
+                    variant: url ? ("outline-primary" as const) : undefined,
                 };
             })
             .filter((b) => !!b);
@@ -204,53 +204,51 @@ function getStepText(steps: number) {
             </small>
         </span>
 
-        <BBadge v-if="workflow.number_of_steps" pill class="mr-1 step-count">
+        <GBadge v-if="workflow.number_of_steps" pill class="mr-1">
             {{ getStepText(workflow.number_of_steps) }}
-        </BBadge>
+        </GBadge>
 
-        <BBadge
+        <GBadge
             v-if="shared && !publishedView"
             v-g-tooltip.hover
-            role="button"
-            tabindex="0"
-            class="outline-badge cursor-pointer mx-1"
+            button
+            class="mx-1"
+            variant="outline-primary"
             :aria-label="ownerFilterLabel"
             :title="`'${workflow.owner}' shared this workflow with you. Click to view all workflows shared with you by '${workflow.owner}'`"
-            @click="onViewMySharedByUser"
-            @keydown.enter.space.prevent="onViewMySharedByUser">
+            @click="onViewMySharedByUser">
             <FontAwesomeIcon :icon="faUsers" size="sm" fixed-width />
-            <span class="font-weight-bold"> {{ workflow.owner }} </span>
-        </BBadge>
+            {{ workflow.owner }}
+        </GBadge>
 
-        <BBadge
+        <GBadge
             v-if="publishedView && workflow.published"
             v-g-tooltip.hover
+            button
+            class="mx-1"
             data-description="published owner badge"
-            role="button"
-            tabindex="0"
-            class="outline-badge cursor-pointer mx-1"
+            variant="outline-primary"
             :aria-label="ownerFilterLabel"
             :title="publishedTitle"
-            @click="onViewUserPublished"
-            @keydown.enter.space.prevent="onViewUserPublished">
+            @click="onViewUserPublished">
             <FontAwesomeIcon :icon="faUser" size="sm" fixed-width />
-            <span class="font-weight-bold"> {{ workflow.owner }} </span>
-        </BBadge>
+            {{ workflow.owner }}
+        </GBadge>
 
         <template v-if="creatorBadges?.length">
-            <BBadge
+            <GBadge
                 v-for="creator in creatorBadges"
                 :key="creator.name"
                 v-g-tooltip.hover
                 data-description="external creator badge"
                 class="mx-1"
-                :class="creator.class"
-                :title="creator.title"
+                target="_blank"
                 :href="creator.url"
-                target="_blank">
+                :title="creator.title"
+                :variant="creator.variant">
                 <FontAwesomeIcon :icon="creator.icon" size="sm" fixed-width />
-                <span class="font-weight-bold"> {{ creator.name }} </span>
-            </BBadge>
+                {{ creator.name }}
+            </GBadge>
         </template>
     </div>
 </template>
@@ -261,11 +259,5 @@ function getStepText(steps: number) {
 .workflow-indicators {
     display: flex;
     align-items: center;
-}
-
-.step-count {
-    display: grid;
-    place-items: center;
-    height: 1rem;
 }
 </style>

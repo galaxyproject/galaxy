@@ -87,6 +87,9 @@ const hasGoToAll = computed(() => props.goToAllTitle && props.href);
         flex-grow: 1;
         overflow-y: auto;
         position: relative;
+        // Room for the 4px focus ring (2px offset + 2px outline) that overflow would clip at the panel edge
+        padding-inline: 0.25rem;
+        margin-inline: -0.25rem;
     }
 
     .activity-panel-footer {

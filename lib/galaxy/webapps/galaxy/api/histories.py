@@ -500,7 +500,11 @@ class FastAPIHistories:
         # and if the content type is explicitly JSON, we will use payload_as_json instead.
         # See https://github.com/tiangolo/fastapi/issues/990#issuecomment-639615888
         if payload_as_json:
-            payload = CreateHistoryPayload.model_validate(payload_as_json)
+            try:
+                payload = CreateHistoryPayload.model_validate(payload_as_json)
+            except ValidationError as e:
+                # Answered as a bad request, as the form payload's validation errors are.
+                raise RequestValidationError(e.errors())
         return self.service.create(trans, payload, serialization_params)
 
     @router.delete(
@@ -782,6 +786,21 @@ class FastAPIHistories:
         record to restore the history and its datasets as a new copy. See `/api/histories/from_store_async` for more information.
         """
         return self.service.restore_archived_history(trans, history_id, force)
+
+    @router.put(
+        "/api/histories/{history_id}/resume_paused_jobs",
+        summary="Resume the paused jobs of a history.",
+        status_code=status.HTTP_204_NO_CONTENT,
+    )
+    def resume_paused_jobs(
+        self,
+        history_id: HistoryIDPathParam,
+        trans: ProvidesHistoryContext = DependsOnTrans,
+    ) -> Response:
+        """Resumes the paused jobs of the history, for example the ones paused because the user was over their
+        quota, and the jobs waiting on their outputs. A job that still can't run is paused again."""
+        self.service.resume_paused_jobs(trans, history_id)
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     @router.get(
         "/api/histories/{history_id}/sharing",

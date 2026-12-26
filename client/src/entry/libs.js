@@ -15,10 +15,6 @@ import jQuery from "jquery";
 
 window.Buffer = Buffer;
 
-// Expose jQuery globally - this must happen before jquery-migrate loads
+// Expose jQuery globally for plugins that expect window.$ and window.jQuery
 window.$ = jQuery;
 window.jQuery = jQuery;
-
-// jquery-migrate - must be imported AFTER setting window.jQuery
-// Using dynamic import to ensure globals are set first
-import("jquery-migrate");

@@ -18,7 +18,7 @@ export function galaxyLegacyPlugin() {
 
                 optimizeDeps: {
                     // Pre-bundle problematic CommonJS dependencies
-                    include: ["store", "jquery-migrate"],
+                    include: ["store"],
 
                     // Fix CommonJS global references
                     rolldownOptions: {

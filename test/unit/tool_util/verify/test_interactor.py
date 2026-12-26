@@ -5,6 +5,7 @@ import io
 import os
 import socket
 import struct
+import tarfile
 import threading
 import time
 import zipfile
@@ -249,6 +250,22 @@ def test_directory_input_is_downloaded_under_force_path_paste(interactor, mocked
     assert "location" not in staged
 
 
+def test_directory_download_reads_tar_ending_in_zip_as_tar(interactor, mocked):
+    # Galaxy < 21.01 sends directories as tars; a zip stored last in one must not be taken for the archive.
+    inner_zip = io.BytesIO()
+    with zipfile.ZipFile(inner_zip, "w") as zf:
+        zf.writestr("inner.txt", "inner")
+    archive = io.BytesIO()
+    with tarfile.open(fileobj=archive, mode="w") as tf:
+        for name, content in (("reference.ann", b"index contents"), ("inner.zip", inner_zip.getvalue())):
+            info = tarfile.TarInfo(name)
+            info.size = len(content)
+            tf.addfile(info, io.BytesIO(content))
+    _mock_test_data_download(mocked, body=archive.getvalue())
+    path = interactor.test_data_download("some_tool", "test-cache", mode="directory", path_only=True)
+    assert sorted(os.listdir(path)) == ["inner.zip", "reference.ann"]
+
+
 def test_directory_input_falls_back_to_local_test_data(tmp_path, mocked):
     (tmp_path / "indexes" / "test-cache").mkdir(parents=True)
     (tmp_path / "indexes" / "test-cache" / "reference.ann").write_text("index contents")
@@ -469,6 +486,37 @@ def test_each_thread_gets_its_own_session():
     assert len({id(session) for session in seen}) == 4
     # ... and reused within a thread.
     assert interactor._session() is interactor._session()
+
+
+def test_each_thread_sees_only_its_own_staged_uploads():
+    """Staging on one worker must not change the inputs another submits with."""
+    interactor = GalaxyInteractorApi(galaxy_url=GALAXY_URL, master_api_key="key", api_key="key")
+    # Force the interleaving that raced: first stages, second stages, first reads.
+    first_staged = threading.Barrier(2, timeout=5)
+    second_staged = threading.Barrier(2, timeout=5)
+    seen = {}
+
+    def first_test_case():
+        interactor.uploads = {"tx2gene.tab": {"src": "hda", "id": "first"}}
+        first_staged.wait()
+        second_staged.wait()
+        seen["first"] = interactor.uploads
+
+    def second_test_case():
+        first_staged.wait()
+        interactor.uploads = {"sample_sheet.tab": {"src": "hda", "id": "second"}}
+        second_staged.wait()
+        seen["second"] = interactor.uploads
+
+    threads = [threading.Thread(target=first_test_case), threading.Thread(target=second_test_case)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert seen["first"] == {"tx2gene.tab": {"src": "hda", "id": "first"}}
+    assert seen["second"] == {"sample_sheet.tab": {"src": "hda", "id": "second"}}
+    assert interactor.uploads == {}
 
 
 def test_session_factory_is_injectable():

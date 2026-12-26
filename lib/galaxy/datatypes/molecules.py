@@ -3,7 +3,10 @@ import os
 import re
 from collections.abc import Callable
 
-from galaxy.datatypes import metadata
+from galaxy.datatypes import (
+    _ase,
+    metadata,
+)
 from galaxy.datatypes.binary import Binary
 from galaxy.datatypes.data import (
     get_file_peek,
@@ -27,12 +30,6 @@ from galaxy.util import (
     commands,
     unicodify,
 )
-
-# optional import to enhance metadata
-try:
-    from ase import io as ase_io
-except ImportError:
-    ase_io = None  # type: ignore[assignment, unused-ignore]
 
 log = logging.getLogger(__name__)
 
@@ -243,10 +240,10 @@ class AtomicStructFile(GenericMolFile):
         Find Atom IDs for metadata.
         """
         self.meta_error = False
-        if ase_io is not None:
+        if _ase.ase_io is not None:
             # enhanced metadata
             try:
-                ase_data = ase_io.read(dataset.get_file_name(), index=":", format=self.ase_format)
+                ase_data = _ase.ase_io.read(dataset.get_file_name(), index=":", format=self.ase_format)
             except Exception as e:
                 log.warning("%s, set_meta Exception during ASE read: %s", self, unicodify(e))
                 self.meta_error = True
@@ -296,7 +293,7 @@ class AtomicStructFile(GenericMolFile):
     def get_dataset_info(self, metadata):
         if self.meta_error:
             info = "Error finding metadata. The file may be formatted incorrectly."
-        elif ase_io:
+        elif _ase.ase_io:
             # enhanced info
             info_list = []
             if metadata.number_of_molecules == 1:

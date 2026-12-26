@@ -40,6 +40,7 @@ import {
 } from "@/components/Workflow/Editor/modules/utilities";
 import reportDefault from "@/components/Workflow/Editor/reportDefault";
 import { Services } from "@/components/Workflow/services";
+import { useConfig } from "@/composables/config";
 import { useConfirmDialog } from "@/composables/confirmDialog";
 import { useDatatypesMapper } from "@/composables/datatypesMapper";
 import { useToast } from "@/composables/toast";
@@ -155,6 +156,10 @@ function isActiveSideBar(activityBarId: string) {
     return Boolean(activityBar.value?.isActiveSideBar(activityBarId));
 }
 const reportActive = computed(() => isActiveSideBar("workflow-editor-report"));
+
+// Generating the report with GalaxyAI needs an LLM configured on the server.
+const { config, isConfigLoaded } = useConfig();
+const aiReportAvailable = computed(() => isConfigLoaded.value && Boolean(config.value?.llm_api_configured));
 
 const parameters = ref<UntypedParameters>();
 
@@ -1275,9 +1280,8 @@ async function loadEditorData(data: any) {
     applyWorkflowAttributes(data);
     hideErrorModal();
 
-    stateMessages.value = getStateUpgradeMessages(data);
-    filledDefaults.value = [];
-    const hasStateMessages = stateMessages.value.length > 0;
+    const newStateMessages = getStateUpgradeMessages(data);
+    const hasStateMessages = newStateMessages.length > 0;
 
     // The attribute watchers just marked these loaded values as changes; undo that now,
     // not after the versions request, so the editor isn't dirty while it's pending.
@@ -1292,7 +1296,9 @@ async function loadEditorData(data: any) {
         await nextTick();
         hasChanges.value = hasStateMessages;
     }
-    // filled defaults aren't changes to save; show them only now, so accepting them isn't reset above
+    // Show issues and filled defaults together, so the modal opens once and doesn't reopen after the user
+    // closed it. Filled defaults aren't changes to save; show them only now, so accepting them isn't reset above.
+    stateMessages.value = newStateMessages;
     filledDefaults.value = getFilledDefaults(data);
 }
 
@@ -1554,6 +1560,7 @@ initializeWorkflowEditor();
                         object-namespace="workflow" />
 
                     <GButton
+                        v-if="aiReportAvailable"
                         tooltip
                         title="Generate AI GalaxyAI report based on the workflow and its expected results"
                         disabled-title="Please wait for the workflow to finish loading"

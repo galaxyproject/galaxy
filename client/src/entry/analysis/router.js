@@ -40,7 +40,6 @@ import CreateUserFileSource from "@/components/FileSources/Templates/CreateUserF
 import FormGeneric from "@/components/Form/FormGeneric.vue";
 import GalaxyAI from "@/components/GalaxyAI.vue";
 import GalaxyWizard from "@/components/GalaxyWizard.vue";
-import GridInvocation from "@/components/Grid/GridInvocation.vue";
 import GridPage from "@/components/Grid/GridPage.vue";
 import GridVisualization from "@/components/Grid/GridVisualization.vue";
 import HelpTerm from "@/components/Help/HelpTerm.vue";
@@ -75,6 +74,7 @@ import PageView from "@/components/Page/PageView.vue";
 import PageForm from "@/components/PageDisplay/PageForm.vue";
 import HistoryPageView from "@/components/PageEditor/HistoryPageView.vue";
 import PageEditor from "@/components/PageEditor/PageEditor.vue";
+import PageNotFound from "@/components/PageNotFound.vue";
 import UploadMethodView from "@/components/Panels/Upload/UploadMethodView.vue";
 import UploadPage from "@/components/Panels/Upload/UploadPage.vue";
 import UploadProgress from "@/components/Panels/Upload/UploadProgress.vue";
@@ -88,6 +88,7 @@ import TourList from "@/components/Tour/TourList.vue";
 import CredentialsManagement from "@/components/User/Credentials/CredentialsManagement.vue";
 import CustomBuilds from "@/components/User/CustomBuilds.vue";
 import HistoryStorageOverview from "@/components/User/DiskUsage/Visualizations/HistoryStorageOverview.vue";
+import UserExtraPreferences from "@/components/User/ExtraPreferences/UserExtraPreferences.vue";
 import NotificationsPreferences from "@/components/User/Notifications/NotificationsPreferences.vue";
 import UserDatasetPermissions from "@/components/User/UserDatasetPermissions.vue";
 import UserOidcProfile from "@/components/User/UserOidcProfile.vue";
@@ -100,6 +101,7 @@ import VisualizationDisplay from "@/components/Visualizations/VisualizationDispl
 import VisualizationPublished from "@/components/Visualizations/VisualizationPublished.vue";
 import HistoryInvocations from "@/components/Workflow/HistoryInvocations.vue";
 import TrsSearch from "@/components/Workflow/Import/TrsSearch.vue";
+import InvocationList from "@/components/Workflow/Invocation/InvocationList.vue";
 import InvocationReport from "@/components/Workflow/InvocationReport.vue";
 import CuratedWorkflowList from "@/components/Workflow/List/CuratedWorkflowList.vue";
 import WorkflowList from "@/components/Workflow/List/WorkflowList.vue";
@@ -282,6 +284,16 @@ export function getRouter(Galaxy) {
                             tab: route.params.tab,
                             displayOnly: route.query.displayOnly === "true",
                         }),
+                    },
+                    {
+                        // Error report emails sent by 26.2 linked here
+                        path: "dataset/details",
+                        redirect: (to) => {
+                            const datasetId = [to.query.dataset_id].flat()[0];
+                            return datasetId
+                                ? { name: "DatasetDetails", params: { datasetId, tab: "details" }, query: {} }
+                                : { name: "PageNotFound", params: { pathMatch: ["dataset", "details"] } };
+                        },
                     },
                     {
                         path: "datatypes",
@@ -624,6 +636,7 @@ export function getRouter(Galaxy) {
                     {
                         path: "tools/list",
                         component: ToolsList,
+                        meta: { reuseOnQueryChange: true },
                         props: (route) => {
                             return {
                                 ...route.query,
@@ -672,6 +685,14 @@ export function getRouter(Galaxy) {
                     {
                         path: "user/credentials",
                         component: CredentialsManagement,
+                        redirect: redirectAnon(),
+                    },
+                    {
+                        path: "user/extra_preferences",
+                        component: UserExtraPreferences,
+                        props: (route) => ({
+                            id: route.query.id,
+                        }),
                         redirect: redirectAnon(),
                     },
                     {
@@ -808,7 +829,7 @@ export function getRouter(Galaxy) {
                     },
                     {
                         path: "workflows/invocations",
-                        component: GridInvocation,
+                        component: InvocationList,
                         redirect: redirectAnon(),
                     },
                     {
@@ -830,11 +851,13 @@ export function getRouter(Galaxy) {
                         // Handles /workflows/invocations/{id}, /workflows/invocations/{id}/steps, /workflows/invocations/{id}/inputs, etc.
                         path: "workflows/invocations/:invocationId/:tab?",
                         component: WorkflowInvocationState,
+                        meta: { reuseOnQueryChange: true },
                         props: (route) => ({
                             invocationId: route.params.invocationId,
                             tab: route.params.tab,
                             isFullPage: true,
                             success: Boolean(route.query.success),
+                            syncSelection: true,
                         }),
                     },
                     {
@@ -917,6 +940,13 @@ export function getRouter(Galaxy) {
                         name: "RecentDownloads",
                         component: RecentDownloads,
                         redirect: redirectAnon(),
+                    },
+                    {
+                        // The server hands every unmatched non-API path to the client,
+                        // so paths the router doesn't know need their own page.
+                        path: ":pathMatch(.*)*",
+                        name: "PageNotFound",
+                        component: PageNotFound,
                     },
                 ],
             },

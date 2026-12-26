@@ -49,6 +49,9 @@ class GithubPlugin(BaseGitPlugin):
             log.error("Please install pygithub to submit bug reports to GitHub")
             self.github = None
 
+    def can_submit(self) -> bool:
+        return bool(self.github)
+
     def submit_report(self, dataset, job, tool, **kwargs):
         """Submit the error report to sentry"""
         log.info(self.github)

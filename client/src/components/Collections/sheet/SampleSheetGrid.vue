@@ -2,7 +2,7 @@
 import { faDownload } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
 import type { ColDef, ValueSetterParams } from "ag-grid-community";
-import { BCol, BInputGroup, BLink, BRow } from "bootstrap-vue";
+import { BCol, BInputGroup, BRow } from "bootstrap-vue";
 import { computed, ref } from "vue";
 
 import type {
@@ -46,6 +46,7 @@ import {
 } from "./useSampleSheetGrid";
 
 import GFormInput from "@/components/BaseComponents/Form/GFormInput.vue";
+import GLink from "@/components/BaseComponents/GLink.vue";
 import UploadSelect from "@/components/Upload/UploadSelect.vue";
 import UploadSelectExtension from "@/components/Upload/UploadSelectExtension.vue";
 
@@ -454,10 +455,10 @@ defineExpose({ attemptCreate });
             </BCol>
         </BRow>
         <div class="text-center below-grid-link">
-            <BLink v-if="!fromWorkbookUpload" @click="downloadSeededWorkbook">
+            <GLink v-if="!fromWorkbookUpload" @click="downloadSeededWorkbook">
                 <FontAwesomeIcon size="xl" :icon="faDownload" />
                 Download this as spreadsheet and fill it in outside of Galaxy.
-            </BLink>
+            </GLink>
         </div>
     </div>
 </template>

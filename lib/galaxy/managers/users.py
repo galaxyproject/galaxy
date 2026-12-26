@@ -7,16 +7,21 @@ import logging
 import random
 import string
 import time
-from collections.abc import Callable
+from collections.abc import (
+    Callable,
+    Sequence,
+)
 from typing import (
     Any,
     Protocol,
     TYPE_CHECKING,
 )
+from urllib.parse import urlparse
 
 from markupsafe import escape
 from sqlalchemy import (
     and_,
+    delete,
     exc,
     false,
     select,
@@ -51,7 +56,12 @@ from galaxy.managers.extra_preferences import (
     ExtraPreferencesManager,
 )
 from galaxy.model import (
+    APIKeys,
+    ChatExchange,
+    ChatExchangeMessage,
+    GalaxySession,
     Job,
+    PasswordResetToken,
     User,
     UserAddress,
     UserQuotaUsage,
@@ -73,7 +83,10 @@ from galaxy.structured_app import (
     BasicSharedApp,
     MinimalManagerApp,
 )
-from galaxy.util import now
+from galaxy.util import (
+    instance_url_for,
+    now,
+)
 from galaxy.util.hash_util import new_secure_hash_v2
 from galaxy.util.user_input import (
     canonicalize_display_name,
@@ -97,6 +110,18 @@ you may want to notify an administrator.
 
 If you're having trouble using the link when clicking it from email client, you
 can also copy and paste it into your browser.
+"""
+PASSWORD_RESET_PATH_TEMPLATE = """
+To reset your Galaxy password for the instance at %s open the following
+address on your Galaxy server, which will expire %s.
+
+%s
+
+Put your Galaxy server's scheme and host name, such as https://galaxy.example.org,
+in front of it.
+
+If you did not make this request, no action is necessary on your part, though
+you may want to notify an administrator.
 """
 TXT_ACTIVATION_EMAIL_TEMPLATE_RELPATH = "mail/activation-email.txt"
 HTML_ACTIVATION_EMAIL_TEMPLATE_RELPATH = "mail/activation-email.html"
@@ -300,11 +325,25 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
         for job in active_jobs:
             job.mark_deleted(self.app.config.track_jobs_in_database)
 
-    def _get_all_active_jobs_from_user(self, user: User) -> list[Job]:
-        """Get all jobs that are not ready yet and belong to the given user."""
-        stmt = select(Job).where(and_(Job.user_id == user.id, Job.state.in_(Job.non_ready_states)))
-        jobs = self.session().scalars(stmt)
-        return jobs  # type: ignore[return-value]
+    def _get_all_active_jobs_from_user(self, user: User) -> Sequence[Job]:
+        """
+        Lock and get all jobs that are not ready yet and belong to the given user.
+
+        To not deadlock with the transactions of these jobs, this locks rows in the order that they do: first the
+        user, whose disk usage grows when a job finishes, then the jobs, then everything else. So call this before
+        flushing any other change.
+        """
+        session = self.session()
+        # A job transaction also locks the user for foreign key checks, at any point. This lock doesn't block those,
+        # but the one taken by changing the email or username does, so the jobs have to be locked before that.
+        session.execute(select(User.id).where(User.id == user.id).with_for_update(key_share=True))
+        stmt = (
+            select(Job)
+            .where(and_(Job.user_id == user.id, Job.state.in_(Job.non_ready_states)))
+            .order_by(Job.id)
+            .with_for_update(key_share=True)
+        )
+        return session.scalars(stmt).all()
 
     def undelete(self, user, flush=True):
         """Remove the deleted flag for the given user."""
@@ -327,8 +366,9 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
             raise exceptions.InconsistentDatabase(
                 f"User {user.email} private role is missing while attempting to purge user."
             )
-        # A user who is not deleted yet is deleted by super().purge() below, which also
-        # stops their active jobs, and the whole purge is saved in one commit.
+        # Also stops the user's active jobs. This locks them, so it comes before all other changes.
+        # The whole purge is saved in one commit.
+        self.delete(user, flush=False)
         # Delete History
         for active_history in user.active_histories:
             self.session().refresh(active_history)
@@ -401,8 +441,23 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
                 addr.country = new_secure_hash_v2(addr.country + pseudorandom_value)
                 addr.phone = new_secure_hash_v2(addr.phone + pseudorandom_value)
                 self.session().add(addr)
+        self._purge_activity(user)
         # Purge the user
-        super().purge(user, flush=flush)
+        self._session_setattr(user, "purged", True, flush=flush)
+
+    def _purge_activity(self, user: User) -> None:
+        """Drop the client details of the user's sessions, their AI chats, API keys and password reset tokens."""
+        session = self.session()
+        session.execute(
+            update(GalaxySession)
+            .where(GalaxySession.user_id == user.id)
+            .values(remote_host=None, remote_addr=None, referer=None, is_valid=False)
+        )
+        exchange_ids = select(ChatExchange.id).where(ChatExchange.user_id == user.id)
+        session.execute(delete(ChatExchangeMessage).where(ChatExchangeMessage.chat_exchange_id.in_(exchange_ids)))
+        session.execute(delete(ChatExchange).where(ChatExchange.user_id == user.id))
+        session.execute(delete(APIKeys).where(APIKeys.user_id == user.id))
+        session.execute(delete(PasswordResetToken).where(PasswordResetToken.user_id == user.id))
 
     def _error_on_duplicate_email(self, email: str) -> None:
         """
@@ -679,17 +734,16 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
         Send the verification email containing the activation link to the user's email.
         """
         activation_token = self.__get_activation_token(trans, email)
-        activation_link = trans.url_builder(
-            "/user/activate",
-            activation_token=activation_token,
-            email=escape(email),
-            qualified=True,
-        )
+        params = {"activation_token": activation_token, "email": escape(email)}
+        # Without instance_access_url send a path: the request host is client-controlled.
+        activation_link = instance_url_for(
+            self._instance_access_url(), "/user/activate", **params
+        ) or trans.url_builder("/user/activate", **params)
         template_context = {
             "name": escape(username),
             "user_email": escape(email),
             "date": now().strftime("%D"),
-            "hostname": trans.request.host,
+            "hostname": self._instance_hostname() or "this Galaxy server",
             "activation_url": activation_link,
             "terms_url": self.app.config.terms_url,
             "contact_email": self.app.config.error_email_to,
@@ -738,8 +792,12 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
             session.flush()
         return activation_token
 
-    def request_password_reset(self, trans, email: str, *, reset_url_for: Callable[[str], str]):
+    def request_password_reset(
+        self, trans, email: str, *, reset_url_for: Callable[[str], str], path_only: bool = False
+    ) -> None:
         """Email a reset link built by ``reset_url_for``, which must use a trusted base URL.
+
+        With ``path_only``, ``reset_url_for`` returns a path and the email asks the user to prefix their server.
 
         Raise ConfigDoesNotAllowException for missing mail configuration or
         RequestParameterInvalidException for invalid addresses. Unknown accounts
@@ -759,11 +817,12 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
             return
         expiration_time = prt.expiration_time
         assert expiration_time is not None
-        body = PASSWORD_RESET_TEMPLATE % (
-            app_name,
-            expiration_time.strftime(self.app.config.pretty_datetime_format),
-            reset_url_for(prt.token),
-        )
+        expires = expiration_time.strftime(self.app.config.pretty_datetime_format)
+        if path_only:
+            instance = self._instance_hostname() or self.app.config.hostname
+            body = PASSWORD_RESET_PATH_TEMPLATE % (instance, expires, reset_url_for(prt.token))
+        else:
+            body = PASSWORD_RESET_TEMPLATE % (app_name, expires, reset_url_for(prt.token))
         try:
             util.send_mail(self.app.config.email_from, email, f"{app_name} Password Reset", body, self.app.config)
         except Exception:
@@ -781,14 +840,27 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
         email = payload.get("email")
         if not email:
             return "Please provide your email."
-        try:
-            self.request_password_reset(
-                trans,
-                email,
-                reset_url_for=lambda token: trans.url_builder("/login/start", token=token, qualified=True),
+        # Without instance_access_url send a path: the request host is client-controlled.
+        path_only = not self._instance_access_url()
+
+        def reset_url_for(token: str) -> str:
+            return instance_url_for(self._instance_access_url(), "/login/start", token=token) or trans.url_builder(
+                "/login/start", token=token
             )
+
+        try:
+            self.request_password_reset(trans, email, reset_url_for=reset_url_for, path_only=path_only)
         except exceptions.MessageException as e:
             return str(e)
+        return None
+
+    def _instance_access_url(self) -> str | None:
+        # The Tool Shed shares this manager and has no instance_access_url option.
+        return getattr(self.app.config, "instance_access_url", None)
+
+    def _instance_hostname(self) -> str | None:
+        if instance_access_url := self._instance_access_url():
+            return urlparse(instance_access_url).netloc or None
         return None
 
     def expire_reset_tokens(self, trans: UserValidationContext, user) -> None:

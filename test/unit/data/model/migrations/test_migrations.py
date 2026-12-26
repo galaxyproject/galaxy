@@ -53,6 +53,8 @@ from galaxy.util.resources import (
     resource_path,
 )
 
+pytestmark = pytest.mark.postgres
+
 # Revision numbers from test versions directories
 GXY_REVISION_0 = "62695fac6cc0"  # oldest/base
 GXY_REVISION_1 = "2e8a580bc79a"

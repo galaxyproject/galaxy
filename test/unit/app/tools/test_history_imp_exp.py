@@ -24,6 +24,7 @@ from galaxy.tools.imp_exp import (
 )
 from galaxy.tools.imp_exp.export_history import create_archive
 from galaxy.util import galaxy_directory
+from galaxy.util.checkers import is_zip
 
 # good enough for the very specific tests we're writing as of now...
 DATASETS_ATTRS = """[{{"info": "\\nuploaded txt file", "peek": "foo\\n\\n\\n\\n\\n\\n", "update_time": "2016-02-08 18:39:22.937474", "name": "Pasted Entry", "extension": "txt", "tags": {{}}, "__HistoryDatasetAssociation__": true, "file_name": "{file_name}", "deleted": false, "designation": null, "visible": true, "create_time": "2016-02-08 18:38:38.682087", "hid": 1, "parent_id": null, "extra_files_path": "", "uuid": "406d913e-925d-4ccd-800d-06c9b32df309", "metadata": {{"dbkey": "?", "data_lines": 1}}, "annotation": null, "blurb": "1 line", "exported": true}}]"""
@@ -803,6 +804,29 @@ def test_history_import_relpath_in_tar_ending_in_zip(tmp_path):
             info = tarfile.TarInfo(name)
             info.size = len(data)
             tf.addfile(info, io.BytesIO(data))
+    dest_dir = tmp_path / "parent" / "dest"
+    dest_dir.mkdir(parents=True)
+    with pytest.raises(AssertionError, match="outside target directory"):
+        unpack_tar_gz_archive.check_archive(archive_path, str(dest_dir))
+
+
+def test_check_archive_jar_named_tar_with_zip_signature(tmp_path):
+    # CompressedFile never opens a .jar path as a zip, so a tar that also passes is_zip (its first
+    # member name starts with a zip signature) is extracted as a tar and has to be checked as one.
+    zip_bytes = io.BytesIO()
+    with zipfile.ZipFile(zip_bytes, "w") as zf:
+        zf.writestr("harmless.txt", "content\n")
+    archive_path = str(tmp_path / "archive.jar")
+    with tarfile.open(archive_path, "w") as tf:
+        for name, data in (
+            ("PK\x03\x04member.txt", b"foo\n"),
+            ("../insecure", b"foo\n"),
+            ("inner.zip", zip_bytes.getvalue()),
+        ):
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tf.addfile(info, io.BytesIO(data))
+    assert is_zip(archive_path)
     dest_dir = tmp_path / "parent" / "dest"
     dest_dir.mkdir(parents=True)
     with pytest.raises(AssertionError, match="outside target directory"):

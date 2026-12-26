@@ -88,7 +88,12 @@ from galaxy.schema.tool_outputs import (
     ToolOutputsPreview,
 )
 from galaxy.tool_shed.util.repository_util import get_installed_repository
-from galaxy.tool_shed.util.shed_util_common import set_image_paths
+from galaxy.tool_shed.util.shed_util_common import (
+    has_local_image_paths,
+    make_image_paths_relative,
+    set_image_paths,
+    strip_path_to_images,
+)
 from galaxy.tool_util.abstract_tool import AbstractTool
 from galaxy.tool_util.deps import (
     build_dependency_manager,
@@ -108,6 +113,7 @@ from galaxy.tool_util.parameters import (
     JobInternalToolState,
     RequestInternalDereferencedToolState,
     UnmodelableToolInputs,
+    validate_against_model,
 )
 from galaxy.tool_util.parameters.data_inputs import (
     data_inputs_for_parameters,
@@ -163,6 +169,7 @@ from galaxy.tool_util.version import (
     parse_version,
 )
 from galaxy.tool_util.version_updates import WORKFLOW_SAFE_TOOL_VERSION_UPDATES
+from galaxy.tool_util.version_util import AnyVersionT
 from galaxy.tool_util_models import (
     lift_user_tool_source,
     UserToolSource,
@@ -509,6 +516,10 @@ IMPLICITLY_REQUIRED_TOOL_FILES: dict[str, dict] = {
     # minimum example:
     # "foobar": {"required": REQUIRE_FULL_DIRECTORY}
     # if no version is specified, all versions without explicit RequiredFiles will be selected
+    # For tools whose declared <required_files> is incomplete, set "extend_declared": True to add
+    # "required" to the declared includes. Such an entry must set "version", so that fixed
+    # wrappers use their own list. Write +galaxyN bounds as "+galaxy.N", the form
+    # Tool.version_object compares against.
     # charts.r sources the module script named by -m from the -w tool directory
     "charts": {"required": {"includes": [{"path": "*.r", "path_type": "glob"}]}},
     "circos": {"required": REQUIRE_FULL_DIRECTORY},
@@ -516,6 +527,12 @@ IMPLICITLY_REQUIRED_TOOL_FILES: dict[str, dict] = {
     # the script path sits in \'...\' inside a $'...' parallel argument
     "docking": {"required": {"includes": [{"path": "*.py", "path_type": "glob"}]}},
     "enumerate_charges": {"required": REQUIRE_FULL_DIRECTORY},
+    # <required_files> lists extract_genomic_dna_utils.py but not the extract_genomic_dna.py it runs
+    "Extract genomic DNA 1": {
+        "version": parse_version("3.0.3+galaxy.5"),
+        "extend_declared": True,
+        "required": {"includes": [{"path": "extract_genomic_dna.py", "path_type": "literal"}]},
+    },
     "fasta_compute_length": {"required": REQUIRE_PY_SCRIPTS_AND_UTILS},
     "fasta_concatenate0": {"required": REQUIRE_PY_SCRIPTS_AND_UTILS},
     "filter_tabular": {"required": {"includes": [{"path": "*.py", "path_type": "glob"}]}},
@@ -525,6 +542,8 @@ IMPLICITLY_REQUIRED_TOOL_FILES: dict[str, dict] = {
     "maxquant": {"required": {"includes": [{"path": "*.py", "path_type": "glob"}]}},
     "maxquant_mqpar": {"required": {"includes": [{"path": "*.py", "path_type": "glob"}]}},
     "query_tabular": {"required": {"includes": [{"path": "*.py", "path_type": "glob"}]}},
+    # ruvseq.R sources get_deseq_dataset.R from its own directory
+    "ruvseq": {"required": {"includes": [{"path": "*.R", "path_type": "glob"}]}},
     # the script path sits in \"...\" inside an Rscript -e argument
     "seurat": {"required": {"includes": [{"path": "*.R", "path_type": "glob"}]}},
     "shasta": {"required": {"includes": [{"path": "configs/*", "path_type": "glob"}]}},
@@ -536,11 +555,34 @@ IMPLICITLY_REQUIRED_TOOL_FILES: dict[str, dict] = {
 }
 
 
-def _describe_default(value: Any) -> str:
-    """How a parameter's default reads in an upgrade message; runtime markers have no useful repr."""
+def _describe_default(input: ToolParameter, value: Any) -> str:
+    """How a parameter's default reads in an upgrade message; runtime markers and datasets have no useful repr."""
     if isinstance(value, RuntimeValue):
         return "a value set at runtime"
+    if isinstance(input, (DataToolParameter, DataCollectionToolParameter)):
+        return f"'{input.to_text(value)}'"
     return f"'{value}'"
+
+
+def implicitly_required_files(
+    old_id: str | None, version: AnyVersionT, declared: RequiredFiles | None
+) -> RequiredFiles | None:
+    """Apply the IMPLICITLY_REQUIRED_TOOL_FILES backfill to a tool's declared required files."""
+    lineage_requirement = IMPLICITLY_REQUIRED_TOOL_FILES.get(old_id) if old_id else None
+    if lineage_requirement is None:
+        return declared
+    lineage_requirement_until = lineage_requirement.get("version")
+    if declared is None:
+        if lineage_requirement_until is None or version < lineage_requirement_until:
+            return RequiredFiles.from_dict(lineage_requirement["required"])
+        return declared
+    if lineage_requirement.get("extend_declared") and lineage_requirement_until is not None:
+        if version < lineage_requirement_until:
+            backfill = RequiredFiles.from_dict(lineage_requirement["required"])
+            return RequiredFiles(
+                declared.includes + backfill.includes, declared.excludes, declared.extend_default_excludes
+            )
+    return declared
 
 
 def get_safe_version(tool: "Tool", requested_tool_version: str) -> str | None:
@@ -1783,15 +1825,9 @@ class Tool(AbstractTool, UsesDictVisibleKeys, MaybeToolParameterBundle):
                 for variable in credential.variables:
                     self.docker_env_pass_through.append(variable.inject_as_env)
 
-        required_files = tool_source.parse_required_files()
-        if required_files is None:
-            old_id = self.old_id
-            if old_id in IMPLICITLY_REQUIRED_TOOL_FILES:
-                lineage_requirement = IMPLICITLY_REQUIRED_TOOL_FILES[old_id]
-                lineage_requirement_until = lineage_requirement.get("version")
-                if lineage_requirement_until is None or self.version_object < lineage_requirement_until:
-                    required_files = RequiredFiles.from_dict(lineage_requirement["required"])
-        self.required_files = required_files
+        self.required_files = implicitly_required_files(
+            self.old_id, self.version_object, tool_source.parse_required_files()
+        )
 
         self.citations = self._parse_citations(tool_source)
         biotools_metadata_source = getattr(self.app, "biotools_metadata_source", None)
@@ -2121,12 +2157,31 @@ class Tool(AbstractTool, UsesDictVisibleKeys, MaybeToolParameterBundle):
         # If parameter depends on any other paramters, we must refresh the
         # form when it changes
         for name in param.get_dependencies():
-            # Let it throw exception, but give some hint what the problem might be
-            assert (
-                name in context
-            ), f"Tool with id '{self.id}': Could not find dependency '{name}' of parameter '{param.name}'"
-            context[name].refresh_on_change = True
+            for dependency in self._resolve_param_dependency(name, param, context):
+                dependency.refresh_on_change = True
         return param
+
+    def _resolve_param_dependency(self, name: str, param: ToolParameter, context) -> list[Any]:
+        """Find the inputs named by ``name``; ``a.b`` names input ``b`` in section, conditional or repeat ``a``."""
+        root, *path = name.split(".")
+        # Let it throw exception, but give some hint what the problem might be
+        assert (
+            root in context
+        ), f"Tool with id '{self.id}': Could not find dependency '{name}' of parameter '{param.name}'"
+        targets = [context[root]]
+        for part in path:
+            candidates = []
+            for target in targets:
+                if isinstance(target, (Section, Repeat)):
+                    candidates.append(target.inputs.get(part))
+                elif isinstance(target, Conditional):
+                    if target.test_param is not None and part == target.test_param.name:
+                        candidates.append(target.test_param)
+                    else:
+                        candidates.extend(case.inputs.get(part) for case in target.cases if case.inputs)
+            targets = [candidate for candidate in candidates if candidate is not None]
+            assert targets, f"Tool with id '{self.id}': Could not find dependency '{name}' of parameter '{param.name}'"
+        return targets
 
     def populate_resource_parameters(self, tool_source):
         root = getattr(tool_source, "root", None)
@@ -2194,15 +2249,15 @@ class Tool(AbstractTool, UsesDictVisibleKeys, MaybeToolParameterBundle):
         if help_content and help_content.format == "restructuredtext":
             help_text = help_content.content or ""
             try:
-                if help_text.find(".. image:: ") >= 0 and (self.tool_shed_repository or self.repository_id):
-                    help_text = set_image_paths(
-                        self.app,
-                        help_text,
-                        encoded_repository_id=self.repository_id,
-                        tool_shed_repository=self.tool_shed_repository,
-                        tool_id=self.old_id,
-                        tool_version=self.version,
-                    )
+                if self.repository_id:
+                    if help_text.find(".. image:: ") >= 0:
+                        help_text = set_image_paths(self.app, help_text, encoded_repository_id=self.repository_id)
+                elif has_local_image_paths(help_text) and self.tool_shed_repository:
+                    # Text check first: after startup tool_shed_repository may query the install database.
+                    help_text = make_image_paths_relative(help_text)
+                elif "$PATH_TO_IMAGES/" in help_text:
+                    # Lets shed-style help render the same when the tool is loaded from a checkout.
+                    help_text = strip_path_to_images(help_text)
             except Exception:
                 log.exception(
                     "Exception in parse_help, so images may not be properly displayed for tool with id '%s'", self.id
@@ -2305,6 +2360,10 @@ class Tool(AbstractTool, UsesDictVisibleKeys, MaybeToolParameterBundle):
         if self.parameters is None:
             raise RequestParameterInvalidException(f"Tool {self.id} has no parameters defined")
         parameter_bundle = ToolParameterBundleModel(parameters=self.parameters)
+        # The model depends only on the tool and can take a second to build, so build it once for all jobs.
+        job_internal_model = JobInternalToolState.lazy_parameter_model_for(
+            parameter_bundle, name=f"{self.id} (job internal model)"
+        )
         for expanded_incoming, job_tool_state in islice(zip(expanded_incomings, job_tool_states), limit):
             expanded_incoming = fill_static_defaults(
                 expanded_incoming, parameter_bundle, self.profile, yaml_origin=self.yaml_origin
@@ -2317,7 +2376,7 @@ class Tool(AbstractTool, UsesDictVisibleKeys, MaybeToolParameterBundle):
             # so we can use that backfill job_tool_state
             fill_dynamic_defaults(request_context, self.inputs, job_tool_state, params)
             internal_tool_state = JobInternalToolState(job_tool_state)
-            internal_tool_state.validate(parameter_bundle, f"{self.id} (job internal model)")
+            validate_against_model(job_internal_model(), internal_tool_state.input_state)
 
             internal_states.append(internal_tool_state)
             all_errors.append(errors)
@@ -2915,12 +2974,12 @@ class Tool(AbstractTool, UsesDictVisibleKeys, MaybeToolParameterBundle):
                             message = (
                                 error
                                 if previous_value == value
-                                else f"{error} Using default: {_describe_default(value)}."
+                                else f"{error} Using default: {_describe_default(input, value)}."
                             )
                             # a required parameter whose default lookup gave None was not filled; it stays a problem
                             missing = input.name not in parent
                             if missing and filled_defaults is not None and (value is not None or input.optional):
-                                default = "no value" if value is None else _describe_default(value)
+                                default = "no value" if value is None else _describe_default(input, value)
                                 filled_defaults[prefixed_name] = f"Default for '{prefixed_label}': {default}."
                             else:
                                 messages[prefixed_name] = message
@@ -4189,7 +4248,10 @@ class UnzipCollectionTool(DatabaseOperationTool):
             # It is an HDCA
             collection = has_collection.collection
 
-        assert collection.collection_type == "paired"
+        if collection.collection_type != "paired":
+            raise exceptions.RequestParameterInvalidException(
+                f"Unzip collection takes a collection of type 'paired', got '{collection.collection_type}'."
+            )
         forward_o, reverse_o = collection.dataset_instances
         forward, reverse = (
             forward_o.copy(copy_tags=forward_o.tags, flush=False),

@@ -2,7 +2,6 @@
 import type { IconDefinition } from "@fortawesome/fontawesome-svg-core";
 import { faCaretLeft, faCheck, faFolder, faTimes } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
-import { BPagination } from "bootstrap-vue";
 import { computed, ref, watch } from "vue";
 
 import type { TableField } from "@/components/Common/GTable.types";
@@ -14,6 +13,7 @@ import type { SelectionItem } from "./selectionTypes";
 
 import GButton from "../BaseComponents/GButton.vue";
 import GModal from "../BaseComponents/GModal.vue";
+import GPagination from "../BaseComponents/GPagination.vue";
 import Heading from "../Common/Heading.vue";
 import SelectionList from "@/components/SelectionDialog/SelectionList.vue";
 import SelectionSearch from "@/components/SelectionDialog/SelectionSearch.vue";
@@ -287,11 +287,12 @@ defineExpose({
                     </GButton>
                     <slot v-if="!listError" name="buttons" />
                 </div>
-                <BPagination
+                <GPagination
                     v-if="listTotal > listPerPage"
                     v-model="listPage"
-                    class="justify-content-md-center m-0"
-                    size="sm"
+                    align="center"
+                    class="m-0"
+                    size="small"
                     :per-page="listPerPage"
                     :total-rows="listTotal" />
                 <div>

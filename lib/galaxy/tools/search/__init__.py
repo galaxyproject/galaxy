@@ -46,6 +46,7 @@ from galaxy.tools.source_store.search import (
     build_search_schema,
     INDEX_WRITE_LOCK_TIMEOUT,
     search_whoosh_index,
+    tool_tags_field,
     ToolSearchTuning,
     ToolWhooshIndex,
 )
@@ -278,6 +279,7 @@ class ToolPanelViewSearch:
         self.schema = build_search_schema(
             tuning,
             help_boost=tuning.help_boost if index_help else None,
+            store_tool_tags=True,
         )
         self.tuning = tuning
         self.index_dir = index_dir
@@ -299,13 +301,15 @@ class ToolPanelViewSearch:
 
         with self.index.reader() as reader:
             # Index ocasionally contains empty stored fields
-            self.indexed_tool_ids = {f["id"] for f in reader.all_stored_fields() if f}
+            indexed_tool_tags = {f["id"]: f.get("tool_tags", "") for f in reader.all_stored_fields() if f}
+        self.indexed_tool_ids = set(indexed_tool_tags)
 
         tool_ids_to_remove = self._get_tools_to_remove(tool_cache)
         tools_to_index = self._get_tool_list(
             toolbox,
             tool_cache,
         )
+        tools_to_index.extend(self._get_tools_with_changed_tags(toolbox, indexed_tool_tags, set(tool_ids_to_remove)))
 
         # Commit synchronously so the index is complete when this returns and
         # no writer thread outlives the call (or the app's shutdown).
@@ -380,6 +384,26 @@ class ToolPanelViewSearch:
                 tools_to_index.append(tool)
 
         return tools_to_index
+
+    def _get_tools_with_changed_tags(
+        self, toolbox: "ToolBox", indexed_tool_tags: dict[str, str], tool_ids_to_remove: set[str]
+    ) -> list["Tool"]:
+        """Return indexed tools whose curated tags differ from the indexed ones.
+
+        Tags come from ``tool_tag_mappings_file``, which can change between
+        restarts while the tool itself, and so its place in the index, does not.
+        Tools are resolved through the toolbox, as in ``_get_tool_list``: for
+        revisions sharing one bare id the tool cache may hold an older one.
+        """
+        tools: list[Tool] = []
+        for tool_id, indexed_tags in indexed_tool_tags.items():
+            if tool_id in tool_ids_to_remove:
+                continue
+            tool_like = toolbox.get_tool(tool_id)
+            tool = toolbox.materialize_tool(tool_like, reason="detail") if tool_like else None
+            if tool and tool_tags_field(tool.tool_tags or []) != indexed_tags:
+                tools.append(tool)
+        return tools
 
     def _create_doc(
         self,

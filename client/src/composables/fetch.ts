@@ -1,7 +1,13 @@
 import { computed, type Ref, ref, watch } from "vue";
 
 import { ERROR_STATES, TERMINAL_STATES } from "@/api/jobs";
-import { type FetchDataPayload, fetchDatasetsToJobId, fetchJobErrorMessage } from "@/api/tools";
+import {
+    type FetchDataPayload,
+    type FetchDataResponse,
+    fetchDatasetsToResponse,
+    fetchJobErrorMessage,
+    fetchResponseToJobId,
+} from "@/api/tools";
 import { useJobDetails } from "@/composables/jobDetails";
 import { useResourceWatcher } from "@/composables/resourceWatcher";
 import { useJobStore } from "@/stores/jobStore";
@@ -55,6 +61,7 @@ export function useFetchJobMonitor() {
 
     const { job, jobRequestError } = useJobWatcher(fetchJobId);
 
+    const fetchResponse = ref<FetchDataResponse | undefined>(undefined);
     const fetchComplete = ref(false);
     const fetchRequestError = ref<string | undefined>(undefined);
     const jobFailedError = ref<string | undefined>(undefined);
@@ -62,9 +69,13 @@ export function useFetchJobMonitor() {
 
     async function fetchAndWatch(payload: FetchDataPayload) {
         waitingOnFetch.value = true;
+        fetchComplete.value = false;
+        fetchRequestError.value = undefined;
+        jobFailedError.value = undefined;
         try {
-            const jobId = await fetchDatasetsToJobId(payload);
-            fetchJobId.value = jobId;
+            const response = await fetchDatasetsToResponse(payload);
+            fetchJobId.value = fetchResponseToJobId(response);
+            fetchResponse.value = response;
         } catch (e) {
             fetchRequestError.value = `Error importing data: ${errorMessageAsString(e)}`;
             waitingOnFetch.value = false;
@@ -87,11 +98,19 @@ export function useFetchJobMonitor() {
         return fetchRequestError.value || jobRequestError.value || jobFailedError.value;
     });
 
+    // The import has failed for good: the request itself or the job. A failed status poll
+    // (`jobRequestError`) is left out, since the watcher keeps polling and the job may still finish.
+    const fetchFailed = computed(() => {
+        return fetchRequestError.value || jobFailedError.value;
+    });
+
     return {
         fetchJobId,
         fetchAndWatch,
         fetchComplete,
         fetchError,
+        fetchFailed,
+        fetchResponse,
         job,
         waitingOnFetch,
     };

@@ -28,6 +28,9 @@ class SentryPlugin(ErrorPlugin):
         self.user_submission = string_as_bool(kwargs.get("user_submission", False))
         assert sentry_sdk, SENTRY_SDK_IMPORT_MESSAGE
 
+    def can_submit(self) -> bool:
+        return bool(self.app.config.sentry_dsn)
+
     def submit_report(self, dataset, job, tool, **kwargs):
         """Submit the error report to Sentry."""
         tool_name = (

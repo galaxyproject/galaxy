@@ -67,6 +67,7 @@ FileSourceTemplateType = Literal[
     "arc",
     "nomad",
     "dspace",
+    "figshare",
 ]
 
 FileSourceTemplateAlertVariant = Literal[
@@ -162,6 +163,9 @@ class OneDriveFileSourceConfiguration(OAuth2FileSourceConfiguration, StrictModel
     drive_mode: Literal["appfolder", "full"] = "appfolder"
 
 
+S3AddressingStyle = Literal["virtual", "path"]
+
+
 class S3FSConfigMixin:
     @field_validator("bucket", mode="before")
     @classmethod
@@ -177,6 +181,7 @@ class S3FSFileSourceTemplateConfiguration(S3FSConfigMixin, StrictModel):
     key: str | TemplateExpansion | None = None
     bucket: str | TemplateExpansion | None = None
     writable: bool | TemplateExpansion = False
+    addressing_style: S3AddressingStyle | None = None
     template_start: str | None = None
     template_end: str | None = None
 
@@ -189,6 +194,7 @@ class S3FSFileSourceConfiguration(S3FSConfigMixin, StrictModel):
     key: str | None = None
     bucket: str | None = None
     writable: bool = False
+    addressing_style: S3AddressingStyle | None = None
 
 
 class FtpConfigMixin:
@@ -351,8 +357,9 @@ class WebdavFileSourceTemplateConfiguration(WebdavConfigMixin, StrictModel):
     type: Literal["webdav"]
     base_url: str | TemplateExpansion
     root: str | TemplateExpansion
-    login: str | TemplateExpansion
-    password: str | TemplateExpansion
+    login: str | TemplateExpansion | None = None
+    password: str | TemplateExpansion | None = None
+    token: str | TemplateExpansion | None = None
     writable: bool | TemplateExpansion = False
     template_start: str | None = None
     template_end: str | None = None
@@ -362,8 +369,9 @@ class WebdavFileSourceConfiguration(WebdavConfigMixin, StrictModel):
     type: Literal["webdav"]
     base_url: str
     root: str
-    login: str
-    password: str
+    login: str | None = None
+    password: str | None = None
+    token: str | None = None
     writable: bool = False
 
 
@@ -706,6 +714,20 @@ class DSpaceFileSourceConfiguration(StrictModel):
     token: str | None = None
 
 
+class FigshareFileSourceTemplateConfiguration(StrictModel):
+    type: Literal["figshare"]
+    api_url: str | TemplateExpansion
+    token: str | TemplateExpansion | None = None
+    template_start: str | None = None
+    template_end: str | None = None
+
+
+class FigshareFileSourceConfiguration(StrictModel):
+    type: Literal["figshare"]
+    api_url: str
+    token: str | None = None
+
+
 FileSourceTemplateConfiguration = Annotated[
     PosixFileSourceTemplateConfiguration
     | S3FSFileSourceTemplateConfiguration
@@ -739,7 +761,8 @@ FileSourceTemplateConfiguration = Annotated[
     | GitLabFileSourceTemplateConfiguration
     | ARCFileSourceTemplateConfiguration
     | NomadFileSourceTemplateConfiguration
-    | DSpaceFileSourceTemplateConfiguration,
+    | DSpaceFileSourceTemplateConfiguration
+    | FigshareFileSourceTemplateConfiguration,
     Field(discriminator="type"),
 ]
 
@@ -776,7 +799,8 @@ FileSourceConfiguration = Annotated[
     | GitLabFileSourceConfiguration
     | ARCFileSourceConfiguration
     | NomadFileSourceConfiguration
-    | DSpaceFileSourceConfiguration,
+    | DSpaceFileSourceConfiguration
+    | FigshareFileSourceConfiguration,
     Field(discriminator="type"),
 ]
 
@@ -874,6 +898,7 @@ TypesToConfigurationClasses: dict[FileSourceTemplateType, type[FileSourceConfigu
     "arc": ARCFileSourceConfiguration,
     "nomad": NomadFileSourceConfiguration,
     "dspace": DSpaceFileSourceConfiguration,
+    "figshare": FigshareFileSourceConfiguration,
 }
 
 

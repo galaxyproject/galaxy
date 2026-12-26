@@ -66,10 +66,10 @@ def test_missing_conditional_gets_default_case():
     visit_input_values(inputs, state, _connect_input1)
 
     assert isinstance(state["input1"], ConnectedValue)
-    assert state["__job_resource"] == {"__job_resource__select": "no", "__current_case__": 0}
+    assert state["__job_resource"] == {"__job_resource__select": "no"}
     # Saving the step state afterwards must not raise (issue #24267).
     encoded = params_to_strings(inputs, state, None, nested=True)
-    assert encoded["__job_resource"] == {"__job_resource__select": "no", "__current_case__": 0}
+    assert encoded["__job_resource"] == {"__job_resource__select": "no"}
 
 
 def test_present_conditional_selector_is_kept():
@@ -78,7 +78,7 @@ def test_present_conditional_selector_is_kept():
 
     visit_input_values(inputs, state, _connect_input1)
 
-    assert state["__job_resource"] == {"__job_resource__select": "yes", "__current_case__": 1}
+    assert state["__job_resource"] == {"__job_resource__select": "yes"}
 
 
 def test_missing_conditional_with_dynamic_selector_is_not_seeded():
@@ -95,4 +95,4 @@ def test_missing_conditional_with_dynamic_selector_is_not_seeded():
 
     visit_input_values(inputs, state, lambda input, value, prefixed_name, **kwargs: None)
 
-    assert state["files_metadata"] == {"__current_case__": -1}
+    assert state["files_metadata"] == {}

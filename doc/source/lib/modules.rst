@@ -1,5 +1,5 @@
-lib
-===
+Galaxy
+======
 
 .. toctree::
    :maxdepth: 4
@@ -8,3 +8,4 @@ lib
    galaxy_ext
    galaxy_test
    tool_shed
+   tool_shed_client

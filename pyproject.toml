@@ -76,10 +76,10 @@ dependencies = [
     "pillow",
     "pkg-resources-backport",  # needed by fs https://github.com/PyFilesystem/pyfilesystem2/issues/577
     "psutil",
-    "pulsar-galaxy-lib>=0.16.3",
+    "pulsar-galaxy-lib>=0.16.4",
     "pycryptodome",
     "pydantic[email]>=2.7.4",  # https://github.com/pydantic/pydantic/pull/9639
-    "pydantic-ai>=1.56.0",  # https://github.com/pydantic/pydantic-ai/security/advisories/GHSA-2jrp-274c-jhv3
+    "pydantic-ai>=2.80.0",  # https://github.com/pydantic/pydantic-ai/security/advisories/GHSA-hhg5-78fg-8wp7
     "pydantic-extra-types",
     "pydicom",
     "PyJWT",
@@ -102,7 +102,7 @@ dependencies = [
     "s3fs>=2023.1.0",
     "schema-salad>=8.7.20240905150001",  # Python 3.13 support
     "slowapi",
-    "social-auth-core>=4.5.0,<6",  # >=4.5.0 to drop dependency on abandoned python-jose, <6 until #23941
+    "social-auth-core>=5.2.0,<6",  # >=5.2.0 for the cesid backend, <6 until #23941
     "sortedcontainers",
     "SQLAlchemy>=2.0.37,<2.1,!=2.0.41",  # https://github.com/sqlalchemy/sqlalchemy/issues/12019 , https://github.com/sqlalchemy/sqlalchemy/issues/12600
     "starlette>=1.0.1",  # CVE-2026-48710 BadHost
@@ -132,7 +132,7 @@ test = [
     "ase>=3.18.1",
     "axe-selenium-python",
     "boto3",
-    "cloudbridge>=4.4.2",
+    "cloudbridge>=4.6.1",
     "cwltest>=2.5.20240906231108",  # Python 3.13 support
     "fluent-logger",
     "gcsfs",

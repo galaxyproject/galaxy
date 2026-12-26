@@ -12,6 +12,7 @@ from galaxy.tool_util.parameters import (
     DataRequestHda,
     encode_test,
     input_models_for_tool_source,
+    state as parameter_state,
 )
 from galaxy.tool_util.parameters.case import (
     test_case_state as case_state,
@@ -30,6 +31,7 @@ from galaxy.tool_util.unittest_utils import (
     functional_test_tool_source,
 )
 from galaxy.tool_util.verify.parse import parse_tool_test_descriptions
+from galaxy.tool_util_models.parameters import create_test_case_model
 from galaxy.tool_util_models.tool_source import (
     JsonTestCollectionDefDict,
     JsonTestDatasetDefDict,
@@ -940,6 +942,33 @@ def _validate_path(tool_path: str):
         test_case_state_and_warnings = case_state(test_case, parsed_tool.inputs, profile, name=model_name)
         tool_state = test_case_state_and_warnings.tool_state
         assert tool_state.state_representation == "test_case_xml"
+
+
+@pytest.fixture
+def model_builds(monkeypatch) -> list[str | None]:
+    """Record the name of every test-case model built while the test runs."""
+    builds: list[str | None] = []
+
+    def counting_create_test_case_model(parameters, name=None):
+        builds.append(name)
+        return create_test_case_model(parameters, name)
+
+    monkeypatch.setattr(parameter_state, "create_test_case_model", counting_create_test_case_model)
+    return builds
+
+
+def test_validate_test_cases_builds_test_case_model_once_per_tool(model_builds):
+    results = validate_test_cases_for("select_comma_value", use_latest_profile=True)
+
+    assert [result.validation_error for result in results] == [None, None, None, None]
+    assert model_builds == ["PydanticModelFor[select_comma_value]"]
+
+
+def test_parse_tool_test_descriptions_builds_test_case_model_once_per_tool(model_builds):
+    descriptions = list(parse_tool_test_descriptions(tool_source_for("select_comma_value")))
+
+    assert [description.exception for description in descriptions] == [None, None, None, None]
+    assert model_builds == [None]
 
 
 def validate_test_cases_for(tool_name: str, **kwd) -> list[TestCaseStateValidationResult]:

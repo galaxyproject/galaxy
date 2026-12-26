@@ -1,6 +1,8 @@
 import errno
 import os
 import tempfile
+import time
+import tracemalloc
 from enum import StrEnum
 from io import (
     BytesIO,
@@ -174,6 +176,25 @@ def test_galaxy_directory(monkeypatch):
     assert os.path.isfile(os.path.join(galaxy_dir, "run.sh"))
 
 
+def _fake_checkout(tmp_path: Path, source_marker: str) -> Path:
+    (tmp_path / "run.sh").touch()
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "common_startup.sh").touch()
+    marker = tmp_path / source_marker
+    marker.parent.mkdir(parents=True)
+    marker.touch()
+    return tmp_path
+
+
+@pytest.mark.parametrize("source_marker", ["lib/galaxy", "packages/util/pyproject.toml"])
+def test_is_galaxy_root_accepts_old_and_new_source_layouts(tmp_path, source_marker):
+    assert util.is_galaxy_root(_fake_checkout(tmp_path, source_marker))
+
+
+def test_is_galaxy_root_rejects_unrelated_directory(tmp_path):
+    assert not util.is_galaxy_root(tmp_path)
+
+
 def test_listify() -> None:
     assert util.listify(None) == []
     assert util.listify(False) == []
@@ -286,3 +307,95 @@ def test_to_content_disposition(target, expected_substring, disposition):
     assert expected_substring in result
     # Ensure no trailing whitespace in the header value
     assert result == result.strip()
+
+
+@pytest.mark.parametrize(
+    "url,expected",
+    [
+        ("https://user:secret@example.org/a.bed", "https://example.org/a.bed"),
+        ("https://user:secret@example.org", "https://example.org"),
+        ("ftp://token@example.org:2121/a.bed", "ftp://example.org:2121/a.bed"),
+        ("https://user:sec@ret@example.org/a.bed", "https://example.org/a.bed"),
+        ("https://user:sec ret@example.org/a.bed?x=1#y", "https://example.org/a.bed?x=1#y"),
+        ("drs://user:secret@drs.example.org/object", "drs://drs.example.org/object"),
+        ("https://example.org/a.bed", "https://example.org/a.bed"),
+        ("https://example.org/a@b.bed", "https://example.org/a@b.bed"),
+        ("https://example.org?mail=a@b.org", "https://example.org?mail=a@b.org"),
+        ("not a url", "not a url"),
+    ],
+)
+def test_url_without_userinfo(url, expected):
+    assert util.url_without_userinfo(url) == expected
+
+
+@pytest.mark.parametrize(
+    "text,url,expected",
+    [
+        ("port: 'secret@example.org'", "https://user:secret@example.org/a", "port: '***@example.org'"),
+        ("port: 'ret@example.org'", "https://user:sec:ret@example.org/a", "port: '***@example.org'"),
+        ("port: 'sec ret@example.org'", "https://user:sec%20ret@example.org/a", "port: '***@example.org'"),
+        ("port: 'sec/ret@example.org'", "https://user:sec%2Fret@example.org/a", "port: '***@example.org'"),
+        ("port: 'sec@ret@example.org'", "https://user:sec%40ret@example.org/a", "port: '***@example.org'"),
+        ("port: 'sec'(,ret@example.org'", "https://user:sec'(,ret@example.org/a", "port: '***@example.org'"),
+        ("for url: https://user:secret@example.org/a", "https://example.org/a", "for url: https://***@example.org/a"),
+        ("HTTP Error 404: Not Found", "https://user:secret@example.org/a", "HTTP Error 404: Not Found"),
+        ("https://example.org/a", "https://example.org/a", "https://example.org/a"),
+        ("port: 'b c@example.org'", "https://user:a:b%20c@example.org/a", "port: '***@example.org'"),
+        # Any text up to an "@" counts as userinfo, so an e-mail address in the reason is masked too.
+        ("no mail for a@b.org", "https://example.org/a", "no mail for ***@b.org"),
+    ],
+)
+def test_mask_userinfo_fragments(text, url, expected):
+    assert util.mask_userinfo_fragments(text, url) == expected
+
+
+def _best_cpu_seconds(func, args, number):
+    best = float("inf")
+    for _ in range(3):
+        start = time.process_time()
+        for _ in range(number):
+            func(*args)
+        best = min(best, time.process_time() - start)
+    return best
+
+
+@pytest.mark.parametrize(
+    "build,size",
+    [
+        (lambda n: ("x" * n, "https://user:secret@example.org/a"), 100_000),
+        (lambda n: ("a@b " * (n // 4), "https://user:secret@example.org/a"), 100_000),
+        (lambda n: ("a/" * (n // 2), "https://user:secret@example.org/a"), 100_000),
+        (lambda n: ("a" * n, f"https://user:{'a' * (n // 2)}b@example.org/a"), 100_000),
+        (lambda n: (f"port: '{':' * n}@example.org'", f"https://{':' * n}@example.org/a"), 40_000),
+    ],
+    ids=["long-token", "many-at-tokens", "many-slashes", "long-userinfo", "many-colons"],
+)
+def test_mask_userinfo_fragments_is_linear(build, size):
+    # Compare CPU times rather than check an absolute one, which a loaded CI runner can exceed. Four times the
+    # input takes about four times as long if the masking is linear and sixteen times as long if it is quadratic.
+    small, large = build(size // 4), build(size)
+    number = 1
+    while (small_seconds := _best_cpu_seconds(util.mask_userinfo_fragments, small, number)) < 0.01:
+        number *= 2
+    assert _best_cpu_seconds(util.mask_userinfo_fragments, large, number) < 8 * small_seconds
+
+
+def test_mask_userinfo_fragments_memory_is_bounded():
+    url = f"https://user{':x' * 4000}@example.org/a"
+    tracemalloc.start()
+    try:
+        util.mask_userinfo_fragments(f"port: 'x@example.org' {'y' * 10_000}", url)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 1_000_000
+
+
+def test_mask_userinfo_fragments_masks_before_truncating():
+    max_length = util.MASKED_TEXT_MAX_LENGTH
+    # The secret starts just before the cut, so truncating first would leave part of it unmasked.
+    text = f"{'p' * (max_length - 4)} secret@example.org"
+    masked = util.mask_userinfo_fragments(text, "https://example.org/a")
+    assert "sec" not in masked
+    assert masked.endswith(" [truncated]")
+    assert len(masked) == max_length + len(" [truncated]")

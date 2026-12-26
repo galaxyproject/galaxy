@@ -26,7 +26,7 @@ chiraviz:
     version: 0.0.2
 cytoscape:
     package: "@galaxyproject/cytoscape"
-    version: 0.0.8
+    version: 0.0.10
 drawrna:
     package: "@galaxyproject/drawrna"
     version: 0.0.1
@@ -38,7 +38,7 @@ h5web:
     version: 0.5.2
 heatmap:
     package: "@galaxyproject/heatmap"
-    version: 0.0.15
+    version: 0.0.17
 hivtrace:
     package: "@galaxyproject/hivtrace"
     version: 0.0.1
@@ -47,16 +47,16 @@ hyphyvision:
     version: 0.0.3
 igv:
     package: "@galaxyproject/igv"
-    version: 0.0.25
+    version: 0.0.30
 jsonviewer:
     package: "@galaxyproject/jsonviewer"
     version: 0.0.0
 jupyterlite:
     package: "@galaxyproject/jupyterlite"
-    version: 0.0.32
+    version: 0.0.34
 kepler:
     package: "@galaxyproject/kepler"
-    version: 0.0.3
+    version: 0.0.5
 locuszoom:
     package: "@galaxyproject/locuszoom"
     version: 0.0.9
@@ -65,22 +65,22 @@ markdown:
     version: 0.0.0
 molstar:
     package: "@galaxyproject/molstar"
-    version: 0.0.4
+    version: 0.0.5
 mvpapp:
     package: "@galaxyproject/mvpapp"
     version: 0.0.2
 ngl:
     package: "@galaxyproject/ngl"
-    version: 0.0.30
+    version: 0.0.32
 niivue:
     package: "@galaxyproject/niivue"
-    version: 0.0.17
+    version: 0.0.18
 nora:
     package: "@galaxyproject/nora"
     version: 1.2.4
 olit:
     package: "@galaxyproject/olit"
-    version: 0.0.20
+    version: 0.0.27
 openlayers:
     package: "@galaxyproject/openlayers"
     version: 0.0.9
@@ -89,7 +89,7 @@ openseadragon:
     version: 0.0.2
 pca:
     package: "@galaxyproject/pca"
-    version: 0.0.9
+    version: 0.0.10
 pdf:
     package: "@galaxyproject/pdf"
     version: 0.0.0
@@ -98,9 +98,12 @@ phylocanvas:
     version: 0.0.11
 plotly:
     package: "@galaxyproject/plotly"
-    version: 0.0.30
+    version: 0.0.35
 plotly_box:
     package: "@galaxyproject/plotly_box"
+    version: 0.0.1
+plotly_groups:
+    package: "@galaxyproject/plotly_groups"
     version: 0.0.0
 plotly_heatmap:
     package: "@galaxyproject/plotly_heatmap"
@@ -114,6 +117,9 @@ plotly_pie:
 plotly_surface:
     package: "@galaxyproject/plotly_surface"
     version: 0.0.1
+plotly_volcano:
+    package: "@galaxyproject/plotly_volcano"
+    version: 0.0.0
 plyr:
     package: "@galaxyproject/plyr"
     version: 0.0.4
@@ -122,7 +128,7 @@ rerunio:
     version: 0.0.0
 rmsxflipbook:
     package: "@galaxyproject/rmsxflipbook"
-    version: 0.0.4
+    version: 0.0.5
 rustgis:
     package: "@galaxyproject/rustgis"
     version: 0.0.1
@@ -134,7 +140,7 @@ smilesdrawer:
     version: 0.0.0
 tabulator:
     package: "@galaxyproject/tabulator"
-    version: 0.0.11
+    version: 0.0.14
 tiffviewer:
     package: "@galaxyproject/tiffviewer"
     version: 0.0.5
@@ -146,22 +152,19 @@ unipept:
     version: 0.0.2
 varri:
     package: "@galaxyproject/varri"
-    version: 0.0.0
+    version: 0.0.1
 venn:
     package: "@galaxyproject/venn"
     version: 0.0.8
-vintent:
-    package: "@galaxyproject/vintent"
-    version: 0.0.4
 vitessce:
     package: "@galaxyproject/vitessce"
-    version: 0.0.5
+    version: 0.0.6
 vizarr:
     package: "@galaxyproject/vizarr"
     version: 0.1.9
 vtk:
     package: "@galaxyproject/vtk"
-    version: 0.0.2
+    version: 0.0.3
 warc:
     package: "@galaxyproject/warc"
     version: 0.0.1

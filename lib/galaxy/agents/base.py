@@ -45,6 +45,7 @@ if TYPE_CHECKING:
     from galaxy.managers.datasets import DatasetManager
     from galaxy.managers.jobs import JobManager
     from galaxy.managers.workflows import WorkflowsManager
+    from galaxy.tool_util.deps.image_references import ContainerAllowlist
     from galaxy.tools import ToolBox
     from galaxy.tools.cache import ToolCache
 
@@ -431,6 +432,8 @@ class GalaxyAgentDependencies:
     tool_cache: Optional["ToolCache"] = None
     toolbox: Optional["ToolBox"] = None
     model_factory: Callable[[], Any] | None = None
+    # Which images a user-defined tool may name. Without one that check cannot run.
+    container_allowlist: Optional["ContainerAllowlist"] = None
 
 
 class BaseGalaxyAgent(ABC):
@@ -443,7 +446,7 @@ class BaseGalaxyAgent(ABC):
     # surfaces like the notebook page assistant that users reach a different way).
     capability_blurb: str | None = None
     agent: Agent[GalaxyAgentDependencies, Any]
-    _INTERNAL_CONTEXT_KEYS = frozenset({"run_state", "responding_to_clarification"})
+    _INTERNAL_CONTEXT_KEYS = frozenset({"run_state", "clarification_turns"})
 
     # Fallback when no max_tokens is configured. 8k leaves headroom on every
     # backend we currently support (smallest is Qwen3-32B at 32k context).

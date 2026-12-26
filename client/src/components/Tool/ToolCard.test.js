@@ -116,7 +116,7 @@ describe("ToolCard", () => {
         });
 
         const badge = wrapper.find("[data-description='newer tool version']");
-        expect(badge.text()).toBe("Newer version available");
+        expect(badge.text()).toContain("Newer version available");
 
         await badge.trigger("click");
         await flushPromises();

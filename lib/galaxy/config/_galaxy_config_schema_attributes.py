@@ -334,6 +334,9 @@ class GalaxyAppConfigurationAttributes:
     expose_user_name: bool
     expose_user_email: bool
     fetch_url_allowlist: str | None
+    fetch_url_max_parallel_downloads: int
+    http_download_max_attempts: int
+    http_download_max_retry_after: int
     enable_beta_gdpr: bool
     edam_panel_views: str
     edam_toolbox_ontology_path: str
@@ -497,5 +500,7 @@ class GalaxyAppConfigurationAttributes:
     failed_jobs_working_directory_cleanup_interval: int
     user_defined_tool_allowed_containers: list[str]
     user_defined_tool_denied_containers: list[str]
+    user_defined_tool_denied_data_tables: list[str]
     enable_beta_tool_formats: bool
     require_container_for_user_defined_tools: bool
+    allow_user_defined_tools_for_all_users: bool

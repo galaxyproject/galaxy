@@ -1,6 +1,10 @@
 from galaxy.app_unittest_utils import tools_support
 from galaxy.app_unittest_utils.galaxy_mock import MockTrans
-from galaxy.model import History
+from galaxy.model import (
+    History,
+    HistoryDatasetAssociation,
+)
+from galaxy.tools import _describe_default
 from galaxy.tools.parameters.workflow_utils import RuntimeValue
 from galaxy.util.unittest import TestCase
 
@@ -52,3 +56,7 @@ class TestFilledDefaults(TestCase, tools_support.UsesTools):
         )
         assert "num_lines" not in filled_defaults
         assert messages["num_lines"].endswith("Using default: '1'.")
+
+    def test_dataset_default_is_described_by_hid_and_name(self):
+        dataset = HistoryDatasetAssociation(hid=2, name="column_param on data 1")
+        assert _describe_default(self.tool.inputs["input"], dataset) == "'2: column_param on data 1'"

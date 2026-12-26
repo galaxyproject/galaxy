@@ -5,6 +5,7 @@ import tempfile
 import zipfile
 
 from galaxy.util import asbool
+from galaxy.util.checkers import is_zip
 from ._types import (
     Annotated,
     AssertionParameter,
@@ -138,7 +139,7 @@ def assert_has_archive_member(
     with tempfile.NamedTemporaryFile() as tmp:
         tmp.write(output_bytes)
         tmp.flush()
-        if zipfile.is_zipfile(tmp.name):
+        if is_zip(tmp.name):
             extract_foo = _extract_from_zip
             list_foo = _list_from_zip
         elif tarfile.is_tarfile(tmp.name):

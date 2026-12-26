@@ -149,6 +149,21 @@ export function matchCase(input, value) {
     return -1;
 }
 
+/** Collect the warnings the server attached to top-level inputs, keyed by input name, for FormDisplay's warnings prop.
+ * FormDisplay resets each input's own warning field when it clones the inputs.
+ * @param{Array}  inputs  - Input elements as sent by the server
+ * @returns{dict|null} Warnings by input name, or null when there are none
+ */
+export function inputWarnings(inputs) {
+    const warnings = {};
+    for (const input of inputs || []) {
+        if (input.warning) {
+            warnings[String(input.name)] = input.warning;
+        }
+    }
+    return Object.keys(warnings).length > 0 ? warnings : null;
+}
+
 /** Match server validation response to highlight inputs
  * @param{dict}   index     - Index of input elements
  * @param{dict}   response  - Nested dictionary with error/warning messages

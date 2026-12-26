@@ -2,9 +2,8 @@
 import { faEye, faEyeSlash } from "@fortawesome/free-regular-svg-icons";
 import { faArrowDown, faWrench } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
-import { BBadge } from "bootstrap-vue";
 import { storeToRefs } from "pinia";
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 
 import { useToolRouting } from "@/composables/route";
 import { useCanRequestToolInstallation } from "@/composables/toolInstallationRequest";
@@ -37,6 +36,8 @@ import ToolInstallationRequestForm from "../Tool/ToolInstallationRequestForm.vue
 import ToolSearch from "./Common/ToolSearch.vue";
 import ToolSection from "./Common/ToolSection.vue";
 import MyToolsLanding from "./MyToolsLanding.vue";
+import GAlert from "@/components/BaseComponents/GAlert.vue";
+import DidYouMean from "@/components/Common/DidYouMean.vue";
 
 /** Section IDs that are only valid for the workflow editor toolbox, and should be excluded from the regular toolbox. */
 const WORKFLOW_ONLY_SECTION_IDS = ["expression_tools"];
@@ -84,6 +85,7 @@ const props = withDefaults(defineProps<Props>(), {
 });
 
 const query = ref("");
+const toolSearch = ref<InstanceType<typeof ToolSearch> | null>(null);
 const queryPending = ref(false);
 const showSections = ref(props.workflow);
 const results = ref<string[]>([]);
@@ -398,6 +400,13 @@ function onSearchQuery(q: string) {
     query.value = q;
 }
 
+/** The suggestion button unmounts once applied, so focus goes back to the search input. */
+async function onSuggestionSelect(term: string) {
+    query.value = term;
+    await nextTick();
+    toolSearch.value?.focusInput();
+}
+
 function onToggle() {
     showSections.value = !showSections.value;
 }
@@ -434,6 +443,7 @@ function onLabelToggle(labelId: string) {
     <div class="unified-panel" data-description="panel toolbox">
         <div class="unified-panel-controls">
             <ToolSearch
+                ref="toolSearch"
                 :current-panel-view="currentPanelView"
                 :placeholder="localize('search tools')"
                 :tools-list="toolsList"
@@ -451,10 +461,10 @@ function onLabelToggle(labelId: string) {
                     </GButton>
                 </div>
                 <div v-else-if="queryTooShort" class="pb-2">
-                    <BBadge class="alert-info w-100">Search term is too short</BBadge>
+                    <GAlert show class="mb-0" variant="info">Search term is too short</GAlert>
                 </div>
                 <div v-else-if="queryFinished && !hasResults" class="pb-2">
-                    <BBadge class="alert-warning w-100">No results found</BBadge>
+                    <GAlert show class="mb-0" role="status" variant="warning">No results found</GAlert>
                     <div v-if="showRequestToolButton" class="mt-2">
                         <GButton
                             size="small"
@@ -466,15 +476,7 @@ function onLabelToggle(labelId: string) {
                         </GButton>
                     </div>
                 </div>
-                <div v-if="closestTerm" class="pb-2">
-                    <BBadge class="alert-danger w-100">
-                        Did you mean:
-                        <i>
-                            <a href="javascript:void(0)" @click="query = closestTerm">{{ closestTerm }}</a>
-                        </i>
-                        ?
-                    </BBadge>
-                </div>
+                <DidYouMean :class="{ 'pb-2': closestTerm }" :term="closestTerm" @select="onSuggestionSelect" />
             </section>
         </div>
 

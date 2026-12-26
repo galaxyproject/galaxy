@@ -9,6 +9,10 @@ from collections.abc import (
     Callable,
     Collection,
 )
+from datetime import (
+    date,
+    datetime,
+)
 from typing import (
     Annotated,
     Any,
@@ -57,6 +61,7 @@ from galaxy import (
     model,
     util,
 )
+from galaxy.exceptions.utils import validation_error_to_message_exception
 from galaxy.files.uris import (
     stream_url_to_str,
     validate_uri_access,
@@ -114,6 +119,7 @@ from galaxy.schema.schema import (
     CuratedWorkflowsQueryPayload,
     WorkflowIndexQueryPayload,
 )
+from galaxy.schema.states import InvocationState
 from galaxy.schema.workflows import (
     SubworkflowStoredVersion,
     SubworkflowTrsVersion,
@@ -146,10 +152,14 @@ from galaxy.util.search import (
     parse_filters_structured,
     RawTextTerm,
 )
-from galaxy.work.context import WorkRequestContext
+from galaxy.work.context import (
+    proxy_work_context_for_history,
+    WorkRequestContext,
+)
 from galaxy.workflow.curated import parse_curated_search
 from galaxy.workflow.modules import (
     ConnectedInputName,
+    InputParameterModule,
     module_factory,
     PickValueModule,
     SubWorkflowModule,
@@ -820,6 +830,9 @@ class WorkflowsManager(sharable.SharableModelManager[model.StoredWorkflow], dele
         include_nested_invocations=True,
         check_ownership=True,
         search: str | None = None,
+        date_range_min: datetime | date | None = None,
+        date_range_max: datetime | date | None = None,
+        states: list[InvocationState] | None = None,
     ) -> tuple[list, int]:
         """Get invocations owned by the current user."""
 
@@ -845,6 +858,12 @@ class WorkflowsManager(sharable.SharableModelManager[model.StoredWorkflow], dele
             stmt = stmt.where(WorkflowInvocation.history_id == history_id)
         if job_id is not None:
             stmt = stmt.join(WorkflowInvocationStep).where(WorkflowInvocationStep.job_id == job_id)
+        if date_range_min is not None:
+            stmt = stmt.where(WorkflowInvocation.create_time >= date_range_min)
+        if date_range_max is not None:
+            stmt = stmt.where(WorkflowInvocation.create_time <= date_range_max)
+        if states:
+            stmt = stmt.where(WorkflowInvocation.state.in_(states))
         if not include_terminal:
             stmt = stmt.where(WorkflowInvocation.state.in_(WorkflowInvocation.non_terminal_states))
         if not include_nested_invocations:
@@ -891,6 +910,8 @@ class CreatedWorkflow(NamedTuple):
     stored_workflow: StoredWorkflow
     workflow: model.Workflow
     missing_tools: MissingToolsT
+    # validation errors of the workflow's input parameter steps, for the import response
+    input_errors: list[str]
 
 
 class SubworkflowUpgradeTarget(NamedTuple):
@@ -1018,7 +1039,11 @@ class WorkflowContentsManager(UsesAnnotations):
                 as_dict = python_to_workflow(
                     as_dict, galaxy_interface, workflow_directory=workflow_directory, import_options=import_options
                 )
-            except yaml.scanner.ScannerError as e:
+            except ValidationError as e:
+                # A ValueError, too, but one whose message can name the fields that are wrong.
+                raise validation_error_to_message_exception(e)
+            except (yaml.YAMLError, ValueError) as e:
+                log.debug("Could not convert Format 2 workflow", exc_info=True)
                 raise exceptions.MalformedContents(str(e))
         return RawWorkflowDescription(as_dict, workflow_path)
 
@@ -1046,7 +1071,7 @@ class WorkflowContentsManager(UsesAnnotations):
             name = f"{workflow_input_name} {imported_sufix}"
         else:
             name = workflow_input_name
-        workflow, missing_tool_tups = self._workflow_from_raw_description(
+        workflow, missing_tool_tups, input_errors = self._workflow_from_raw_description(
             trans,
             raw_workflow_description,
             workflow_create_options,
@@ -1087,7 +1112,9 @@ class WorkflowContentsManager(UsesAnnotations):
 
         commit_unless_deferred(trans.sa_session)
 
-        return CreatedWorkflow(stored_workflow=stored, workflow=workflow, missing_tools=missing_tool_tups)
+        return CreatedWorkflow(
+            stored_workflow=stored, workflow=workflow, missing_tools=missing_tool_tups, input_errors=input_errors
+        )
 
     def update_workflow_from_raw_description(
         self,
@@ -1101,7 +1128,7 @@ class WorkflowContentsManager(UsesAnnotations):
         # Put parameters in workflow mode
         trans.workflow_building_mode = workflow_building_modes.ENABLED
         dry_run = workflow_update_options.dry_run
-        workflow, missing_tool_tups = self._workflow_from_raw_description(
+        workflow, missing_tool_tups, _ = self._workflow_from_raw_description(
             trans,
             raw_workflow_description,
             workflow_update_options,
@@ -1176,7 +1203,7 @@ class WorkflowContentsManager(UsesAnnotations):
         name,
         is_subworkflow: bool = False,
         **kwds,
-    ) -> tuple[model.Workflow, MissingToolsT]:
+    ) -> tuple[model.Workflow, MissingToolsT, list[str]]:
         # don't commit the workflow or attach its part to the sa session - just build a
         # a transient model to operate on or render.
         dry_run = kwds.pop("dry_run", False)
@@ -1254,6 +1281,7 @@ class WorkflowContentsManager(UsesAnnotations):
         # the local Galaxy instance.  Each tuple in the list of missing_tool_tups
         # will be (tool_id, tool_name, tool_version, step_id).
         missing_tool_tups = []
+        input_errors: list[str] = []
         for step_dict in self.__walk_step_dicts(data):
             if not dry_run:
                 self.__load_subworkflows(
@@ -1277,8 +1305,10 @@ class WorkflowContentsManager(UsesAnnotations):
                 missing_tool_tup = (module.tool_id, module.get_name(), module.tool_version, step_dict["id"])
                 if missing_tool_tup not in missing_tool_tups:
                     missing_tool_tups.append(missing_tool_tup)
-            if module.get_errors():
+            if step_errors := module.get_errors():
                 workflow.has_errors = True
+                if isinstance(module, InputParameterModule):
+                    input_errors.append(step_errors)
 
         # Second pass to deal with connections between steps
         self.__connect_workflow_steps(steps, steps_by_external_id, dry_run)
@@ -1319,7 +1349,7 @@ class WorkflowContentsManager(UsesAnnotations):
             # Order the steps if possible
             attach_ordered_steps(workflow)
 
-        return workflow, missing_tool_tups
+        return workflow, missing_tool_tups, input_errors
 
     def workflow_to_dict(
         self,
@@ -1496,6 +1526,9 @@ class WorkflowContentsManager(UsesAnnotations):
         for step in workflow.steps:
             step_order_indices[step.id] = step.order_index
         step_models = []
+        history_context = proxy_work_context_for_history(
+            trans, history, workflow_building_mode=workflow_building_modes.USE_HISTORY
+        )
         for step in workflow.steps:
             assert step.module is not None
             step_model = None
@@ -1528,7 +1561,7 @@ class WorkflowContentsManager(UsesAnnotations):
                 inputs = step.module.get_runtime_inputs(step, connections=step.output_connections)
                 input_dicts = []
                 for input in inputs.values():
-                    input_dict = input.to_dict(trans)
+                    input_dict = input.to_dict(history_context)
                     # Frontend paginates ``data`` / ``data_collection`` workflow
                     # input dropdowns directly against ``/api/histories/{id}/contents``;
                     # ship the precomputed accept-set (formats ∪ implicit-conversion
@@ -1540,6 +1573,9 @@ class WorkflowContentsManager(UsesAnnotations):
                         # Start with no selection so the default is used unless a dataset is picked.
                         input_dict["value"] = None
                     input_dicts.append(input_dict)
+                if isinstance(step.module, InputParameterModule) and (warning := step.module.get_run_form_warning()):
+                    for input_dict in input_dicts:
+                        input_dict["warning"] = warning
                 step_model = {"inputs": input_dicts}
             step_model["when"] = step.when_expression
             step_model["replacement_parameters"] = step.module.get_informal_replacement_parameters(step)
@@ -1636,17 +1672,18 @@ class WorkflowContentsManager(UsesAnnotations):
                         input_dict["inputs"] = nested_input_dicts
                 elif input.type == "conditional":
                     group_values = values[input.name]
-                    current_case = group_values["__current_case__"]
                     new_prefix = f"{prefix + input.name}|"
                     row_for_param(
                         input_dict, input.test_param, group_values[input.test_param.name], other_values, prefix, step
                     )
-                    try:
-                        input_dict["inputs"] = do_inputs(
-                            input.cases[current_case].inputs, group_values, new_prefix, step, other_values
-                        )
-                    except KeyError:
-                        continue
+                    current_case = input.find_current_case_from_state(group_values)
+                    if current_case is not None:
+                        try:
+                            input_dict["inputs"] = do_inputs(
+                                input.cases[current_case].inputs, group_values, new_prefix, step, other_values
+                            )
+                        except KeyError:
+                            continue
                 elif input.type == "section":
                     new_prefix = f"{prefix + input.name}|"
                     group_values = values[input.name]
@@ -2579,9 +2616,13 @@ class WorkflowContentsManager(UsesAnnotations):
     ) -> model.Workflow:
         try:
             raw_workflow_description = self.normalize_workflow_format(trans, as_dict)
-        except ValidationError as e:
+        except (
+            exceptions.MalformedContents,
+            exceptions.RequestParameterInvalidException,
+            exceptions.RequestParameterMissingException,
+        ) as e:
             raise exceptions.RequestParameterInvalidException(
-                f"The file at '{url}' is not a valid Galaxy workflow: {e.errors()[0]['msg']}"
+                f"The file at '{url}' is not a valid Galaxy workflow: {e.err_msg}"
             )
         created_workflow = self.build_workflow_from_raw_description(
             trans,

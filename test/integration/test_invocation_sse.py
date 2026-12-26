@@ -153,7 +153,13 @@ class TestInvocationSSEIntegration(BaseInvocationSSEIntegrationTestCase):
         assert state == "cancelled"
         states = invocation_states_for(listener.get_events("invocation_update"), invocation_id)
         # Events for the earlier transitions to new and ready can arrive after the listener started.
-        assert states[states.index("cancelling") :] == ["cancelling", "cancelled"], states
+        first_cancel_state = next(i for i, s in enumerate(states) if s in ("cancelling", "cancelled"))
+        cancel_states = states[first_cancel_state:]
+        # The request and the workflow handler send the events of their own commits, so the
+        # request's update can arrive after the handler's; it then carries cancelled, never
+        # taking the state back.
+        assert set(cancel_states) <= {"cancelling", "cancelled"}, states
+        assert "cancelling" not in cancel_states[cancel_states.index("cancelled") :], states
 
 
 class TestInvocationSSEStepChangesIntegration(BaseInvocationSSEIntegrationTestCase):

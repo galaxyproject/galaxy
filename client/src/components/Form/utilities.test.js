@@ -5,6 +5,7 @@ import {
     buildNestedState,
     findInputByDottedName,
     findInputPathByDottedName,
+    inputWarnings,
     matchCase,
     matchInputs,
     validateInputs,
@@ -932,6 +933,21 @@ describe("form component utilities", () => {
             expect(result.b).toEqual({ c: "h", i: "i", j: "j" });
             // Repeat "k" has one instance with conditional "m", test_param "n" with value "r" → case "r"
             expect(result.k).toEqual([{ l: "l", m: { n: "r", s: "s", t: "t" } }]);
+        });
+    });
+    describe("inputWarnings", () => {
+        it("collects warnings by input name", () => {
+            const inputs = [
+                { name: new String(0), warning: "default out of range" },
+                { name: "other", warning: null },
+                { name: "plain" },
+            ];
+            expect(inputWarnings(inputs)).toEqual({ 0: "default out of range" });
+        });
+
+        it("returns null when no input has a warning", () => {
+            expect(inputWarnings([{ name: "a" }, { name: "b", warning: "" }])).toBeNull();
+            expect(inputWarnings(undefined)).toBeNull();
         });
     });
 });

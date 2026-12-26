@@ -68,6 +68,22 @@ class TestParameterValidation(BaseParameterTestCase):
         ):
             p.validate(1)
 
+    def test_ExpressionValidator_message_only_formatted_on_failure(self):
+        p = self._parameter_for(xml="""
+<param name="blah" type="integer" value="">
+    <validator type="expression" message="%s is over 100% of the limit">value &lt;= 5</validator>
+</param>""")
+        p.validate(0)
+        p.validate(3)
+
+    def test_InRangeValidator_message_shows_zero(self):
+        p = self._parameter_for(xml="""
+<param name="blah" type="integer" value="">
+    <validator type="in_range" min="1" max="5"/>
+</param>""")
+        with self.assertRaisesRegex(ValueError, r"Value \('0'\) must fulfill \(1 <= value <= 5\)"):
+            p.validate(0)
+
     def test_NoOptionsValidator(self):
         p = self._parameter_for(xml="""
 <param name="index" type="select" label="Select reference genome">

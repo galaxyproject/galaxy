@@ -28,6 +28,7 @@ import WorkflowExtractionForm from "./WorkflowExtractionForm.vue";
 
 // Mutable route query so individual tests can drive the `from_page` branch.
 const mockRoute = vi.hoisted(() => ({ query: {} as Record<string, string> }));
+const mockPush = vi.hoisted(() => vi.fn());
 
 vi.mock("@/api/histories", () => ({
     extractWorkflowFromHistory: vi.fn(),
@@ -48,7 +49,7 @@ vi.mock("vue-router", async (importOriginal) => {
         // BreadcrumbHeading (rendered inside GHeading) calls router.resolve(path).path,
         // so the stub needs a resolve() alongside the push() spy.
         useRouter: () => ({
-            push: vi.fn(),
+            push: mockPush,
             resolve: (to: unknown) => ({ path: typeof to === "string" ? to : ((to as { path?: string })?.path ?? "") }),
         }),
     };
@@ -471,6 +472,13 @@ describe("WorkflowExtractionForm", () => {
             expect(Toast.success).toHaveBeenCalled();
         });
 
+        it("opens the new workflow in the editor", async () => {
+            const wrapper = await mountForm();
+            await setWorkflowName(wrapper, "Extracted WF");
+            await clickCreateButton(wrapper);
+            expect(mockPush).toHaveBeenCalledWith("/workflows/edit?id=new-workflow-id");
+        });
+
         it("shows error alert when submission fails", async () => {
             vi.mocked(extractWorkflowByIds).mockRejectedValue(new Error("Submit failed"));
             const wrapper = await mountForm();
@@ -731,6 +739,14 @@ describe("WorkflowExtractionForm", () => {
             await clickCreateButton(wrapper);
             const payload = vi.mocked(extractWorkflowByIds).mock.calls[0]?.[0] as Record<string, unknown>;
             expect(payload.from_page_id).toBe("page-1");
+        });
+
+        it("opens the workflow extracted from the notebook in the editor", async () => {
+            vi.mocked(extractWorkflowByIds).mockResolvedValue({ id: "wf" });
+            const wrapper = await mountForm();
+            await setWorkflowName(wrapper, "From Notebook");
+            await clickCreateButton(wrapper);
+            expect(mockPush).toHaveBeenCalledWith("/workflows/edit?id=wf");
         });
 
         it("surfaces report_warnings as a warning toast", async () => {

@@ -128,6 +128,21 @@ describe("TabularChunkedView", () => {
         expect(axios.get).toHaveBeenCalledTimes(3);
     });
 
+    it("skips the data line offset only in the first chunk", async () => {
+        vi.mocked(axios.get)
+            .mockResolvedValueOnce({ data: { ck_data: "name\tsize\na\t1\n", offset: 15, data_line_offset: 1 } })
+            .mockResolvedValueOnce({ data: { ck_data: "b\t2\n", offset: 19, data_line_offset: 1 } });
+        const wrapper = mountChunkedView("sra_manifest.tabular");
+
+        await vi.waitFor(() => expect(axios.get).toHaveBeenCalledTimes(3));
+        await vi.waitFor(() =>
+            expect(wrapper.findComponent({ name: "GTable" }).props("items")).toEqual([
+                { column_0: "a", column_1: "1" },
+                { column_0: "b", column_1: "2" },
+            ]),
+        );
+    });
+
     it("shows the error and stops requesting chunks when a chunk fails to load", async () => {
         vi.mocked(axios.get).mockRejectedValue(new Error("chunk request failed"));
         const wrapper = mountChunkedView("tabular");

@@ -1,9 +1,5 @@
-import sys
 import textwrap
 from pathlib import Path
-
-galaxy_root = Path(__file__).parent.parent.parent.parent.parent
-sys.path.insert(0, str(galaxy_root / "lib"))
 
 from galaxy.config import GalaxyAppConfiguration
 from galaxy.tool_util.toolbox.parser import get_toolbox_parser
@@ -12,6 +8,9 @@ from galaxy.tools.source_store.discover import (
     discover_tools_from_config,
     DiscoveredTool,
 )
+from galaxy.util import galaxy_directory
+
+galaxy_root = Path(galaxy_directory())
 
 
 def _write_conf(tmp_path: Path, body: str) -> tuple[Path, Path]:

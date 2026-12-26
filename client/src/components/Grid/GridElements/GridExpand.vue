@@ -23,7 +23,10 @@ function showDetails() {
 </script>
 
 <template>
-    <GLink data-description="toggle row details" @click.stop="showDetails">
+    <GLink
+        data-description="toggle row details"
+        :aria-expanded="props.detailsShowing === undefined ? undefined : String(props.detailsShowing)"
+        @click.stop="showDetails">
         <FontAwesomeIcon
             :title="props.detailsShowing ? 'Hide details' : 'Show details'"
             size="lg"

@@ -101,6 +101,8 @@ def test_annotation_size_limit(annotation_model):
     assert annotation_model(annotation=at_limit).annotation == at_limit
     with pytest.raises(RequestParameterInvalidException, match="Annotation too large"):
         annotation_model(annotation=at_limit + "a")
+    with pytest.raises(RequestParameterInvalidException, match="U\\+0000"):
+        annotation_model(annotation="a\x00b")
 
 
 @pytest.mark.parametrize("item_class", [model.History, model.LibraryDatasetCollectionAssociation])

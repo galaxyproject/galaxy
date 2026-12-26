@@ -3,6 +3,7 @@ import gzip
 import io
 import lzma
 import os.path
+import struct
 import tarfile
 import tempfile
 import zipfile
@@ -79,6 +80,14 @@ def _zip_bytes(members=(("record", b"content\n"),)) -> bytes:
     return buffer.getvalue()
 
 
+def _empty_zip64_bytes() -> bytes:
+    # An empty ZIP64 archive starts with its ZIP64 end record rather than a local file header.
+    zip64_end = struct.pack("<4sQ2H2L4Q", b"PK\x06\x06", 44, 45, 45, 0, 0, 0, 0, 0, 0)
+    zip64_locator = struct.pack("<4sLQL", b"PK\x06\x07", 0, 0, 1)
+    end = struct.pack("<4s4H2LH", b"PK\x05\x06", 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFFFFFF, 0xFFFFFFFF, 0)
+    return zip64_end + zip64_locator + end
+
+
 def _tar_ending_in_zip() -> bytes:
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w") as tf:
@@ -94,11 +103,21 @@ def _tar_ending_in_zip() -> bytes:
     [
         (_zip_bytes(), True),
         (_zip_bytes(members=()), True),
+        (_empty_zip64_bytes(), True),
         (b"#!/usr/bin/env python3\n" + _zip_bytes(), False),
         (_tar_ending_in_zip(), False),
         (b"PK\x03\x04 not an archive", False),
+        (b"PK\x06\x06 not an archive", False),
     ],
-    ids=["zip", "empty_zip", "zip_with_prepended_data", "tar_ending_in_zip", "zip_magic_only"],
+    ids=[
+        "zip",
+        "empty_zip",
+        "empty_zip64",
+        "zip_with_prepended_data",
+        "tar_ending_in_zip",
+        "zip_magic_only",
+        "zip64_magic_only",
+    ],
 )
 def test_is_zip_requires_archive_at_start_of_file(tmp_path, content, expected):
     path = tmp_path / "candidate"

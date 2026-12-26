@@ -1,0 +1,74 @@
+name: Pull Request Template
+on:  # zizmor: ignore[dangerous-triggers]
+  pull_request_target:
+    types: [opened, edited, reopened, synchronize, ready_for_review]
+permissions: {}
+concurrency:
+  group: pull-request-template-${{ github.event.pull_request.number }}
+jobs:
+  check-description:
+    name: Check pull request description
+    if: |
+      github.repository_owner == 'galaxyproject' &&
+      github.event.pull_request.user.type != 'Bot' &&
+      github.event.pull_request.user.login != 'galaxybot' &&
+      ! github.event.pull_request.draft
+    permissions:
+      pull-requests: write
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check pull request template sections
+        uses: actions/github-script@v9
+        with:
+          script: |
+            // Authors with no merged pull request in this repository.
+            const firstContribution = ['FIRST_TIMER', 'FIRST_TIME_CONTRIBUTOR', 'NONE'].includes(
+              context.payload.pull_request.author_association
+            );
+            // Strip the template's own prompts so only the author's text counts.
+            const body = (context.payload.pull_request.body || '')
+              .replace(/\r\n/g, '\n')
+              .replace(/<!--[\s\S]*?-->/g, '');
+            const section = (title) => {
+              const sections = body.split(/^#{1,2} /m).slice(1);
+              const match = sections.find((text) => text.toLowerCase().startsWith(title.toLowerCase()));
+              return match ? match.split('\n').slice(1).join('\n').trim() : '';
+            };
+            const ticked = /^\s*[-*] \[x\]/im;
+
+            const missing = [];
+            if (firstContribution && !section('First contribution to Galaxy')) {
+              missing.push('**First contribution to Galaxy?** In your own words, how do you use or plan to use Galaxy, and what led you to this change?');
+            }
+            if (firstContribution && !ticked.test(section('How to test the changes'))) {
+              missing.push('**How to test the changes?** Tick at least one option. For a docs-only change, tick manual testing and say so.');
+            }
+            if (!/^\s*[-*] \[x\] I agree to license/im.test(body)) {
+              missing.push('**License** Include this line, ticked: `- [x] I agree to license these and all my past contributions to the core galaxy codebase under the [MIT license](https://opensource.org/licenses/MIT).`');
+            }
+            if (missing.length === 0) {
+              return;
+            }
+            core.setFailed(`Missing from the pull request description:\n${missing.join('\n')}`);
+            if (!firstContribution) {
+              return;
+            }
+
+            const marker = '<!-- first-contribution-check -->';
+            const issue = { owner: context.repo.owner, repo: context.repo.repo, issue_number: context.issue.number };
+            const comments = await github.paginate(github.rest.issues.listComments, issue);
+            if (!comments.some((comment) => comment.body.includes(marker))) {
+              const template = `https://github.com/${issue.owner}/${issue.repo}/blob/dev/.github/pull_request_template.md?plain=1`;
+              await github.rest.issues.createComment({
+                ...issue,
+                body: [
+                  marker,
+                  'Welcome to Galaxy, and thanks for the pull request! For a first contribution we ask for a few things from the ' +
+                    `[pull request template](${template}) that are missing from the description:`,
+                  '',
+                  ...missing.map((item) => `- ${item}`),
+                  '',
+                  'Using an LLM to translate or check grammar and tone is fine. Please edit the description to add these, and this check will run again.',
+                ].join('\n'),
+              });
+            }

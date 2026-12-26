@@ -17,12 +17,16 @@ class EmailPlugin(ErrorPlugin):
     """Send error report as an email"""
 
     plugin_type = "email"
+    supports_invocation_reports = True
 
     def __init__(self, **kwargs):
         self.app = kwargs["app"]
         self.redact_user_details_in_bugreport = self.app.config.redact_user_details_in_bugreport
         self.verbose = string_as_bool(kwargs.get("verbose", True))
         self.user_submission = string_as_bool(kwargs.get("user_submission", True))
+
+    def can_submit(self) -> bool:
+        return bool(self.app.config.smtp_server and self.app.config.error_email_to)
 
     def submit_report(self, dataset, job, tool, **kwargs):
         """Send report as an email"""

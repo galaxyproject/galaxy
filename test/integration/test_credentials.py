@@ -1,3 +1,9 @@
+from sqlalchemy import select
+
+from galaxy.model import (
+    UserCredentials,
+    UserFileSource,
+)
 from galaxy.model.db.user import get_user_by_email
 from galaxy.security.vault import UserVaultWrapper
 from galaxy_test.base.api_util import random_name
@@ -10,13 +16,31 @@ from galaxy_test.driver import integration_util
 CREDENTIALS_TEST_TOOL = "secret_tool"
 DEFAULT_TOOL_VARIABLES = [{"name": "server", "value": "http://localhost:8080"}]
 DEFAULT_TOOL_SECRETS = [{"name": "username", "value": "user"}, {"name": "password", "value": "pass"}]
+FILE_SOURCE_TEMPLATES = """
+- id: secret_directory
+  version: 0
+  name: Secret Directory
+  description: A directory named by a secret.
+  configuration:
+    type: posix
+    root: "/tmp/{{ secrets.directory }}"
+  secrets:
+    directory:
+      help: The name of the directory.
+"""
 
 
-class TestCredentialsApi(integration_util.IntegrationTestCase, integration_util.ConfiguresDatabaseVault):
+class TestCredentialsApi(
+    integration_util.IntegrationTestCase,
+    integration_util.ConfiguresDatabaseVault,
+    integration_util.ConfiguresFileSourceTemplates,
+):
     @classmethod
     def handle_galaxy_config_kwds(cls, config):
         super().handle_galaxy_config_kwds(config)
         cls._configure_database_vault(config)
+        cls._configure_file_source_template_catalog(FILE_SOURCE_TEMPLATES, config)
+        config["allow_user_deletion"] = True
 
     def setUp(self):
         super().setUp()
@@ -418,6 +442,53 @@ class TestCredentialsApi(integration_util.IntegrationTestCase, integration_util.
                 self._check_vault_entry_exists(test_user_email, vault_ref, should_exist=False)
 
     @skip_without_tool(CREDENTIALS_TEST_TOOL)
+    def test_purge_user_removes_credentials(self):
+        test_user_email = "purge@vault.test"
+        with self._different_user(test_user_email):
+            payload = self._build_credentials_payload()
+            self.credentials_populator.post_credentials(payload)
+            group_id = self._check_credentials_exist()[0]["groups"][0]["id"]
+        user = get_user_by_email(self._app.model.session, test_user_email)
+        assert user
+        vault_refs = [self._get_vault_ref(payload, group_id, secret["name"]) for secret in DEFAULT_TOOL_SECRETS]
+        user_vault = UserVaultWrapper(self._app.vault, user)
+        assert [user_vault.read_secret(vault_ref) for vault_ref in vault_refs] == ["user", "pass"]
+
+        user_id = self._app.security.encode_id(user.id)
+        self._assert_status_code_is(self._delete(f"users/{user_id}", data={"purge": True}, admin=True, json=True), 200)
+
+        assert not self._app.model.session.scalars(select(UserCredentials).filter_by(user_id=user.id)).all()
+        for vault_ref in vault_refs:
+            assert not user_vault.read_secret(vault_ref)
+
+    def test_purge_user_purges_file_sources(self):
+        test_user_email = "purge-file-sources@vault.test"
+        payload = {
+            "name": "My Directory",
+            "template_id": "secret_directory",
+            "template_version": 0,
+            "variables": {},
+            "secrets": {"directory": "secret-name"},
+        }
+        with self._different_user(test_user_email):
+            response = self._post("file_source_instances", data=payload, json=True)
+            self._assert_status_code_is_ok(response)
+            vault_key = f"file_source_config/{response.json()['uuid']}/directory"
+        user = get_user_by_email(self._app.model.session, test_user_email)
+        assert user
+        user_vault = UserVaultWrapper(self._app.vault, user)
+        assert user_vault.read_secret(vault_key) == "secret-name"
+
+        user_id = self._app.security.encode_id(user.id)
+        self._assert_status_code_is(self._delete(f"users/{user_id}", data={"purge": True}, admin=True, json=True), 200)
+
+        user_file_source = self._app.model.session.scalars(select(UserFileSource).filter_by(user_id=user.id)).one()
+        assert user_file_source.purged
+        assert not user_file_source.active
+        assert user_file_source.name == ""
+        assert user_vault.read_secret(vault_key) is None
+
+    @skip_without_tool(CREDENTIALS_TEST_TOOL)
     def test_list_credentials_with_missing_tool(self):
         # Create credentials for the test tool
         payload = self._build_credentials_payload()
@@ -536,8 +607,6 @@ class TestCredentialsApi(integration_util.IntegrationTestCase, integration_util.
         else:
             assert (
                 stored_value is None
-                # Ideally we would check for None, but some vault implementations write an empty string when deleting
-                or stored_value == ""
             ), f"Expected vault entry '{vault_ref}' to not exist, but found value '{stored_value}'"
 
     def _get_vault_ref(self, payload: dict, group_id: str, secret_name: str) -> str:

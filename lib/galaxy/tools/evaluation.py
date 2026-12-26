@@ -13,7 +13,6 @@ from typing import (
     TYPE_CHECKING,
 )
 
-from boltons.iterutils import remap
 from cwl_utils.errors import WorkflowException
 from packaging.version import Version
 
@@ -70,6 +69,7 @@ from galaxy.tools.job_parameters import (
 from galaxy.tools.output_planning import determine_output_format
 from galaxy.tools.parameters import (
     visit_input_values,
+    without_repeat_indexes,
     wrapped_json,
 )
 from galaxy.tools.parameters.basic import (
@@ -147,14 +147,6 @@ class ToolTemplatingException(Exception):
         self.is_latest = is_latest
 
 
-_GROUP_STATE_KEYS = frozenset(("__index__", "__current_case__"))
-
-
-def _is_not_group_state_key(path, key, value) -> bool:
-    """``remap`` visitor dropping repeat ``__index__`` and conditional ``__current_case__`` keys."""
-    return key not in _GROUP_STATE_KEYS
-
-
 def _reports_expression_error(exc: Exception, tool: "Tool") -> bool:
     """Whether a failed JavaScript expression is reported to the user with its error message.
 
@@ -185,16 +177,6 @@ def global_tool_logs(func, config_file: StrPath | None, action_str: str, tool: "
             tool_version=tool.version,
             is_latest=tool.is_latest_version,
         ) from e
-
-
-def _check_materialized(materialized_objects: dict[str, DeferrableObjectsT]) -> None:
-    """Fail the job if a deferred input could not be materialized."""
-    for value in materialized_objects.values():
-        for item in value if isinstance(value, list) else [value]:
-            dataset_instances = [item] if isinstance(item, model.DatasetInstance) else item.dataset_instances
-            for dataset_instance in dataset_instances:
-                if dataset_instance.dataset and dataset_instance.dataset.state == model.Dataset.states.ERROR:
-                    raise Exception(dataset_instance.info or "Failed to materialize deferred input dataset")
 
 
 class ToolEvaluator:
@@ -399,6 +381,8 @@ class ToolEvaluator:
             file_sources=self.app.file_sources,
             user_context=user_context,
             datatypes_registry=self.app.datatypes_registry,
+            # Fail the job at the first input that cannot be materialized, without downloading the others.
+            raise_on_failure=True,
         )
         for key, value in deferred_objects.items():
             if isinstance(value, model.DatasetInstance):
@@ -434,7 +418,6 @@ class ToolEvaluator:
                 undeferred_collection = materialize_collection_input(value, dataset_materializer)
                 undeferred_objects[key] = undeferred_collection
 
-        _check_materialized(undeferred_objects)
         return undeferred_objects
 
     def _eval_format_source(
@@ -570,7 +553,8 @@ class ToolEvaluator:
                         do_walk(input.inputs, d)
                 elif isinstance(input, Conditional):
                     values = input_values[input.name]
-                    current = values["__current_case__"]
+                    # Before ``func``, which may wrap the test parameter's value.
+                    current = input.get_current_case_from_state(values)
                     func(values, input.test_param)
                     do_walk(input.cases[current].inputs, values)
                 elif isinstance(input, Section):
@@ -1220,14 +1204,15 @@ class UserToolEvaluator(ToolEvaluator):
         hda_references: list[model.HistoryDatasetAssociation]
         if validated_tool_state is not None:
             # Get input collections from job for collection parameter support
-            input_dataset_collections: dict[
-                str, model.HistoryDatasetCollectionAssociation | model.DatasetCollectionElement
-            ] = {assoc.name: assoc.dataset_collection for assoc in self.job.input_dataset_collections}
+            input_dataset_collections: list[
+                model.HistoryDatasetCollectionAssociation | model.DatasetCollectionElement
+            ] = [assoc.dataset_collection for assoc in self.job.input_dataset_collections]
             # Also include DCE associations for subcollection mapping
-            for assoc in self.job.input_dataset_collection_elements:
-                input_dataset_collections[assoc.name] = assoc.dataset_collection_element
+            input_dataset_collections.extend(
+                assoc.dataset_collection_element for assoc in self.job.input_dataset_collection_elements
+            )
 
-            hda_references, adapt_datasets, adapt_collections = setup_for_runtimeify(
+            hda_references, adapt_datasets, adapt_collections, adapt_collection_datasets = setup_for_runtimeify(
                 self.app,
                 compute_environment,
                 input_datasets,
@@ -1245,6 +1230,7 @@ class UserToolEvaluator(ToolEvaluator):
                 adapt_collections,
                 yaml_origin=self.tool.yaml_origin,
                 adapt_reference_data=adapt_reference_data,
+                adapt_collection_datasets=adapt_collection_datasets,
             )
             cwl_style_inputs = job_runtime_state.input_state
         else:
@@ -1263,7 +1249,7 @@ class UserToolEvaluator(ToolEvaluator):
             if self.tool.has_data_table:
                 visit_input_values(self.tool.inputs, incoming, resolve_reference_data)
             cwl_style_inputs = to_cwl(
-                remap(incoming, visit=_is_not_group_state_key),
+                without_repeat_indexes(incoming),
                 hda_references=hda_references,
                 compute_environment=compute_environment,
                 shell_quotable=shell_quotable,

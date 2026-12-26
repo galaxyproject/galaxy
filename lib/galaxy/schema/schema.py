@@ -54,6 +54,7 @@ from galaxy.schema.states import (
     DatasetSourceTransformActionType,
     DatasetState,
     DatasetValidatedState,
+    InvocationState,
     JobState,
     ToolRequestState,
 )
@@ -1450,6 +1451,11 @@ class HDCADetailed(HDCASummary):
         None,
         description="Encoded ID for the ICJ object describing the collection of jobs corresponding to this collection",
     )
+    annotation: str | None = Field(
+        None,
+        title="Annotation",
+        description="An annotation to provide details or to help understand the purpose and usage of this item.",
+    )
     column_definitions: SampleSheetColumnDefinitions | None = Field(
         None,
         description="Column data associated with each element of this collection.",
@@ -1765,6 +1771,11 @@ class CustomHistoryView(HistoryDetailed):
         title="Nice Size",
         description="The total size of the contents of this history in a human-readable format.",
     )
+    paused_jobs_count: int | None = Field(
+        default=None,
+        title="Paused Jobs Count",
+        description="The number of paused jobs in this history, including those with only hidden outputs.",
+    )
 
 
 AnyHistoryView = Annotated[
@@ -2024,6 +2035,30 @@ class InvocationIndexQueryPayload(Model):
     )
     job_id: int | None = Field(None, title="Job ID", description="Return only invocations for this Job ID")
     user_id: int | None = Field(None, title="User ID", description="Return invocations for this User ID")
+    date_range_min: OffsetNaiveDatetime | date | None = Field(
+        None,
+        title="Date Range Minimum",
+        description=(
+            "Return only invocations created on or after this date or time (e.g. '2014-01-01'). "
+            "A date without a time means 00:00 UTC on that day."
+        ),
+    )
+    date_range_max: OffsetNaiveDatetime | date | None = Field(
+        None,
+        title="Date Range Maximum",
+        description=(
+            "Return only invocations created on or before this date or time (e.g. '2014-01-31T23:59:59'). "
+            "A date without a time means 00:00 UTC on that day, so the rest of that day is left out."
+        ),
+    )
+    state: list[InvocationState] | None = Field(
+        None,
+        title="States",
+        description=(
+            "Return only invocations in one of these states. "
+            "With `include_terminal=false`, only the non-terminal states given here can match."
+        ),
+    )
     sort_by: InvocationSortByEnum | None = Field(
         None, title="Sort By", description="Sort Workflow Invocations by this attribute"
     )
@@ -2068,6 +2103,12 @@ class CreateHistoryPayload(Model):
         default=None,
         title="Name",
         description="The new history name.",
+    )
+    annotation: str | None = Field(
+        default=None,
+        max_length=MAX_ANNOTATION_SIZE,
+        title="Annotation",
+        description="The new history annotation.",
     )
     history_id: DecodedDatabaseIdField | None = Field(
         default=None,

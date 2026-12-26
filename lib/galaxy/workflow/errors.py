@@ -112,20 +112,28 @@ class WorkflowErrorReporter:
             return False
 
     def create_report(self, user, email="", message="", redact_user_details_in_bugreport=False, **kwd):
-        host = self.app.url_for("/", qualified=True)
+        instance_access_url = self.app.config.instance_access_url
+        host = util.instance_url_for(instance_access_url, "/") or self.app.url_for("/", qualified=True)
 
         invocation_id_encoded = self.app.security.encode_id(self.invocation.id)
-        invocation_view_link = self.app.url_for(f"/workflows/invocations/{invocation_id_encoded}", qualified=True)
+        invocation_path = f"/workflows/invocations/{invocation_id_encoded}"
+        invocation_view_link = util.instance_url_for(instance_access_url, invocation_path) or self.app.url_for(
+            invocation_path, qualified=True
+        )
         invocation_update_time = self.invocation.update_time.strftime("%d/%m/%Y %H:%M:%S")
         invocation_scheduling_state = self.invocation.state
 
         history_id_encoded = self.app.security.encode_id(self.history.id)
-        history_view_link = self.app.url_for("/histories/view", id=history_id_encoded, qualified=True)
+        history_view_link = util.instance_url_for(
+            instance_access_url, "/histories/view", id=history_id_encoded
+        ) or self.app.url_for("/histories/view", id=history_id_encoded, qualified=True)
 
         stored_workflow_id_encoded = self.app.security.encode_id(self.workflow.stored_workflow.id)
         workflow_id_encoded = self.app.security.encode_id(self.workflow.id)
         workflow_version = self.workflow.version
-        workflow_view_link = self.app.url_for(
+        workflow_view_link = util.instance_url_for(
+            instance_access_url, "/published/workflow", id=stored_workflow_id_encoded, version=workflow_version
+        ) or self.app.url_for(
             f"/published/workflow?id={stored_workflow_id_encoded}&version={workflow_version}", qualified=True
         )
 

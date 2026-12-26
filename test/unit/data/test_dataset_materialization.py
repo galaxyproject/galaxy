@@ -29,6 +29,7 @@ from galaxy.model import (
 )
 from galaxy.model.deferred import (
     DatasetInstanceMaterializer,
+    MaterializationFailed,
     materialize_collection_instance,
     materializer_factory,
 )
@@ -51,6 +52,7 @@ from galaxy.objectstore import (
 from galaxy.util.resources import resource_string
 from galaxy.util.unittest_utils.test_http_server import (
     QuietDirectoryRequestHandler,
+    ResponseGate,
     serve_directory,
 )
 from .model.test_model_store import (
@@ -972,6 +974,49 @@ def test_materialize_unattached_deferred_hdcas(tmpdir, bed_uri):
     materialized_elements = materialized_collection.elements
     assert len(materialized_elements) == 2
     assert _deferred_element_count(materialized_collection) == 0
+
+
+def test_materialize_deferred_hdca_stops_at_first_failed_element_when_raising_on_failure(tmpdir, test_http_server):
+    fixture_context = setup_fixture_context_with_history()
+    first_gate, second_gate = ResponseGate(), ResponseGate()
+    for gate in (first_gate, second_gate):
+        gate.released.set()
+    refused_uris = [
+        test_http_server.get_url(remote_url=TEST_SOURCE_URI, status=429, gate=gate)
+        for gate in (first_gate, second_gate)
+    ]
+    deferred_hdca = _deferred_hdca(fixture_context, refused_uris)
+    materializer = materializer_factory(
+        False,
+        transient_directory=tmpdir,
+        datatypes_registry=fixture_context.app.datatypes_registry,
+        file_sources=stock_file_sources_allowing_loopback(),
+        raise_on_failure=True,
+    )
+
+    with pytest.raises(MaterializationFailed, match="^Failed to materialize deferred dataset with exception: 429"):
+        materialize_collection_instance(deferred_hdca, materializer)
+
+    assert first_gate.requested.is_set()
+    assert not second_gate.requested.is_set()
+
+
+def _deferred_hdca(
+    fixture_context: StoreFixtureContextWithHistory, source_uris: list[str]
+) -> HistoryDatasetCollectionAssociation:
+    """A list whose elements are deferred datasets with the given sources, in order."""
+    _, sa_session, _, history = fixture_context
+    for source_uri in source_uris:
+        perform_import_from_store_dict(fixture_context, deferred_hda_model_store_dict(source_uri=source_uri))
+    collection = DatasetCollection(collection_type="list", populated=True)
+    collection.elements = [
+        DatasetCollectionElement(element=hda, element_identifier=f"deferred_{index}", element_index=index)
+        for index, hda in enumerate(history.datasets)
+    ]
+    hdca = HistoryDatasetCollectionAssociation(history=history, hid=1, collection=collection, name="Deferred")
+    sa_session.add(hdca)
+    sa_session.commit()
+    return hdca
 
 
 def _test_hdca(

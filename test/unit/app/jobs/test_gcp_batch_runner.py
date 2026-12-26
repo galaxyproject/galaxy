@@ -7,6 +7,7 @@ from typing import (
 )
 
 import pytest
+from google.cloud import batch_v1
 
 from galaxy.jobs.runners import RunnerParams
 from galaxy.jobs.runners.gcp_batch import (
@@ -370,7 +371,8 @@ class TestMonitorSleepTime:
 def _make_runner(runner_params=None):
     """Build a GoogleCloudBatchJobRunner without running __init__ (no GCP client).
 
-    _get_job_params only depends on self.runner_params, so we set that directly.
+    Only self.runner_params is set; tests add any other attribute they need, such as
+    batch_client.
     """
     runner = object.__new__(GoogleCloudBatchJobRunner)
     runner.runner_params = RunnerParams(specs=RUNNER_PARAM_SPECS, params=runner_params or {})
@@ -750,3 +752,88 @@ class TestInstallGpuDrivers:
         the string rather than applying bool()."""
         job = _build_spec(GPU_DESTINATION_PARAMS, runner_params={"install_gpu_drivers": value})
         assert job.allocation_policy.instances[0].install_gpu_drivers is expected
+
+
+BATCH_JOB_NAME = "galaxy-gpu-7"
+RUNNER_LOCATION = {"project_id": "runner-project", "region": "us-east4"}
+
+# (destination params, where the job must be looked up)
+JOB_LOCATIONS = [
+    ({}, f"projects/runner-project/locations/us-east4/jobs/{BATCH_JOB_NAME}"),
+    ({"region": "europe-west4"}, f"projects/runner-project/locations/europe-west4/jobs/{BATCH_JOB_NAME}"),
+    (
+        {"project_id": "gpu-project", "region": "europe-west4"},
+        f"projects/gpu-project/locations/europe-west4/jobs/{BATCH_JOB_NAME}",
+    ),
+]
+
+
+class _RecordingBatchClient:
+    """Records the job names the runner looks up or deletes. Every job it returns is
+    still running."""
+
+    def __init__(self):
+        self.looked_up = []
+        self.deleted = []
+
+    def get_job(self, name):
+        self.looked_up.append(name)
+        return SimpleNamespace(status=SimpleNamespace(state=batch_v1.JobStatus.State.STATE_UNSPECIFIED))
+
+    def delete_job(self, name):
+        self.deleted.append(name)
+
+
+def _lookup_runner(**runner_params):
+    runner = _make_runner({**RUNNER_LOCATION, **runner_params})
+    runner.batch_client = _RecordingBatchClient()
+    return runner
+
+
+def _stop_job_wrapper(destination_params):
+    job = SimpleNamespace(
+        id=7,
+        get_job_runner_external_id=lambda: BATCH_JOB_NAME,
+        destination_params=destination_params,
+    )
+    return cast(Any, SimpleNamespace(get_job=lambda: job))
+
+
+class TestBatchJobLocation:
+    """A destination can submit to another project or region than the runner's, and the
+    job must be watched and stopped where it was submitted."""
+
+    @pytest.mark.parametrize(("destination_params", "job_path"), JOB_LOCATIONS)
+    def test_check_watched_item(self, destination_params, job_path):
+        runner = _lookup_runner()
+        job_state = cast(
+            Any,
+            SimpleNamespace(job_id=BATCH_JOB_NAME, job_destination=SimpleNamespace(params=destination_params)),
+        )
+
+        assert runner.check_watched_item(job_state) is job_state
+        assert runner.batch_client.looked_up == [job_path]
+
+    @pytest.mark.parametrize(("destination_params", "job_path"), JOB_LOCATIONS)
+    def test_stop_job(self, destination_params, job_path):
+        runner = _lookup_runner()
+
+        runner.stop_job(_stop_job_wrapper(destination_params))
+
+        assert runner.batch_client.deleted == [job_path]
+
+    def test_stop_job_without_destination_params(self):
+        runner = _lookup_runner()
+
+        runner.stop_job(_stop_job_wrapper(None))
+
+        assert runner.batch_client.deleted == [JOB_LOCATIONS[0][1]]
+
+    @pytest.mark.parametrize(("destination_params", "job_path"), JOB_LOCATIONS)
+    def test_stop_job_checks_status_before_delete(self, destination_params, job_path):
+        runner = _lookup_runner(delete_completed_jobs=False)
+
+        runner.stop_job(_stop_job_wrapper(destination_params))
+
+        assert runner.batch_client.looked_up == [job_path]
+        assert runner.batch_client.deleted == [job_path]

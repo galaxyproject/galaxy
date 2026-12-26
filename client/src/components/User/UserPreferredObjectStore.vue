@@ -50,6 +50,11 @@ async function handleSubmit(preferred: string | null) {
         await axios.put(url, payload);
 
         selectedObjectStoreId.value = preferred;
+
+        // Keep the store in sync, otherwise reopening this dialog restores the previous value
+        if (isRegisteredUser(currentUser.value)) {
+            userStore.setCurrentUser({ ...currentUser.value, preferred_object_store_id: preferred });
+        }
     } catch (e) {
         error.value = errorMessageAsString(e);
     }

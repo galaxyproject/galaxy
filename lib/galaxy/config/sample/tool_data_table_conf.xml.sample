@@ -1,5 +1,5 @@
 <!-- Paths are relative to the value of `tool_data_path` in galaxy.ini -->
-<!-- Add user_accessible="true" to a table to let user-defined tools read it through a reference_data input. -->
+<!-- Add user_accessible="true" to a table to keep it open to user-defined tools when user_defined_tool_denied_data_tables closes it. -->
 <tables>
     <!-- Locations of all fasta files under genome directory -->
     <table name="all_fasta" comment_char="#" allow_duplicate_entries="False">
