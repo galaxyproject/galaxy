@@ -152,7 +152,19 @@ export async function fromSimple(
     toolbarStore.currentTool = "pointer";
 }
 
-export function toSimple(id: string, workflow: Workflow): Omit<Workflow, "version"> {
+export function toSimple(
+    id: string,
+    workflow: Workflow,
+    {
+        resolveFrames = true,
+    }: {
+        /**
+         * Update each frame's list of contained steps and comments from the canvas before saving.
+         * Skip this when sending a workflow built from a selection, which reuses the editor's id.
+         */
+        resolveFrames?: boolean;
+    } = {},
+): Omit<Workflow, "version"> {
     const steps = workflow.steps;
     const report = workflow.report;
     const license = workflow.license;
@@ -166,9 +178,11 @@ export function toSimple(id: string, workflow: Workflow): Omit<Workflow, "versio
     const doi = workflow.doi;
     const is_based_on = workflow.is_based_on;
 
-    const commentStore = useWorkflowCommentStore(id);
-    commentStore.resolveCommentsInFrames();
-    commentStore.resolveStepsInFrames();
+    if (resolveFrames) {
+        const commentStore = useWorkflowCommentStore(id);
+        commentStore.resolveCommentsInFrames();
+        commentStore.resolveStepsInFrames();
+    }
 
     const comments = workflow.comments.filter((comment) => !(comment.type === "text" && comment.data.text === ""));
 

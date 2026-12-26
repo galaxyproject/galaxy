@@ -1,4 +1,6 @@
 import { useWorkflowStores } from "@/composables/workflowStores";
+import type { WorkflowComment } from "@/stores/workflowEditorCommentStore";
+import type { Step } from "@/stores/workflowStepStore";
 import { AxisAlignedBoundingBox, type WorkflowTransform } from "@/utils/geometry";
 
 export interface BoundingBoxBounds {
@@ -11,36 +13,44 @@ export interface CapturedState {
     bounds: BoundingBoxBounds;
 }
 
+/** Box around the given steps and comments; steps without a rendered size or a position are skipped */
+export function boundingBoxOf(
+    steps: Step[],
+    comments: WorkflowComment[],
+    stepSizes: Record<number, { width: number; height: number } | undefined>,
+) {
+    const aabb = new AxisAlignedBoundingBox();
+
+    steps.forEach((step) => {
+        const rect = stepSizes[step.id];
+
+        if (rect && step.position) {
+            aabb.fitRectangle({
+                x: step.position.left,
+                y: step.position.top,
+                width: rect.width,
+                height: rect.height,
+            });
+        }
+    });
+
+    comments.forEach((comment) => {
+        aabb.fitRectangle({
+            x: comment.position[0],
+            y: comment.position[1],
+            width: comment.size[0],
+            height: comment.size[1],
+        });
+    });
+
+    return aabb;
+}
+
 export function useWorkflowBoundingBox(workflowId?: string) {
     const { stepStore, stateStore, commentStore } = useWorkflowStores(workflowId);
 
-    const getWorkflowBoundingBox = () => {
-        const aabb = new AxisAlignedBoundingBox();
-
-        Object.values(stepStore.steps).forEach((step) => {
-            const rect = stateStore.stepPosition[step.id];
-
-            if (rect) {
-                aabb.fitRectangle({
-                    x: step.position!.left,
-                    y: step.position!.top,
-                    width: rect.width,
-                    height: rect.height,
-                });
-            }
-        });
-
-        commentStore.comments.forEach((comment) => {
-            aabb.fitRectangle({
-                x: comment.position[0],
-                y: comment.position[1],
-                width: comment.size[0],
-                height: comment.size[1],
-            });
-        });
-
-        return aabb;
-    };
+    const getWorkflowBoundingBox = () =>
+        boundingBoxOf(Object.values(stepStore.steps), commentStore.comments, stateStore.stepPosition);
 
     /**
      * Captures the current transform and bounding box bounds.

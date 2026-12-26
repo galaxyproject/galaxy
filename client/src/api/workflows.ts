@@ -11,6 +11,10 @@ export type RefactorResponseActionExecution = RefactorResponse["action_execution
 export type StoredWorkflowDetailed = components["schemas"]["StoredWorkflowDetailed"];
 export type SubworkflowVersions = components["schemas"]["SubworkflowVersionsResponse"];
 export type WorkflowStepTyped = StoredWorkflowDetailed["steps"][number];
+export type WorkflowInputStepType = components["schemas"][
+    | "InputDataStep"
+    | "InputDataCollectionStep"
+    | "InputParameterStep"]["type"];
 
 //TODO: replace with generated schema model when available
 export type WorkflowSummary = {

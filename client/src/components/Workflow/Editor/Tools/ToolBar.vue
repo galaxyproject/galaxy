@@ -9,6 +9,7 @@ import {
     faMousePointer,
     faObjectGroup,
     faPen,
+    faSitemap,
     faTimes,
     faTrash,
 } from "@fortawesome/free-solid-svg-icons";
@@ -16,7 +17,7 @@ import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
 import { SquareDashed, Workflow } from "@lucide/vue";
 import { useMagicKeys, whenever } from "@vueuse/core";
 import { storeToRefs } from "pinia";
-import { computed, toRefs, watch } from "vue";
+import { computed, ref, toRefs, watch } from "vue";
 
 import { RemoveAllFreehandCommentsAction } from "@/components/Workflow/Editor/Actions/commentActions";
 import { useUid } from "@/composables/utils/uid";
@@ -33,6 +34,7 @@ import GFormInput from "@/components/BaseComponents/Form/GFormInput.vue";
 import GButton from "@/components/BaseComponents/GButton.vue";
 import GButtonGroup from "@/components/BaseComponents/GButtonGroup.vue";
 import ColorSelector from "@/components/Workflow/Editor/Comments/ColorSelector.vue";
+import SelectionToWorkflow from "@/components/Workflow/Editor/Tools/SelectionToWorkflow.vue";
 
 const { toolbarStore, undoRedoStore, commentStore, workflowId } = useWorkflowStores();
 const { snapActive, currentTool } = toRefs(toolbarStore);
@@ -137,15 +139,18 @@ useToolLogic();
 
 const { ctrl_1, ctrl_2, ctrl_3, ctrl_4, ctrl_5, ctrl_6, ctrl_7, ctrl_8, ctrl_9 } = useMagicKeys();
 
-whenever(ctrl_1!, () => (toolbarStore.currentTool = "pointer"));
-whenever(ctrl_2!, () => (toolbarStore.snapActive = !toolbarStore.snapActive));
-whenever(ctrl_3!, () => (toolbarStore.currentTool = "textComment"));
-whenever(ctrl_4!, () => (toolbarStore.currentTool = "markdownComment"));
-whenever(ctrl_5!, () => (toolbarStore.currentTool = "frameComment"));
-whenever(ctrl_6!, () => (toolbarStore.currentTool = "freehandComment"));
-whenever(ctrl_7!, () => (toolbarStore.currentTool = "freehandEraser"));
-whenever(ctrl_8!, () => (toolbarStore.currentTool = "boxSelect"));
-whenever(ctrl_9!, () => autoLayout());
+// an open modal dialog covers the canvas, so the canvas shortcuts wait until it closes
+const canUseCanvasKeys = () => !document.querySelector("dialog[open]");
+
+whenever(ctrl_1!, () => canUseCanvasKeys() && (toolbarStore.currentTool = "pointer"));
+whenever(ctrl_2!, () => canUseCanvasKeys() && (toolbarStore.snapActive = !toolbarStore.snapActive));
+whenever(ctrl_3!, () => canUseCanvasKeys() && (toolbarStore.currentTool = "textComment"));
+whenever(ctrl_4!, () => canUseCanvasKeys() && (toolbarStore.currentTool = "markdownComment"));
+whenever(ctrl_5!, () => canUseCanvasKeys() && (toolbarStore.currentTool = "frameComment"));
+whenever(ctrl_6!, () => canUseCanvasKeys() && (toolbarStore.currentTool = "freehandComment"));
+whenever(ctrl_7!, () => canUseCanvasKeys() && (toolbarStore.currentTool = "freehandEraser"));
+whenever(ctrl_8!, () => canUseCanvasKeys() && (toolbarStore.currentTool = "boxSelect"));
+whenever(ctrl_9!, () => canUseCanvasKeys() && autoLayout());
 
 const toggleVisibilityButtonTitle = computed(() => {
     if (toolbarVisible.value) {
@@ -156,6 +161,8 @@ const toggleVisibilityButtonTitle = computed(() => {
 });
 
 const { anySelected, selectedCountText, deleteSelection, deselectAll, duplicateSelection } = useSelectionOperations();
+
+const showSelectionToWorkflow = ref(false);
 
 function autoLayout() {
     undoRedoStore.applyAction(new AutoLayoutAction(workflowId));
@@ -302,17 +309,26 @@ function autoLayout() {
             <div v-if="anySelected" class="selection-options">
                 <span>{{ selectedCountText }}</span>
 
-                <GButtonGroup>
-                    <GButton class="button" title="clear selection" @click="deselectAll">
-                        Clear <FontAwesomeIcon :icon="faTimes" />
+                <span class="d-flex flex-gapx-1">
+                    <GButtonGroup>
+                        <GButton class="button" title="clear selection" @click="deselectAll">
+                            Clear <FontAwesomeIcon :icon="faTimes" />
+                        </GButton>
+                        <GButton class="button" title="duplicate selected" @click="duplicateSelection">
+                            Duplicate <FontAwesomeIcon :icon="faClone" />
+                        </GButton>
+                        <GButton class="button" title="delete selected" @click="deleteSelection">
+                            Delete <FontAwesomeIcon :icon="faTrash" />
+                        </GButton>
+                    </GButtonGroup>
+
+                    <GButton
+                        class="button"
+                        title="move or copy selected to workflow"
+                        @click="showSelectionToWorkflow = true">
+                        To Workflow... <FontAwesomeIcon :icon="faSitemap" />
                     </GButton>
-                    <GButton class="button" title="duplicate selected" @click="duplicateSelection">
-                        Duplicate <FontAwesomeIcon :icon="faClone" />
-                    </GButton>
-                    <GButton class="button" title="delete selected" @click="deleteSelection">
-                        Delete <FontAwesomeIcon :icon="faTrash" />
-                    </GButton>
-                </GButtonGroup>
+                </span>
             </div>
 
             <div
@@ -445,6 +461,8 @@ function autoLayout() {
                 </GButtonGroup>
             </div>
         </div>
+
+        <SelectionToWorkflow v-model:show="showSelectionToWorkflow" class="selection-to-workflow" />
     </div>
 </template>
 
@@ -484,6 +502,11 @@ function autoLayout() {
                 }
             }
         }
+    }
+
+    // the toolbar lets clicks through to the canvas; its modals must take them
+    .selection-to-workflow {
+        pointer-events: auto;
     }
 
     .toggle-visibility-button {
