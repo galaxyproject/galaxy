@@ -48,6 +48,8 @@ An earlier error about the same file says what Galaxy couldn't read. To get the 
 - Update the collection, or report the file to it if the file is broken.
 - List your own collection first, with a file for that tool.
 
+A restarted job handler also fails the refused tool's unfinished jobs, including ones that are already running, with "This tool was disabled before the job completed". If your job handlers are separate processes, restart a web process first after updating a collection, and look for this error in its log before you restart the handlers.
+
 A file that says it holds only `compat` or `python2to3` changes doesn't stop the tool by itself: Galaxy loads the tool without them. The exception is a file that keeps a later collection's security patch off the tool. Galaxy then refuses the tool, and the error names both files.
 
 ### Several collections
