@@ -116,6 +116,8 @@ markdown-it-py==3.0.0
 markupsafe==3.0.3
 mdurl==0.1.2
 mercurial==7.2.6
+meteorjson==3.13.0
+meteorjson-orjson==0.1.0
 mistune==3.0.2
 more-itertools==10.8.0
 mrcfile==1.5.4
@@ -133,7 +135,6 @@ numpy==2.2.6 ; python_full_version == '3.10.*'
 numpy==2.3.3 ; python_full_version >= '3.11'
 oauthlib==3.3.1
 openpyxl==3.1.5
-orjson==3.11.3
 oyaml==1.0
 packaging==24.2 ; python_full_version < '3.10'
 packaging==25.0 ; python_full_version >= '3.10'
