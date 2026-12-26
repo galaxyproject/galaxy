@@ -235,6 +235,7 @@ def test_hash_invalid_source_of_download():
     materialized_hda = materializer.ensure_materialized(deferred_hda)
     materialized_dataset = materialized_hda.dataset
     assert materialized_dataset.state == "error", materialized_hda.info
+    assert materialized_hda.info.startswith("Failed to materialize deferred dataset with exception")
 
 
 def test_deferred_hdas_basic_attached_store_by_uuid():
