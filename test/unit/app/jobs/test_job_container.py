@@ -22,6 +22,7 @@ from galaxy.jobs.runners.kubernetes import (
     KubernetesJobRunner,
     RUNNER_PARAM_SPECS,
 )
+from galaxy.model import Job
 from galaxy.tool_util.deps.container_classes import DockerContainer
 from galaxy.tool_util.deps.dependencies import (
     AppInfo,
@@ -155,6 +156,13 @@ def _build_command_line(runner: Any, job_wrapper: Any) -> None:
     runner.build_command_line(job_wrapper, include_work_dir_outputs=False, modify_command_for_container=False)
 
 
+def _prepare_job(runner: Any, job_wrapper: Any) -> bool:
+    runner.runner_params = RunnerParams(specs=RUNNER_PARAM_SPECS, params={})
+    job_wrapper.get_state = lambda: Job.states.QUEUED
+    job_wrapper.prepare = lambda: True
+    return bool(runner.prepare_job(job_wrapper, include_work_dir_outputs=False, modify_command_for_container=False))
+
+
 def _recorded_image(runner: Any, job_wrapper: Any) -> str:
     core_plugin = runner.app.job_metrics.default_job_instrumenter.get_configured_plugin("core")
     with open(core_plugin.get_container_file_path(job_wrapper.working_directory)) as container_file:
@@ -186,6 +194,21 @@ def test_rebuilding_command_line_resolves_container_again(tmp_path: Path) -> Non
     _build_command_line(runner, job_wrapper)
 
     assert _gcp_batch_image(runner, job_wrapper) == _recorded_image(runner, job_wrapper) == TOOL_IMAGE
+
+
+@pytest.mark.parametrize("runner_class, submitted_image", SUBMITTED_IMAGE)
+def test_job_requeued_with_new_wrapper_is_submitted_in_recorded_container(
+    tmp_path: Path, runner_class: type[BaseJobRunner], submitted_image: Callable[[Any, Any], str]
+) -> None:
+    # A handler restarted before the job was submitted prepares it again, using a new job wrapper.
+    container_finder = UnreliableContainerFinder(DEFAULT_IMAGE, TOOL_IMAGE)
+    runner = _runner(runner_class, container_finder)
+    assert _prepare_job(runner, _job_wrapper(tmp_path))
+    job_wrapper = _job_wrapper(tmp_path)
+    assert _prepare_job(runner, job_wrapper)
+
+    assert submitted_image(runner, job_wrapper) == _recorded_image(runner, job_wrapper) == TOOL_IMAGE
+    assert container_finder.lookups == 2
 
 
 def test_job_without_container_is_not_resolved_again_at_submission(tmp_path: Path) -> None:
