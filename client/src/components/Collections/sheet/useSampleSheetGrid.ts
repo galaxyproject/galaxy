@@ -44,7 +44,7 @@ export function modelObjectIdentifierColumn(headerName: string): ColDef {
     };
 }
 
-export function toAgGridColumnDefinition(colDef: SampleSheetColumnDefinition): ColDef {
+export function toAgGridColumnDefinition(colDef: Pick<SampleSheetColumnDefinition, "name" | "description">): ColDef {
     const headerDescription = colDef.description || colDef.name;
     return {
         headerName: colDef.name,

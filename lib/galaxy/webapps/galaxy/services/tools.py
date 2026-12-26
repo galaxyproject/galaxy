@@ -272,7 +272,9 @@ def file_landing_payload_to_fetch_targets(data_landing_payload: CreateFileLandin
                 )
             )
 
-    return [target.model_dump(mode="json", exclude_unset=True) for target in TargetsAdapter.validate_python(targets)]
+    return TargetsAdapter.dump_python(
+        TargetsAdapter.validate_python(targets), mode="json", by_alias=True, exclude_unset=True, exclude_none=True
+    )
 
 
 OUTPUT_ACTIONS_ADAPTER = TypeAdapter(ToolOutputActionsByName)
@@ -364,7 +366,7 @@ class ToolsService(ServiceBase):
         data_landing_payload: CreateDataLandingPayload,
     ) -> CreateToolLandingRequestPayload:
         request_version = "1"
-        payload = data_landing_payload.model_dump(exclude_unset=True)["request_state"]
+        payload = data_landing_payload.model_dump(by_alias=True, exclude_unset=True, exclude_none=True)["request_state"]
         for target in payload["targets"]:
             # The claimant runs the landing, so it may only import into their own history.
             if target["destination"]["type"] in ("library", "library_folder"):
@@ -373,7 +375,9 @@ class ToolsService(ServiceBase):
         validated_back_to_model = TargetsAdapter.validate_python(payload["targets"])
         request_state = {
             "request_version": request_version,
-            "request_json": {"targets": TargetsAdapter.dump_python(validated_back_to_model, exclude_unset=True)},
+            "request_json": {
+                "targets": TargetsAdapter.dump_python(validated_back_to_model, by_alias=True, exclude_unset=True)
+            },
             "file_count": "0",
         }
         return CreateToolLandingRequestPayload(
@@ -401,7 +405,8 @@ class ToolsService(ServiceBase):
         fetch_payload: FetchDataFormPayload | FetchDataPayload,
         files: list[UploadFile] | None = None,
     ) -> JobCreateResponse:
-        payload = fetch_payload.model_dump(exclude_unset=True)
+        # By alias, so SHA keys come out under the names replace_request_syntax_sugar folds into hashes.
+        payload = fetch_payload.model_dump(by_alias=True, exclude_unset=True, exclude_none=True)
         request_version = "1"
         history_id = payload.pop("history_id")
         clean_payload = {}

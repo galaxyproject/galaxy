@@ -752,10 +752,8 @@ def _has_src_to_path(
         if not is_dataset:
             # Actual target dataset will validate and put results in dict
             # that gets passed back to Galaxy.
-            for hash_function in HASH_NAMES:
-                hash_value = item.get(hash_function)
-                if hash_value:
-                    _handle_hash_validation(hash_function, hash_value, path)
+            for hash_dict in item.get("hashes") or []:
+                _handle_hash_validation(hash_dict["hash_function"], hash_dict["hash_value"], path)
         if name is None:
             name = source_metadata.get("name") or _url_name(url)
     elif src == "pasted":
