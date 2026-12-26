@@ -1044,7 +1044,10 @@ def _assert_signed_input_url(url, kind, object_id, redirect, path=""):
     assert parsed.path == f"/api/jobs/{security.encode_id(7)}/staging/inputs/{kind}/{security.encode_id(object_id)}"
     query = parse_qs(parsed.query)
     assert query.get("path", [""]) == [path]
-    assert StagingUrlSigner(STAGING_SECRET).verify(7, kind, object_id, path, int(query["exp"][0]), query["sig"][0])
+    assert (
+        StagingUrlSigner(STAGING_SECRET).refusal(7, kind, object_id, path, int(query["exp"][0]), query["sig"][0])
+        is None
+    )
     assert (query.get("redirect") == ["1"]) is redirect
 
 
@@ -1466,7 +1469,10 @@ def test_outputs_go_to_upload_targets_with_remote_extended_metadata():
     parsed = urlparse(targets_url)
     assert parsed.path == f"/api/jobs/{runner.app.security.encode_id(7)}/staging/outputs/targets"
     query = parse_qs(parsed.query)
-    assert StagingUrlSigner(STAGING_SECRET).verify(7, "output_targets", 7, "", int(query["exp"][0]), query["sig"][0])
+    assert (
+        StagingUrlSigner(STAGING_SECRET).refusal(7, "output_targets", 7, "", int(query["exp"][0]), query["sig"][0])
+        is None
+    )
 
 
 @pytest.mark.parametrize(

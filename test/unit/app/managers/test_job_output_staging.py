@@ -352,21 +352,23 @@ def test_metadata_file_taking_another_datasets_metadata_file_uuid_is_refused(app
         )
 
 
-def test_targets_request_signed_for_another_job_is_refused(app, manager):
+def test_targets_request_signed_for_another_job_is_refused_as_a_bad_signature(app, manager):
     output = _hda(app)
     job, other_job = _running_job(app, output), _running_job(app, _hda(app))
     request = {**_targets_request(app, other_job), "job_id": job.id}
-    with pytest.raises(exceptions.ItemAccessibilityException):
+    with pytest.raises(exceptions.ItemAccessibilityException) as raised:
         manager.issue_targets(files=[_file(_dataset(output).uuid)], **request)
+    assert str(raised.value) == "Staging URL refused: bad signature."
 
 
-def test_expired_targets_request_is_refused(app, manager):
+def test_expired_targets_request_is_refused_as_expired(app, manager):
     output = _hda(app)
     job = _running_job(app, output)
-    with pytest.raises(exceptions.ItemAccessibilityException):
+    with pytest.raises(exceptions.ItemAccessibilityException) as raised:
         manager.issue_targets(
             files=[_file(_dataset(output).uuid)], **_targets_request(app, job, expires=int(time.time()) - 1)
         )
+    assert str(raised.value) == "Staging URL refused: expired."
 
 
 def test_targets_request_for_a_finished_job_is_refused(app, manager):

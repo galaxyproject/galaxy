@@ -193,8 +193,8 @@ class JobOutputStagingManager:
         )
 
     def _active_job(self, job_id: int, kind: str, path: str, expires: int, signature: str) -> Job:
-        if not self._signer.verify(job_id, kind, job_id, path, expires, signature):
-            raise exceptions.ItemAccessibilityException("Invalid or expired staging URL.")
+        if refusal := self._signer.refusal(job_id, kind, job_id, path, expires, signature):
+            raise exceptions.ItemAccessibilityException(f"Staging URL refused: {refusal}.")
         return self._job_if_active(job_id)
 
     def _job_if_active(self, job_id: int) -> Job:
