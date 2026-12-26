@@ -2,7 +2,6 @@ from typing import (
     Any,
 )
 
-from galaxy.selenium.navigates_galaxy import retry_call_during_transitions
 from .framework import (
     selenium_test,
     SharedStateSeleniumTestCase,
@@ -49,34 +48,18 @@ class TestPublishedWorkflowsGrid(SharedStateSeleniumTestCase):
     @selenium_test
     def test_preview_import_requires_login(self):
         # Anonymous users can read a public workflow's preview, but its Import button is disabled.
-        self._open_preview_of_workflow_1()
+        self.workflow_preview_open(self.name_1, tab=self.navigation.workflows.published_tab)
         import_button = self.components.workflows.preview_import_button.wait_for_visible()
         assert import_button.get_attribute("aria-disabled") == "true"
         assert import_button.get_attribute("title") == "Log in to Import Workflow"
         self.screenshot("public_workflow_preview_anonymous")
-
-    def _open_preview_of_workflow_1(self):
-        self.navigate_to_published_workflows()
-        self.workflow_index_search_for(self.name_1)
-
-        def click_view():
-            card = self._wait_on(
-                lambda: self._workflow_card_named(self.name_1),
-                "the public workflow card",
-                wait_type=self.wait_types.DATABASE_OPERATION,
-            )
-            card.find_element(*self.navigation.workflows.view_button.element_locator).click()
-
-        # Cards stay mounted under a loading overlay while the search reloads them.
-        retry_call_during_transitions(click_view)
-        self.components.workflows.workflow_preview_container.wait_for_visible()
 
     def _preview_workflow_1_as_user2(self) -> set[str]:
         """Open the first user's public workflow preview as the second user; return the ids that user already has."""
         self.submit_login(self.user2_email)
         # New copies are told apart from these, so a retry after a late failure still passes.
         own_ids = set(self.workflow_populator.index_ids())
-        self._open_preview_of_workflow_1()
+        self.workflow_preview_open(self.name_1, tab=self.navigation.workflows.published_tab)
         return own_ids
 
     def _assert_one_new_copy(self, own_ids: set[str]):
