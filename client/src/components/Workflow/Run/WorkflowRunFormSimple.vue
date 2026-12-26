@@ -29,6 +29,7 @@ import type { Step } from "@/stores/workflowStepStore";
 import localize from "@/utils/localization";
 import { errorMessageAsString } from "@/utils/simple-error";
 
+import { toParameterValue } from "./requestState";
 import { invokeWorkflow, searchHistoryContents } from "./services";
 
 import WorkflowAnnotation from "../WorkflowAnnotation.vue";
@@ -215,7 +216,9 @@ function buildFormInputs() {
                         }
                     }
                 } else if (String(stepLabel) in props.requestState) {
-                    stepAsInput.value = props.requestState[String(stepLabel)];
+                    const value = props.requestState[String(stepLabel)];
+                    stepAsInput.value =
+                        stepType === "parameter_input" ? toParameterValue(stepAsInput.type, value) : value;
                 }
             }
 

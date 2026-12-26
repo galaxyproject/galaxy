@@ -27,6 +27,7 @@ from galaxy.tools.parameters.basic import (
     TextToolParameter,
 )
 from galaxy.tools.parameters.validation import to_validators
+from galaxy.util import string_as_bool
 
 INPUT_PARAMETER_TYPES = Literal["text", "integer", "float", "boolean", "color", "directory_uri"]
 default_source_type = dict[str, int | float | bool | str]
@@ -260,6 +261,24 @@ WORKFLOW_PARAMETER_VALUE_TYPE_CHECKS: dict[INPUT_PARAMETER_TYPES, tuple[Callable
     "float": (partial(_is_numeric_value, "float"), "a float is required"),
     "boolean": (_is_boolean_value, "a boolean is required"),
 }
+
+
+def recorded_value_to_request_value(parameter_def: dict[str, Any], value: Any) -> Any:
+    """Return the ``value`` an invocation recorded for an input as one a run request accepts.
+
+    Invocations from before values were checked may have recorded a number for a text input or ``"yes"`` for a
+    boolean. The converted value runs as the recorded one did. A value that can't be converted is returned as it is.
+    """
+    parameter_type = parameter_def.get("parameter_type")
+    if value is None or value == "":
+        return value
+    if parameter_type == "boolean":
+        return string_as_bool(value)
+    if parameter_type in ("text", "color", "directory_uri"):
+        if parameter_def.get("multiple") and isinstance(value, list):
+            return [str(v) for v in value]
+        return str(value)
+    return value
 
 
 def check_validators(parameter_type: INPUT_PARAMETER_TYPES, validators: list[dict[str, Any]]) -> None:
