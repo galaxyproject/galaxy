@@ -1,4 +1,10 @@
+from typing import (
+    Dict,
+    Tuple,
+)
 from unittest import SkipTest
+
+import pytest
 
 from galaxy.tool_util.deps.mulled.get_tests import (
     deep_test_search,
@@ -12,7 +18,10 @@ from galaxy.tool_util.deps.mulled.get_tests import (
     main_test_search,
     open_recipe_file,
 )
-from galaxy.util import smart_str
+from galaxy.util import (
+    requests,
+    smart_str,
+)
 from galaxy.util.unittest_utils import skip_on_network_error
 from ..util import external_dependency_management
 
@@ -30,6 +39,28 @@ test:
   commands:
     - eagle --help
 """
+RECIPE_WITHOUT_TESTS = "package:\n  name: foo\n"
+RUN_TEST = "#!/bin/bash\nfoo --help"
+RUN_TEST_COMMANDS = ["#!/bin/bash && foo --help"]
+RAW_GITHUB = "https://raw.githubusercontent.com/bioconda/bioconda-recipes/master"
+GITHUB_API = "https://api.github.com/repos/bioconda/bioconda-recipes/contents"
+
+
+@pytest.fixture
+def remote_files(mocker):
+    """Answer HTTP requests from a dict mapping URLs to (status code, body), and with a 404 for other URLs."""
+    files: Dict[str, Tuple[int, str]] = {}
+
+    def send(adapter, request, **kwargs):
+        response = requests.Response()
+        response.request = request
+        response.url = request.url
+        response.status_code, body = files.get(request.url, (404, "404: Not Found"))
+        response._content = body.encode("utf-8")
+        return response
+
+    mocker.patch("requests.adapters.HTTPAdapter.send", autospec=True, side_effect=send)
+    return files
 
 
 def test_get_commands_from_yaml():
@@ -40,8 +71,55 @@ def test_get_commands_from_yaml():
 
 
 def test_get_run_test():
-    commands = get_run_test(' #!/bin/bash\npslScore 2> /dev/null || [[ "$?" == 255 ]]')
+    commands = get_run_test(b' #!/bin/bash\npslScore 2> /dev/null || [[ "$?" == 255 ]]')
     assert commands["commands"] == [' #!/bin/bash && pslScore 2> /dev/null || [[ "$?" == 255 ]]']
+
+
+def test_deep_test_search_downloaded_run_test(remote_files):
+    remote_files[f"{RAW_GITHUB}/recipes/foo/1.0/meta.yaml"] = (200, RECIPE_WITHOUT_TESTS)
+    remote_files[f"{RAW_GITHUB}/recipes/foo/1.0/run_test.sh"] = (200, RUN_TEST)
+    assert deep_test_search("foo:1.0--0") == {"commands": RUN_TEST_COMMANDS, "container": "foo:1.0--0"}
+
+
+@pytest.mark.parametrize("filename", ["meta.yaml", "run_test.sh"])
+def test_deep_test_search_raises_on_github_outage(remote_files, filename):
+    remote_files[f"{RAW_GITHUB}/recipes/foo/1.0/{filename}"] = (503, "<html>\n<title>Unicorn!</title>\n</html>")
+    with pytest.raises(requests.exceptions.HTTPError, match="503 Server Error"):
+        deep_test_search("foo:1.0--0")
+
+
+def test_get_alternative_versions_raises_on_github_outage(remote_files):
+    remote_files[f"{GITHUB_API}/recipes/foo"] = (
+        200,
+        '[{"type": "dir", "path": "recipes/foo/0.8"}, {"type": "dir", "path": "recipes/foo/0.9"}]',
+    )
+    remote_files[f"{RAW_GITHUB}/recipes/foo/0.9/meta.yaml"] = (200, TEST_RECIPE)
+    assert get_alternative_versions("recipes/foo", "meta.yaml") == ["recipes/foo/0.9/meta.yaml"]
+    remote_files[f"{RAW_GITHUB}/recipes/foo/0.8/meta.yaml"] = (503, "")
+    with pytest.raises(requests.exceptions.HTTPError, match="503 Server Error"):
+        get_alternative_versions("recipes/foo", "meta.yaml")
+
+
+def test_main_test_search_raises_on_anaconda_outage(remote_files):
+    # the package does not exist
+    assert main_test_search("foo:1.0--0") == {"container": "foo:1.0--0"}
+    remote_files[get_anaconda_url("foo:1.0--0")] = (503, "")
+    with pytest.raises(requests.exceptions.HTTPError, match="503 Server Error"):
+        main_test_search("foo:1.0--0")
+
+
+def test_deep_test_search_local_recipes(tmp_path):
+    recipe_dir = tmp_path / "recipes" / "foo" / "1.0"
+    recipe_dir.mkdir(parents=True)
+    (recipe_dir / "meta.yaml").write_text(RECIPE_WITHOUT_TESTS)
+    (recipe_dir / "run_test.sh").write_text(RUN_TEST)
+    tests = deep_test_search("foo:1.0--0", recipes_path=str(tmp_path))
+    assert tests == {"commands": RUN_TEST_COMMANDS, "container": "foo:1.0--0"}
+
+    (recipe_dir / "meta.yaml").write_text(TEST_RECIPE)
+    tests = deep_test_search("foo:1.0--0", recipes_path=str(tmp_path))
+    assert tests["commands"] == ["eagle --help"]
+    assert tests["imports"] == ["eagle"]
 
 
 def test_get_anaconda_url():
@@ -121,6 +199,7 @@ def test_deep_test_search():
 
 
 @external_dependency_management
+@skip_on_network_error
 def test_main_test_search():
     tests = main_test_search("abundancebin:1.0.1--0")
     assert tests["commands"] == ["command -v abundancebin", 'abundancebin &> /dev/null || [[ "$?" == "255" ]]']
