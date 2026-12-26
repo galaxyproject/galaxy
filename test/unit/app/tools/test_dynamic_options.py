@@ -1,4 +1,7 @@
+import pytest
+
 from galaxy.app_unittest_utils.galaxy_mock import MockApp
+from galaxy.tools.parameters import dynamic_options
 from galaxy.tools.parameters.dynamic_options import DynamicOptions
 from galaxy.tools.parameters.options import ParameterOption
 from galaxy.util import XML
@@ -62,3 +65,19 @@ def test_dynamic_option_cache():
         },
     )
     assert from_url_option.get_options(trans, {}) == [ParameterOption("chr2L", "23513712", False)]
+
+
+@pytest.mark.parametrize("response", [ValueError("Expecting value"), None])
+def test_from_url_failed_request_without_postprocess_gives_no_options(monkeypatch, response):
+    def request(**kwargs):
+        if isinstance(response, Exception):
+            raise response
+        return response
+
+    monkeypatch.setattr(dynamic_options, "request", request)
+    from_url_option = DynamicOptions(
+        XML("""<options from_url="https://example.org/options.json"/>"""),
+        Bunch(tool=Bunch(app=Bunch())),
+    )
+    trans = WorkRequestContext(app=MockApp())
+    assert from_url_option.get_options(trans, {}) == []
