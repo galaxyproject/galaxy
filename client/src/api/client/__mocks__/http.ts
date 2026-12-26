@@ -50,3 +50,8 @@ export function missingHandlerResponse(request: Request, guidance: string) {
 
 /** Typed Galaxy API handlers. */
 export const http = stampingHandlers(createOpenApiHttp<GalaxyApiPaths>({ baseUrl: window.location.origin }));
+
+/** Answers `GET /api/configuration` with these settings, for components that read the config store. */
+export function configurationHandler(config: Record<string, unknown>) {
+    return http.get("/api/configuration", ({ response }) => response.untyped(HttpResponse.json(config)));
+}

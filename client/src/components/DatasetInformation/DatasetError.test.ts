@@ -1,11 +1,12 @@
 import { getFakeRegisteredUser } from "@tests/test-data";
-import { expectConfigurationRequest, getLocalVue, nth } from "@tests/vitest/helpers";
+import { getLocalVue, nth } from "@tests/vitest/helpers";
 import { mount } from "@vue/test-utils";
 import flushPromises from "flush-promises";
 import { createPinia } from "pinia";
 import { describe, expect, it, vi } from "vitest";
 
 import { HttpResponse, useServerMock } from "@/api/client/__mocks__";
+import { configurationHandler } from "@/api/client/__mocks__/http";
 import type { components } from "@/api/schema";
 import { useUserStore } from "@/stores/userStore";
 
@@ -41,7 +42,7 @@ async function montDatasetError(has_duplicate_inputs = true, has_empty_inputs = 
     };
 
     server.use(
-        expectConfigurationRequest(http, {}),
+        configurationHandler({}),
         http.get("/api/datasets/{dataset_id}", ({ response }) => {
             // We need to use untyped here because this endpoint is not
             // described in the OpenAPI spec due to its complexity for now.

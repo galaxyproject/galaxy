@@ -185,17 +185,6 @@ export function findViaNavigation(wrapper, component) {
 }
 
 /**
- * Expect and mock out an API request to /api/configuration. In general, useConfig
- * and using tests/vitest/mockConfig is better since components since be talking to the API
- * directly in this way but some older components are not using the latest composables.
- */
-export function expectConfigurationRequest(http, config) {
-    return http.get("/api/configuration", ({ response }) => {
-        return response(200).json(config);
-    });
-}
-
-/**
  * getLocalVue()'s global mount options with `plugins` added, where a test's own
  * pinia or router replaces the default of the same kind. Use it as
  * `mount(Component, { global: withPlugins(localVue, pinia) })`.
