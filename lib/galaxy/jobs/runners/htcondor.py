@@ -511,10 +511,9 @@ class HTCondorJobRunner(AsynchronousJobRunner[HTCondorJobState]):
         # Set initialdir so HTCondor changes to the job working directory before
         # executing the script.
         query_params["initialdir"] = job_wrapper.working_directory
-        container = None
         universe = query_params.get("universe", None)
         if universe and universe.strip().lower() == "docker":
-            container = self._find_container(job_wrapper)
+            container = job_wrapper.container
             if container:
                 query_params.update({"docker_image": container.container_id})
 

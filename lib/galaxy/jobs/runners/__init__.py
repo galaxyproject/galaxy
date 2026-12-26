@@ -445,6 +445,7 @@ class BaseJobRunner:
         stream_stdout_stderr=False,
     ):
         container = self._find_container(job_wrapper)
+        job_wrapper.container = container
         metadata_container = self._get_metadata_container(job_wrapper)
         return build_command(
             self,
