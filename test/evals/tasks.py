@@ -30,7 +30,13 @@ from galaxy.agents.error_analysis import ErrorAnalysisAgent
 from galaxy.agents.registry import build_default_registry
 from galaxy.agents.router import QueryRouterAgent
 from galaxy.agents.tools import ToolRecommendationAgent
+from galaxy.schema.agents import (
+    CustomToolEditFailure,
+    CustomToolEditProposal,
+    CustomToolEditRequest,
+)
 from galaxy.tool_util.deps.image_references import ContainerAllowlist
+from galaxy.tool_util_models.user_tool_check import format_user_tool_problem
 from .datasets import build_history
 
 UsageBuffer = list[dict[str, int]] | None
@@ -416,6 +422,51 @@ def make_custom_tool_task(
         }
 
     return custom_tool_task
+
+
+def make_custom_tool_edit_task(
+    deps: GalaxyAgentDependencies,
+    usage_buffer: UsageBuffer = None,
+) -> Callable[[dict], Awaitable[dict[str, Any]]]:
+    """Build an async callable: edit request (as a dict) -> what the edit evaluators read.
+
+    The case input is ``{"instruction", "source"}`` plus optional ``markers`` and
+    ``run_error``, the fields of the edit route's request. The output starts with the
+    outcome and the reason so the report's short sample of a wrong run shows them:
+
+    - ``outcome`` / ``reason`` / ``status``: proposal, no_change or failure; why it failed;
+      whether a proposal passed every check.
+    - ``model_calls``: requests to the model, so retries can be counted.
+    - ``source`` / ``proposed_source``: the text before and after (``""`` unless a proposal).
+    - ``changes`` / ``container_verification``: the server's account of what a proposal touches.
+    - ``stage`` / ``problems``: how far checking the edited text got and what it found.
+    - ``message``: the failure's message, or the model's summary.
+
+    An edit answers with no token counts, so ``usage_buffer`` is left as it is. Like tool
+    generation this needs no live Galaxy: the source is checked, never built or run.
+    """
+
+    async def custom_tool_edit_task(case_input: dict) -> dict[str, Any]:
+        request = CustomToolEditRequest(**case_input)
+        response = await CustomToolAgent(deps).edit(request)
+        proposal = response if isinstance(response, CustomToolEditProposal) else None
+        failure = response if isinstance(response, CustomToolEditFailure) else None
+        check = proposal.check if proposal else failure.check if failure else None
+        return {
+            "outcome": response.outcome,
+            "reason": failure.reason if failure else None,
+            "status": proposal.status if proposal else None,
+            "model_calls": response.model_calls,
+            "source": request.source,
+            "proposed_source": proposal.proposed_source if proposal else "",
+            "changes": proposal.changes.model_dump() if proposal else None,
+            "container_verification": proposal.container_verification if proposal else None,
+            "stage": check.stage if check else None,
+            "problems": [format_user_tool_problem(problem) for problem in check.problems] if check else [],
+            "message": response.message if isinstance(response, CustomToolEditFailure) else response.summary,
+        }
+
+    return custom_tool_edit_task
 
 
 def _extract_tool_calls(result: Any) -> list[dict[str, Any]]:

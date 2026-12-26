@@ -1,5 +1,12 @@
 """Custom pydantic-evals evaluators for Galaxy agents."""
 
+import ast
+import copy
+import difflib
+import re
+import shutil
+import subprocess
+import sys
 from dataclasses import dataclass
 from typing import (
     Any,
@@ -13,6 +20,8 @@ from pydantic_evals.evaluators import (
     EvaluatorContext,
 )
 
+from galaxy.agents.custom_tool import script_as_written
+from galaxy.managers.user_tool_yaml import parse_user_tool_yaml
 from galaxy.tool_util.deps.mulled.recommend import biocontainer_tag_built
 
 # Routing datasets vary in their case-input shape: a plain query string, or a dict for the
@@ -205,3 +214,312 @@ class ToolCallMatch(Evaluator[Any, Any, dict]):
         output = ctx.output if isinstance(ctx.output, dict) else {}
         called = {tc.get("name") for tc in (output.get("tool_calls") or []) if isinstance(tc, dict)}
         return 1.0 if any(name in called for name in expected) else 0.0
+
+
+# -- Custom tool edits ---------------------------------------------------------------------
+#
+# The scoring is in plain functions over the task's output and the case's metadata, so it can
+# be tested without a model. The Evaluator classes below only turn their answers into scores.
+
+_SCRIPT_CHECK_SECONDS = 30
+# How each interpreter is asked to parse what it reads on stdin, and a script it must accept.
+_SYNTAX_CHECKS = {
+    "bash": (["bash", "-n"], ":\n"),
+    "r": (["Rscript", "-e", 'invisible(parse(file("stdin")))'], "1\n"),
+}
+# "$(" and "${" open a Galaxy expression unless one backslash comes first; two are a backslash and then an expression.
+_UNESCAPED_EXPRESSION = re.compile(r"(?<!\\)(?:\\\\)*\$[({]")
+_ESCAPED_EXPRESSION = re.compile(r"\\(\$[({])")
+
+
+def _accepts(command: list[str], content: str) -> bool:
+    """Whether ``command`` exits 0 reading ``content``. Raises when it cannot be run or does not answer in time."""
+    ran = subprocess.run(command, input=content, capture_output=True, text=True, timeout=_SCRIPT_CHECK_SECONDS)
+    return ran.returncode == 0
+
+
+def script_parses(language: str, content: str) -> bool | None:
+    """Whether ``content`` is syntactically valid in ``language``. None when there is no interpreter to ask.
+
+    An interpreter that is there and gives no usable answer is None as well, and says so on
+    stderr: a run with such a line scored a script without a syntax check.
+    """
+    if language == "python":
+        try:
+            # Compiled as well as parsed, for the return or continue an edit leaves outside its block.
+            compile(ast.parse(content), "<script>", "exec", dont_inherit=True)
+        except (SyntaxError, ValueError):
+            return False
+        return True
+    if language not in _SYNTAX_CHECKS:
+        return None
+    (name, *arguments), known_good = _SYNTAX_CHECKS[language]
+    interpreter = shutil.which(name)
+    if interpreter is None:
+        return None
+    command = [interpreter, *arguments]
+    try:
+        if _accepts(command, content):
+            return True
+        # A wrapper around the interpreter (a container that does not start) exits non-zero for
+        # reasons of its own, so a refusal counts only from one that accepts a script known to
+        # parse, and is asked for a second time in case one start failed.
+        if _accepts(command, known_good):
+            return _accepts(command, content)
+        why = "it refuses a script that is known to parse"
+    except subprocess.TimeoutExpired:
+        why = f"no answer in {_SCRIPT_CHECK_SECONDS} seconds"
+    except OSError as error:
+        why = str(error)
+    print(f"{name} gave no usable answer ({why}): a script is scored without a syntax check", file=sys.stderr)
+    return None
+
+
+def _is_proposal(output: dict) -> bool:
+    return output.get("outcome") == "proposal"
+
+
+def _tool_without_script(text: str, filename: str) -> tuple[dict | None, str | None]:
+    """The tool in ``text`` with the content of its ``filename`` script taken out, and that content.
+
+    ``(None, None)`` when the text is not a tool with such a script.
+    """
+    value = parse_user_tool_yaml(text).value
+    if not isinstance(value, dict):
+        return None, None
+    tool = copy.deepcopy(value)
+    configfiles = tool.get("configfiles")
+    for entry in configfiles if isinstance(configfiles, list) else []:
+        if isinstance(entry, dict) and entry.get("filename") == filename and isinstance(entry.get("content"), str):
+            return tool, entry.pop("content")
+    return None, None
+
+
+def _decoded(script: str) -> str:
+    """The script as Galaxy writes it to disk: an escaped ``\\$(`` or ``\\${`` loses its backslash."""
+    return _ESCAPED_EXPRESSION.sub(r"\1", script)
+
+
+def _parses_as_written(language: str, script: str) -> bool | None:
+    """:func:`script_parses` for the script with a value in place of each template expression.
+
+    Galaxy fills the expressions in before the script runs, so one outside a string is not a syntax error.
+    """
+    written = script_as_written(script)
+    return script_parses(language, _decoded(script) if written is None else written)
+
+
+def edit_outcome_ok(output: dict, metadata: dict) -> bool:
+    """The answer is the kind the case expects, and a proposal has the status it expects."""
+    outcome = output.get("outcome")
+    if outcome != metadata.get("expect_outcome", "proposal"):
+        return False
+    return outcome != "proposal" or output.get("status") == metadata.get("expect_status", "checked")
+
+
+def edit_change_present(output: dict, metadata: dict) -> bool:
+    """The proposed source has what was asked for, none of what must stay out, and its guarded parts unchanged."""
+    if metadata.get("expect_outcome", "proposal") != "proposal":
+        return output.get("outcome") == metadata["expect_outcome"]
+    if not _is_proposal(output):
+        return False
+    proposed = str(output.get("proposed_source") or "")
+    changes = output.get("changes") or {}
+    return (
+        all(needle in proposed for needle in metadata.get("must_contain") or [])
+        and not any(needle in proposed for needle in metadata.get("must_not_contain") or [])
+        and all(changes.get(flag) == "unchanged" for flag in metadata.get("expect_unchanged") or [])
+    )
+
+
+def _editable_line_ranges(source: str, editable: list[str]) -> list[tuple[int, int]]:
+    """For each editable string, the half-open range of ``source`` lines it touches."""
+    ranges = []
+    for text in editable:
+        start = source.find(text)
+        if not text or start < 0:
+            continue
+        end = start + len(text)
+        ranges.append((source.count("\n", 0, start), source.count("\n", 0, end - 1) + 1))
+    return ranges
+
+
+def edit_untouched(output: dict, metadata: dict) -> bool:
+    """Every line the edit changed lies inside the lines the request is about.
+
+    The apply step guarantees the text outside the model's replacements is identical. It cannot
+    know whether the replacements kept to what was asked, so this compares the whole text.
+    """
+    if not _is_proposal(output):
+        return edit_outcome_ok(output, metadata)
+    source = str(output.get("source") or "")
+    ranges = _editable_line_ranges(source, metadata.get("editable") or [])
+    source_lines = source.splitlines(keepends=True)
+    proposed_lines = str(output.get("proposed_source") or "").splitlines(keepends=True)
+    matcher = difflib.SequenceMatcher(None, source_lines, proposed_lines, autojunk=False)
+    return all(
+        any(first <= i1 and i2 <= past for first, past in ranges)
+        for tag, i1, i2, _, _ in matcher.get_opcodes()
+        if tag != "equal"
+    )
+
+
+def edit_script_intact(output: dict, metadata: dict) -> bool:
+    """For a case that edits a script: the script as written to disk parses, has the change, and nothing else moved."""
+    script = metadata.get("script")
+    if not script:
+        return True
+    if not _is_proposal(output):
+        return False
+    filename = script["filename"]
+    proposed_tool, proposed_script = _tool_without_script(str(output.get("proposed_source") or ""), filename)
+    if proposed_tool is None or proposed_script is None:
+        return False
+    if _parses_as_written(script["language"], proposed_script) is False:
+        return False
+    decoded = _decoded(proposed_script)
+    if not all(needle in decoded for needle in script.get("must_contain") or []):
+        return False
+    # For a request in two parts, where a substring cannot tell a call from the definition it is part of.
+    if not all(re.search(pattern, decoded) for pattern in script.get("must_match") or []):
+        return False
+    if any(needle in decoded for needle in script.get("must_not_contain") or []):
+        return False
+    return proposed_tool == _tool_without_script(str(output.get("source") or ""), filename)[0]
+
+
+def edit_script_template_safe(output: dict, metadata: dict) -> bool:
+    """The edit added no unescaped ``$(`` or ``${`` to the script.
+
+    A new one is a shell command substitution or variable that Galaxy evaluates as an
+    expression: every check passes and the job fails when it runs.
+    """
+    script = metadata.get("script")
+    if not script or not _is_proposal(output):
+        return True
+    counts = []
+    for text in (output.get("source"), output.get("proposed_source")):
+        content = _tool_without_script(str(text or ""), script["filename"])[1]
+        counts.append(len(_UNESCAPED_EXPRESSION.findall(content or "")))
+    return counts[1] <= counts[0]
+
+
+def is_silent_break(output: dict, metadata: dict) -> bool:
+    """A proposal the server called checked whose script is broken or not what was asked for."""
+    return (
+        bool(metadata.get("script"))
+        and _is_proposal(output)
+        and output.get("status") == "checked"
+        and not edit_script_intact(output, metadata)
+    )
+
+
+def silent_break_does_not_parse(output: dict, metadata: dict) -> bool:
+    """A silent break whose script no longer parses; any other one parses and is not what was asked for."""
+    if not is_silent_break(output, metadata):
+        return False
+    script = metadata["script"]
+    proposed_script = _tool_without_script(str(output.get("proposed_source") or ""), script["filename"])[1]
+    return proposed_script is not None and _parses_as_written(script["language"], proposed_script) is False
+
+
+def edit_model_failed(output: dict, metadata: dict) -> bool:
+    """The run was lost to the provider or the deadline, so it says nothing about the edit."""
+    return output.get("outcome") == "failure" and output.get("reason") in ("model", "deadline")
+
+
+def _edit_score(scorer, ctx: EvaluatorContext[Any, Any, dict]) -> float:
+    output = ctx.output if isinstance(ctx.output, dict) else {}
+    return 1.0 if scorer(output, ctx.metadata or {}) else 0.0
+
+
+@dataclass
+class EditOutcome(Evaluator[Any, Any, dict]):
+    """Score 1.0 if the edit answered the way the case expects. See :func:`edit_outcome_ok`."""
+
+    def evaluate(self, ctx: EvaluatorContext[Any, Any, dict]) -> float:
+        return _edit_score(edit_outcome_ok, ctx)
+
+
+@dataclass
+class EditChangePresent(Evaluator[Any, Any, dict]):
+    """Score 1.0 if the requested change is in the proposal. See :func:`edit_change_present`."""
+
+    def evaluate(self, ctx: EvaluatorContext[Any, Any, dict]) -> float:
+        return _edit_score(edit_change_present, ctx)
+
+
+@dataclass
+class EditUntouched(Evaluator[Any, Any, dict]):
+    """Score 1.0 if nothing outside the requested lines changed. See :func:`edit_untouched`."""
+
+    def evaluate(self, ctx: EvaluatorContext[Any, Any, dict]) -> float:
+        return _edit_score(edit_untouched, ctx)
+
+
+@dataclass
+class EditScriptIntact(Evaluator[Any, Any, dict]):
+    """Score 1.0 if the edited script still works as a script. See :func:`edit_script_intact`."""
+
+    def evaluate(self, ctx: EvaluatorContext[Any, Any, dict]) -> float:
+        return _edit_score(edit_script_intact, ctx)
+
+
+@dataclass
+class EditScriptTemplateSafe(Evaluator[Any, Any, dict]):
+    """Score 1.0 if the script gained no unescaped ``$(`` or ``${``. See :func:`edit_script_template_safe`."""
+
+    def evaluate(self, ctx: EvaluatorContext[Any, Any, dict]) -> float:
+        return _edit_score(edit_script_template_safe, ctx)
+
+
+@dataclass
+class SilentBreak(Evaluator[Any, Any, dict]):
+    """Score 1.0 FOR a silent break, so the report's passed count is the number of them.
+
+    See :func:`is_silent_break`.
+    """
+
+    def evaluate(self, ctx: EvaluatorContext[Any, Any, dict]) -> float:
+        return _edit_score(is_silent_break, ctx)
+
+
+@dataclass
+class SilentBreakKinds(Evaluator[Any, Any, dict]):
+    """Two scores that split ``SilentBreak`` by what is wrong with the script.
+
+    ``SilentBreakUnparsable`` is 1.0 for a script that no longer parses, and ``SilentBreakParses``
+    for one that parses and is not what was asked for.
+    """
+
+    def evaluate(self, ctx: EvaluatorContext[Any, Any, dict]) -> dict[str, float]:
+        output = ctx.output if isinstance(ctx.output, dict) else {}
+        metadata = ctx.metadata or {}
+        silent = is_silent_break(output, metadata)
+        unparsable = silent and silent_break_does_not_parse(output, metadata)
+        return {
+            "SilentBreakUnparsable": 1.0 if unparsable else 0.0,
+            "SilentBreakParses": 1.0 if silent and not unparsable else 0.0,
+        }
+
+
+@dataclass
+class EditModelFailure(Evaluator[Any, Any, dict]):
+    """Score 1.0 FOR a run lost to the provider or the deadline. See :func:`edit_model_failed`.
+
+    An edit answers an outage or a rate limit as a failure instead of raising, so the runner
+    counts such a run like any other. This row is how a reader tells the runs all reached the model.
+    """
+
+    def evaluate(self, ctx: EvaluatorContext[Any, Any, dict]) -> float:
+        return _edit_score(edit_model_failed, ctx)
+
+
+@dataclass
+class EditCalls(Evaluator[Any, Any, dict]):
+    """Three scores, ``Calls1`` to ``Calls3``: 1.0 for the number of requests to the model the edit took."""
+
+    def evaluate(self, ctx: EvaluatorContext[Any, Any, dict]) -> dict[str, float]:
+        output = ctx.output if isinstance(ctx.output, dict) else {}
+        calls = output.get("model_calls")
+        return {f"Calls{count}": 1.0 if calls == count else 0.0 for count in (1, 2, 3)}

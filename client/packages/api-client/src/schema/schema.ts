@@ -64,6 +64,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ai/agents/custom-tool/edit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Edit Custom Tool
+         * @description **Warning**: This API is unstable and may change without notice.
+         */
+        post: operations["edit_custom_tool_api_ai_agents_custom_tool_edit_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ai/agents/error-analysis": {
         parameters: {
             query?: never;
@@ -11587,6 +11607,217 @@ export interface components {
              * @description The relative URL in the form of /u/{username}/h/{slug}
              */
             username_and_slug?: string | null;
+        };
+        /**
+         * CustomToolEditChanges
+         * @description Whether a proposal touches the parts of a tool that decide what it runs.
+         *
+         *     Worked out from the parsed source before and after the edits, never from the model's summary. Every
+         *     field is ``unknown`` when either of the two could not be read as a mapping.
+         */
+        CustomToolEditChanges: {
+            /**
+             * Container
+             * @description Whether the container image differs
+             * @enum {string}
+             */
+            container: "changed" | "unchanged" | "unknown";
+            /**
+             * Scripts
+             * @description Whether any configfiles entry was added, removed, renamed or given other content
+             * @enum {string}
+             */
+            scripts: "changed" | "unchanged" | "unknown";
+            /**
+             * Shell Command
+             * @description Whether the shell command differs
+             * @enum {string}
+             */
+            shell_command: "changed" | "unchanged" | "unknown";
+        };
+        /**
+         * CustomToolEditFailure
+         * @description No proposal could be made. The source in the request is untouched.
+         */
+        CustomToolEditFailure: {
+            /**
+             * Apply Failures
+             * @description For `apply`, each replacement that could not be applied
+             */
+            apply_failures: components["schemas"]["TextReplacementFailure"][];
+            /** @description What checking the edited source found, when the edits could be applied */
+            check: components["schemas"]["UserToolCheckResult"] | null;
+            /**
+             * Errors
+             * @description The details behind the message, one per entry
+             */
+            errors: string[];
+            /**
+             * Message
+             * @description One sentence saying what went wrong
+             */
+            message: string;
+            /**
+             * Model Calls
+             * @description How many requests to the model this answer took
+             */
+            model_calls: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            outcome: "failure";
+            /**
+             * Reason
+             * @description `apply`: the edits could not be located in the source. `check`: the edited source failed a check it had to pass. `container`: the edits moved the tool to a container that is not allowed or does not exist. `model`: the model gave no usable answer. `deadline`: the request ran out of time.
+             * @enum {string}
+             */
+            reason: "apply" | "check" | "container" | "model" | "deadline";
+        };
+        /**
+         * CustomToolEditMarker
+         * @description A problem the editor is showing on the tool source.
+         */
+        CustomToolEditMarker: {
+            /**
+             * End Column
+             * @description 1-based column where the problem ends, when known
+             */
+            end_column?: number | null;
+            /**
+             * End Line
+             * @description 1-based line where the problem ends, when known
+             */
+            end_line?: number | null;
+            /**
+             * Message
+             * @description What the editor reports. Only the first 500 characters are kept.
+             */
+            message: string;
+            /**
+             * Severity
+             * @description How serious it is
+             * @default error
+             * @enum {string}
+             */
+            severity: "error" | "warning" | "info" | "hint";
+            /**
+             * Start Column
+             * @description 1-based column where the problem starts
+             * @default 1
+             */
+            start_column: number;
+            /**
+             * Start Line
+             * @description 1-based line in the source where the problem starts
+             */
+            start_line: number;
+        };
+        /**
+         * CustomToolEditNoChange
+         * @description The model proposed nothing, or its edits left the source as it was.
+         */
+        CustomToolEditNoChange: {
+            /**
+             * Model Calls
+             * @description How many requests to the model this answer took
+             */
+            model_calls: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            outcome: "no_change";
+            /**
+             * Summary
+             * @description The model's own account of why nothing changes
+             */
+            summary: string;
+        };
+        /**
+         * CustomToolEditProposal
+         * @description An edited tool source for the user to review, with what the server checked about it.
+         */
+        CustomToolEditProposal: {
+            /** @description Which sensitive parts of the tool the edits touch */
+            changes: components["schemas"]["CustomToolEditChanges"];
+            /** @description The problems found in the proposed source and the checks that did not run, including the check that every script the command runs by name is created by the tool. */
+            check: components["schemas"]["UserToolCheckResult"];
+            /**
+             * Container Note
+             * @description More about the container, when there is any
+             */
+            container_note: string | null;
+            /**
+             * Container Verification
+             * @description `unchanged`: the edits left the container alone. `verified`: the new image tag was looked up and exists. `not_verified`: the image changed and no lookup was made. `unverifiable`: the lookup gave no answer. `unknown`: the source could not be read before or after the edits.
+             * @enum {string}
+             */
+            container_verification: "unchanged" | "verified" | "not_verified" | "unverifiable" | "unknown";
+            /**
+             * Edits
+             * @description The replacements that were applied, each with its reason
+             */
+            edits: components["schemas"]["TextReplacement"][];
+            /**
+             * Model Calls
+             * @description How many requests to the model this answer took
+             */
+            model_calls: number;
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            outcome: "proposal";
+            /**
+             * Proposed Source
+             * @description The source with the edits applied, with LF line endings. It is the edited text itself and is never written out again from a parsed form, so comments and layout outside the edits are kept.
+             */
+            proposed_source: string;
+            /**
+             * Representation
+             * @description The proposed source as the server read and checked it, or null when it does not hold a mapping. If the same text reads differently on the client, the checks reported here are not about what the client would save.
+             */
+            representation: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Status
+             * @description `checked` when the proposed source passed every check and none was left out. `has_problems` otherwise, which is only sent when the source in the request had problems of its own.
+             * @enum {string}
+             */
+            status: "checked" | "has_problems";
+            /**
+             * Summary
+             * @description The model's own account of what it changed
+             */
+            summary: string;
+        };
+        /**
+         * CustomToolEditRequest
+         * @description A request to change the source of a user-defined tool.
+         */
+        CustomToolEditRequest: {
+            /**
+             * Instruction
+             * @description What to change, in the user's words. It cannot be blank.
+             */
+            instruction: string;
+            /**
+             * Markers
+             * @description Problems the editor is showing on the source. They are passed to the model as a hint and are not trusted. Only the first 50 are kept.
+             */
+            markers?: components["schemas"]["CustomToolEditMarker"][];
+            /**
+             * Run Error
+             * @description Output of a failed run of the tool, when there is one. Only the last 8000 characters are kept.
+             */
+            run_error?: string | null;
+            /**
+             * Source
+             * @description The tool source as text, exactly as it is in the editor. It does not have to be valid.
+             */
+            source: string;
         };
         /** CwlBooleanParameterModel */
         CwlBooleanParameterModel: {
@@ -26396,6 +26627,63 @@ export interface components {
             /** Value */
             value?: string | null;
         };
+        /**
+         * TextReplacement
+         * @description One exact replacement in the source text.
+         *
+         *     Every replacement in a batch is located in the source as it was given, not in
+         *     the text left by the other replacements, and all of them are applied together.
+         */
+        TextReplacement: {
+            /**
+             * New Text
+             * @description The text that takes the place of old_text. It must differ from old_text. Use an empty string to delete old_text. To insert text, put a neighbouring line in old_text and repeat it here together with the new lines.
+             */
+            new_text: string;
+            /**
+             * Old Text
+             * @description The text to replace, copied character for character from the source, including indentation and line breaks. It must occur exactly once in the source: include enough surrounding lines to make it unique. It must not be empty and must not overlap the old_text of another replacement.
+             */
+            old_text: string;
+            /**
+             * Reason
+             * @description A short phrase saying why this replacement is needed.
+             * @default
+             */
+            reason: string;
+        };
+        /**
+         * TextReplacementFailure
+         * @description Why one replacement in a batch could not be applied.
+         */
+        TextReplacementFailure: {
+            /**
+             * Conflicts With
+             * @description For overlap, the index of the earlier replacement this one collides with; otherwise null
+             */
+            conflicts_with?: number | null;
+            /**
+             * Index
+             * @description 0-based position of the replacement in the batch
+             */
+            index: number;
+            /**
+             * Kind
+             * @description Which rule the replacement broke
+             * @enum {string}
+             */
+            kind: "empty_anchor" | "no_op" | "not_found" | "ambiguous" | "overlap";
+            /**
+             * Message
+             * @description One sentence saying what is wrong, usable as is in a retry prompt
+             */
+            message: string;
+            /**
+             * Occurrences
+             * @description How often old_text occurs in the source: 0 for not_found, 2 or more for ambiguous, otherwise null
+             */
+            occurrences?: number | null;
+        };
         /** ToolCompletionNotificationContent */
         ToolCompletionNotificationContent: {
             /**
@@ -28669,6 +28957,53 @@ export interface components {
              * @description The version of the service.
              */
             version: string;
+        };
+        /**
+         * UserToolCheckResult
+         * @description How far checking got, what it found, and which checks could not run.
+         */
+        UserToolCheckResult: {
+            /**
+             * Not Run
+             * @default []
+             */
+            not_run: ("yaml_parse" | "schema" | "lint" | "templates" | "container_allowlist" | "script_invocation")[];
+            /**
+             * Problems
+             * @default []
+             */
+            problems: components["schemas"]["UserToolProblem"][];
+            /**
+             * Stage
+             * @enum {string}
+             */
+            stage: "parse" | "schema" | "rest";
+        };
+        /**
+         * UserToolProblem
+         * @description One thing a check found wrong with a user-defined tool.
+         */
+        UserToolProblem: {
+            /**
+             * Check
+             * @enum {string}
+             */
+            check: "yaml_parse" | "schema" | "lint" | "templates" | "container_allowlist" | "script_invocation";
+            /** Code */
+            code?: string | null;
+            /** Column */
+            column?: number | null;
+            /** Line */
+            line?: number | null;
+            /** Message */
+            message: string;
+            /** Path */
+            path?: (string | number)[] | null;
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "error" | "warning";
         };
         /**
          * UserToolSource
@@ -34849,6 +35184,54 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentResponse"];
+                };
+            };
+            /** @description Request Error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExceptionModel"];
+                };
+            };
+            /** @description Server Error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExceptionModel"];
+                };
+            };
+        };
+    };
+    edit_custom_tool_api_ai_agents_custom_tool_edit_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The user ID that will be used to effectively make this API call. Only admins and designated users can make API calls on behalf of other users. */
+                "run-as"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CustomToolEditRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json":
+                        | components["schemas"]["CustomToolEditProposal"]
+                        | components["schemas"]["CustomToolEditNoChange"]
+                        | components["schemas"]["CustomToolEditFailure"];
                 };
             };
             /** @description Request Error */

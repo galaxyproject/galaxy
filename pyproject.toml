@@ -99,6 +99,7 @@ dependencies = [
     "requests",
     "rocrate<0.15.0",  # https://github.com/crs4/rocrate-validator/issues/107
     "Routes",
+    "ruamel.yaml",
     "s3fs>=2023.1.0",
     "schema-salad>=8.7.20240905150001",  # Python 3.13 support
     "slowapi",
