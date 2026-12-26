@@ -13946,8 +13946,10 @@ steps: []
             response = self._get("invocations", data={"date_range_min": "not-a-date"})
             self._assert_status_code_is(response, 400)
 
+    @skip_without_tool("cat1")
     def test_invocation_filtering_by_state(self):
-        # waits at its pause step, so it can't finish before it's cancelled
+        # cat1 waits on the unreviewed pause step, so the invocation stays ready until it's cancelled.
+        # A trailing pause step does not hold the invocation: it is scheduled and completed at once.
         paused_workflow = """
 class: GalaxyWorkflow
 inputs:
@@ -13957,6 +13959,10 @@ steps:
     type: pause
     in:
       input: input
+  cat:
+    tool_id: cat1
+    in:
+      input1: the_pause
 """
         with self._different_user_history(email=f"{uuid4()}@test.com"):
             history_id = self.dataset_populator.new_history()
