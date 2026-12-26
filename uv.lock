@@ -3153,7 +3153,7 @@ dependencies = [
     { name = "axe-selenium-python", version = "2.1.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "axe-selenium-python", version = "3.0.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "galaxy-navigation" },
-    { name = "galaxy-util" },
+    { name = "galaxy-util", extra = ["markdown-convert"] },
     { name = "playwright" },
     { name = "pyyaml" },
     { name = "requests" },
@@ -3169,7 +3169,7 @@ test = [
 requires-dist = [
     { name = "axe-selenium-python" },
     { name = "galaxy-navigation", editable = "packages/navigation" },
-    { name = "galaxy-util", editable = "packages/util" },
+    { name = "galaxy-util", extras = ["markdown-convert"], editable = "packages/util" },
     { name = "playwright" },
     { name = "pytest", marker = "extra == 'test'" },
     { name = "pyyaml" },
