@@ -287,6 +287,10 @@
     being executed with the two inputs corresponding to that position in the input
     collections.
 
+    Empty collections follow the same rule. An empty ``list`` can be mapped over along with
+    another empty ``list``, which runs no jobs and produces an empty ``list``. It cannot be
+    matched with a ``list`` that has elements, or with an empty ``list:paired``.
+
     The default behavior here is the collections are linked and the act of mapping over
     inputs to the tool are sort of a flat map or a dot product. No extra dimensionality
     in the resulting collections.

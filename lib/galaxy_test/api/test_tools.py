@@ -3897,6 +3897,40 @@ class TestToolsApi(ApiTestCase, TestsTools):
             # on server.
             assert run_response.status_code >= 400
 
+    @skip_without_tool("cat1")
+    @pytest.mark.parametrize("flat_first", [True, False])
+    def test_cannot_link_empty_collections_of_different_types(self, history_id, flat_first):
+        empty_list_id = self._create_empty_collection(history_id, "list")
+        empty_nested_id = self._create_empty_collection(history_id, "list:paired")
+        first, second = (empty_list_id, empty_nested_id) if flat_first else (empty_nested_id, empty_list_id)
+        response = self._run_cat1(history_id, self._linked_cat1_inputs(first, second))
+        self._assert_status_code_is(response, 400)
+        assert "Cannot match collection types" in response.json()["err_msg"]
+
+    @skip_without_tool("cat1")
+    def test_link_empty_lists(self, history_id):
+        inputs = self._linked_cat1_inputs(
+            self._create_empty_collection(history_id, "list"), self._create_empty_collection(history_id, "list")
+        )
+        response = self._run_cat1(history_id, inputs, assert_ok=True)
+        assert response["jobs"] == []
+        (implicit_collection,) = response["implicit_collections"]
+        assert implicit_collection["collection_type"] == "list"
+        assert implicit_collection["elements"] == []
+
+    def _create_empty_collection(self, history_id: str, collection_type: str) -> str:
+        response = self.dataset_collection_populator.create_nested_collection(
+            history_id, collection_type, element_identifiers=[]
+        )
+        self._assert_status_code_is_ok(response)
+        return response.json()["id"]
+
+    def _linked_cat1_inputs(self, hdca1_id: str, hdca2_id: str):
+        return {
+            "input1": {"batch": True, "values": [{"src": "hdca", "id": hdca1_id}]},
+            "queries_0|input2": {"batch": True, "values": [{"src": "hdca", "id": hdca2_id}]},
+        }
+
     @skip_without_tool("__FILTER_FROM_FILE__")
     def test_map_over_collection_structured_like(self):
         with self.dataset_populator.test_history() as history_id:

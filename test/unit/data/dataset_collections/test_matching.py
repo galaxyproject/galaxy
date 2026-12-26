@@ -1,3 +1,6 @@
+import pytest
+
+from galaxy.exceptions import MessageException
 from galaxy.model.dataset_collections import (
     matching,
     query,
@@ -33,6 +36,21 @@ def test_lists_of_different_cardinality_do_not_match():
     list_2 = list_instance(ids=["data1", "data2", "data3"])
     assert_cannot_match(list_1, list_2)
     assert_cannot_match(list_2, list_1)
+
+
+@pytest.mark.parametrize("other_type", ["list", "list:paired", "list:list"])
+@pytest.mark.parametrize("empty_first", [True, False])
+def test_empty_list_does_not_match_other_structure(other_type, empty_first):
+    empty_list = list_instance(ids=[])
+    # A list with elements, or a nested collection that is empty as well.
+    other = list_instance() if other_type == "list" else collection_instance(other_type, [])
+    items = (empty_list, other) if empty_first else (other, empty_list)
+    with pytest.raises(MessageException, match="Cannot match collection types"):
+        matching.MatchingCollections.for_collections(build_collections_to_match(*items), TYPE_DESCRIPTION_FACTORY)
+
+
+def test_empty_lists_match():
+    assert_can_match(list_instance(ids=[]), list_instance(ids=[]))
 
 
 def test_valid_collection_subcollection_matching():
