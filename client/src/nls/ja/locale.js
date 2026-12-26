@@ -207,7 +207,7 @@ export default {
     database: "データベース",
 
     // ---- hda-edit
-    "Edit attributes": "変数を編集する",
+    Edit: "編集",
     "Cannot edit attributes of datasets removed from disk": "ディスクから削除されたデータセットの属性は編集できない",
     //false,
     //"Undelete dataset to edit attributes" :

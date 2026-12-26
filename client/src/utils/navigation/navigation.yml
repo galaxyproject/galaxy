@@ -268,7 +268,7 @@ toast:
 dataset_view:
   selectors:
     _: .dataset-view
-    edit_tab: ".nav-item[title='Edit dataset attributes and metadata'] > a.nav-link"
+    edit_tab: ".dataset-edit-tab > a.nav-link"
     details_tab: ".nav-item[title='View detailed information about this dataset'] > a.nav-link"
     visualize_tab: ".nav-item[title='Explore available visualizations for this dataset'] > a.nav-link"
 
@@ -540,11 +540,11 @@ storage_dashboard:
 
 edit_dataset_attributes:
   selectors:
-    _: '[aria-labelledby="dataset-attributes-heading"]'
-    name_input: '[aria-labelledby="dataset-attributes-heading"] input#name'
-    info_input: '[aria-labelledby="dataset-attributes-heading"] textarea#info'
-    annotation_input: '[aria-labelledby="dataset-attributes-heading"] textarea#annotation'
-    attribute_field: '[aria-labelledby="dataset-attributes-heading"] .ui-form-field[data-name]'
+    _: '.dataset-attributes'
+    name_input: '.dataset-attributes input#name'
+    info_input: '.dataset-attributes textarea#info'
+    annotation_input: '.dataset-attributes textarea#annotation'
+    attribute_field: '.dataset-attributes .ui-form-field[data-name]'
     datatypes_tab: '.dataset-edit-datatype-tab'
     permissions_tab: '.dataset-edit-permissions-tab'
     # permission: DATASET_MANAGE_PERMISSIONS or DATASET_ACCESS
@@ -559,6 +559,7 @@ edit_dataset_attributes:
     conversion_dropdown: '#target_type-container .multiselect'
     conversion_option: '#target_type-container .multiselect__option [data-option-value="${datatype}"]'
     convert_button: '#dataset-attributes-convert'
+    visible_switch: '.dataset-attributes #form-element-visible input'
     alert: '.dataset-attributes-alert'
 
   dbkey_dropdown_results:
@@ -572,6 +573,9 @@ edit_collection_attributes:
   selectors:
     alert_info: 'div.alert-info'
     attributes_tab: '.collection-edit-attributes-nav'
+    visible_switch: '#form-element-visible input'
+    save_button: '#dataset-attributes-default-save'
+    alert_success: 'div.alert-success'
     database_genome_tab: '.collection-edit-change-genome-nav'
     datatypes_tab: '.collection-edit-change-datatype-nav'
     convert_tab: '.collection-edit-convert-datatype-nav'

@@ -12,7 +12,7 @@ from .framework import (
 
 BUTTON_TOOLTIPS = {
     "display": "View",
-    "edit": "Edit attributes",
+    "edit": "Edit",
     "delete": "Delete",
     "download": "Download (",
     "info": "Dataset Details",
