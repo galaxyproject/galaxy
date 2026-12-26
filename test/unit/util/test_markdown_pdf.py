@@ -1,6 +1,6 @@
 import pytest
 
-from galaxy.managers.markdown_util import (
+from galaxy.util.markdown_convert import (
     _data_url_only_fetcher,
     _pdf_url_fetcher,
     weasyprint_available,
