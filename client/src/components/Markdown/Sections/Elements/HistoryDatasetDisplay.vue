@@ -76,7 +76,7 @@
                             :current-page="currentPage"
                             :fields="getFields(metaContent)"
                             :items="getItems(dataContent.item_data, metaContent)" />
-                        <BPagination
+                        <GPagination
                             v-model="currentPage"
                             align="center"
                             :total-rows="getItems(dataContent.item_data, metaContent).length"
@@ -101,7 +101,7 @@
 <script setup lang="ts">
 import { faAngleDoubleDown, faAngleDoubleUp, faDownload, faFileImport } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
-import { BCard, BCardBody, BCardHeader, BEmbed, BPagination } from "bootstrap-vue";
+import { BCard, BCardBody, BCardHeader, BEmbed } from "bootstrap-vue";
 import { storeToRefs } from "pinia";
 import { computed, onMounted, ref } from "vue";
 
@@ -118,6 +118,7 @@ import { useHistoryStore } from "@/stores/historyStore";
 import { errorMessageAsString } from "@/utils/simple-error";
 
 import GButton from "@/components/BaseComponents/GButton.vue";
+import GPagination from "@/components/BaseComponents/GPagination.vue";
 import GTable from "@/components/Common/GTable.vue";
 import ExternalLink from "@/components/ExternalLink.vue";
 import LoadingSpan from "@/components/LoadingSpan.vue";

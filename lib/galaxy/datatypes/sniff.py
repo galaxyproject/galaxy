@@ -18,8 +18,8 @@ from collections.abc import (
     Iterable,
     Iterator,
 )
-from functools import partial
 from typing import (
+    Any,
     IO,
     NamedTuple,
     TYPE_CHECKING,
@@ -28,6 +28,7 @@ from typing import (
 
 from typing_extensions import Protocol
 
+from galaxy.datatypes import _libmagic
 from galaxy.files.uris import stream_url_to_file as files_stream_url_to_file
 from galaxy.util import (
     compression_utils,
@@ -45,13 +46,6 @@ from galaxy.util.path import (
     StrPath,
 )
 
-try:
-    import pylibmagic  # noqa: F401  # isort:skip
-except ImportError:
-    # Not available in conda, but docker image contains libmagic
-    pass
-import magic  # isort:skip
-
 if TYPE_CHECKING:
     from .data import Data
 
@@ -64,12 +58,6 @@ BINARY_MIMETYPES = {
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     "application/vnd.openxmlformats-officedocument.presentationml.presentation",
 }
-
-# A libmagic cookie builds its description in a buffer it owns and returns a pointer
-# to it, so it cannot be used from more than one thread at a time or the description
-# comes back torn. Datasets are sniffed concurrently (celery runs a thread pool), so
-# go through `magic.Magic`, which locks around every libmagic call.
-_MAGIC = magic.Magic(mime=True, mime_encoding=True)
 
 
 def _split_magic_description(description: str) -> tuple[str, str]:
@@ -94,7 +82,11 @@ def sniff_with_cls(cls, fname):
         return False
 
 
-stream_url_to_file = partial(files_stream_url_to_file, prefix="gx_url_paste")
+def stream_url_to_file(url: str, **kwds: Any) -> str:
+    # A function rather than a partial: with lazy imports, importing this module
+    # then does not import the file sources, pydantic and requests.
+    kwds.setdefault("prefix", "gx_url_paste")
+    return files_stream_url_to_file(url, **kwds)
 
 
 def handle_composite_file(
@@ -655,11 +647,13 @@ class FilePrefix:
         self.truncated = truncated
         self.filename = filename
         self.non_utf8_error = non_utf8_error
-        self.mime_type, self.encoding = _split_magic_description(_MAGIC.from_buffer(contents_header_bytes))
+        self.mime_type, self.encoding = _split_magic_description(_libmagic.MAGIC.from_buffer(contents_header_bytes))
         self.compressed_mime_type = None
         self.compressed_encoding = None
         if compressed_format:
-            self.compressed_mime_type, self.compressed_encoding = _split_magic_description(_MAGIC.from_file(filename))
+            self.compressed_mime_type, self.compressed_encoding = _split_magic_description(
+                _libmagic.MAGIC.from_file(filename)
+            )
         self.compressed_format = compressed_format
         self.contents_header = contents_header
         self.contents_header_bytes = contents_header_bytes

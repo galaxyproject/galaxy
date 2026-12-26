@@ -114,6 +114,9 @@ def yaml_to_model(has_dict, id_offset=100):
                 for input_name, input_def in value.items():
                     step_input = model.WorkflowStepInput(workflow_step)
                     step_input.name = input_name
+                    if "default" in input_def:
+                        step_input.default_value = input_def["default"]
+                        step_input.default_value_set = True
                     connections = []
                     for conn_dict in input_def.get("connections", []):
                         conn = model.WorkflowStepConnection()
@@ -186,8 +189,8 @@ class SchedulingHarness:
         self.invocation_id = invocation.id
         self.set_history_update_time(now() - timedelta(seconds=60))
 
-    def attempt(self, scheduler) -> int:
-        self.monitor._WorkflowRequestMonitor__attempt_schedule(self.invocation_id, scheduler)
+    def attempt(self, scheduler, polling: bool = True) -> int:
+        self.monitor._WorkflowRequestMonitor__attempt_schedule(self.invocation_id, scheduler, polling)
         return scheduler.scheduled
 
     def set_history_update_time(self, update_time):

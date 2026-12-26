@@ -23,9 +23,14 @@ from typing import (
     Union,
 )
 
+from sqlalchemy import (
+    func,
+    select,
+)
 from sqlalchemy.orm import object_session
 
 from galaxy.exceptions import HandlerAssignmentError
+from galaxy.model.database_listener import DatabaseChangeListener
 from galaxy.util import (
     ExecutionTimer,
     listify,
@@ -37,6 +42,26 @@ if TYPE_CHECKING:
     from galaxy.util import Element
 
 log = logging.getLogger(__name__)
+
+# PostgreSQL channel announcing objects assigned to a handler, with payloads from handler_assigned_payload().
+HANDLER_ASSIGNED_CHANNEL = "galaxy_handler_assigned"
+
+
+def handler_assigned_payload(table_name: str, handler: str) -> str:
+    return f"{table_name}:{handler}"
+
+
+def subscribe_to_handler_assignments(
+    listener: DatabaseChangeListener, table_name: str, handlers: Iterable[str], wake: Callable[[], None]
+) -> None:
+    """Call ``wake`` when a row of ``table_name`` is assigned to one of ``handlers``."""
+    payloads = frozenset(handler_assigned_payload(table_name, handler) for handler in handlers)
+
+    def on_handler_assigned(payload: str) -> None:
+        if payload in payloads:
+            wake()
+
+    listener.subscribe(HANDLER_ASSIGNED_CHANNEL, on_handler_assigned)
 
 
 class HANDLER_ASSIGNMENT_METHODS(StrEnum):
@@ -56,6 +81,8 @@ class HandlerAssignmentSkip(Exception):
 
 
 class ModelWithHandler(Protocol):
+    __tablename__: str
+
     def log_str(self) -> str: ...
 
     def set_handler(self, handler: str) -> None: ...
@@ -355,9 +382,7 @@ class ConfiguresHandlers:
             except KeyError:
                 handlers = None
             if handlers == [configured]:
-                obj.set_handler(configured)
-                if flush:
-                    _timed_flush_obj(obj)
+                _set_handler(obj, configured, flush)
                 return configured
         return False
 
@@ -422,9 +447,7 @@ class ConfiguresHandlers:
             return self._handler_assignment_method_methods[HANDLER_ASSIGNMENT_METHODS.DB_PREASSIGN](
                 obj, method, configured, flush, **kwargs
             )
-        obj.set_handler(self.app.config.server_name)
-        if flush:
-            _timed_flush_obj(obj)
+        _set_handler(obj, self.app.config.server_name, flush)
         return self.app.config.server_name
 
     def _assign_db_preassign_handler(
@@ -464,9 +487,7 @@ class ConfiguresHandlers:
             log.debug(
                 "(%s) Selected handler '%s' by random choice from handler tag '%s'", obj.log_str(), handler_id, handler
             )
-        obj.set_handler(handler_id)
-        if flush:
-            _timed_flush_obj(obj)
+        _set_handler(obj, handler_id, flush)
         return handler_id
 
     def _assign_db_tag(
@@ -489,9 +510,7 @@ class ConfiguresHandlers:
         handler = configured
         if handler is None:
             handler = self.default_handler_id or self.DEFAULT_HANDLER_TAG
-        obj.set_handler(handler)
-        if flush:
-            _timed_flush_obj(obj)
+        _set_handler(obj, handler, flush)
         return handler
 
     def assign_handler(self, obj: ModelWithHandler, configured: str | None = None, flush: bool = True, **kwargs):
@@ -536,6 +555,27 @@ class ConfiguresHandlers:
             # objects have already been created, so instead we'll just have to fail it.
             log.error("(%s) Failed to select handler", obj.log_str())
             raise HandlerAssignmentError("Job handler assignment failed.", obj=obj)
+
+
+def _set_handler(obj: ModelWithHandler, handler: str, flush: bool) -> None:
+    obj.set_handler(handler)
+    _notify_handler_assigned(obj, handler)
+    if flush:
+        _timed_flush_obj(obj)
+
+
+def _notify_handler_assigned(obj: ModelWithHandler, handler: str) -> None:
+    """Have PostgreSQL tell the processes listening for ``handler`` about ``obj`` once its transaction commits.
+
+    They pick it up right away instead of at their next poll.
+    """
+    sa_session = object_session(obj)
+    if sa_session is None or sa_session.get_bind().dialect.name != "postgresql":
+        return
+    payload = handler_assigned_payload(obj.__tablename__, handler)
+    # Part of the transaction that assigns the handler, not a reason to flush the object early.
+    with sa_session.no_autoflush:
+        sa_session.execute(select(func.pg_notify(HANDLER_ASSIGNED_CHANNEL, payload)))
 
 
 def _timed_flush_obj(obj):

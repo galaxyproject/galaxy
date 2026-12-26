@@ -293,10 +293,12 @@ class RecordingHttpServer:
         status: int = 200,
         content_type: str = "application/octet-stream",
         request_method: str = "GET",
+        response_headers: dict[str, str] | None = None,
     ) -> None:
         encoded_body = body.encode() if isinstance(body, str) else body
+        headers = {"Content-Type": content_type, **(response_headers or {})}
         self._handler_class.routes[path] = Route(
-            status=status, body=encoded_body, headers={"Content-Type": content_type}, method=request_method
+            status=status, body=encoded_body, headers=headers, method=request_method
         )
 
     def add_json_route(self, path: str, data: Any, *, status: int = 200, request_method: str = "GET") -> None:
@@ -342,6 +344,11 @@ class QuietDirectoryRequestHandler(SimpleHTTPRequestHandler):
         pass
 
 
+class _BacklogThreadingHTTPServer(ThreadingHTTPServer):
+    # The default backlog of 5 refuses connections when many clients connect at once (seen on macOS).
+    request_queue_size = 128
+
+
 @contextmanager
 def serve_directory(
     directory: str | os.PathLike[str], handler_class: type[SimpleHTTPRequestHandler] = QuietDirectoryRequestHandler
@@ -350,7 +357,7 @@ def serve_directory(
 
     Unlike the route based test server, this serves nested paths and handles requests concurrently.
     """
-    server = ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(handler_class, directory=str(directory)))
+    server = _BacklogThreadingHTTPServer(("127.0.0.1", 0), functools.partial(handler_class, directory=str(directory)))
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:

@@ -16,6 +16,8 @@ concurrency:
 permissions: {}
 jobs:
   test:
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -34,7 +36,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        tox_env: [py314]
+        tox_env: [py315]
         galaxy_python_version: ['3.11']
     steps:
       - name: Checkout Galaxy

@@ -102,6 +102,7 @@ from galaxy.model.database_heartbeat import (
     DatabaseHeartbeat,
     WEBAPP,
 )
+from galaxy.model.database_listener import DatabaseChangeListener
 from galaxy.model.database_utils import (
     database_exists,
     is_one_database,
@@ -841,6 +842,11 @@ class GalaxyManagerApplication(MinimalManagerApp, MinimalGalaxyApplication):
         self.library_manager = self._register_singleton(LibraryManager)
         self.library_datasets_manager = self._register_singleton(LibraryDatasetsManager)
         self.role_manager = self._register_singleton(RoleManager)
+        # Wakes the job handler and workflow scheduler of this process on changes the
+        # database announces, once started after forking.
+        self.database_change_listener = self._register_singleton(
+            DatabaseChangeListener, DatabaseChangeListener(self.model.engine)
+        )
         self.job_manager = self._register_singleton(JobManager)
 
         # AMQP connection + a publisher-ready queue worker. Celery worker processes
@@ -882,7 +888,9 @@ class GalaxyManagerApplication(MinimalManagerApp, MinimalGalaxyApplication):
         # ConfiguredFileSources
         vault_configured = is_vault_configured(self.vault)
         templates = ConfiguredFileSourceTemplates.from_app_config(self.config, vault_configured=vault_configured)
-        file_sources_config: FileSourcePluginsConfig = FileSourcePluginsConfig.from_app_config(self.config)
+        file_sources_config: FileSourcePluginsConfig = FileSourcePluginsConfig.from_app_config(
+            self.config, is_webapp=self.is_webapp
+        )
         self._register_singleton(FileSourcePluginsConfig, file_sources_config)
         file_source_plugin_loader = FileSourcePluginLoader()
         self._register_singleton(FileSourcePluginLoader, file_source_plugin_loader)
@@ -1055,6 +1063,7 @@ class UniverseApplication(StructuredApp, GalaxyManagerApplication, InstallationT
             ("run notification monitor", self._shutdown_run_notification_monitor),
             ("SSE connection gauge emitter", self._shutdown_sse_connection_gauge_emitter),
             ("history audit monitor", self._shutdown_history_audit_monitor),
+            ("database change listener", self.database_change_listener.shutdown),
             ("workflow scheduler", self._shutdown_scheduling_manager),
             ("object store", self._shutdown_object_store),
             ("job manager", self._shutdown_job_manager),
@@ -1199,6 +1208,8 @@ class UniverseApplication(StructuredApp, GalaxyManagerApplication, InstallationT
 
         # Start the job manager
         self.application_stack.register_postfork_function(self.job_manager.start)
+        # After the job handler and workflow scheduler subscribed to their notifications.
+        self.application_stack.register_postfork_function(self.database_change_listener.start)
         # Must be initialized after any component that might make use of stack messaging is configured. Alternatively if
         # it becomes more commonly needed we could create a prefork function registration method like we do with
         # postfork functions.

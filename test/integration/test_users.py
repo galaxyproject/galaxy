@@ -106,6 +106,8 @@ class TestAdminResendActivationEmail(integration_util.IntegrationTestCase, integ
         cls._configure_mock_emails(config)
         config["user_activation_on"] = True
         config["activation_grace_period"] = 3
+        # Emailed links are only qualified when instance_access_url is set; otherwise they carry just the path.
+        config["instance_access_url"] = "https://galaxy.example.org"
 
     def test_email_change_deactivates_and_mails_the_new_address(self):
         old_email = "email-change-before@test.gx"
@@ -161,6 +163,7 @@ class TestAdminResendActivationEmail(integration_util.IntegrationTestCase, integ
         self._assert_status_code_is_ok(response)
 
         link = self._read_activation_link("resend-activation@test.gx")
+        assert link.startswith("https://galaxy.example.org/user/activate?")
         assert "activation_token=" in link
         assert "email=" in link
 

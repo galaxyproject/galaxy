@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { faExclamation, faLock, faShareAlt, faUserLock } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
-import { BBadge } from "bootstrap-vue";
 import { ref } from "vue";
 
 import { useHistoryBreadCrumbsToForProps } from "@/composables/historyBreadcrumbs";
@@ -12,6 +11,7 @@ import PortletSection from "../Common/PortletSection.vue";
 import SharingPage from "../Sharing/SharingPage.vue";
 import HistoryDatasetPermissions from "./HistoryDatasetPermissions.vue";
 import HistoryMakePrivate from "./HistoryMakePrivate.vue";
+import GBadge from "@/components/BaseComponents/GBadge.vue";
 import GTab from "@/components/BaseComponents/GTab.vue";
 import GTabs from "@/components/BaseComponents/GTabs.vue";
 import BreadcrumbHeading from "@/components/Common/BreadcrumbHeading.vue";
@@ -50,14 +50,14 @@ function openSharingTab() {
                 <template v-slot:title>
                     <FontAwesomeIcon :icon="faShareAlt" class="mr-1" />
                     {{ localize("Share or Publish") }}
-                    <BBadge
+                    <GBadge
                         v-if="sharingStatusChanged"
                         v-g-tooltip.hover
                         class="ml-1"
                         :title="localize('Sharing status for this history has changed.')"
                         variant="primary">
                         <FontAwesomeIcon :icon="faExclamation" />
-                    </BBadge>
+                    </GBadge>
                 </template>
 
                 <PortletSection :icon="faShareAlt">

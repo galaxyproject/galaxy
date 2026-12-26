@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { BBadge } from "bootstrap-vue";
 import { computed } from "vue";
 
+import GBadge from "@/components/BaseComponents/GBadge.vue";
 import ExternalLink from "@/components/ExternalLink.vue";
 
 interface Props {
@@ -14,9 +14,9 @@ const doiLink = computed(() => `https://doi.org/${props.doi}`);
 </script>
 
 <template>
-    <BBadge v-g-tooltip.hover class="doi-badge" size="sm" title="DOI link">
+    <GBadge v-g-tooltip.hover class="doi-badge" title="DOI link">
         <ExternalLink :href="doiLink">
             {{ props.doi }}
         </ExternalLink>
-    </BBadge>
+    </GBadge>
 </template>

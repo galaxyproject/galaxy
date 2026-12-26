@@ -37,6 +37,27 @@ describe("GFormInput", () => {
         wrapper.unmount();
     });
 
+    it("updates the bound value on a change without an input event", async () => {
+        const { text, wrapper } = mountWithModel("typed");
+        const input = wrapper.find("input");
+
+        (input.element as HTMLInputElement).value = "";
+        await input.trigger("change");
+        expect(text.value).toBe("");
+        expect(wrapper.findComponent(GFormInput).emitted("update:modelValue")).toEqual([[""]]);
+        wrapper.unmount();
+    });
+
+    it("does not emit on a change that follows an input event", async () => {
+        const { wrapper } = mountWithModel("");
+        const input = wrapper.find("input");
+
+        await input.setValue("typed");
+        await input.trigger("change");
+        expect(wrapper.findComponent(GFormInput).emitted("update:modelValue")).toEqual([["typed"]]);
+        wrapper.unmount();
+    });
+
     it("re-emits keydown and blur, and focuses through the exposed method", async () => {
         const { wrapper } = mountWithModel("");
         const component = wrapper.findComponent(GFormInput);

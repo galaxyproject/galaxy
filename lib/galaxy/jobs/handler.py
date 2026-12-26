@@ -44,6 +44,7 @@ from galaxy.jobs.job_destination import JobDestination
 from galaxy.jobs.mapper import JobNotReadyException
 from galaxy.managers.jobs import get_jobs_to_check_at_startup
 from galaxy.model.base import check_database_connection
+from galaxy.model.database_listener import HistoryUpdateWatch
 from galaxy.structured_app import MinimalManagerApp
 from galaxy.util import (
     now,
@@ -51,7 +52,10 @@ from galaxy.util import (
 )
 from galaxy.util.custom_logging import get_logger
 from galaxy.util.monitors import Monitors
-from galaxy.web_stack.handlers import HANDLER_ASSIGNMENT_METHODS
+from galaxy.web_stack.handlers import (
+    HANDLER_ASSIGNMENT_METHODS,
+    subscribe_to_handler_assignments,
+)
 
 if TYPE_CHECKING:
     from sqlalchemy.sql._typing import _ColumnsClauseArgument
@@ -290,6 +294,7 @@ class JobHandlerQueue(BaseJobHandlerQueue):
         # Retain only (last selected id, sweep end id), never the deferred backlog.
         self._ready_job_cursors: dict[ReadyJobPartition, tuple[int, int]] = {}
         self._mapper_waiting_partitions: set[ReadyJobPartition] = set()
+        self._unready_input_histories: HistoryUpdateWatch | None = None
         name = "JobHandlerQueue.monitor_thread"
         self._init_monitor_thread(name, target=self.__monitor, config=app.config)
         self.job_grabber = None
@@ -312,9 +317,22 @@ class JobHandlerQueue(BaseJobHandlerQueue):
         log.debug("Handler queue starting for jobs assigned to handler: %s", self.app.config.server_name)
         # Recover jobs at startup
         self.__check_jobs_at_startup()
+        if self.track_jobs_in_database:
+            self._wake_on_database_changes()
         # Start the queue
         self.monitor_thread.start()
         log.info("job handler queue started")
+
+    def _wake_on_database_changes(self) -> None:
+        """Look for jobs to dispatch as soon as a job is assigned to this handler or an input of its jobs may be ready."""
+        listener = self.app.database_change_listener
+        subscribe_to_handler_assignments(
+            listener,
+            model.Job.__tablename__,
+            [self.app.config.server_name, *self.app.job_config.self_handler_tags],
+            self.wake_monitor,
+        )
+        self._unready_input_histories = HistoryUpdateWatch(listener, self.wake_monitor)
 
     def job_wrapper(self, job: model.Job, use_persisted_destination: bool = False) -> JobWrapper:
         return JobWrapper(job, self, use_persisted_destination=use_persisted_destination)
@@ -343,7 +361,7 @@ class JobHandlerQueue(BaseJobHandlerQueue):
                 job.destination_id,
             )
             return
-        # resubmits are not persisted (it's a good thing)
+        # Destinations in the job config get their resubmit rules, env and tags from the config
         job_destination.resubmit = config_job_destination.resubmit
         job_destination.env = config_job_destination.env
         job_destination.tags = config_job_destination.tags
@@ -561,6 +579,8 @@ class JobHandlerQueue(BaseJobHandlerQueue):
         if self.track_jobs_in_database:
             # Clear the session so we get fresh states for job and all datasets
             self.sa_session.expunge_all()
+            # Before selecting ready jobs, so that an input that becomes ready in between wakes the next iteration.
+            self._watch_unready_input_histories()
             jobs_to_check, next_ready_job_cursors = self._select_ready_jobs()
             # Filter jobs with invalid input states
             jobs_to_check = self.__filter_jobs_with_invalid_input_states(jobs_to_check)
@@ -678,6 +698,30 @@ class JobHandlerQueue(BaseJobHandlerQueue):
         self._mapper_waiting_partitions.clear()
         # Commit updated state
         self.sa_session.commit()
+
+    def _watch_unready_input_histories(self) -> None:
+        """Watch the histories of the inputs that keep this handler's new jobs waiting.
+
+        The job that creates such an input updates the input's history when it ends.
+        """
+        watch = self._unready_input_histories
+        if watch is None or not watch.active:
+            return
+        stmt = (
+            select(model.HistoryDatasetAssociation.history_id)
+            .distinct()
+            .select_from(model.Job)
+            .join(model.JobToInputDatasetAssociation)
+            .join(model.HistoryDatasetAssociation)
+            .join(model.Dataset)
+            .where(
+                model.Job.state == model.Job.states.NEW,
+                model.Job.handler == self.app.config.server_name,
+                model.Dataset.state.in_(model.Dataset.non_ready_states),
+                *self._input_can_become_ready(model.HistoryDatasetAssociation),
+            )
+        )
+        watch.watch(self.sa_session.scalars(stmt))
 
     def _select_ready_jobs(self) -> tuple[list[model.Job], dict[ReadyJobPartition, tuple[int, int]]]:
         """Return this handler's input-ready NEW jobs and each partition's sweep cursor.

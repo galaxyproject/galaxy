@@ -15,7 +15,6 @@ from pydantic import (
     field_validator,
 )
 from requests import Response
-from urllib3.util import parse_url
 
 from galaxy.exceptions import (
     AuthenticationRequired,
@@ -35,6 +34,7 @@ from galaxy.files.models import (
 from galaxy.files.uris import (
     open_checking_every_redirect,
     refuse_a_private_address,
+    url_origin,
 )
 from galaxy.util import stream_to_path
 from galaxy.util.config_templates import TemplateExpansion
@@ -264,7 +264,7 @@ class DSpaceFilesSource(BaseFilesSource[DSpaceFileSourceTemplateConfiguration, D
         accept: str = "application/octet-stream",
     ) -> Iterator[Any]:
         token = config.token
-        api_origin = self._origin(config.api_url)
+        api_origin = url_origin(config.api_url)
 
         def check_url(hop: str) -> None:
             refuse_a_private_address(
@@ -273,7 +273,7 @@ class DSpaceFilesSource(BaseFilesSource[DSpaceFileSourceTemplateConfiguration, D
 
         def headers_for(hop: str) -> dict[str, str]:
             headers = {"Accept": accept, "User-Agent": "Galaxy DSpace file source"}
-            if token and self._origin(hop) == api_origin:
+            if token and url_origin(hop) == api_origin:
                 headers["Authorization"] = f"Bearer {token}"
             return headers
 
@@ -296,10 +296,6 @@ class DSpaceFilesSource(BaseFilesSource[DSpaceFileSourceTemplateConfiguration, D
             f"DSpace did not accept the token of {self.label}; it may have expired. "
             "Log in to DSpace again and update the token."
         )
-
-    def _origin(self, url: str) -> tuple[str | None, str | None, int | None]:
-        parsed = parse_url(url.strip())
-        return parsed.scheme, parsed.host, parsed.port
 
     def _url(self, api_url: str, endpoint: str) -> str:
         return f"{api_url.rstrip('/')}/{endpoint}"

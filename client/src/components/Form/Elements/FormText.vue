@@ -11,7 +11,7 @@
                 :style="style"
                 @focus="onFocus"
                 @blur="onBlur" />
-            <BFormInput
+            <GFormInput
                 v-else
                 :id="id"
                 v-model="currentValue"
@@ -21,6 +21,7 @@
                 :state="showState ? (!currentValue ? (optional ? null : false) : true) : null"
                 :style="style"
                 :type="acceptedTypes"
+                :autocomplete="autocomplete"
                 :list="datalist?.length ? `${id}-datalist` : undefined"
                 @focus="onFocus"
                 @blur="onBlur" />
@@ -32,10 +33,12 @@
 </template>
 
 <script>
-import { BCol, BFormInput, BFormTextarea, BRow } from "bootstrap-vue";
+import { BCol, BFormTextarea, BRow } from "bootstrap-vue";
+
+import GFormInput from "@/components/BaseComponents/Form/GFormInput.vue";
 
 export default {
-    components: { BCol, BFormInput, BFormTextarea, BRow },
+    components: { BCol, BFormTextarea, BRow, GFormInput },
     props: {
         modelValue: {
             // String; Array for multiple
@@ -81,6 +84,11 @@ export default {
         },
         cls: {
             // Refers to an optional custom css class name
+            type: String,
+            default: null,
+        },
+        autocomplete: {
+            // Browser autofill hint of the <input>, e.g. "new-password" to keep password managers out
             type: String,
             default: null,
         },

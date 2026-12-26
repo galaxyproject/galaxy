@@ -32,6 +32,8 @@ jobs:
       || github.ref_name == 'dev'
       || startsWith(github.ref_name, 'release_')
     uses: $/.github/workflows/_build_client.yaml
+    permissions:
+      contents: read
   test:
     if: >-
       github.event_name != 'push'
@@ -39,12 +41,14 @@ jobs:
       || github.ref_name == 'dev'
       || startsWith(github.ref_name, 'release_')
     name: Startup test
+    permissions:
+      contents: read
     runs-on: macos-latest
     needs: build-client
     strategy:
       fail-fast: false
       matrix:
-        python-version: ['3.11', '3.14']
+        python-version: ['3.11', '3.15']
     defaults:
       run:
         shell: bash -l {0}

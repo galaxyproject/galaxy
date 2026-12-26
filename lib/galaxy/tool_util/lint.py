@@ -334,12 +334,11 @@ class LintContext:
 NETWORK_LINTERS = ("BioToolsValid", "EDAMTermsValid")
 
 
-def lint_user_tool_source(user_tool_source: "UserToolSource") -> list[str]:
+def lint_user_tool_source_messages(user_tool_source: "UserToolSource") -> list[LintMessage]:
     """Run the lint pipeline against a ``UserToolSource`` pydantic value.
 
-    Returns a list of formatted ``"<linter>: <message>"`` bullets at WARN
-    level or above, suitable for surfacing through ``format_validation_errors``-
-    style consumers (the agent's bullet list, an API 4xx body).
+    Returns the messages at WARN level or above, errors first, each with
+    its level and the linter that raised it.
 
     Network-touching linters (``NETWORK_LINTERS``) are skipped; callers
     create/edit tools synchronously and should not block on third-party
@@ -348,8 +347,18 @@ def lint_user_tool_source(user_tool_source: "UserToolSource") -> list[str]:
     root_dict = user_tool_source.model_dump(by_alias=True, exclude_none=True)
     tool_source = YamlToolSource(root_dict)
     lint_context = get_lint_context_for_tool_source(tool_source, skip_types=list(NETWORK_LINTERS))
+    return lint_context.error_messages + lint_context.warn_messages
+
+
+def lint_user_tool_source(user_tool_source: "UserToolSource") -> list[str]:
+    """Lint a ``UserToolSource`` as ``lint_user_tool_source_messages`` does.
+
+    Returns a list of formatted ``"<linter>: <message>"`` bullets, suitable
+    for surfacing through ``format_validation_errors``-style consumers (the
+    agent's bullet list, an API 4xx body).
+    """
     bullets: list[str] = []
-    for message in lint_context.error_messages + lint_context.warn_messages:
+    for message in lint_user_tool_source_messages(user_tool_source):
         prefix = f"{message.linter}: " if message.linter else ""
         bullets.append(f"{prefix}{message.message}")
     return bullets

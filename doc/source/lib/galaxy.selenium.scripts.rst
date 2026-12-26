@@ -3,8 +3,8 @@ galaxy.selenium.scripts package
 
 .. automodule:: galaxy.selenium.scripts
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
 
 Submodules
 ----------
@@ -14,5 +14,5 @@ galaxy.selenium.scripts.dump\_tour module
 
 .. automodule:: galaxy.selenium.scripts.dump_tour
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:

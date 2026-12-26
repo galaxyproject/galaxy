@@ -23,9 +23,12 @@ from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from alembic.script.base import Script
 from sqlalchemy import (
+    column,
+    Integer,
     MetaData,
+    select,
     Table,
-    text,
+    table,
 )
 from sqlalchemy.engine import (
     Connection,
@@ -395,8 +398,8 @@ class DatabaseStateCache:
 
     def _load_sqlalchemymigrate_version(self, conn: Connection) -> int | None:
         if self.has_sqlalchemymigrate_version_table():
-            sql = text(f"select version from {SQLALCHEMYMIGRATE_TABLE}")
-            return conn.execute(sql).scalar()
+            stmt = select(column("version", Integer)).select_from(table(SQLALCHEMYMIGRATE_TABLE))
+            return conn.execute(stmt).scalar()
         return None
 
 

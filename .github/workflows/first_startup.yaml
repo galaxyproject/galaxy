@@ -33,6 +33,8 @@ jobs:
       || github.ref_name == 'dev'
       || startsWith(github.ref_name, 'release_')
     uses: $/.github/workflows/_build_client.yaml
+    permissions:
+      contents: read
   test:
     if: >-
       github.event_name != 'push'
@@ -41,11 +43,13 @@ jobs:
       || startsWith(github.ref_name, 'release_')
     name: Startup test
     needs: build-client
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        python-version: ['3.11', '3.14']
+        python-version: ['3.11', '3.15']
     defaults:
       run:
         shell: bash -l {0}
@@ -83,6 +87,8 @@ jobs:
         working-directory: 'galaxy root'
   installed-test:
     name: Installed startup test
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -95,7 +101,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v7.1.0
         with:
-          python-version: '3.14'
+          python-version: '3.15'
       - name: Install uv
         uses: astral-sh/setup-uv@v10.4.2
         with:

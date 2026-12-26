@@ -3,8 +3,8 @@ galaxy.workflow.reports package
 
 .. automodule:: galaxy.workflow.reports
    :members:
-   :undoc-members:
    :show-inheritance:
+   :undoc-members:
 
 Subpackages
 -----------

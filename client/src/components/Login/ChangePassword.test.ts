@@ -57,6 +57,15 @@ describe("ChangePassword", () => {
         }
     });
 
+    it("renders the password fields as GFormInput with their autocomplete hints", async () => {
+        await wrapper.setProps({ expiredUser: "expired_user" });
+        const autocomplete = wrapper.findAll("input").map((input) => input.attributes("autocomplete"));
+        expect(autocomplete).toEqual(["current-password", "new-password", "new-password"]);
+        for (const input of wrapper.findAll("input")) {
+            expect(input.classes()).toContain("g-form-input");
+        }
+    });
+
     it("basics", async () => {
         const cardHeader = wrapper.find(".card-header");
         expect(cardHeader.text()).toBe("Change your password");

@@ -95,8 +95,8 @@ async function loadDatasets(query: SelectItemsQuery, historyId: string) {
         params: {
             query: {
                 history_id: historyId,
-                q: ["name-contains"],
-                qv: [query.filter],
+                q: ["name-contains", "history_content_type-eq", "deleted", "purged"],
+                qv: [query.filter, "dataset", "false", "false"],
                 order: `${querySortBy}${sortPrefix}`,
                 offset: (query.page - 1) * query.perPage,
                 limit: query.perPage,

@@ -807,6 +807,66 @@ def test_export_history_with_missing_hid(tmp_path):
         export_store.export_history(history)
 
 
+def _export_history_statement_count(tmp_path, n, copy_levels=0):
+    app = _mock_app()
+    u = model.User(email="export@example.com", password="password")
+    history = model.History(name="Test History", user=u)
+    datasets = _create_datasets(app.model.context, history, n)
+    job = model.Job()
+    job.user = u
+    job.tool_id = "cat1"
+    for i, dataset in enumerate(datasets):
+        dataset.state = model.Dataset.states.OK
+        dataset.tags.append(
+            model.HistoryDatasetAssociationTagAssociation(
+                user=u, tag=model.Tag(name=f"t{i}"), user_tname=f"t{i}", value="v"
+            )
+        )
+        dataset.annotations.append(model.HistoryDatasetAssociationAnnotationAssociation(user=u, annotation="a"))
+        dataset.dataset.hashes.append(model.DatasetHash(hash_function="MD5", hash_value="abc"))
+        source = model.DatasetSource(source_uri="http://example.org/x")
+        source.hashes.append(model.DatasetSourceHash(hash_function="MD5", hash_value="abc"))
+        dataset.dataset.sources.append(source)
+        job.add_output_dataset(f"out{i}", dataset)
+    app.add_and_commit(history, job, *datasets)
+    for dataset in datasets:
+        app.write_primary_file(dataset, "hello world")
+
+    # Each level copies the previous history's datasets into a new history.
+    for level in range(copy_levels):
+        history = model.History(name=f"Copy {level + 1}", user=u)
+        copies = []
+        for dataset in datasets:
+            copy = dataset.copy(flush=False)
+            copy.history = history
+            copies.append(copy)
+        app.add_and_commit(history, *copies)
+        datasets = copies
+    app.model.session.expire_all()
+
+    statements = []
+
+    def count_statement(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    event.listen(app.model.engine, "before_cursor_execute", count_statement)
+    try:
+        with store.DirectoryModelExportStore(tmp_path, app=app, export_files="copy") as export_store:
+            export_store.export_history(history)
+    finally:
+        event.remove(app.model.engine, "before_cursor_execute", count_statement)
+    return len(statements)
+
+
+@pytest.mark.parametrize("copy_levels", [0, 1, 2])
+def test_export_history_statement_count_does_not_grow_with_datasets(tmp_path, copy_levels):
+    # Relationships read for every exported dataset are loaded with the datasets,
+    # not lazily one dataset at a time: https://github.com/galaxyproject/galaxy/issues/23038
+    assert _export_history_statement_count(tmp_path / "3", 3, copy_levels) == _export_history_statement_count(
+        tmp_path / "30", 30, copy_levels
+    )
+
+
 def test_export_history_missing_file_fails(tmp_path):
     app = _mock_app()
     u, history, d1, d2, j = _setup_simple_cat_job(app)

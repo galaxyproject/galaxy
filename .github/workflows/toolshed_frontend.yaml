@@ -22,6 +22,8 @@ jobs:
       || github.ref_name == 'dev'
       || startsWith(github.ref_name, 'release_')
     name: Lint and unit test
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     defaults:
       run:

@@ -4,9 +4,23 @@ from typing import (
     cast,
 )
 
+import pytest
+
 from galaxy.job_execution.compute_environment import ComputeEnvironment
+from galaxy.tools.parameters.basic import (
+    BooleanToolParameter,
+    TextToolParameter,
+)
+from galaxy.tools.parameters.grouping import (
+    Conditional,
+    ConditionalWhen,
+)
 from galaxy.tools.parameters.wrapped_json import json_wrap
-from galaxy.tools.wrappers import DatasetFilenameWrapper
+from galaxy.tools.wrappers import (
+    DatasetFilenameWrapper,
+    InputValueWrapper,
+)
+from galaxy.util import XML
 
 COMPUTE_PATH = "/pulsar/staging/1/inputs/dataset_1.dat"
 
@@ -50,3 +64,38 @@ def test_load_contents_reads_galaxy_file_before_compute_path_exists(tmp_path):
 
 def test_null_expression_json_read_before_compute_path_exists(tmp_path):
     assert _wrap(tmp_path, "null", "expression.json", load_contents=0)["input1"] is None
+
+
+def _boolean_conditional():
+    conditional = Conditional("cond")
+    conditional.test_param = BooleanToolParameter(
+        None, XML('<param name="flag" type="boolean" truevalue="--flag" falsevalue="--no-flag"/>')
+    )
+    for case_value in ("--flag", "--no-flag"):
+        case = ConditionalWhen()
+        case.value = case_value
+        case.inputs = {
+            f"{case_value[2:]}_text": TextToolParameter(None, XML(f'<param name="{case_value[2:]}_text" type="text"/>'))
+        }
+        conditional.cases.append(case)
+    return conditional
+
+
+@pytest.mark.parametrize(
+    "flag,expected",
+    [
+        (True, {"flag": True, "flag_text": "on"}),
+        (False, {"flag": False, "no-flag_text": "off"}),
+    ],
+)
+def test_conditional_case_follows_wrapped_boolean_test_value(flag, expected):
+    conditional = _boolean_conditional()
+    test_param = conditional.test_param
+    assert test_param is not None
+    values = {
+        "flag": InputValueWrapper(test_param, flag),
+        "flag_text": InputValueWrapper(conditional.cases[0].inputs["flag_text"], "on"),
+        "no-flag_text": InputValueWrapper(conditional.cases[1].inputs["no-flag_text"], "off"),
+    }
+
+    assert json_wrap({"cond": conditional}, {"cond": values}, 24.0) == {"cond": expected}

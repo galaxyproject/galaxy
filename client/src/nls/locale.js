@@ -460,6 +460,9 @@ export const root = {
     "Forgot password?": false,
     "Register here.": false,
     "Click here to reset your password.": false,
+    // ---------------------------------------------------------------------------- galaxy-ui
+    "Warning:": false,
+    "Danger:": false,
 };
 
 export const supportedLanguages = {

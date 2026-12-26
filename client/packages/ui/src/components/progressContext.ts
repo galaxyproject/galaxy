@@ -9,11 +9,13 @@ export type ProgressVariant = Exclude<ColorVariant, "light">;
 export interface ProgressContext {
     max: ComputedRef<number>;
     variant: ComputedRef<ProgressVariant | undefined>;
+    subtle: ComputedRef<boolean>;
     striped: ComputedRef<boolean>;
     animated: ComputedRef<boolean>;
     showProgress: ComputedRef<boolean | undefined>;
     showValue: ComputedRef<boolean | undefined>;
     precision: ComputedRef<number>;
+    borderless: ComputedRef<boolean>;
 }
 
 export const progressKey: InjectionKey<ProgressContext> = Symbol("g-progress");

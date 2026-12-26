@@ -212,7 +212,7 @@ Vega:
       name: "vega"
       content: |
         {
-          "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+          "$schema": "https://vega.github.io/schema/vega-lite/v6.json",
           "description": "A simple bar chart with embedded data.",
           "data": {"values": [
             { "a": "A", "b": 1 },
@@ -231,7 +231,7 @@ Vega:
       name: "vega"
       content: |
         {
-          "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+          "$schema": "https://vega.github.io/schema/vega-lite/v6.json",
           "description": "A simple line chart with embedded data.",
           "data": {"values": [
             { "a": "A", "b": 1 },

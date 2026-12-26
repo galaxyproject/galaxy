@@ -609,12 +609,14 @@ def set_metadata_portable(
                 dataset.blurb = "done"
                 dataset.peek = "no peek"
                 dataset.info = dataset.info or ""
-                if context["stdout"].strip():
-                    # Ensure white space between entries
-                    dataset.info = f"{dataset.info.rstrip()}\n{context['stdout'].strip()}"
-                if context["stderr"].strip():
-                    # Ensure white space between entries
-                    dataset.info = f"{dataset.info.rstrip()}\n{context['stderr'].strip()}"
+                # Discovered datasets (as fetched by data fetch) keep their own info, not the job's output.
+                if not getattr(dataset, "discovered", False):
+                    if context["stdout"].strip():
+                        # Ensure white space between entries
+                        dataset.info = f"{dataset.info.rstrip()}\n{context['stdout'].strip()}"
+                    if context["stderr"].strip():
+                        # Ensure white space between entries
+                        dataset.info = f"{dataset.info.rstrip()}\n{context['stderr'].strip()}"
                 dataset.tool_version = version_string
                 if not final_job_state == Job.states.ERROR:
                     line_count = context.get("line_count", None)

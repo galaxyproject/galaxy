@@ -1051,6 +1051,11 @@ class GalaxyAppConfiguration(GalaxyAppConfigurationAttributes, BaseAppConfigurat
         ]:
             log.warning("preserve_python_environment set to unknown value [%s], defaulting to legacy_only")
             self.preserve_python_environment = "legacy_only"
+        if self.smtp_server and not self.instance_access_url:
+            log.warning(
+                "smtp_server is set but instance_access_url is not, so account emails contain paths instead of links. "
+                "Set instance_access_url to the public URL of this Galaxy server."
+            )
         self.nodejs_path = kwargs.get("nodejs_path")
         self.container_image_cache_path = self._in_data_dir(kwargs.get("container_image_cache_path", "container_cache"))
         self.output_size_limit = int(kwargs.get("output_size_limit", 0))

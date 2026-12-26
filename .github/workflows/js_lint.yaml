@@ -19,6 +19,8 @@ jobs:
       || github.repository_owner != 'galaxyproject'
       || github.ref_name == 'dev'
       || startsWith(github.ref_name, 'release_')
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
@@ -49,6 +51,10 @@ jobs:
       - name: Run vue-tsc
         working-directory: client
         run: pnpm type-check
+        env:
+          # vue-tsc peaks around 3.4 GB. Node sizes its default heap from the runner's memory,
+          # which on the 7 GB runners given to private repositories is about 2 GB.
+          NODE_OPTIONS: --max-old-space-size=4096
       - name: Run vue-tsc (galaxy-ui package)
         working-directory: client
         run: pnpm --filter @galaxyproject/galaxy-ui type-check

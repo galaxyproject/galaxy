@@ -108,6 +108,25 @@ describe("JobsList", () => {
         expect(wrapper.find(".alert-success").text()).toBe("Stopped 1 of 1 job.");
     });
 
+    it("reloads the jobs for the minutes typed into the cutoff field", async () => {
+        const wrapper = await mountJobsList();
+        const cutoff = wrapper.find("input#cutoff");
+        expect(cutoff.classes()).toContain("g-form-input");
+        expect(cutoff.attributes("type")).toBe("number");
+        expect((cutoff.element as HTMLInputElement).value).toBe("5");
+        vi.mocked(jobsProvider).mockClear();
+
+        const before = Date.now();
+        await cutoff.setValue("30");
+        await flushPromises();
+
+        expect(jobsProvider).toHaveBeenCalledTimes(1);
+        const ctx = vi.mocked(jobsProvider).mock.calls[0]![0] as { date_range_min: string };
+        const minutesBack = (before - new Date(ctx.date_range_min).getTime()) / 60000;
+        expect(minutesBack).toBeGreaterThan(29.9);
+        expect(minutesBack).toBeLessThan(30.1);
+    });
+
     it("selects and stops every unfinished job through the select-all box", async () => {
         const wrapper = await mountJobsList();
         const selectAll = headerBox(wrapper);

@@ -121,6 +121,38 @@ describe("LoginForm", () => {
         expect(postRequests[0]?.data.password).toBe("test_pwd");
     });
 
+    it("renders the login and password fields as GFormInput with their names and autocomplete", async () => {
+        const wrapper = await mountLoginForm();
+
+        const login = wrapper.find("#login-form-name");
+        expect(login.classes()).toContain("g-form-input");
+        expect(login.attributes("name")).toBe("login");
+        expect(login.attributes("required")).toBeDefined();
+
+        const password = wrapper.find("#login-form-password");
+        expect(password.classes()).toContain("g-form-input");
+        expect(password.attributes("name")).toBe("password");
+        expect(password.attributes("type")).toBe("password");
+        expect(password.attributes("autocomplete")).toBe("current-password");
+        expect(password.classes()).not.toContain("g-invalid");
+    });
+
+    it("marks the password field invalid after the server rejects the password", async () => {
+        server.use(
+            http.untyped.post(/.*\/user\/login.*/, () =>
+                HttpResponse.json({ err_msg: "Invalid password." }, { status: 400 }),
+            ),
+        );
+        const wrapper = await mountLoginForm();
+
+        await wrapper.find("#login-form-name").setValue("test_user");
+        await wrapper.find("#login-form-password").setValue("wrong");
+        await wrapper.find("form").trigger("submit");
+        await flushPromises();
+
+        expect(wrapper.find("#login-form-password").classes()).toContain("g-invalid");
+    });
+
     it("prefills the password reset route with the entered email", async () => {
         const push = vi.spyOn(router, "push").mockImplementation(async () => {});
         const wrapper = mount(MountTarget, {

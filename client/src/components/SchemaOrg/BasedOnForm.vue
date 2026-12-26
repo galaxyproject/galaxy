@@ -1,11 +1,11 @@
 <!-- https://schema.org/isBasedOn -->
 <script setup lang="ts">
-import { BFormInput } from "bootstrap-vue";
 import { computed, ref } from "vue";
 
 import type { BasedOnWork, Creator } from "@/api/workflows";
 
 import CreatorEditor from "./CreatorEditor.vue";
+import GFormInput from "@/components/BaseComponents/Form/GFormInput.vue";
 import GButton from "@/components/BaseComponents/GButton.vue";
 
 const props = defineProps<{
@@ -85,7 +85,7 @@ function onSave() {
     <div class="based-on-form">
         <div role="group" class="form-group">
             <label for="based-on-name">Name</label>
-            <BFormInput
+            <GFormInput
                 id="based-on-name"
                 v-model="values.name"
                 placeholder="e.g. nf-core/rnaseq"
@@ -95,7 +95,7 @@ function onSave() {
         </div>
         <div v-for="attribute in ATTRIBUTES" :key="attribute.key" role="group" class="form-group">
             <label :for="`based-on-${attribute.key}`">{{ attribute.label }}</label>
-            <BFormInput
+            <GFormInput
                 :id="`based-on-${attribute.key}`"
                 v-model="values[attribute.key]"
                 :type="attribute.type"

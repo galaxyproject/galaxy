@@ -317,6 +317,22 @@ class TestUserNotifications(NotificationManagerBaseTestCase):
         settings_url = "https://galaxy.example.org/user/notifications?preferences=true"
         assert settings_url in builder.get_body(TemplateFormats.TXT)
 
+    def test_storage_operation_notification_prefers_instance_access_url(self):
+        self.app.config.instance_access_url = "https://public.example.org"
+        self.app.config.galaxy_infrastructure_url = "http://internal:8080"
+        user = self._create_test_user()
+        run = DatasetStorageOperationRun(
+            id=7, history_id=11, mode="move", total_count=1, succeeded_count=1, failed_count=0, skipped_count=0
+        )
+        notification, _ = self.notification_manager.send_storage_operation_notification(
+            user_id=user.id,
+            run=run,
+            execution_result=StorageOperationExecutionResult(state=StorageOperationRunState.completed, message="ok"),
+            encode_id=lambda value: f"encoded-{value}",
+        )
+        assert notification is not None
+        assert notification.galaxy_url == "https://public.example.org"
+
     def test_notifications_expire_six_months_after_they_are_created(self):
         user = self._create_test_users(num_users=1)[0]
         created = datetime(2030, 1, 1)

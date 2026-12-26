@@ -2,6 +2,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from galaxy import model
+from galaxy.jobs.job_destination import PERSISTED_RESUBMIT_KEY
 from galaxy.jobs.runners import JobState
 from galaxy.jobs.runners.runner_state_definitions import RUNNER_STATE_DEFINITIONS
 from galaxy.util import now
@@ -65,10 +66,13 @@ def _handle_resubmit_definitions(
             job_log_prefix = f"({job_state.job_wrapper.job_id})"
 
         # Is destination needed here, might these be serialized to the database?
-        if (destination := resubmit.get("environment")) is not None:
+        if destination := resubmit.get("environment") or resubmit.get("destination"):
             new_destination = app.job_config.get_destination(destination)
         else:
             new_destination = job_state.job_destination
+            if new_destination.runner is None:
+                # JobDestination(from_job=...) does not restore the runner, e.g. on a Pulsar message queue update.
+                new_destination.runner = job_state.job_wrapper.get_job().job_runner_name
         log.info(
             "%s Job will be resubmitted to '%s' because %s at the '%s' destination",
             job_log_prefix,
@@ -82,6 +86,8 @@ def _handle_resubmit_definitions(
         # __recover_job_wrapper(resubmit=True) will walk the chain afresh when
         # the job is picked up from the queue (refs #7118, #15208).
         prior_destination_params = (job_state.job_wrapper.get_job().destination_params or {}).copy()
+        # The new destination's own resubmit rules are persisted with it, not the prior ones.
+        prior_destination_params.pop(PERSISTED_RESUBMIT_KEY, None)
         new_destination.params = {**prior_destination_params, **new_destination.params}
         # Handle delaying before resubmission if needed — must happen BEFORE
         # set_job_destination so the delay param is persisted along with the

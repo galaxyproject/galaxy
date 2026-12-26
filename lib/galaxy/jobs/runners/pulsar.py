@@ -72,6 +72,7 @@ from galaxy.jobs.runners import (
     AsynchronousJobState,
     ContainerRequiredException,
     JobState,
+    stop_interactive_tool_at_walltime,
 )
 from galaxy.jobs.runners.runner_state_definitions import RUNNER_STATE_DEFINITIONS
 from galaxy.managers.job_object_staging import (
@@ -582,7 +583,11 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
                 message = LOST_REMOTE_ERROR
             if not job_state.job_wrapper.get_job().finished:
                 if pulsar_status == "failed" and _reports_job_files(full_status):
-                    self._queue_staged_failure(job_state, message, full_status)
+                    if stop_interactive_tool_at_walltime(job_state):
+                        # Pulsar has already ended the job, so finish it like a user stop without killing it.
+                        self.mark_as_finished(job_state)
+                    else:
+                        self._queue_staged_failure(job_state, message, full_status)
                 else:
                     self.fail_job(job_state, message=message, full_status=full_status)
             return None
@@ -1735,6 +1740,21 @@ class PulsarJobRunner(AsynchronousJobRunner[AsynchronousJobState]):
             # Decide before building the JobWrapper, which recreates the job's working directory,
             # and before claiming the job: pulsar-relay delivers every message to every handler.
             if self._ignores_update_for(job):
+                return
+            if full_status["status"] in ("complete", "cancelled") and job.state in (
+                model.Job.states.OK,
+                model.Job.states.ERROR,
+            ):
+                # Pulsar publishes a status update again until Galaxy acknowledges it, so a job can be
+                # finished already. Finishing it again would collect the outputs of an ok job a second
+                # time, and report the error of a failed one again and possibly replace its message.
+                # A deleted job is finished to clean up after it, its first update arrives in that state.
+                log.debug(
+                    "(%s) Ignoring repeated '%s' status update for job in state '%s'",
+                    job.id,
+                    full_status["status"],
+                    job.state,
+                )
                 return
             if full_status["status"] in ("complete", "cancelled") and job.handler != self.app.config.server_name:
                 # Claim the job: startup recovery only picks up jobs whose handler is this

@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import { faBurn, faTrash } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
-import { BBadge } from "bootstrap-vue";
 import { computed } from "vue";
 
 import type { HDCASummary } from "@/api";
@@ -13,6 +12,7 @@ import { JobStateSummary } from "./JobStateSummary";
 
 import CollectionProgress from "./CollectionProgress.vue";
 import DatasetProgress from "./DatasetProgress.vue";
+import GBadge from "@/components/BaseComponents/GBadge.vue";
 
 interface Props {
     hdca: HDCASummary;
@@ -101,20 +101,21 @@ const pluralizedItem = computed(() => {
             </div>
 
             <div class="d-flex">
-                <BBadge
+                <GBadge
                     v-if="deletedCount > 0"
                     variant="warning"
                     class="deleted-elements ml-2"
+                    :status-icon="false"
                     :title="`${deletedCount} deleted ${pluralize(deletedCount, 'dataset')} in collection`">
                     <FontAwesomeIcon :icon="faTrash" /> {{ deletedCount }} deleted
-                </BBadge>
-                <BBadge
+                </GBadge>
+                <GBadge
                     v-if="purgedCount > 0"
                     variant="secondary"
                     class="purged-elements ml-2"
                     :title="`${purgedCount} permanently deleted ${pluralize(purgedCount, 'dataset')} in collection`">
                     <FontAwesomeIcon :icon="faBurn" /> {{ purgedCount }} purged
-                </BBadge>
+                </GBadge>
             </div>
         </div>
 

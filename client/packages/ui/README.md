@@ -21,6 +21,10 @@ So a change has to work in both. In particular:
 - Read colours, spacing, fonts and field sizes from the design tokens (`var(--color-primary)`,
   `var(--spacing-2)` and so on) rather than literal values, so both consumers can theme them. Prefer
   the semantic colour names over raw palette shades.
+- Both consumers compile these templates with Vue's default `whitespace: "condense"` (the client sets it
+  for this package only, in `client/vite-vue-whitespace.js`; the rest of the client keeps `"preserve"`).
+  A line break between two elements renders nothing, so a space that has to show between inline
+  elements is written as `{{ " " }}`.
 
 ## Design tokens
 
@@ -44,6 +48,18 @@ Deliberate exceptions:
 - GDropdownItem and GDropdownItemButton keep an inset ring: items fill the menu edge to edge, so an outer ring would be clipped by the menu and run into neighbouring items.
 - The GAlert close button keeps a `currentColor` ring: it sits on the variant fill, where blue-600 can fall below 3:1.
 - Stated GFormInput and GSelect fields keep the shape and tint only the ring (green-700 valid, red-600 invalid) through `outline-color`.
+
+## Localization
+
+The package cannot import a consumer's translations, so the few strings it renders itself go through a function the app provides under `localizeKey`. Without one, the English text stays (the Tool Shed today). The Galaxy client provides its `localize` in `localizationPlugin` (`client/src/components/plugins/localization.js`), which every Galaxy app installs.
+
+```ts
+import { localizeKey } from "@galaxyproject/galaxy-ui";
+
+app.provide(localizeKey, (text: string) => translations[text] ?? text);
+```
+
+Today only GBadge uses it, for the hidden "Warning:" / "Danger:" tone label of warning and danger badges.
 
 ## Public class names
 

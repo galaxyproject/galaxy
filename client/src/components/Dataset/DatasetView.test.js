@@ -63,6 +63,9 @@ const failedMetadataDataset = { ...mockDataset, state: "failed_metadata" };
 const uploadingDataset = { ...mockDataset, state: "upload" };
 const runningDataset = { ...mockDataset, state: "running" };
 const pausedDataset = { ...mockDataset, state: "paused" };
+// Detailed datasets (with a peek) are used as stored instead of being fetched again.
+const detailedDataset = { ...mockDataset, peek: "line 1" };
+const purgedDataset = { ...detailedDataset, deleted: true, purged: true };
 // Dataset with preferred visualization
 const h5Dataset = { ...mockDataset, file_ext: "h5" };
 
@@ -125,6 +128,11 @@ async function mountDatasetView(tab = "preview", options = {}) {
                 template: "<a><slot></slot></a>",
                 props: ["to"],
             },
+            GLink: {
+                name: "GLink",
+                template: "<a><slot></slot></a>",
+                props: ["to"],
+            },
             GTabs: {
                 template: '<div class="tabs-container"><slot></slot></div>',
                 props: ["pills", "card", "lazy", "value"],
@@ -178,7 +186,7 @@ async function mountLoadingDatasetView({ pendingFetch = true } = {}) {
         router,
         stubs: {
             Heading: true,
-            BLink: true,
+            GLink: true,
             GTabs: true,
             GTab: true,
         },
@@ -265,6 +273,21 @@ describe("DatasetView", () => {
             // `.dataset-view` only renders once loading finishes (it's the `v-else` branch
             // of the same conditional the LoadingSpan is in), so it can't coexist with it.
             expect(wrapper.find(".dataset-view").exists()).toBe(false);
+        });
+
+        it("keeps the open tab while a history update reloads the dataset details", async () => {
+            const wrapper = await mountDatasetView("edit");
+            expect(wrapper.find("dataset-attributes-stub").exists()).toBe(true);
+
+            server.use(http.get("/api/datasets/:dataset_id", () => new Promise(() => {})));
+            // A history update stores the changed dataset as a summary, which makes the store fetch its details again
+            const summary = { id: DATASET_ID, name: "Test Dataset", state: "ok", history_content_type: "dataset" };
+            useDatasetStore().saveDatasets([summary]);
+            await flushPromises();
+
+            expect(useDatasetStore().isLoadingDataset(DATASET_ID)).toBe(true);
+            expect(wrapper.find(".loading-message").exists()).toBe(false);
+            expect(wrapper.find("dataset-attributes-stub").exists()).toBe(true);
         });
 
         it("renders dataset information", async () => {
@@ -392,6 +415,27 @@ describe("DatasetView", () => {
             mockConfig.value = { interactivetools_enable: true };
             const wrapper = await mountDatasetView("explore");
             expect(wrapper.find(".tab-content-panel").text()).not.toContain(EXPLORE_UNAVAILABLE);
+        });
+    });
+
+    describe("Purged datasets", () => {
+        it("disables the edit tab and explains why", async () => {
+            const wrapper = await mountDatasetView("preview", { dataset: purgedDataset });
+
+            const editTab = wrapper.find(".dataset-edit-tab");
+            expect(editTab.attributes("title")).toBe("This dataset has been purged and cannot be edited");
+            // BLink is stubbed, so the disabled prop shows as an attribute rather than as bootstrap's class.
+            expect(editTab.find(".nav-link").attributes("disabled")).toBe("true");
+            expect(wrapper.find("[data-label='Database/Build']").element.tagName).toBe("SPAN");
+        });
+
+        it("keeps the edit tab available for datasets that are not purged", async () => {
+            const wrapper = await mountDatasetView("preview", { dataset: detailedDataset });
+
+            const editTab = wrapper.find(".dataset-edit-tab");
+            expect(editTab.attributes("title")).toBe("Edit dataset attributes and metadata");
+            expect(editTab.find(".nav-link").attributes("disabled")).not.toBe("true");
+            expect(wrapper.find("[data-label='Database/Build']").element.tagName).toBe("A");
         });
     });
 
@@ -544,6 +588,16 @@ describe("DatasetView", () => {
             expect(visualizeUrl).toBe(`/datasets/${DATASET_ID}/visualize`);
             expect(editUrl).toBe(`/datasets/${DATASET_ID}/edit`);
             expect(errorUrl).toBe(`/datasets/${DATASET_ID}/error`);
+        });
+    });
+
+    describe("Database build", () => {
+        it("links the build to the dataset's edit page", async () => {
+            const wrapper = await mountDatasetView("preview");
+            const link = wrapper.findComponent({ name: "GLink" });
+            expect(link.exists()).toBe(true);
+            expect(link.text()).toBe("hg38");
+            expect(link.props("to")).toBe(`/datasets/${DATASET_ID}/edit`);
         });
     });
 

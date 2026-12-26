@@ -12,7 +12,7 @@ import {
 } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
 import { useResizeObserver } from "@vueuse/core";
-import { BBadge, BLink } from "bootstrap-vue";
+import { BLink } from "bootstrap-vue";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 
 import { sizeToGSize, variantToColor } from "@/components/BaseComponents/variantToColor";
@@ -24,6 +24,7 @@ import localize from "@/utils/localization";
 import type { CardAction, CardBadge, CardIndicator, Title, TitleIcon, TitleSize } from "./GCard.types";
 import { chooseHeaderLayout, type GCardHeaderLayout } from "./gCardHeaderLayout";
 
+import GBadge from "@/components/BaseComponents/GBadge.vue";
 import GButton from "@/components/BaseComponents/GButton.vue";
 import GButtonGroup from "@/components/BaseComponents/GButtonGroup.vue";
 import GCheckbox from "@/components/BaseComponents/GCheckbox.vue";
@@ -650,17 +651,17 @@ function onKeyDown(event: KeyboardEvent) {
                             <div class="align-items-center d-flex flex-gapx-1">
                                 <slot name="titleBadges">
                                     <template v-for="badge in props.titleBadges" :key="badge.id">
-                                        <BBadge
+                                        <GBadge
                                             v-if="badge.visible ?? true"
                                             :id="getBadgeId(props.id, badge.id)"
                                             v-g-tooltip.hover
                                             :pill="badge.type !== 'badge'"
                                             class="mt-1"
                                             :class="{
-                                                'outline-badge': badge.variant?.includes('outline'),
                                                 'cursor-pointer': badge.handler,
                                                 [String(badge.class)]: badge.class,
                                             }"
+                                            :status-icon="!badge.icon"
                                             :title="localize(badge.title)"
                                             :aria-label="badge.ariaLabel ? localize(badge.ariaLabel) : undefined"
                                             :variant="badge.variant || 'secondary'"
@@ -671,7 +672,10 @@ function onKeyDown(event: KeyboardEvent) {
                                             @keydown.enter.space="onBadgeKeydown($event, badge)">
                                             <FontAwesomeIcon v-if="badge.icon" :icon="badge.icon" fixed-width />
                                             {{ localize(badge.label) }}
-                                        </BBadge>
+                                            <span v-if="!badge.label && !badge.ariaLabel" class="sr-only">{{
+                                                localize(badge.title)
+                                            }}</span>
+                                        </GBadge>
                                     </template>
                                 </slot>
                             </div>
@@ -689,16 +693,16 @@ function onKeyDown(event: KeyboardEvent) {
                                 class="align-items-center d-flex flex-gapx-1 flex-wrap">
                                 <slot name="badges">
                                     <template v-for="badge in props.badges" :key="badge.id">
-                                        <BBadge
+                                        <GBadge
                                             v-if="badge.visible ?? true"
                                             :id="getBadgeId(props.id, badge.id)"
                                             v-g-tooltip.hover.top
                                             :pill="badge.type !== 'badge'"
                                             :class="{
-                                                'outline-badge': badge.variant?.includes('outline'),
                                                 'cursor-pointer': badge.handler,
                                                 [String(badge.class)]: badge.class,
                                             }"
+                                            :status-icon="!badge.icon"
                                             :title="localize(badge.title)"
                                             :aria-label="badge.ariaLabel ? localize(badge.ariaLabel) : undefined"
                                             :variant="badge.variant || 'secondary'"
@@ -714,7 +718,10 @@ function onKeyDown(event: KeyboardEvent) {
                                                 fixed-width
                                                 :spin="badge.spin" />
                                             {{ localize(badge.label) }}
-                                        </BBadge>
+                                            <span v-if="!badge.label && !badge.ariaLabel" class="sr-only">{{
+                                                localize(badge.title)
+                                            }}</span>
+                                        </GBadge>
                                     </template>
                                 </slot>
                             </div>
@@ -863,7 +870,7 @@ function onKeyDown(event: KeyboardEvent) {
                                 v-if="props.updateTime"
                                 :id="`g-card-${props.id}-update-time`"
                                 class="align-self-end mt-1">
-                                <BBadge
+                                <GBadge
                                     v-g-tooltip.hover
                                     pill
                                     variant="secondary"
@@ -871,7 +878,7 @@ function onKeyDown(event: KeyboardEvent) {
                                     <FontAwesomeIcon :icon="props.updateTimeIcon" fixed-width />
 
                                     <UtcDate :date="props.updateTime" mode="elapsed" />
-                                </BBadge>
+                                </GBadge>
                             </div>
                         </slot>
 

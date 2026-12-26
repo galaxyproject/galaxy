@@ -142,6 +142,28 @@ class TestExtendedMetadataIntegration(integration_util.IntegrationTestCase):
         )
         assert content == upload_content
 
+    def test_fetched_urls_keep_job_output_out_of_dataset_info(self, history_id, test_http_server):
+        urls = [
+            test_http_server.get_url(
+                remote_url=f"https://raw.githubusercontent.com/galaxyproject/galaxy/dev/test-data/{name}",
+                file_path=f"test-data/{name}",
+            )
+            for name in ("1.bed", "4.bed")
+        ]
+        targets = [
+            {"destination": {"type": "hdas"}, "elements": [{"src": "url", "url": url, "ext": "txt"} for url in urls]}
+        ]
+        outputs = self.dataset_populator.fetch({"history_id": history_id, "targets": targets}, wait=True).json()[
+            "outputs"
+        ]
+
+        infos = [
+            self.dataset_populator.get_history_dataset_details(history_id, content_id=output["id"])["misc_info"]
+            for output in outputs
+        ]
+        # The job logs each download to its stdout, which must not end up in every fetched dataset.
+        assert infos == ["uploaded txt file", "uploaded txt file"]
+
     def test_fetched_list_elements_get_default_permissions(self, history_id):
         self.dataset_collection_populator.create_list_in_history(
             history_id, contents=["a\n", "b\n"], direct_upload=True, wait=True
@@ -393,6 +415,29 @@ class TestExtendedMetadataIntegration(integration_util.IntegrationTestCase):
             assert "Galaxy failed to prepare this job, so the tool was not run" in output["misc_info"]
             assert "Error occurred while building command line" in output["misc_info"]
             assert "NotFound: cannot find 'out_file2'" in output["misc_info"]
+
+    def test_fetch_to_library_folder_gets_folder_and_default_permissions(self):
+        library, folder_id = self.library_populator.new_folder_with_item_permissions("ExtendedMetadataPermissions")
+        item = {"src": "pasted", "paste_content": "1 2 3", "ext": "txt", "name": "a.txt"}
+        nested = {"name": "Nested", "description": "Nested folder", "elements": [dict(item, name="b.txt")]}
+        self.library_populator.fetch_to_folder(folder_id, [item, nested])
+        role_id = self.library_populator.user_private_role_id()
+        for path in ("/New Folder/a.txt", "/New Folder/Nested/b.txt"):
+            library_dataset = self.library_populator.get_library_contents_with_path(library["id"], path)
+            role_ids = self.library_populator.get_library_dataset_role_ids(library_dataset["id"])
+            assert role_ids == {
+                "access_dataset_roles": [role_id],
+                "manage_dataset_roles": [role_id],
+                "modify_item_roles": [role_id],
+            }
+        nested_folder = self.library_populator.get_library_contents_with_path(library["id"], "/New Folder/Nested")
+        permissions_response = self._get(f"folders/{nested_folder['id']}/permissions?scope=current", admin=True)
+        self._assert_status_code_is(permissions_response, 200)
+        for roles in permissions_response.json().values():
+            assert [role[1] for role in roles] == [role_id]
+
+        delete_response = self._delete(f"libraries/datasets/{library_dataset['id']}")
+        self._assert_status_code_is(delete_response, 200)
 
     def test_purge_while_job_running(self):
         # The longer sleep keeps the job running while all outputs are purged.

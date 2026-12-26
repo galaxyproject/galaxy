@@ -80,6 +80,7 @@ class GalaxyDataTestConfig(Bunch):
         self.max_discovered_files = kwd.get("max_discovered_files", 10000)
         self.file_path = os.path.join(self.data_dir, "files")
         self.server_name = "main"
+        self.instance_access_url = kwd.get("instance_access_url")
         self.enable_quotas = False
         self.user_library_import_symlink_allowlist = []
         self.fetch_url_allowlist_ips = []
@@ -91,6 +92,8 @@ class GalaxyDataTestConfig(Bunch):
         self.file_source_temp_dir = None
         self.file_source_webdav_use_temp_files = False
         self.file_source_listings_expiry_time = 60
+        self.http_download_max_attempts = 3
+        self.http_download_max_retry_after = 120
 
     def __del__(self):
         if self._remove_root:

@@ -46,7 +46,11 @@ from rocrate.model.computationalworkflow import (
 )
 from rocrate.rocrate import ROCrate
 from sqlalchemy import select
-from sqlalchemy.orm import joinedload
+from sqlalchemy.orm import (
+    joinedload,
+    selectinload,
+    undefer,
+)
 from sqlalchemy.orm.scoping import scoped_session
 from sqlalchemy.sql import expression
 from typing_extensions import Protocol
@@ -176,12 +180,14 @@ JsonDictT = dict[str, Any]
 class StoreAppProtocol(Protocol):
     """Define the parts of a Galaxy-like app consumed by model store."""
 
-    datatypes_registry: Registry
-    object_store: BaseObjectStore
-    security: IdEncodingHelper
-    tag_handler: GalaxyTagHandler
-    model: GalaxyModelMapping
-    file_sources: ConfiguredFileSources
+    # Quoted because defining a Protocol evaluates its annotations, and with lazy
+    # imports that would import the file sources in every metadata process.
+    datatypes_registry: "Registry"
+    object_store: "BaseObjectStore"
+    security: "IdEncodingHelper"
+    tag_handler: "GalaxyTagHandler"
+    model: "GalaxyModelMapping"
+    file_sources: "ConfiguredFileSources"
     workflow_contents_manager: "WorkflowContentsManager"
 
 
@@ -1043,6 +1049,8 @@ class ModelImportStore(metaclass=abc.ABCMeta):
             for sub_folder_attrs in folder_attrs.get("folders", []):
                 sub_folder = import_folder(sub_folder_attrs)
                 library_folder.add_folder(sub_folder)
+                if root_folder:
+                    object_import_tracker.library_items_added_to_existing_folders.append((library_folder, sub_folder))
 
             for ld_attrs in folder_attrs.get("datasets", []):
                 ld = model.LibraryDataset(
@@ -1052,6 +1060,8 @@ class ModelImportStore(metaclass=abc.ABCMeta):
                     ldda = object_import_tracker.lddas_by_key[ld_attrs["ldda"][object_key]]
                     ld.library_dataset_dataset_association = ldda
                 self._session_add(ld)
+                if root_folder:
+                    object_import_tracker.library_items_added_to_existing_folders.append((library_folder, ld))
 
             self._flush()
             return library_folder
@@ -1750,6 +1760,10 @@ class ObjectImportTracker:
     dces_by_key: dict[ObjectKeyType, model.DatasetCollectionElement]
     dces_by_id: dict[int, model.DatasetCollectionElement]
     lddas_by_key: dict[ObjectKeyType, model.LibraryDatasetDatasetAssociation]
+    # Folders and datasets the import created directly in library folders that existed before, with those folders.
+    library_items_added_to_existing_folders: list[
+        tuple[model.LibraryFolder, model.LibraryFolder | model.LibraryDataset]
+    ]
     hda_copied_from_sinks: dict[ObjectKeyType, ObjectKeyType]
     hdca_copied_from_sinks: dict[ObjectKeyType, ObjectKeyType]
     jobs_by_key: dict[ObjectKeyType, model.Job]
@@ -1766,6 +1780,7 @@ class ObjectImportTracker:
         self.dces_by_key = {}
         self.dces_by_id = {}
         self.lddas_by_key = {}
+        self.library_items_added_to_existing_folders = []
         self.hda_copied_from_sinks = {}
         self.hdca_copied_from_sinks = {}
         self.jobs_by_key = {}
@@ -2582,17 +2597,31 @@ class DirectoryModelExportStore(ModelExportStore):
             self.export_collection(collection, include_deleted=include_deleted)
 
         # Write datasets' attributes to file.
-        actions_backref = model.Dataset.actions
-
+        # Eager-load what serialization and the job walk read for every dataset.
+        HDA = model.HistoryDatasetAssociation
         stmt_hda = (
-            select(model.HistoryDatasetAssociation)
-            .where(model.HistoryDatasetAssociation.history == history)
+            select(HDA)
+            .where(HDA.history == history)
             .join(model.Dataset)
-            .options(joinedload(model.HistoryDatasetAssociation.dataset).joinedload(actions_backref))
-            .order_by(model.HistoryDatasetAssociation.hid)
+            .options(
+                undefer(HDA._metadata),
+                joinedload(HDA.dataset).options(
+                    selectinload(model.Dataset.actions),
+                    selectinload(model.Dataset.hashes),
+                    selectinload(model.Dataset.sources).selectinload(model.DatasetSource.hashes),
+                ),
+                selectinload(HDA.annotations),
+                selectinload(HDA.tags),
+                selectinload(HDA.implicitly_converted_parent_datasets),
+                selectinload(HDA.creating_job_associations).selectinload(model.JobToOutputDatasetAssociation.job),
+                selectinload(HDA.copied_from_history_dataset_association, recursion_depth=-1)
+                .selectinload(HDA.creating_job_associations)
+                .selectinload(model.JobToOutputDatasetAssociation.job),
+            )
+            .order_by(HDA.hid)
             .where(model.Dataset.purged == expression.false())
         )
-        datasets = sa_session.scalars(stmt_hda).unique()
+        datasets = sa_session.scalars(stmt_hda)
         for dataset in datasets:
             # Add a new "annotation" attribute so that the user annotation for the dataset can be serialized without needing the user
             dataset.annotation = get_item_annotation_str(sa_session, history.user, dataset)  # type: ignore[attr-defined]
@@ -3073,7 +3102,9 @@ class BcoExportOptions:
     override_environment_variables: dict[str, str] | None = None
     override_empirical_error: dict[str, str] | None = None
     override_algorithmic_error: dict[str, str] | None = None
-    override_xref: list[XrefItem] | None = None
+    # Quoted so that defining the dataclass does not evaluate the annotation: with
+    # lazy imports that would import the BCO schema in every metadata process.
+    override_xref: "list[XrefItem] | None" = None
 
 
 class FileSourceModelExportStore(abc.ABC, DirectoryModelExportStore):

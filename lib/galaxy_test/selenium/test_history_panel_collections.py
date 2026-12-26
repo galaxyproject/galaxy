@@ -268,7 +268,8 @@ class TestHistoryPanelCollections(SeleniumTestCase):
         self.history_panel_wait_for_hid_visible(all_purged["hid"])
         all_purged_item.purged_badge.wait_for_visible()
         all_purged_item.purged_elements_badge.assert_absent()
-        assert mixed_item.deleted_elements_badge.wait_for_text().strip() == "1 deleted"
+        # The warning badge starts with a hidden "Warning:" label.
+        assert mixed_item.deleted_elements_badge.wait_for_text().strip().endswith("1 deleted")
         assert mixed_item.purged_elements_badge.wait_for_text().strip() == "1 purged"
         mixed_item.purged_badge.assert_absent()
         self.screenshot("history_panel_collection_purged_badges")

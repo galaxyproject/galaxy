@@ -7,17 +7,13 @@ import { useExportToAnotherGalaxyStore } from "@/stores/exportToAnotherGalaxySto
 
 import GButton from "@/components/BaseComponents/GButton.vue";
 
-const props = withDefaults(
-    defineProps<{
-        historyId: string;
-        contentId: string;
-        contentName: string;
-        contentType?: "dataset" | "dataset_collection";
-        /** Shown next to the icon, as on the collection buttons; without it the button is icon-only. */
-        label?: string;
-    }>(),
-    { contentType: "dataset", label: undefined },
-);
+const props = defineProps<{
+    historyId: string;
+    contentId: string;
+    contentName: string;
+    contentType: "dataset" | "dataset_collection";
+    label: string;
+}>();
 
 const { config } = useConfig();
 const store = useExportToAnotherGalaxyStore();
@@ -36,14 +32,13 @@ function onExport() {
     <GButton
         v-if="config?.enable_celery_tasks"
         v-g-tooltip.hover
-        :class="{ 'px-1': !props.label }"
         title="Export to another Galaxy"
+        color="blue"
         size="small"
-        :color="props.label ? 'blue' : undefined"
         transparent
         data-description="export to another galaxy"
         @click.stop="onExport">
-        <FontAwesomeIcon :fixed-width="Boolean(props.label)" :icon="faFileExport" />
-        <span v-if="props.label">{{ props.label }}</span>
+        <FontAwesomeIcon fixed-width :icon="faFileExport" />
+        <span>{{ props.label }}</span>
     </GButton>
 </template>

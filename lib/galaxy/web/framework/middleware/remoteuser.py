@@ -172,6 +172,7 @@ class RemoteUser:
                 # client-side User Preferences pages, so a reload or a direct link does not hit the error page
                 "/user/credentials",
                 "/user/external_ids",
+                "/user/extra_preferences",
                 "/user/notifications",
                 "/user/permissions",
             )

@@ -39,7 +39,7 @@ const badges = computed<CardBadge[]>(() => {
             id: "ontology-id",
             label: props.ontology.id,
             title: "Copy the EDAM id for this ontology",
-            class: `edam-ontology-badge ${props.ontology.id.includes("operation") ? "operation" : "topic"}`,
+            variant: props.ontology.id.includes("operation") ? "outline-info" : "outline-success",
             visible: true,
             icon: faSitemap,
             handler: () => {

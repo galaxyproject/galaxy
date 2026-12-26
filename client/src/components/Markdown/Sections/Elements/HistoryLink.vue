@@ -2,7 +2,6 @@
 import { faCheck, faExclamationTriangle } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
 import axios from "axios";
-import { BLink } from "bootstrap-vue";
 import { computed, ref } from "vue";
 
 import { useEmbed } from "@/composables/embed";
@@ -11,6 +10,8 @@ import { useHistoryStore } from "@/stores/historyStore";
 //@ts-ignore
 import { withPrefix } from "@/utils/redirect";
 import { errorMessageAsString } from "@/utils/simple-error";
+
+import GLink from "@/components/BaseComponents/GLink.vue";
 
 interface Props {
     historyId: string;
@@ -49,13 +50,14 @@ const onImport = async () => {
             target="_blank">
             Click to View History: {{ name }}
         </a>
-        <BLink
+        <GLink
             v-else-if="showLink"
+            thin
             data-description="history import link"
             :data-history-id="historyId"
             @click="onImport">
             Click to Import History: {{ name }}
-        </BLink>
+        </GLink>
         <div v-if="imported" class="text-success">
             <FontAwesomeIcon :icon="faCheck" class="mr-1" />
             <span>Successfully Imported History: {{ name }}!</span>

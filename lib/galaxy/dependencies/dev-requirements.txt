@@ -38,30 +38,31 @@ darker==3.0.0
 darkgraylib==2.4.1
 decorator==5.3.2
 defusedxml==0.7.1
-docutils==0.22.4
+docutils==0.22.4 ; python_full_version < '3.13'
+docutils==0.23.2 ; python_full_version >= '3.13'
 dogpile-cache==1.5.0
 enum-tools==0.12.0
 execnet==2.1.2
-filelock==4.5.1
+filelock==4.7.0
 fluent-logger==0.11.1
 fonttools==4.69.1
 frozenlist==1.8.0
 fsspec==2026.9.0
 galaxy-release-util==0.4.2
 gcsfs==2026.12.0
-google-api-core==2.46.1
-google-auth==2.63.5
-google-auth-oauthlib==1.5.0
-google-cloud-core==2.9.1
-google-cloud-storage==3.18.1
+google-api-core==2.46.2
+google-auth==2.63.7
+google-auth-oauthlib==1.6.0
+google-cloud-core==2.9.2
+google-cloud-storage==3.18.2
 google-cloud-storage-control==1.17.0
 google-crc32c==1.9.1
-google-resumable-media==2.11.0
+google-resumable-media==2.11.1
 googleapis-common-protos==1.76.0
 greenlet==3.5.6
 grpc-google-iam-v1==0.14.6
-grpcio==1.86.0
-grpcio-status==1.86.0
+grpcio==1.86.1
+grpcio-status==1.86.1
 h11==0.16.0
 html5rdf==1.2.1
 hvac==2.4.0
@@ -78,8 +79,8 @@ jaraco-functools==4.6.0 ; platform_machine != 'ppc64le' and platform_machine != 
 jeepney==0.9.0 ; platform_machine != 'ppc64le' and platform_machine != 's390x' and sys_platform == 'linux'
 jinja2==3.1.6
 jmespath==1.1.0
-jsonpatch==1.48
-jsonpointer==3.12
+jsonpatch==1.49
+jsonpointer==3.13
 jsonschema==4.26.0
 jsonschema-specifications==2025.9.1
 junit-xml==1.9
@@ -88,26 +89,26 @@ kiwisolver==1.5.1
 lazy-importer==0.1.0 ; python_full_version < '3.12'
 librt==0.17.0 ; platform_python_implementation != 'PyPy'
 lxml==6.2.1
-markdown-it-py==4.3.0
+markdown-it-py==4.4.0
 markdown-it-reporter==0.0.2
 markupsafe==3.0.4
 matplotlib==3.11.2
-mdit-py-plugins==0.7.0
+mdit-py-plugins==0.8.0
 mdurl==0.1.2
 mirakuru==4.0.0
 mistune==3.4.0
 more-itertools==11.2.1 ; platform_machine != 'ppc64le' and platform_machine != 's390x'
 msgpack==1.2.4
-multidict==7.2.1
-mypy==2.4.1
+multidict==7.3.0
+mypy==2.5.0
 mypy-extensions==1.2.0
-myst-parser==5.2.0
+myst-parser==5.2.1
 nh3==0.3.8
 numpy==2.4.6 ; python_full_version < '3.12'
 numpy==2.5.5 ; python_full_version >= '3.12'
 oauthlib==4.0.1
 onedatafilerestclient==21.2.5.2
-opentelemetry-api==1.45.3
+opentelemetry-api==1.46.2
 outcome==1.3.0.post0
 owlrl==7.6.2
 packaging==26.4
@@ -115,17 +116,17 @@ pathspec==1.1.1
 pfzy==0.3.4
 pillow==13.0.0
 pkce==1.0.3
-platformdirs==4.14.10
-playwright==1.66.0
+platformdirs==4.16.0
+playwright==1.66.1
 pluggy==1.7.0
 port-for==1.1.1
 prettytable==3.19.0
 prompt-toolkit==3.0.53
 propcache==0.5.4
 proto-plus==1.29.0
-protobuf==7.37.0
+protobuf==7.37.1
 psutil==7.2.2 ; sys_platform != 'cygwin'
-psycopg==3.3.10
+psycopg==3.3.11
 pyasn1==0.6.5
 pyasn1-modules==0.4.2
 pyasynchat==1.0.5 ; python_full_version >= '3.12'
@@ -136,11 +137,11 @@ pydantic-core==2.50.5
 pyeventsystem==0.1.0
 pyftpdlib==2.2.0
 pygithub==2.11.0
-pygments==2.21.0
+pygments==2.21.1
 pyjwt==2.15.1
 pykube-ng==23.6.0
 pynacl==1.6.2
-pyparsing==3.3.3
+pyparsing==3.3.4
 pyproject-hooks==1.3.3
 pyshacl==0.40.2
 pysocks==1.7.1
@@ -161,12 +162,12 @@ python-irodsclient==3.3.0
 python-slugify==9.2.1
 pytokens==0.4.1
 pywin32-ctypes==0.2.3 ; platform_machine != 'ppc64le' and platform_machine != 's390x' and sys_platform == 'win32'
-pyyaml==6.0.4
+pyyaml==6.0.5
 rdflib==7.6.0
 readme-renderer==46.0
 referencing==0.37.0
 requests==2.34.2
-requests-cache==1.3.3
+requests-cache==1.4.0
 requests-oauthlib==2.0.0
 requests-toolbelt==1.0.0
 responses==0.26.3
@@ -176,10 +177,11 @@ rich-argparse==1.8.0
 rich-click==1.9.9
 roc-validator==0.14.0
 roman-numerals==4.1.0
-rpds-py==2026.9.1
+rpds-py==2026.9.1 ; python_full_version < '3.12'
+rpds-py==2026.12.2 ; python_full_version >= '3.12'
 ruamel-yaml==0.19.1
 rucio-clients==42.1.0
-s3transfer==0.19.3
+s3transfer==0.19.5
 schema-salad==8.10.20261106141337
 scipy==1.17.1 ; python_full_version < '3.12'
 scipy==1.18.1 ; python_full_version >= '3.12'
@@ -193,7 +195,7 @@ sortedcontainers==2.4.0
 sphinx==9.0.4 ; python_full_version < '3.12'
 sphinx==9.1.1 ; python_full_version == '3.12.*'
 sphinx==9.2.0 ; python_full_version >= '3.13'
-sphinx-rtd-theme==3.1.0
+sphinx-rtd-theme==3.1.1
 sphinxcontrib-applehelp==2.0.0
 sphinxcontrib-devhelp==2.0.0
 sphinxcontrib-htmlhelp==2.1.0
@@ -221,7 +223,7 @@ typing-extensions==4.16.0
 typing-inspection==0.4.5
 tzdata==2026.6 ; sys_platform == 'win32'
 url-normalize==4.0.0
-urllib3==2.8.0
+urllib3==2.8.1
 watchdog==7.1.1
 wcwidth==0.9.6
 websocket-client==1.9.2

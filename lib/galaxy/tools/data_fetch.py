@@ -1,16 +1,24 @@
 import argparse
 import errno
 import json
+import logging
 import os
 import shutil
 import sys
 import tempfile
+import time
 from collections.abc import Iterator
+from concurrent.futures import (
+    Future,
+    ThreadPoolExecutor,
+)
+from contextlib import contextmanager
 from io import StringIO
 from itertools import chain
 from typing import (
     Any,
 )
+from urllib.parse import urlparse
 
 import bdbag.bdbag_api
 
@@ -26,6 +34,10 @@ from galaxy.files.models import (
     PartialFilesSourceProperties,
     RealizedSourceMetadata,
 )
+from galaxy.files.sources.http import (
+    HTTPFilesSource,
+    RateLimitedError,
+)
 from galaxy.files.uris import (
     ensure_file_sources,
     stream_to_file,
@@ -33,6 +45,8 @@ from galaxy.files.uris import (
 )
 from galaxy.util import (
     in_directory,
+    mask_userinfo_fragments,
+    nice_size,
     safe_contains,
     safe_makedirs,
     safe_relpath,
@@ -48,11 +62,23 @@ from galaxy.util.hash_util import (
 
 DESCRIPTION = """Data Import Script"""
 
+log = logging.getLogger(__name__)
+
+# Upper bound on the URLs one fetch job downloads at the same time, whatever the request asks for.
+MAX_PARALLEL_DOWNLOADS = 8
+
+# Datasets that take longer than this to process after download get a line in the job output.
+LOG_PROCESSING_OVER_SECONDS = 1.0
+
+# A URL download started in advance: its local path and the metadata its file source reported.
+_Download = Future[tuple[str, RealizedSourceMetadata]]
+
 
 def main(argv=None):
     if argv is None:
         argv = sys.argv[1:]
     args = _arg_parser().parse_args(argv)
+    _report_to_stdout()
     registry = Registry()
     registry.load_datatypes(root_dir=args.galaxy_root, config=args.datatypes_registry)
     do_fetch(
@@ -60,6 +86,15 @@ def main(argv=None):
         working_directory=args.working_directory or os.getcwd(),
         registry=registry,
     )
+
+
+def _report_to_stdout() -> None:
+    """Write this module's progress lines to the job's stdout."""
+    if not log.handlers:
+        handler = logging.StreamHandler(sys.stdout)
+        handler.setFormatter(logging.Formatter("%(message)s"))
+        log.addHandler(handler)
+    log.setLevel(logging.INFO)
 
 
 def do_fetch(
@@ -149,6 +184,8 @@ def _fetch_target(upload_config: "UploadConfig", target: dict[str, Any]):
     destination_type = destination["type"]
     is_collection = destination_type == "hdca"
     failed_elements = []
+    # URL downloads started in advance, keyed by id(item); set by _start_url_downloads below.
+    downloads: dict[int, _Download] = {}
 
     if "collection_type" in target:
         fetched_target["collection_type"] = target["collection_type"]
@@ -389,13 +426,18 @@ def _fetch_target(upload_config: "UploadConfig", target: dict[str, Any]):
         default_in_place = False
         if not deferred:
             name, path, is_link = _has_src_to_path(
-                upload_config, item, is_dataset=True, link_data_only_explicitly_set=link_data_only_explicit
+                upload_config,
+                item,
+                is_dataset=True,
+                link_data_only_explicitly_set=link_data_only_explicit,
+                download=downloads.get(id(item)),
             )
             if is_link:
                 link_data_only = True
                 default_in_place = True
         else:
             name, path = _has_src_to_name(item) or "Deferred Dataset", None
+        processing_started = time.monotonic()
 
         if path is not None and os.path.isdir(path):
             # Strip trailing slashes before deriving the basename.
@@ -571,6 +613,9 @@ def _fetch_target(upload_config: "UploadConfig", target: dict[str, Any]):
         }
         if path:
             rval["filename"] = path
+            processing_seconds = time.monotonic() - processing_started
+            if processing_seconds > LOG_PROCESSING_OVER_SECONDS:
+                log.info("Processed %s (%s) in %.1f s", _log_name(name, url), ext, processing_seconds)
         if staged_extra_files:
             rval["extra_files"] = os.path.abspath(staged_extra_files)
         return _copy_and_validate_simple_attributes(item, rval)
@@ -585,7 +630,8 @@ def _fetch_target(upload_config: "UploadConfig", target: dict[str, Any]):
             return rval
 
     if expansion_error is None:
-        elements = elements_tree_map(_resolve_item_capture_error, items)
+        with _start_url_downloads(upload_config, items) as downloads:
+            elements = elements_tree_map(_resolve_item_capture_error, items)
         if is_collection and not upload_config.allow_failed_collections and len(failed_elements) > 0:
             element_error = "Failed to fetch collection element(s):\n"
             for failed_element in failed_elements:
@@ -650,6 +696,11 @@ def _directory_to_items(directory):
     return items
 
 
+def _url_name(url: str) -> str:
+    """The name a dataset fetched from ``url`` gets when nothing else names it: the last part of the URL."""
+    return url.split("/")[-1]
+
+
 def _has_src_to_name(item) -> str | None:
     # Logic should broadly match logic of _has_src_to_path but not resolve the item
     # into a path. Deliberately does not consult file source metadata the way
@@ -660,7 +711,7 @@ def _has_src_to_name(item) -> str | None:
     if src == "url":
         url = item.get("url")
         if name is None:
-            name = url.split("/")[-1]
+            name = _url_name(url)
     elif src == "path":
         path = item["path"]
         if name is None:
@@ -674,6 +725,7 @@ def _has_src_to_path(
     is_dataset: bool = False,
     link_data_only: bool = False,
     link_data_only_explicitly_set: bool = False,
+    download: _Download | None = None,
 ) -> tuple[str, str, bool]:
     assert "src" in item, item
     src = item.get("src")
@@ -691,33 +743,11 @@ def _has_src_to_path(
                     rel_path = rel_path[1:]
                 path = os.path.abspath(os.path.join(file_source.root, rel_path))
                 if name is None:
-                    name = url.split("/")[-1]
+                    name = _url_name(url)
                 is_link = True
                 return name, path, is_link
 
-        headers = item.get("headers")
-        file_source_options: FilesSourceOptions | None = None
-        if headers:
-            extra_props = PartialFilesSourceProperties(**{"http_headers": headers})
-            file_source_options = FilesSourceOptions(extra_props=extra_props)
-
-        # Populated by file sources that can report a better name than the URI offers -
-        # a DRS URI's last path segment is typically an opaque identifier.
-        source_metadata: RealizedSourceMetadata = {}
-        try:
-            path = stream_url_to_file(
-                url,
-                file_sources=upload_config.file_sources,
-                dir=upload_config.working_directory,
-                file_source_opts=file_source_options,
-                metadata_out=source_metadata,
-            )
-        except Exception as e:
-            shown_url = url_without_userinfo(url)
-            # HTTP errors from requests quote the URL they requested, userinfo included.
-            reason = str(e).replace(url, shown_url)
-            # Reason before URL: the HDA info column keeps only the first 255 characters.
-            raise Exception(f"Failed to fetch url: {reason} ({shown_url})") from e
+        path, source_metadata = download.result() if download else _download_url(upload_config, item)
 
         if not is_dataset:
             # Actual target dataset will validate and put results in dict
@@ -727,7 +757,7 @@ def _has_src_to_path(
                 if hash_value:
                     _handle_hash_validation(hash_function, hash_value, path)
         if name is None:
-            name = source_metadata.get("name") or url.split("/")[-1]
+            name = source_metadata.get("name") or _url_name(url)
     elif src == "pasted":
         path = stream_to_file(StringIO(item["paste_content"]), dir=upload_config.working_directory)
         if name is None:
@@ -738,6 +768,124 @@ def _has_src_to_path(
         if name is None:
             name = os.path.basename(path)
     return name, path, is_link
+
+
+def _download_url(upload_config: "UploadConfig", item: dict[str, Any]) -> tuple[str, RealizedSourceMetadata]:
+    """Download ``item``'s URL into the working directory and log how long it took."""
+    url = item["url"]
+    headers = item.get("headers")
+    host = urlparse(url).hostname
+    extra_props: dict[str, Any] = {}
+    if headers:
+        extra_props["http_headers"] = headers
+    if host in upload_config.hosts_refusing_downloads and _downloads_over_http(upload_config, url):
+        # Waiting again for each of its URLs would hold the job for minutes per URL.
+        extra_props["retry_rate_limited"] = False
+    file_source_options: FilesSourceOptions | None = None
+    if extra_props:
+        file_source_options = FilesSourceOptions(extra_props=PartialFilesSourceProperties(**extra_props))
+
+    # Populated by file sources that can report a better name than the URI offers -
+    # a DRS URI's last path segment is typically an opaque identifier.
+    source_metadata: RealizedSourceMetadata = {}
+    shown_url = url_without_userinfo(url)
+    started = time.monotonic()
+    try:
+        path = stream_url_to_file(
+            url,
+            file_sources=upload_config.file_sources,
+            dir=upload_config.working_directory,
+            file_source_opts=file_source_options,
+            metadata_out=source_metadata,
+        )
+    except Exception as e:
+        if isinstance(e, RateLimitedError):
+            upload_config.hosts_refusing_downloads.add(host)
+        # The http file source quotes the URL, userinfo included, when it has unencoded characters.
+        # Other errors can quote part of the userinfo, e.g. urllib's "nonnumeric port: 'secret@host'".
+        reason = mask_userinfo_fragments(str(e).replace(url, shown_url), url)
+        # Reason before URL: the HDA info column keeps only the first 255 characters.
+        raise Exception(f"Failed to fetch url: {reason} ({shown_url})") from e
+    seconds = time.monotonic() - started
+    size = os.path.getsize(path)
+    rate = f"{nice_size(size / seconds)}/s" if seconds > 0 else "n/a"
+    name = item.get("name") or source_metadata.get("name") or _url_name(url)
+    log.info("Downloaded %s: %s in %.1f s (%s)", _log_name(name, url), nice_size(size), seconds, rate)
+    return path, source_metadata
+
+
+def _downloads_over_http(upload_config: "UploadConfig", url: str) -> bool:
+    """Whether the http file source handles ``url``: other file sources reject its options."""
+    file_source, _ = ensure_file_sources(upload_config.file_sources).get_file_source_path(url)
+    return isinstance(file_source, HTTPFilesSource)
+
+
+def _log_name(name: str, url: str | None) -> str:
+    """``name`` as it can be logged: without the query string, fragment or userinfo of ``url`` it was taken from."""
+    if url and name == _url_name(url):
+        if url.startswith("base64://"):
+            # The URL holds the content itself.
+            return "base64 content"
+        # A URL without a path (https://user:secret@host) would put its userinfo in the name.
+        name = os.path.basename(_strip_query_and_fragment(url_without_userinfo(url)).rstrip("/"))
+    return _strip_query_and_fragment(name)
+
+
+def _strip_query_and_fragment(name_or_url: str) -> str:
+    return name_or_url.split("?", 1)[0].split("#", 1)[0]
+
+
+@contextmanager
+def _start_url_downloads(upload_config: "UploadConfig", items: list[dict[str, Any]]) -> Iterator[dict[int, _Download]]:
+    """Start downloading the URL datasets of ``items`` in parallel, in request order.
+
+    Yields the downloads keyed by ``id(item)``; items without one are resolved as before.
+    Sniffing, conversion and moving into the working directory stay sequential.
+    """
+    max_workers = upload_config.max_parallel_downloads
+    url_items = []
+    if max_workers > 1:
+        url_items = [item for item in _leaf_items(items) if _can_download_in_advance(upload_config, item)]
+    if len(url_items) <= 1:
+        yield {}
+        return
+    max_workers = min(max_workers, len(url_items))
+    log.info("Downloading %d URLs, up to %d at a time", len(url_items), max_workers)
+    executor = ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="data_fetch")
+    try:
+        yield {id(item): executor.submit(_download_url, upload_config, item) for item in url_items}
+    finally:
+        executor.shutdown(cancel_futures=True)
+
+
+def _leaf_items(items: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:
+    for item in items:
+        if "elements" in item:
+            yield from _leaf_items(item["elements"])
+        else:
+            yield item
+
+
+def _can_download_in_advance(upload_config: "UploadConfig", item: dict[str, Any]) -> bool:
+    """Whether resolving ``item`` downloads its http(s) or ftp URL as a dataset's primary file.
+
+    Mirrors ``_resolve_item``. Other file sources (DRS, S3, user-defined sources, ...) keep
+    downloading one at a time.
+    """
+    if item.get("src") != "url" or not item.get("url") or "composite" in item:
+        return False
+    datatype = upload_config.registry.get_datatype_by_extension(item.get("ext"))
+    if datatype and datatype.composite_type:
+        return False
+    if upload_config.get_option(item, "deferred"):
+        return False
+    try:
+        file_source, _ = ensure_file_sources(upload_config.file_sources).get_file_source_path(item["url"])
+    except Exception:
+        # Left to the sequential resolution, which reports the error for this item.
+        return False
+    # The http source never prefers links, so its URLs are always downloaded.
+    return file_source is not None and file_source.plugin_type == "http"
 
 
 def _handle_hash_validation(hash_function: HashFunctionNameEnum, hash_value: str, path: str):
@@ -788,7 +936,12 @@ class UploadConfig:
         self.space_to_tab = request.get("space_to_tab", False)
         self.auto_decompress = request.get("auto_decompress", False)
         self.deferred = request.get("deferred", False)
+        self.max_parallel_downloads = max(
+            1, min(int(request.get("max_parallel_downloads") or 1), MAX_PARALLEL_DOWNLOADS)
+        )
         self.link_data_only, self.link_data_only_explicit = _link_data_only(request)
+        # Hosts that refused all attempts at a URL; their other URLs are tried once. Shared by the download threads.
+        self.hosts_refusing_downloads: set[str | None] = set()
         self.file_sources_dict = file_sources_dict
         self._file_sources = None
 

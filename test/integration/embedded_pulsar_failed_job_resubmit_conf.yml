@@ -22,5 +22,7 @@ execution:
       resubmit:
         - condition: unknown_error
           environment: local
+        - condition: walltime_reached
+          environment: local
     local:
       runner: local

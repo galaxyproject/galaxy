@@ -26,6 +26,13 @@ describe("FormText", () => {
         expect(elOtherType.exists()).toBe(true);
     });
 
+    it("should pass the autocomplete hint to the input only when given", async () => {
+        const wrapper = await mountFormText({ type: "password" });
+        expect(wrapper.find("input").attributes("autocomplete")).toBeUndefined();
+        await wrapper.setProps({ autocomplete: "new-password" });
+        expect(wrapper.find("input").attributes("autocomplete")).toBe("new-password");
+    });
+
     it("should render the appropriate component", async () => {
         const wrapper = await mountFormText({ area: true });
         const el = wrapper.find("textarea");
@@ -62,6 +69,37 @@ describe("FormText", () => {
         expect(el.element.style.borderColor).toBe("green");
         await wrapper.setProps({ cls: "my-custom-class" });
         expect(el.element.classList).toContain("my-custom-class");
+    });
+
+    it("should render a GFormInput that keeps its id, class, placeholder and readonly flag", async () => {
+        const wrapper = await mountFormText({
+            id: "text-input",
+            cls: "my-custom-class",
+            placeholder: "Type here",
+            readonly: true,
+        });
+        const el = wrapper.find("input");
+        expect(el.classes()).toEqual(expect.arrayContaining(["g-form-input", "ui-input", "my-custom-class"]));
+        expect(el.attributes("id")).toBe("text-input");
+        expect(el.attributes("placeholder")).toBe("Type here");
+        expect(el.element.readOnly).toBe(true);
+    });
+
+    it("should show the validation state only when asked to", async () => {
+        const wrapper = await mountFormText({ showState: true, optional: false });
+        const el = wrapper.find("input");
+        expect(el.classes()).toContain("g-invalid");
+        await wrapper.setProps({ modelValue: "something" });
+        expect(el.classes()).toContain("g-valid");
+        await wrapper.setProps({ showState: false });
+        expect(el.classes()).not.toContain("g-valid");
+        expect(el.classes()).not.toContain("g-invalid");
+    });
+
+    it("should emit the typed text", async () => {
+        const wrapper = await mountFormText({});
+        await wrapper.find("input").setValue("typed");
+        expect(wrapper.emitted("update:modelValue")).toEqual([["typed"]]);
     });
 
     it("should be able to accept a default value", async () => {

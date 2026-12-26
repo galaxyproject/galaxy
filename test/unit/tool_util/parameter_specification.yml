@@ -1657,8 +1657,17 @@ gx_data_multiple:
   job_internal_valid:
    - parameter: {src: hda, id: 5}
    - parameter: [{src: hda, id: 5}, {src: hda, id: 6}]
+   # a collection given to the parameter; the job runtime state has its datasets
+   - parameter: {src: hdca, id: 5}
+   - parameter: [{src: hdca, id: 5}, {src: hdca, id: 6}, {src: hda, id: 7}]
+   # an element of a collection mapped over the parameter: an inner list, or a dataset
+   - parameter: {src: dce, id: 5}
   job_internal_invalid:
    - {}
+   - parameter: {src: hdca, id: abcdabcd}
+   - parameter: {__class__: "Batch", values: [{src: hdca, id: 5}]}
+   # map-over is resolved before the job is created
+   - parameter: {src: dce, id: 5, map_over_type: list}
   job_runtime_valid:
    - parameter:
       - {class: File, basename: "f1.txt", location: "step_input://0",
@@ -1670,8 +1679,12 @@ gx_data_multiple:
          path: "/tmp/f2.txt", nameroot: "f2", nameext: ".txt", format: "txt", size: 200}
   job_runtime_invalid:
    - parameter: {src: hda, id: 5}
+   - parameter: {src: hdca, id: 5}
    - parameter: null
    - {}
+   # a single dataset is still given to the tool as a list
+   - parameter: {class: File, basename: "f1.txt", location: "step_input://0",
+                 path: "/tmp/f1.txt", nameroot: "f1", nameext: ".txt", format: "txt", size: 100}
 
 gx_data_multiple_optional:
   request_valid:

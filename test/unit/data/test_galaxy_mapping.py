@@ -1,4 +1,3 @@
-import os
 import random
 import time
 import uuid
@@ -20,6 +19,10 @@ from galaxy.model.orm.util import (
     get_object_session,
 )
 from galaxy.model.security import GalaxyRBACAgent
+from galaxy.model.unittest_utils.model_testing_utils import (
+    requires_postgres,
+    unique_postgres_url,
+)
 from galaxy.model.unittest_utils.utils import random_email
 from galaxy.objectstore import QuotaSourceMap
 from galaxy.util.unittest import TestCase
@@ -29,12 +32,6 @@ datatypes_registry.load_datatypes()
 model.set_datatypes_registry(datatypes_registry)
 
 DB_URI = "sqlite:///:memory:"
-# docker run -e POSTGRES_USER=galaxy -p 5432:5432 -d postgres
-# GALAXY_TEST_UNIT_MAPPING_URI_POSTGRES_BASE='postgresql+psycopg://galaxy@localhost:5432/' pytest test/unit/data/test_galaxy_mapping.py
-skip_if_not_postgres_base = pytest.mark.skipif(
-    not os.environ.get("GALAXY_TEST_UNIT_MAPPING_URI_POSTGRES_BASE"),
-    reason="GALAXY_TEST_UNIT_MAPPING_URI_POSTGRES_BASE not set",
-)
 PRIVATE_OBJECT_STORE_ID = "my_private_data"
 
 
@@ -769,15 +766,12 @@ class TestMappings(BaseModelTestCase):
 
 
 def create_postgres_test_database() -> str:
-    base = os.environ.get("GALAXY_TEST_UNIT_MAPPING_URI_POSTGRES_BASE")
-    dbname = "gxtest" + str(uuid.uuid4())
-    assert base
-    postgres_url = base + dbname
+    postgres_url = unique_postgres_url()
     create_database(postgres_url)
     return postgres_url
 
 
-@skip_if_not_postgres_base
+@requires_postgres
 class TestPostgresMappings(TestMappings):
     @classmethod
     def _db_uri(cls):
