@@ -5,23 +5,21 @@ import "vitest-location-mock";
 
 import { config } from "@vue/test-utils";
 import { vi } from "vitest";
-import type { ComponentPublicInstance } from "vue";
 
 import { vNoSanitizeHtml } from "@/directives/vNoSanitizeHtml";
-import { LEGACY_COMPAT_CONFIG } from "@/legacy-libraries";
 
 // Straight from the file: the galaxy-ui index would load every component here,
 // before test files can mock their dependencies (@floating-ui/dom).
 import { vSanitizeHtml } from "../../packages/ui/src/directives/vSanitizeHtml";
 
-// Loading compat-config evaluates bootstrap-vue, whose Vue.extend calls and
-// modal manager log compat deprecations before any test runs, so
-// vitest-fail-on-console never sees them. Hold its warnings while it loads;
-// those that aren't enabled compat deprecations are printed below.
+// Loading ./vueWarnings loads compat-config, which evaluates bootstrap-vue,
+// whose Vue.extend calls and modal manager log compat deprecations before any
+// test runs, so vitest-fail-on-console never sees them. Hold its warnings while
+// it loads; those that aren't enabled compat deprecations are printed below.
 const importWarnings: unknown[][] = [];
 const consoleWarn = console.warn;
 console.warn = (...args: unknown[]) => importWarnings.push(args);
-const { GLOBAL_COMPAT_CONFIG } = await import("@/compat-config")
+const { isEnabledCompatDeprecation, logVueWarning } = await import("./vueWarnings")
     .catch((error) => {
         // Everything logged before the failure may explain it, so print it all.
         importWarnings.forEach((args) => consoleWarn(...args));
@@ -125,46 +123,9 @@ Object.defineProperty(global, "Worker", {
     value: MockWorker,
 });
 
-// Vue warns once per component and deprecation when compat keeps a Vue 2
-// behavior on. That happens only where it's on by choice: in the Vue 2 library
-// components (LEGACY_COMPAT_CONFIG) and for the flags compat-config.js turns on
-// globally. Galaxy code hitting a Vue 2 behavior that is off gets the Vue 3
-// behavior or an error, never one of these warnings; an error still fails the test.
-const ENABLED_COMPAT_DEPRECATIONS = new Set(
-    [...Object.entries(LEGACY_COMPAT_CONFIG), ...Object.entries(GLOBAL_COMPAT_CONFIG)]
-        .filter(([, value]) => value === true)
-        .map(([flag]) => flag),
-);
-// Compat reads this global flag without looking at the component, so Galaxy
-// components get Vue 2's deep data merge too. Let its warning through only when
-// the component merging its data is a Vue 2 library one.
-const LIBRARY_ONLY_DEPRECATIONS = new Set(["OPTIONS_DATA_MERGE"]);
-const COMPAT_DEPRECATION = /^(?:\[Vue warn\]: )?\(deprecation ([A-Z_]+)\)/;
-
-function compatDeprecationFlag(message: string) {
-    return COMPAT_DEPRECATION.exec(message)?.[1];
-}
-
-function isLibraryComponent(instance: ComponentPublicInstance | null) {
-    return (instance?.$.type as { compatConfig?: unknown } | undefined)?.compatConfig === LEGACY_COMPAT_CONFIG;
-}
-
-// Vue passes a warning's component props to console.warn as raw objects, and
 // vitest-fail-on-console formats every argument before deciding whether to
-// silence it -- a big enough props object overflows the string it builds.
-// Hand Vue's warnings to the console as the plain strings Vue already has.
-config.global.config.warnHandler = (message: string, instance, trace: string) => {
-    const flag = compatDeprecationFlag(message);
-    if (flag && LIBRARY_ONLY_DEPRECATIONS.has(flag) && isLibraryComponent(instance)) {
-        return;
-    }
-    console.warn(`[Vue warn]: ${message}${trace ? `\n${trace}` : ""}`);
-};
-
-function isEnabledCompatDeprecation(message: string) {
-    const flag = compatDeprecationFlag(message);
-    return flag !== undefined && ENABLED_COMPAT_DEPRECATIONS.has(flag) && !LIBRARY_ONLY_DEPRECATIONS.has(flag);
-}
+// silence it, so hand it Vue's warnings as plain strings.
+config.global.config.warnHandler = logVueWarning;
 
 // A test-utils stub renders the stubbed component's props on its <x-stub>
 // element, and Vue sets a prop as a DOM property when the element has one of
