@@ -1875,6 +1875,8 @@ class NavigatesGalaxy(HasDriver):
         url_element = self.wait_for_selector_visible("#workflow-import-url-input")
         url_element.send_keys(url)
         form_button.click()
+        # Wait for workflow list to appear after import completes
+        self.components.workflows.workflow_cards.wait_for_visible()
 
     def workflow_sharing_click_publish(self):
         self.wait_for_and_click_selector("input[name='make_accessible_and_publish']")
