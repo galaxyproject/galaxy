@@ -175,8 +175,10 @@ dev = [
     "galaxy-release-util",
     "isort",
     "markdown-it-reporter",
+]
+docs = [
     "myst-parser",
-    "Sphinx>=4.0",  # support docutils 0.17
+    "Sphinx>=9.2.0",  # support docutils 0.23
     "sphinx-rtd-theme",
     "sphinxcontrib-mermaid",
 ]
@@ -277,6 +279,10 @@ default-groups = []
 extra-index-url = ["https://wheels.galaxyproject.org/simple"]
 index-strategy = "unsafe-best-match"
 package = false
+
+[tool.uv.dependency-groups]
+# Sphinx releases supporting older Python versions require a vulnerable docutils
+docs = { requires-python = ">=3.13" }
 
 # Galaxy's index carries wheels for some releases that only cover a subset of
 # Python versions (isal 1.8.0 for Python 3.15 only, lxml 6.1.3 for Python 3.8

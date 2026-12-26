@@ -197,7 +197,8 @@ by Galaxy, you can skip to step 3 in the process below.
 
 3. Add the new dependency to the ``dependencies`` list in the ``[project]``
    section (or to ``dev`` list in the ``[dependency-groups]`` section if only
-   needed for Galaxy development) of `pyproject.toml`_ .
+   needed for Galaxy development, or to the ``docs`` list if only needed to
+   build the documentation) of `pyproject.toml`_ .
 4. Run ``make update-dependencies`` to update the requirements files in `lib/galaxy/dependencies`_.
 5. Submit a pull request to Galaxy with your changes.
 
