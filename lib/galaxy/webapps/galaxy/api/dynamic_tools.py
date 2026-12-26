@@ -36,7 +36,9 @@ from galaxy.tool_util_models import (
 from galaxy.tool_util_models.dynamic_tool_models import (
     DynamicToolPayload,
     DynamicUnprivilegedToolCreatePayload,
+    DynamicUnprivilegedToolValidatePayload,
 )
+from galaxy.tool_util_models.user_tool_check import UserToolCheckResult
 from galaxy.webapps.galaxy.api import (
     depends,
     DependsOnTrans,
@@ -188,6 +190,20 @@ class UnprivilegedToolsApi:
         tool_source = YamlToolSource(root_dict=represention)
         input_bundle = input_models_for_tool_source(tool_source)
         return cwl_runtime_model(input_bundle)
+
+    @router.post(
+        "/api/unprivileged_tools/validate",
+        summary="Check a representation without storing the tool.",
+        description=(
+            "Runs the checks that creating the tool runs (the schema, the linters, the template check on the "
+            "command and on each config file, and the container allow-list) and returns every problem found, "
+            "with the checks that could not run because an earlier one failed. Nothing is stored."
+        ),
+    )
+    def validate(
+        self, payload: DynamicUnprivilegedToolValidatePayload, user: User = DependsOnUser
+    ) -> UserToolCheckResult:
+        return self.dynamic_tools_manager.validate_unprivileged_tool(user, payload.representation)
 
     @router.delete(
         "/api/unprivileged_tools/{uuid}",

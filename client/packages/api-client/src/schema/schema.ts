@@ -6234,6 +6234,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/unprivileged_tools/validate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Check a representation without storing the tool.
+         * @description Runs the checks that creating the tool runs (the schema, the linters, the template check on the command and on each config file, and the container allow-list) and returns every problem found, with the checks that could not run because an earlier one failed. Nothing is stored.
+         */
+        post: operations["validate_api_unprivileged_tools_validate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/unprivileged_tools/{uuid}": {
         parameters: {
             query?: never;
@@ -13215,6 +13235,21 @@ export interface components {
              */
             hidden: boolean | null;
             representation: components["schemas"]["UserToolSource-Input"];
+            /**
+             * Src
+             * @default representation
+             * @constant
+             */
+            src: "representation";
+        };
+        /** DynamicUnprivilegedToolValidatePayload */
+        DynamicUnprivilegedToolValidatePayload: {
+            /** Active */
+            active?: boolean | null;
+            /** Hidden */
+            hidden?: boolean | null;
+            /** Representation */
+            representation: unknown;
             /**
              * Src
              * @default representation
@@ -28669,6 +28704,53 @@ export interface components {
              * @description The version of the service.
              */
             version: string;
+        };
+        /**
+         * UserToolCheckResult
+         * @description How far checking got, what it found, and which checks could not run.
+         */
+        UserToolCheckResult: {
+            /**
+             * Not Run
+             * @default []
+             */
+            not_run: ("schema" | "lint" | "templates" | "container_allowlist" | "script_invocation")[];
+            /**
+             * Problems
+             * @default []
+             */
+            problems: components["schemas"]["UserToolProblem"][];
+            /**
+             * Stage
+             * @enum {string}
+             */
+            stage: "schema" | "rest";
+        };
+        /**
+         * UserToolProblem
+         * @description One thing a check found wrong with a user-defined tool.
+         */
+        UserToolProblem: {
+            /**
+             * Check
+             * @enum {string}
+             */
+            check: "schema" | "lint" | "templates" | "container_allowlist" | "script_invocation";
+            /** Code */
+            code?: string | null;
+            /** Column */
+            column?: number | null;
+            /** Line */
+            line?: number | null;
+            /** Message */
+            message: string;
+            /** Path */
+            path?: (string | number)[] | null;
+            /**
+             * Severity
+             * @enum {string}
+             */
+            severity: "error" | "warning";
         };
         /**
          * UserToolSource
@@ -53945,6 +54027,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Request Error */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExceptionModel"];
+                };
+            };
+            /** @description Server Error */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MessageExceptionModel"];
+                };
+            };
+        };
+    };
+    validate_api_unprivileged_tools_validate_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The user ID that will be used to effectively make this API call. Only admins and designated users can make API calls on behalf of other users. */
+                "run-as"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DynamicUnprivilegedToolValidatePayload"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserToolCheckResult"];
                 };
             };
             /** @description Request Error */

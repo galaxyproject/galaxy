@@ -38,6 +38,7 @@ from galaxy.tool_util_models.dynamic_tool_models import (
 from galaxy.tool_util_models.user_tool_check import (
     format_user_tool_problems,
     save_would_accept,
+    UserToolCheckResult,
 )
 from galaxy.tools import (
     create_tool_from_source,
@@ -244,6 +245,11 @@ class DynamicToolManager(ModelManager[DynamicTool]):
         session.add(UserDynamicToolAssociation(user_id=user.id, dynamic_tool_id=dynamic_tool.id))
         commit_unless_deferred(session)
         return dynamic_tool
+
+    def validate_unprivileged_tool(self, user: model.User, representation: Any) -> UserToolCheckResult:
+        self.ensure_beta_tool_formats_enabled()
+        self.ensure_can_use_unprivileged_tool(user)
+        return check_user_tool_source(representation, self.container_allowlist)
 
     def list_tools(self, active=True):
         # This backs the public /api/dynamic_tools index, so private user-defined

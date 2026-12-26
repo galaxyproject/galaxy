@@ -1692,6 +1692,8 @@ custom_tools:
       type: data-description
     editor: '.custom-tool-editor .monaco-editor'
     editor_content: '.custom-tool-editor .view-lines'
+    editor_error_marker: '.custom-tool-editor .squiggly-error'
+    editor_marker_message: '.custom-tool-editor .monaco-hover .marker'
     tool_link: "#g-card-custom-tool-${tool_uuid}"
     documentation_button:
       selector: 'toggle tool documentation'
