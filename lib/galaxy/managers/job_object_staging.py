@@ -6,6 +6,7 @@ from a local file. Nothing here needs a filesystem shared between Galaxy hosts.
 """
 
 import logging
+import os
 from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import (
@@ -111,8 +112,28 @@ class JobObjectStagingManager:
         redirect: bool = False,
         path: str = "",
     ) -> StagedInput:
-        if not self._signer.verify(job_id, kind, object_id, path, expires, signature):
-            raise exceptions.ItemAccessibilityException("Invalid or expired staging URL.")
+        try:
+            return self._staged_input(job_id, kind, object_id, expires, signature, head, redirect, path)
+        except exceptions.MessageException as e:
+            # The API logs no error below 500 and Pulsar drops the response body: this is the only record of why.
+            log.warning(
+                "Refused staging %s %s%s of job %s: %s", kind, object_id, f" ({path})" if path else "", job_id, e
+            )
+            raise
+
+    def _staged_input(
+        self,
+        job_id: int,
+        kind: StagedInputKind,
+        object_id: int,
+        expires: int,
+        signature: str,
+        head: bool,
+        redirect: bool,
+        path: str,
+    ) -> StagedInput:
+        if refusal := self._signer.refusal(job_id, kind, object_id, path, expires, signature):
+            raise exceptions.ItemAccessibilityException(f"Staging URL refused: {refusal}.")
         job = self._sa_session.get(Job, job_id)
         if job is None or job.state not in Job.non_ready_states:
             raise exceptions.ItemAccessibilityException("Attempting to stage an input of a job that is not active.")
@@ -135,6 +156,12 @@ class JobObjectStagingManager:
         write_cache = kind != "extra_file"
         if (stream := self._object_store.get_data_stream(obj, write_cache=write_cache, **path_kwargs)) is not None:
             return StagedInput(size=size, stream=stream)
+        if kind == "extra_file" and not os.path.exists(
+            self._object_store.get_filename(obj, sync_cache=False, **path_kwargs)
+        ):
+            # Pulls the whole directory, so the file is not cached alone. A directory already cached in part
+            # (single file views do that) is taken as it is, and the file then pulled alone, as those views do.
+            self._object_store.get_filename(dataset, dir_only=True, extra_dir=path_kwargs["extra_dir"])
         return StagedInput(size=size, path=self._object_store.get_filename(obj, **path_kwargs))
 
     def _input_object(
