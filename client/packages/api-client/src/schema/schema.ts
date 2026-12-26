@@ -18955,6 +18955,11 @@ export interface components {
              */
             require_exact_tool_versions: boolean | null;
             /**
+             * Rerun of invocation ID
+             * @description The encoded ID of the invocation this run was derived from, recorded on the new invocation as lineage. It doesn't change how the workflow runs. Galaxy's run forms set it when a user submits from an invocation's Rerun button; API clients may set it when deriving a run from an earlier one, such as in a parameter sweep. The source must be accessible to the caller and an invocation of the same stored workflow (any version).
+             */
+            rerun_of_invocation_id?: string | null;
+            /**
              * Resource Parameters
              * @description If a workflow_resource_params_file file is defined and the target workflow is configured to consumer resource parameters, they can be specified with this parameter. See https://github.com/galaxyproject/galaxy/pull/4830 for more information.
              */
@@ -29891,6 +29896,11 @@ export interface components {
             outputs: {
                 [key: string]: components["schemas"]["InvocationOutput"];
             };
+            /**
+             * Rerun Of Invocation Id
+             * @description The invocation being rerun, if it is still accessible to the current user.
+             */
+            rerun_of_invocation_id?: string | null;
             /**
              * Invocation state
              * @description State of workflow invocation. `completed` means every job reached a terminal state (ok, error, deleted, skipped, paused or stopped), not that every job succeeded; see `job_state_summary` in `/api/invocations/{invocation_id}/completion`.

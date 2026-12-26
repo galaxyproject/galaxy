@@ -10483,6 +10483,12 @@ class WorkflowInvocation(Base, UsesCreateAndUpdateTime, Dictifiable, Serializabl
     uuid: Mapped[UUID | None] = mapped_column(UUIDType())
     history_id: Mapped[int | None] = mapped_column(ForeignKey("history.id"), index=True)
     on_complete: Mapped[list | None] = mapped_column(JSON)
+    rerun_of_invocation_id: Mapped[int | None] = mapped_column(
+        ForeignKey("workflow_invocation.id", ondelete="SET NULL"), index=True
+    )
+    rerun_of_invocation: Mapped[Optional["WorkflowInvocation"]] = relationship(
+        "WorkflowInvocation", remote_side=lambda: WorkflowInvocation.id
+    )
 
     history = relationship("History", back_populates="workflow_invocations")
     input_parameters = relationship("WorkflowRequestInputParameter", back_populates="workflow_invocation")

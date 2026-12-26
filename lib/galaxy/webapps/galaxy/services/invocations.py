@@ -145,12 +145,12 @@ class InvocationsService(ServiceBase, ConsumesModelStores):
             include_nested_invocations=invocation_payload.include_nested_invocations,
             check_ownership=False,
         )
-        invocation_dict = self.serialize_workflow_invocations(invocations, serialization_params)
+        invocation_dict = self.serialize_workflow_invocations(invocations, serialization_params, trans=trans)
         return invocation_dict, total_matches
 
     def show(self, trans: ProvidesUserContext, invocation_id, serialization_params):
         wfi = self._workflows_manager.get_invocation(trans, invocation_id, check_ownership=False, check_accessible=True)
-        return self.serialize_workflow_invocation(wfi, serialization_params)
+        return self.serialize_workflow_invocation(wfi, serialization_params, trans=trans)
 
     def get_invocation(self, trans: ProvidesUserContext, invocation_id) -> WorkflowInvocation:
         """Get the raw WorkflowInvocation model object."""
@@ -164,7 +164,7 @@ class InvocationsService(ServiceBase, ConsumesModelStores):
 
     def cancel(self, trans: ProvidesUserContext, invocation_id, serialization_params):
         wfi = self._workflows_manager.request_invocation_cancellation(trans, invocation_id)
-        return self.serialize_workflow_invocation(wfi, serialization_params)
+        return self.serialize_workflow_invocation(wfi, serialization_params, trans=trans)
 
     def show_invocation_report(self, trans: ProvidesUserContext, invocation_id, format="json"):
         if format == "pdf":
@@ -320,21 +320,35 @@ class InvocationsService(ServiceBase, ConsumesModelStores):
         invocation: WorkflowInvocation,
         params: InvocationSerializationParams,
         default_view: InvocationSerializationView = InvocationSerializationView.element,
+        *,
+        trans: ProvidesUserContext,
     ):
-        view = params.view or default_view
-        step_details = params.step_details
-        legacy_job_state = params.legacy_job_state
-        as_dict = invocation.to_dict(view.value, step_details=step_details, legacy_job_state=legacy_job_state)
-        as_dict["messages"] = invocation.messages
-        return WorkflowInvocationResponse(**as_dict)
+        return self.serialize_workflow_invocations([invocation], params, default_view=default_view, trans=trans)[0]
 
     def serialize_workflow_invocations(
         self,
         invocations,
         params: InvocationSerializationParams,
         default_view: InvocationSerializationView = InvocationSerializationView.collection,
+        *,
+        trans: ProvidesUserContext,
     ):
-        return [self.serialize_workflow_invocation(i, params, default_view=default_view) for i in invocations]
+        invocations = list(invocations)
+        view = params.view or default_view
+        accessible_source_ids: set[int] = set()
+        if view == InvocationSerializationView.element:
+            source_ids = {i.rerun_of_invocation_id for i in invocations if i.rerun_of_invocation_id is not None}
+            accessible_source_ids = self._workflows_manager.accessible_invocation_ids(trans, source_ids)
+        responses = []
+        for invocation in invocations:
+            as_dict = invocation.to_dict(
+                view.value, step_details=params.step_details, legacy_job_state=params.legacy_job_state
+            )
+            as_dict["messages"] = invocation.messages
+            if invocation.rerun_of_invocation_id in accessible_source_ids:
+                as_dict["rerun_of_invocation_id"] = invocation.rerun_of_invocation_id
+            responses.append(WorkflowInvocationResponse(**as_dict))
+        return responses
 
     def serialize_workflow_invocation_step(
         self,
@@ -354,7 +368,9 @@ class InvocationsService(ServiceBase, ConsumesModelStores):
             payload,
             history=history,
         )
-        return self.serialize_workflow_invocations(object_tracker.invocations_by_key.values(), serialization_params)
+        return self.serialize_workflow_invocations(
+            object_tracker.invocations_by_key.values(), serialization_params, trans=trans
+        )
 
     def serialize_workflow_invocation_to_request(
         self, trans: ProvidesUserContext, invocation: WorkflowInvocation
