@@ -107,8 +107,13 @@ type OptionIdentity = Pick<DataOption, "id" | "src" | "map_over_type">;
 
 /** Identifies an option; an item listed both directly and mapped over yields two distinct keys */
 export function itemUniqueKey(item: OptionIdentity): string {
-    const key = `${item.src}-${item.id}`;
+    const key = sameItemKey(item);
     return item.map_over_type ? `${key}-${item.map_over_type}` : key;
+}
+
+/** Identifies the history item behind an option, however it is mapped over */
+export function sameItemKey(item: OptionIdentity): string {
+    return `${item.src}-${item.id}`;
 }
 
 export function containsDataOption(items: DataOption[], item: DataOption | null): boolean {
@@ -140,6 +145,23 @@ export function findDataOption<T>(
             return !!option && isSameItem(option, value);
         })
     );
+}
+
+/** Index options once for many lookups; each lookup resolves a value like `findDataOption` */
+export function dataOptionFinder(items: DataOption[]): (value: OptionIdentity) => DataOption | undefined {
+    const byKey = new Map<string, DataOption>();
+    const byItem = new Map<string, DataOption>();
+    for (const item of items) {
+        const key = itemUniqueKey(item);
+        if (!byKey.has(key)) {
+            byKey.set(key, item);
+        }
+        const itemKey = sameItemKey(item);
+        if (!byItem.has(itemKey)) {
+            byItem.set(itemKey, item);
+        }
+    }
+    return (value) => byKey.get(itemUniqueKey(value)) ?? byItem.get(sameItemKey(value));
 }
 
 /** Append a fetched page of options, skipping ones already listed */
