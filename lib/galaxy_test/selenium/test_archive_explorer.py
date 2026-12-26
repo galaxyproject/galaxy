@@ -1,18 +1,25 @@
 from selenium.webdriver.common.by import By
 
-from galaxy.util.unittest_utils import skip_if_github_down
 from .framework import (
     selenium_test,
     SeleniumTestCase,
     UsesHistoryItemAssertions,
 )
 
-REMOTE_ZIP_URL = (
-    "https://raw.githubusercontent.com/davelopez/ro-crate-zip-explorer/refs/heads/main/tests/test-data/rocrate-test.zip"
-)
+REMOTE_ZIP_URL = "https://raw.githubusercontent.com/galaxyproject/galaxy/dev/test-data/rocrate-test.zip"
 
 
 class TestArchiveExplorer(SeleniumTestCase, UsesHistoryItemAssertions):
+    @property
+    def remote_zip_url(self) -> str:
+        return self.mock_http_server.get_url(
+            remote_url=REMOTE_ZIP_URL,
+            file_path="test-data/rocrate-test.zip",
+            content_type="application/zip",
+            support_head=True,
+            support_ranges=True,
+        )
+
     @selenium_test
     def test_import_from_local_zip(self):
         self.login()
@@ -42,11 +49,10 @@ class TestArchiveExplorer(SeleniumTestCase, UsesHistoryItemAssertions):
         self.expect_history_item_to_be_imported(hid=1, name="README.txt")
 
     @selenium_test
-    @skip_if_github_down
     def test_import_from_remote_zip(self):
         self.login()
         self.ensure_empty_history()
-        self.explore_remote_zip(REMOTE_ZIP_URL)
+        self.explore_remote_zip(self.remote_zip_url)
         self.go_to_next_step()
         self.wait_for_loading_indicator_to_finish()
         self.expect_preview_title_to_be("Simple Workflow")
@@ -61,12 +67,11 @@ class TestArchiveExplorer(SeleniumTestCase, UsesHistoryItemAssertions):
         self.expect_workflow_to_be_imported_with_name(name="Simple Workflow")
 
     @selenium_test
-    @skip_if_github_down
     def test_explore_remote_zip_paste_url(self):
         self.login()
         self.ensure_empty_history()
         self.upload_start_click()
-        self.upload_paste_data(REMOTE_ZIP_URL)
+        self.upload_paste_data(self.remote_zip_url)
         self.components.upload.explore_archive_button.wait_for_and_click()
         self.wait_for_loading_indicator_to_finish()
         self.expect_preview_title_to_be("Simple Workflow")

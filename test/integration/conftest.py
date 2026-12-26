@@ -7,6 +7,7 @@ from beaker.cache import CacheManager
 from beaker.util import parse_cache_config_options
 
 from galaxy.tool_util.deps.mulled.util import NAMESPACE_HAS_REPO_NAME_KEY
+from galaxy_test.base.mock_http_server import mock_http_server  # noqa: F401
 from galaxy_test.conftest import (  # noqa: F401
     pytest_configure,
     pytest_plugins,

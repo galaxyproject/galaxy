@@ -5,8 +5,9 @@
   <inputs>
     <param name="f1" type="data_collection" collection_type="paired" label="Input pair">
       <default collection_type="paired">
-          <element name="forward" location="https://raw.githubusercontent.com/galaxyproject/galaxy/dev/test-data/1.bed" />
-          <element name="reverse" location="https://raw.githubusercontent.com/galaxyproject/galaxy/dev/test-data/1.fasta" />
+          <!-- The start of test-data/1.bed and 1.fasta, as base64:// URIs so the defaults need no network. -->
+          <element name="forward" location="base64://Y2hyMQkxNDc5NjIxOTIJMTQ3OTYyNTgwCUNDRFM5ODkuMV9jZHNfMF8wX2NocjFfMTQ3OTYyMTkzX3IJMAktCg==" />
+          <element name="reverse" location="base64://PmhnMTcKZ3R0dGdjY2F0Y3R0dHRnY3RnY3RjdGFnZ2dhYXRjY2FnY2FnY3RndGNhY2NhdGd0YWFhY2FhZ2NjY2FnZ2N0YWdhY2NhRwo=" />
       </default>
     </param>
   </inputs>

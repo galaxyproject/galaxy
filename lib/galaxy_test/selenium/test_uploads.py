@@ -32,7 +32,10 @@ class TestUploads(SeleniumTestCase, UsesHistoryItemAssertions):
 
     @selenium_test
     def test_upload_pasted_url_content(self):
-        pasted_content = "https://raw.githubusercontent.com/galaxyproject/galaxy/dev/LICENSE.txt"
+        pasted_content = self.mock_http_server.get_url(
+            remote_url="https://raw.githubusercontent.com/galaxyproject/galaxy/dev/LICENSE.txt",
+            file_path="LICENSE.txt",
+        )
         self.perform_upload_of_pasted_content(pasted_content)
 
         self.history_panel_wait_for_hid_ok(1)

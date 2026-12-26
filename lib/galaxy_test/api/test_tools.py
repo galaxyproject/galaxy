@@ -16,7 +16,6 @@ from requests import get
 
 from galaxy.tool_util.verify.interactor import ValidToolTestDict
 from galaxy.util import galaxy_root_path
-from galaxy.util.unittest_utils import skip_if_github_down
 from galaxy_test.base import rules_test_data
 from galaxy_test.base.api_asserts import (
     assert_error_code_is,
@@ -280,13 +279,16 @@ class TestToolsApi(ApiTestCase, TestsTools):
         assert xref["value"] == "bwa"
 
     @skip_without_tool("test_data_source")
-    @skip_if_github_down
-    def test_data_source_ok_request(self):
+    def test_data_source_ok_request(self, mock_http_server):
         with self.dataset_populator.test_history() as history_id:
+            url = mock_http_server.get_url(
+                remote_url="https://raw.githubusercontent.com/galaxyproject/galaxy/dev/test-data/1.bed",
+                file_path="test-data/1.bed",
+            )
             payload = self.dataset_populator.run_tool_payload(
                 tool_id="test_data_source",
                 inputs={
-                    "URL": "https://raw.githubusercontent.com/galaxyproject/galaxy/dev/test-data/1.bed",
+                    "URL": url,
                     "URL_method": "get",
                     "data_type": "bed",
                 },
@@ -306,12 +308,16 @@ class TestToolsApi(ApiTestCase, TestsTools):
             assert output_details["file_ext"] == "bed"
 
     @skip_without_tool("test_data_source")
-    def test_data_source_sniff_fastqsanger(self):
+    def test_data_source_sniff_fastqsanger(self, mock_http_server):
         with self.dataset_populator.test_history() as history_id:
+            url = mock_http_server.get_url(
+                remote_url="https://raw.githubusercontent.com/galaxyproject/galaxy/dev/test-data/1.fastqsanger.gz",
+                file_path="test-data/1.fastqsanger.gz",
+            )
             payload = self.dataset_populator.run_tool_payload(
                 tool_id="test_data_source",
                 inputs={
-                    "URL": "https://raw.githubusercontent.com/galaxyproject/galaxy/dev/test-data/1.fastqsanger.gz",
+                    "URL": url,
                     "URL_method": "get",
                 },
                 history_id=history_id,
@@ -3243,9 +3249,8 @@ class TestToolsApi(ApiTestCase, TestsTools):
 
     @skip_without_tool("cat1")
     def test_run_deferred_dataset(self, history_id):
-        details = self.dataset_populator.create_deferred_hda(
-            history_id, "https://raw.githubusercontent.com/galaxyproject/galaxy/dev/test-data/1.bed", ext="bed"
-        )
+        url_1 = self.dataset_populator.base64_url_for_test_file("1.bed")
+        details = self.dataset_populator.create_deferred_hda(history_id, url_1, ext="bed")
         inputs = {
             "input1": dataset_to_param(details),
         }
@@ -3293,9 +3298,8 @@ class TestToolsApi(ApiTestCase, TestsTools):
 
     @skip_without_tool("metadata_bam")
     def test_run_deferred_dataset_with_metadata_options_filter(self, history_id):
-        details = self.dataset_populator.create_deferred_hda(
-            history_id, "https://raw.githubusercontent.com/galaxyproject/galaxy/dev/test-data/1.bam", ext="bam"
-        )
+        url_1 = self.dataset_populator.base64_url_for_test_file("1.bam")
+        details = self.dataset_populator.create_deferred_hda(history_id, url_1, ext="bam")
         inputs = {"input_bam": dataset_to_param(details), "ref_names": "chrM"}
         run_response = self.dataset_populator.run_tool(tool_id="metadata_bam", inputs=inputs, history_id=history_id)
         output = run_response["outputs"][0]
@@ -3308,9 +3312,8 @@ class TestToolsApi(ApiTestCase, TestsTools):
 
     @skip_without_tool("pileup")
     def test_metadata_validator_on_deferred_input(self, history_id):
-        deferred_bam_details = self.dataset_populator.create_deferred_hda(
-            history_id, "https://raw.githubusercontent.com/galaxyproject/galaxy/dev/test-data/1.bam", ext="bam"
-        )
+        url_1 = self.dataset_populator.base64_url_for_test_file("1.bam")
+        deferred_bam_details = self.dataset_populator.create_deferred_hda(history_id, url_1, ext="bam")
         fasta1_contents = open(self.get_filename("1.fasta")).read()
         fasta = self.dataset_populator.new_dataset(history_id, content=fasta1_contents)
         inputs = {"input1": dataset_to_param(deferred_bam_details), "reference": dataset_to_param(fasta)}
@@ -3434,10 +3437,11 @@ class TestToolsApi(ApiTestCase, TestsTools):
 
     @skip_without_tool("cat1")
     def test_run_deferred_mapping(self, history_id: str):
+        url_1 = self.dataset_populator.base64_url_for_test_file("4.bed")
         elements = [
             {
                 "src": "url",
-                "url": "https://raw.githubusercontent.com/galaxyproject/galaxy/dev/test-data/4.bed",
+                "url": url_1,
                 "info": "my cool bed",
                 "deferred": True,
                 "ext": "bed",
@@ -3474,10 +3478,11 @@ class TestToolsApi(ApiTestCase, TestsTools):
 
     @skip_without_tool("cat_list")
     def test_run_deferred_list_multi_data_reduction(self, history_id: str):
+        url_1 = self.dataset_populator.base64_url_for_test_file("4.bed")
         elements = [
             {
                 "src": "url",
-                "url": "https://raw.githubusercontent.com/galaxyproject/galaxy/dev/test-data/4.bed",
+                "url": url_1,
                 "info": "my cool bed",
                 "deferred": True,
                 "ext": "bed",

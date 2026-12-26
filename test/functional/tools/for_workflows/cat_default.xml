@@ -5,7 +5,8 @@ cat '$input1' > '$out_file1'
     ]]></command>
     <inputs>
         <param name="input1" type="data" label="Concatenate Dataset">
-            <default location="https://raw.githubusercontent.com/galaxyproject/galaxy/dev/test-data/1.bed" />
+            <!-- The first line of test-data/1.bed, as a base64:// URI so the default needs no network. -->
+            <default location="base64://Y2hyMQkxNDc5NjIxOTIJMTQ3OTYyNTgwCUNDRFM5ODkuMV9jZHNfMF8wX2NocjFfMTQ3OTYyMTkzX3IJMAktCg==" />
         </param>
     </inputs>
     <outputs>
@@ -13,7 +14,12 @@ cat '$input1' > '$out_file1'
     </outputs>
     <tests>
         <test>
-            <output name="out_file1" file="1.bed" />
+            <output name="out_file1">
+                <assert_contents>
+                    <has_n_lines n="1" />
+                    <has_text text="CCDS989.1_cds_0_0_chr1_147962193_r" />
+                </assert_contents>
+            </output>
         </test>
     </tests>
     <help>
