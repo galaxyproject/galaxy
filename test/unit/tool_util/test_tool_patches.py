@@ -3591,6 +3591,11 @@ def test_a_broken_file_blocks_for_any_later_collection(tmp_path: Path) -> None:
     second = write_collection(tmp_path / "second", {VERSION_REL: security_doc(QUOTE_LABEL)}, name="second")
     assert refusal(load_db(first, also_broken, second), tool, SHED_GUID) == withheld_line(VERSION_REL, VERSION_REL)
 
+    # so does one behind a readable compat file, which would keep the patch off the tool by itself
+    compat = write_collection(tmp_path / "compat", {VERSION_REL: compat_doc(QUOTE_LABEL)}, name="compat")
+    assert refusal(load_db(first, compat, second), tool, SHED_GUID) == withheld_line(VERSION_REL, VERSION_REL)
+    assert states_of(load_db(compat, second).apply_patches(tool, guid=SHED_GUID)) == ["applied"]
+
     # one that can't be read may hold a security patch
     broken_security = security_doc({**QUOTE_LABEL, "note": "x"})
     unreadable = write_collection(tmp_path / "unreadable", {VERSION_REL: broken_security}, name="unreadable")

@@ -505,7 +505,12 @@ class ToolPatchDatabase:
         scripts: _ScriptCheck,
     ) -> None:
         """Raise when the supplier's ``unreadable`` file keeps off the tool a security patch that a later collection
-        would apply to it, or a file there that can't be read and may hold one."""
+        would apply to it, or a file there that can't be read and may hold one.
+
+        Checks every later collection, not only the first with a file for the tool. That one may hold only compat
+        changes and, were ``unreadable`` gone, keep a security patch further down off the tool too. The tool is then
+        refused all the same, which is the safe direction, and the error names only ``unreadable``.
+        """
         for c in others:
             for state in self._apply_collection(c, key, changeset, current, scripts).states:
                 if state.kind == SECURITY and state.state == APPLIED:
