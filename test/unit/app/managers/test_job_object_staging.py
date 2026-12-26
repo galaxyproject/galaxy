@@ -9,6 +9,12 @@ from urllib.parse import (
 import pytest
 from sqlalchemy import event
 
+try:
+    from botocore.exceptions import ClientError
+except ImportError:
+    # The app package's tests run without the object store's optional dependencies: tests needing them skip.
+    ClientError = None  # type: ignore[assignment,unused-ignore,misc]
+
 from galaxy import exceptions
 from galaxy.managers.job_object_staging import (
     input_url,
@@ -22,6 +28,8 @@ from galaxy.model import (
     MetadataFile,
 )
 from galaxy.model.unittest_utils import GalaxyDataTestApp
+from galaxy.objectstore.s3_boto3 import S3ObjectStore as Boto3ObjectStore
+from galaxy.objectstore.unittest_utils import Config as StoreConfig
 
 GALAXY_URL = "https://galaxy.test"
 CONTENT = b"input content"
@@ -158,6 +166,63 @@ def test_input_missing_from_the_object_store_is_not_found(app, manager, redirect
     ):
         with pytest.raises(exceptions.ObjectNotFound):
             manager.staged_input(**_signed(app, job, "dataset", _dataset(hda).id, redirect=redirect), head=head)
+
+
+def _bad_signature(app, job, hda, other):
+    return {**_signed(app, job, "dataset", _dataset(hda).id), "object_id": _dataset(other).id}, _dataset(other).id
+
+
+def _expired(app, job, hda, other):
+    return _signed(app, job, "dataset", _dataset(hda).id, expires=int(time.time()) - 1), _dataset(hda).id
+
+
+def _job_not_active(app, job, hda, other):
+    request = _signed(app, job, "dataset", _dataset(hda).id)
+    job.state = Job.states.OK
+    app.model.session.commit()
+    return request, _dataset(hda).id
+
+
+def _not_an_input(app, job, hda, other):
+    return _signed(app, job, "dataset", _dataset(other).id), _dataset(other).id
+
+
+def _purged(app, job, hda, other):
+    _dataset(hda).purged = True
+    app.model.session.commit()
+    return _signed(app, job, "dataset", _dataset(hda).id), _dataset(hda).id
+
+
+def _missing_from_the_store(app, job, hda, other):
+    app.object_store.delete(_dataset(hda))
+    return _signed(app, job, "dataset", _dataset(hda).id), _dataset(hda).id
+
+
+@pytest.mark.parametrize(
+    "refused,reason",
+    [
+        (_bad_signature, "bad signature"),
+        (_expired, "expired"),
+        (_job_not_active, "not active"),
+        (_not_an_input, "not an input of this job"),
+        (_purged, "purged"),
+        (_missing_from_the_store, "not in the object store"),
+    ],
+)
+def test_refused_request_is_logged_with_its_reason_but_not_its_signature(app, manager, caplog, refused, reason):
+    # The API logs no refusal (all are below 500) and the runner drops the response body, so this is the only trace.
+    hda, other = _stored_hda(app), _stored_hda(app)
+    job = _running_job(app, hda)
+    request, object_id = refused(app, job, hda, other)
+    with caplog.at_level("WARNING", logger="galaxy.managers.job_object_staging"):
+        with pytest.raises(exceptions.MessageException):
+            manager.staged_input(**request)
+    (record,) = [r for r in caplog.records if r.name == "galaxy.managers.job_object_staging"]
+    assert record.levelname == "WARNING"
+    message = record.getMessage()
+    assert f"dataset {object_id} of job {job.id}" in message
+    assert reason in message
+    assert request["signature"] not in message
 
 
 def test_empty_input_is_served_empty(app, manager):
@@ -409,3 +474,134 @@ def test_extra_file_of_a_dataset_that_is_not_an_input_is_refused(app, manager):
     job = _running_job(app, hda)
     with pytest.raises(exceptions.ItemAccessibilityException):
         manager.staged_input(**_signed(app, job, "extra_file", _dataset(not_an_input).id, path="Sequences"))
+
+
+class _Bucket:
+    """The calls a boto3 store makes of its client, answered from objects in memory; streams fail to open."""
+
+    def __init__(self):
+        self.objects: dict[str, bytes] = {}
+
+    def head_object(self, Bucket, Key):
+        if Key not in self.objects:
+            raise ClientError({"Error": {"Code": "404"}}, "HeadObject")
+        return {"ContentLength": len(self.objects[Key])}
+
+    def get_object(self, **kwargs):
+        raise ClientError({"Error": {"Code": "503"}}, "GetObject")
+
+    def get_paginator(self, name):
+        objects = self.objects
+
+        class Paginator:
+            def paginate(self, Bucket, Prefix, StartAfter=""):
+                keys = sorted(k for k in objects if k.startswith(Prefix) and k > StartAfter)
+                return [{"Contents": [{"Key": k, "Size": len(objects[k])} for k in keys]}]
+
+        return Paginator()
+
+    def download_file(self, bucket, key, filename, **kwargs):
+        with open(filename, "wb") as f:
+            f.write(self.objects[key])
+
+    def put_object(self, Body, Bucket, Key):
+        self.objects[Key] = Body
+
+    def upload_file(self, source_file, bucket, key, **kwargs):
+        with open(source_file, "rb") as f:
+            self.objects[key] = f.read()
+
+
+class _UninitializedBoto3ObjectStore(Boto3ObjectStore):
+    def _initialize(self):
+        pass
+
+
+BOTO3_CONFIG = """
+type: boto3
+auth:
+  access_key: access_moo
+  secret_key: secret_cow
+bucket:
+  name: unique_bucket_name_all_lowercase
+"""
+
+
+@pytest.fixture
+def unstreamable_store():
+    """A caching store whose objects cannot be streamed, with none of them in its cache."""
+    # The app package's tests run without the object store's optional dependencies.
+    pytest.importorskip("boto3")
+    with StoreConfig(BOTO3_CONFIG, clazz=_UninitializedBoto3ObjectStore) as (_, store):
+        store._ensure_staging_path_writable()
+        store._client = _Bucket()
+        yield store
+
+
+def _extra_files_in_the_store(store, hda, files) -> str:
+    """Put ``files`` in the store as ``hda``'s extra files, none of them cached; where the cache would keep them."""
+    dataset = _dataset(hda)
+    for name, content in files.items():
+        store._client.objects[store.construct_path(dataset, **dataset.extra_file_object_store_path_kwargs(name))] = (
+            content
+        )
+    return store.get_filename(dataset, dir_only=True, extra_dir=dataset.extra_files_path_name, sync_cache=False)
+
+
+def _files_under(directory) -> list[str]:
+    return sorted(
+        os.path.relpath(os.path.join(root, f), directory) for root, _, files in os.walk(directory) for f in files
+    )
+
+
+def test_extra_file_that_cannot_be_streamed_is_served_from_its_whole_directory_pulled_into_the_cache(
+    app, unstreamable_store
+):
+    # A directory cached in part would look complete to its readers.
+    hda = _stored_hda(app)
+    cached_directory = _extra_files_in_the_store(unstreamable_store, hda, EXTRA_FILES)
+    job = _running_job(app, hda)
+    manager = JobObjectStagingManager(app.model.session, unstreamable_store, app.security)
+
+    staged = manager.staged_input(**_signed(app, job, "extra_file", _dataset(hda).id, path="Sequences"))
+
+    assert staged.path is not None
+    with open(staged.path, "rb") as f:
+        assert f.read() == EXTRA_FILES["Sequences"]
+    assert _files_under(cached_directory) == sorted(EXTRA_FILES)
+
+
+def test_extra_file_missing_from_a_directory_already_cached_in_part_is_pulled_alone(app, unstreamable_store):
+    # Galaxy's views of single extra files cache them one at a time, and a cached directory with any file in it is
+    # taken as complete.
+    hda = _stored_hda(app)
+    files = {**EXTRA_FILES, "not_requested.txt": b"left in the store"}
+    cached_directory = _extra_files_in_the_store(unstreamable_store, hda, files)
+    unstreamable_store.get_filename(_dataset(hda), **_dataset(hda).extra_file_object_store_path_kwargs("sub/deep.txt"))
+    job = _running_job(app, hda)
+    manager = JobObjectStagingManager(app.model.session, unstreamable_store, app.security)
+
+    staged = manager.staged_input(**_signed(app, job, "extra_file", _dataset(hda).id, path="Sequences"))
+
+    assert staged.path is not None
+    with open(staged.path, "rb") as f:
+        assert f.read() == EXTRA_FILES["Sequences"]
+    assert _files_under(cached_directory) == sorted(EXTRA_FILES)
+
+
+def test_cached_extra_file_is_served_without_pulling_its_directory(app, unstreamable_store):
+    # Each extra file is staged with its own request: resolving the whole directory each time adds up.
+    hda = _stored_hda(app)
+    _extra_files_in_the_store(unstreamable_store, hda, EXTRA_FILES)
+    path_kwargs = _dataset(hda).extra_file_object_store_path_kwargs("Sequences")
+    unstreamable_store.get_filename(_dataset(hda), **path_kwargs)
+    job = _running_job(app, hda)
+    manager = JobObjectStagingManager(app.model.session, unstreamable_store, app.security)
+
+    with mock.patch.object(unstreamable_store, "get_filename", wraps=unstreamable_store.get_filename) as get_filename:
+        staged = manager.staged_input(**_signed(app, job, "extra_file", _dataset(hda).id, path="Sequences"))
+
+    assert staged.path is not None
+    with open(staged.path, "rb") as f:
+        assert f.read() == EXTRA_FILES["Sequences"]
+    assert not [call for call in get_filename.call_args_list if call.kwargs.get("dir_only")]
