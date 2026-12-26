@@ -101,6 +101,7 @@ class GalaxyAppConfigurationAttributes:
     tour_config_dir: str
     enable_tool_generated_tours: bool
     admin_extensions_dir: str
+    admin_settings_file: str
     webhooks_dir: str
     job_working_directory: str
     template_cache_path: str
@@ -111,6 +112,9 @@ class GalaxyAppConfigurationAttributes:
     tool_search_index_dir: str
     tool_tag_mappings_file: str | None
     biotools_content_directory: str | None
+    tool_patch_paths: list[Any]
+    tool_patch_reproducibility: str
+    tool_patch_dependency_changes: bool
     biotools_use_api: bool
     biotools_service_cache_type: str
     biotools_service_cache_data_dir: str

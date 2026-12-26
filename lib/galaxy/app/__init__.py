@@ -50,6 +50,10 @@ from galaxy.files.templates import ConfiguredFileSourceTemplates
 from galaxy.job_metrics import JobMetrics
 from galaxy.jobs.manager import JobManager
 from galaxy.managers.admin_extensions import AdminExtensionsManager
+from galaxy.managers.admin_settings import (
+    AdminSettingsManager,
+    AdminSettingsStore,
+)
 from galaxy.managers.api_keys import ApiKeyManager
 from galaxy.managers.change_events import ChangeEventPublisher
 from galaxy.managers.citations import CitationsManager
@@ -188,6 +192,7 @@ from galaxy.tools.data import ToolDataTableManager
 from galaxy.tools.data_manager.manager import DataManagers
 from galaxy.tools.error_reports import ErrorReports
 from galaxy.tools.evaluation import ToolTemplatingException
+from galaxy.tools.patches import tool_patch_database_from_config
 from galaxy.tools.search import (
     CachedToolboxSearch,
     ToolBoxSearch,
@@ -448,6 +453,9 @@ class MinimalGalaxyApplication(BasicSharedApp, HaltableContainer, SentryClientMi
         # right TOOL_TAG_MAPPING.
         configure_tool_tag_mapping(self.config.tool_tag_mappings_file)
 
+        # Loaded once: tool patch collection changes need a restart.
+        self.tool_patches = tool_patch_database_from_config(self.config)
+
         # Initialize tool source store if configured
         self._init_tool_source_store()
 
@@ -459,6 +467,9 @@ class MinimalGalaxyApplication(BasicSharedApp, HaltableContainer, SentryClientMi
             self._toolbox = self._create_cached_toolbox()
         else:
             self._toolbox = tools.ToolBox(self.config.tool_configs, self.config.tool_path, self)
+
+        if self.tool_patches is not None:
+            log.info("%s (parsed at startup; stored sources keep their recorded state)", self.tool_patches.summary())
 
         # Initialize container finder and toolbox search (requires toolbox)
         self._init_container_finder()
@@ -1139,6 +1150,8 @@ class UniverseApplication(StructuredApp, GalaxyManagerApplication, InstallationT
         # Webhooks registry
         self.webhooks_registry = self._register_singleton(WebhooksRegistry, WebhooksRegistry(self.config.webhooks_dir))
         self._register_singleton(AdminExtensionsManager)
+        self._register_singleton(AdminSettingsStore)
+        self._register_singleton(AdminSettingsManager)
         # Heartbeat for thread profiling
         self.heartbeat = None
         self.auth_manager = self._register_singleton(auth.AuthManager, auth.AuthManager(self.config))

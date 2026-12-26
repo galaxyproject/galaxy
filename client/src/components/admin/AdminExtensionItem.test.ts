@@ -13,7 +13,10 @@ const EXTENSIONS: AdminExtension[] = [
     {
         id: "anvil",
         section: "AnVIL",
-        items: [{ id: "monitor", type: "link", title: "Cluster Monitor", url: "/monitor", target: "iframe" }],
+        items: [
+            { id: "monitor", type: "link", title: "Cluster Monitor", url: "/monitor", target: "iframe" },
+            { id: "batch", type: "settings", title: "GCP Batch", provider: "galaxy.example:ADMIN_SETTINGS" },
+        ],
     },
 ];
 
@@ -33,7 +36,13 @@ function mountItem(state: StoreState, extensionId = "anvil", itemId = "monitor")
         global: localVue,
         pinia,
         props: { extensionId, itemId },
-        stubs: { CenterFrame: { props: ["id", "src"], template: "<iframe :id='id' :src='src' />" } },
+        stubs: {
+            CenterFrame: { props: ["id", "src"], template: "<iframe :id='id' :src='src' />" },
+            AdminExtensionSettings: {
+                props: ["extensionId", "itemId"],
+                template: "<div class='settings-stub'>{{ extensionId }}/{{ itemId }}</div>",
+            },
+        },
     });
 }
 
@@ -41,6 +50,12 @@ describe("AdminExtensionItem", () => {
     it("shows a loading message until extensions are loaded", () => {
         const wrapper = mountItem({ loaded: false });
         expect(wrapper.text()).toContain("Loading admin extension");
+        expect(wrapper.find("iframe").exists()).toBe(false);
+    });
+
+    it("shows the settings form for a settings item instead of a frame", () => {
+        const wrapper = mountItem({ extensions: EXTENSIONS, loaded: true }, "anvil", "batch");
+        expect(wrapper.find(".settings-stub").text()).toBe("anvil/batch");
         expect(wrapper.find("iframe").exists()).toBe(false);
     });
 
