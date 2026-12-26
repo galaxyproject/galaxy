@@ -1,5 +1,7 @@
 """Unit tests for context.py - GalaxySeleniumContextImpl outside the test framework."""
 
+import os
+import zipfile
 from unittest.mock import Mock
 
 import pytest
@@ -10,6 +12,8 @@ from galaxy.selenium import (
 )
 from galaxy.selenium.context import GalaxySeleniumContextImpl
 from galaxy.selenium.navigates_galaxy import WAIT_TYPES
+from galaxy.selenium.stories import Story
+from .browserless import BrowserlessContext
 from .util import skip_unless_playwright_browser_cached
 
 CONFIG = {"driver": {"backend_type": "playwright", "headless": True}, "timeout_multiplier": 3}
@@ -62,3 +66,29 @@ def test_build_url_with_a_leading_slash_keeps_the_prefix(monkeypatch):
     context = context_without_browser(monkeypatch, local_galaxy_url="https://example.org/galaxy")
     assert context.build_url("/workflows/list") == "https://example.org/galaxy/workflows/list"
     assert context.build_url("/") == "https://example.org/galaxy/"
+
+
+def test_screenshots_are_saved_by_label_without_a_story(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    context = BrowserlessContext()
+
+    assert context.screenshot("upload") == "upload.png"
+    assert os.listdir(tmp_path) == ["upload.png"]
+
+
+def test_assigned_story_collects_screenshots_in_its_directory(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    story_dir = tmp_path / "story"
+    story_dir.mkdir()
+    context = BrowserlessContext()
+    context.story = Story("T", "", str(story_dir))
+
+    assert context.screenshot("upload", "The upload button") == str(story_dir / "000_upload.png")
+    assert context.screenshot("done") == str(story_dir / "001_done.png")
+    # The usual label-named copy is still written outside the story.
+    assert (tmp_path / "upload.png").read_bytes() == (story_dir / "000_upload.png").read_bytes()
+    assert (tmp_path / "done.png").exists()
+
+    context.story.finalize()
+    with zipfile.ZipFile(f"{story_dir}.zip") as archive:
+        assert {"000_upload.png", "001_done.png"} <= set(archive.namelist())
