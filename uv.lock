@@ -3314,6 +3314,7 @@ driver = [
 ]
 test = [
     { name = "pytest" },
+    { name = "pytest-mock" },
 ]
 
 [package.metadata]
@@ -3327,6 +3328,7 @@ requires-dist = [
     { name = "gxformat2", specifier = ">=0.30.0" },
     { name = "pytest" },
     { name = "pytest", marker = "extra == 'test'" },
+    { name = "pytest-mock", marker = "extra == 'test'" },
     { name = "pyyaml" },
     { name = "requests" },
     { name = "selenium", specifier = "!=4.11.0,!=4.11.1,!=4.11.2" },
