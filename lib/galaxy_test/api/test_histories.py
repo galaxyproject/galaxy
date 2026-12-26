@@ -635,8 +635,13 @@ class TestHistoriesApi(ApiTestCase, BaseHistories):
                 create_response = self._post("histories", data=dict(name=name, **unannotated), json=as_json)
                 self._assert_status_code_is(create_response, 200)
                 assert self._show(create_response.json()["id"])["annotation"] is None
-        too_long = dict(name="Too long", annotation="a" * (MAX_ANNOTATION_SIZE + 1))
-        self._assert_status_code_is(self._post("histories", data=too_long), 400)
+        for as_json in [True, False]:
+            for refused in ["a" * (MAX_ANNOTATION_SIZE + 1), "Liver\x00"]:
+                name = f"Refused_{uuid4()}"
+                create_response = self._post("histories", data=dict(name=name, annotation=refused), json=as_json)
+                self._assert_status_code_is(create_response, 400)
+                # A refused annotation leaves no history behind.
+                assert name not in [history["name"] for history in self._get("histories").json()]
 
     def test_import_history_refuses_annotation(self):
         # The history an import fills isn't the one created for `name`, so neither could carry the annotation.
