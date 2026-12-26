@@ -1358,7 +1358,8 @@ class AbstractToolBox(ManagesIntegratedToolPanelMixin):
         self._refused_paths.add(path)
 
         def from_path(tool: "Tool") -> bool:
-            return tool.config_file is not None and os.path.realpath(tool.config_file) == path
+            # A tool resolves its path when it loads. Resolving every tool's again here is slow with many tools.
+            return tool.config_file == path
 
         for tool_id, versions in list(self._tool_versions_by_id.items()):
             kept = {version: tool for version, tool in versions.items() if not from_path(tool)}
@@ -1392,9 +1393,7 @@ class AbstractToolBox(ManagesIntegratedToolPanelMixin):
     def adopt_data_manager_tools(self, data_manager_tools: Dict[str, "Tool"]) -> None:
         """Take over a previous toolbox's data manager tools, except those this toolbox refused to load."""
         self.data_manager_tools = {
-            tool_id: tool
-            for tool_id, tool in data_manager_tools.items()
-            if tool.config_file is None or os.path.realpath(tool.config_file) not in self._refused_paths
+            tool_id: tool for tool_id, tool in data_manager_tools.items() if tool.config_file not in self._refused_paths
         }
 
     def remove_tool_by_id(self, tool_id, remove_from_panel=True):

@@ -128,10 +128,17 @@ class ToolCache:
         """Forget the tool loaded from ``config_filename``, so that it can't be recovered either."""
         path = os.path.realpath(config_filename)
         with self._lock:
-            for cached in (self._tools_by_path, self._removed_tools_by_path, self._hash_by_tool_paths):
-                for name in [name for name in cached if os.path.realpath(name) == path]:
-                    del cached[name]
-            for tool_id in [i for i, name in self._tool_paths_by_id.items() if os.path.realpath(name) == path]:
+            names = {
+                name
+                for cached in (self._tools_by_path, self._removed_tools_by_path)
+                for name, tool in cached.items()
+                if name == str(config_filename) or tool.config_file == path
+            }
+            for name in names:
+                self._tools_by_path.pop(name, None)
+                self._removed_tools_by_path.pop(name, None)
+                self._hash_by_tool_paths.pop(name, None)
+            for tool_id in [i for i, name in self._tool_paths_by_id.items() if str(name) in names]:
                 del self._tool_paths_by_id[tool_id]
                 self._new_tool_ids.discard(tool_id)
 

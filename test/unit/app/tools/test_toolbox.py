@@ -26,6 +26,7 @@ from galaxy.managers.tools import DynamicToolManager
 from galaxy.tool_util.patches import (
     load_tool_patch_database,
     patches_as_dicts,
+    UnreadableToolPatchError,
 )
 from galaxy.tool_util.unittest_utils import mock_trans
 from galaxy.tool_util.unittest_utils.sample_data import (
@@ -488,6 +489,32 @@ class TestToolBox(BaseToolBoxTestCase):
         assert old_toolbox.reload_tool_by_id("refused")[1] == "error"
         assert old_toolbox.data_manager_tools == {"kept": tools["kept"]}
         assert "tool_refused" not in old_toolbox._tool_panel
+
+    def test_refusing_a_file_drops_a_copy_loaded_through_a_link_without_resolving_other_tools(self):
+        tool_dir = Path(self.test_directory).resolve()
+        (tool_dir / "release").mkdir()
+        for tool_id in ("refused", "kept"):
+            (tool_dir / "release" / f"{tool_id}.xml").write_text(PATCHED_TOOL_TEMPLATE.format(id=tool_id))
+        linked = tool_dir / "current"
+        linked.symlink_to(tool_dir / "release")
+        self._add_config(f'<toolbox tool_path="{linked}"><tool file="refused.xml" /><tool file="kept.xml" /></toolbox>')
+        assert self.toolbox.get_tool("refused") is not None
+        assert self.app.tool_cache.get_tool(linked / "refused.xml") is not None
+
+        patch = security_patch([{"future_op": {"path": "command"}}], "unusual_inputs", PATCH_DOC)
+        broken = write_collection(tool_dir / "broken", {"_local/refused/1.0.yml": patch})
+        self.app.tool_patches = load_tool_patch_database([str(broken)])
+        with mock.patch("os.path.realpath", wraps=os.path.realpath) as realpath:
+            with pytest.raises(UnreadableToolPatchError):
+                self.toolbox.load_tool(tool_dir / "release" / "refused.xml")
+
+        assert self.toolbox.get_tool("refused") is None
+        assert self.app.tool_cache.get_tool(linked / "refused.xml") is None
+        assert self.app.tool_cache.get_tool_by_id("refused") is None
+        assert self.toolbox.get_tool("kept") is not None
+        assert self.app.tool_cache.get_tool(linked / "kept.xml") is not None
+        # a server has thousands of other tools, and each refusal would resolve them all
+        assert not [call for call in realpath.call_args_list if str(call.args[0]).endswith("kept.xml")]
 
     def test_tool_loaded_for_its_config_entry_is_not_registered(self):
         self._patch_shed_v1(op={"future_op": {"path": "command"}})
