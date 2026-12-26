@@ -2136,6 +2136,11 @@ class BaseDatasetPopulator(BasePopulator):
         api_asserts.assert_status_code_is_ok(response)
         return response.json()
 
+    def get_tool_execution(self, tool_execution_id: str) -> dict[str, Any]:
+        response = self._get(f"tool_executions/{tool_execution_id}")
+        api_asserts.assert_status_code_is_ok(response)
+        return response.json()
+
     def get_history_tool_requests(self, history_id: str) -> list[dict[str, Any]]:
         response = self._get(f"histories/{history_id}/tool_requests")
         api_asserts.assert_status_code_is_ok(response)

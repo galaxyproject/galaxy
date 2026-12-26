@@ -41,7 +41,7 @@ def test_path_parameters_are_required(entry):
     [
         {"history_id": "1a"},
         {"history_id": "1a", "seed_src": "hda", "seed_id": "2b"},
-        {"history_id": "1a", "seed_src": "tool_request", "seed_id": "2b"},
+        {"history_id": "1a", "seed_src": "tool_execution", "seed_id": "2b"},
     ],
 )
 def test_history_graph_accepts(parameters):

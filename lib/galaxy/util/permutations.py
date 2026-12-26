@@ -7,7 +7,6 @@ Maybe this doesn't make sense and maybe much of this stuff could be replaced
 with itertools product and permutations. These are open questions.
 """
 
-import copy
 from typing import (
     Any,
 )
@@ -96,21 +95,28 @@ def __extend_with_multiplied_combos(input_combos, multi_inputs, nested):
 
 
 def __copy_and_extend_inputs(inputs, key, value, nested):
-    # can't deepcopy dicts with our models for reason I don't understand,
-    # test_map_over_two_collections_unlinked breaks if I try to combine these two branches of the if
     new_inputs = state_copy(inputs, nested)
     state_set_value(new_inputs, key, value, nested)
     return new_inputs
 
 
 def state_copy(inputs, nested):
-    # can't deepcopy dicts with our models for reason I don't understand,
-    # test_map_over_two_collections_unlinked breaks if I try to combine these two branches of the if
     if nested:
-        state_dict_copy = copy.deepcopy(inputs)
+        state_dict_copy = _copy_containers(inputs)
     else:
         state_dict_copy = dict(inputs)
     return state_dict_copy
+
+
+def _copy_containers(value: Any) -> Any:
+    result: Any
+    if isinstance(value, dict):
+        result = {key: _copy_containers(item) for key, item in value.items()}
+    elif isinstance(value, list):
+        result = [_copy_containers(item) for item in value]
+    else:
+        result = value
+    return result
 
 
 def state_set_value(state_dict: dict, key: str, value: Any, nested: bool) -> None:

@@ -59,7 +59,7 @@ class TestHistoryGraphBuilder(BaseTestCase, CreatesCollectionsMixin):
         )
 
     def _encode(self, prefix, db_id):
-        src = {"d": "hda", "c": "hdca", "r": "tool_request"}[prefix]
+        src = {"d": "hda", "c": "hdca", "r": "tool_execution"}[prefix]
         return NodeRef(src=src, id=self.app.security.encode_id(db_id))
 
     def _create_history(self):
@@ -85,40 +85,35 @@ class TestHistoryGraphBuilder(BaseTestCase, CreatesCollectionsMixin):
         session.flush()
         return ts
 
-    def _create_tool_request(self, history, request_data=None, state="submitted"):
+    def _create_tool_execution(self, history, tool_state_validated=True):
         ts = self._create_tool_source()
-        tr = model.ToolRequest()
-        tr.tool_source_id = ts.id
-        tr.history_id = history.id
-        tr.request = request_data or {}
-        tr.state = state
+        execution = model.ToolExecution()
+        execution.tool_source_id = ts.id
+        execution.history_id = history.id
+        execution.tool_state = {}
+        execution.tool_state_validated = tool_state_validated
         session = self.trans.sa_session
-        session.add(tr)
+        session.add(execution)
         session.flush()
-        return tr
+        return execution
 
-    def _create_job(self, tool_request=None, tool_id="test_tool", tool_version="1.0"):
+    def _create_job(self, tool_execution=None, tool_id="test_tool", tool_version="1.0"):
         job = model.Job()
         job.tool_id = tool_id
         job.tool_version = tool_version
-        if tool_request:
-            job.tool_request_id = tool_request.id
+        if tool_execution:
+            job.tool_execution_id = tool_execution.id
         session = self.trans.sa_session
         session.add(job)
         session.flush()
         return job
 
     def _append_payload_input(self, job, ref):
-        if job.tool_request_id is None:
-            return
-        tr = self.trans.sa_session.get(model.ToolRequest, job.tool_request_id)
-        if tr is None:
-            return
-        payload = dict(tr.request) if isinstance(tr.request, dict) else {}
-        inputs = list(payload.get("inputs", []))
-        inputs.append(ref)
-        payload["inputs"] = inputs
-        tr.request = payload
+        if job.tool_execution_id is not None:
+            execution = self.trans.sa_session.get(model.ToolExecution, job.tool_execution_id)
+            payload = dict(execution.tool_state or {})
+            payload["inputs"] = [*payload.get("inputs", []), ref]
+            execution.tool_state = payload
 
     def _link_job_input_hda(self, job, hda, name="input"):
         assoc = model.JobToInputDatasetAssociation(name=name, dataset=hda)
@@ -160,23 +155,13 @@ class TestHistoryGraphBuilder(BaseTestCase, CreatesCollectionsMixin):
         session.flush()
         return assoc
 
-    def _link_implicit_collection(self, tool_request, hdca, output_name="output"):
-        assoc = model.ToolRequestImplicitCollectionAssociation()
-        assoc.tool_request_id = tool_request.id
-        assoc.dataset_collection_id = hdca.id
-        assoc.output_name = output_name
-        session = self.trans.sa_session
-        session.add(assoc)
-        session.flush()
-        return assoc
-
     def _build_linear_chain(self, history, length=3):
-        """Build A -> tr1 -> B -> tr2 -> C -> ... Returns list of (hda, tool_request) pairs."""
+        """Build A -> tr1 -> B -> tr2 -> C -> ... Returns list of (hda, tool execution) pairs."""
         chain = []
         prev_hda = self._create_hda(history, name="input_0", extension="fastq")
         for i in range(length):
-            tr = self._create_tool_request(history)
-            job = self._create_job(tool_request=tr, tool_id=f"tool_{i}")
+            tr = self._create_tool_execution(history)
+            job = self._create_job(tool_execution=tr, tool_id=f"tool_{i}")
             self._link_job_input_hda(job, prev_hda)
             next_hda = self._create_hda(history, name=f"output_{i}", extension="bam")
             self._link_job_output_hda(job, next_hda)
@@ -210,18 +195,18 @@ class TestHistoryGraphBuilder(BaseTestCase, CreatesCollectionsMixin):
         history, _ = self._create_history()
         input_hda = self._create_hda(history, name="input.fastq", extension="fastq")
         output_hda = self._create_hda(history, name="output.bam", extension="bam")
-        tr = self._create_tool_request(history)
-        job = self._create_job(tool_request=tr, tool_id="bwa_mem")
+        tr = self._create_tool_execution(history)
+        job = self._create_job(tool_execution=tr, tool_id="bwa_mem")
         self._link_job_input_hda(job, input_hda)
         self._link_job_output_hda(job, output_hda)
 
         graph = self._build_graph(history)
 
-        assert len(graph.nodes) == 3  # input + output + tool_request
+        assert len(graph.nodes) == 3  # input + output + tool execution
         assert len(graph.edges) == 2  # dataset_input + dataset_output
 
         types = {n.src for n in graph.nodes}
-        assert types == {"hda", "tool_request"}
+        assert types == {"hda", "tool_execution"}
 
         edge_types = {e.type for e in graph.edges}
         assert edge_types == {"dataset_input", "dataset_output"}
@@ -232,16 +217,16 @@ class TestHistoryGraphBuilder(BaseTestCase, CreatesCollectionsMixin):
         # Branch 1
         hda1 = self._create_hda(history, name="input1")
         out1 = self._create_hda(history, name="output1")
-        tr1 = self._create_tool_request(history)
-        job1 = self._create_job(tool_request=tr1, tool_id="tool1")
+        tr1 = self._create_tool_execution(history)
+        job1 = self._create_job(tool_execution=tr1, tool_id="tool1")
         self._link_job_input_hda(job1, hda1)
         self._link_job_output_hda(job1, out1)
 
         # Branch 2 (disconnected)
         hda2 = self._create_hda(history, name="input2")
         out2 = self._create_hda(history, name="output2")
-        tr2 = self._create_tool_request(history)
-        job2 = self._create_job(tool_request=tr2, tool_id="tool2")
+        tr2 = self._create_tool_execution(history)
+        job2 = self._create_job(tool_execution=tr2, tool_id="tool2")
         self._link_job_input_hda(job2, hda2)
         self._link_job_output_hda(job2, out2)
 
@@ -249,17 +234,17 @@ class TestHistoryGraphBuilder(BaseTestCase, CreatesCollectionsMixin):
         self._create_hda(history, name="standalone")
 
         graph = self._build_graph(history)
-        assert len(graph.nodes) == 7  # 5 datasets + 2 tool_requests
+        assert len(graph.nodes) == 7  # 5 datasets + 2 tool executions
         assert len(graph.edges) == 4
 
     def test_data_fetch_excluded(self):
-        """__DATA_FETCH__ tool_requests are excluded."""
+        """__DATA_FETCH__ tool executions are excluded."""
         history, _ = self._create_history()
-        tr = self._create_tool_request(history)
-        self._create_job(tool_request=tr, tool_id="__DATA_FETCH__")
+        tr = self._create_tool_execution(history)
+        self._create_job(tool_execution=tr, tool_id="__DATA_FETCH__")
 
         graph = self._build_graph(history)
-        tr_nodes = [n for n in graph.nodes if n.src == "tool_request"]
+        tr_nodes = [n for n in graph.nodes if n.src == "tool_execution"]
         assert len(tr_nodes) == 0
 
     def test_collection_node(self):
@@ -271,8 +256,8 @@ class TestHistoryGraphBuilder(BaseTestCase, CreatesCollectionsMixin):
         hdca = self.collection_manager.create(
             self.trans, history, "test list", "list", element_identifiers=element_identifiers
         )
-        tr = self._create_tool_request(history)
-        job = self._create_job(tool_request=tr, tool_id="list_tool")
+        tr = self._create_tool_execution(history)
+        job = self._create_job(tool_execution=tr, tool_id="list_tool")
         self._link_job_input_hdca(job, hdca)
 
         graph = self._build_graph(history)
@@ -289,8 +274,8 @@ class TestHistoryGraphBuilder(BaseTestCase, CreatesCollectionsMixin):
         hdca = self.collection_manager.create(
             self.trans, history, "direct out", "list", element_identifiers=element_identifiers
         )
-        tr = self._create_tool_request(history)
-        job = self._create_job(tool_request=tr, tool_id="tool")
+        tr = self._create_tool_execution(history)
+        job = self._create_job(tool_execution=tr, tool_id="tool")
         self._link_job_input_hda(job, input_hda)
         self._link_job_output_hdca(job, hdca)
         job.state = "error"
@@ -314,13 +299,13 @@ class TestHistoryGraphBuilder(BaseTestCase, CreatesCollectionsMixin):
             self.trans, history, "implicit out", "list", element_identifiers=element_identifiers
         )
 
-        tr = self._create_tool_request(history)
+        tr = self._create_tool_execution(history)
         icj = model.ImplicitCollectionJobs(populated_state="ok")
         self.trans.sa_session.add(icj)
         self.trans.sa_session.flush()
 
         for idx, state in enumerate(["ok", "error", "paused"]):
-            job = self._create_job(tool_request=tr, tool_id=f"tool_{idx}")
+            job = self._create_job(tool_execution=tr, tool_id=f"tool_{idx}")
             self._link_job_input_hda(job, input_hda)
             self._link_job_output_hdca(job, hdca)
             job.state = state
@@ -350,8 +335,8 @@ class TestHistoryGraphBuilder(BaseTestCase, CreatesCollectionsMixin):
             self.trans, history, "input list", "list", element_identifiers=element_identifiers
         )
         output_hda = self._create_hda(history, name="output")
-        tr = self._create_tool_request(history)
-        job = self._create_job(tool_request=tr, tool_id="element_tool")
+        tr = self._create_tool_execution(history)
+        job = self._create_job(tool_execution=tr, tool_id="element_tool")
         self._link_job_input_hda(job, hda1)  # Element but also top-level
         self._link_job_output_hda(job, output_hda)
 
@@ -367,9 +352,9 @@ class TestHistoryGraphBuilder(BaseTestCase, CreatesCollectionsMixin):
         history, _ = self._create_history()
         input_hda = self._create_hda(history, name="input")
         output_hda = self._create_hda(history, name="output")
-        tr = self._create_tool_request(history)
-        job1 = self._create_job(tool_request=tr, tool_id="tool")
-        job2 = self._create_job(tool_request=tr, tool_id="tool")
+        tr = self._create_tool_execution(history)
+        job1 = self._create_job(tool_execution=tr, tool_id="tool")
+        job2 = self._create_job(tool_execution=tr, tool_id="tool")
         self._link_job_input_hda(job1, input_hda)
         self._link_job_input_hda(job2, input_hda)
         self._link_job_output_hda(job1, output_hda)
@@ -383,8 +368,8 @@ class TestHistoryGraphBuilder(BaseTestCase, CreatesCollectionsMixin):
         """Dataset nodes contain name, hid, and extension."""
         history, _ = self._create_history()
         hda = self._create_hda(history, name="test.fastq", extension="fastq")
-        tr = self._create_tool_request(history)
-        job = self._create_job(tool_request=tr, tool_id="tool")
+        tr = self._create_tool_execution(history)
+        job = self._create_job(tool_execution=tr, tool_id="tool")
         self._link_job_output_hda(job, hda)
 
         graph = self._build_graph(history)
@@ -424,8 +409,8 @@ class TestHistoryGraphBuilder(BaseTestCase, CreatesCollectionsMixin):
             self.trans, history, "input list", "list", element_identifiers=element_identifiers
         )
         output_hda = self._create_hda(history, name="output")
-        tr = self._create_tool_request(history)
-        job = self._create_job(tool_request=tr, tool_id="tool")
+        tr = self._create_tool_execution(history)
+        job = self._create_job(tool_execution=tr, tool_id="tool")
         self._link_job_input_hda(job, input_hda)
         self._link_job_input_hdca(job, input_hdca)
         self._link_job_output_hda(job, output_hda)
@@ -511,8 +496,8 @@ class TestHistoryGraphBuilder(BaseTestCase, CreatesCollectionsMixin):
             self.trans, history, "input list", "list", element_identifiers=element_identifiers
         )
         output_hda = self._create_hda(history, name="mapped_output")
-        tr = self._create_tool_request(history)
-        job = self._create_job(tool_request=tr, tool_id="map_tool")
+        tr = self._create_tool_execution(history)
+        job = self._create_job(tool_execution=tr, tool_id="map_tool")
         self._link_job_input_hda(job, el1, name="input")
         self._link_job_input_hda(job, el2, name="input")
         self._link_job_output_hda(job, output_hda)
@@ -533,8 +518,8 @@ class TestHistoryGraphBuilder(BaseTestCase, CreatesCollectionsMixin):
         input_hda = self._create_hda(history, name="input")
         out_el1 = self._create_hda(history, name="out_el1")
         out_el2 = self._create_hda(history, name="out_el2")
-        tr = self._create_tool_request(history)
-        job = self._create_job(tool_request=tr, tool_id="map_tool")
+        tr = self._create_tool_execution(history)
+        job = self._create_job(tool_execution=tr, tool_id="map_tool")
         self._link_job_input_hda(job, input_hda)
         self._link_job_output_hda(job, out_el1)
         self._link_job_output_hda(job, out_el2)
@@ -564,8 +549,8 @@ class TestHistoryGraphBuilder(BaseTestCase, CreatesCollectionsMixin):
         output_hda = self._create_hda(history, name="output")
         self.trans.sa_session.flush()
 
-        tr = self._create_tool_request(history)
-        job = self._create_job(tool_request=tr, tool_id="copy_tool")
+        tr = self._create_tool_execution(history)
+        job = self._create_job(tool_execution=tr, tool_id="copy_tool")
         self._link_job_input_hda(job, execution_hda)
         self._link_job_output_hda(job, output_hda)
 
@@ -584,8 +569,8 @@ class TestHistoryGraphBuilder(BaseTestCase, CreatesCollectionsMixin):
         self.trans.sa_session.flush()
         output_hda = self._create_hda(history, name="output")
 
-        tr = self._create_tool_request(history)
-        job = self._create_job(tool_request=tr, tool_id="tool")
+        tr = self._create_tool_execution(history)
+        job = self._create_job(tool_execution=tr, tool_id="tool")
         self._link_job_input_hda(job, hidden_hda)
         self._link_job_output_hda(job, output_hda)
 
@@ -595,29 +580,29 @@ class TestHistoryGraphBuilder(BaseTestCase, CreatesCollectionsMixin):
         node_ids = {n.ref for n in graph.nodes}
         assert hidden_enc in node_ids
 
-    def test_closure_completes_tool_requests_at_seed_boundary(self):
-        """Closure rule: a tool_request whose other side falls outside
+    def test_closure_completes_tool_executions_at_seed_boundary(self):
+        """Closure rule: a tool execution whose other side falls outside
         the seed window is still structurally complete in the response.
 
-        Old behavior: tool_request kept, but its boundary item omitted —
+        Old behavior: tool execution kept, but its boundary item omitted —
         the visualization showed a half-connected execution node.
         New behavior (closure rule, locked 2026-04-09): the boundary
         item is pulled in by Stage 5 closure expansion so the
-        tool_request always has all its top-level inputs and outputs.
+        tool execution always has all its top-level inputs and outputs.
         """
         history, _ = self._create_history()
         input_hda = self._create_hda(history, name="input")
         output_hda = self._create_hda(history, name="output")
-        tr = self._create_tool_request(history)
-        job = self._create_job(tool_request=tr, tool_id="tool")
+        tr = self._create_tool_execution(history)
+        job = self._create_job(tool_execution=tr, tool_id="tool")
         self._link_job_input_hda(job, input_hda)
         self._link_job_output_hda(job, output_hda)
 
         # Use limit=1 — seed window holds only one item.  Closure must
-        # pull in the other side so the tool_request is complete.
+        # pull in the other side so the tool execution is complete.
         graph = self._build_graph(history, limit=1)
 
-        tr_nodes = [n for n in graph.nodes if n.src == "tool_request"]
+        tr_nodes = [n for n in graph.nodes if n.src == "tool_execution"]
         assert len(tr_nodes) == 1
         assert graph.truncated.item_count_capped is True
 
@@ -625,12 +610,12 @@ class TestHistoryGraphBuilder(BaseTestCase, CreatesCollectionsMixin):
         assert self._encode("d", input_hda.id) in node_ids
         assert self._encode("d", output_hda.id) in node_ids
 
-        # The tool_request has BOTH input and output edges.
+        # The tool execution has BOTH input and output edges.
         tr_enc = self._encode("r", tr.id)
         in_edges = [e for e in graph.edges if e.target == tr_enc and e.type == "dataset_input"]
         out_edges = [e for e in graph.edges if e.source == tr_enc and e.type == "dataset_output"]
-        assert len(in_edges) == 1, "tool_request must have its top-level input edge after closure"
-        assert len(out_edges) == 1, "tool_request must have its top-level output edge after closure"
+        assert len(in_edges) == 1, "tool execution must have its top-level input edge after closure"
+        assert len(out_edges) == 1, "tool execution must have its top-level output edge after closure"
 
     def test_deleted_items_with_include_deleted(self):
         """Deleted items appear when include_deleted=True."""
@@ -655,7 +640,7 @@ class TestHistoryGraphBuilder(BaseTestCase, CreatesCollectionsMixin):
         """Expanding limit is generally additive for standalone datasets.
 
         Note: collapse rules (map-over, representability) mean this is not
-        a hard invariant — adding items to scope can change which tool_requests
+        a hard invariant — adding items to scope can change which tool executions
         are representable. This test covers the simple case.
         """
         history, _ = self._create_history()
@@ -689,8 +674,8 @@ class TestHistoryGraphBuilder(BaseTestCase, CreatesCollectionsMixin):
             self.trans, history, "zipped pairs", "paired", element_identifiers=element_identifiers
         )
 
-        tr = self._create_tool_request(history)
-        job = self._create_job(tool_request=tr, tool_id="__ZIP_COLLECTION__")
+        tr = self._create_tool_execution(history)
+        job = self._create_job(tool_execution=tr, tool_id="__ZIP_COLLECTION__")
         self._link_job_input_hda(job, fwd, name="forward")
         self._link_job_input_hda(job, rev, name="reverse")
         self._link_job_output_hdca(job, output_hdca)
@@ -733,8 +718,8 @@ class TestHistoryGraphBuilder(BaseTestCase, CreatesCollectionsMixin):
         out1 = self._create_hda(history, name="unzipped_1")
         out2 = self._create_hda(history, name="unzipped_2")
 
-        tr = self._create_tool_request(history)
-        job = self._create_job(tool_request=tr, tool_id="__UNZIP_COLLECTION__")
+        tr = self._create_tool_execution(history)
+        job = self._create_job(tool_execution=tr, tool_id="__UNZIP_COLLECTION__")
         self._link_job_input_hdca(job, input_hdca)
         self._link_job_output_hda(job, out1, name="forward")
         self._link_job_output_hda(job, out2, name="reverse")
@@ -785,8 +770,8 @@ class TestHistoryGraphBuilder(BaseTestCase, CreatesCollectionsMixin):
         out2 = self.hda_manager.create(name="out2", history=history, dataset=ds2)
         self.trans.sa_session.flush()
 
-        tr = self._create_tool_request(history)
-        job = self._create_job(tool_request=tr, tool_id="__UNZIP_COLLECTION__")
+        tr = self._create_tool_execution(history)
+        job = self._create_job(tool_execution=tr, tool_id="__UNZIP_COLLECTION__")
         self._link_job_input_hdca(job, input_hdca)
         # Also link elements as individual inputs (some wrappers do this)
         self._link_job_input_hda(job, el1, name="forward")
@@ -821,8 +806,8 @@ class TestHistoryGraphBuilder(BaseTestCase, CreatesCollectionsMixin):
         )
         output_hda = self._create_hda(history, name="output")
 
-        tr = self._create_tool_request(history)
-        job = self._create_job(tool_request=tr, tool_id="single_tool")
+        tr = self._create_tool_execution(history)
+        job = self._create_job(tool_execution=tr, tool_id="single_tool")
         self._link_job_input_hdca(job, hdca)
         self._link_job_output_hda(job, output_hda)
 
@@ -856,8 +841,8 @@ class TestHistoryGraphBuilder(BaseTestCase, CreatesCollectionsMixin):
         )
         output_hda = self._create_hda(history, name="output")
 
-        tr = self._create_tool_request(history)
-        job = self._create_job(tool_request=tr, tool_id="big_tool")
+        tr = self._create_tool_execution(history)
+        job = self._create_job(tool_execution=tr, tool_id="big_tool")
         self._link_job_input_hdca(job, hdca)
         self._link_job_output_hda(job, output_hda)
 
@@ -868,7 +853,7 @@ class TestHistoryGraphBuilder(BaseTestCase, CreatesCollectionsMixin):
         assert len(collection_nodes) == 1
 
         # Total nodes: 100 element HDAs (hidden, removed as elements) +
-        # 1 collection + 1 output + 1 tool_request = 3, but the element HDAs
+        # 1 collection + 1 output + 1 tool execution = 3, but the element HDAs
         # are visible top-level items too, so they may appear. The key invariant
         # is that edge count stays bounded — one collection_input, not 100 dataset_inputs.
         input_edges = [e for e in graph.edges if e.target == self._encode("r", tr.id) and "input" in e.type]
@@ -932,15 +917,15 @@ class TestHistoryGraphBuilder(BaseTestCase, CreatesCollectionsMixin):
 
         # Convert tool consumes the 'forward' element HDA directly.
         out_hda = self._create_hda(history, name="converted")
-        tr = self._create_tool_request(history)
-        job = self._create_job(tool_request=tr, tool_id="Convert")
+        tr = self._create_tool_execution(history)
+        job = self._create_job(tool_execution=tr, tool_id="Convert")
         self._link_job_input_hda(job, forward)
         self._link_job_output_hda(job, out_hda)
 
         graph = self._build_graph(history)
 
         tr_enc = self._encode("r", tr.id)
-        # The tool_request must have an input edge — and it should be a
+        # The tool execution must have an input edge — and it should be a
         # collection_input edge to the parent paired collection, not a
         # dataset_input edge to the hidden forward element (which N3
         # filters out as not-top-level).
@@ -976,8 +961,8 @@ class TestHistoryGraphBuilder(BaseTestCase, CreatesCollectionsMixin):
         # The "Unzip" tool claims unwrapped as its output via the
         # JobToOutputDatasetAssociation table only — without setting
         # Dataset.job_id (since the dataset already had one).
-        tr = self._create_tool_request(history)
-        unzip_job = self._create_job(tool_request=tr, tool_id="__UNZIP_COLLECTION__")
+        tr = self._create_tool_execution(history)
+        unzip_job = self._create_job(tool_execution=tr, tool_id="__UNZIP_COLLECTION__")
         self._link_job_input_hda(unzip_job, original)
         # Manually create the JTODA row WITHOUT touching Dataset.job_id.
         assoc = model.JobToOutputDatasetAssociation(name="forward", dataset=unwrapped)
@@ -1017,8 +1002,8 @@ class TestHistoryGraphBuilder(BaseTestCase, CreatesCollectionsMixin):
         # Verify production-mirroring helper does NOT set HDCA.job_id.
         assert hdca.job_id is None
 
-        tr = self._create_tool_request(history)
-        job = self._create_job(tool_request=tr, tool_id="zip_tool")
+        tr = self._create_tool_execution(history)
+        job = self._create_job(tool_execution=tr, tool_id="zip_tool")
         self._link_job_input_hda(job, hda)
         # The helper writes a JobToOutputDatasetCollectionAssociation
         # but does not set HDCA.job_id (matches production).
@@ -1038,7 +1023,7 @@ class TestHistoryGraphBuilder(BaseTestCase, CreatesCollectionsMixin):
 
     def test_n2_ambiguous_hdca_producer_has_node_but_no_edge(self):
         """Rule N2 dedupe fallback: when an HDCA resolves to ≥2 distinct
-        producer tool_request_ids across the UNION branches, the builder
+        producer tool_execution_ids across the UNION branches, the builder
         emits no producer edge, keeps the HDCA as a node, and increments
         the internal ``_hdca_producer_ambiguity_count``.
 
@@ -1051,20 +1036,20 @@ class TestHistoryGraphBuilder(BaseTestCase, CreatesCollectionsMixin):
         # Build an HDCA with TWO disagreeing producer attributions:
         # (a) HDCA.job_id → tr_direct
         # (b) HDCA.implicit_collection_jobs_id → ICJ → job_b → tr_implicit
-        # These resolve to different tool_request_ids → ambiguous.
+        # These resolve to different tool_execution_ids → ambiguous.
         el = self._create_hda(history, name="el")
         element_identifiers = self.build_element_identifiers([el])
         hdca = self.collection_manager.create(
             self.trans, history, "ambiguous out", "list", element_identifiers=element_identifiers
         )
 
-        tr_direct = self._create_tool_request(history)
-        job_direct = self._create_job(tool_request=tr_direct, tool_id="tool_direct")
+        tr_direct = self._create_tool_execution(history)
+        job_direct = self._create_job(tool_execution=tr_direct, tool_id="tool_direct")
         self._link_job_input_hda(job_direct, in_hda)
         hdca.job_id = job_direct.id  # direct branch
 
-        tr_implicit = self._create_tool_request(history)
-        job_implicit = self._create_job(tool_request=tr_implicit, tool_id="tool_implicit")
+        tr_implicit = self._create_tool_execution(history)
+        job_implicit = self._create_job(tool_execution=tr_implicit, tool_id="tool_implicit")
         self._link_job_input_hda(job_implicit, in_hda)
         icj = model.ImplicitCollectionJobs(populated_state="ok")
         self.trans.sa_session.add(icj)
@@ -1091,11 +1076,11 @@ class TestHistoryGraphBuilder(BaseTestCase, CreatesCollectionsMixin):
         producer_targets = {e.target for e in graph.edges if e.type == "collection_output"}
         assert hdca_enc not in producer_targets, "Ambiguous HDCA must NOT get a producer edge (N2 fallback)"
 
-    def test_job_without_tool_request_does_not_make_hda_producer_ambiguous(self):
+    def test_job_without_tool_execution_does_not_make_hda_producer_ambiguous(self):
         history, _ = self._create_history()
         hda = self._create_hda(history, name="output")
-        tr = self._create_tool_request(history)
-        self._link_job_output_hda(self._create_job(tool_request=tr, tool_id="tool"), hda)
+        tr = self._create_tool_execution(history)
+        self._link_job_output_hda(self._create_job(tool_execution=tr, tool_id="tool"), hda)
         self._link_job_output_hda(self._create_job(tool_id="legacy_tool"), hda)
 
         graph = self._build_graph(history)
@@ -1104,14 +1089,14 @@ class TestHistoryGraphBuilder(BaseTestCase, CreatesCollectionsMixin):
             (self._encode("r", tr.id), self._encode("d", hda.id), "dataset_output"),
         }
 
-    def test_job_without_tool_request_does_not_make_hdca_producer_ambiguous(self):
+    def test_job_without_tool_execution_does_not_make_hdca_producer_ambiguous(self):
         history, _ = self._create_history()
         element = self._create_hda(history, name="element")
         hdca = self.collection_manager.create(
             self.trans, history, "output list", "list", element_identifiers=self.build_element_identifiers([element])
         )
-        tr = self._create_tool_request(history)
-        self._link_job_output_hdca(self._create_job(tool_request=tr, tool_id="tool"), hdca)
+        tr = self._create_tool_execution(history)
+        self._link_job_output_hdca(self._create_job(tool_execution=tr, tool_id="tool"), hdca)
         self._link_job_output_hdca(self._create_job(tool_id="legacy_tool"), hdca)
 
         graph = self._build_graph(history)
@@ -1119,9 +1104,9 @@ class TestHistoryGraphBuilder(BaseTestCase, CreatesCollectionsMixin):
         producer_edges = {(e.source, e.target) for e in graph.edges if e.type == "collection_output"}
         assert producer_edges == {(self._encode("r", tr.id), self._encode("c", hdca.id))}
 
-    def test_producer_queries_do_not_filter_tool_request_id_in_sql(self):
-        """``Job.tool_request_id IS NOT NULL`` in the producer queries makes
-        PostgreSQL hash every job with a tool request instead of probing
+    def test_producer_queries_do_not_filter_tool_execution_id_in_sql(self):
+        """``Job.tool_execution_id IS NOT NULL`` in the producer queries makes
+        PostgreSQL hash every job with a tool execution instead of probing
         job_pkey per output row; the NULL check must stay in Python."""
         history, _ = self._create_history()
         hda = self._create_hda(history, name="output")
@@ -1129,8 +1114,8 @@ class TestHistoryGraphBuilder(BaseTestCase, CreatesCollectionsMixin):
         hdca = self.collection_manager.create(
             self.trans, history, "output list", "list", element_identifiers=self.build_element_identifiers([element])
         )
-        tr = self._create_tool_request(history)
-        job = self._create_job(tool_request=tr, tool_id="tool")
+        tr = self._create_tool_execution(history)
+        job = self._create_job(tool_execution=tr, tool_id="tool")
         self._link_job_output_hda(job, hda)
         self._link_job_output_hdca(job, hdca)
         self.trans.sa_session.flush()
@@ -1148,11 +1133,11 @@ class TestHistoryGraphBuilder(BaseTestCase, CreatesCollectionsMixin):
             event.remove(engine, "before_cursor_execute", _capture)
 
         producer_queries = [
-            s for s in statements if "job_to_output_dataset" in s and "job.tool_request_id" in s and "JOIN job " in s
+            s for s in statements if "job_to_output_dataset" in s and "job.tool_execution_id" in s and "JOIN job " in s
         ]
         assert len(producer_queries) == 2, statements
         for sql in producer_queries:
-            assert "job.tool_request_id IS NOT NULL" not in sql, sql
+            assert "job.tool_execution_id IS NOT NULL" not in sql, sql
 
     def test_seed_filter_issues_no_extra_queries(self):
         """Stage 9 lock: ``_extract_subgraph`` operates only on the
@@ -1218,8 +1203,8 @@ class TestHistoryGraphBuilder(BaseTestCase, CreatesCollectionsMixin):
         as nodes, with the corresponding edges materialized.
 
         Constructs a multi-tool history at the seed-window boundary so
-        that, without closure, several tool_requests would have missing
-        sides.  Asserts that EVERY tool_request in the response has a
+        that, without closure, several tool executions would have missing
+        sides.  Asserts that EVERY tool execution in the response has a
         complete neighborhood.
         """
         history, _ = self._create_history()
@@ -1228,15 +1213,15 @@ class TestHistoryGraphBuilder(BaseTestCase, CreatesCollectionsMixin):
 
         # Center the seed window on the middle hda with limit=1, so the
         # window holds just that one item and closure must complete the
-        # tool_request from there.
+        # tool execution from there.
         middle_hda = chain[2][0]
         graph = self._build_graph(history, seed_scope_hid=middle_hda.hid, limit=1)
 
         node_ids = {n.ref for n in graph.nodes}
-        tr_nodes = [n for n in graph.nodes if n.src == "tool_request"]
-        assert len(tr_nodes) >= 1, "Expected at least one tool_request via closure"
+        tr_nodes = [n for n in graph.nodes if n.src == "tool_execution"]
+        assert len(tr_nodes) >= 1, "Expected at least one tool execution via closure"
 
-        # For each tool_request in the graph, all its incident edges
+        # For each tool execution in the graph, all its incident edges
         # must reference items that are also nodes in the graph.
         for tr_node in tr_nodes:
             connected_items = {e.source for e in graph.edges if e.target == tr_node.ref} | {
@@ -1280,26 +1265,18 @@ class TestHistoryGraphBuilder(BaseTestCase, CreatesCollectionsMixin):
         for hda in original[1:]:
             assert self._encode("d", hda.id) in ids2
 
-    def test_validation_failed_request_still_surfaces_payload(self):
-        """A ToolRequest with ``request_state == 'validation_failed'`` keeps
-        its producer/input edges. The History Graph consumer uses structure
-        (input refs + Batch wrapping), not validation outcome — type-strict
-        rejection by the request validator should not erase usable lineage.
-        Extraction gates on ``validated`` independently at the consumer
-        site."""
+    def test_unvalidated_tool_state_still_surfaces_payload(self):
         history, _ = self._create_history()
         input_hda = self._create_hda(history, name="in")
         output_hda = self._create_hda(history, name="out")
-        tr = self._create_tool_request(history)
-        tr.request_state = "validation_failed"
-        self.trans.sa_session.flush()
-        job = self._create_job(tool_request=tr, tool_id="wf_tool")
+        tr = self._create_tool_execution(history, tool_state_validated=False)
+        job = self._create_job(tool_execution=tr, tool_id="wf_tool")
         self._link_job_input_hda(job, input_hda)
         self._link_job_output_hda(job, output_hda)
 
         graph = self._build_graph(history)
 
-        producer_nodes = [n for n in graph.nodes if n.src == "tool_request"]
+        producer_nodes = [n for n in graph.nodes if n.src == "tool_execution"]
         assert len(producer_nodes) == 1
         prod_ref = producer_nodes[0].ref
         assert prod_ref == self._encode("r", tr.id)
@@ -1343,7 +1320,7 @@ class TestHistoryGraphBuilderBoundedness(BaseTestCase, CreatesCollectionsMixin):
         )
 
     def _encode(self, prefix, db_id):
-        src = {"d": "hda", "c": "hdca", "r": "tool_request"}[prefix]
+        src = {"d": "hda", "c": "hdca", "r": "tool_execution"}[prefix]
         return NodeRef(src=src, id=self.app.security.encode_id(db_id))
 
     def _create_history(self):
@@ -1369,39 +1346,34 @@ class TestHistoryGraphBuilderBoundedness(BaseTestCase, CreatesCollectionsMixin):
         session.flush()
         return ts
 
-    def _create_tool_request(self, history):
+    def _create_tool_execution(self, history):
         ts = self._create_tool_source()
-        tr = model.ToolRequest()
-        tr.tool_source_id = ts.id
-        tr.history_id = history.id
-        tr.request = {}
-        tr.state = "submitted"
+        execution = model.ToolExecution()
+        execution.tool_source_id = ts.id
+        execution.history_id = history.id
+        execution.tool_state = {}
+        execution.tool_state_validated = True
         session = self.trans.sa_session
-        session.add(tr)
+        session.add(execution)
         session.flush()
-        return tr
+        return execution
 
-    def _create_job(self, tool_request, tool_id="test_tool"):
+    def _create_job(self, tool_execution, tool_id="test_tool"):
         job = model.Job()
         job.tool_id = tool_id
         job.tool_version = "1.0"
-        job.tool_request_id = tool_request.id
+        job.tool_execution_id = tool_execution.id
         session = self.trans.sa_session
         session.add(job)
         session.flush()
         return job
 
     def _append_payload_input(self, job, ref):
-        if job.tool_request_id is None:
-            return
-        tr = self.trans.sa_session.get(model.ToolRequest, job.tool_request_id)
-        if tr is None:
-            return
-        payload = dict(tr.request) if isinstance(tr.request, dict) else {}
-        inputs = list(payload.get("inputs", []))
-        inputs.append(ref)
-        payload["inputs"] = inputs
-        tr.request = payload
+        if job.tool_execution_id is not None:
+            execution = self.trans.sa_session.get(model.ToolExecution, job.tool_execution_id)
+            payload = dict(execution.tool_state or {})
+            payload["inputs"] = [*payload.get("inputs", []), ref]
+            execution.tool_state = payload
 
     def _link_job_input_hda(self, job, hda, name="input"):
         assoc = model.JobToInputDatasetAssociation(name=name, dataset=hda)
@@ -1426,14 +1398,6 @@ class TestHistoryGraphBuilderBoundedness(BaseTestCase, CreatesCollectionsMixin):
     def _link_job_output_hdca(self, job, hdca, name="output"):
         assoc = model.JobToOutputDatasetCollectionAssociation(name=name, dataset_collection_instance=hdca)
         assoc.job_id = job.id
-        self.trans.sa_session.add(assoc)
-        self.trans.sa_session.flush()
-
-    def _link_implicit_collection(self, tool_request, hdca):
-        assoc = model.ToolRequestImplicitCollectionAssociation()
-        assoc.tool_request_id = tool_request.id
-        assoc.dataset_collection_id = hdca.id
-        assoc.output_name = "output"
         self.trans.sa_session.add(assoc)
         self.trans.sa_session.flush()
 
@@ -1468,7 +1432,7 @@ class TestHistoryGraphBuilderBoundedness(BaseTestCase, CreatesCollectionsMixin):
 
         prev = self._create_hda(history, name="input_0")
         for i in range(n):
-            tr = self._create_tool_request(history)
+            tr = self._create_tool_execution(history)
             job = self._create_job(tr, tool_id=f"tool_{i}")
             self._link_job_input_hda(job, prev)
             out = self._create_hda(history, name=f"output_{i}")
@@ -1479,8 +1443,8 @@ class TestHistoryGraphBuilderBoundedness(BaseTestCase, CreatesCollectionsMixin):
 
         # Items bounded by limit + closure (payload-driven closure can pull
         # in at most one extra input per representable TR).
-        item_nodes = [nd for nd in graph.nodes if nd.src != "tool_request"]
-        tr_nodes = [nd for nd in graph.nodes if nd.src == "tool_request"]
+        item_nodes = [nd for nd in graph.nodes if nd.src != "tool_execution"]
+        tr_nodes = [nd for nd in graph.nodes if nd.src == "tool_execution"]
         assert len(item_nodes) <= limit + len(tr_nodes)
 
         # Each TR has at least one edge
@@ -1528,7 +1492,7 @@ class TestHistoryGraphBuilderBoundedness(BaseTestCase, CreatesCollectionsMixin):
             total_hidden_elements += len(out_elements)
 
             out_identifiers = self.build_element_identifiers(out_elements)
-            output_hdca = self.collection_manager.create(
+            self.collection_manager.create(
                 self.trans,
                 history,
                 f"output_coll_{coll_idx}",
@@ -1536,7 +1500,7 @@ class TestHistoryGraphBuilderBoundedness(BaseTestCase, CreatesCollectionsMixin):
                 element_identifiers=out_identifiers,
             )
 
-            tr = self._create_tool_request(history)
+            tr = self._create_tool_execution(history)
             job = self._create_job(tr, tool_id=f"map_tool_{coll_idx}")
             self._link_job_input_hdca(job, input_hdca)
             # Link element-level inputs (map-over pattern)
@@ -1545,7 +1509,6 @@ class TestHistoryGraphBuilderBoundedness(BaseTestCase, CreatesCollectionsMixin):
             # Link element-level outputs
             for el in out_elements:
                 self._link_job_output_hda(job, el)
-            self._link_implicit_collection(tr, output_hdca)
 
         graph = self._build_graph(history)
 
@@ -1561,7 +1524,7 @@ class TestHistoryGraphBuilderBoundedness(BaseTestCase, CreatesCollectionsMixin):
         ), f"Element explosion: {len(dataset_nodes)} dataset nodes from {total_hidden_elements} hidden elements"
 
         # Collection-level edges present on representable TRs
-        tr_nodes = [nd for nd in graph.nodes if nd.src == "tool_request"]
+        tr_nodes = [nd for nd in graph.nodes if nd.src == "tool_execution"]
         for tr_node in tr_nodes:
             input_edges = [e for e in graph.edges if e.target == tr_node.ref]
             output_edges = [e for e in graph.edges if e.source == tr_node.ref]

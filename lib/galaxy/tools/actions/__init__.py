@@ -1065,6 +1065,11 @@ class DefaultToolAction(ToolAction):
             job_to_remap.tool_state = update_dataset_ids(
                 job_to_remap.tool_state, {old_dataset_id: new_dataset_id}, src="hda"
             )
+        tool_execution = job_to_remap.tool_execution
+        if tool_execution and tool_execution.tool_state:
+            tool_execution.tool_state = update_dataset_ids(
+                tool_execution.tool_state, {old_dataset_id: new_dataset_id}, src="hda"
+            )
         jtid.dataset = out_data[jtod.name]
         jtid.dataset.hid = jtod.dataset.hid
         log.info(f"Job {job_to_remap.id} input HDA {jtod.dataset.id} remapped to new HDA {jtid.dataset.id}")

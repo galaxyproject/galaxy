@@ -26,8 +26,8 @@ const selectedNode = ref<HistoryGraphNode | null>(null);
 
 const nodesById = computed(() => new Map(props.nodes.map((n) => [n.id, n])));
 
-function findProducerToolRequestNode(targetKey: string): HistoryGraphNode | null {
-    // The producer of an HDCA is whichever tool_request node has an edge
+function findProducerToolExecutionNode(targetKey: string): HistoryGraphNode | null {
+    // The producer of an HDCA is whichever tool execution node has an edge
     // pointing at it. Look up the source node and check its semantic type
     // — avoids any assumption about how the renderer encodes node keys.
     for (const edge of props.edges) {
@@ -35,7 +35,7 @@ function findProducerToolRequestNode(targetKey: string): HistoryGraphNode | null
             continue;
         }
         const sourceNode = nodesById.value.get(edge.source);
-        if (sourceNode?.data?.src === "tool_request") {
+        if (sourceNode?.data?.src === "tool_execution") {
             return sourceNode;
         }
     }
@@ -45,11 +45,11 @@ function findProducerToolRequestNode(targetKey: string): HistoryGraphNode | null
 function onNodeSelected(node: HistoryGraphNode | null) {
     // HDCAs are "the batch unit" — clicking one means "show the tool
     // execution that produced this collection," with all sibling jobs
-    // reachable via pagination. Redirect to the producing tool_request
+    // reachable via pagination. Redirect to the producing tool execution
     // node when one is in the graph; fall through if not (NodeBody's own
     // job_source_id lookup handles single-job collections).
     if (node?.data?.src === "hdca") {
-        const producer = findProducerToolRequestNode(node.id);
+        const producer = findProducerToolExecutionNode(node.id);
         if (producer) {
             selectedNode.value = producer;
             return;

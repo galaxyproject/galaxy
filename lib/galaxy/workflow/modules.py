@@ -12,7 +12,6 @@ from collections.abc import (
     Collection,
     Iterable,
 )
-from enum import StrEnum
 from typing import (
     Any,
     cast,
@@ -24,6 +23,7 @@ from typing import (
     TypeAlias,
 )
 
+from sqlalchemy import select
 from typing_extensions import (
     TypedDict,
 )
@@ -48,7 +48,7 @@ from galaxy.model import (
     HistoryDatasetCollectionAssociation,
     Job,
     PostJobAction,
-    ToolRequest,
+    ToolExecution,
     Workflow,
     WorkflowInvocationStep,
     WorkflowOutput,
@@ -85,7 +85,6 @@ from galaxy.tool_util.parameters import (
     JobInternalToolState,
     MappedCollectionInput,
     RequestInternalDereferencedToolState,
-    RequestInternalToolState,
     RequestInternalToWorkflowStateError,
     ToolParameterBundleModel,
     validate_against_model,
@@ -176,7 +175,10 @@ from galaxy.util import (
     unicodify,
 )
 from galaxy.util.bunch import Bunch
-from galaxy.util.json import safe_loads
+from galaxy.util.json import (
+    safe_loads,
+    swap_inf_nan,
+)
 from galaxy.util.rules_dsl import RuleSet
 from galaxy.util.tool_shed.common_util import get_tool_shed_url_from_tool_shed_registry
 from galaxy.util.tool_version import remove_version_from_guid
@@ -2671,16 +2673,10 @@ class PickValueModule(WorkflowModule):
         )
 
 
-class WorkflowToolRequestState(StrEnum):
-    """Validity of the request_internal captured for a tool step.
-
-    Persisted on ``ToolRequest.request_state``. Distinct from
-    ``ToolRequest.state`` (the async lifecycle column).
-    """
-
-    NOT_VALIDATED = "not_validated"
-    VALIDATED = "validated"
-    VALIDATION_FAILED = "validation_failed"
+class WorkflowToolStepState(NamedTuple):
+    tool_state: dict[str, Any] | None
+    validated_template: RequestInternalDereferencedToolState | None
+    validated_combinations: list[JobInternalToolState] | None
 
 
 def _mapped_inputs_from_collection_info(collection_info) -> dict[str, MappedCollectionInput]:
@@ -2707,161 +2703,94 @@ def _mapped_inputs_from_collection_info(collection_info) -> dict[str, MappedColl
     return mapped
 
 
-def _capture_workflow_tool_request_state(
-    trans: "ProvidesAppContext",
+def _workflow_tool_step_state(
     tool,
-    step,
     collection_info,
-    history,
     resolve_execution_state: Callable[[Any], Any],
     param_combinations: list[dict[str, Any]],
-) -> tuple[
-    RequestInternalDereferencedToolState | None,
-    list[JobInternalToolState] | None,
-    ToolRequest | None,
-]:
-    """Synthesize + validate request_internal for a workflow tool step and
-    persist it as a :class:`ToolRequest` row.
-
-    Best-effort and execution-neutral: any failure returns
-    ``(None, None, None)`` so the standard ``execute.py`` path simply runs
-    without a ToolRequest linkage. Never raises — workflows legitimately
-    execute effective state a tool-request validator would reject.
-
-    Outcome taxonomy (consumers in :mod:`galaxy.managers.workflow_request_state`
-    only trust ``ToolRequest.request_state == "validated"``; the structural
-    payload is preserved on ``validation_failed`` so the History Graph still
-    sees input refs):
-      - skipped conditional step -> no ToolRequest minted (no request to record)
-      - converter guard or meta-model rejection -> minted with
-        ``request_state="validation_failed"`` and the structural payload, quiet
-      - anything else -> minted with ``request_state="validation_failed"``,
-        log.warning (capture-code defect, surfaced rather than swallowed)
-    """
+) -> WorkflowToolStepState:
     parameters = getattr(tool, "parameters", None)
-    if parameters is None:
-        return None, None, None
-    request_internal: RequestInternalToolState | None = None
+    tool_state: dict[str, Any] | None = None
     validated_template: RequestInternalDereferencedToolState | None = None
     validated_combinations: list[JobInternalToolState] | None = None
-    request_state = WorkflowToolRequestState.NOT_VALIDATED
-    try:
-        parameter_bundle = ToolParameterBundleModel(parameters=parameters)
-        mapped_inputs = _mapped_inputs_from_collection_info(collection_info)
+    if parameters is not None:
+        try:
+            parameter_bundle = ToolParameterBundleModel(parameters=parameters)
+            mapped_inputs = _mapped_inputs_from_collection_info(collection_info)
+            resolved_state, _, _ = resolve_execution_state(None)
+            template_inputs = visit_input_values_with_path(
+                parameter_bundle,
+                JobInternalToolState(resolved_state.inputs),
+                lambda parameter, value, path: None if path in mapped_inputs else VISITOR_NO_REPLACEMENT,
+            )
+            request_internal = from_workflow_execution_state(
+                to_decoded_json(template_inputs), mapped_inputs, parameter_bundle
+            )
+            tool_state = request_internal.input_state
+            template = RequestInternalDereferencedToolState(tool_state)
+            template.validate(parameter_bundle, f"{tool.id} (request internal model)")
+            job_internal_model = JobInternalToolState.lazy_parameter_model_for(
+                parameter_bundle, name=f"{tool.id} (job internal model)"
+            )
+            combinations = []
+            for param_combination in param_combinations:
+                job_json = without_repeat_indexes(to_decoded_json(param_combination))
+                job_json.pop("__when_value__", None)
+                job_internal = JobInternalToolState(fill_static_defaults(job_json, parameter_bundle, tool.profile))
+                validate_against_model(job_internal_model(), job_internal.input_state)
+                combinations.append(job_internal)
+            validated_template = template
+            validated_combinations = combinations
+        except SkipWorkflowStepEvaluation:
+            tool_state = None
+        except (RequestInternalToWorkflowStateError, exceptions.RequestParameterInvalidException) as e:
+            log.debug("Tool state of a workflow step running %s does not validate: %s", tool.id, unicodify(e))
+        except Exception as e:
+            tool_state = None
+            log.warning("Failed to build the tool state of a workflow step running %s: %s", tool.id, unicodify(e))
+    return WorkflowToolStepState(tool_state, validated_template, validated_combinations)
 
-        # Whole-step request template: resolve every connection once with no
-        # map-over slicing (rederived from the step, never a representative
-        # job). Mapped inputs are overwritten by the converter from
-        # collection_info, so their resolved value is irrelevant - null them
-        # before projection so a parent collection sitting at a data parameter
-        # does not trip state serialization. collection_info names them by
-        # their flat path, so look them up by path at any depth.
-        resolved_state, _, _ = resolve_execution_state(None)
-        template_inputs = visit_input_values_with_path(
-            parameter_bundle,
-            JobInternalToolState(resolved_state.inputs),
-            lambda parameter, value, path: None if path in mapped_inputs else VISITOR_NO_REPLACEMENT,
-        )
-        # to_decoded_json maps resolved model objects -> {src, id} (the same
-        # projection expand_meta_parameters_async uses to build job_internal);
-        # params_to_json_internal would emit the legacy value_to_basic shape.
-        template_json = to_decoded_json(template_inputs)
-        request_internal = from_workflow_execution_state(template_json, mapped_inputs, parameter_bundle)
-        validated_template = RequestInternalDereferencedToolState(request_internal.input_state)
-        validated_template.validate(parameter_bundle, f"{tool.id} (request internal model)")
 
-        # Per-job leg, in lockstep with the workflow's own param_combinations
-        # (zipped by position in execute.py); no re-expansion.
-        validated_combinations = []
-        # The model depends only on the tool and can take a second to build, so build it once for all jobs.
-        job_internal_model = JobInternalToolState.lazy_parameter_model_for(
-            parameter_bundle, name=f"{tool.id} (job internal model)"
-        )
-        for param_combination in param_combinations:
-            job_json = without_repeat_indexes(to_decoded_json(param_combination))
-            job_json.pop("__when_value__", None)
-            job_json = fill_static_defaults(job_json, parameter_bundle, tool.profile)
-            job_internal = JobInternalToolState(job_json)
-            validate_against_model(job_internal_model(), job_internal.input_state)
-            validated_combinations.append(job_internal)
-        request_state = WorkflowToolRequestState.VALIDATED
-    except SkipWorkflowStepEvaluation:
-        # Conditional step whose `when` resolved falsy: nothing to capture.
-        return None, None, None
-    except (RequestInternalToWorkflowStateError, exceptions.RequestParameterInvalidException) as e:
-        log.debug(
-            "Workflow tool request state invalid for tool %s: %s",
-            getattr(tool, "id", "?"),
-            unicodify(e),
-        )
-        request_state = WorkflowToolRequestState.VALIDATION_FAILED
-        validated_combinations = None
-    except Exception as e:
-        # Capture-code defect, not workflow-invalid state. Drop the partial
-        # payload so no ToolRequest is minted.
-        log.warning(
-            "Unexpected error capturing workflow tool request state for tool %s: %s",
-            getattr(tool, "id", "?"),
-            unicodify(e),
-            exc_info=True,
-        )
-        return None, None, None
-
-    # No structural payload to record — fail open, no ToolRequest.
-    if request_internal is None:
-        return None, None, None
-
-    # Persistence is best-effort and execution-neutral: an exception here
-    # (e.g. ``tool.tool_source.to_string()`` on a tool with no serializable
-    # source, or a unique-constraint race we cannot recover) must not abort
-    # workflow scheduling. Savepoint scopes the flush so a failure rolls back
-    # to clean transaction state instead of poisoning the outer session.
-    # begin_nested() flushes everything already pending in the session before
-    # it emits SAVEPOINT, and a failure there rolls back the whole transaction.
-    # Flush that unrelated scheduler state here, outside the best-effort block,
-    # so its errors reach the scheduler instead of being reported as a
-    # ToolRequest failure on a session that can no longer be used.
+def _workflow_tool_execution(
+    trans: "ProvidesAppContext",
+    tool,
+    invocation_step: "WorkflowInvocationStep",
+    history,
+    step_state: WorkflowToolStepState,
+) -> ToolExecution | None:
+    # begin_nested() flushes pending scheduler state and a failure there rolls back
+    # the whole transaction, so flush it here and let its errors reach the scheduler.
+    # The savepoint then scopes the best-effort recording of the execution.
     trans.sa_session.flush()
-    try:
-        with trans.sa_session.no_autoflush, trans.sa_session.begin_nested():
-            tool_source = get_or_create_tool_source(trans.sa_session, tool)
-            tool_request = ToolRequest()
-            tool_request.request = request_internal.input_state
-            tool_request.tool_source = tool_source
-            tool_request.history = history
-            # `state` is the async-submission lifecycle (NEW/SUBMITTED/FAILED)
-            # and does not apply to workflow-minted records; left NULL so
-            # consumers can distinguish "captured workflow state" from
-            # "pending async submission".
-            tool_request.request_state = request_state.value
-            trans.sa_session.add(tool_request)
-    except Exception as e:
-        log.warning(
-            "Failed to persist ToolRequest for workflow tool step %s: %s",
-            getattr(tool, "id", "?"),
-            unicodify(e),
-            exc_info=True,
-        )
-        return None, None, None
-    _log_workflow_tool_request_state(trans, tool, step, collection_info, request_state)
-    return validated_template, validated_combinations, tool_request
-
-
-def _log_workflow_tool_request_state(
-    trans: "ProvidesAppContext", tool, step, collection_info, request_state: WorkflowToolRequestState
-) -> None:
-    mapped_over = bool(getattr(collection_info, "collections", None))
-    log.info(
-        "workflow tool request state: tool_id=%s step=%s mapped_over=%s state=%s",
-        getattr(tool, "id", "?"),
-        getattr(step, "order_index", "?"),
-        mapped_over,
-        request_state.value,
-    )
-    execution_timer_factory = getattr(trans.app, "execution_timer_factory", None)
-    statsd_client = getattr(execution_timer_factory, "galaxy_statsd_client", None)
-    if statsd_client is not None:
-        statsd_client.incr(f"galaxy.workflow_tool_request_state.{request_state.value}")
+    tool_execution = trans.sa_session.scalars(
+        select(ToolExecution).where(ToolExecution.workflow_invocation_step_id == invocation_step.id)
+    ).one_or_none()
+    if tool_execution is None:
+        try:
+            with trans.sa_session.no_autoflush, trans.sa_session.begin_nested():
+                tool_execution = ToolExecution()
+                tool_execution.tool_source = get_or_create_tool_source(trans.sa_session, tool)
+                tool_execution.history = history
+                tool_execution.workflow_invocation_step_id = invocation_step.id
+                tool_execution.tool_state = (
+                    swap_inf_nan(step_state.tool_state) if step_state.tool_state is not None else None
+                )
+                tool_execution.tool_state_validated = step_state.validated_template is not None
+                trans.sa_session.add(tool_execution)
+        except Exception as e:
+            log.warning("Failed to record the execution of workflow step running %s: %s", tool.id, unicodify(e))
+            tool_execution = None
+        execution_timer_factory = getattr(trans.app, "execution_timer_factory", None)
+        statsd_client = getattr(execution_timer_factory, "galaxy_statsd_client", None)
+        if statsd_client is not None:
+            if step_state.validated_template is not None:
+                outcome = "validated"
+            elif step_state.tool_state is not None:
+                outcome = "validation_failed"
+            else:
+                outcome = "no_state"
+            statsd_client.incr(f"galaxy.workflow_tool_execution_state.{outcome}")
+    return tool_execution
 
 
 class StepInputFormDefault(NamedTuple):
@@ -3637,23 +3566,10 @@ class ToolModule(WorkflowModule):
 
             param_combinations.append(execution_state.inputs)
 
-        # One ToolRequest row per step execution (the whole map-over, Batch
-        # form), never per-iteration. Linkage to the resulting Jobs (and
-        # output ICJ collections) happens in execute.py via the standard
-        # tool_request thread.
-        (
-            validated_param_template,
-            validated_param_combinations,
-            tool_request,
-        ) = _capture_workflow_tool_request_state(
-            trans,
-            tool,
-            step,
-            collection_info,
-            invocation.history,
-            _resolve_execution_state,
-            param_combinations,
-        )
+        step_state = _workflow_tool_step_state(tool, collection_info, _resolve_execution_state, param_combinations)
+        validated_param_template = step_state.validated_template
+        validated_param_combinations = step_state.validated_combinations
+        tool_execution = _workflow_tool_execution(trans, tool, invocation_step, invocation.history, step_state)
 
         complete = False
         # A step resumed after a capped scheduling iteration skips the jobs it already created.
@@ -3690,7 +3606,7 @@ class ToolModule(WorkflowModule):
                 tool=tool,
                 mapping_params=mapping_params,
                 history=invocation.history,
-                tool_request=tool_request,
+                tool_execution=tool_execution,
                 collection_info=collection_info,
                 workflow_invocation_uuid=invocation.uuid.hex if invocation.uuid else None,
                 invocation_step=invocation_step,

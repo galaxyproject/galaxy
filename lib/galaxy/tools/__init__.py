@@ -19,6 +19,7 @@ from contextlib import (
     contextmanager,
     nullcontext,
 )
+from copy import deepcopy
 from datetime import datetime
 from itertools import (
     chain,
@@ -2554,12 +2555,13 @@ class Tool(AbstractTool, UsesDictVisibleKeys, MaybeToolParameterBundle):
         output_actions: Mapping[str, ToolOutputActions] | None = None,
     ):
         """The tool request API+tasks version of handle_input."""
+        validated_template = RequestInternalDereferencedToolState(deepcopy(tool_state.input_state))
         all_params, all_errors, collection_info, job_tool_states = self.expand_incoming_async(
             request_context, tool_state, rerun_remap_job_id
         )
         self.handle_incoming_errors(all_errors)
 
-        mapping_params = MappingParameters(tool_request.request, all_params, tool_state, job_tool_states)
+        mapping_params = MappingParameters(tool_request.request, all_params, validated_template, job_tool_states)
         completed_jobs: dict[int, model.Job | None] = self.completed_jobs(request_context, use_cached_job, all_params)
         post_job_actions = post_job_actions_for_outputs(self, output_actions or {})
         execution_tracker = execute_async(

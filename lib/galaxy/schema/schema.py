@@ -4655,6 +4655,18 @@ class ToolRequestDetailedModel(ToolRequestModel):
     implicit_collections: list[ToolRequestImplicitCollectionReference] = Field(default=[])
 
 
+class ToolExecutionModel(Model):
+    id: EncodedDatabaseIdField = Field(title="ID", description="Encoded ID of the tool execution.")
+    tool_state: dict[str, Any] | None = Field(
+        description="The tool state the execution ran with, null if none was recorded."
+    )
+    tool_state_validated: bool = Field(description="Whether the tool state validated against the tool's model.")
+    tool_request_id: EncodedDatabaseIdField | None = Field(
+        default=None, description="Encoded ID of the tool request the execution belongs to."
+    )
+    jobs: list[ToolRequestJobReference] = Field(default=[])
+
+
 class AsyncFile(Model):
     storage_request_id: UUID
     task: AsyncTaskResultSummary

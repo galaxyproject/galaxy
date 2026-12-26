@@ -21,7 +21,9 @@ from galaxy.managers.base import (
 from galaxy.managers.context import ProvidesUserContext
 from galaxy.managers.model_stores import create_objects_from_store
 from galaxy.model import (
+    ToolExecution,
     ToolRequest,
+    ToolSource,
     User,
 )
 from galaxy.model.store import (
@@ -30,6 +32,7 @@ from galaxy.model.store import (
 )
 from galaxy.schema.fields import EncodedDatabaseIdField
 from galaxy.schema.schema import (
+    ToolExecutionModel,
     ToolRequestDetailedModel,
     ToolRequestModel,
 )
@@ -204,7 +207,7 @@ class ConsumesModelStores:
         )
 
 
-def _encode_tool_request(tool_request: ToolRequest, security: IdEncodingHelper) -> dict[str, Any]:
+def _encode_tool_state(tool_source_model: ToolSource, tool_state: Any, security: IdEncodingHelper) -> dict[str, Any]:
     """Encode request IDs using strongly-typed parameter walking.
 
     Rows captured outside the async-API path (workflow tool steps) may have
@@ -214,7 +217,6 @@ def _encode_tool_request(tool_request: ToolRequest, security: IdEncodingHelper) 
     (e.g. the History Graph UI) that only need the structural shape. Fall
     back to the raw payload so the endpoint stays usable.
     """
-    tool_source_model = tool_request.tool_source
     raw_tool_source = cast(str, tool_source_model.source)
     try:
         parsed_tool_source = get_tool_source(
@@ -222,12 +224,16 @@ def _encode_tool_request(tool_request: ToolRequest, security: IdEncodingHelper) 
             raw_tool_source=raw_tool_source,
         )
         parameter_bundle = input_models_for_tool_source(parsed_tool_source)
-        internal_state = RequestInternalToolState(tool_request.request)
+        internal_state = RequestInternalToolState(tool_state)
         encoded_state = encode_request(internal_state, parameter_bundle, security.encode_id)
         return encoded_state.input_state
     except Exception as e:
-        log.debug("Falling back to raw payload for tool_request %d: %s", tool_request.id, e)
-        return tool_request.request if isinstance(tool_request.request, dict) else {}
+        log.debug("Falling back to raw tool state: %s", e)
+        return tool_state if isinstance(tool_state, dict) else {}
+
+
+def _encode_tool_request(tool_request: ToolRequest, security: IdEncodingHelper) -> dict[str, Any]:
+    return _encode_tool_state(tool_request.tool_source, tool_request.request, security)
 
 
 def tool_request_to_model(tool_request: ToolRequest, security: IdEncodingHelper) -> ToolRequestModel:
@@ -258,3 +264,18 @@ def tool_request_detailed_to_model(tool_request: ToolRequest, security: IdEncodi
     }
     model = ToolRequestDetailedModel.model_validate(as_dict)
     return model
+
+
+def tool_execution_to_model(tool_execution: ToolExecution, security: IdEncodingHelper) -> ToolExecutionModel:
+    as_dict = {
+        "id": tool_execution.id,
+        "tool_state": (
+            None
+            if tool_execution.tool_state is None
+            else _encode_tool_state(tool_execution.tool_source, tool_execution.tool_state, security)
+        ),
+        "tool_state_validated": tool_execution.tool_state_validated,
+        "tool_request_id": tool_execution.tool_request_id,
+        "jobs": [{"src": "job", "id": job.id} for job in tool_execution.jobs],
+    }
+    return ToolExecutionModel.model_validate(as_dict)

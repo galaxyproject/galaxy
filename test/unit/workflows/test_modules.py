@@ -1202,16 +1202,6 @@ def test_mapped_inputs_from_collection_info_dce_src():
     assert mapped["a"].id == 9
 
 
-# _capture_workflow_tool_request_state outcome taxonomy: the function
-# returns (template, combinations, tool_request). Skipped steps and
-# unexpected capture-code defects return (None, None, None) — no
-# ToolRequest minted. Real meta-model rejections after the converter has
-# produced a structural payload mint a ToolRequest with
-# request_state == "validation_failed". trans/step are unused here;
-# collection_info=None -> no mapped inputs; resolve raises before any
-# downstream is reached.
-
-
 class _CaptureFakeTool:
     id = "test_tool"
     profile = "21.09"
@@ -1219,54 +1209,47 @@ class _CaptureFakeTool:
 
 
 def _capture(resolve):
-    # history=None means the mint path is unreachable in these unit cases;
-    # every exercised branch returns before touching it.
-    return modules._capture_workflow_tool_request_state(None, _CaptureFakeTool(), None, None, None, resolve, [])
+    return modules._workflow_tool_step_state(_CaptureFakeTool(), None, resolve, [])
 
 
-def test_capture_skipped_conditional_step_returns_none():
-    """A falsy `when` raises SkipWorkflowStepEvaluation: nothing to capture."""
+EMPTY_STEP_STATE = modules.WorkflowToolStepState(None, None, None)
 
+
+def test_capture_skipped_conditional_step_records_no_state():
     def resolve(iteration_elements):
         raise modules.SkipWorkflowStepEvaluation
 
-    assert _capture(resolve) == (None, None, None)
+    assert _capture(resolve) == EMPTY_STEP_STATE
 
 
-def test_capture_converter_guard_returns_none_quietly():
-    """Converter raised before request_internal was built: no ToolRequest, quiet."""
-
+def test_capture_converter_guard_records_no_state_quietly():
     def resolve(iteration_elements):
         raise modules.RequestInternalToWorkflowStateError("cross-product")
 
     with mock.patch.object(modules, "log") as log:
-        assert _capture(resolve) == (None, None, None)
+        assert _capture(resolve) == EMPTY_STEP_STATE
 
     log.debug.assert_called_once()
     log.warning.assert_not_called()
 
 
-def test_capture_invalid_state_returns_none_quietly():
-    """Meta-model rejection at resolve-time: no payload to record, quiet."""
-
+def test_capture_invalid_state_records_no_state_quietly():
     def resolve(iteration_elements):
         raise modules.exceptions.RequestParameterInvalidException("bad state")
 
     with mock.patch.object(modules, "log") as log:
-        assert _capture(resolve) == (None, None, None)
+        assert _capture(resolve) == EMPTY_STEP_STATE
 
     log.debug.assert_called_once()
     log.warning.assert_not_called()
 
 
-def test_capture_unexpected_error_returns_none_loudly():
-    """Capture-code defect: drop the partial payload, surface at warning."""
-
+def test_capture_unexpected_error_records_no_state_loudly():
     def resolve(iteration_elements):
         raise RuntimeError("capture bug")
 
     with mock.patch.object(modules, "log") as log:
-        assert _capture(resolve) == (None, None, None)
+        assert _capture(resolve) == EMPTY_STEP_STATE
 
     log.warning.assert_called_once()
 
@@ -1277,14 +1260,15 @@ class _PersistableFakeTool(_CaptureFakeTool):
     tool_source = bunch.Bunch(to_string=lambda: "<tool/>")
 
 
-def _capture_tool_step(tool_id, mapped_paths, template_inputs, job_states):
-    """Capture a step of the parameter tool ``tool_id``, mapping an hdca (id 7) over each of ``mapped_paths``."""
+def _parameter_tool(tool_id):
     tool = _PersistableFakeTool()
     tool.tool_source = parameter_tool_source(tool_id)
     tool.parameters = input_models_for_tool_source(tool.tool_source).parameters
-    trans = MockTrans()
-    history = model.History(name="target")
-    trans.sa_session.add(history)
+    return tool
+
+
+def _capture_tool_step(tool_id, mapped_paths, template_inputs, job_states):
+    """Capture a step of the parameter tool ``tool_id``, mapping an hdca (id 7) over each of ``mapped_paths``."""
     collection_info = bunch.Bunch(
         collections={path: bunch.Bunch(id=7) for path in mapped_paths}, subcollection_types={}
     )
@@ -1292,9 +1276,7 @@ def _capture_tool_step(tool_id, mapped_paths, template_inputs, job_states):
     def resolve(iteration_elements):
         return bunch.Bunch(inputs=template_inputs), None, None
 
-    return modules._capture_workflow_tool_request_state(
-        trans, tool, None, collection_info, history, resolve, job_states
-    )
+    return modules._workflow_tool_step_state(_parameter_tool(tool_id), collection_info, resolve, job_states)
 
 
 def _capture_mapped_conditional_tool(job_states):
@@ -1303,23 +1285,27 @@ def _capture_mapped_conditional_tool(job_states):
     return _capture_tool_step("gx_conditional_boolean_implicit", ["input"], template_inputs, job_states)
 
 
-def test_capture_persists_request_for_implicit_false_branch():
-    """An omitted false XML branch must not prevent mapped workflow request capture."""
+HDCA_7_BATCH = {"__class__": "Batch", "values": [{"src": "hdca", "id": 7}], "linked": True}
+
+
+def test_capture_validates_implicit_false_branch():
     job_state = {"input": {"src": "hda", "id": 13}, "conditional_parameter": {"test_parameter": False}}
 
-    template, combinations, request = _capture_mapped_conditional_tool([job_state])
+    step_state = _capture_mapped_conditional_tool([job_state])
 
-    assert request is not None
-    assert request.id is not None
-    assert request.request_state == "validated"
-    assert request.request == {
-        "input": {"__class__": "Batch", "values": [{"src": "hdca", "id": 7}], "linked": True},
-        "conditional_parameter": {"test_parameter": False},
-    }
-    assert template is not None
-    assert template.input_state == request.request
-    assert combinations is not None
-    assert [combination.input_state for combination in combinations] == [job_state]
+    assert step_state.tool_state == {"input": HDCA_7_BATCH, "conditional_parameter": {"test_parameter": False}}
+    assert step_state.validated_template is not None
+    assert step_state.validated_template.input_state == step_state.tool_state
+    assert step_state.validated_combinations is not None
+    assert [combination.input_state for combination in step_state.validated_combinations] == [job_state]
+
+
+def test_capture_keeps_tool_state_that_does_not_validate():
+    step_state = _capture_tool_step("gx_int", [], {"parameter": "not an integer"}, [])
+
+    assert step_state.tool_state == {"parameter": "not an integer"}
+    assert step_state.validated_template is None
+    assert step_state.validated_combinations is None
 
 
 def test_capture_builds_job_internal_model_once_for_all_mapped_jobs(monkeypatch):
@@ -1335,16 +1321,11 @@ def test_capture_builds_job_internal_model_once_for_all_mapped_jobs(monkeypatch)
         {"input": {"src": "hda", "id": 14}, "conditional_parameter": {"test_parameter": False}},
     ]
 
-    _, combinations, request = _capture_mapped_conditional_tool(job_states)
+    step_state = _capture_mapped_conditional_tool(job_states)
 
-    assert request is not None
-    assert request.request_state == "validated"
-    assert combinations is not None
-    assert [combination.input_state for combination in combinations] == job_states
+    assert step_state.validated_combinations is not None
+    assert [combination.input_state for combination in step_state.validated_combinations] == job_states
     assert model_builds == ["test_tool (job internal model)"]
-
-
-HDCA_7_BATCH = {"__class__": "Batch", "values": [{"src": "hdca", "id": 7}], "linked": True}
 
 
 @pytest.mark.parametrize(
@@ -1373,38 +1354,100 @@ HDCA_7_BATCH = {"__class__": "Batch", "values": [{"src": "hdca", "id": 7}], "lin
 def test_capture_validates_workflow_execution_state(
     tool_id, mapped_paths, template_inputs, job_state, expected_request, expected_job_state
 ):
-    """The resolved workflow state is recorded as validated, without the repeat ``__index__`` key."""
-    _, combinations, request = _capture_tool_step(tool_id, mapped_paths, template_inputs, [job_state])
+    step_state = _capture_tool_step(tool_id, mapped_paths, template_inputs, [job_state])
 
-    assert request is not None
-    assert request.request_state == "validated"
-    assert request.request == expected_request
-    assert combinations is not None
-    assert [combination.input_state for combination in combinations] == [expected_job_state]
+    assert step_state.tool_state == expected_request
+    assert step_state.validated_template is not None
+    assert step_state.validated_combinations is not None
+    assert [combination.input_state for combination in step_state.validated_combinations] == [expected_job_state]
 
 
-def test_capture_propagates_failure_flushing_unrelated_pending_objects():
-    trans = MockTrans()
+def _invocation_step(trans):
     history = model.History(name="target")
+    workflow = model.Workflow()
+    workflow_step = model.WorkflowStep()
+    workflow_step.type = "tool"
+    workflow_step.order_index = 0
+    workflow.steps = [workflow_step]
+    invocation = model.WorkflowInvocation()
+    invocation.workflow = workflow
+    invocation.history = history
+    invocation_step = model.WorkflowInvocationStep()
+    invocation_step.workflow_invocation = invocation
+    invocation_step.workflow_step = workflow_step
+    trans.sa_session.add_all([history, workflow, invocation, invocation_step])
+    trans.sa_session.flush()
+    return history, invocation_step
+
+
+def test_workflow_tool_execution_is_recorded_once_per_invocation_step():
+    trans = MockTrans()
+    history, invocation_step = _invocation_step(trans)
+    tool = _parameter_tool("gx_conditional_boolean_implicit")
+    job_state = {"input": {"src": "hda", "id": 13}, "conditional_parameter": {"test_parameter": False}}
+    step_state = _capture_mapped_conditional_tool([job_state])
+
+    first = modules._workflow_tool_execution(trans, tool, invocation_step, history, step_state)
+    trans.sa_session.flush()
+    second = modules._workflow_tool_execution(trans, tool, invocation_step, history, step_state)
+    trans.sa_session.flush()
+
+    assert first is not None
+    assert second is first
+    assert first.workflow_invocation_step_id == invocation_step.id
+    assert first.tool_request is None
+    assert first.tool_state == step_state.tool_state
+    assert first.tool_state_validated is True
+    assert trans.sa_session.query(model.ToolExecution).count() == 1
+    assert trans.sa_session.query(model.ToolRequest).count() == 0
+
+
+def test_workflow_tool_execution_records_step_without_tool_state():
+    trans = MockTrans()
+    history, invocation_step = _invocation_step(trans)
+
+    tool_execution = modules._workflow_tool_execution(
+        trans, _PersistableFakeTool(), invocation_step, history, EMPTY_STEP_STATE
+    )
+
+    assert tool_execution is not None
+    assert tool_execution.tool_state is None
+    assert tool_execution.tool_state_validated is False
+
+
+def test_workflow_tool_execution_keeps_empty_tool_state():
+    trans = MockTrans()
+    history, invocation_step = _invocation_step(trans)
+    step_state = modules.WorkflowToolStepState({}, parameter_state.RequestInternalDereferencedToolState({}), [])
+
+    tool_execution = modules._workflow_tool_execution(
+        trans, _PersistableFakeTool(), invocation_step, history, step_state
+    )
+
+    assert tool_execution is not None
+    assert tool_execution.tool_state == {}
+    assert tool_execution.tool_state_validated is True
+
+
+def test_workflow_tool_execution_propagates_failure_flushing_unrelated_pending_objects():
+    trans = MockTrans()
+    history, invocation_step = _invocation_step(trans)
     existing = model.History(name="existing")
-    trans.sa_session.add_all([history, existing])
+    trans.sa_session.add(existing)
     trans.sa_session.commit()
     existing_id = existing.id
     trans.sa_session.expunge(existing)
     trans.sa_session.add(model.History(id=existing_id, name="duplicate"))
 
-    def resolve(iteration_elements):
-        return bunch.Bunch(inputs={}), None, None
-
     with pytest.raises(IntegrityError):
-        modules._capture_workflow_tool_request_state(trans, _PersistableFakeTool(), None, None, history, resolve, [])
+        modules._workflow_tool_execution(trans, _PersistableFakeTool(), invocation_step, history, EMPTY_STEP_STATE)
 
 
 def test_to_decoded_json_lowers_connected_value_in_repeat():
     """ConnectedValue inside a repeat lowers to its JSON marker.
 
     Regression: an unresolved connection inside a `repeat` survived to the
-    tool_request flush as a raw ``ConnectedValue()`` and broke JSON encode
+    tool execution flush as a raw ``ConnectedValue()`` and broke JSON encode
     with a TypeError. ``to_decoded_json`` recurses and lowers it to a marker.
     """
     payload = {

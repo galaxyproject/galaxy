@@ -445,6 +445,49 @@ def from_workflow_execution_state(
     return internal_state
 
 
+COLLECTION_BATCH_SRCS = ("hdca", "dce")
+
+
+def _is_collection_batch(batch: dict[str, Any]) -> bool:
+    return any(
+        isinstance(value, dict) and value.get("src") in COLLECTION_BATCH_SRCS for value in batch.get("values", [])
+    )
+
+
+def _batches(state: Any) -> list[dict[str, Any]]:
+    if isinstance(state, dict) and state.get("__class__") == "Batch":
+        return [state]
+    if isinstance(state, dict):
+        return [batch for value in state.values() for batch in _batches(value)]
+    if isinstance(state, list):
+        return [batch for value in state for batch in _batches(value)]
+    return []
+
+
+def effective_step_state(request_state: Any, job_state: Any) -> Any:
+    mapped_linked = any(
+        _is_collection_batch(batch) and batch.get("linked", True) is not False for batch in _batches(request_state)
+    )
+
+    def step_state(request_value: Any, job_value: Any) -> Any:
+        if isinstance(request_value, dict) and request_value.get("__class__") == "Batch":
+            linked = request_value.get("linked", True) is not False
+            keep = _is_collection_batch(request_value) or (mapped_linked and linked)
+            return request_value if keep else job_value
+        if isinstance(request_value, dict):
+            job_dict = job_value if isinstance(job_value, dict) else {}
+            return {key: step_state(value, job_dict.get(key)) for key, value in request_value.items()}
+        if isinstance(request_value, list):
+            job_list = job_value if isinstance(job_value, list) else []
+            return [
+                step_state(value, job_list[index] if index < len(job_list) else None)
+                for index, value in enumerate(request_value)
+            ]
+        return request_value
+
+    return step_state(request_state, job_state)
+
+
 def encode_test(
     test_case_state: TestCaseToolState,
     input_models: ToolParameterBundle,

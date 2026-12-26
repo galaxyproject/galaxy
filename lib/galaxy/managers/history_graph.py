@@ -1,8 +1,8 @@
 """Bounded user-action provenance graph for Galaxy histories.
 
 For each selected top-level history item, resolves its producing
-tool_request and that tool_request's declared inputs from the
-submission payload, one hop out from the seed.
+tool_execution and that tool_execution's declared inputs from its
+recorded tool state, one hop out from the seed.
 """
 
 import json
@@ -33,7 +33,7 @@ from galaxy.model import (
     Job,
     JobToOutputDatasetAssociation,
     JobToOutputDatasetCollectionAssociation,
-    ToolRequest,
+    ToolExecution,
 )
 from galaxy.schema.history_graph import (
     GraphEdge,
@@ -49,7 +49,7 @@ from galaxy.tool_util.toolbox import AbstractToolBox
 
 log = logging.getLogger(__name__)
 
-TYPE_RANK = {"dataset": 0, "collection": 1, "tool_request": 2}
+TYPE_RANK = {"dataset": 0, "collection": 1, "tool_execution": 2}
 EDGE_TYPE_RANK = {
     "dataset_input": 0,
     "dataset_output": 1,
@@ -60,7 +60,7 @@ EDGE_TYPE_RANK = {
 # Internal node-type token -> public src value. The internal tokens
 # ("dataset"/"collection") stay because they mirror request payload
 # content_type; only the wire boundary speaks src.
-NODE_SRC: dict[str, str] = {"dataset": "hda", "collection": "hdca", "tool_request": "tool_request"}
+NODE_SRC: dict[str, str] = {"dataset": "hda", "collection": "hdca", "tool_execution": "tool_execution"}
 MAX_LIMIT = 1000
 
 # Tool ids that represent infrastructure operations (uploads, metadata setting,
@@ -113,9 +113,9 @@ class HistoryGraphBuilder:
       to Job.
     - HDCA producer edges come from JobToOutputDatasetCollectionAssociation
       joined to Job.
-    - Input edges come from the tool_request.request submission payload.
+    - Input edges come from the tool_execution.tool_state payload.
     - When an item resolves to more than one distinct producing
-      tool_request, the item is kept as a node and the producer edge is
+      tool_execution, the item is kept as a node and the producer edge is
       skipped with a debug log.
     - Malformed payloads are logged at debug level and the item becomes
       a node with no input edges.
@@ -169,7 +169,7 @@ class HistoryGraphBuilder:
 
         # 3. Producer lookup + payload input resolution.
         edges: list[GraphEdge] = []
-        tr_nodes: dict[int, str | None] = {}  # tr_id -> tool_id
+        execution_nodes: dict[int, str | None] = {}  # execution_id -> tool_id
         closure_dataset_ids: set[int] = set()
         closure_collection_ids: set[int] = set()
 
@@ -177,22 +177,22 @@ class HistoryGraphBuilder:
         hdca_producers = self._hdca_producers(collection_ids)
         all_producers = {**hda_producers, **hdca_producers}
 
-        # Emit output edges and collect tr_ids.
-        for item_key, (tr_id, tool_id) in all_producers.items():
+        # Emit output edges and collect execution_ids.
+        for item_key, (execution_id, tool_id) in all_producers.items():
             item_type, item_id = item_key
-            tr_nodes[tr_id] = tool_id
-            source = self._ref("tool_request", tr_id)
+            execution_nodes[execution_id] = tool_id
+            source = self._ref("tool_execution", execution_id)
             target = self._ref(item_type, item_id)
             etype = "dataset_output" if item_type == "dataset" else "collection_output"
             edges.append(GraphEdge(source=source, target=target, type=etype))
 
         # Batch-fetch all payloads, parse inputs, emit input edges.
-        payloads = self._fetch_payloads(set(tr_nodes.keys()))
-        for tr_id, payload in payloads.items():
+        payloads = self._fetch_payloads(set(execution_nodes.keys()))
+        for execution_id, payload in payloads.items():
             input_refs = self._extract_inputs(payload)
             for ref_type, ref_id in input_refs:
                 source = self._ref(ref_type, ref_id)
-                target = self._ref("tool_request", tr_id)
+                target = self._ref("tool_execution", execution_id)
                 etype = "dataset_input" if ref_type == "dataset" else "collection_input"
                 edges.append(GraphEdge(source=source, target=target, type=etype))
                 if ref_type == "dataset" and ref_id not in dataset_ids:
@@ -203,7 +203,7 @@ class HistoryGraphBuilder:
         # Collection element membership: each visible HDA that is (transitively)
         # an element of an HDCA in the graph gets a `dataset_element` edge to
         # that HDCA, surfacing the build-collection-from-datasets step that
-        # has no tool_request of its own.
+        # has no tool_execution of its own.
         for hda_id, hdca_id in self._collection_element_edges(collection_ids):
             edges.append(
                 GraphEdge(
@@ -228,7 +228,7 @@ class HistoryGraphBuilder:
         nodes: list[GraphNode] = []
         nodes.extend(self._dataset_nodes(all_dataset_ids))
         nodes.extend(self._collection_nodes(all_collection_ids))
-        nodes.extend(self._tr_nodes(tr_nodes))
+        nodes.extend(self._execution_nodes(execution_nodes))
 
         # Invariant: every edge endpoint must be a node. Edges were emitted
         # before closure deletion filtering, so drop any that now reference
@@ -334,14 +334,14 @@ class HistoryGraphBuilder:
     # ── Producer lookup ──
 
     def _hda_producers(self, dataset_ids: set[int]) -> dict[tuple[str, int], tuple[int, str]]:
-        """Resolve each HDA's producing (tool_request_id, tool_id) by
+        """Resolve each HDA's producing (tool_execution_id, tool_id) by
         joining JobToOutputDatasetAssociation to Job."""
         if not dataset_ids:
             return {}
         stmt = (
             select(
                 JobToOutputDatasetAssociation.dataset_id.label("item_id"),
-                Job.tool_request_id,
+                Job.tool_execution_id,
                 Job.tool_id,
             )
             .join(Job, Job.id == JobToOutputDatasetAssociation.job_id)
@@ -354,14 +354,14 @@ class HistoryGraphBuilder:
         return self._unique_producers(stmt, "dataset", "HDA")
 
     def _hdca_producers(self, collection_ids: set[int]) -> dict[tuple[str, int], tuple[int, str]]:
-        """Resolve each HDCA's producing (tool_request_id, tool_id) by
+        """Resolve each HDCA's producing (tool_execution_id, tool_id) by
         joining JobToOutputDatasetCollectionAssociation to Job."""
         if not collection_ids:
             return {}
         stmt = (
             select(
                 JobToOutputDatasetCollectionAssociation.dataset_collection_id.label("item_id"),
-                Job.tool_request_id,
+                Job.tool_execution_id,
                 Job.tool_id,
             )
             .join(Job, Job.id == JobToOutputDatasetCollectionAssociation.job_id)
@@ -379,52 +379,54 @@ class HistoryGraphBuilder:
         content_type: Literal["dataset", "collection"],
         kind: str,
     ) -> dict[tuple[str, int], tuple[int, str]]:
-        """Run a producer query (rows of item_id, tool_request_id, tool_id)
+        """Run a producer query (rows of item_id, tool_execution_id, tool_id)
         and keep the items with exactly one distinct producing
-        tool_request; ambiguous ones are logged at debug level."""
-        candidates: dict[int, dict[int, str]] = {}  # item_id -> {tr_id: tool_id}
+        tool_execution; ambiguous ones are logged at debug level."""
+        candidates: dict[int, dict[int, str]] = {}  # item_id -> {execution_id: tool_id}
         for row in self.sa_session.execute(stmt):
-            # Jobs without a tool request are skipped here rather than with
-            # ``Job.tool_request_id.isnot(None)`` in the query: PostgreSQL
-            # underestimates how many jobs have a tool request and then plans
-            # a hash join over every such job via ix_job_tool_request_id
+            # Jobs without a tool execution are skipped here rather than with
+            # ``Job.tool_execution_id.isnot(None)`` in the query: PostgreSQL
+            # underestimates how many jobs have a tool execution and then plans
+            # a hash join over every such job via ix_job_tool_execution_id
             # instead of probing job_pkey per output row (#24763).
-            if row.tool_request_id is not None:
-                candidates.setdefault(row.item_id, {})[row.tool_request_id] = row.tool_id
+            if row.tool_execution_id is not None:
+                candidates.setdefault(row.item_id, {})[row.tool_execution_id] = row.tool_id
 
         result: dict[tuple[str, int], tuple[int, str]] = {}
-        for item_id, tr_map in candidates.items():
-            if len(tr_map) == 1:
-                tr_id, tool_id = next(iter(tr_map.items()))
-                result[(content_type, item_id)] = (tr_id, tool_id)
+        for item_id, execution_map in candidates.items():
+            if len(execution_map) == 1:
+                execution_id, tool_id = next(iter(execution_map.items()))
+                result[(content_type, item_id)] = (execution_id, tool_id)
             else:
-                log.debug("history_graph: skipping %s %d — ambiguous producer (%s)", kind, item_id, set(tr_map.keys()))
+                log.debug(
+                    "history_graph: skipping %s %d — ambiguous producer (%s)", kind, item_id, set(execution_map.keys())
+                )
         return result
 
     # ── Payload input resolution ──
 
-    def _fetch_payloads(self, tr_ids: set[int]) -> dict[int, dict]:
-        """Return raw ``tool_request.request`` payloads keyed by tool
-        request id. Rows whose ``request`` field is not a dict (after
+    def _fetch_payloads(self, execution_ids: set[int]) -> dict[int, dict]:
+        """Return raw ``tool_execution.tool_state`` payloads keyed by tool
+        execution id. Rows whose ``tool_state`` field is not a dict (after
         decoding a JSON string form) are silently dropped with a debug
         log, on the assumption that a malformed payload contributes no
         usable input refs."""
-        if not tr_ids:
+        if not execution_ids:
             return {}
-        stmt = select(ToolRequest.id, ToolRequest.request).where(ToolRequest.id.in_(tr_ids))
+        stmt = select(ToolExecution.id, ToolExecution.tool_state).where(ToolExecution.id.in_(execution_ids))
         result: dict[int, dict] = {}
         for row in self.sa_session.execute(stmt):
             try:
-                payload = json.loads(row.request) if isinstance(row.request, str) else row.request
+                payload = json.loads(row.tool_state) if isinstance(row.tool_state, str) else row.tool_state
                 if isinstance(payload, dict):
                     result[row.id] = payload
             except (json.JSONDecodeError, TypeError):
-                log.debug("history_graph: malformed payload for tool_request %d", row.id)
+                log.debug("history_graph: malformed payload for tool_execution %d", row.id)
         return result
 
     def _extract_inputs(self, payload: dict) -> set[tuple[str, int]]:
         """Sole payload entry point inside the builder. Walks a single
-        ``tool_request.request`` payload and returns the deduplicated
+        ``tool_execution.tool_state`` payload and returns the deduplicated
         set of input refs the builder will emit edges for.
 
         Contract, in order:
@@ -438,7 +440,7 @@ class HistoryGraphBuilder:
         3. Return as a set — the caller does not need to dedupe.
 
         Payload shape is trusted to be Pydantic-validated upstream when
-        the tool_request was accepted; no explicit depth or ref caps are
+        the tool execution was recorded; no explicit depth or ref caps are
         applied here by design."""
         refs: set[tuple[str, int]] = {
             (ref.content_type, ref.id) for ref in request_internal_input_refs(payload, {"hda", "hdca"})
@@ -600,14 +602,17 @@ class HistoryGraphBuilder:
             for row in self.sa_session.execute(stmt)
         ]
 
-    def _tr_nodes(self, tr_map: dict[int, str | None]) -> list[GraphNode]:
-        return [self._node("tool_request", tr_id, tool_id=tool_id) for tr_id, tool_id in tr_map.items()]
+    def _execution_nodes(self, execution_map: dict[int, str | None]) -> list[GraphNode]:
+        return [
+            self._node("tool_execution", execution_id, tool_id=tool_id)
+            for execution_id, tool_id in execution_map.items()
+        ]
 
     def _resolve_tool_names(self, nodes: list[GraphNode]) -> None:
         toolbox = self.toolbox
         if toolbox is None:
             return
-        tool_ids = {n.tool_id for n in nodes if n.src == "tool_request" and n.tool_id}
+        tool_ids = {n.tool_id for n in nodes if n.src == "tool_execution" and n.tool_id}
         name_map: dict[str, str] = {}
         for tool_id in tool_ids:
             try:
@@ -617,7 +622,7 @@ class HistoryGraphBuilder:
             except MessageException:
                 pass
         for node in nodes:
-            if node.src == "tool_request" and node.tool_id and node.tool_id in name_map:
+            if node.src == "tool_execution" and node.tool_id and node.tool_id in name_map:
                 node.tool_name = name_map[node.tool_id]
 
     # ── Seed subgraph filter (in-memory only) ──

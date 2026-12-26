@@ -66,7 +66,7 @@ const { toggled: headerCollapsed, toggle: toggleHeaderCollapse } = usePersistent
 // `:tab?` param is only used as the initial selection (deep-link entry).
 const TABS = [
     { key: "overview", icon: faMap, label: "Overview" },
-    { key: "tool-requests", icon: faBolt, label: "Executions" },
+    { key: "tool-executions", icon: faBolt, label: "Executions" },
     { key: "report", icon: faMagic, label: "Summary" },
 ] as const;
 type TabKey = (typeof TABS)[number]["key"];
@@ -182,7 +182,7 @@ watch(
                     :nodes="graphNodes"
                     :edges="graphEdges"
                     :focus-node-id="focusNodeId" />
-                <HistoryGraphToolExecutions v-show="activeTab === 'tool-requests'" :nodes="toolExecutionNodes" />
+                <HistoryGraphToolExecutions v-show="activeTab === 'tool-executions'" :nodes="toolExecutionNodes" />
                 <HistoryGraphReport v-if="reportEverActive" v-show="activeTab === 'report'" :history-id="historyId" />
             </div>
         </HistoryGraphState>
