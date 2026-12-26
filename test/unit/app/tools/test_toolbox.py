@@ -507,6 +507,11 @@ class TestToolBox(BaseToolBoxTestCase):
         as_dict = self.toolbox.to_dict(mock_trans(), in_panel=False)
         assert str(tool_uuid) in [t.get("uuid") for t in as_dict]
 
+    def test_get_all_versions_by_uuid_returns_list(self):
+        tool_uuid, _ = self._create_detached_dynamic_tool()
+        tool = self.toolbox.get_tool(tool_uuid=tool_uuid)
+        assert self.toolbox.get_tool(tool_uuid=tool_uuid, get_all_versions=True) == [tool]
+
     def test_save_to_step_with_detached_dynamic_tool(self):
         tool_uuid, dynamic_tool_id = self._create_detached_dynamic_tool()
         trans = cast(ProvidesHistoryContext, MockTrans(app=self.app))
