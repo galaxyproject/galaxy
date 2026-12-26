@@ -277,8 +277,9 @@ watch(
             confirm
             size="small"
             @ok="onDelete">
-            <p v-localize>
-                Do you also want to permanently delete the history <i class="ml-1">{{ history.name }}</i>
+            <p>
+                <span v-localize>Do you also want to permanently delete the history</span>
+                <i class="ml-1">{{ history.name }}</i>
             </p>
 
             <BFormCheckbox
