@@ -8053,6 +8053,11 @@ test_data:
             subworkflow_invocation_jobs = self.workflow_populator.get_invocation_jobs(subworkflow_invocation_id)
             for job in subworkflow_invocation_jobs:
                 assert job["state"] == "deleted"
+            for job in invocation_jobs + subworkflow_invocation_jobs:
+                outputs = self.dataset_populator.get_job_details(job["id"], full=True).json()["outputs"]
+                for output in outputs.values():
+                    dataset = self.dataset_populator.get_history_dataset_details_raw(history_id, output["id"]).json()
+                    assert dataset["state"] == "discarded", (job["id"], dataset["state"])
 
     def test_workflow_failed_output_not_found(self, history_id):
         summary = self._run_workflow(
