@@ -3291,6 +3291,56 @@ class TestToolsApi(ApiTestCase, TestsTools):
         assert new_job_details["state"] == "ok"
         assert new_job_details["copied_from_job_id"] == job_details["id"]
 
+    @skip_without_tool("cat1")
+    @pytest.mark.parametrize("ext", ["txt", "bam"])
+    def test_failed_deferred_dataset_fails_job(self, history_id, mock_http_server, ext):
+        url = mock_http_server.get_url(remote_url="https://usegalaxy.org/bla123", status=503)
+        deferred_hda = self.dataset_populator.create_deferred_hda(history_id, url, ext=ext)
+        run_response = self._run_cat1(history_id, {"input1": dataset_to_param(deferred_hda)}).json()
+        self._assert_job_failed_to_materialize_input(history_id, run_response, "HTTP Error")
+
+    @skip_without_tool("collection_paired_test")
+    def test_failed_deferred_collection_element_fails_job(self, history_id):
+        content = base64.b64encode(b"some content").decode()
+        elements = [
+            {"name": "forward", "src": "url", "url": f"base64://{content}", "deferred": True, "ext": "txt"},
+            {
+                "name": "reverse",
+                "src": "url",
+                "url": f"base64://{content}",
+                "hashes": [{"hash_function": "SHA-1", "hash_value": "invalidhash"}],
+                "info": "info of the deferred dataset",
+                "deferred": True,
+                "ext": "txt",
+            },
+        ]
+        targets = [
+            {
+                "destination": {"type": "hdca"},
+                "elements": elements,
+                "collection_type": "paired",
+                "name": "pair with an element that cannot be materialized",
+            }
+        ]
+        fetch_response = self.dataset_populator.fetch(
+            {"history_id": history_id, "targets": json.dumps(targets)}, wait=True
+        )
+        hdca = self.dataset_collection_populator.wait_for_fetched_collection(fetch_response)
+        inputs = {"f1": {"src": "hdca", "id": hdca["id"]}}
+        run_response = self._run("collection_paired_test", history_id, inputs).json()
+        self._assert_job_failed_to_materialize_input(history_id, run_response, "invalidhash")
+
+    def _assert_job_failed_to_materialize_input(self, history_id: str, run_response: dict[str, Any], reason: str):
+        job_id = run_response["jobs"][0]["id"]
+        self.dataset_populator.wait_for_job(job_id, assert_ok=False)
+        assert self.dataset_populator.get_job_details(job_id).json()["state"] == "error"
+        output = self.dataset_populator.get_history_dataset_details(
+            history_id, dataset=run_response["outputs"][0], assert_ok=False
+        )
+        assert output["state"] == "error"
+        assert "Failed to materialize deferred dataset with exception" in output["misc_info"]
+        assert reason in output["misc_info"]
+
     @skip_without_tool("metadata_bam")
     def test_run_deferred_dataset_with_metadata_options_filter(self, history_id):
         details = self.dataset_populator.create_deferred_hda(

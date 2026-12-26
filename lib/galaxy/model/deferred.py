@@ -209,9 +209,6 @@ class DatasetInstanceMaterializer:
             materialized_dataset_instance = dataset_instance
         if exception_materializing is not None:
             materialized_dataset.state = Dataset.states.ERROR
-            error_msg = f"Failed to materialize deferred dataset with exception: {exception_materializing}"
-            materialized_dataset_instance.info = error_msg
-            log.error(error_msg)
         if attached:
             sa_session = self._sa_session
             if sa_session is None:
@@ -235,11 +232,17 @@ class DatasetInstanceMaterializer:
             # Only attached materialization finds a replacement. Copy its metadata files into rows this
             # instance owns, as copy_from() does, so purging the replacement keeps them.
             materialized_dataset_instance.metadata = replacement_dataset.metadata
+        if exception_materializing is not None:
+            # Set after copy_from, which would otherwise replace it with the source's info.
+            error_msg = f"Failed to materialize deferred dataset with exception: {exception_materializing}"
+            materialized_dataset_instance.info = error_msg
+            log.error(error_msg)
         if replacement_dataset:
             # we have checked that we don't need to regenerate metadata in the get_replacement_dataset call
             materialized_dataset_instance.metadata_deferred = False
             return materialized_dataset_instance
-        require_metadata_regeneration = (
+        # Without a file, setting metadata can raise and hide why the materialization failed.
+        require_metadata_regeneration = exception_materializing is None and (
             materialized_dataset_instance.has_metadata_files or materialized_dataset_instance.metadata_deferred
         )
         if require_metadata_regeneration:
