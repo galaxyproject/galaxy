@@ -1126,10 +1126,6 @@ class MinimalJobWrapper(HasResourceParameters):
         self.interactivetools: list[dict[str, Any]] = []
         self.command_line: str | None = None
         self.version_command_line = None
-        # The container the job script was built for. Runners that submit jobs in a container use this
-        # one instead of resolving it again, which could give a different result. It is only valid
-        # until the job is submitted and is not persisted: a job that a restarted handler picks up
-        # before submission is prepared, and its container resolved, again.
         self.container: Container | None = None
         self._dependency_shell_commands = None
         # Tool versioning variables
