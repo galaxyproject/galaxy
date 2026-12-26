@@ -1368,6 +1368,27 @@ def setup_with_driver(self):
     self.wait_for_history()
 ```
 
+#### Screenshots and Stories
+
+``self.screenshot(label, caption)`` captures the page and ``self.document(markdown)``
+adds text between screenshots. Neither does anything until you say where the output goes:
+
+| Variable | Output |
+|----------|--------|
+| ``GALAXY_TEST_SCREENSHOTS_DIRECTORY`` | Every screenshot, as ``<label>.png`` |
+| ``GALAXY_TEST_STORIES_DIRECTORY`` | A directory per test with ``story.md``, ``story.html`` and, if weasyprint is installed, ``story.pdf`` |
+
+A story is the test written up as a document: its docstring is the introduction and
+each screenshot's caption is a heading. ``latest`` links to the newest one:
+
+```shell
+GALAXY_TEST_STORIES_DIRECTORY=database/stories ./run_tests.sh -playwright \
+    lib/galaxy_test/selenium/test_tool_form.py::TestLoggedInToolForm::test_run_apply_rules_tutorial
+open database/stories/latest/story.html
+```
+
+``gx-dump-tour <tour.yaml>`` writes a Galaxy tour up the same way.
+
 ### Smart Component System
 
 Access UI elements through ``self.components``, a hierarchical tree that mirrors
