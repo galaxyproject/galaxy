@@ -2497,6 +2497,13 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
 
         self.components.tools.search.wait_for_and_send_keys(f"id:{tool_id}")
 
+    def tool_panel_assert_tool_absent(self, tool_id: str) -> None:
+        """Search the tool panel for ``tool_id`` and assert that no tool is found."""
+        self.tool_panel_search_by_id(tool_id)
+        # Let the search finish first: no link has rendered yet while it is still running.
+        self.components.tool_panel.no_results.wait_for_visible()
+        self.components.tool_panel.tool_link(tool_id=tool_id).assert_absent()
+
     def tool_open(self, tool_id, outer=False):
         self.tool_panel_search_by_id(tool_id)
 

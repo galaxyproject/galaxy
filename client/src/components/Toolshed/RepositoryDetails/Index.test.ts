@@ -13,6 +13,8 @@ import Index from "./Index.vue";
 const { server, http } = useServerMock();
 
 const ACTION_BUTTON = ".toolshed-repo-actions button";
+const INSTALL_OK = "#repo-install-settings .g-modal-confirm-buttons button:last-child";
+const SECTION_OPTIONS = "#sectionSelect option";
 const REVISION = "abc123";
 const CAT1 = { id: "cat1", name: "Concatenate" } as Tool;
 const BWA = { id: "bwa", name: "Map with BWA" } as Tool;
@@ -93,6 +95,12 @@ describe("RepositoryDetails", () => {
         return details.find(ACTION_BUTTON);
     }
 
+    /** Clicks Install and confirms the settings dialog. */
+    async function startInstallation() {
+        await (await actionButton("Install")).trigger("click");
+        await details.find(INSTALL_OK).trigger("click");
+    }
+
     /** How many times `request`, e.g. "GET /api/tools", was made so far. */
     function countOf(galaxy: FakeGalaxy, request: string) {
         return galaxy.requests.filter((made) => made === request).length;
@@ -150,6 +158,77 @@ describe("RepositoryDetails", () => {
         expect(wrapper.find("loading-span-stub").attributes("message")).toBe("Loading repository details");
         await flushPromises();
         expect(wrapper.findAll(".alert").length).toBe(0);
+    });
+
+    it("makes the tool panel reload its tools once an installation finishes", async () => {
+        const galaxy = fakeGalaxy([CAT1]);
+        const toolStore = await mountWithLoadedToolPanel(galaxy);
+
+        await startInstallation();
+        galaxy.status = "Cloning";
+        await pollUntil(() => expect(details.text()).toContain("Cloning"));
+        galaxy.toolbox = [CAT1, BWA];
+        galaxy.status = "Installed";
+        await actionButton("Uninstall");
+
+        await toolStore.fetchTools();
+        expect(toolStore.getToolForId("bwa")).toEqual(BWA);
+    });
+
+    it("makes the tool panel reload its tools when an installation finishes before any progress showed", async () => {
+        const galaxy = fakeGalaxy([CAT1]);
+        const toolStore = await mountWithLoadedToolPanel(galaxy);
+
+        await startInstallation();
+        galaxy.toolbox = [CAT1, BWA];
+        galaxy.status = "Installed";
+        await actionButton("Uninstall");
+
+        await toolStore.fetchTools();
+        expect(toolStore.getToolForId("bwa")).toEqual(BWA);
+    });
+
+    it("makes the tool panel reload its tools once an uninstall finishes", async () => {
+        const galaxy = fakeGalaxy([CAT1, BWA], "Installed");
+        const toolStore = await mountWithLoadedToolPanel(galaxy);
+
+        await (await actionButton("Uninstall")).trigger("click");
+        galaxy.toolbox = [CAT1];
+        galaxy.status = "Uninstalled";
+        await actionButton("Install");
+
+        await toolStore.fetchTools();
+        expect(toolStore.getToolForId("bwa")).toBeUndefined();
+    });
+
+    it("offers the changed panel sections for the next installation", async () => {
+        const galaxy = fakeGalaxy([CAT1, BWA], "Installed");
+        await mountWithLoadedToolPanel(galaxy);
+
+        await (await actionButton("Uninstall")).trigger("click");
+        galaxy.toolbox = [CAT1];
+        galaxy.status = "Uninstalled";
+        await (await actionButton("Install")).trigger("click");
+
+        const offeredSections = () => details.findAll(SECTION_OPTIONS).map((option) => option.text());
+        await pollUntil(() => expect(offeredSections()).toEqual([CAT1.name]));
+    });
+
+    it("asks for the panel sections once, and for no tools, when an installation finishes", async () => {
+        const galaxy = fakeGalaxy([CAT1]);
+        await mountWithLoadedToolPanel(galaxy);
+
+        await startInstallation();
+        galaxy.toolbox = [CAT1, BWA];
+        galaxy.status = "Installed";
+        await actionButton("Uninstall");
+        const polls = countOf(galaxy, "GET /api/tool_shed_repositories");
+        await pollUntil(() => expect(countOf(galaxy, "GET /api/tool_shed_repositories")).toBeGreaterThan(polls + 4));
+
+        // once when the repository was shown, once when the installation finished
+        expect(countOf(galaxy, "GET /api/tool_panels/default")).toBe(2);
+        // only the tool panel's own, from before; the tools wait for whoever shows them next
+        expect(countOf(galaxy, "GET /api/tools")).toBe(1);
     });
 
     it("stops polling once it is no longer shown, even when the tab is shown again", async () => {

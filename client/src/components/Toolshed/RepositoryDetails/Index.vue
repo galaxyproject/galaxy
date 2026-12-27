@@ -2,6 +2,7 @@
 import { faCheck, faTimes } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
 import { BCard, BLink } from "bootstrap-vue";
+import { storeToRefs } from "pinia";
 import { computed, onMounted, onUnmounted, ref } from "vue";
 
 import { useResourceWatcher } from "@/composables/resourceWatcher";
@@ -30,7 +31,10 @@ const props = defineProps({
 
 const services = new Services();
 
-const { toolSections, fetchToolSections } = useToolStore();
+const toolStore = useToolStore();
+const { fetchToolSections, invalidate: invalidateTools } = toolStore;
+// A ref, so the install dialog follows the sections invalidate() replaces.
+const { toolSections } = storeToRefs(toolStore);
 
 const repositoryWatcher = useResourceWatcher(loadInstalledRepositories, {
     shortPollingInterval: 2000,
@@ -98,6 +102,7 @@ async function loadInstalledRepositories() {
 }
 
 function refreshRepositoryStatus(updatedRevisions) {
+    let toolboxChanged = false;
     repoTable.value.forEach((x) => {
         const repoRevision = updatedRevisions[x.changeset_revision];
         if (!repoRevision) {
@@ -105,6 +110,7 @@ function refreshRepositoryStatus(updatedRevisions) {
         }
         revisionStateMap.set(x.changeset_revision, repoRevision);
         if (repoRevision.status !== x.status) {
+            toolboxChanged = toolboxChanged || changesToolbox(x, repoRevision.status);
             x.status = repoRevision.status;
             x.installed = repoRevision.installed;
         }
@@ -115,7 +121,20 @@ function refreshRepositoryStatus(updatedRevisions) {
         }
     });
 
+    if (toolboxChanged) {
+        invalidateTools();
+        // the install dialog lists the panel sections
+        fetchToolSections("default");
+    }
+
     repoTable.value = [...repoTable.value];
+}
+
+/** Whether a revision's tools joined or left the toolbox, going by the new status reported for it. */
+function changesToolbox(revision, newStatus) {
+    // The first status seen for a revision is how it already was, unless a change was asked for here.
+    const changed = revision.status !== undefined || revisionWaitStateMap.has(revision.changeset_revision);
+    return changed && [statusInstalled, statusUninstalled].includes(newStatus);
 }
 
 function isFinalState(status) {

@@ -536,6 +536,10 @@ tool_panel:
     outer_tool_link: '.toolTitle a.tool-link[data-tool-id="${tool_id}"][href$$="&version=latest"]'
     data_source_tool_link: 'a.tool-link[data-tool-id="${tool_id}"][href*="tool_runner/data_source_redirect?"]'
     search: '.search-query'
+    # Shown once a search has finished without finding a tool.
+    no_results:
+      type: xpath
+      selector: "//*[@id='toolbox-panel']//*[text()[normalize-space()='No results found']]"
     toolbox: '[data-description="panel toolbox"]'
     workflow_names: '#internal-workflows .toolTitle'
     views_button: '.tool-panel-dropdown'
