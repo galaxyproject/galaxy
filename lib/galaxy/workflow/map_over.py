@@ -30,10 +30,15 @@ linked axis.
    residuals to their linked axis (``_add_residual_linked_axis``).
 4. Nest the step's own plan in the inherited one and bind the separated inputs
    to the resulting axes (``_bind_inherited_inputs``).
+
+The module-level functions after the planner support ``SubWorkflowModule``:
+they shape pass-through outputs (child outputs wired directly to child inputs)
+to the subworkflow's mapping structure.
 """
 
 from collections.abc import (
     Iterable,
+    Iterator,
 )
 from copy import copy
 from dataclasses import (
@@ -41,6 +46,7 @@ from dataclasses import (
     replace,
 )
 from typing import (
+    Any,
     TYPE_CHECKING,
     TypeAlias,
 )
@@ -74,10 +80,15 @@ from galaxy.model.dataset_collections.structure import (
     Tree,
     UninitializedTree,
 )
+from galaxy.objectstore import ObjectStorePopulator
+from galaxy.tools.parameters.workflow_utils import NO_REPLACEMENT
 
 if TYPE_CHECKING:
+    from galaxy.managers.collections import DatasetCollectionManager
     from galaxy.managers.context import ProvidesHistoryContext
     from galaxy.model import (
+        WorkflowInvocationStep,
+        WorkflowOutput,
         WorkflowStep,
     )
     from galaxy.model.dataset_collections.structure import (
@@ -699,3 +710,183 @@ class MapOverPlanner:
                 if hasattr(maybe_collection, "collection"):
                     # TODO: is a "collection" attribute always enough to treat this as matchable?
                     collections_to_match.add(step_input_name, maybe_collection)
+
+
+def shape_passthrough_output(
+    trans: "ProvidesHistoryContext",
+    invocation_step: "WorkflowInvocationStep",
+    workflow_output: "WorkflowOutput",
+    workflow_output_label: str,
+    replacement: Any,
+    collection_info: matching.MatchingCollections | None,
+) -> Any:
+    """Give a directly exported child input the callable's mapping shape."""
+    output_step = workflow_output.workflow_step
+    if not collection_info or not output_step.is_input_type or replacement is NO_REPLACEMENT:
+        return replacement
+
+    parent_step = invocation_step.workflow_step
+    input_name = next(
+        (
+            connection.input_name
+            for connection in parent_step.input_connections
+            if connection.input_subworkflow_step_id == output_step.id
+        ),
+        None,
+    )
+    binding = collection_info.bindings.get(input_name) if input_name else None
+    if (
+        binding
+        and False not in (collection_info.when_values or ())
+        and binding_covers_mapping_axes(binding, collection_info.mapping_axes)
+    ):
+        # The incoming object already contains every inherited coordinate;
+        # preserve its identity instead of materializing an equivalent copy.
+        return replacement
+
+    per_coordinate_values = []
+    for iteration_elements, when_value in collection_info.slice_collections():
+        if binding:
+            assert input_name
+            element = iteration_elements[input_name]
+            value = element.hda if element.hda else element.child_collection
+        else:
+            value = replacement
+        per_coordinate_values.append((value, when_value is False))
+
+    suffix_type = passthrough_value_collection_type(
+        per_coordinate_values[0][0] if per_coordinate_values else replacement
+    )
+    mapping_structure = collection_info.structure
+    assert isinstance(mapping_structure, Tree)
+    output_values = iter(per_coordinate_values)
+    skipped_hda = (
+        create_skipped_passthrough_hda(trans, invocation_step)
+        if any(skipped for _value, skipped in per_coordinate_values)
+        else None
+    )
+    collection_manager = trans.app.dataset_collection_manager
+    history = invocation_step.workflow_invocation.history
+
+    def output_collection_type(structure: Tree) -> str:
+        mapping_type = structure.collection_type_description.collection_type
+        return f"{mapping_type}:{suffix_type}" if suffix_type else mapping_type
+
+    def build_elements(structure: Tree) -> dict[str | None, Any]:
+        elements: dict[str | None, Any] = {}
+        for identifier, child_structure in structure.children:
+            if isinstance(child_structure, Tree):
+                elements[identifier] = collection_manager.create_dataset_collection(
+                    trans,
+                    collection_type=output_collection_type(child_structure),
+                    elements=build_elements(child_structure),
+                    column_definitions=child_structure.column_definitions,
+                    rows=child_structure.columns_metadata,
+                )
+            else:
+                value, skipped = next(output_values)
+                elements[identifier] = passthrough_value_object(
+                    collection_manager,
+                    trans,
+                    history,
+                    value,
+                    skipped_hda if skipped else None,
+                )
+        return elements
+
+    return collection_manager.create(
+        trans,
+        history,
+        name=f"{parent_step.label or 'Subworkflow'}: {workflow_output_label}",
+        collection_type=output_collection_type(mapping_structure),
+        elements=build_elements(mapping_structure),
+        column_definitions=mapping_structure.column_definitions,
+        rows=mapping_structure.columns_metadata,
+    )
+
+
+def binding_covers_mapping_axes(binding: InputBinding, mapping_axes: list[MappingAxis]) -> bool:
+    """Return whether a binding selects every level of every axis, in order."""
+
+    def split_levels(all_levels: Iterable[AxisLevels]) -> Iterator[tuple[int, int]]:
+        for levels in all_levels:
+            for level in range(levels.start, levels.stop):
+                yield levels.axis_index, level
+
+    every_axis = (AxisLevels(index, 0, axis.rank) for index, axis in enumerate(mapping_axes))
+    return list(split_levels(binding.levels)) == list(split_levels(every_axis))
+
+
+def passthrough_value_collection_type(value: Any) -> str | None:
+    if isinstance(value, model.HistoryDatasetCollectionAssociation):
+        return value.collection.collection_type
+    if isinstance(value, model.DatasetCollection):
+        return value.collection_type
+    if isinstance(value, model.DatasetCollectionElement) and value.child_collection:
+        return value.child_collection.collection_type
+    if isinstance(value, model.HistoryDatasetAssociation):
+        return None
+    raise exceptions.MessageException(
+        "Mapped subworkflow parameter pass-through outputs are not supported; only datasets and collections can "
+        "carry mapping structure."
+    )
+
+
+def passthrough_value_object(
+    collection_manager: "DatasetCollectionManager",
+    trans: "ProvidesHistoryContext",
+    history: model.History,
+    value: Any,
+    skipped_hda: model.HistoryDatasetAssociation | None = None,
+) -> model.HistoryDatasetAssociation | model.DatasetCollection:
+    if isinstance(value, model.HistoryDatasetAssociation):
+        return skipped_hda or value
+    if isinstance(value, model.HistoryDatasetCollectionAssociation):
+        collection = value.collection
+    elif isinstance(value, model.DatasetCollection):
+        collection = value
+    elif isinstance(value, model.DatasetCollectionElement):
+        if value.hda:
+            return skipped_hda or value.hda
+        child_collection = value.child_collection
+        assert child_collection is not None
+        collection = child_collection
+    else:
+        raise exceptions.MessageException(
+            "Mapped subworkflow parameter pass-through outputs are not supported; only datasets and collections "
+            "can carry mapping structure."
+        )
+    assert collection is not None
+    return collection_manager.create_dataset_collection(
+        trans,
+        collection_type=collection.collection_type,
+        elements={
+            element.element_identifier: passthrough_value_object(
+                collection_manager, trans, history, element, skipped_hda
+            )
+            for element in collection.elements
+        },
+        history=history,
+        column_definitions=collection.column_definitions,
+        rows={
+            element.element_identifier: element.columns
+            for element in collection.elements
+            if element.columns is not None
+        },
+    )
+
+
+def create_skipped_passthrough_hda(
+    trans: "ProvidesHistoryContext", invocation_step: "WorkflowInvocationStep"
+) -> model.HistoryDatasetAssociation:
+    history = invocation_step.workflow_invocation.history
+    hda = model.HistoryDatasetAssociation(
+        name="Subworkflow pass-through - skipped",
+        history=history,
+        create_dataset=True,
+        flush=False,
+    )
+    history.add_dataset(hda)
+    hda.set_skipped(ObjectStorePopulator(trans.app, trans.user), replace_dataset=False)
+    trans.sa_session.add(hda)
+    return hda

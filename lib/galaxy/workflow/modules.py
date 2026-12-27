@@ -186,6 +186,7 @@ from galaxy.util.tool_version import remove_version_from_guid
 from galaxy.workflow.map_over import (
     MapOverPlanner,
     OutputMappingAxes,
+    shape_passthrough_output,
 )
 from galaxy.workflow.scheduling_dependencies import (
     DependencyType,
@@ -1242,7 +1243,15 @@ class SubWorkflowModule(WorkflowModule):
         subworkflow_invoker.invoke()
         progress.record_subworkflow_delays(subworkflow_invoker.progress)
         outputs = subworkflow_step_outputs(step, subworkflow_invoker.progress)
+        # Resolving an output can delay this step until a subsequent scheduling iteration. Do not
+        # materialize pass-through collections until every output is available, or each retry would
+        # leave behind a new, unreferenced history collection.
         assert step.subworkflow
+        for workflow_output in step.subworkflow.workflow_outputs:
+            label = subworkflow_output_label(workflow_output)
+            outputs[label] = shape_passthrough_output(
+                trans, invocation_step, workflow_output, label, outputs[label], collection_info
+            )
         progress.set_step_outputs(
             invocation_step,
             outputs,
