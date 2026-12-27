@@ -305,7 +305,8 @@ async function onFavoriteSectionToggle() {
                 'favorite-edam-operation-section': isFavoriteEdamOperationSection,
                 'favorite-edam-topic-section': isFavoriteEdamTopicSection,
             },
-        ]">
+        ]"
+        :data-section-id="props.category.id">
         <div v-g-tooltip.topright.hover class="toolSectionTitle" :title="props.category.description || undefined">
             <div
                 v-if="props.showDragHandle"
@@ -334,6 +335,7 @@ async function onFavoriteSectionToggle() {
                         v-g-tooltip.hover.bottom
                         title="Show full section"
                         class="inline-icon-button"
+                        data-description="show full tool section"
                         @click.stop="emit('onFilter', `section:${props.category.name}`)">
                         <FontAwesomeIcon :icon="faFilter" />
                     </button>

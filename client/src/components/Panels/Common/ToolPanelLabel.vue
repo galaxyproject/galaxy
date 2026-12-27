@@ -61,6 +61,7 @@ function onKeydown(event: KeyboardEvent) {
     <div
         v-g-tooltip.topright.hover
         :class="['tool-panel-label', 'unified-panel-divider', { 'tool-panel-label-clickable': isCollapsible }]"
+        :data-label-id="definition.id"
         :tabindex="isCollapsible ? 0 : undefined"
         :title="description"
         :role="isCollapsible ? 'button' : undefined"

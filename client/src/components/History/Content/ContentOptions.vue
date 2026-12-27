@@ -183,7 +183,10 @@ function onDisplay($event: MouseEvent) {
                     <FontAwesomeIcon :icon="faFile" />
                     Collection only
                 </GDropdownItem>
-                <GDropdownItem title="Delete collection and elements" @click.prevent.stop="onDeleteItemRecursively">
+                <GDropdownItem
+                    title="Delete collection and elements"
+                    data-description="delete collection and elements"
+                    @click.prevent.stop="onDeleteItemRecursively">
                     <FontAwesomeIcon :icon="faCopy" />
                     Collection and elements
                 </GDropdownItem>

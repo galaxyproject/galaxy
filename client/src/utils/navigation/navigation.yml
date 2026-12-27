@@ -311,6 +311,7 @@ history_panel:
     selectors:
       # specific rows selectable with attributes via suffix
       _: '.history-index .content-item${suffix}'
+      select_button: '${_} .selector'
       title: '${_} .content-title'
       details: '${_} .details'
       details_expanded: '${_} > .g-collapse-shown'
@@ -329,6 +330,7 @@ history_panel:
       display_button: '${_} .display-btn'
       edit_button: '${_} .edit-btn'
       delete_button: '${_} .delete-btn'
+      delete_with_elements_option: '${_} [data-description="delete collection and elements"]'
       undelete_button: '${_} .undelete-btn'
       unhide_button: '${_} .unhide-btn'
       purged_badge: '${_} .content-purged'
@@ -380,6 +382,7 @@ history_panel:
       action_menu: '.list-action-menu .dropdown-menu'
       selected_content_menu: '[data-description="selected content menu"]'
       item_selector: '.content-item .selector'
+      selected_items: '#current-history-panel .content-item:has(.selector .fa-check-square)'
 
     # Selection menu modals that apply one picked value to the selected items, keyed by the
     # menu item's data-description (e.g. "change data type")
@@ -580,6 +583,11 @@ tool_panel:
     views_button: '.tool-panel-dropdown'
     views_menu_item: '[data-panel-id="${panel_id}"]'
     panel_labels: '.tool-panel-label'
+    recent_tools_label: '[data-label-id="recent_tools_label"]'
+    clear_recent_tools: '[data-description="clear-recent-tools"]'
+    toggle_sections_button: '[data-description="toggle sections in tool search results"]'
+    section_name: '[data-section-id="${section_id}"] .toolSectionTitle .name'
+    show_full_section: '[data-section-id="${section_id}"] [data-description="show full tool section"]'
     discover_tools_link: '[data-description="toolbox discover tools"]'
 
 tools_list:
@@ -702,6 +710,7 @@ histories:
     advanced_search_tag_area: '#history-list-filter-advanced-filter-tag .stateless-tags button'
     advanced_search_tag_input: '#history-list-filter-advanced-filter-tag .stateless-tags input'
     history_cards: '.history-card-list .g-card'
+    selected_history_cards: '.history-card-list .g-card:has(input[id^="g-card-select-history-"]:checked)'
     history_card_title: '.history-card-list [id^="g-card-title-history-"]'
     history_card_select: 'input[id^="g-card-select-history-"]'
     import_button: '[data-description="header action import new history"]'
@@ -717,6 +726,8 @@ histories:
   history_card:
     selectors:
       _: '.history-card-list #g-card-history-${history_id}'
+      title: '${_} [id^="g-card-title-text-history-"]'
+      select: '${_} input[id^="g-card-select-history-"]'
       tags_toggle: '${_} .stateless-tags .toggle-button'
       tag: '${_} .stateless-tags .tag[data-option="${tag}"]'
   multiview:

@@ -1,5 +1,6 @@
 from selenium.webdriver.common.by import By
 
+from galaxy.selenium.keys import Key
 from .framework import (
     retry_assertion_during_transitions,
     selenium_test,
@@ -395,6 +396,56 @@ class TestSavedHistories(SharedStateSeleniumTestCase):
         # rename XHR has completed before any subsequent home() navigation
         # that would otherwise cancel the still-in-flight request.
         self.wait_for_selector(f'[data-description="name display"][title="{name}"]')
+
+
+class TestHistoriesRangeSelection(SeleniumTestCase):
+    ensure_registered = True
+
+    @selenium_test
+    def test_shift_click_selects_a_range(self):
+        first, second, third, fourth = self._show_histories(4)
+
+        self._card_title(first).wait_for_and_click()
+        self.shift_click(self._card_title(third).wait_for_visible())
+        # The range starts after the card clicked first.
+        self._assert_selected([second, third])
+        self.screenshot("histories_shift_click_range")
+
+        self.shift_click(self._card_title(fourth).wait_for_visible())
+        self._assert_selected([second, third, fourth])
+
+    @selenium_test
+    def test_shift_arrow_extends_the_selection(self):
+        first, second, third = self._show_histories(3)
+
+        self._card_title(first).wait_for_and_click()
+        self.press(Key.ARROW_DOWN)
+        self.press(Key.ARROW_DOWN, modifiers=[Key.SHIFT])
+        self._assert_selected([second, third])
+
+        # An arrow key on a card's checkbox does not move to another card, so Space still reaches the checkbox.
+        select = self.components.histories.history_card.selector(history_id=third).select.wait_for_present()
+        self.press(Key.ARROW_UP, element=select)
+        self.press(Key.SPACE)
+        self._assert_selected([second])
+
+    def _show_histories(self, count):
+        """Create ``count`` histories and return their ids in the order My Histories lists them."""
+        history_ids = [self.dataset_populator.new_history(self._get_random_name()) for _ in range(count)]
+        self.navigate_to_histories_page()
+        for history_id in history_ids:
+            self._card_title(history_id).wait_for_visible()
+        return [id for id in self._card_ids(self.components.histories.history_cards) if id in history_ids]
+
+    def _card_title(self, history_id):
+        return self.components.histories.history_card.selector(history_id=history_id).title
+
+    def _card_ids(self, cards):
+        return [card.get_attribute("id").removeprefix("g-card-history-") for card in cards.all()]
+
+    @retry_assertion_during_transitions
+    def _assert_selected(self, history_ids):
+        assert self._card_ids(self.components.histories.selected_history_cards) == history_ids
 
 
 class TestHistoriesPurge(SeleniumTestCase):
