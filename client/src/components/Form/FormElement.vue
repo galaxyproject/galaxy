@@ -379,7 +379,7 @@ const extendedCollectionType = computed<ExtendedCollectionType>(() => {
                     v-if="props.type === 'boolean' && props.workflowRun"
                     :class="{ 'd-flex align-items-start flex-gapx-1': Boolean(nonMdHelp) }">
                     <FormBoolean :id="props.id" v-model="currentValue" class="mr-2" :no-label="Boolean(nonMdHelp)" />
-                    <span v-if="Boolean(nonMdHelp)" v-sanitize-html="nonMdHelp" class="text-muted" />
+                    <span v-if="Boolean(nonMdHelp)" v-sanitize-html="nonMdHelp" class="boolean-help text-muted" />
                 </div>
                 <FormBoolean v-else-if="props.type === 'boolean'" :id="props.id" v-model="currentValue" />
                 <FormHidden v-else-if="isHiddenType" :id="props.id" :value="currentValue" :info="attrs['info']" />
@@ -575,6 +575,11 @@ const extendedCollectionType = computed<ExtendedCollectionType>(() => {
         .ui-form-info {
             order: -1;
         }
+    }
+
+    // Centers the first line of help on the switch, whose row is 24px tall
+    .boolean-help {
+        margin-top: calc((24px - 1lh) / 2);
     }
 }
 </style>
