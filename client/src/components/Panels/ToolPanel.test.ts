@@ -355,6 +355,41 @@ describe("ToolPanel", () => {
         expect(requestedPanels).toContain("my_panel");
     });
 
+    it("loads the toolbox again when its tools are dropped while it is shown", async () => {
+        let toolsRequests = 0;
+        const panelRequests: string[] = [];
+        const wrapper = await createWrapper(
+            "",
+            false,
+            (url) => (toolsRequests += url.searchParams.has("in_panel") ? 1 : 0),
+            {},
+            DEFAULT_VIEW_ID,
+            (panelView) => panelRequests.push(panelView),
+        );
+        expect(wrapper.find('[data-description="panel toolbox"]').exists()).toBe(true);
+
+        // e.g. a Tool Shed installation finished elsewhere on the page
+        useToolStore().invalidate();
+        await flushPromises();
+
+        expect(wrapper.find('[data-description="panel toolbox"]').exists()).toBe(true);
+        // one more request for each, however long the panel stays shown
+        expect(toolsRequests).toBe(2);
+        expect(panelRequests).toEqual([DEFAULT_VIEW_ID, DEFAULT_VIEW_ID]);
+    });
+
+    it("loads the toolbox again when its tools are dropped before it has finished loading", async () => {
+        let panelRequests = 0;
+        const wrapper = await createWrapper("", false, undefined, {}, DEFAULT_VIEW_ID, () => {
+            // the tools are loaded by now, the panel sections are still on their way
+            if (++panelRequests === 1) {
+                useToolStore().invalidate();
+            }
+        });
+
+        expect(wrapper.find('[data-description="panel toolbox"]').exists()).toBe(true);
+    });
+
     it("does not request tool tags during default tool panel startup", async () => {
         let toolsRequestUrl: URL | undefined;
         let toolTagsRequested = false;
