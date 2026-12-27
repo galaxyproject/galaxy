@@ -4,10 +4,13 @@ from typing import TYPE_CHECKING
 
 from galaxy import exceptions
 from .mapping_axes import (
+    AxisLevels,
+    CANNOT_MATCH_ERROR_MESSAGE,
     InputBinding,
     MappingAxis,
     MappingPlan,
 )
+from .mapping_axis_ids import MappingAxisId
 from .structure import (
     get_collection,
     get_structure,
@@ -25,8 +28,6 @@ if TYPE_CHECKING:
         CollectionTypeLike,
     )
 
-CANNOT_MATCH_ERROR_MESSAGE = "Cannot match collection types."
-
 
 @dataclass
 class CollectionToMatch:
@@ -35,6 +36,7 @@ class CollectionToMatch:
     hdca: "CollectionLike"
     subcollection_type: "CollectionTypeLike | None" = None
     linked: bool = True
+    axis_id: MappingAxisId | None = None
 
 
 class CollectionsToMatch:
@@ -51,11 +53,13 @@ class CollectionsToMatch:
         hdca: "CollectionLike",
         subcollection_type: "CollectionTypeLike | None" = None,
         linked: bool = True,
+        axis_id: MappingAxisId | None = None,
     ) -> None:
         self.collections[input_name] = CollectionToMatch(
             hdca=hdca,
             subcollection_type=subcollection_type,
             linked=linked,
+            axis_id=axis_id,
         )
 
     def has_collections(self) -> bool:
@@ -102,11 +106,11 @@ class MatchingCollections(MappingPlan):
             self.collections[input_name] = hdca
             self.subcollection_types[input_name] = subcollection_type
 
-    def _add_axis(self, structure: "BaseTree", inputs: dict[str, "CollectionLike"]) -> None:
-        axis_index = len(self.mapping_axes)
-        self.mapping_axes.append(MappingAxis(structure))
+    def _add_axis(self, axis: MappingAxis, inputs: dict[str, "CollectionLike"]) -> None:
+        levels = AxisLevels(len(self.mapping_axes), 0, axis.rank)
+        self.mapping_axes.append(axis)
         for input_name, collection in inputs.items():
-            self.bindings[input_name] = InputBinding(collection, axis_index)
+            self.bindings[input_name] = InputBinding(collection, (levels,))
 
     def subcollection_mapping_type(self, input_name: str) -> "CollectionTypeLike | None":
         return self.subcollection_types[input_name]
@@ -129,6 +133,7 @@ class MatchingCollections(MappingPlan):
             return None
 
         matching_collections = MatchingCollections()
+        linked_axis_id: MappingAxisId | None = None
         for input_key, to_match in sorted(collections_to_match.items()):
             hdca = to_match.hdca
             # Resolve the contained collection: for an HDCA this is
@@ -143,6 +148,10 @@ class MatchingCollections(MappingPlan):
             subcollection_type = to_match.subcollection_type
 
             if to_match.linked:
+                if to_match.axis_id is not None:
+                    if linked_axis_id is not None and linked_axis_id != to_match.axis_id:
+                        raise exceptions.MessageException(CANNOT_MATCH_ERROR_MESSAGE)
+                    linked_axis_id = to_match.axis_id
                 matching_collections.__attempt_add_to_linked_match(
                     input_key, hdca, child_collection, collection_type_description, subcollection_type
                 )
@@ -152,9 +161,10 @@ class MatchingCollections(MappingPlan):
                     collection_type_description,
                     leaf_subcollection_type=subcollection_type,
                 )
-                matching_collections._add_axis(structure, {input_key: hdca})
+                matching_collections._add_axis(MappingAxis(structure, to_match.axis_id), {input_key: hdca})
 
         if matching_collections.linked_structure is not None:
             # Innermost, so linked inputs vary fastest.
-            matching_collections._add_axis(matching_collections.linked_structure, matching_collections.collections)
+            linked_axis = MappingAxis(matching_collections.linked_structure, linked_axis_id)
+            matching_collections._add_axis(linked_axis, matching_collections.collections)
         return matching_collections

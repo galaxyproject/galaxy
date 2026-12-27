@@ -145,3 +145,19 @@ def test_unenumerated_tree_rejects_element_queries():
         uninitialized.compatible_shape(enumerated)
     with pytest.raises(NotImplementedError, match="children are not known"):
         enumerated.compatible_shape(uninitialized)
+
+
+def test_refines_compares_the_shared_outer_levels():
+    list_of_pairs = get_structure(list_paired_instance().collection, factory.for_collection_type("list:paired"))
+    three = get_structure(list_instance(ids=["1", "2", "3"]).collection, factory.for_collection_type("list"))
+    two = get_structure(list_instance(ids=["1", "2"]).collection, factory.for_collection_type("list"))
+    assert list_of_pairs.refines(three)
+    assert list_of_pairs.refines(list_of_pairs)
+    assert not list_of_pairs.refines(two)
+    assert not three.refines(list_of_pairs)
+
+
+def test_refines_compares_types_if_children_are_unknown():
+    list_of_pairs = UninitializedTree(factory.for_collection_type("list:paired"))
+    assert list_of_pairs.refines(UninitializedTree(factory.for_collection_type("list")))
+    assert not list_of_pairs.refines(UninitializedTree(factory.for_collection_type("paired")))

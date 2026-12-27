@@ -27,12 +27,25 @@ Three things make up a ``MappingPlan``:
 
 The outputs of the executions are collected into implicit collections with the plan's ``structure``.
 Its leaves have the same order as the executions, so the nth execution fills the nth leaf.
+
+A step in a mapped-over subworkflow runs for every execution of the subworkflow. In terms of axes, its
+plan starts with the axes of the subworkflow, and an axis of its own that is the same dimension as one
+of those is merged with it. Axes have an optional id to tell, see ``mapping_axis_ids``.
+``MappingPlan.nested_in`` composes plans like that, but the workflow planner doesn't use it yet: a step
+with mapped inputs is planned on its own, and only takes its ``when`` values from the subworkflow
+(``MappingPlan.when_values_from``).
 """
 
 from collections import defaultdict
-from collections.abc import Iterator
+from collections.abc import (
+    Callable,
+    Iterator,
+)
 from copy import copy
-from dataclasses import dataclass
+from dataclasses import (
+    dataclass,
+    replace,
+)
 from itertools import (
     product,
     repeat,
@@ -44,6 +57,10 @@ from typing import (
 )
 
 from galaxy import exceptions
+from .mapping_axis_ids import (
+    AxisComponent,
+    MappingAxisId,
+)
 from .structure import (
     Coordinate,
     element_at,
@@ -60,6 +77,7 @@ if TYPE_CHECKING:
         Structure,
     )
 
+CANNOT_MATCH_ERROR_MESSAGE = "Cannot match collection types."
 CANNOT_MATCH_WHEN_VALUES_ERROR_MESSAGE = (
     "Cannot match the collections a step maps over to the 'when' values of the subworkflow it is in."
 )
@@ -74,9 +92,26 @@ CollectionSlice: TypeAlias = tuple[dict[str, "DatasetCollectionElement"], bool |
 
 @dataclass(frozen=True)
 class MappingAxis:
-    """One independent dimension of a map-over."""
+    """One independent dimension of a map-over.
+
+    ``components`` are the axes this one consists of, if it was refined into deeper levels. They
+    always include an axis with an id itself, as the component spanning all levels.
+    """
 
     structure: "BaseTree"
+    id: MappingAxisId | None = None
+    components: tuple[AxisComponent, ...] = ()
+
+    def __post_init__(self) -> None:
+        components: dict[MappingAxisId, AxisComponent] = {}
+        for component in self.components:
+            # Refining an axis can find a component again with more levels, which replaces the old one.
+            known = components.get(component.id)
+            if known is None or _level_count(component) > _level_count(known):
+                components[component.id] = component
+        if self.id is not None:
+            components[self.id] = AxisComponent(id=self.id, path_start=0, path_stop=self.rank)
+        object.__setattr__(self, "components", tuple(components.values()))
 
     @property
     def rank(self) -> int:
@@ -90,17 +125,37 @@ class MappingAxis:
     def coordinates(self) -> Iterator[Coordinate]:
         return self.structure.walk_coordinates()
 
+    def component(self, axis_id: MappingAxisId) -> AxisComponent | None:
+        """The levels of this axis that are the axis with this id."""
+        return next((component for component in self.components if component.id == axis_id), None)
+
+
+def _level_count(component: AxisComponent) -> int:
+    return component.path_stop - component.path_start
+
+
+@dataclass(frozen=True)
+class AxisLevels:
+    """Levels ``start`` up to ``stop`` of an axis."""
+
+    axis_index: int
+    start: int
+    stop: int
+
 
 @dataclass(frozen=True)
 class InputBinding:
-    """The axis that selects the elements of an input."""
+    """The axis levels that select the elements of an input, one for each level mapped over."""
 
     collection: "CollectionLike"
-    axis_index: int
+    levels: tuple[AxisLevels, ...]
 
     def select(self, coordinates: ExecutionCoordinates) -> "DatasetCollectionElement":
         """The input's element for an execution."""
-        return element_at(get_collection(self.collection), coordinates[self.axis_index])
+        coordinate = tuple(
+            index for levels in self.levels for index in coordinates[levels.axis_index][levels.start : levels.stop]
+        )
+        return element_at(get_collection(self.collection), coordinate)
 
 
 class MappingPlan:
@@ -151,6 +206,79 @@ class MappingPlan:
         plan = copy(self)
         plan.when_values = when_values
         return plan
+
+    def nested_in(self, outer: "MappingPlan") -> Self:
+        """The plan for mapping over ``self`` in every execution of ``outer``.
+
+        ``self`` keeps its inputs, and takes its ``when`` values from ``outer``. An axis with the id of an
+        outer axis is that axis. It can have fewer levels, in which case the inner ones repeat elements.
+        """
+        assert not self.when_values, "when values are evaluated for the executions of the nested plan"
+        axes = list(outer.mapping_axes)
+        nested_index: dict[int, int] = {}
+        for index, axis in enumerate(self.mapping_axes):
+            same_axis_index = next(
+                (other_index for other_index, other in enumerate(axes) if axis.id is not None and axis.id == other.id),
+                None,
+            )
+            if same_axis_index is None:
+                nested_index[index] = len(axes)
+                axes.append(axis)
+            elif axes[same_axis_index].structure.refines(axis.structure):
+                nested_index[index] = same_axis_index
+            else:
+                raise exceptions.MessageException(CANNOT_MATCH_ERROR_MESSAGE)
+
+        nested = copy(self)
+        nested.mapping_axes = axes
+        nested.bindings = {
+            input_name: replace(
+                binding,
+                levels=tuple(replace(levels, axis_index=nested_index[levels.axis_index]) for levels in binding.levels),
+            )
+            for input_name, binding in self.bindings.items()
+        }
+        outer_axis_count = len(outer.mapping_axes)
+        nested.when_values = nested._when_values_of(outer, lambda coordinates: coordinates[:outer_axis_count])
+        return nested
+
+    def refine_axis(
+        self, axis_id: MappingAxisId, structure: "BaseTree", components: tuple[AxisComponent, ...] = ()
+    ) -> Self:
+        """Split the elements of an axis into deeper levels.
+
+        The number of deeper elements can differ between the elements. If a step in a mapped-over
+        subworkflow turns every element into a list, later steps in it have one execution for each
+        element of those lists. An input or ``when`` value of the original axis repeats for them.
+        """
+        axis_index = next((index for index, axis in enumerate(self.mapping_axes) if axis.id == axis_id), None)
+        if axis_index is None:
+            raise exceptions.MessageException(CANNOT_MATCH_ERROR_MESSAGE)
+        axis = self.mapping_axes[axis_index]
+        if not axis.structure.children_known or not structure.children_known or not structure.refines(axis.structure):
+            raise exceptions.MessageException(CANNOT_MATCH_ERROR_MESSAGE)
+
+        def unrefined(coordinates: ExecutionCoordinates) -> ExecutionCoordinates:
+            return (
+                *coordinates[:axis_index],
+                coordinates[axis_index][: axis.rank],
+                *coordinates[axis_index + 1 :],
+            )
+
+        refined = copy(self)
+        refined.mapping_axes = list(self.mapping_axes)
+        refined.mapping_axes[axis_index] = MappingAxis(structure, axis_id, components or axis.components)
+        refined.when_values = refined._when_values_of(self, unrefined)
+        return refined
+
+    def _when_values_of(
+        self, other: "MappingPlan", execution_of_other: Callable[[ExecutionCoordinates], ExecutionCoordinates]
+    ) -> WhenValues | None:
+        """Give each execution the ``when`` value of an execution of another plan."""
+        if not other.when_values or len(other.when_values) == 1:
+            return other.when_values
+        when_values = dict(zip(other.executions(), other.when_values, strict=True))
+        return [when_values[execution_of_other(coordinates)] for coordinates in self.executions()]
 
     def when_values_from(self, outer: "MappingPlan") -> WhenValues | None:
         """Take the ``when`` value of each execution from the subworkflow execution it belongs to.

@@ -92,6 +92,19 @@ class BaseTree(ABC):
     @abstractmethod
     def compatible_shape(self, other_structure: "BaseTree") -> bool: ...
 
+    def refines(self, other: "BaseTree") -> bool:
+        """Whether this structure is like ``other``, but may have deeper levels below its leaves.
+
+        A list of pairs refines a list with as many elements. Unlike ``compatible_shape``, this also
+        answers for a structure with unknown children, from the collection types alone.
+        """
+        outer_levels = self.collection_type_description.collection_type.split(":")[: other.rank]
+        if self.rank < other.rank or not other.collection_type_description.compatible(":".join(outer_levels)):
+            return False
+        if isinstance(self, Tree) and isinstance(other, Tree):
+            return self.has_outer_shape(other)
+        return True
+
     @abstractmethod
     def clone(self) -> "BaseTree": ...
 
@@ -205,6 +218,15 @@ class Tree(BaseTree):
             if not my_child.compatible_shape(other_child):
                 return False
 
+        return True
+
+    def has_outer_shape(self, other: "Tree") -> bool:
+        """Whether the levels that ``other`` has contain the same numbers of elements here."""
+        if len(self.children) != len(other.children):
+            return False
+        for (_, child), (_, other_child) in zip(self.children, other.children):
+            if isinstance(other_child, Tree) and not (isinstance(child, Tree) and child.has_outer_shape(other_child)):
+                return False
         return True
 
     def __len__(self) -> int:
