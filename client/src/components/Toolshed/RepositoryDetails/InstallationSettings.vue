@@ -116,12 +116,8 @@ export default {
             return `Installing '${this.repo.name}'`;
         },
         toolSections() {
-            const panel = Object.values(this.currentPanel);
-            if (panel) {
-                return panel.filter((x) => x.tools);
-            } else {
-                return [];
-            }
+            // No panel while the tool store is loading its sections.
+            return Object.values(this.currentPanel ?? {}).filter((x) => x.tools);
         },
     },
     async created() {
