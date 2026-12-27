@@ -56,7 +56,7 @@ const props = defineProps({
         default: "Select Value",
     },
     modelValue: {
-        type: [String, Array] as PropType<SelectValue | SelectValue[]>,
+        type: [String, Number, Object, Array] as PropType<SelectValue | SelectValue[]>,
         default: null,
     },
 });

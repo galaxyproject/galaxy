@@ -131,6 +131,24 @@ describe("FormSelect", () => {
     });
 });
 
+describe("FormSelect numeric values", () => {
+    // Dataset column metadata arrives as integers. A prop type warning would fail this test.
+    it("selects and emits a number", async () => {
+        const wrapper = mount(FormSelect, {
+            global: localVue,
+            props: {
+                options: [1, 2, 3].map((column) => ({ label: `Column ${column}`, value: column })),
+                modelValue: 2,
+            },
+            pinia: createTestingPinia({ createSpy: vi.fn }),
+        });
+        expect(wrapper.find(".multiselect__single").text()).toBe("Column 2");
+        await openMultiselect(wrapper);
+        await wrapper.findAll(".multiselect__option")[2].trigger("click");
+        expect(emittedArg(wrapper, "update:modelValue")).toBe(3);
+    });
+});
+
 describe("FormSelect accessible names", () => {
     it("does not name the search input after its id", () => {
         const wrapper = createTarget({ options: defaultOptions });

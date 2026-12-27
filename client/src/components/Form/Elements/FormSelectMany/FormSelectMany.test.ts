@@ -98,6 +98,15 @@ describe("FormSelectMany", () => {
         expect(wrapper.emitted("update:modelValue")?.[0]).toEqual([["dataset"]]);
     });
 
+    // Dataset column metadata arrives as integers. A prop type warning would fail this test.
+    it("shows a single number as selected", () => {
+        const wrapper = mountSelectMany({
+            options: [1, 2, 3].map((column) => ({ label: `Column ${column}`, value: column })),
+            modelValue: 2,
+        });
+        expect(wrapper.findAll(selectors.selectedOptions).map((option) => option.text())).toEqual(["Column 2"]);
+    });
+
     it("displays all options", async () => {
         const options = generateOptionsFromArrays([["foo", "bar", "baz"], ["@"], ["galaxy"], [".com", ".org"]]);
         const wrapper = mountSelectMany({ options });
