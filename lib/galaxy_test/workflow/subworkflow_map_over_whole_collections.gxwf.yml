@@ -1,0 +1,55 @@
+class: GalaxyWorkflow
+inputs:
+  pairs:
+    type: collection
+    collection_type: list:paired
+  shared_list:
+    type: collection
+    collection_type: list
+outputs:
+  pair_output:
+    outputSource: outer_workflow/pair_output
+  reduced_output:
+    outputSource: outer_workflow/reduced_output
+steps:
+  outer_workflow:
+    run:
+      class: GalaxyWorkflow
+      inputs:
+        pair:
+          type: collection
+          collection_type: paired
+        shared_list:
+          type: collection
+          collection_type: list
+      outputs:
+        pair_output:
+          outputSource: inner_workflow/pair_output
+        reduced_output:
+          outputSource: reduce_shared_list/out1
+      steps:
+        inner_workflow:
+          run:
+            class: GalaxyWorkflow
+            inputs:
+              pair:
+                type: collection
+                collection_type: paired
+            outputs:
+              pair_output:
+                outputSource: consume_pair/out1
+            steps:
+              consume_pair:
+                tool_id: collection_paired_test
+                in:
+                  f1: pair
+          in:
+            pair: pair
+        reduce_shared_list:
+          tool_id: multi_data_param
+          in:
+            f1: shared_list
+            f2: shared_list
+    in:
+      pair: pairs
+      shared_list: shared_list

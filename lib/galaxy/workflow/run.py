@@ -17,6 +17,7 @@ from galaxy.model import (
     WorkflowInvocationStep,
 )
 from galaxy.model.base import ensure_object_added_to_session
+from galaxy.model.dataset_collections.mapping_axes import AxisLevels
 from galaxy.model.dataset_collections.readiness import dataset_readiness
 from galaxy.model.orm.now import now
 from galaxy.schema.invocation import (
@@ -51,6 +52,7 @@ from galaxy.workflow.scheduling_dependencies import (
     SchedulingDependency,
     unpopulated_collection_dependencies,
 )
+from galaxy.workflow.steps import order_workflow_steps_with_levels
 
 if TYPE_CHECKING:
     from galaxy.managers.context import ProvidesHistoryContext
@@ -60,7 +62,9 @@ if TYPE_CHECKING:
         WorkflowStep,
         WorkflowStepConnection,
     )
+    from galaxy.model.dataset_collections.matching import MatchingCollections
     from galaxy.work.context import WorkRequestContext
+    from galaxy.workflow.map_over import OutputMappingAxes
     from galaxy.workflow.scheduling_manager import WorkflowSchedulingManager
 
 log = logging.getLogger(__name__)
@@ -438,6 +442,7 @@ class WorkflowProgress:
         replacement_dict: dict[str, str] | None = None,
         subworkflow_collection_info=None,
         when_values=None,
+        inherited_input_levels: dict[int, tuple[AxisLevels, ...]] | None = None,
     ) -> None:
         self.outputs: dict[int, Any] = {}
         self.tracked_dependencies: set[SchedulingDependency] = set()
@@ -454,8 +459,10 @@ class WorkflowProgress:
         self.replacement_dict = replacement_dict or {}
         self.runtime_replacements: dict[str, str] = {}
         self.subworkflow_collection_info = subworkflow_collection_info
-        self.subworkflow_structure = subworkflow_collection_info.structure if subworkflow_collection_info else None
         self.when_values = when_values
+        # For each input step, the levels of the axes of subworkflow_collection_info that select its element.
+        self.inherited_input_levels = inherited_input_levels or {}
+        self.output_mapping_axes: dict[tuple[int, str], OutputMappingAxes] = {}
 
     @property
     def maximum_jobs_to_schedule_or_none(self) -> int | None:
@@ -477,6 +484,7 @@ class WorkflowProgress:
         # TODO: Wouldn't a generator be much better here so we don't have to reason about
         # steps we are no where near ready to schedule?
         remaining_steps = []
+        scheduled_step_invocations = {}
         step_invocations_by_id = self.workflow_invocation.step_invocations_by_step_id()
         self.module_injector.inject_all(self.workflow_invocation.workflow, param_map=self.param_map)
         for step in steps:
@@ -494,9 +502,22 @@ class WorkflowProgress:
 
             invocation_step = step_invocations_by_id.get(step_id, None)
             if invocation_step and invocation_step.state == "scheduled":
-                self._recover_mapping(invocation_step)
+                scheduled_step_invocations[step_id] = invocation_step
             else:
                 remaining_steps.append((step, invocation_step))
+
+        for invocation_step in scheduled_step_invocations.values():
+            assert invocation_step.workflow_step.module
+            invocation_step.workflow_step.module.recover_outputs(invocation_step, self)
+
+        step_levels = order_workflow_steps_with_levels(steps)
+        ordered_step_indices = [index for level in step_levels or [] for index in level]
+        if not ordered_step_indices:
+            ordered_step_indices = list(range(len(steps)))
+        for step_index in ordered_step_indices:
+            step = steps[step_index]
+            if invocation_step := scheduled_step_invocations.get(step.id):
+                self._recover_mapping(invocation_step)
         return remaining_steps
 
     def replacement_for_input(
@@ -726,12 +747,27 @@ class WorkflowProgress:
         return replacement_dict
 
     def set_step_outputs(
-        self, invocation_step: WorkflowInvocationStep, outputs: dict[str, Any], already_persisted: bool = False
+        self,
+        invocation_step: WorkflowInvocationStep,
+        outputs: dict[str, Any],
+        already_persisted: bool = False,
+        collection_info: "MatchingCollections | None" = None,
+        output_mapping_axes: "dict[str, OutputMappingAxes] | None" = None,
     ) -> None:
+        """Record what a step produced.
+
+        ``output_mapping_axes`` are the axes each output was created along. They default to all axes of
+        ``collection_info``, the step's own map-over plan.
+        """
         step = invocation_step.workflow_step
         if invocation_step.output_value:
             outputs[invocation_step.output_value.workflow_output.output_name] = invocation_step.output_value.value
         self.outputs[step.id] = outputs
+        if output_mapping_axes is None and collection_info:
+            output_mapping_axes = dict.fromkeys(outputs, tuple(collection_info.mapping_axes))
+        output_mapping_axes = output_mapping_axes or {}
+        for output_name, axes in output_mapping_axes.items():
+            self.output_mapping_axes[(step.id, output_name)] = axes
         if not already_persisted:
             for output_name, output_object in outputs.items():
                 if hasattr(output_object, "history_content_type"):
@@ -853,6 +889,7 @@ class WorkflowProgress:
                 )
             )
         subworkflow_inputs = {}
+        inherited_input_levels: dict[int, tuple[AxisLevels, ...]] = {}
         for input_subworkflow_step in subworkflow.input_steps:
             subworkflow_step_id = input_subworkflow_step.id
             input_connections = step.input_connections
@@ -870,6 +907,10 @@ class WorkflowProgress:
                         # value is discarded; the labeled inner input step stores it.
                         modules.replace_expression_json_dataset(replacement, step)
                     subworkflow_inputs[subworkflow_step_id] = replacement
+                    if subworkflow_collection_info:
+                        binding = subworkflow_collection_info.bindings.get(input_connection.input_name)
+                        if binding:
+                            inherited_input_levels[subworkflow_step_id] = binding.levels
                     break
             else:
                 default = modules.subworkflow_input_default(step, input_subworkflow_step)
@@ -885,6 +926,7 @@ class WorkflowProgress:
             replacement_dict=self.replacement_dict,
             subworkflow_collection_info=subworkflow_collection_info,
             when_values=when_values,
+            inherited_input_levels=inherited_input_levels,
         )
 
     def raw_to_galaxy(self, value: dict):

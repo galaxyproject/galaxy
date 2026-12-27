@@ -31,14 +31,12 @@ Its leaves have the same order as the executions, so the nth execution fills the
 A step in a mapped-over subworkflow runs for every execution of the subworkflow. In terms of axes, its
 plan starts with the axes of the subworkflow, and an axis of its own that is the same dimension as one
 of those is merged with it. Axes have an optional id to tell, see ``mapping_axis_ids``.
-``MappingPlan.nested_in`` composes plans like that, but the workflow planner doesn't use it yet: a step
-with mapped inputs is planned on its own, and only takes its ``when`` values from the subworkflow
-(``MappingPlan.when_values_from``).
+``MappingPlan.nested_in`` composes plans like that, and ``galaxy.workflow.map_over`` uses it to plan steps.
 """
 
-from collections import defaultdict
 from collections.abc import (
     Callable,
+    Iterable,
     Iterator,
 )
 from copy import copy
@@ -78,9 +76,6 @@ if TYPE_CHECKING:
     )
 
 CANNOT_MATCH_ERROR_MESSAGE = "Cannot match collection types."
-CANNOT_MATCH_WHEN_VALUES_ERROR_MESSAGE = (
-    "Cannot match the collections a step maps over to the 'when' values of the subworkflow it is in."
-)
 
 # One coordinate per axis, in axis order. Identifies an execution.
 ExecutionCoordinates: TypeAlias = tuple[Coordinate, ...]
@@ -141,6 +136,17 @@ class AxisLevels:
     axis_index: int
     start: int
     stop: int
+
+
+def merge_adjacent_levels(all_levels: Iterable[AxisLevels]) -> tuple[AxisLevels, ...]:
+    """Join the levels of an axis that directly follow each other."""
+    merged: list[AxisLevels] = []
+    for levels in all_levels:
+        if merged and merged[-1].axis_index == levels.axis_index and merged[-1].stop == levels.start:
+            merged[-1] = replace(merged[-1], stop=levels.stop)
+        else:
+            merged.append(levels)
+    return tuple(merged)
 
 
 @dataclass(frozen=True)
@@ -279,30 +285,3 @@ class MappingPlan:
             return other.when_values
         when_values = dict(zip(other.executions(), other.when_values, strict=True))
         return [when_values[execution_of_other(coordinates)] for coordinates in self.executions()]
-
-    def when_values_from(self, outer: "MappingPlan") -> WhenValues | None:
-        """Take the ``when`` value of each execution from the subworkflow execution it belongs to.
-
-        ``self`` is the plan of a step in a subworkflow, and ``outer`` the plan of that subworkflow. The
-        step's collections start with the levels of the outer ones and can have deeper levels, so the start of
-        an execution's coordinate says which outer execution it belongs to. If the subworkflow is mapped
-        over a list and the step over a list of lists, (1, 0) and (1, 2) belong to outer execution (1,).
-        """
-        if not outer.when_values:
-            return None
-        if len(set(outer.when_values)) == 1:
-            return outer.when_values[:1]
-
-        shared_rank = min(self.structure.rank, outer.structure.rank)
-        outer_values: dict[Coordinate, set[bool | None]] = defaultdict(set)
-        for coordinate, when_value in zip(outer.structure.walk_coordinates(), outer.when_values, strict=True):
-            outer_values[coordinate[:shared_rank]].add(when_value)
-
-        when_values: WhenValues = []
-        for coordinate in self.structure.walk_coordinates():
-            # A step that consumes some of the outer levels has several outer executions, which must agree.
-            candidates = outer_values.get(coordinate[:shared_rank], set())
-            if len(candidates) != 1:
-                raise exceptions.MessageException(CANNOT_MATCH_WHEN_VALUES_ERROR_MESSAGE)
-            when_values.extend(candidates)
-        return when_values

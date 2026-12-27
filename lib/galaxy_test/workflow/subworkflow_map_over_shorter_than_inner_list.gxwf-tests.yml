@@ -1,6 +1,7 @@
 - doc: |
     Test to verify a step in a mapped-over subworkflow can map over another list with more
-    elements than the list the subworkflow is mapped over.
+    elements than the list the subworkflow is mapped over. The step maps over the inner list in
+    each execution of the subworkflow.
   job:
     mapped_list:
       class: Collection
@@ -33,17 +34,35 @@
   outputs:
     inner_output:
       class: Collection
-      collection_type: list
+      collection_type: list:list
       elements:
-        inner1:
-          asserts:
-          - that: has_line
-            line: "inner 1"
-        inner2:
-          asserts:
-          - that: has_line
-            line: "inner 2"
-        inner3:
-          asserts:
-          - that: has_line
-            line: "inner 3"
+        outer1:
+          class: Collection
+          elements:
+            inner1:
+              asserts:
+              - that: has_line
+                line: "inner 1"
+            inner2:
+              asserts:
+              - that: has_line
+                line: "inner 2"
+            inner3:
+              asserts:
+              - that: has_line
+                line: "inner 3"
+        outer2:
+          class: Collection
+          elements:
+            inner1:
+              asserts:
+              - that: has_line
+                line: "inner 1"
+            inner2:
+              asserts:
+              - that: has_line
+                line: "inner 2"
+            inner3:
+              asserts:
+              - that: has_line
+                line: "inner 3"

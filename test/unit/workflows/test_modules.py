@@ -14,6 +14,25 @@ from galaxy.exceptions import (
     RequestParameterInvalidException,
 )
 from galaxy.managers.workflows import WorkflowContentsManager
+from galaxy.model.dataset_collections import matching
+from galaxy.model.dataset_collections.mapping_axes import (
+    AxisLevels,
+    CANNOT_MATCH_ERROR_MESSAGE,
+    InputBinding,
+    MappingAxis,
+)
+from galaxy.model.dataset_collections.mapping_axis_ids import (
+    AxisComponent,
+    AxisReference,
+    LiteralAxisId,
+    WorkflowMapAxisId,
+    WorkflowMapSource,
+)
+from galaxy.model.dataset_collections.structure import (
+    leaf,
+    Tree,
+    UninitializedTree,
+)
 from galaxy.objectstore.unittest_utils import Config as ObjectStoreConfig
 from galaxy.schema.invocation import FailureReason
 from galaxy.tool_util.parameters import (
@@ -35,7 +54,10 @@ from galaxy.tools.parameters.workflow_utils import (
 from galaxy.util import (
     bunch,
 )
-from galaxy.workflow import modules
+from galaxy.workflow import (
+    map_over,
+    modules,
+)
 from galaxy.workflow.workflow_parameter_input_definitions import split_numeric_bounds
 from .workflow_support import (
     expression_json_hda,
@@ -1426,3 +1448,452 @@ def test_to_decoded_json_lowers_bare_runtime_value():
     result = to_decoded_json({"foo": RuntimeValue()})
     assert result == {"foo": {"__class__": "RuntimeValue"}}
     json.dumps(result)
+
+
+def test_pick_value_mapped_false_coordinate_is_skipped():
+    pick_value_module = object.__new__(modules.PickValueModule)
+    picked = object()
+    skipped = object()
+    pick_value_module._pick_from_replacements = mock.Mock(return_value=picked)
+    pick_value_module._create_skipped_output = mock.Mock(return_value=skipped)
+    pick_value_module._create_mapped_output_collection = mock.Mock(return_value="mapped-output")
+    first = bunch.Bunch(element_identifier="X", hda=object(), child_collection=None)
+    second = bunch.Bunch(element_identifier="Y", hda=object(), child_collection=None)
+    collection_info = bunch.Bunch(
+        collections={"input_0": object()},
+        slice_collections=lambda: iter([({"input_0": first}, True), ({"input_0": second}, False)]),
+        structure=object(),
+    )
+    invocation_step = bunch.Bunch(workflow_invocation=bunch.Bunch(history=object()))
+
+    output = pick_value_module._execute_mapped(
+        None,
+        mock.Mock(),
+        invocation_step,
+        "first_non_null",
+        [{"name": "input_0"}],
+        collection_info,
+    )
+
+    assert output == "mapped-output"
+    pick_value_module._pick_from_replacements.assert_called_once_with(
+        None,
+        invocation_step,
+        "first_non_null",
+        [first.hda],
+    )
+    pick_value_module._create_skipped_output.assert_called_once_with(None, invocation_step)
+    assert pick_value_module._create_mapped_output_collection.call_args.args[3] == [("X", picked), ("Y", skipped)]
+
+
+def test_pick_value_uses_unmapped_inputs_in_every_subworkflow_execution():
+    pick_value_module = object.__new__(modules.PickValueModule)
+    pick_value_module._pick_from_replacements = mock.Mock(return_value=object())
+    pick_value_module._create_mapped_output_collection = mock.Mock()
+    shared = object()
+    progress = mock.Mock()
+    progress.replacement_for_input.return_value = shared
+    collection_info = _plan(_axis(_list_tree("X", "Y"), "inherited"))
+    invocation_step = bunch.Bunch(workflow_invocation=bunch.Bunch(history=object()), workflow_step=object())
+
+    pick_value_module._execute_mapped(
+        None, progress, invocation_step, "first_non_null", [{"name": "input_0"}], collection_info
+    )
+
+    assert [call.args[3] for call in pick_value_module._pick_from_replacements.call_args_list] == [[shared], [shared]]
+
+
+def test_residual_linked_axis_validates_later_direct_candidate():
+    direct_structure = _list_tree("P", "Q", "R")
+    collection_info = _plan(_axis(direct_structure, "linked"))
+    collection_info.linked_structure = direct_structure
+
+    with pytest.raises(modules.exceptions.MessageException, match=CANNOT_MATCH_ERROR_MESSAGE):
+        map_over.MapOverPlanner._add_residual_linked_axis(
+            collection_info,
+            {"a_residual": _residual(_list_tree("P", "Q"), "residual")},
+            LiteralAxisId(value="linked"),
+            ["z_direct"],
+        )
+
+
+def test_missing_suffix_with_direct_linked_peer_remains_in_linked_group():
+    outer_structure = mock_structure("list")
+    full_structure = mock_structure("list:paired")
+    suffix_structure = mock_structure("paired")
+    outer_axis = _axis(outer_structure, "outer")
+    inherited = _plan(outer_axis)
+    progress = bunch.Bunch(subworkflow_collection_info=inherited)
+    collections = matching.CollectionsToMatch()
+    collections.add("mapped_output", object())
+    collections.add("direct_peer", object())
+    workflow_module = map_over.MapOverPlanner(None)
+    workflow_module._source_levels = mock.Mock(
+        side_effect=lambda _progress, _step, input_name: _sources(outer_axis) if input_name == "mapped_output" else ()
+    )
+    workflow_module._mapping_structure = mock.Mock(return_value=full_structure)
+    workflow_module._structure_suffix = mock.Mock(return_value=suffix_structure)
+
+    bindings, refinements = workflow_module._extract_inherited_axis_bindings(progress, object(), collections)
+
+    assert not refinements
+    assert bindings["mapped_output"].residual_axes[0].structure is suffix_structure
+    assert [name for name, _to_match in collections.items()] == ["direct_peer"]
+
+
+def test_ragged_missing_suffix_promotes_direct_linked_peer_into_refined_axis():
+    outer_structure = mock_structure("list")
+    local_structure = mock_structure("list")
+    ragged_structure = mock_structure("list:list:paired")
+    outer_axis = _axis(outer_structure, "outer")
+    local_axis = _axis(local_structure, "local")
+    inherited = _plan(outer_axis)
+    progress = bunch.Bunch(subworkflow_collection_info=inherited)
+    collections = matching.CollectionsToMatch()
+    collections.add("ragged", object())
+    collections.add("direct_peer", object())
+    ragged_to_match = collections.collections["ragged"]
+    workflow_module = map_over.MapOverPlanner(None)
+    workflow_module._source_levels = mock.Mock(
+        side_effect=lambda _progress, _step, input_name: (
+            _sources(outer_axis, local_axis) if input_name == "ragged" else ()
+        )
+    )
+    workflow_module._mapping_structure = mock.Mock(
+        side_effect=lambda to_match: ragged_structure if to_match is ragged_to_match else local_structure
+    )
+    workflow_module._structure_suffix = mock.Mock(side_effect=modules.exceptions.MessageException("ragged"))
+
+    bindings, refinements = workflow_module._extract_inherited_axis_bindings(progress, object(), collections)
+
+    assert not collections.has_collections()
+    assert refinements[outer_axis.id].structure is ragged_structure
+    assert bindings["ragged"].residual_axes == ()
+    assert bindings["direct_peer"].residual_axes == ()
+    assert bindings["direct_peer"].levels == (_levels("outer", 1, 2),)
+
+
+def test_equal_shape_suffix_with_different_identifiers_is_not_reusable():
+    first = _list_list_tree(P=["one", "two"])
+    second = _list_list_tree(P=["alpha", "beta"])
+
+    assert first.compatible_shape(second)
+    assert not map_over.MapOverPlanner._structures_have_same_identifiers(first, second)
+
+
+def test_direct_linked_peer_deeper_than_embedded_component_is_rejected():
+    outer_structure = mock_structure("list")
+    residual_structure = mock_structure("list")
+    direct_structure = mock_structure("list:paired")
+    refined_structure = mock_structure("list:list:paired")
+    outer_axis = _axis(outer_structure, "outer")
+    residual_axis = _axis(residual_structure, "local")
+    refinements = {
+        outer_axis.id: _axis(refined_structure, "outer", (_component("outer", 0, 1), _component("local", 1, 2)))
+    }
+    collections = matching.CollectionsToMatch()
+    collections.add("direct_peer", object())
+    workflow_module = map_over.MapOverPlanner(None)
+    workflow_module._mapping_structure = mock.Mock(return_value=direct_structure)
+
+    with pytest.raises(modules.exceptions.MessageException, match=CANNOT_MATCH_ERROR_MESSAGE):
+        workflow_module._promote_direct_linked_inputs(collections, refinements, [(outer_axis.id, residual_axis)])
+
+
+def test_absent_optional_passthrough_is_recovered_from_child_output_values():
+    workflow_output = bunch.Bunch(
+        label="optional_output",
+        output_name="output",
+        workflow_step=bunch.Bunch(order_index=0),
+    )
+    output_value = bunch.Bunch(
+        workflow_output=workflow_output,
+        value={"__class__": "NoReplacement"},
+    )
+    progress = mock.Mock()
+    progress.outputs = {5: {}}
+    progress._subworkflow_invocation.return_value = bunch.Bunch(output_values=[output_value])
+    invocation_step = bunch.Bunch(
+        output_datasets=[],
+        output_dataset_collections=[],
+        workflow_step=bunch.Bunch(id=5),
+        workflow_step_id=5,
+        output_value=None,
+    )
+    subworkflow_module = object.__new__(modules.SubWorkflowModule)
+
+    subworkflow_module.recover_outputs(invocation_step, progress)
+
+    progress.set_step_outputs.assert_called_with(
+        invocation_step,
+        {"optional_output": modules.NO_REPLACEMENT},
+        already_persisted=True,
+    )
+    progress.subworkflow_invoker.assert_not_called()
+
+
+def test_legacy_subworkflow_recovery_preserves_scalar_output_values():
+    child_progress = mock.Mock()
+    child_invoker = bunch.Bunch(workflow=bunch.Bunch(workflow_outputs=[]), progress=child_progress)
+    progress = mock.Mock()
+    progress.outputs = {5: {"scalar_output": 42}}
+    progress.subworkflow_collection_info = object()
+    progress.subworkflow_invoker.return_value = child_invoker
+    invocation_step = bunch.Bunch(
+        output_datasets=[],
+        output_dataset_collections=[],
+        workflow_step=bunch.Bunch(id=5),
+        workflow_step_id=5,
+    )
+    subworkflow_module = object.__new__(modules.SubWorkflowModule)
+    subworkflow_module.trans = object()
+    subworkflow_module.get_all_inputs = mock.Mock(return_value=[])
+    subworkflow_module.plan_map_over = mock.Mock(return_value=None)
+
+    subworkflow_module.recover_mapping(invocation_step, progress)
+
+    child_progress.remaining_steps.assert_called_once_with()
+    progress.set_step_outputs.assert_called_once_with(
+        invocation_step,
+        {"scalar_output": 42},
+        already_persisted=True,
+        output_mapping_axes={},
+    )
+
+
+def test_missing_suffix_refines_existing_residual_axis_without_peer():
+    outer_structure = mock_structure("list")
+    local_structure = mock_structure("list")
+    full_structure = mock_structure("list:list:paired")
+    residual_structure = mock_structure("list:paired")
+    outer_axis = _axis(outer_structure, "outer")
+    local_axis = _axis(local_structure, "local")
+    inherited = _plan(outer_axis)
+    progress = bunch.Bunch(subworkflow_collection_info=inherited)
+    collections = matching.CollectionsToMatch()
+    collections.add("mapped_output", object())
+    workflow_module = map_over.MapOverPlanner(None)
+    workflow_module._source_levels = mock.Mock(return_value=_sources(outer_axis, local_axis))
+    workflow_module._mapping_structure = mock.Mock(return_value=full_structure)
+    workflow_module._structure_suffix = mock.Mock(return_value=residual_structure)
+
+    bindings, refinements = workflow_module._extract_inherited_axis_bindings(progress, object(), collections)
+
+    assert not refinements
+    assert bindings["mapped_output"].residual_axes[0].structure is residual_structure
+    assert bindings["mapped_output"].levels == (_levels("outer", 0, 1),)
+
+
+def test_two_inherited_prefix_outputs_do_not_masquerade_as_direct_peers():
+    outer_structure = mock_structure("list")
+    full_structure = mock_structure("list:paired")
+    outer_axis = _axis(outer_structure, "outer")
+    inherited = _plan(outer_axis)
+    progress = bunch.Bunch(subworkflow_collection_info=inherited)
+    collections = matching.CollectionsToMatch()
+    collections.add("left", object())
+    collections.add("right", object())
+    workflow_module = map_over.MapOverPlanner(None)
+    workflow_module._source_levels = mock.Mock(return_value=_sources(outer_axis))
+    workflow_module._mapping_structure = mock.Mock(return_value=full_structure)
+
+    bindings, refinements = workflow_module._extract_inherited_axis_bindings(progress, object(), collections)
+
+    assert refinements[outer_axis.id].structure is full_structure
+    assert bindings["left"].residual_axes == ()
+    assert bindings["right"].residual_axes == ()
+
+
+def test_ragged_refinement_preserves_and_promotes_embedded_residual_axis():
+    outer_structure = mock_structure("list")
+    local_structure = mock_structure("list")
+    peer_structure = mock_structure("list:list")
+    ragged_structure = mock_structure("list:list:paired")
+    outer_axis = _axis(outer_structure, "outer")
+    local_axis = _axis(local_structure, "local")
+    inherited = _plan(outer_axis)
+    progress = bunch.Bunch(subworkflow_collection_info=inherited)
+    collections = matching.CollectionsToMatch()
+    collections.add("ragged", object())
+    collections.add("peer", object())
+    ragged_to_match = collections.collections["ragged"]
+    workflow_module = map_over.MapOverPlanner(None)
+    workflow_module._source_levels = mock.Mock(return_value=_sources(outer_axis, local_axis))
+    workflow_module._mapping_structure = mock.Mock(
+        side_effect=lambda to_match: ragged_structure if to_match is ragged_to_match else peer_structure
+    )
+    workflow_module._structure_suffix = mock.Mock(side_effect=modules.exceptions.MessageException("ragged"))
+
+    bindings, refinements = workflow_module._extract_inherited_axis_bindings(progress, object(), collections)
+
+    refined_axis = refinements[outer_axis.id]
+    assert refined_axis.structure is ragged_structure
+    assert refined_axis.component(local_axis.id) == _component("local", 1, 2)
+    assert bindings["ragged"].residual_axes == ()
+    assert bindings["peer"].residual_axes == ()
+    assert bindings["peer"].levels == (_levels("outer", 0, 1), _levels("outer", 1, 2))
+
+
+def test_residual_linked_axis_can_refine_direct_binding_as_prefix():
+    shallow = mock_structure("list")
+    deep = mock_structure("list:paired")
+    collection_info = _plan(_axis(shallow, "linked"), bindings={"peer": InputBinding(object(), (AxisLevels(0, 0, 1),))})
+    collection_info.linked_structure = shallow
+
+    combined = map_over.MapOverPlanner._add_residual_linked_axis(
+        collection_info, {"nested": _residual(deep, "source-local")}, LiteralAxisId(value="linked"), ["peer"]
+    )
+
+    assert combined
+    assert len(combined.mapping_axes) == 1
+    assert combined.mapping_axes[0].structure is deep
+    assert combined.bindings["peer"].levels == (AxisLevels(0, 0, 1),)
+
+
+def test_two_inherited_bindings_share_deepest_residual_axis():
+    shallow = mock_structure("list")
+    deep = mock_structure("list:paired")
+
+    combined = map_over.MapOverPlanner._add_residual_linked_axis(
+        None,
+        {"chained": _residual(deep, "chained-local"), "peer": _residual(shallow, "peer-local")},
+        LiteralAxisId(value="linked"),
+        [],
+    )
+
+    assert combined
+    assert len(combined.mapping_axes) == 1
+    assert combined.mapping_axes[0].structure is deep
+    assert combined.linked_structure is deep
+
+
+def test_linked_axis_identity_uses_database_invocation_id():
+    collections = matching.CollectionsToMatch()
+    collections.add("input", object())
+    step = bunch.Bunch(
+        input_connections_by_name={"input": [bunch.Bunch(output_step=bunch.Bunch(id=107), output_name="output")]}
+    )
+    progress = bunch.Bunch(workflow_invocation=bunch.Bunch(id=83))
+
+    axis_id = map_over.MapOverPlanner._assign_linked_axis_identity(progress, step, collections)
+    assert axis_id == WorkflowMapAxisId(
+        invocation_id=83, sources=(WorkflowMapSource(workflow_step_id=107, output_name="output"),)
+    )
+    assert collections.collections["input"].axis_id == axis_id
+
+
+def test_top_level_recovery_does_not_recompute_collection_mapping():
+    workflow_module = object.__new__(modules.WorkflowModule)
+    workflow_module.plan_map_over = mock.Mock()
+    progress = mock.Mock(subworkflow_collection_info=None)
+    invocation_step = bunch.Bunch(workflow_step_id=1)
+
+    workflow_module.recover_mapping(invocation_step, progress)
+
+    workflow_module.plan_map_over.assert_not_called()
+
+
+def test_subworkflow_output_mapping_preserves_explicit_empty_child_lineage():
+    workflow_output = bunch.Bunch(
+        label="plain",
+        output_name="output",
+        workflow_step_id=3,
+        workflow_step=bunch.Bunch(order_index=2, is_input_type=False),
+    )
+    child_progress = bunch.Bunch(output_mapping_axes={(3, "output"): ()})
+    inherited_axis = _axis(mock_structure("list"), "inherited")
+    collection_info = bunch.Bunch(mapping_axes=[inherited_axis])
+
+    output_mapping = modules.subworkflow_output_mapping_axes(
+        bunch.Bunch(workflow_outputs=[workflow_output]), child_progress, collection_info
+    )
+
+    assert output_mapping == {"plain": ()}
+
+
+def test_passthrough_output_keeps_subworkflow_axes_after_recovery():
+    # Recovery records the input step of a subworkflow as created along no axes.
+    workflow_output = bunch.Bunch(
+        label="passed",
+        output_name="output",
+        workflow_step_id=3,
+        workflow_step=bunch.Bunch(order_index=0, is_input_type=True),
+    )
+    child_progress = bunch.Bunch(output_mapping_axes={(3, "output"): ()})
+    collection_info = _plan(_axis(_list_tree("X", "Y"), "inherited"))
+
+    output_mapping = modules.subworkflow_output_mapping_axes(
+        bunch.Bunch(workflow_outputs=[workflow_output]), child_progress, collection_info
+    )
+
+    assert output_mapping == {"passed": tuple(collection_info.mapping_axes)}
+
+
+def _sources(*axes):
+    """The levels of a collection that was created along these axes."""
+    return tuple(map_over.SourceLevels(axis, 0, axis.rank) for axis in axes)
+
+
+def _dataset():
+    return model.HistoryDatasetAssociation(create_dataset=True, flush=False)
+
+
+def _dataset_collection(collection_type, elements):
+    collection = model.DatasetCollection(collection_type=collection_type)
+    for identifier, element in elements:
+        model.DatasetCollectionElement(collection=collection, element_identifier=identifier, element=element)
+    return collection
+
+
+def mock_structure(collection_type):
+    """A structure of which only the collection type is known."""
+    return UninitializedTree(_type_description(collection_type))
+
+
+def _type_description(collection_type):
+    return modules.COLLECTION_TYPE_DESCRIPTION_FACTORY.for_collection_type(collection_type)
+
+
+def _list_tree(*identifiers):
+    return Tree([(identifier, leaf) for identifier in identifiers], _type_description("list"))
+
+
+def _list_list_tree(**children):
+    return Tree(
+        [(identifier, _list_tree(*identifiers)) for identifier, identifiers in children.items()],
+        _type_description("list:list"),
+    )
+
+
+def _axis(structure, name, components=()):
+    return MappingAxis(structure, LiteralAxisId(value=name), components)
+
+
+def _component(name, start, stop):
+    return AxisComponent(id=LiteralAxisId(value=name), path_start=start, path_stop=stop)
+
+
+def _reference(name, collection_type, components=None):
+    rank = len(collection_type.split(":"))
+    return AxisReference(
+        id=LiteralAxisId(value=name),
+        rank=rank,
+        collection_type=collection_type,
+        components=components or (_component(name, 0, rank),),
+    )
+
+
+def _plan(*axes, bindings=None):
+    plan = matching.MatchingCollections()
+    plan.mapping_axes = list(axes)
+    plan.bindings = bindings or {}
+    return plan
+
+
+def _levels(name, start, stop):
+    return map_over.InheritedLevels(LiteralAxisId(value=name), start, stop)
+
+
+def _residual(structure, name):
+    """An input that has only something to map over beyond the inherited axes."""
+    return map_over.InheritedInput(matching.CollectionToMatch(object()), (), (_axis(structure, name),))

@@ -185,6 +185,7 @@ from galaxy.util.tool_shed.common_util import get_tool_shed_url_from_tool_shed_r
 from galaxy.util.tool_version import remove_version_from_guid
 from galaxy.workflow.map_over import (
     MapOverPlanner,
+    OutputMappingAxes,
 )
 from galaxy.workflow.scheduling_dependencies import (
     DependencyType,
@@ -814,10 +815,8 @@ class WorkflowModule:
             "Attempting to perform invocation step action on module that does not support actions."
         )
 
-    def recover_mapping(self, invocation_step, progress):
-        """Re-populate progress object with information about connections
-        from previously executed steps recorded via invocation_steps.
-        """
+    def recover_outputs(self, invocation_step, progress):
+        """Restore persisted step outputs without dereferencing dependencies."""
         outputs = {}
 
         for output_dataset_assoc in invocation_step.output_datasets:
@@ -827,6 +826,19 @@ class WorkflowModule:
             outputs[output_dataset_collection_assoc.output_name] = output_dataset_collection_assoc.dataset_collection
 
         progress.set_step_outputs(invocation_step, outputs, already_persisted=True)
+
+    def recover_mapping(self, invocation_step, progress):
+        """Reconstruct mapping metadata after persisted outputs are available."""
+        if progress.subworkflow_collection_info is None:
+            return
+        outputs = progress.outputs.get(invocation_step.workflow_step_id, {})
+        collection_info = self.plan_map_over(progress, invocation_step.workflow_step, self.get_all_inputs())
+        progress.set_step_outputs(
+            invocation_step,
+            outputs,
+            already_persisted=True,
+            collection_info=collection_info,
+        )
 
     def get_informal_replacement_parameters(self, step) -> list[str]:
         """Return a list of informal replacement parameters.
@@ -844,6 +856,11 @@ class WorkflowModule:
         See :mod:`galaxy.workflow.map_over` for the model and the algorithm.
         """
         return MapOverPlanner(self.trans).plan_map_over(progress, step, all_inputs)
+
+
+def _is_no_replacement(value: Any) -> bool:
+    """Whether a value is ``NO_REPLACEMENT``, or what an invocation stores for it."""
+    return isinstance(value, NoReplacement) or (isinstance(value, dict) and value.get("__class__") == "NoReplacement")
 
 
 def is_null_or_skipped(value: Any, step: WorkflowStep) -> bool:
@@ -906,6 +923,27 @@ def subworkflow_step_outputs(step: WorkflowStep, subworkflow_progress: "Workflow
             )
         outputs[subworkflow_output_label(workflow_output)] = replacement
     return outputs
+
+
+def subworkflow_output_mapping_axes(
+    subworkflow: Workflow,
+    subworkflow_progress: "WorkflowProgress",
+    collection_info: "matching.MatchingCollections | None",
+) -> dict[str, OutputMappingAxes]:
+    """Return the axes along which each output of a subworkflow step was created."""
+    output_mapping_axes: dict[str, OutputMappingAxes] = {}
+    for workflow_output in subworkflow.workflow_outputs:
+        axes = None
+        # A pass-through output is shaped to the axes of the subworkflow step, whatever its input step recorded.
+        if not workflow_output.workflow_step.is_input_type:
+            axes = subworkflow_progress.output_mapping_axes.get(
+                (workflow_output.workflow_step_id, workflow_output.output_name)
+            )
+        if axes is not None:
+            output_mapping_axes[subworkflow_output_label(workflow_output)] = axes
+        elif collection_info:
+            output_mapping_axes[subworkflow_output_label(workflow_output)] = tuple(collection_info.mapping_axes)
+    return output_mapping_axes
 
 
 def workflow_step_name(step: WorkflowStep) -> str:
@@ -1145,17 +1183,10 @@ class SubWorkflowModule(WorkflowModule):
         inputs, etc...
         """
         step = invocation_step.workflow_step
-        # The subworkflow invocation receives only connected inputs, so only those can be mapped over.
-        # Evaluating an unconnected input would materialize its data default into the history on every
-        # scheduling pass while this step is delayed.
-        subworkflow_inputs = self.get_all_inputs()
-        all_inputs = [
-            input_dict for input_dict in subworkflow_inputs if input_dict["name"] in step.input_connections_by_name
-        ]
         all_inputs_by_name: dict[str | None, InputDescription] = {
-            input_dict["name"]: input_dict for input_dict in subworkflow_inputs
+            input_dict["name"]: input_dict for input_dict in self.get_all_inputs()
         }
-        collection_info = self.plan_map_over(progress, step, all_inputs)
+        collection_info = self.plan_map_over(progress, step, self._connected_inputs(step))
 
         iteration_elements_iter: Iterable[tuple[dict[str, model.DatasetCollectionElement] | None, bool | None]]
         if collection_info:
@@ -1210,8 +1241,79 @@ class SubWorkflowModule(WorkflowModule):
         )
         subworkflow_invoker.invoke()
         progress.record_subworkflow_delays(subworkflow_invoker.progress)
-        progress.set_step_outputs(invocation_step, subworkflow_step_outputs(step, subworkflow_invoker.progress))
+        outputs = subworkflow_step_outputs(step, subworkflow_invoker.progress)
+        assert step.subworkflow
+        progress.set_step_outputs(
+            invocation_step,
+            outputs,
+            output_mapping_axes=subworkflow_output_mapping_axes(
+                step.subworkflow, subworkflow_invoker.progress, collection_info
+            ),
+        )
         return None
+
+    def _connected_inputs(self, step: WorkflowStep) -> list[InputDescription]:
+        """The inputs that can be mapped over.
+
+        The subworkflow invocation receives only connected inputs. Evaluating an unconnected input
+        would materialize its data default into the history on every scheduling pass while the step is
+        delayed.
+        """
+        return [
+            input_dict for input_dict in self.get_all_inputs() if input_dict["name"] in step.input_connections_by_name
+        ]
+
+    def recover_outputs(self, invocation_step, progress):
+        super().recover_outputs(invocation_step, progress)
+        outputs = progress.outputs[invocation_step.workflow_step_id]
+        subworkflow_invocation = progress._subworkflow_invocation(invocation_step.workflow_step)
+        for output_value in subworkflow_invocation.output_values:
+            value = output_value.value
+            outputs[subworkflow_output_label(output_value.workflow_output)] = (
+                NO_REPLACEMENT if _is_no_replacement(value) else value
+            )
+        progress.set_step_outputs(invocation_step, outputs, already_persisted=True)
+
+    def recover_mapping(self, invocation_step, progress):
+        """Reconstruct the mapping of outputs from the subworkflow."""
+        if progress.subworkflow_collection_info is None:
+            super().recover_mapping(invocation_step, progress)
+            return
+        outputs = dict(progress.outputs.get(invocation_step.workflow_step_id, {}))
+        for output_dataset_assoc in invocation_step.output_datasets:
+            outputs[output_dataset_assoc.output_name] = output_dataset_assoc.dataset
+        for output_dataset_collection_assoc in invocation_step.output_dataset_collections:
+            outputs[output_dataset_collection_assoc.output_name] = output_dataset_collection_assoc.dataset_collection
+
+        step = invocation_step.workflow_step
+        collection_info = self.plan_map_over(progress, step, self._connected_inputs(step))
+        subworkflow_invoker = progress.subworkflow_invoker(
+            self.trans,
+            step,
+            subworkflow_collection_info=collection_info,
+        )
+        subworkflow_invoker.progress.remaining_steps()
+        for workflow_output in subworkflow_invoker.workflow.workflow_outputs:
+            output_label = subworkflow_output_label(workflow_output)
+            if output_label in outputs:
+                continue
+            try:
+                replacement = subworkflow_invoker.progress.get_replacement_workflow_output(workflow_output)
+            except KeyError:
+                continue
+            if _is_no_replacement(replacement):
+                outputs[output_label] = NO_REPLACEMENT
+        output_mapping_axes = subworkflow_output_mapping_axes(
+            subworkflow_invoker.workflow,
+            subworkflow_invoker.progress,
+            collection_info,
+        )
+        progress.set_step_outputs(
+            invocation_step,
+            outputs,
+            already_persisted=True,
+            output_mapping_axes=output_mapping_axes,
+        )
 
     def get_runtime_state(self):
         state = DefaultToolState()
@@ -2488,7 +2590,7 @@ class PickValueModule(WorkflowModule):
         self._ensure_inputs_ready(trans, progress, step, mode, all_inputs)
 
         if collection_info := self.plan_map_over(progress, step, all_inputs):
-            output = self._execute_mapped(trans, invocation_step, mode, all_inputs, collection_info)
+            output = self._execute_mapped(trans, progress, invocation_step, mode, all_inputs, collection_info)
         else:
             # Gather replacements from each named input terminal, in order
             replacements = []
@@ -2498,7 +2600,7 @@ class PickValueModule(WorkflowModule):
                     replacements.append(replacement)
             output = self._pick_from_replacements(trans, invocation_step, mode, replacements)
 
-        progress.set_step_outputs(invocation_step, {"output": output})
+        progress.set_step_outputs(invocation_step, {"output": output}, collection_info=collection_info)
         self._apply_post_job_actions(trans, step, output, progress.effective_replacement_dict())
         return None
 
@@ -2525,16 +2627,30 @@ class PickValueModule(WorkflowModule):
             ):
                 return
 
-    def _execute_mapped(self, trans: "ProvidesHistoryContext", invocation_step, mode, all_inputs, collection_info):
-        """Execute pick_value mapped over collection inputs."""
+    def _execute_mapped(
+        self,
+        trans: "ProvidesHistoryContext",
+        progress: "WorkflowProgress",
+        invocation_step,
+        mode,
+        all_inputs,
+        collection_info,
+    ):
+        """Execute pick_value mapped over collection inputs, or over the axes of a mapped-over subworkflow."""
         invocation = invocation_step.workflow_invocation
         history = invocation.history
+        # Inputs that are not mapped over have the same value at every coordinate.
+        shared_replacements = {
+            input_dict["name"]: progress.replacement_for_input(trans, invocation_step.workflow_step, input_dict)
+            for input_dict in all_inputs
+            if input_dict["name"] not in collection_info.collections
+        }
 
         # Build a map of input_name -> input_dict for quick lookup
         input_names = {d["name"] for d in all_inputs}
 
         per_element_outputs: list[tuple[str, Any]] = []
-        for iteration_elements, _when_value in collection_info.slice_collections():
+        for iteration_elements, when_value in collection_info.slice_collections():
             # For each slice, extract per-element replacements
             replacements = []
             for input_dict in all_inputs:
@@ -2543,12 +2659,17 @@ class PickValueModule(WorkflowModule):
                     dce = iteration_elements[name]
                     replacement = dce.hda if hasattr(dce, "hda") and dce.hda else dce.child_collection
                 else:
-                    # Input not part of the mapped collection — not connected
-                    replacement = NO_REPLACEMENT
+                    replacement = shared_replacements.get(name, NO_REPLACEMENT)
                 if replacement is not NO_REPLACEMENT:
                     replacements.append(replacement)
 
-            element_output = self._pick_from_replacements(trans, invocation_step, mode, replacements)
+            if when_value is False:
+                if mode == "all_non_null":
+                    element_output = self._create_collection_from_list(trans, invocation_step, [])
+                else:
+                    element_output = self._create_skipped_output(trans, invocation_step)
+            else:
+                element_output = self._pick_from_replacements(trans, invocation_step, mode, replacements)
             # Track the identifier from the first mapped input for naming
             first_mapped = (
                 next(
@@ -2562,7 +2683,13 @@ class PickValueModule(WorkflowModule):
             per_element_outputs.append((identifier, element_output))
 
         # Build the output collection from per-element outputs
-        return self._create_mapped_output_collection(trans, history, mode, per_element_outputs)
+        return self._create_mapped_output_collection(
+            trans,
+            history,
+            mode,
+            per_element_outputs,
+            collection_info.structure,
+        )
 
     def _create_skipped_output(self, trans: "ProvidesHistoryContext", invocation_step):
         """Create a skipped HDA for first_or_skip when all inputs are null."""
@@ -2605,49 +2732,56 @@ class PickValueModule(WorkflowModule):
         )
         return hdca
 
-    def _create_mapped_output_collection(self, trans: "ProvidesHistoryContext", history, mode, per_element_outputs):
+    def _create_mapped_output_collection(
+        self,
+        trans: "ProvidesHistoryContext",
+        history,
+        mode,
+        per_element_outputs,
+        mapping_structure,
+    ):
         """Create an implicit output collection from per-element pick results.
 
-        For single-value modes (first_non_null, etc.), creates a flat list of HDAs.
-        For all_non_null mode, creates a list:list where each element is a sub-collection.
+        Preserve the complete effective mapping structure. For all_non_null,
+        append the list produced at each mapped coordinate.
         """
         collection_manager = trans.app.dataset_collection_manager
-        if mode == "all_non_null":
-            # Each element is an HDCA — build list:list
-            elements = []
-            for identifier, hdca in per_element_outputs:
-                elements.append(
-                    dict(
-                        name=identifier,
-                        src="hdca",
-                        id=hdca.id,
+        output_values = iter(output for _identifier, output in per_element_outputs)
+        output_suffix = ":list" if mode == "all_non_null" else ""
+
+        def build_identifiers(structure):
+            identifiers = []
+            for identifier, child_structure in structure.children:
+                if child_structure.is_leaf:
+                    output = next(output_values)
+                    identifiers.append(
+                        dict(
+                            name=identifier,
+                            src="hdca" if mode == "all_non_null" else "hda",
+                            id=output.id,
+                        )
                     )
-                )
-            return collection_manager.create(
-                trans,
-                history,
-                name="Pick Value - mapped all non-null",
-                collection_type="list:list",
-                element_identifiers=elements,
-            )
-        else:
-            # Each element is an HDA — build flat list
-            elements = []
-            for identifier, hda in per_element_outputs:
-                elements.append(
-                    dict(
-                        name=identifier,
-                        src="hda",
-                        id=hda.id,
+                else:
+                    identifiers.append(
+                        dict(
+                            name=identifier,
+                            src="new_collection",
+                            collection_type=(
+                                child_structure.collection_type_description.collection_type + output_suffix
+                            ),
+                            element_identifiers=build_identifiers(child_structure),
+                        )
                     )
-                )
-            return collection_manager.create(
-                trans,
-                history,
-                name="Pick Value - mapped",
-                collection_type="list",
-                element_identifiers=elements,
-            )
+            return identifiers
+
+        mapping_collection_type = mapping_structure.collection_type_description.collection_type
+        return collection_manager.create(
+            trans,
+            history,
+            name="Pick Value - mapped all non-null" if mode == "all_non_null" else "Pick Value - mapped",
+            collection_type=mapping_collection_type + output_suffix,
+            element_identifiers=build_identifiers(mapping_structure),
+        )
 
     def _apply_post_job_actions(self, trans: "ProvidesAppContext", step, output, replacement_dict):
         """Apply post job actions directly to module output via ActionBox.
@@ -3726,7 +3860,12 @@ class ToolModule(WorkflowModule):
         else:
             step_outputs.update(execution_tracker.output_datasets)
             step_outputs.update(execution_tracker.output_collections)
-        progress.set_step_outputs(invocation_step, step_outputs, already_persisted=not invocation_step.is_new)
+        progress.set_step_outputs(
+            invocation_step,
+            step_outputs,
+            already_persisted=not invocation_step.is_new,
+            collection_info=collection_info,
+        )
 
         if collection_info:
             # Inputs by prefixed name (``queries_0|input2``) for #{input} in new names, with mapped-over

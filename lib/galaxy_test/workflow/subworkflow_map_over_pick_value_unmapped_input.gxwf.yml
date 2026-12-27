@@ -1,0 +1,30 @@
+class: GalaxyWorkflow
+inputs:
+  mapped_list:
+    type: collection
+    collection_type: list
+  shared_data: data
+outputs:
+  picked:
+    outputSource: nested_workflow/picked
+steps:
+  nested_workflow:
+    run:
+      class: GalaxyWorkflow
+      inputs:
+        mapped_input: data
+        shared_input: data
+      outputs:
+        picked:
+          outputSource: pick/output
+      steps:
+        pick:
+          type: pick_value
+          state:
+            mode: first_non_null
+            num_inputs: 1
+          in:
+            input_0: shared_input
+    in:
+      mapped_input: mapped_list
+      shared_input: shared_data

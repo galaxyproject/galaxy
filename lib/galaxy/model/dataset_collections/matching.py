@@ -62,6 +62,9 @@ class CollectionsToMatch:
             axis_id=axis_id,
         )
 
+    def pop(self, input_name: str) -> CollectionToMatch:
+        return self.collections.pop(input_name)
+
     def has_collections(self) -> bool:
         return len(self.collections) > 0
 

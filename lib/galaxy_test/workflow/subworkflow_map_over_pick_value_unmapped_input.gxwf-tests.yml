@@ -1,0 +1,33 @@
+- doc: |
+    Test to verify pick_value in a mapped-over subworkflow can pick an input that the subworkflow
+    is not mapped over. It picks in each execution of the subworkflow.
+  job:
+    mapped_list:
+      class: Collection
+      collection_type: list
+      elements:
+      - identifier: outer1
+        class: File
+        filetype: txt
+        contents: "outer 1"
+      - identifier: outer2
+        class: File
+        filetype: txt
+        contents: "outer 2"
+    shared_data:
+      class: File
+      filetype: txt
+      contents: "shared"
+  outputs:
+    picked:
+      class: Collection
+      collection_type: list
+      elements:
+        outer1:
+          asserts:
+          - that: has_line
+            line: "shared"
+        outer2:
+          asserts:
+          - that: has_line
+            line: "shared"
