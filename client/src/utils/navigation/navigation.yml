@@ -1590,6 +1590,26 @@ admin:
     selectors:
       repo_search: '#toolshed-repo-search'
       search_results: '#g-table-shed-search-results'
+      repository_link:
+        type: xpath
+        selector: "//table[@id='g-table-shed-search-results']/tbody/tr[td[normalize-space()='${owner}']]//a[normalize-space()='${name}']"
+      # Revisions are listed newest first; index is the revision's row, starting at 1.
+      install_button:
+        type: xpath
+        selector: "(//td[contains(@class, 'toolshed-repo-actions')])[${index}]//button[normalize-space()='Install']"
+      uninstall_button:
+        type: xpath
+        selector: "(//td[contains(@class, 'toolshed-repo-actions')])[${index}]//button[normalize-space()='Uninstall']"
+      install_target_section: '#repository-target-section'
+      install_ok: '#repo-install-settings .g-modal-confirm-buttons button:last-child'
+      # A visually hidden radio input: wait for it to be present, not visible.
+      installed_only:
+        type: xpath
+        selector: "//span[contains(., 'Installed Only')]/../../input"
+      # The name in the Installed Only table; clicking it toggles the repository's details.
+      installed_repository_link:
+        type: xpath
+        selector: "//table[@id='g-table-repository-table']/tbody/tr[td[normalize-space()='${owner}']]//div[@class='name'][normalize-space()='${name}']/.."
       upgrade_notification: '#g-table-repository-table .badge'
 
   quota:
