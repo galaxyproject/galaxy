@@ -1604,7 +1604,6 @@ workflow_extract:
     output_label_for_job: '[data-job-id="${job_id}"] [data-output-label]'
     all_active_output_stars: '[data-description="workflow-extraction-form"] [data-output-star].active'
     output_rename_input: '#output-name-input'
-    output_rename_confirm: '#rename-modal-output .g-modal-confirm-buttons button:last-of-type'
     output_rename_cancel: '#rename-modal-output .g-modal-confirm-buttons button:first-of-type'
     step_label_add_for_job: '[data-job-id="${job_id}"] .g-card-rename'
     step_label_clear_for_job: '[data-job-id="${job_id}"] .g-card-clear-title'

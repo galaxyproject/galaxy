@@ -3084,10 +3084,7 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         (label button is v-if=output.exposed)."""
         label_button = self.components.workflow_extract.output_label_for_job(job_id=job_id).wait_for_present()
         self.execute_script_click(label_button)
-        self.components.workflow_extract.output_rename_input.wait_for_and_clear_and_send_keys(new_label)
-        self.components.workflow_extract.output_rename_confirm.wait_for_and_click()
-        # Modal closes asynchronously after the rename callback resolves.
-        self.components.workflow_extract.output_rename_input.wait_for_absent()
+        self.rename_modal_rename("output", new_label)
 
     def extract_workflow_cancel_rename_output(self, job_id: str):
         """Open the rename modal, type some text, and dismiss without
