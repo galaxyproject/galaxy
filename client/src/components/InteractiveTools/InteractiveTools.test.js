@@ -72,6 +72,16 @@ describe("InteractiveTools/InteractiveTools.vue", () => {
         expect(wrapper.findAll("td > a").length).toBe(2);
     });
 
+    it("names every column", async () => {
+        expect(wrapper.findAll("th").map((header) => header.text())).toEqual([
+            "Actions",
+            "Name",
+            "Job Info",
+            "Created",
+            "Last Updated",
+        ]);
+    });
+
     it("filters the table with the search GFormInput", async () => {
         const firstTool = testInteractiveToolsResponse[0];
         const search = wrapper.get("#interactivetool-search");

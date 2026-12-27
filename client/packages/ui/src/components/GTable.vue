@@ -823,7 +823,9 @@ defineExpose({
                                 <div class="d-flex align-items-center">
                                     <div class="flex-grow-1" :class="getTextAlignmentClass(field.align)">
                                         <slot :name="`head(${field.key})`" :field="field">
-                                            {{ field.label ?? field.key }}
+                                            <span :class="{ 'g-table-sr-only': field.hideLabel }">{{
+                                                field.label ?? field.key
+                                            }}</span>
                                         </slot>
                                     </div>
                                     <FontAwesomeIcon
@@ -887,7 +889,7 @@ defineExpose({
                                     v-for="(field, fieldIndex) in props.fields"
                                     :id="getCellId(props.id, field.key, getGlobalIndex(paginatedIndex))"
                                     :key="field.key"
-                                    :data-label="field.label ?? field.key"
+                                    :data-label="field.hideLabel ? undefined : (field.label ?? field.key)"
                                     :class="[
                                         field.cellClass,
                                         field.class,
@@ -992,6 +994,8 @@ defineExpose({
 </template>
 
 <style scoped lang="scss">
+@use "../styles/visually-hidden" as *;
+
 // Copies of the client's _breakpoints.scss; container queries can't read CSS variables
 $breakpoint-sm: 576px;
 $breakpoint-md: 768px;
@@ -1088,6 +1092,10 @@ $breakpoint-xl: 1200px;
         &.g-table-fixed {
             table-layout: fixed;
             width: 100%;
+        }
+
+        .g-table-sr-only {
+            @include visually-hidden;
         }
 
         thead th {

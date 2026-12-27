@@ -10,6 +10,7 @@ import { fetchBeaconSettings, toggleBeaconIntegration } from "@/api/users";
 import { useToast } from "@/composables/toast";
 import { useHistoryStore } from "@/stores/historyStore";
 import { useUserStore } from "@/stores/userStore";
+import localize from "@/utils/localization";
 import { errorMessageAsString } from "@/utils/simple-error";
 
 import GButton from "../BaseComponents/GButton.vue";
@@ -29,7 +30,7 @@ const BEACON_HISTORY_NAME = "Beacon Export 📡";
 const fields = [
     { key: "name", label: "Name", sortable: true },
     { key: "create_time", label: "Created", sortable: true },
-    { key: "set_current", label: "" },
+    { key: "set_current", label: localize("Actions"), hideLabel: true },
 ];
 
 const Toast = useToast();

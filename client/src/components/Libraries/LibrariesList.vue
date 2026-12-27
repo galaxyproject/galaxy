@@ -222,7 +222,7 @@ import { useUserStore } from "@/stores/userStore";
 import _l from "@/utils/localization";
 
 import { Services } from "./services";
-import { fields } from "./table-fields";
+import { librariesFields } from "./table-fields";
 
 import GButton from "@/components/BaseComponents/GButton.vue";
 import GCheckbox from "@/components/BaseComponents/GCheckbox.vue";
@@ -265,7 +265,7 @@ export default {
             newSynopsisProperty: "newSynopsis",
             isNewLibFormVisible: false,
             currentPage: 1,
-            fields: fields,
+            fields: librariesFields(),
             perPage: DEFAULT_PER_PAGE,
             librariesList: [],
             totalRows: 0,

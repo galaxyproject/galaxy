@@ -42,6 +42,8 @@ export interface TableField {
     key: string;
     /** Display label for the column header */
     label?: string;
+    /** Show the header label to assistive technology only, for a column of icons or buttons that needs no visible heading */
+    hideLabel?: boolean;
     /** Whether the column is sortable */
     sortable?: boolean;
     /** Custom CSS classes for the column */

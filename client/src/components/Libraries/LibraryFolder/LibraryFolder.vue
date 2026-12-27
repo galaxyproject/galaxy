@@ -301,7 +301,7 @@ import localize from "@/utils/localization";
 import Utils from "@/utils/utils";
 
 import { Services } from "./services";
-import { fields } from "./table-fields";
+import { libraryFolderFields } from "./table-fields";
 
 import FolderTopBar from "./TopToolbar/FolderTopBar.vue";
 import GButton from "@/components/BaseComponents/GButton.vue";
@@ -375,7 +375,7 @@ export default {
                 error: null,
                 isBusy: false,
                 folder_metadata: {},
-                fields: fields,
+                fields: libraryFolderFields(),
                 selectMode: "multi",
                 perPage: DEFAULT_PER_PAGE,
                 maxDescriptionLength: MAX_DESCRIPTION_LENGTH,

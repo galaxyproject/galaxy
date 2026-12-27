@@ -1,6 +1,7 @@
 import type { TableField } from "@/components/Common/GTable.types";
+import localize from "@/utils/localization";
 
-/** Columns of the table that browses remote file sources. */
+/** Columns of the table that browses remote file sources. A function, because labels can't be localized before the app has started */
 export function remoteFileBrowserFields(): TableField[] {
     return [
         {
@@ -11,7 +12,8 @@ export function remoteFileBrowserFields(): TableField[] {
         },
         {
             key: "user",
-            label: "",
+            label: localize("Source"),
+            hideLabel: true,
             sortable: false,
             width: "35px",
             align: "center",

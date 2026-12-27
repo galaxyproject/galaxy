@@ -201,6 +201,42 @@ function renderedText(element: Element) {
     return (element.textContent ?? "").replace(/\s+/g, " ");
 }
 
+describe("GTable header labels", () => {
+    it("keeps a hidden label for assistive technology", () => {
+        const wrapper = mount(GTable as object, {
+            props: {
+                items,
+                fields: [
+                    { key: "name", label: "Name" },
+                    { key: "actions", label: "Actions", hideLabel: true },
+                ],
+            },
+        });
+        const [name, actions] = wrapper.findAll("th");
+        expect(name!.element).toHaveAccessibleName("Name");
+        expect(actions!.element).toHaveAccessibleName("Actions");
+        // Styles don't load here, so the class is what tells a hidden label from a visible one.
+        expect(name!.find(".g-table-sr-only").exists()).toBe(false);
+        expect(actions!.find(".g-table-sr-only").exists()).toBe(true);
+    });
+
+    it("leaves a hidden label out of stacked rows too", () => {
+        const wrapper = mount(GTable as object, {
+            props: {
+                items,
+                stacked: true,
+                fields: [
+                    { key: "name", label: "Name" },
+                    { key: "actions", label: "Actions", hideLabel: true },
+                ],
+            },
+        });
+        const [name, actions] = wrapper.findAll("tbody tr:first-child td");
+        expect(name!.attributes("data-label")).toBe("Name");
+        expect(actions!.attributes("data-label")).toBeUndefined();
+    });
+});
+
 describe("GTable inline spacing", () => {
     it("separates a row's status icon from the cell text", () => {
         const wrapper = mount(GTable as object, {

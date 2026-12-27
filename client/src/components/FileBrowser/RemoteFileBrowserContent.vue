@@ -8,6 +8,7 @@ import type { FilterFileSourcesOptions, RemoteEntry } from "@/api/remoteFiles";
 import type { SelectionItem } from "@/components/SelectionDialog/selectionTypes";
 import type { RemoteFileBrowserMode } from "@/composables/useRemoteFileBrowser";
 import { useRemoteFileBrowser } from "@/composables/useRemoteFileBrowser";
+import localize from "@/utils/localization";
 import { USER_FILE_PREFIX } from "@/utils/url";
 
 import { remoteFileBrowserFields } from "./browserFields";
@@ -209,6 +210,7 @@ defineExpose({
                         :model-value="allSelectableSelected"
                         @change="toggleSelectAll"
                         @click.stop />
+                    <span v-else class="sr-only">{{ localize("Select") }}</span>
                 </template>
 
                 <!-- Per-row selection checkbox -->

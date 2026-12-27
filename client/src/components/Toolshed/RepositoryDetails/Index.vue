@@ -6,6 +6,7 @@ import { computed, onMounted, onUnmounted, ref } from "vue";
 
 import { useResourceWatcher } from "@/composables/resourceWatcher";
 import { useToolStore } from "@/stores/toolStore";
+import localize from "@/utils/localization";
 import { errorMessageAsString } from "@/utils/simple-error";
 
 import { Services } from "../services";
@@ -44,7 +45,7 @@ const repoFields = [
     { key: "profile", label: "Requires" },
     { key: "missing_test_components", label: "Tests" },
     { key: "status" },
-    { key: "actions", label: "", class: "toolshed-repo-actions" },
+    { key: "actions", label: localize("Actions"), hideLabel: true, class: "toolshed-repo-actions" },
 ];
 
 const statusError = "Error";
