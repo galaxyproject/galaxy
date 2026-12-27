@@ -20,6 +20,7 @@ from whoosh.qparser import MultifieldParser
 from galaxy import exceptions
 from galaxy.exceptions import ObjectNotFound
 from galaxy.util import unicodify
+from tool_shed.webapp.search.multi_term import stream_multi_terms
 
 if TYPE_CHECKING:
     from tool_shed.structured_app import ToolShedApp
@@ -79,7 +80,7 @@ class ToolSearch:
 
                 parser = MultifieldParser(["name", "description", "help", "repo_owner_username"], schema=schema)
 
-                user_query = parser.parse(f"*{search_term}*")
+                user_query = stream_multi_terms(parser.parse(f"*{search_term}*"))
 
                 try:
                     hits = searcher.search_page(user_query, page, pagelen=page_size, terms=True)

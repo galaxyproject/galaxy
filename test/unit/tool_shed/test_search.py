@@ -1,3 +1,4 @@
+import tracemalloc
 from collections.abc import Callable
 from functools import partial
 from types import SimpleNamespace
@@ -8,13 +9,18 @@ from typing import (
 )
 
 import pytest
-from whoosh import index
+from whoosh import (
+    index,
+    scoring,
+)
+from whoosh.qparser import QueryParser
 
 from galaxy.exceptions import ObjectNotFound
 from tool_shed.webapp.search import (
     repo_search,
     tool_search,
 )
+from tool_shed.webapp.search.multi_term import stream_multi_terms
 from tool_shed.webapp.search.repo_search import RepoBoosts
 from tool_shed.webapp.search.tool_search import ToolBoosts
 
@@ -90,3 +96,92 @@ def test_search_invalid_page(search_index, page: int) -> None:
     populate(1)
     with pytest.raises(ObjectNotFound, match="The requested page does not exist"):
         search(page=page, page_size=2)
+
+
+@pytest.mark.parametrize(
+    "query", ["*a*", "*map*", "map*", "*sort* bed*", "*nomatch*", "*map* OR *sort*", "[map TO sort]"]
+)
+def test_stream_multi_terms_matches_like_whoosh(tmp_path, query: str) -> None:
+    search_index = index.create_in(tmp_path, tool_search.schema)
+    names = ["bwa mapper", "map reads", "sort bam", "bed sorter", "mapsort bedtools", "cat", "map map bitmap"]
+    # two commits, for an index with more than one segment
+    for i in range(2):
+        with search_index.writer() as writer:
+            for j, name in enumerate(names):
+                writer.add_document(id=f"{i}-{j}", name=name)
+            writer.merge = False
+    parsed = QueryParser("name", tool_search.schema).parse(query)
+    with search_index.searcher(weighting=scoring.BM25F()) as searcher:
+        expected = searcher.search(parsed, limit=None, terms=True)
+        results = searcher.search(stream_multi_terms(parsed), limit=None, terms=True)
+        assert len(results) == len(expected)
+        assert {hit["id"]: hit.score for hit in results} == pytest.approx({hit["id"]: hit.score for hit in expected})
+        for hit, expected_hit in zip(
+            sorted(results, key=lambda h: h["id"]), sorted(expected, key=lambda h: h["id"]), strict=True
+        ):
+            assert set(hit.matched_terms()) <= set(expected_hit.matched_terms())
+            assert hit.matched_terms()
+
+
+def test_tool_search_with_operator_and_wildcards(tmp_path) -> None:
+    (tmp_path / "tools").mkdir()
+    search_index = index.create_in(tmp_path / "tools", tool_search.schema)
+    with search_index.writer() as writer:
+        writer.add_document(id="0", name="tool", description="tool mapper", help="alpha", repo_owner_username="iuc")
+        writer.add_document(id="1", name="map", description="tool sorter", help="sort", repo_owner_username="iuc")
+    app = cast("ToolShedApp", SimpleNamespace(config=SimpleNamespace(whoosh_index_dir=str(tmp_path))))
+    boosts = ToolBoosts(1.2, 0.6, 0.4, 0.3)
+    results = tool_search.ToolSearch().search(app, "*a* ANDNOT s*", page=1, page_size=10, boosts=boosts)
+    assert [hit["tool"]["id"] for hit in results["hits"]] == ["0"]
+
+
+def test_stream_multi_terms_ranks_by_relevance_with_many_matching_terms(tmp_path) -> None:
+    search_index = index.create_in(tmp_path, tool_search.schema)
+    with search_index.writer() as writer:
+        for i in range(1100):
+            writer.add_document(id=str(i), name=f"map{i} other words in this name")
+        writer.add_document(id="best", name="mapper mapping")
+    query = stream_multi_terms(QueryParser("name", tool_search.schema).parse("*map*"))
+    with search_index.searcher(weighting=scoring.BM25F()) as searcher:
+        results = searcher.search(query, limit=10)
+        assert len(results) == 1101
+        assert results[0]["id"] == "best"
+
+
+def test_tool_search_memory_does_not_grow_with_matching_terms(tmp_path) -> None:
+    (tmp_path / "tools").mkdir()
+    search_index = index.create_in(tmp_path / "tools", tool_search.schema)
+    with search_index.writer() as writer:
+        for i in range(100):
+            writer.add_document(id=str(i), name="tool", help=" ".join(f"a{i}x{j}" for j in range(100)))
+    app = cast("ToolShedApp", SimpleNamespace(config=SimpleNamespace(whoosh_index_dir=str(tmp_path))))
+    search = partial(tool_search.ToolSearch().search, app, page=1, page_size=1, boosts=ToolBoosts(1.2, 0.6, 0.4, 0.3))
+    search("tool")
+    tracemalloc.start()
+    try:
+        results = search("a")
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert results["total_results"] == "100"
+    # Holding on to the postings of all 10,000 terms takes more than 50 MB.
+    assert peak < 10_000_000
+
+
+def test_repository_search_finds_all_repositories_of_an_owner(tmp_path) -> None:
+    search_index = index.create_in(tmp_path, repo_search.schema)
+    with search_index.writer() as writer:
+        for i in range(100):
+            writer.add_document(
+                id=i,
+                name=f"iuc{i}" if i % 7 == 0 else f"repo{i}",
+                description="iuc tool" if i % 3 == 0 else "tool",
+                repo_owner_username="iuc",
+                times_downloaded=1_000_000 if i < 5 else 1,
+                approved="no",
+            )
+    app = SimpleNamespace(config=SimpleNamespace(whoosh_index_dir=str(tmp_path)))
+    trans = cast(Any, SimpleNamespace(app=app, security=SimpleNamespace(encode_id=str)))
+    boosts = RepoBoosts(0.9, 0.6, 0.5, 0.3, 0.2, 0.5, 0.3)
+    results = repo_search.RepoSearch().search(trans, "iuc", page=1, page_size=3, boosts=boosts)
+    assert results["total_results"] == "100"

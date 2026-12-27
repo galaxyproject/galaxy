@@ -27,6 +27,7 @@ from galaxy import exceptions
 from galaxy.exceptions import ObjectNotFound
 from galaxy.util.search import parse_filters
 from tool_shed.context import ProvidesAppContext
+from tool_shed.webapp.search.multi_term import stream_multi_terms
 
 log = logging.getLogger(__name__)
 
@@ -146,7 +147,7 @@ class RepoSearch:
                     user_query = Every("name")
                     sortedby = "name"
                 else:
-                    user_query = parser.parse(f"*{search_term_without_filters}*")
+                    user_query = stream_multi_terms(parser.parse(f"*{search_term_without_filters}*"))
                     sortedby = ""
                 try:
                     hits = searcher.search_page(
