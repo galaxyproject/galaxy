@@ -91,6 +91,7 @@
                 <LibraryEditField
                     :ref="`description-${item.id}`"
                     v-model:changed-value="item[newDescriptionProperty]"
+                    data-description="library description"
                     :is-expanded="item.isExpanded"
                     :is-edit-mode="item.editMode"
                     :text="item.description"

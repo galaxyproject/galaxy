@@ -140,9 +140,9 @@
                                     </span>
 
                                     <span :title="getMessage(row.item)"> ...</span>
-                                    <a class="more-text-btn" href="javascript:void(0)" @click="expandMessage(row.item)">
+                                    <GLink dark thin class="more-text-btn" @click.stop="expandMessage(row.item)">
                                         (more)
-                                    </a>
+                                    </GLink>
                                 </div>
                                 <div v-else v-sanitize-html="linkify(getMessage(row.item))" />
                             </div>
@@ -788,7 +788,6 @@ th:focus {
 .more-text-btn {
     margin-left: 0.25rem;
     font-size: 60%;
-    color: grey;
 }
 
 .description-field {

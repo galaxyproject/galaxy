@@ -382,7 +382,7 @@ history_panel:
       action_menu: '.list-action-menu .dropdown-menu'
       selected_content_menu: '[data-description="selected content menu"]'
       item_selector: '.content-item .selector'
-      selected_items: '#current-history-panel .content-item:has(.selector .fa-check-square)'
+      selected_items: '#current-history-panel .content-item:has(.selector[aria-pressed="true"])'
 
     # Selection menu modals that apply one picked value to the selected items, keyed by the
     # menu item's data-description (e.g. "change data type")
@@ -1911,6 +1911,8 @@ libraries:
     add_items_permission_input_field: '.add_library_item_role_list input'
     add_items_permission_field_text: '.add_library_item_role_list .multiselect__tag span'
     add_items_permission_option: '.add_library_item_role_list ul'
+    show_full_description: '[data-description="library description"] [data-description="show full text"]'
+    full_description: '[data-description="library description"] [data-description="full text"]'
 
   folder:
     selectors:
