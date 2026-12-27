@@ -5,12 +5,16 @@ dimension. If a mapped-over subworkflow has 3 executions, a step inside that map
 same collection should run 3 times, not 3 times for each of the 3. The structures can't tell: two
 unrelated lists can look exactly alike. An identity can, because it says where the axis comes from.
 Axes with equal identities are the same dimension.
+
+``AxisReference`` is what can be stored about an axis to recognize it later. The models here define the
+JSON form, so changing a field changes the format.
 """
 
 from typing import (
     Annotated,
     Literal,
     Self,
+    TYPE_CHECKING,
     TypeAlias,
 )
 
@@ -23,6 +27,9 @@ from pydantic import (
     StrictInt,
     StrictStr,
 )
+
+if TYPE_CHECKING:
+    from .mapping_axes import MappingAxis
 
 
 class _FrozenModel(BaseModel):
@@ -101,6 +108,37 @@ class AxisComponent(_FrozenModel):
         if self.path_stop <= self.path_start:
             raise ValueError("path_stop must be greater than path_start")
         return self
+
+
+class AxisReference(_FrozenModel):
+    """What identifies an axis, without the structure of the collections mapped over.
+
+    Write it with ``model_dump(mode="json")`` and read it with ``model_validate``.
+    """
+
+    id: MappingAxisId
+    rank: StrictInt
+    collection_type: Annotated[StrictStr, Field(min_length=1)]
+    components: tuple[AxisComponent, ...]
+
+    @model_validator(mode="after")
+    def _check_rank(self) -> Self:
+        if self.rank != len(self.collection_type.split(":")):
+            raise ValueError("rank does not match the collection type")
+        if any(component.path_stop > self.rank for component in self.components):
+            raise ValueError("a component has more levels than the axis")
+        return self
+
+    @classmethod
+    def from_axis(cls, axis: "MappingAxis") -> Self:
+        if axis.id is None:
+            raise ValueError("Cannot refer to a mapping axis without an identity")
+        return cls(
+            id=axis.id,
+            rank=axis.rank,
+            collection_type=axis.structure.collection_type_description.collection_type,
+            components=axis.components,
+        )
 
 
 AxisPrefixId.model_rebuild()
