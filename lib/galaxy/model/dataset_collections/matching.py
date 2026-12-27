@@ -3,6 +3,7 @@ from collections.abc import (
     ItemsView,
     Iterator,
 )
+from copy import copy
 from dataclasses import dataclass
 from itertools import repeat
 from typing import (
@@ -131,6 +132,16 @@ class MatchingCollections:
         if len(when_values) == 1:
             return zip(elements, repeat(when_values[0]))
         return zip(elements, when_values, strict=True)
+
+    def with_when_values(self, when_values: WhenValues) -> "MatchingCollections":
+        """Copy these collections with other ``when`` values.
+
+        The steps of a mapped-over subworkflow share its collections, so one step must not set its
+        ``when`` values on them.
+        """
+        matching_collections = copy(self)
+        matching_collections.when_values = when_values
+        return matching_collections
 
     def when_values_from(self, outer: "MatchingCollections") -> WhenValues | None:
         """Take the ``when`` value of each execution from the subworkflow execution it belongs to.

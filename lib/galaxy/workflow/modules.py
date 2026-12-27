@@ -1199,7 +1199,7 @@ class SubWorkflowModule(WorkflowModule):
                     )
                 )
         if collection_info:
-            collection_info.when_values = when_values
+            collection_info = collection_info.with_when_values(when_values)
 
         subworkflow_invoker = progress.subworkflow_invoker(
             trans,

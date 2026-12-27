@@ -1,0 +1,30 @@
+- doc: |
+    Test to verify skipping one step of a mapped-over subworkflow, here a nested subworkflow
+    without mapped inputs, does not skip the steps after it.
+  job:
+    mapped_list:
+      class: Collection
+      collection_type: list
+      elements:
+      - identifier: el1
+        class: File
+        filetype: txt
+        contents: "content 1"
+      - identifier: el2
+        class: File
+        filetype: txt
+        contents: "content 2"
+    run_inner_workflow: false
+  outputs:
+    copies:
+      class: Collection
+      collection_type: list
+      elements:
+        el1:
+          asserts:
+          - that: has_line
+            line: "content 1"
+        el2:
+          asserts:
+          - that: has_line
+            line: "content 2"
