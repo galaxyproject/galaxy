@@ -44,6 +44,7 @@ from galaxy.util import (
     classproperty,
     DEFAULT_SOCKET_TIMEOUT,
 )
+from galaxy.util.unittest_utils.mock_http_server import MockHttpServer
 from galaxy_test.base import populators
 from galaxy_test.base.api import (
     UsesApiTestCaseMixin,
@@ -58,7 +59,6 @@ from galaxy_test.base.env import (
     DEFAULT_WEB_HOST,
     get_ip_address,
 )
-from galaxy_test.base.mock_http_server import MockHttpServer
 from galaxy_test.base.populators import (
     load_data_dict,
     YamlContentT,
