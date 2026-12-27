@@ -21,7 +21,7 @@ patchedDependencies:
     hash: 8d6ee546ef0cc1c1178bc1ad8eaadd36be6dedb922c3e1eefc5dd2da4e76f567
     path: patches/bootstrap-vue@2.23.1.patch
   vue-multiselect@3.5.0:
-    hash: 5a705b04177227e6cd45209b2333d41993de5178f0841ed61b490a7939a06394
+    hash: 91b186641f2b847d3486535e9fac048ec029e78ba4472ab702a9e18a0ef75347
     path: patches/vue-multiselect@3.5.0.patch
 
 importers:
@@ -288,7 +288,7 @@ importers:
         version: 1.9.5
       vue-multiselect:
         specifier: ^3.3
-        version: 3.5.0(patch_hash=5a705b04177227e6cd45209b2333d41993de5178f0841ed61b490a7939a06394)
+        version: 3.5.0(patch_hash=91b186641f2b847d3486535e9fac048ec029e78ba4472ab702a9e18a0ef75347)
       vue-router:
         specifier: ^5.3.1
         version: 5.3.1(@vue/compiler-sfc@3.5.43)(esbuild@0.28.2)(pinia@4.0.3(@vue/devtools-api@8.2.1)(typescript@5.8.3)(vue@3.5.43(typescript@5.8.3)))(rolldown@1.6.0)(rollup@4.60.1)(vite@8.3.3(@types/node@26.6.12)(esbuild@0.28.2)(sass@1.101.0)(yaml@2.9.0))(vue@3.5.43(typescript@5.8.3))
@@ -11338,7 +11338,7 @@ snapshots:
 
   vue-json-pretty@1.9.5: {}
 
-  vue-multiselect@3.5.0(patch_hash=5a705b04177227e6cd45209b2333d41993de5178f0841ed61b490a7939a06394): {}
+  vue-multiselect@3.5.0(patch_hash=91b186641f2b847d3486535e9fac048ec029e78ba4472ab702a9e18a0ef75347): {}
 
   vue-router@5.3.1(@vue/compiler-sfc@3.5.43)(esbuild@0.28.2)(pinia@4.0.3(@vue/devtools-api@8.2.1)(typescript@5.8.3)(vue@3.5.43(typescript@5.8.3)))(rolldown@1.3.4)(rollup@4.60.1)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(sass@1.101.0)(yaml@2.9.0))(vue@3.5.43(typescript@5.8.3)):
     dependencies:
