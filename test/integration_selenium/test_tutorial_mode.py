@@ -49,6 +49,10 @@ def _answer_as_galaxy(route, request) -> None:
     route.continue_()
 
 
+def _fail_request(route, request) -> None:
+    route.abort()
+
+
 class TestTutorialModeSeleniumIntegration(SeleniumIntegrationTestCase):
     ensure_registered = True
 
@@ -84,6 +88,15 @@ class TestTutorialModeSeleniumIntegration(SeleniumIntegrationTestCase):
 
         self._assert_public_gtn_shown()
         self.screenshot("tutorial_mode_unproxied")
+
+    @selenium_test
+    @playwright_only(USES_ROUTE)
+    def test_failed_proxy_check_opens_public_site(self) -> None:
+        self._route_training_material(on_galaxy=_fail_request)
+        self.home()
+        self.tutorial_mode_activate()
+
+        self._assert_public_gtn_shown()
 
     def _assert_public_gtn_shown(self) -> None:
         tutorial_mode = self.components.tutorial_mode
