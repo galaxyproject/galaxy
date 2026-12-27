@@ -177,6 +177,13 @@ function isActiveSideBar(menuKey: string) {
 }
 
 /**
+ * Checks if an activity is shown in the bar to the current user
+ */
+function isInBar(activity: Activity) {
+    return activity.visible && (activity.anonymous || !isAnonymous.value);
+}
+
+/**
  * Checks if an activity that has a panel should have the `is-active` prop
  */
 function panelActivityIsActive(activity: Activity) {
@@ -303,91 +310,91 @@ defineExpose({
                 :title="props.headerTitle"
                 :is-side-bar-open="isSideBarOpen"
                 @close-sidebar="activityStore.closeSideBar" />
-            <BNav vertical class="flex-nowrap p-1 h-100 vertical-overflow">
-                <draggable
-                    v-model="activities"
-                    item-key="id"
-                    :class="{ 'activity-popper-disabled': isDragging }"
-                    :disabled="!canDrag"
-                    :force-fallback="true"
-                    chosen-class="activity-chosen-class"
-                    :delay="DRAG_DELAY"
-                    drag-class="activity-drag-class"
-                    ghost-class="activity-chosen-class"
-                    @start="isDragging = true"
-                    @end="isDragging = false">
-                    <template v-slot:item="{ element: activity }">
-                        <div :class="{ 'activity-can-drag': canDrag }">
-                            <div v-if="activity.visible && (activity.anonymous || !isAnonymous)">
-                                <UploadItem
-                                    v-if="activity.id === 'upload'"
-                                    :id="`${activity.id}`"
-                                    :key="activity.id"
-                                    :activity-bar-id="props.activityBarId"
-                                    :icon="activity.icon"
-                                    :title="activity.title"
-                                    :tooltip="activity.tooltip" />
-                                <InteractiveItem
-                                    v-else-if="activity.to && activity.id === 'interactivetools'"
-                                    :id="`${activity.id}`"
-                                    :key="activity.id"
-                                    :activity-bar-id="props.activityBarId"
-                                    :icon="activity.icon"
-                                    :is-active="panelActivityIsActive(activity)"
-                                    :title="activity.title"
-                                    :tooltip="activity.tooltip"
-                                    :to="activity.to"
-                                    @click="toggleSidebar(activity.id, activity.to)" />
-                                <ActivityItem
-                                    v-else-if="activity.id === 'galaxyai'"
-                                    :id="`${activity.id}`"
-                                    :key="activity.id"
-                                    :activity-bar-id="props.activityBarId"
-                                    :icon="activity.icon"
-                                    :is-active="panelActivityIsActive(activity)"
-                                    :title="activity.title"
-                                    :tooltip="activity.tooltip"
-                                    @click="onChatGxyClick" />
-                                <ActivityItem
-                                    v-else-if="activity.panel"
-                                    :id="`${activity.id}`"
-                                    :key="activity.id"
-                                    :activity-bar-id="props.activityBarId"
-                                    :icon="activity.icon"
-                                    :indicator="activity.indicator"
-                                    :indicator-variant="activity.indicatorVariant"
-                                    :is-active="panelActivityIsActive(activity)"
-                                    :title="activity.title"
-                                    :tooltip="activity.tooltip"
-                                    :to="activity.to || ''"
-                                    @click="toggleSidebar(activity.id, activity.to)" />
-                                <ActivityItem
-                                    v-else
-                                    :id="`${activity.id}`"
-                                    :key="activity.id"
-                                    :indicator="activity.indicator"
-                                    :indicator-variant="activity.indicatorVariant"
-                                    :activity-bar-id="props.activityBarId"
-                                    :icon="activity.icon"
-                                    :is-active="isActiveRoute(activity.to)"
-                                    :title="activity.title"
-                                    :tooltip="activity.tooltip"
-                                    :to="activity.to ?? undefined"
-                                    :variant="activity.variant"
-                                    :window-title="activity.windowTitle"
-                                    @click="onActivityClicked(activity)" />
-                            </div>
-                        </div>
-                    </template>
-                </draggable>
-            </BNav>
+            <draggable
+                v-model="activities"
+                tag="ul"
+                item-key="id"
+                class="nav flex-column flex-nowrap p-1 h-100 vertical-overflow"
+                :class="{ 'activity-popper-disabled': isDragging }"
+                :disabled="!canDrag"
+                :force-fallback="true"
+                chosen-class="activity-chosen-class"
+                :delay="DRAG_DELAY"
+                drag-class="activity-drag-class"
+                ghost-class="activity-chosen-class"
+                @start="isDragging = true"
+                @end="isDragging = false">
+                <template v-slot:item="{ element: activity }">
+                    <!-- Sortable needs one element per activity, so an activity that isn't in the bar keeps a hidden one -->
+                    <li :class="{ 'activity-can-drag': canDrag }" :hidden="!isInBar(activity)">
+                        <template v-if="isInBar(activity)">
+                            <UploadItem
+                                v-if="activity.id === 'upload'"
+                                :id="`${activity.id}`"
+                                :key="activity.id"
+                                :activity-bar-id="props.activityBarId"
+                                :icon="activity.icon"
+                                :title="activity.title"
+                                :tooltip="activity.tooltip" />
+                            <InteractiveItem
+                                v-else-if="activity.to && activity.id === 'interactivetools'"
+                                :id="`${activity.id}`"
+                                :key="activity.id"
+                                :activity-bar-id="props.activityBarId"
+                                :icon="activity.icon"
+                                :is-active="panelActivityIsActive(activity)"
+                                :title="activity.title"
+                                :tooltip="activity.tooltip"
+                                :to="activity.to"
+                                @click="toggleSidebar(activity.id, activity.to)" />
+                            <ActivityItem
+                                v-else-if="activity.id === 'galaxyai'"
+                                :id="`${activity.id}`"
+                                :key="activity.id"
+                                :activity-bar-id="props.activityBarId"
+                                :icon="activity.icon"
+                                :is-active="panelActivityIsActive(activity)"
+                                :title="activity.title"
+                                :tooltip="activity.tooltip"
+                                @click="onChatGxyClick" />
+                            <ActivityItem
+                                v-else-if="activity.panel"
+                                :id="`${activity.id}`"
+                                :key="activity.id"
+                                :activity-bar-id="props.activityBarId"
+                                :icon="activity.icon"
+                                :indicator="activity.indicator"
+                                :indicator-variant="activity.indicatorVariant"
+                                :is-active="panelActivityIsActive(activity)"
+                                :title="activity.title"
+                                :tooltip="activity.tooltip"
+                                :to="activity.to || ''"
+                                @click="toggleSidebar(activity.id, activity.to)" />
+                            <ActivityItem
+                                v-else
+                                :id="`${activity.id}`"
+                                :key="activity.id"
+                                :indicator="activity.indicator"
+                                :indicator-variant="activity.indicatorVariant"
+                                :activity-bar-id="props.activityBarId"
+                                :icon="activity.icon"
+                                :is-active="isActiveRoute(activity.to)"
+                                :title="activity.title"
+                                :tooltip="activity.tooltip"
+                                :to="activity.to ?? undefined"
+                                :variant="activity.variant"
+                                :window-title="activity.windowTitle"
+                                @click="onActivityClicked(activity)" />
+                        </template>
+                    </li>
+                </template>
+            </draggable>
             <ActivityBarSeparator />
             <BNav v-if="!isAnonymous" vertical class="flex-nowrap p-1">
-                <template v-for="activity in props.specialActivities">
+                <li v-for="activity in props.specialActivities" :key="activity.id">
                     <ActivityItem
                         v-if="activity.panel"
                         :id="`${activity.id}`"
-                        :key="activity.id"
                         :activity-bar-id="props.activityBarId"
                         :icon="activity.icon"
                         :indicator="activity.indicator"
@@ -401,7 +408,6 @@ defineExpose({
                     <ActivityItem
                         v-else
                         :id="`${activity.id}`"
-                        :key="activity.id"
                         :activity-bar-id="props.activityBarId"
                         :icon="activity.icon"
                         :indicator="activity.indicator"
@@ -412,55 +418,61 @@ defineExpose({
                         :to="activity.to ?? undefined"
                         :variant="activity.variant"
                         @click="onActivityClicked(activity)" />
-                </template>
-                <NotificationItem
-                    v-if="isConfigLoaded && config.enable_notification_system"
-                    id="notifications"
-                    :activity-bar-id="props.activityBarId"
-                    :icon="faBell"
-                    :is-active="isActiveSideBar('notifications') || isActiveRoute('/user/notifications')"
-                    title="Notifications"
-                    @click="toggleSidebar('notifications')" />
-                <ActivityItem
-                    id="settings"
-                    :activity-bar-id="props.activityBarId"
-                    :icon="props.optionsIcon"
-                    :is-active="isActiveSideBar('settings')"
-                    :title="props.optionsTitle"
-                    :tooltip="props.optionsTooltip"
-                    @click="toggleSidebar('settings')" />
-                <ActivityItem
-                    v-if="isAdmin && showAdmin"
-                    id="admin"
-                    :activity-bar-id="props.activityBarId"
-                    :icon="faUserCog"
-                    :is-active="isActiveSideBar('admin')"
-                    title="Admin"
-                    tooltip="Administer this Galaxy"
-                    variant="danger"
-                    @click="toggleSidebar('admin')" />
-                <ActivityItem
-                    v-if="props.runActivity"
-                    :id="`${props.runActivity.id}`"
-                    :activity-bar-id="props.activityBarId"
-                    :icon="props.runActivity.icon"
-                    :indicator="props.runActivity.indicator"
-                    :indicator-variant="props.runActivity.indicatorVariant"
-                    :title="props.runActivity.title"
-                    :tooltip="props.runActivity.tooltip"
-                    :variant="props.runActivity.variant"
-                    @click="onActivityClicked(props.runActivity)" />
-                <ActivityItem
-                    v-if="props.exitActivity"
-                    :id="`${props.exitActivity.id}`"
-                    :activity-bar-id="props.activityBarId"
-                    :icon="props.exitActivity.icon"
-                    :indicator="props.exitActivity.indicator"
-                    :indicator-variant="props.exitActivity.indicatorVariant"
-                    :title="props.exitActivity.title"
-                    :tooltip="props.exitActivity.tooltip"
-                    :variant="props.exitActivity.variant"
-                    @click="onActivityClicked(props.exitActivity)" />
+                </li>
+                <li v-if="isConfigLoaded && config.enable_notification_system">
+                    <NotificationItem
+                        id="notifications"
+                        :activity-bar-id="props.activityBarId"
+                        :icon="faBell"
+                        :is-active="isActiveSideBar('notifications') || isActiveRoute('/user/notifications')"
+                        title="Notifications"
+                        @click="toggleSidebar('notifications')" />
+                </li>
+                <li>
+                    <ActivityItem
+                        id="settings"
+                        :activity-bar-id="props.activityBarId"
+                        :icon="props.optionsIcon"
+                        :is-active="isActiveSideBar('settings')"
+                        :title="props.optionsTitle"
+                        :tooltip="props.optionsTooltip"
+                        @click="toggleSidebar('settings')" />
+                </li>
+                <li v-if="isAdmin && showAdmin">
+                    <ActivityItem
+                        id="admin"
+                        :activity-bar-id="props.activityBarId"
+                        :icon="faUserCog"
+                        :is-active="isActiveSideBar('admin')"
+                        title="Admin"
+                        tooltip="Administer this Galaxy"
+                        variant="danger"
+                        @click="toggleSidebar('admin')" />
+                </li>
+                <li v-if="props.runActivity">
+                    <ActivityItem
+                        :id="`${props.runActivity.id}`"
+                        :activity-bar-id="props.activityBarId"
+                        :icon="props.runActivity.icon"
+                        :indicator="props.runActivity.indicator"
+                        :indicator-variant="props.runActivity.indicatorVariant"
+                        :title="props.runActivity.title"
+                        :tooltip="props.runActivity.tooltip"
+                        :variant="props.runActivity.variant"
+                        @click="onActivityClicked(props.runActivity)" />
+                </li>
+                <li v-if="props.exitActivity">
+                    <ActivityItem
+                        :id="`${props.exitActivity.id}`"
+                        :activity-bar-id="props.activityBarId"
+                        :icon="props.exitActivity.icon"
+                        :indicator="props.exitActivity.indicator"
+                        :indicator-variant="props.exitActivity.indicatorVariant"
+                        :title="props.exitActivity.title"
+                        :tooltip="props.exitActivity.tooltip"
+                        :variant="props.exitActivity.variant"
+                        @click="onActivityClicked(props.exitActivity)" />
+                </li>
             </BNav>
         </div>
         <FlexPanel

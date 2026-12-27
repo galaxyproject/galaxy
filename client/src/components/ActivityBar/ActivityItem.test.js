@@ -49,6 +49,12 @@ describe("ActivityItem", () => {
         expect(reference.find(".bg-danger").exists()).toBeTruthy();
     });
 
+    it("renders one link with the activity's id, and leaves the list item to the activity bar", () => {
+        const links = wrapper.findAll("a");
+        expect(links.map((link) => link.attributes("id"))).toEqual(["activity-activity-test-id"]);
+        expect(wrapper.find("li").exists()).toBe(false);
+    });
+
     it("rendering indicator", async () => {
         const reference = wrapper.find(".activity-item");
         const indicatorSelector = "[data-description='activity indicator']";

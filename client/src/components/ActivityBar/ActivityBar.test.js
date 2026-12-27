@@ -31,10 +31,10 @@ const localVue = getLocalVue();
 
 // shallowMount stubs draggable without rendering its scoped item slot, so render it ourselves.
 const draggableStub = {
-    props: ["modelValue"],
+    props: ["modelValue", "tag"],
     render() {
         return h(
-            "div",
+            this.tag || "div",
             (this.modelValue || []).flatMap((element, index) => this.$slots.item({ element, index })),
         );
     },
@@ -83,6 +83,18 @@ describe("ActivityBar", () => {
         await wrapper.vm.$nextTick();
         const items = wrapper.findAll("[title='test-title']");
         expect(items.length).toBe(3);
+    });
+
+    it("puts every activity in a list, and hides those that are not in the bar", async () => {
+        activityStore.setAll([testActivity("1"), testActivity("2", { visible: false }), testActivity("3")]);
+        await wrapper.vm.$nextTick();
+
+        const list = wrapper.getComponent(draggableStub).element;
+        expect(list.tagName).toBe("UL");
+        const items = [...list.children];
+        expect(items.map((item) => item.tagName)).toEqual(["LI", "LI", "LI"]);
+        expect(items.map((item) => item.hidden)).toEqual([false, true, false]);
+        expect(items[1].childElementCount).toBe(0);
     });
 
     it("drag start", async () => {
