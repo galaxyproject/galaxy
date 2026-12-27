@@ -258,7 +258,7 @@ export const useToolStore = defineStore("toolStore", () => {
         }
         try {
             loading.value = true;
-            const { data } = await axios.get(`${getAppRoot()}api/tool_panels/${panelView}`);
+            const data = await fetchCurrent(() => axios.get(`${getAppRoot()}api/tool_panels/${panelView}`));
             saveToolSections(panelView, data);
         } catch (e) {
             rethrowSimple(e);
@@ -302,14 +302,16 @@ export const useToolStore = defineStore("toolStore", () => {
                 // through the prototype chain and pass as a cached result.
                 const cached = Object.hasOwn(toolResults.value, q) ? toolResults.value[q] : undefined;
                 if (!cached || FAVORITES_KEYS.includes(q.trim())) {
-                    const { data } = await axios.get(`${getAppRoot()}api/tools`, { params: { q } });
+                    const data = await fetchCurrent(() => axios.get(`${getAppRoot()}api/tools`, { params: { q } }));
                     saveToolResults(q, data);
                 }
             }
 
             // Fetch all tools by IDs if not already fetched.
-            if (Object.keys(toolsById.value).length === 0) {
-                const { data } = await axios.get(`${getAppRoot()}api/tools`, { params: { in_panel: false } });
+            if (Object.keys(toolsById.value).length === 0 || allToolsDropped) {
+                const data = await fetchCurrent(() =>
+                    axios.get(`${getAppRoot()}api/tools`, { params: { in_panel: false } }),
+                );
                 saveAllTools(data as Tool[]);
             }
         } catch (e) {
@@ -332,7 +334,7 @@ export const useToolStore = defineStore("toolStore", () => {
         }
         toolTagsRequest = (async () => {
             try {
-                const { data } = await axios.get(`${getAppRoot()}api/tags/tool_tags`);
+                const data = await fetchCurrent(() => axios.get(`${getAppRoot()}api/tags/tool_tags`));
                 toolTagsById.value = (data ?? {}) as Record<string, string[]>;
             } catch (e) {
                 rethrowSimple(e);
@@ -390,7 +392,42 @@ export const useToolStore = defineStore("toolStore", () => {
         }
     }
 
+    /** Counts `invalidate()` calls, so a request can tell that one overtook it. */
+    let invalidations = 0;
+    /** Set from `invalidate()` until all tools are saved again; a single tool saved meanwhile is not all of them. */
+    let allToolsDropped = false;
+
+    /**
+     * Requests toolbox data, and requests it again if `invalidate()` ran before the answer
+     * came: an answer from before the toolbox changed must not be cached. Repeats only as
+     * often as `invalidate()` is called.
+     */
+    async function fetchCurrent(request: () => Promise<AxiosResponse>) {
+        for (;;) {
+            const requestedAt = invalidations;
+            const { data } = await request();
+            if (requestedAt === invalidations) {
+                return data;
+            }
+        }
+    }
+
+    /**
+     * Forgets the cached tools, tool tags, search results and panel sections, so each is
+     * fetched again when next asked for. For when the toolbox changed, e.g. a Tool Shed
+     * installation finished.
+     */
+    function invalidate() {
+        invalidations++;
+        allToolsDropped = true;
+        rawToolsById.value = {};
+        toolTagsById.value = null;
+        toolResults.value = {};
+        toolSections.value = {};
+    }
+
     function saveAllTools(toolsData: Tool[]) {
+        allToolsDropped = false;
         rawToolsById.value = toolsData.reduce(
             (acc, item) => {
                 acc[item.id] = item;
@@ -448,6 +485,7 @@ export const useToolStore = defineStore("toolStore", () => {
         getTargetById,
         helpDataCached,
         initializePanel,
+        invalidate,
         isPanelPopulated,
         loading,
         getToolForId,
