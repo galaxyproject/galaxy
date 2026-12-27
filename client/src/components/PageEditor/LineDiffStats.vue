@@ -15,9 +15,19 @@ const stats = computed(() => diffStats(props.changes));
 
 <template>
     <span class="diff-stats">
-        <span class="text-success">+{{ stats.additions }}</span>
+        <span class="diff-additions">+{{ stats.additions }}</span>
         <span v-if="!compact" class="mx-1">/</span>
-        <span class="text-danger" :class="{ 'ml-1': compact }">-{{ stats.deletions }}</span>
+        <span class="diff-deletions" :class="{ 'ml-1': compact }">-{{ stats.deletions }}</span>
         <template v-if="!compact"> lines </template>
     </span>
 </template>
+
+<style scoped>
+.diff-additions {
+    color: var(--color-green-700);
+}
+
+.diff-deletions {
+    color: #bd2130;
+}
+</style>

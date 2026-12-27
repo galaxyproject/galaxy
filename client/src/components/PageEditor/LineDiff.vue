@@ -40,7 +40,7 @@ const lines = computed(() =>
 
 .diff-added {
     background-color: rgba(40, 167, 69, 0.15);
-    color: #1e7e34;
+    color: var(--color-green-700);
 }
 
 .diff-removed {
@@ -49,6 +49,6 @@ const lines = computed(() =>
 }
 
 .diff-context {
-    color: var(--text-muted, #6c757d);
+    color: var(--color-grey-500);
 }
 </style>
