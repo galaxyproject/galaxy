@@ -210,7 +210,8 @@ function startWatchingRepository() {
 }
 
 function stopWatchingRepository() {
-    repositoryWatcher.stopWatchingResource();
+    // Not stopWatchingResource(): a stopped watcher starts polling again when the tab is next shown.
+    repositoryWatcher.dispose();
     revisionStateMap.clear();
     revisionWaitStateMap.clear();
 }

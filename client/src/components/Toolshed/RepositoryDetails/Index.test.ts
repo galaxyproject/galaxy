@@ -22,10 +22,12 @@ interface FakeGalaxy {
     toolbox: Tool[];
     /** Status of the repository's revision; undefined if it was never installed. */
     status?: string;
+    /** Every request made so far, as "METHOD /path". */
+    requests: string[];
 }
 
 function fakeGalaxy(toolbox: Tool[], status?: string): FakeGalaxy {
-    return { toolbox, status };
+    return { toolbox, status, requests: [] };
 }
 
 /** The tool panel, with a section per tool that is named like the tool. */
@@ -36,6 +38,10 @@ function panelOf(toolbox: Tool[]) {
 
 function serveGalaxy(galaxy: FakeGalaxy) {
     server.use(
+        // answers nothing, so the handlers below still do
+        http.untyped.all("*", ({ request }) => {
+            galaxy.requests.push(`${request.method} ${new URL(request.url).pathname}`);
+        }),
         http.untyped.get("/api/tool_shed/request", () => {
             const revision = { changeset_revision: REVISION, numeric_revision: 0, tools: [] };
             return HttpResponse.json({ 0: { ...revision, includes_tools_for_display_in_tool_panel: true } });
@@ -87,9 +93,23 @@ describe("RepositoryDetails", () => {
         return details.find(ACTION_BUTTON);
     }
 
+    /** How many times `request`, e.g. "GET /api/tools", was made so far. */
+    function countOf(galaxy: FakeGalaxy, request: string) {
+        return galaxy.requests.filter((made) => made === request).length;
+    }
+
+    /** Lets the page poll the repository's status `times` more times, if it is still polling. */
+    async function letPoll(times: number) {
+        for (let poll = 0; poll < times; poll++) {
+            vi.runOnlyPendingTimers();
+            await flushPromises();
+        }
+    }
+
     afterEach(() => {
         details.unmount();
         vi.useRealTimers();
+        vi.restoreAllMocks();
     });
 
     it("test repository details index", async () => {
@@ -130,6 +150,24 @@ describe("RepositoryDetails", () => {
         expect(wrapper.find("loading-span-stub").attributes("message")).toBe("Loading repository details");
         await flushPromises();
         expect(wrapper.findAll(".alert").length).toBe(0);
+    });
+
+    it("stops polling once it is no longer shown, even when the tab is shown again", async () => {
+        const galaxy = fakeGalaxy([CAT1, BWA], "Installed");
+        await mountWithLoadedToolPanel(galaxy);
+        await actionButton("Uninstall");
+        const visibility = vi.spyOn(document, "visibilityState", "get");
+
+        details.unmount();
+        for (const state of ["hidden", "visible"] as const) {
+            visibility.mockReturnValue(state);
+            document.dispatchEvent(new Event("visibilitychange"));
+        }
+        await flushPromises();
+        const polls = countOf(galaxy, "GET /api/tool_shed_repositories");
+        await letPoll(5);
+
+        expect(countOf(galaxy, "GET /api/tool_shed_repositories")).toBe(polls);
     });
 
     it("keeps the loaded tools when showing a repository that is already installed", async () => {
