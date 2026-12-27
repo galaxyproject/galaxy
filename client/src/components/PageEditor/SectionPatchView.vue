@@ -7,8 +7,10 @@ import { faCheck, faTimes } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
 import { computed, ref } from "vue";
 
-import { applySectionPatches, diffStats, type SectionChange, sectionDiff } from "./sectionDiffUtils";
+import { applySectionPatches, type SectionChange, sectionDiff } from "./sectionDiffUtils";
 
+import LineDiff from "./LineDiff.vue";
+import LineDiffStats from "./LineDiffStats.vue";
 import GButton from "@/components/BaseComponents/GButton.vue";
 import GCheckbox from "@/components/BaseComponents/GCheckbox.vue";
 
@@ -120,26 +122,9 @@ function sectionLabel(sc: SectionChange): string {
                         @update:model-value="toggleSection(sectionHeading(sc))">
                         <strong>{{ sectionLabel(sc) }}</strong>
                     </GCheckbox>
-                    <span class="ml-auto diff-stats-inline">
-                        <span class="text-success">+{{ diffStats(sc.changes).additions }}</span>
-                        <span class="text-danger ml-1">-{{ diffStats(sc.changes).deletions }}</span>
-                    </span>
+                    <LineDiffStats class="ml-auto diff-stats-inline" :changes="sc.changes" compact />
                 </div>
-                <div class="section-diff">
-                    <div v-for="(change, ci) in sc.changes" :key="ci">
-                        <pre
-                            v-for="(line, li) in change.value.split('\n').slice(0, -1)"
-                            :key="`${ci}-${li}`"
-                            :class="{
-                                'diff-line': true,
-                                'diff-added': change.added,
-                                'diff-removed': change.removed,
-                                'diff-context': !change.added && !change.removed,
-                            }"
-                            >{{ (change.added ? "+ " : change.removed ? "- " : "  ") + line }}</pre
-                        >
-                    </div>
-                </div>
+                <LineDiff class="section-diff" :changes="sc.changes" />
             </div>
         </div>
     </div>
@@ -177,30 +162,6 @@ function sectionLabel(sc: SectionChange): string {
 .section-diff {
     max-height: 200px;
     overflow: auto;
-}
-
-.diff-line {
-    margin: 0;
-    padding: 1px 8px;
-    font-family: monospace;
-    font-size: 0.8rem;
-    white-space: pre-wrap;
-    word-break: break-all;
-    line-height: 1.4;
-}
-
-.diff-added {
-    background-color: rgba(40, 167, 69, 0.15);
-    color: #1e7e34;
-}
-
-.diff-removed {
-    background-color: rgba(220, 53, 69, 0.15);
-    color: #bd2130;
-}
-
-.diff-context {
-    color: var(--text-muted, #6c757d);
 }
 
 .diff-stats-inline {
