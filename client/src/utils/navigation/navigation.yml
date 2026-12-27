@@ -2239,7 +2239,7 @@ zip_import_wizard:
     select_all_checkbox: '.list-header-select-all'
     select_file:
       type: xpath
-      selector: "//div[@role='button' and contains(@id, 'g-card-${file_path}')]"
+      selector: "//div[contains(@class, 'g-card-clickable') and contains(@id, 'g-card-${file_path}')]"
     item_card: '.zip-file-selector .g-card'
 
 file_set_wizard:
@@ -2260,4 +2260,4 @@ file_set_wizard:
     wizard_submit_button: '.wizard-actions .go-next-btn.btn-primary'
     select_file:
       type: xpath
-      selector: "//div[@role='button' and contains(@id, 'g-card-${file_path}')]"
+      selector: "//div[contains(@class, 'g-card-clickable') and contains(@id, 'g-card-${file_path}')]"

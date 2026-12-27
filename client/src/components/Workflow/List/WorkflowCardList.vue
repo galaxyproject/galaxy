@@ -107,7 +107,6 @@ defineExpose({ scrollToTop });
             v-for="workflow in workflows"
             :ref="props.itemRefs[workflow.id]"
             :key="workflow.id"
-            tabindex="0"
             :workflow="workflow"
             :selectable="!publishedView && !editorView"
             :selected="props.selectedWorkflowIds.some((w) => w.id === workflow.id)"

@@ -5,6 +5,7 @@ import { computed } from "vue";
 
 import type { CardBadge } from "@/components/Common/GCard.types";
 import { useHistoryStore } from "@/stores/historyStore";
+import localize from "@/utils/localization";
 
 import type { BatchWithProgressAndUploads } from "./uploadProgressUi";
 import { getBatchDisplayInfo, getBatchProgressSummary, getBatchProgressUi } from "./uploadProgressUi";
@@ -135,6 +136,7 @@ function onDismiss(event: Event) {
                         :class="ui.barClass"
                         :style="{ width: `${batch.progress}%` }"
                         role="progressbar"
+                        :aria-label="`${localize('Upload progress of')} ${batch.name}`"
                         :aria-valuenow="batch.progress"
                         aria-valuemin="0"
                         aria-valuemax="100" />

@@ -13,7 +13,7 @@ import {
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
 import { useResizeObserver } from "@vueuse/core";
 import { BLink } from "bootstrap-vue";
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, onBeforeUnmount, ref, useSlots, watch } from "vue";
 
 import { sizeToGSize, variantToColor } from "@/components/BaseComponents/variantToColor";
 import type { BootstrapSize } from "@/components/Common";
@@ -398,6 +398,8 @@ function measureTitle() {
     titleClamped.value = !!props.titleNLines && !!link && link.scrollHeight > link.clientHeight + 1;
 }
 
+const titleText = computed(() => (typeof props.title === "object" ? props.title.label : localize(props.title)));
+
 /**
  * Accessible name and tooltip of the select checkbox: the select title if given, else one naming this card
  */
@@ -405,11 +407,33 @@ const selectLabel = computed(() => {
     if (props.selectTitle) {
         return props.selectTitle;
     }
-    const cardTitle = typeof props.title === "object" ? props.title.label : localize(props.title);
-    return cardTitle ? `${localize("Select")} ${cardTitle}` : localize("Select for bulk actions");
+    return titleText.value ? `${localize("Select")} ${titleText.value}` : localize("Select for bulk actions");
 });
 
+const slots = useSlots();
+const isClickable = computed(() => Boolean(props.clickable && !props.disabled));
+const clickTarget = ref<HTMLButtonElement | null>(null);
+
+/**
+ * Names the click target after the card's title, or else after the slot content shown in its place.
+ * Called from the template instead of computed, because slots aren't reactive.
+ */
+function getClickTargetName() {
+    if (slots.default) {
+        return { "aria-labelledby": `g-card-content-${props.id}` };
+    }
+    if (slots.title) {
+        return { "aria-labelledby": `g-card-${props.id}-header-title` };
+    }
+    return titleText.value ? { "aria-label": titleText.value } : { "aria-labelledby": `g-card-content-${props.id}` };
+}
+
 const hasExtraActions = computed(() => props.extraActions?.some((ea) => ea.visible ?? true) ?? false);
+
+/** Whether the title heading has content; an empty heading would still be announced by screen readers */
+const hasTitle = computed(() =>
+    Boolean(props.title || props.titleIcon?.icon || props.canRenameTitle || props.canClearTitle),
+);
 
 const hasBadges = computed(() => props.badges?.some((b) => b.visible ?? true) ?? false);
 
@@ -429,11 +453,6 @@ const badgesElement = ref<HTMLElement | null>(null);
 const badgeListElement = ref<HTMLElement | null>(null);
 const indicatorsElement = ref<HTMLElement | null>(null);
 const actionsElement = ref<HTMLElement | null>(null);
-/** Whether the title heading has content; an empty heading would still be announced by screen readers */
-const hasTitle = computed(() =>
-    Boolean(props.title || props.titleIcon?.icon || props.canRenameTitle || props.canClearTitle),
-);
-
 const headerLayout = ref<GCardHeaderLayout>("inline");
 let headerFrame: number | undefined;
 
@@ -507,7 +526,7 @@ onBeforeUnmount(() => {
 
 function onCardClick(event: MouseEvent) {
     // The select checkbox emits select; its clicks must not also click the card.
-    if (!props.clickable || props.disabled || selectElement.value?.contains(event.target as Node)) {
+    if (!isClickable.value || selectElement.value?.contains(event.target as Node)) {
         return;
     }
     emit("click", event);
@@ -518,14 +537,23 @@ function onKeyDown(event: KeyboardEvent) {
         return;
     }
     // Enter and Space on inner controls (select checkbox, buttons, tag input) belong to them, not to the card.
-    const onCard = event.target === event.currentTarget;
-    if (onCard && props.clickable && (event.key === "Enter" || event.key === " ")) {
+    if (event.target === clickTarget.value && (event.key === "Enter" || event.key === " ")) {
         event.stopPropagation();
+        // The browser would also turn the key into a click on the button.
+        event.preventDefault();
         emit("click", event);
     } else if (props.clickable) {
         event.stopPropagation();
         emit("keydown", event);
     }
+}
+
+/**
+ * Hands focus from the card, given by a mouse click or by a list that moves between its cards, to the click target.
+ * The browser has already scrolled the card if it had to, so this must not scroll again.
+ */
+function onCardFocus() {
+    clickTarget.value?.focus({ preventScroll: true });
 }
 </script>
 
@@ -533,23 +561,33 @@ function onKeyDown(event: KeyboardEvent) {
     <component
         :is="'div'"
         :id="`g-card-${props.id}`"
-        :role="props.clickable && !props.disabled ? 'button' : undefined"
         class="g-card pt-0 px-1 mb-2"
         :class="[
             { 'g-card-grid-view': gridView },
             { 'g-card-selected': selected },
             { 'g-card-current': current },
             { 'g-card-published': published },
-            { 'g-card-clickable': props.clickable && !props.disabled },
+            { 'g-card-clickable': isClickable },
             { 'g-card-disabled': props.disabled },
             { 'g-card-dim': props.dimWhenUnselected && !props.selected },
             { 'g-card-dropdown-open': extraActionsOpen },
             containerClass,
         ]"
-        :tabindex="props.clickable && !props.disabled ? 0 : undefined"
+        :tabindex="isClickable ? -1 : undefined"
         :title="props.disabled ? props.disabledTitle : undefined"
         @click="onCardClick"
+        @focus.self="onCardFocus"
         @keydown="onKeyDown">
+        <!-- A button beside the content, not around it, because a button must not contain the card's other controls.
+             The mouse passes through it to the content, whose clicks reach the card. -->
+        <button
+            v-if="isClickable"
+            v-bind="getClickTargetName()"
+            ref="clickTarget"
+            type="button"
+            class="g-card-click-target"
+            data-item-click-target
+            @click.stop="emit('click', $event)"></button>
         <div
             :id="`g-card-content-${props.id}`"
             class="g-card-content d-flex flex-column justify-content-between h-100 p-2"
@@ -1044,6 +1082,7 @@ function onKeyDown(event: KeyboardEvent) {
 
     &.g-card-clickable {
         cursor: pointer;
+        position: relative;
 
         &:hover,
         &:focus-within {
@@ -1062,6 +1101,26 @@ function onKeyDown(event: KeyboardEvent) {
             border-color: $brand-primary;
             background-color: $brand-light;
             box-shadow: none;
+        }
+    }
+
+    .g-card-click-target {
+        position: absolute;
+        inset: 0;
+        padding: 0;
+        border: none;
+        background: transparent;
+        pointer-events: none;
+
+        &:focus {
+            box-shadow: none;
+            outline: none;
+        }
+
+        &:focus + .g-card-content {
+            border-color: $brand-primary;
+            box-shadow: 0 0 0 0.5px;
+            background-color: lighten($brand-light, 0.5);
         }
     }
 
@@ -1200,12 +1259,6 @@ function onKeyDown(event: KeyboardEvent) {
 
     &:focus {
         outline: none;
-
-        .g-card-content {
-            border-color: $brand-primary;
-            box-shadow: 0 0 0 0.5px;
-            background-color: lighten($brand-light, 0.5);
-        }
     }
 }
 </style>
