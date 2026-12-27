@@ -3,7 +3,18 @@ from typing import cast
 import pytest
 
 from galaxy import model
+from galaxy.model.dataset_collections.mapping_axes import (
+    AxisLevels,
+    MappingAxis,
+)
+from galaxy.model.dataset_collections.mapping_axis_ids import (
+    AxisReference,
+    LiteralAxisId,
+)
+from galaxy.model.dataset_collections.matching import MatchingCollections
 from galaxy.model.dataset_collections.readiness import dataset_readiness
+from galaxy.model.dataset_collections.structure import UninitializedTree
+from galaxy.model.dataset_collections.type_description import CollectionTypeDescriptionFactory
 from galaxy.schema.invocation import FailureReason
 from galaxy.util.unittest import TestCase
 from galaxy.workflow import modules
@@ -196,6 +207,73 @@ class TestWorkflowProgress(TestCase):
         conn.output_name = "out1"
         conn.output_step = self._step(2)
         assert progress.replacement_for_connection(conn) is hda
+
+    def test_output_mapping_is_persisted_and_recovered_as_references(self):
+        self._setup_workflow(TEST_WORKFLOW_YAML)
+        progress = self._new_workflow_progress()
+        invocation_step = self._invocation_step(2)
+        reference = _axis_reference()
+        output = object()
+
+        progress.set_step_outputs(
+            invocation_step,
+            {"out1": output},
+            output_mapping_axes={"out1": (reference,)},
+        )
+
+        assert invocation_step.output_mapping == {
+            "version": 1,
+            "outputs": {"out1": {"axes": [reference.model_dump(mode="json")]}},
+        }
+        recovered = self._new_workflow_progress()
+        recovered.outputs[self._step(2).id] = {"out1": output}
+        assert recovered.recover_output_mapping(invocation_step)
+        assert recovered.output_mapping_axes[(self._step(2).id, "out1")] == (reference,)
+
+    def test_recovered_output_mapping_is_hydrated_once_per_progress(self):
+        self._setup_workflow(TEST_WORKFLOW_YAML)
+        progress = self._new_workflow_progress()
+        step_id = self._step(2).id
+        reference = _axis_reference()
+        progress.outputs[step_id] = {"out1": object()}
+        progress.output_mapping_axes[(step_id, "out1")] = (reference,)
+        hydrated_axis = object()
+        calls = []
+
+        def hydrate(_progress, output, references):
+            calls.append((output, references))
+            return (hydrated_axis,)
+
+        first = progress.mapping_axes_for_output(step_id, "out1", hydrate)
+        second = progress.mapping_axes_for_output(step_id, "out1", hydrate)
+
+        assert first == second == (hydrated_axis,)
+        assert calls == [(progress.outputs[step_id]["out1"], (reference,))]
+
+    def test_mapping_axes_for_connection(self):
+        self._setup_workflow(TEST_WORKFLOW_YAML)
+        progress = self._new_workflow_progress()
+        connection = model.WorkflowStepConnection()
+        connection.output_name = "out1"
+        connection.output_step = self._step(2)
+        assert progress.mapping_axes_for_connection(connection) == ()
+
+        reference = _axis_reference()
+        progress.output_mapping_axes[(self._step(2).id, "out1")] = (reference,)
+        assert progress.mapping_axes_for_connection(connection) == (reference,)
+
+        axis = MappingAxis(
+            UninitializedTree(CollectionTypeDescriptionFactory().for_collection_type("list:paired")), reference.id
+        )
+        progress.subworkflow_collection_info = MatchingCollections()
+        progress.subworkflow_collection_info.mapping_axes = [axis]
+        progress.inherited_input_levels = {self._step(2).id: (AxisLevels(0, 0, 1), AxisLevels(0, 1, 2))}
+        assert progress.mapping_axes_for_connection(connection) == (AxisReference.from_axis(axis),)
+
+        # An input that takes each pair whole only has the outer level of the axis.
+        progress.inherited_input_levels = {self._step(2).id: (AxisLevels(0, 0, 1),)}
+        (outer_level,) = progress.mapping_axes_for_connection(connection)
+        assert (outer_level.id, outer_level.rank, outer_level.collection_type) == (reference.id, 1, "list")
 
     def test_remaining_steps_with_progress(self):
         self._setup_workflow(TEST_WORKFLOW_YAML)
@@ -463,6 +541,10 @@ class MockModuleInjector:
 
     def compute_runtime_state(self, step, step_args=None):
         pass
+
+
+def _axis_reference() -> AxisReference:
+    return AxisReference(id=LiteralAxisId(value="axis"), rank=1, collection_type="list", components=())
 
 
 class MockModule:

@@ -1503,6 +1503,22 @@ def test_pick_value_uses_unmapped_inputs_in_every_subworkflow_execution():
     assert [call.args[3] for call in pick_value_module._pick_from_replacements.call_args_list] == [[shared], [shared]]
 
 
+def test_approved_pause_keeps_the_mapping_axes_of_its_input():
+    pause_module = object.__new__(modules.PauseModule)
+    connection = object()
+    axes = (_axis(_list_tree("X", "Y"), "inherited"),)
+    progress = mock.Mock()
+    progress.mapping_axes_for_connection.return_value = axes
+    invocation_step = bunch.Bunch(
+        action=True, workflow_step=bunch.Bunch(input_connections_by_name={"input": [connection]})
+    )
+
+    pause_module.recover_mapping(invocation_step, progress)
+
+    progress.mapping_axes_for_connection.assert_called_once_with(connection)
+    assert progress.set_step_outputs.call_args.kwargs["output_mapping_axes"] == {"output": axes}
+
+
 def test_residual_linked_axis_validates_later_direct_candidate():
     direct_structure = _list_tree("P", "Q", "R")
     collection_info = _plan(_axis(direct_structure, "linked"))
@@ -1734,6 +1750,7 @@ def test_legacy_subworkflow_recovery_preserves_scalar_output_values():
     progress.subworkflow_collection_info = object()
     progress.subworkflow_invoker.return_value = child_invoker
     invocation_step = bunch.Bunch(
+        output_mapping=None,
         output_datasets=[],
         output_dataset_collections=[],
         workflow_step=bunch.Bunch(id=5),
@@ -1861,7 +1878,7 @@ def test_two_inherited_bindings_share_deepest_residual_axis():
     assert combined.linked_structure is deep
 
 
-def test_linked_axis_identity_uses_database_invocation_id():
+def test_linked_axis_identity_uses_database_invocation_id_and_round_trips():
     collections = matching.CollectionsToMatch()
     collections.add("input", object())
     step = bunch.Bunch(
@@ -1873,18 +1890,119 @@ def test_linked_axis_identity_uses_database_invocation_id():
     assert axis_id == WorkflowMapAxisId(
         invocation_id=83, sources=(WorkflowMapSource(workflow_step_id=107, output_name="output"),)
     )
+    reference = AxisReference.from_axis(MappingAxis(mock_structure("list"), axis_id))
+    assert AxisReference.model_validate(reference.model_dump(mode="json")).id == axis_id
     assert collections.collections["input"].axis_id == axis_id
+
+
+def test_hydrate_output_mapping_axes_excludes_output_collection_suffix():
+    output = _rectangular_list_list_paired_output()
+    references = (
+        _reference("outer", "list"),
+        _reference("inner", "list"),
+    )
+    workflow_module = map_over.MapOverPlanner(None)
+    workflow_module.trans = _hydration_trans()
+
+    axes = workflow_module._hydrate_output_mapping_axes(
+        bunch.Bunch(subworkflow_collection_info=None), output, references
+    )
+
+    assert [axis.structure.collection_type_description.collection_type for axis in axes] == ["list", "list"]
+    assert list(axes[0].structure.walk_coordinates()) == [(0,), (1,)]
+    assert list(axes[1].structure.walk_coordinates()) == [(0,), (1,)]
+    combined = _plan(*axes)
+    assert combined.structure.collection_type_description.collection_type == "list:list"
+
+
+def test_hydrate_output_mapping_axes_rejects_rectangular_split_for_ragged_structure():
+    first = _dataset_collection("list", [("P", _dataset()), ("Q", _dataset())])
+    second = _dataset_collection("list", [("R", _dataset())])
+    output = model.HistoryDatasetCollectionAssociation(
+        collection=_dataset_collection("list:list", [("X", first), ("Y", second)])
+    )
+    references = (
+        _reference("outer", "list"),
+        _reference("inner", "list"),
+    )
+    workflow_module = map_over.MapOverPlanner(None)
+    workflow_module.trans = _hydration_trans()
+
+    with pytest.raises(modules.exceptions.MessageException, match=CANNOT_MATCH_ERROR_MESSAGE):
+        workflow_module._hydrate_output_mapping_axes(bunch.Bunch(subworkflow_collection_info=None), output, references)
+
+
+def test_hydrate_output_mapping_axes_preserves_ragged_refined_axis():
+    first = _dataset_collection("list", [("P", _dataset()), ("Q", _dataset())])
+    second = _dataset_collection("list", [("R", _dataset())])
+    output = model.HistoryDatasetCollectionAssociation(
+        collection=_dataset_collection("list:list", [("X", first), ("Y", second)])
+    )
+    components = (_component("outer", 0, 1), _component("inner", 1, 2))
+    reference = _reference("refined", "list:list", components)
+    workflow_module = map_over.MapOverPlanner(None)
+    workflow_module.trans = _hydration_trans()
+
+    (axis,) = workflow_module._hydrate_output_mapping_axes(
+        bunch.Bunch(subworkflow_collection_info=None), output, (reference,)
+    )
+
+    assert axis.components == (*components, _component("refined", 0, 2))
+    assert list(axis.structure.walk_coordinates()) == [(0, 0), (0, 1), (1, 0)]
+
+
+def test_hydrate_output_mapping_axes_preserves_empty_outer_axis():
+    output = model.HistoryDatasetCollectionAssociation(collection=_dataset_collection("list:list", []))
+    references = (
+        _reference("outer", "list"),
+        _reference("inner", "list"),
+    )
+    workflow_module = map_over.MapOverPlanner(None)
+    workflow_module.trans = _hydration_trans()
+
+    axes = workflow_module._hydrate_output_mapping_axes(
+        bunch.Bunch(subworkflow_collection_info=None), output, references
+    )
+
+    assert axes[0].structure.children_known
+    assert len(axes[0].structure) == 0
+    assert not axes[1].structure.children_known
+    assert list(_plan(*axes).slice_collections()) == []
+
+
+def test_hydrate_output_mapping_axes_reuses_identical_inherited_axes():
+    inherited_axis = _axis(mock_structure("list"), "outer")
+    progress = bunch.Bunch(subworkflow_collection_info=_plan(inherited_axis))
+    reference = AxisReference.from_axis(inherited_axis)
+    workflow_module = map_over.MapOverPlanner(None)
+
+    axes = workflow_module._hydrate_output_mapping_axes(progress, object(), (reference,))
+
+    assert axes == (inherited_axis,)
 
 
 def test_top_level_recovery_does_not_recompute_collection_mapping():
     workflow_module = object.__new__(modules.WorkflowModule)
     workflow_module.plan_map_over = mock.Mock()
     progress = mock.Mock(subworkflow_collection_info=None)
+    progress.recover_output_mapping.return_value = False
     invocation_step = bunch.Bunch(workflow_step_id=1)
 
     workflow_module.recover_mapping(invocation_step, progress)
 
     workflow_module.plan_map_over.assert_not_called()
+
+
+def test_subworkflow_metadata_recovery_does_not_recurse_into_child_progress():
+    subworkflow_module = object.__new__(modules.SubWorkflowModule)
+    progress = mock.Mock(subworkflow_collection_info=object())
+    progress.recover_output_mapping.return_value = True
+    invocation_step = bunch.Bunch(output_mapping={"version": 1, "outputs": {}})
+
+    subworkflow_module.recover_mapping(invocation_step, progress)
+
+    progress.recover_output_mapping.assert_called_once_with(invocation_step)
+    progress.subworkflow_invoker.assert_not_called()
 
 
 def test_subworkflow_output_mapping_preserves_explicit_empty_child_lineage():
@@ -1932,11 +2050,27 @@ def _dataset():
     return model.HistoryDatasetAssociation(create_dataset=True, flush=False)
 
 
+def _hydration_trans():
+    collection_manager = bunch.Bunch(collection_type_descriptions=modules.COLLECTION_TYPE_DESCRIPTION_FACTORY)
+    return bunch.Bunch(app=bunch.Bunch(dataset_collection_manager=collection_manager))
+
+
 def _dataset_collection(collection_type, elements):
     collection = model.DatasetCollection(collection_type=collection_type)
     for identifier, element in elements:
         model.DatasetCollectionElement(collection=collection, element_identifier=identifier, element=element)
     return collection
+
+
+def _rectangular_list_list_paired_output():
+    def pair():
+        return _dataset_collection("paired", [("forward", _dataset()), ("reverse", _dataset())])
+
+    def inner():
+        return _dataset_collection("list:paired", [("P", pair()), ("Q", pair())])
+
+    outer = _dataset_collection("list:list:paired", [("X", inner()), ("Y", inner())])
+    return model.HistoryDatasetCollectionAssociation(collection=outer)
 
 
 def mock_structure(collection_type):

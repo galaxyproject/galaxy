@@ -140,6 +140,18 @@ class AxisReference(_FrozenModel):
             components=axis.components,
         )
 
+    def up_to(self, rank: int) -> Self:
+        """The same axis, for a collection that only has its outer ``rank`` levels."""
+        if rank == self.rank:
+            return self
+        components = [component for component in self.components if component.path_stop <= rank]
+        return type(self)(
+            id=self.id,
+            rank=rank,
+            collection_type=":".join(self.collection_type.split(":")[:rank]),
+            components=(*components, AxisComponent(id=self.id, path_start=0, path_stop=rank)),
+        )
+
 
 AxisPrefixId.model_rebuild()
 ConsumerResidualAxisId.model_rebuild()

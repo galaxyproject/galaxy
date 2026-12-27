@@ -107,7 +107,7 @@ def _plan_in_subworkflow(
             subworkflow_collection_info=outer,
             workflow_invocation=Bunch(id=1),
             inherited_input_levels={} if output_axes else {source_step.id: inherited_levels},
-            output_mapping_axes={(source_step.id, "output"): output_axes},
+            mapping_axes_for_output=lambda step_id, output_name, hydrator: output_axes,
             replacement_for_input=lambda trans, step, input_dict: data,
         ),
     )

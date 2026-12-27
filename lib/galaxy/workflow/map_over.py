@@ -66,6 +66,7 @@ from galaxy.model.dataset_collections.mapping_axes import (
 from galaxy.model.dataset_collections.mapping_axis_ids import (
     AxisComponent,
     AxisPrefixId,
+    AxisReference,
     ConsumerResidualAxisId,
     MappingAxisId,
     WorkflowMapAxisId,
@@ -93,14 +94,15 @@ if TYPE_CHECKING:
     )
     from galaxy.model.dataset_collections.structure import (
         BaseTree,
+        CollectionLike,
         Structure,
     )
     from galaxy.model.dataset_collections.type_description import CollectionTypeDescription
     from galaxy.workflow.modules import InputDescription
     from galaxy.workflow.run import WorkflowProgress
 
-# The axes along which a step output was created.
-OutputMappingAxes: TypeAlias = tuple[MappingAxis, ...]
+# The axes along which a step output was created. References until something needs their structure after recovery.
+OutputMappingAxes: TypeAlias = tuple[MappingAxis, ...] | tuple[AxisReference, ...]
 # A materialized shape of inherited axes that is deeper than the shape the subworkflow was mapped over with.
 AxisRefinements: TypeAlias = dict[MappingAxisId, MappingAxis]
 
@@ -542,6 +544,51 @@ class MapOverPlanner:
             remaining_rank -= axis.rank
         return tuple(selected_axes)
 
+    def _hydrate_output_mapping_axes(
+        self, progress: "WorkflowProgress", output: "CollectionLike", references: tuple[AxisReference, ...]
+    ) -> tuple[MappingAxis, ...]:
+        """Turn persisted references into axes, taking their structure from the output created along them."""
+        inherited_collection_info = progress.subworkflow_collection_info
+        if inherited_collection_info:
+            inherited_axes_by_id = {axis.id: axis for axis in inherited_collection_info.mapping_axes}
+            inherited_axes = []
+            for reference in references:
+                inherited_axis = inherited_axes_by_id.get(reference.id)
+                if inherited_axis is None or AxisReference.from_axis(inherited_axis) != reference:
+                    break
+                inherited_axes.append(inherited_axis)
+            if len(inherited_axes) == len(references):
+                return tuple(inherited_axes)
+
+        try:
+            output_collection = get_collection(output)
+            output_collection_type = output_collection.collection_type
+        except AttributeError as exc:
+            raise exceptions.MessageException(
+                "Persisted mapped workflow output lineage requires a dataset collection output"
+            ) from exc
+
+        expected_collection_types = [
+            collection_type for reference in references for collection_type in reference.collection_type.split(":")
+        ]
+        output_collection_types = output_collection_type.split(":")
+        if output_collection_types[: len(expected_collection_types)] != expected_collection_types:
+            raise exceptions.MessageException(
+                "Persisted workflow output mapping does not match the output collection's leading structure"
+            )
+        mapping_structure = Tree.for_dataset_collection(
+            output_collection, self._collection_type_description(expected_collection_types)
+        )
+
+        hydrated_axes = []
+        prefix_rank = 0
+        for reference in references:
+            remaining_structure = self._structure_suffix(mapping_structure, prefix_rank)
+            axis_structure = self._structure_prefix(remaining_structure, reference.rank)
+            hydrated_axes.append(MappingAxis(axis_structure, reference.id, reference.components))
+            prefix_rank += reference.rank
+        return tuple(hydrated_axes)
+
     def _source_levels(
         self, progress: "WorkflowProgress", step: "WorkflowStep", input_name: str
     ) -> tuple[SourceLevels, ...]:
@@ -557,7 +604,11 @@ class MapOverPlanner:
                     for levels in merge_adjacent_levels(inherited_levels)
                 ]
             else:
-                axes = progress.output_mapping_axes.get((source_step_id, connection.output_name), ())
+                axes = progress.mapping_axes_for_output(
+                    source_step_id,
+                    connection.output_name,
+                    self._hydrate_output_mapping_axes,
+                )
                 sources = [SourceLevels(axis, 0, axis.rank) for axis in axes]
             for source in sources:
                 all_levels.setdefault((source.axis.id, source.start), source)

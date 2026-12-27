@@ -1,6 +1,9 @@
 import logging
 import uuid
-from collections.abc import MutableMapping
+from collections.abc import (
+    Callable,
+    MutableMapping,
+)
 from typing import (
     Any,
     Optional,
@@ -17,7 +20,12 @@ from galaxy.model import (
     WorkflowInvocationStep,
 )
 from galaxy.model.base import ensure_object_added_to_session
-from galaxy.model.dataset_collections.mapping_axes import AxisLevels
+from galaxy.model.dataset_collections.mapping_axes import (
+    AxisLevels,
+    MappingAxis,
+    merge_adjacent_levels,
+)
+from galaxy.model.dataset_collections.mapping_axis_ids import AxisReference
 from galaxy.model.dataset_collections.readiness import dataset_readiness
 from galaxy.model.orm.now import now
 from galaxy.schema.invocation import (
@@ -463,6 +471,7 @@ class WorkflowProgress:
         # For each input step, the levels of the axes of subworkflow_collection_info that select its element.
         self.inherited_input_levels = inherited_input_levels or {}
         self.output_mapping_axes: dict[tuple[int, str], OutputMappingAxes] = {}
+        self._hydrated_output_mapping_axes: dict[tuple[int, str], tuple[MappingAxis, ...]] = {}
 
     @property
     def maximum_jobs_to_schedule_or_none(self) -> int | None:
@@ -769,6 +778,7 @@ class WorkflowProgress:
         for output_name, axes in output_mapping_axes.items():
             self.output_mapping_axes[(step.id, output_name)] = axes
         if not already_persisted:
+            invocation_step.output_mapping = self._serialize_output_mapping(outputs, output_mapping_axes)
             for output_name, output_object in outputs.items():
                 if hasattr(output_object, "history_content_type"):
                     invocation_step.add_output(output_name, output_object)
@@ -792,6 +802,91 @@ class WorkflowProgress:
                     workflow_output,
                     output=output,
                 )
+
+    @staticmethod
+    def _serialize_output_mapping(
+        outputs: dict[str, Any], output_mapping_axes: dict[str, "OutputMappingAxes"]
+    ) -> dict[str, Any]:
+        output_entries = {}
+        for output_name in outputs:
+            axes = output_mapping_axes.get(output_name, ())
+            references = [axis if isinstance(axis, AxisReference) else AxisReference.from_axis(axis) for axis in axes]
+            output_entries[output_name] = {"axes": [reference.model_dump(mode="json") for reference in references]}
+        return {"version": 1, "outputs": output_entries}
+
+    @staticmethod
+    def _deserialize_output_mapping(value: Any) -> dict[str, "OutputMappingAxes"]:
+        if not isinstance(value, dict) or set(value) != {"version", "outputs"}:
+            raise MessageException("Persisted workflow output mapping has unexpected fields")
+        if value["version"] != 1:
+            raise MessageException(f"Unknown persisted workflow output mapping version [{value['version']!r}]")
+        output_entries = value["outputs"]
+        if not isinstance(output_entries, dict):
+            raise MessageException("Persisted workflow output mapping outputs must be an object")
+        output_mapping_axes: dict[str, OutputMappingAxes] = {}
+        try:
+            for output_name, output_entry in output_entries.items():
+                if not isinstance(output_name, str):
+                    raise ValueError("Output names must be strings")
+                if not isinstance(output_entry, dict) or set(output_entry) != {"axes"}:
+                    raise ValueError(f"Output mapping entry [{output_name}] has unexpected fields")
+                axes = output_entry["axes"]
+                if not isinstance(axes, list):
+                    raise ValueError(f"Output mapping axes [{output_name}] must be a list")
+                output_mapping_axes[output_name] = tuple(AxisReference.model_validate(axis) for axis in axes)
+        except ValueError as exc:
+            raise MessageException(f"Invalid persisted workflow output mapping: {exc}") from exc
+        return output_mapping_axes
+
+    def recover_output_mapping(self, invocation_step: WorkflowInvocationStep) -> bool:
+        output_mapping = invocation_step.output_mapping
+        if output_mapping is None:
+            return False
+        output_mapping_axes = self._deserialize_output_mapping(output_mapping)
+        outputs = self.outputs.get(invocation_step.workflow_step_id, {})
+        self.set_step_outputs(
+            invocation_step,
+            outputs,
+            already_persisted=True,
+            output_mapping_axes=output_mapping_axes,
+        )
+        return True
+
+    def mapping_axes_for_output(
+        self,
+        step_id: int,
+        output_name: str,
+        hydrator: Callable[["WorkflowProgress", Any, tuple[AxisReference, ...]], tuple[MappingAxis, ...]],
+    ) -> tuple[MappingAxis, ...]:
+        """The axes along which a step output was created, reading recovered ones from the output only once."""
+        key = (step_id, output_name)
+        axes = self.output_mapping_axes.get(key, ())
+        references = tuple(axis for axis in axes if isinstance(axis, AxisReference))
+        if not references:
+            return tuple(axis for axis in axes if isinstance(axis, MappingAxis))
+        if len(references) != len(axes):
+            raise MessageException("Recovered workflow output mapping mixes axis values and references")
+        hydrated_axes = self._hydrated_output_mapping_axes.get(key)
+        if hydrated_axes is None:
+            hydrated_axes = hydrator(self, self.outputs[step_id][output_name], references)
+            self._hydrated_output_mapping_axes[key] = hydrated_axes
+        return hydrated_axes
+
+    def mapping_axes_for_connection(self, connection: "WorkflowStepConnection") -> "OutputMappingAxes":
+        """The axes along which a connected output was created, as recorded: recovered ones are still references."""
+        source_step_id = connection.output_step.id
+        assert connection.output_name
+        inherited_levels = self.inherited_input_levels.get(source_step_id)
+        if inherited_levels is None:
+            return self.output_mapping_axes.get((source_step_id, connection.output_name), ())
+        assert self.subworkflow_collection_info
+        references = []
+        for levels in merge_adjacent_levels(inherited_levels):
+            if levels.start:
+                raise MessageException("Cannot describe an output that has only inner levels of a mapping axis")
+            axis = self.subworkflow_collection_info.mapping_axes[levels.axis_index]
+            references.append(AxisReference.from_axis(axis).up_to(levels.stop))
+        return tuple(references)
 
     def _record_workflow_output(self, step: "WorkflowStep", workflow_output: "WorkflowOutput", output: Any) -> None:
         if output is NO_REPLACEMENT:

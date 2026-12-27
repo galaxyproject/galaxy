@@ -830,6 +830,8 @@ class WorkflowModule:
 
     def recover_mapping(self, invocation_step, progress):
         """Reconstruct mapping metadata after persisted outputs are available."""
+        if progress.recover_output_mapping(invocation_step):
+            return
         if progress.subworkflow_collection_info is None:
             return
         outputs = progress.outputs.get(invocation_step.workflow_step_id, {})
@@ -1284,8 +1286,8 @@ class SubWorkflowModule(WorkflowModule):
         progress.set_step_outputs(invocation_step, outputs, already_persisted=True)
 
     def recover_mapping(self, invocation_step, progress):
-        """Reconstruct the mapping of outputs from the subworkflow."""
-        if progress.subworkflow_collection_info is None:
+        """Reconstruct the mapping of outputs, for an invocation from before it was persisted from its subworkflow."""
+        if invocation_step.output_mapping is not None or progress.subworkflow_collection_info is None:
             super().recover_mapping(invocation_step, progress)
             return
         outputs = dict(progress.outputs.get(invocation_step.workflow_step_id, {}))
@@ -2416,7 +2418,12 @@ class PauseModule(WorkflowModule):
             if action:
                 connection = step.input_connections_by_name["input"][0]
                 replacement = progress.replacement_for_connection(connection)
-                progress.set_step_outputs(invocation_step, {"output": replacement})
+                # The output is the reviewed input, so it was created along the same axes.
+                progress.set_step_outputs(
+                    invocation_step,
+                    {"output": replacement},
+                    output_mapping_axes={"output": progress.mapping_axes_for_connection(connection)},
+                )
                 return
             elif action is False:
                 raise CancelWorkflowEvaluation(
