@@ -168,7 +168,7 @@ export default {
     background: var(--color-grey-100);
     border: 1px dashed var(--color-grey-300);
     border-radius: 0.375rem;
-    color: var(--color-grey-400);
+    color: var(--color-grey-500);
     font-size: 0.85rem;
 }
 
