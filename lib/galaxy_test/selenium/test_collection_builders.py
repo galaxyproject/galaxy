@@ -1,5 +1,6 @@
 from .framework import (
     managed_history,
+    retry_assertion_during_transitions,
     selenium_test,
     SeleniumTestCase,
 )
@@ -148,6 +149,43 @@ class TestCollectionBuilders(SeleniumTestCase, UsesUploadActivity):
 
     @selenium_test
     @managed_history
+    def test_build_paired_list_swapped(self):
+        forward_name = "thisdoesnotmatch.fasta"
+        reverse_name = "becausethenamesarentalike.fasta"
+        uploader = self.upload_context("paste-content")
+        uploader.stage_paste_content("forward content", {"name": forward_name})
+        uploader.stage_paste_content("reverse content", {"name": reverse_name})
+        uploader.start()
+        self._wait_for_and_select([1, 2])
+        self.history_panel_build_list_of_pairs()
+        self.collection_builder_pair_rows(0, 1)
+        row0 = self.components.collection_builders.list_wizard.row._(index=0)
+        row1 = self.components.collection_builders.list_wizard.row._(index=1)
+        self._assert_pair_in_row(row0, forward_name, reverse_name)
+
+        row0.swap_button.wait_for_and_click()
+        self._assert_pair_in_row(row0, reverse_name, forward_name)
+        self.screenshot("collection_builder_paired_list_swapped")
+
+        # a swapped pair can still be split up and paired again
+        row0.unlink_button.wait_for_and_click()
+        row0.unlink_button.wait_for_absent()
+        row1.link_button.wait_for_present()
+        self.collection_builder_pair_rows(0, 1)
+        self._assert_pair_in_row(row0, reverse_name, forward_name)
+        row1.link_button.wait_for_absent()
+
+        self.collection_builder_set_name("my awesome swapped paired list")
+        self.collection_builder_create()
+        self._wait_for_hid_visible(5)
+        collection = self.dataset_populator.get_history_collection_details(self.current_history_id(), hid=5)
+        (element,) = collection["elements"]
+        pair = element["object"]["elements"]
+        assert [e["element_identifier"] for e in pair] == ["forward", "reverse"]
+        assert [e["object"]["name"] for e in pair] == [reverse_name, forward_name], pair
+
+    @selenium_test
+    @managed_history
     def test_build_paired_unpaired_list(self):
         uploader = self.upload_context("paste-content")
         uploader.stage_paste_content("forward content", {"name": "commonprefix_1.fasta"})
@@ -226,6 +264,12 @@ class TestCollectionBuilders(SeleniumTestCase, UsesUploadActivity):
         timeout = self.wait_length(self.wait_types.JOB_COMPLETION)
         row_selector = self.content_item_by_attributes(hid=hid, state=state)
         self.wait_for_visible(row_selector, timeout=timeout)
+
+    @retry_assertion_during_transitions
+    def _assert_pair_in_row(self, row, forward_name: str, reverse_name: str):
+        """Assert the builder row shows a pair with these forward and reverse datasets."""
+        names = [row.forward_name.wait_for_text(), row.reverse_name.wait_for_text()]
+        assert names == [forward_name, reverse_name], names
 
     def _assert_selection_cleared(self):
         multi_operations = self.navigation.history_panel.multi_operations.selectors
