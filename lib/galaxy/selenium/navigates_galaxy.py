@@ -2451,13 +2451,17 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
     def swap_to_tool_panel_edam_operations(self) -> None:
         self.swap_to_tool_panel("ontology:edam_operations")
 
-    def tool_open(self, tool_id, outer=False):
+    def tool_panel_search_by_id(self, tool_id: str) -> None:
+        """Open the tool panel and search it for ``tool_id``."""
         self.open_toolbox()
 
         self.components.tools.clear_search.wait_for_and_click()
         self.sleep_for(self.wait_types.UX_RENDER)
 
         self.components.tools.search.wait_for_and_send_keys(f"id:{tool_id}")
+
+    def tool_open(self, tool_id, outer=False):
+        self.tool_panel_search_by_id(tool_id)
 
         if outer:
             tool_link = self.components.tool_panel.outer_tool_link(tool_id=tool_id)
