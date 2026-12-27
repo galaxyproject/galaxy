@@ -7,6 +7,7 @@ import { useRouter } from "vue-router";
 import { browseRemoteFiles, fetchFileSources, type RemoteEntry } from "@/api/remoteFiles";
 import type { BreadcrumbItem } from "@/components/Common";
 import type { TableField } from "@/components/Common/GTable.types";
+import { remoteFileBrowserFields } from "@/components/FileBrowser/browserFields";
 import { Model } from "@/components/FilesDialog/model";
 import { entryToSelectionItem, fileSourcePluginToItem, selectionToArray } from "@/components/FilesDialog/utilities";
 import { urlUploadOptionVisibility } from "@/components/Panels/Upload/shared/uploadOptionVisibility";
@@ -456,33 +457,7 @@ function createNewFileSource() {
 }
 
 // Browser table fields
-const browserFields: TableField[] = [
-    {
-        key: "select",
-        label: "",
-        width: "40px",
-        align: "center",
-    },
-    {
-        key: "user",
-        label: "",
-        sortable: false,
-        width: "35px",
-        align: "center",
-    },
-    {
-        key: "name",
-        label: "Name",
-        sortable: false,
-        align: "center",
-    },
-    {
-        key: "details",
-        label: "Details",
-        sortable: false,
-        align: "left",
-    },
-];
+const browserFields = remoteFileBrowserFields();
 
 // File list table fields
 const tableFields = computed<TableField[]>(() => [
