@@ -1,5 +1,6 @@
 """Evaluate Whoosh wildcard queries in memory proportional to the number of matching documents."""
 
+import re
 from array import array
 from typing import Any
 
@@ -13,6 +14,10 @@ from whoosh.query import (
     Term,
 )
 from whoosh.query.wrappers import WrappingQuery
+
+from galaxy.exceptions import RequestParameterInvalidException
+
+TWO_LETTERS_OR_DIGITS = re.compile(r"[^\W_]{2}")
 
 
 class _MatchedTermListMatcher(ListMatcher):  # type: ignore[misc]  # whoosh is untyped
@@ -75,6 +80,14 @@ class StreamedMultiTerm(WrappingQuery):  # type: ignore[misc]  # whoosh is untyp
             return NullMatcher()
         ids = sorted(scores)
         return _MatchedTermListMatcher(ids, array("d", (scores[i] for i in ids)), [last_terms[i] for i in ids])
+
+
+def validate_search_term(search_term: str) -> None:
+    """Reject terms like ``a`` or ``*`` that match nearly everything when they are searched with wildcards."""
+    if not TWO_LETTERS_OR_DIGITS.search(search_term):
+        raise RequestParameterInvalidException(
+            "The search term has to contain at least two consecutive letters or digits."
+        )
 
 
 def stream_multi_terms(query: Query) -> Query:

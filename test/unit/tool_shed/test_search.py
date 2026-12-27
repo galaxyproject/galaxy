@@ -15,7 +15,10 @@ from whoosh import (
 )
 from whoosh.qparser import QueryParser
 
-from galaxy.exceptions import ObjectNotFound
+from galaxy.exceptions import (
+    ObjectNotFound,
+    RequestParameterInvalidException,
+)
 from tool_shed.webapp.search import (
     repo_search,
     tool_search,
@@ -153,19 +156,45 @@ def test_tool_search_memory_does_not_grow_with_matching_terms(tmp_path) -> None:
     search_index = index.create_in(tmp_path / "tools", tool_search.schema)
     with search_index.writer() as writer:
         for i in range(100):
-            writer.add_document(id=str(i), name="tool", help=" ".join(f"a{i}x{j}" for j in range(100)))
+            writer.add_document(id=str(i), name="tool", help=" ".join(f"ab{i}x{j}" for j in range(100)))
     app = cast("ToolShedApp", SimpleNamespace(config=SimpleNamespace(whoosh_index_dir=str(tmp_path))))
     search = partial(tool_search.ToolSearch().search, app, page=1, page_size=1, boosts=ToolBoosts(1.2, 0.6, 0.4, 0.3))
     search("tool")
     tracemalloc.start()
     try:
-        results = search("a")
+        results = search("ab")
         peak = tracemalloc.get_traced_memory()[1]
     finally:
         tracemalloc.stop()
     assert results["total_results"] == "100"
     # Holding on to the postings of all 10,000 terms takes more than 50 MB.
     assert peak < 10_000_000
+
+
+@pytest.mark.parametrize("term", ["", "a", "*", "**", "?", "a b c d", "c++", "__"])
+def test_tool_search_rejects_too_broad_terms(tmp_path, term: str) -> None:
+    app = cast("ToolShedApp", SimpleNamespace(config=SimpleNamespace(whoosh_index_dir=str(tmp_path))))
+    with pytest.raises(RequestParameterInvalidException, match="two consecutive letters or digits"):
+        tool_search.ToolSearch().search(app, term, page=1, page_size=10, boosts=ToolBoosts(1.2, 0.6, 0.4, 0.3))
+
+
+@pytest.mark.parametrize(
+    "term,accepted",
+    [("a", False), ("**", False), ("owner:iuc a", False), ("owner:iuc", True), ("owner:iuc r2", True), ("r2", True)],
+)
+def test_repository_search_term_length(tmp_path, term: str, accepted: bool) -> None:
+    search_index = index.create_in(tmp_path, repo_search.schema)
+    with search_index.writer() as writer:
+        writer.add_document(id=1, name="r2_plot", repo_owner_username="iuc", times_downloaded=1, approved="no")
+    app = SimpleNamespace(config=SimpleNamespace(whoosh_index_dir=str(tmp_path)))
+    trans = cast(Any, SimpleNamespace(app=app, security=SimpleNamespace(encode_id=str)))
+    boosts = RepoBoosts(0.9, 0.6, 0.5, 0.3, 0.2, 0.5, 0.3)
+    search = partial(repo_search.RepoSearch().search, trans, term, page=1, page_size=10, boosts=boosts)
+    if accepted:
+        assert search()["total_results"] == "1"
+    else:
+        with pytest.raises(RequestParameterInvalidException, match="two consecutive letters or digits"):
+            search()
 
 
 def test_repository_search_finds_all_repositories_of_an_owner(tmp_path) -> None:

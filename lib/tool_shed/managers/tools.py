@@ -57,8 +57,6 @@ def search(trans: SessionRequestContext, q: str, page: int = 1, page_size: int =
             "There is no directory for the search index specified. Please contact the administrator."
         )
     search_term = q.strip()
-    if len(search_term) < 1:
-        raise exceptions.RequestParameterInvalidException("The search term has to be at least one character long.")
 
     tool_search = ToolSearch()
 
