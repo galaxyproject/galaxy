@@ -19,8 +19,8 @@ class TestTutorialMode(SeleniumTestCase):
         self.screenshot("tutorial_mode_0_1")
 
         # Access inside the frame
-        with self.in_frame("gtn-embed"):
-            self.wait_for_selector_visible("#top-navbar")
+        with self.tutorial_mode_embed():
+            self.components.tutorial_mode.gtn_navbar.wait_for_visible()
             self.screenshot("tutorial_mode_0_2")
 
     def _ensure_tutorial_mode_available(self):
