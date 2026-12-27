@@ -397,7 +397,7 @@ describe("ToolBox search", () => {
 
         const favoritesLabel = wrapper.findAll(".tool-panel-label").find((item) => item.text().includes("Favorites"));
         expect(favoritesLabel).toBeTruthy();
-        await favoritesLabel?.trigger("click");
+        await favoritesLabel?.get("button").trigger("click");
         await flushPromises();
 
         expect(wrapper.find('[data-tool-id="__FILTER_FAILED_DATASETS__"]').exists()).toBe(false);
@@ -418,6 +418,7 @@ describe("ToolBox search", () => {
         expect(toolIds).toEqual(["__ZIP_COLLECTION__", "__FILTER_EMPTY_DATASETS__", "__FILTER_FAILED_DATASETS__"]);
         expect(wrapper.find('.tool-favorite-button[data-tool-id="__ZIP_COLLECTION__"]').exists()).toBe(true);
 
+        expect(wrapper.findAll("button button, [role='button'] button")).toHaveLength(0);
         await wrapper.find('[data-description="clear-recent-tools"]').trigger("click");
         await flushPromises();
 
@@ -575,7 +576,7 @@ describe("ToolBox search", () => {
 
         const favoritesLabel = wrapper.findAll(".tool-panel-label").find((item) => item.text().includes("Favorites"));
         expect(favoritesLabel).toBeTruthy();
-        await favoritesLabel?.trigger("click");
+        await favoritesLabel?.get("button").trigger("click");
         await flushPromises();
 
         expect(wrapper.find('[data-tool-id="__FILTER_FAILED_DATASETS__"]').exists()).toBe(false);
@@ -586,7 +587,7 @@ describe("ToolBox search", () => {
 
         const recentLabel = wrapper.findAll(".tool-panel-label").find((item) => item.text().includes("Recent tools"));
         expect(recentLabel).toBeTruthy();
-        await recentLabel?.trigger("click");
+        await recentLabel?.get("button").trigger("click");
         await flushPromises();
 
         expect(wrapper.find('[data-tool-id="__ZIP_COLLECTION__"]').exists()).toBe(false);
