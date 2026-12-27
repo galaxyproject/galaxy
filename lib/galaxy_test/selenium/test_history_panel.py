@@ -482,6 +482,10 @@ class TestHistoryPanel(SeleniumTestCase, UsesUploadActivity):
         self._assert_selected_hids(["3", "2", "1"])
         item.details.assert_absent_or_hidden()
 
+        self.press(Key.ENTER, element=item.wait_for_visible())
+        item.details_expanded.wait_for_present()
+        self.components.history_panel._.assert_no_axe_violations_with_impact_of_at_least(HISTORY_PANEL_AXE_IMPACT_LEVEL)
+
     @selenium_test
     @managed_history
     def test_shift_click_selects_a_range(self):

@@ -8,6 +8,11 @@ from .framework import (
     SharedStateSeleniumTestCase,
 )
 
+HISTORY_CARDS_AXE_IMPACT_LEVEL = "moderate"
+
+# the closed "switch to history" dialog of the history panel renders cards with the same ids
+HISTORY_CARDS_VIOLATION_EXCEPTIONS = ["duplicate-id-active"]
+
 
 class TestSavedHistories(SharedStateSeleniumTestCase):
     @selenium_test
@@ -410,6 +415,9 @@ class TestHistoriesRangeSelection(SeleniumTestCase):
         # The range starts after the card clicked first.
         self._assert_selected([second, third])
         self.screenshot("histories_shift_click_range")
+        self.components.histories.history_cards.assert_no_axe_violations_with_impact_of_at_least(
+            HISTORY_CARDS_AXE_IMPACT_LEVEL, HISTORY_CARDS_VIOLATION_EXCEPTIONS
+        )
 
         self.shift_click(self._card_title(fourth).wait_for_visible())
         self._assert_selected([second, third, fourth])
