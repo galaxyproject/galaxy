@@ -314,6 +314,7 @@ class _UploadStaging:
 class UploadContext(_UploadStaging):
     def __init__(self, method_id: UploadMethodId, driver_wrapper: NavigatesGalaxy):
         self._collection_config: tuple[str, CollectionType] | None = None
+        self._targets_current_history = True
         super().__init__(driver_wrapper)
 
         self._open_upload_activity(method_id)
@@ -532,6 +533,7 @@ class UploadContext(_UploadStaging):
     def select_target_history(self, history_id: str) -> "UploadContext":
         self.components.upload_activity.target_history_change_link.wait_for_and_click()
         self.driver_wrapper.history_selector_modal_select(history_id)
+        self._targets_current_history = False
         return self
 
     def to_list(self, name: str) -> "UploadContext":
@@ -728,8 +730,13 @@ class BaseUploadContext:
         return self
 
     def start_for_uploaded_hids(self) -> list[int]:
-        """Start the staged uploads and return the hids they will get, without waiting on them."""
-        staged_item_count = self._context._item_count
+        """Start the staged uploads and return the hids they will get, without waiting on them.
+
+        The hids are counted up from the current history's latest item, so the uploads must target it.
+        """
+        if not self._context._targets_current_history:
+            raise AssertionError("Uploaded hids are only known for uploads into the current history.")
+        staged_item_count = self._staged_dataset_count()
         if staged_item_count < 1:
             raise AssertionError("No staged upload items found. Stage files or content before starting the upload.")
 
@@ -743,6 +750,9 @@ class BaseUploadContext:
         for hid in uploaded_hids:
             self._context.driver_wrapper.history_panel_wait_for_hid_ok(hid)
         return uploaded_hids
+
+    def _staged_dataset_count(self) -> int:
+        return self._context._item_count
 
     def _current_latest_hid(self) -> int:
         latest_item = self._context.driver_wrapper._latest_history_item()
@@ -823,6 +833,10 @@ class CompositeFileContext(BaseUploadContext):
     def stage_composite_file_slot(self, slot: int, file_path: str) -> "CompositeFileContext":
         self._context.stage_composite_file_slot(slot, file_path)
         return self
+
+    def _staged_dataset_count(self) -> int:
+        # However many slots are filled, a composite upload creates one dataset.
+        return 1
 
 
 class DataLibraryContext(BaseUploadContext):

@@ -1,5 +1,7 @@
 """Integration coverage for the new Upload Activity."""
 
+import pytest
+
 from galaxy.selenium.upload_activity_helpers import UsesUploadActivity
 from galaxy_test.base.decorators import (
     requires_admin,
@@ -102,15 +104,16 @@ class TestUploadActivity(SeleniumTestCase, UsesUploadActivity, UsesHistoryItemAs
     def test_composite_file_upload(self):
         """Upload a composite datatype by filling slots with mixed source modes."""
         slot_url = self.dataset_populator.base64_url_for_string("a")
-        (
+        uploaded_hids = (
             self.upload_context("composite-file")
             .select_composite("velvet")
             .stage_composite_file_slot(slot=1, file_path=self.get_filename("1.txt"))
             .stage_composite_paste_slot(slot=2, content="b")
             .stage_composite_url_slot(slot=3, url=slot_url)
-            .start()
+            .start_and_wait_for_uploaded_hids()
         )
-        self.history_panel_wait_for_hid_ok(1)
+        # three filled slots, one dataset
+        assert uploaded_hids == [1]
         self.history_panel_click_item_title(hid=1, wait=True)
         self.assert_item_extension(1, "velvet")
 
@@ -124,6 +127,9 @@ class TestUploadActivity(SeleniumTestCase, UsesUploadActivity, UsesHistoryItemAs
                 context = self.upload_context("paste-content")
                 context.stage_paste_content("upload to another history", {"name": "redirected_upload"})
                 context.select_target_history(target_history_id)
+                # hids are predicted from the current history, so they are refused for another one
+                with pytest.raises(AssertionError, match="current history"):
+                    context.start_for_uploaded_hids()
                 context.start()
 
                 self.wait_for_history_to_have_hid(target_history_id, 1)
