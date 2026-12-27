@@ -243,7 +243,9 @@ watch(defaultString, setDefaultByType);
             @update:model-value="onSuggestions" />
         <GCheckbox :id="prefix + '_optional'" v-model="isOptional"> Is this input optional? </GCheckbox>
         <div class="ui-form-title">
-            <span class="ui-form-title-text"> Default Value </span>
+            <span class="ui-form-title-text">
+                <label :for="prefix + '_default_value'">Default Value</label>
+            </span>
         </div>
         <FormElement
             v-if="value.type == 'int'"

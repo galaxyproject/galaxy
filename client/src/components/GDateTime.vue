@@ -3,8 +3,14 @@ import { BInputGroup } from "bootstrap-vue";
 import type { Tuple } from "types/utilityTypes";
 import { computed } from "vue";
 
+import localize from "@/utils/localization";
+
 import GFormInput from "@/components/BaseComponents/Form/GFormInput.vue";
 
+/**
+ * A date input and a time input for one moment. They are named only "Date" and "Time", so put it in a
+ * labelled `<fieldset>`, such as a `BFormGroup` with a `label` and no `label-for`.
+ */
 const props = defineProps<{
     modelValue: Date;
 }>();
@@ -67,7 +73,7 @@ function updateTime(newTime: string | null) {
 
 <template>
     <BInputGroup>
-        <GFormInput :model-value="date" type="date" @update:model-value="updateDate" />
-        <GFormInput :model-value="time" type="time" @update:model-value="updateTime" />
+        <GFormInput :model-value="date" type="date" :aria-label="localize('Date')" @update:model-value="updateDate" />
+        <GFormInput :model-value="time" type="time" :aria-label="localize('Time')" @update:model-value="updateTime" />
     </BInputGroup>
 </template>

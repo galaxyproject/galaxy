@@ -63,6 +63,12 @@ describe("ConfigureVitessce.vue", () => {
         expect(wrapper.find(".alert").exists()).toBe(true);
     });
 
+    it("labels the height field", () => {
+        const wrapper = mountComponent({});
+        const label = wrapper.findAll("label").find((element) => element.text() === "Height");
+        expect(wrapper.get(`input#${label.attributes("for")}`).element.value).toBe("400");
+    });
+
     it("renders ConfigureHeader and ConfigureSelector for each URL field", () => {
         const wrapper = mountComponent({
             datasets: [
