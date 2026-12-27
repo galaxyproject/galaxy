@@ -12,7 +12,7 @@ import {
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
 import { ScanEye } from "@lucide/vue";
 import axios from "axios";
-import { computed, type Ref, ref } from "vue";
+import { computed, ref } from "vue";
 
 import { getAppRoot } from "@/onload/loadConfig";
 import { useEntryPointStore } from "@/stores/entryPointStore";
@@ -46,7 +46,6 @@ const emit = defineEmits<{
 
 const entryPointStore = useEntryPointStore();
 const errorMessage = ref("");
-const deleteCollectionMenu: Ref<InstanceType<typeof GDropdown> | null> = ref(null);
 
 const editButtonTitle = computed(() => (editDisabled.value ? "This dataset is not yet editable." : "Edit attributes"));
 const editDisabled = computed(() =>
@@ -60,16 +59,6 @@ const isCollection = computed(() => !props.isDataset);
 const canShowCollectionDetails = computed(() => props.itemUrls.showDetails);
 
 const showCollectionDetailsUrl = computed(() => prependPath(props.itemUrls.showDetails));
-
-function onDelete($event: MouseEvent) {
-    if (props.isRunningInteractiveTool) {
-        stopInteractiveTool();
-    } else if (isCollection.value) {
-        deleteCollectionMenu.value?.show();
-    } else {
-        onDeleteItem();
-    }
-}
 
 async function stopInteractiveTool() {
     if (!props.interactiveToolId) {
@@ -109,14 +98,15 @@ function onDisplay($event: MouseEvent) {
 </script>
 
 <template>
-    <span class="align-self-start btn-group align-items-center">
+    <span class="content-options align-self-start btn-group align-items-center">
         <!-- Special case for collections -->
         <GButton
             v-if="isCollection && canShowCollectionDetails"
             v-g-tooltip.hover
-            class="collection-job-details-btn px-1"
+            class="collection-job-details-btn"
             :title="localize('Show Details')"
             size="small"
+            icon-only
             transparent
             :href="showCollectionDetailsUrl"
             @click.prevent.stop="emit('showCollectionInfo')">
@@ -128,8 +118,9 @@ function onDisplay($event: MouseEvent) {
             v-g-tooltip.hover
             :title="localize('View')"
             tabindex="0"
-            class="display-btn px-1"
+            class="display-btn"
             size="small"
+            icon-only
             transparent
             :href="displayUrl"
             @click.prevent.stop="onDisplay($event)">
@@ -141,8 +132,9 @@ function onDisplay($event: MouseEvent) {
             :disabled="editDisabled"
             :title="localize(editButtonTitle)"
             tabindex="0"
-            class="edit-btn px-1"
+            class="edit-btn"
             size="small"
+            icon-only
             transparent
             :href="editUrl"
             @click.prevent.stop="emit('edit')">
@@ -151,54 +143,63 @@ function onDisplay($event: MouseEvent) {
         <GButton
             v-if="isRunningInteractiveTool"
             v-g-tooltip.hover
-            class="delete-btn px-1"
+            class="delete-btn"
             :title="localize('Stop this Interactive Tool')"
             size="small"
+            icon-only
             transparent
-            @click.stop="onDelete($event)">
+            @click.stop="stopInteractiveTool">
             <FontAwesomeIcon :icon="faStop" />
         </GButton>
-        <GButton
-            v-else-if="writable && isHistoryItem && !isDeleted"
-            v-g-tooltip.hover
-            :tabindex="isDataset ? '0' : '-1'"
-            class="delete-btn px-1"
-            :title="localize('Delete')"
-            size="small"
-            transparent
-            @click.stop="onDelete($event)">
-            <FontAwesomeIcon v-if="isDataset" :icon="faTrash" />
-            <GDropdown
-                v-else
-                ref="deleteCollectionMenu"
-                size="sm"
-                variant="link"
-                no-caret
-                toggle-class="p-0 m-0 d-flex align-items-center"
-                :aria-label="localize('Delete')">
-                <template v-slot:button-content>
-                    <FontAwesomeIcon :icon="faTrash" />
-                </template>
-                <GDropdownItem title="Delete collection only" @click.prevent.stop="onDeleteItem">
-                    <FontAwesomeIcon :icon="faFile" />
-                    Collection only
-                </GDropdownItem>
-                <GDropdownItem
-                    title="Delete collection and elements"
-                    data-description="delete collection and elements"
-                    @click.prevent.stop="onDeleteItemRecursively">
-                    <FontAwesomeIcon :icon="faCopy" />
-                    Collection and elements
-                </GDropdownItem>
-            </GDropdown>
-        </GButton>
+        <template v-else-if="writable && isHistoryItem && !isDeleted">
+            <GButton
+                v-if="isDataset"
+                v-g-tooltip.hover
+                tabindex="0"
+                class="delete-btn"
+                :title="localize('Delete')"
+                size="small"
+                icon-only
+                transparent
+                @click.stop="onDeleteItem">
+                <FontAwesomeIcon :icon="faTrash" />
+            </GButton>
+            <!-- Clicks on the menu's own padding must not reach the item, which would open the collection -->
+            <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -->
+            <span v-else class="d-inline-flex" @click.stop>
+                <GDropdown
+                    v-g-tooltip.hover
+                    size="sm"
+                    variant="link"
+                    no-caret
+                    toggle-class="delete-btn px-1 m-0 d-flex align-items-center justify-content-center"
+                    :title="localize('Delete')"
+                    :aria-label="localize('Delete')">
+                    <template v-slot:button-content>
+                        <FontAwesomeIcon :icon="faTrash" />
+                    </template>
+                    <GDropdownItem title="Delete collection only" @click.prevent.stop="onDeleteItem">
+                        <FontAwesomeIcon :icon="faFile" />
+                        Collection only
+                    </GDropdownItem>
+                    <GDropdownItem
+                        title="Delete collection and elements"
+                        data-description="delete collection and elements"
+                        @click.prevent.stop="onDeleteItemRecursively">
+                        <FontAwesomeIcon :icon="faCopy" />
+                        Collection and elements
+                    </GDropdownItem>
+                </GDropdown>
+            </span>
+        </template>
         <GButton
             v-if="writable && isHistoryItem && isDeleted"
             v-g-tooltip.hover
             tabindex="0"
-            class="undelete-btn px-1"
+            class="undelete-btn"
             :title="localize('Undelete')"
             size="small"
+            icon-only
             transparent
             @click.stop="emit('undelete')">
             <FontAwesomeIcon :icon="faTrashRestore" />
@@ -207,9 +208,10 @@ function onDisplay($event: MouseEvent) {
             v-if="writable && isHistoryItem && !isVisible"
             v-g-tooltip.hover
             tabindex="0"
-            class="unhide-btn px-1"
+            class="unhide-btn"
             :title="localize('Unhide')"
             size="small"
+            icon-only
             transparent
             @click.stop="emit('unhide')">
             <FontAwesomeIcon :icon="faEyeSlash" />
@@ -222,4 +224,17 @@ function onDisplay($event: MouseEvent) {
     font-weight: normal;
 }
 </style>
-```
+
+<style scoped lang="scss">
+.content-options {
+    // The group overlaps neighbouring buttons by a pixel, leaving them less than the 24px a target needs
+    > .g-button {
+        margin-left: 0;
+    }
+
+    :deep(.delete-btn) {
+        min-width: 24px;
+        min-height: 24px;
+    }
+}
+</style>
