@@ -286,7 +286,8 @@ class DynamicToolManager(ModelManager[DynamicTool]):
 
     def deactivate(self, dynamic_tool: DynamicTool) -> DynamicTool:
         assert isinstance(dynamic_tool.uuid, UUID)
-        del self.app.toolbox._tools_by_uuid[dynamic_tool.uuid]
+        # The tool is cached only once loaded in this process, e.g. not after a restart.
+        self.app.toolbox._tools_by_uuid.pop(dynamic_tool.uuid, None)
         return self.update(dynamic_tool, {"active": False})
 
 

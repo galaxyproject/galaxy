@@ -651,15 +651,17 @@ class ToolsService(ServiceBase):
     ) -> ToolLike:
         if tool_uuid:
             try:
-                UUID(tool_uuid)
+                uuid = UUID(tool_uuid)
             except ValueError:
                 raise exceptions.RequestParameterInvalidException(f"Invalid tool_uuid '{tool_uuid}'.")
-        tool = trans.app.toolbox.get_tool(id, tool_version)
-        if not tool:
-            if user and (id or tool_uuid):
-                tool = trans.app.toolbox.get_tool(user=user, tool_id=id, tool_uuid=tool_uuid)
+            # A dynamic tool may have the id of another tool, so the uuid alone names it.
+            tool = trans.app.toolbox.get_tool_by_uuid(uuid, user=user)
             if not tool:
-                raise exceptions.ObjectNotFound(f"Could not find tool with id '{id or tool_uuid}'.")
+                raise exceptions.ObjectNotFound(f"Could not find tool with uuid '{tool_uuid}'.")
+        else:
+            tool = trans.app.toolbox.get_tool(id, tool_version)
+            if not tool:
+                raise exceptions.ObjectNotFound(f"Could not find tool with id '{id}'.")
         if not tool.allow_user_access(user):
             raise exceptions.AuthenticationFailed(f"Access denied, please login for tool with id '{id}'.")
         # A Tool Shed tool's id is its full guid; it may also be requested by its short (old) id or

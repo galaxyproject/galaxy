@@ -61,6 +61,29 @@ class TestDynamicToolManager(BaseToolBoxTestCase):
         assert dynamic_tool.tool_format == "GalaxyTool"
         assert dynamic_tool.tool_version == tool_version
 
+    def test_deactivate_tool_not_loaded_in_this_process(self):
+        # E.g. after a restart: the row exists, but nothing has loaded the tool yet.
+        dynamic_tool = model.DynamicTool(
+            tool_format="GalaxyTool",
+            tool_id="not_loaded_tool",
+            tool_version="0.1",
+            uuid=uuid4(),
+            value={"class": "GalaxyTool", "name": "Test Tool", "version": "0.1", "shell_command": "echo 42"},
+            public=True,
+            active=True,
+        )
+        session = self.app.model.context
+        session.add(dynamic_tool)
+        session.commit()
+        self.app.dynamic_tool_manager = self.dynamic_tool_manager
+        # Reading the tool by uuid builds it without loading it.
+        assert self.toolbox.get_tool_by_uuid(dynamic_tool.uuid) is not None
+        assert dynamic_tool.uuid not in self.toolbox._tools_by_uuid
+
+        self.dynamic_tool_manager.deactivate(dynamic_tool)
+        assert not dynamic_tool.active
+        assert self.toolbox.get_tool_by_uuid(dynamic_tool.uuid) is None
+
     def test_create_tool_no_version(self):
         payload = DynamicToolCreatePayload(
             representation={"class": "GalaxyTool", "name": "Test Tool", "shell_command": "echo 42"}
