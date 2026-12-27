@@ -85,6 +85,15 @@
         window.localStorage.setItem("gtn-in-galaxy", `${getIframeScroll()} ${getIframeUrl()}`);
     }
 
+    // Whether this server proxies the GTN at /training-material/. Galaxy serves its client page for
+    // unknown paths, so a 200 isn't enough: ask for a JSON file that every GTN build includes.
+    function gtnIsProxied() {
+        return fetch("/training-material/api/swagger.json").then((response) => {
+            const contentType = (response.headers.get("content-type") || "").toLowerCase();
+            return response.ok && contentType.includes("json");
+        });
+    }
+
     function addIframe() {
         let url;
         let message;
@@ -93,12 +102,11 @@
         let storedData = false;
         let safe = false;
 
-        // Test for the presence of /training-material/. If that is available we
-        // can opt in the fancy click-to-run features. Otherwise we fallback to
-        // displaying the real GTN.
-        fetch("/training-material/")
-            .then((response) => {
-                if (!response.ok) {
+        // If the GTN is available at /training-material/ we can opt in the fancy
+        // click-to-run features. Otherwise we fallback to displaying the real GTN.
+        gtnIsProxied()
+            .then((proxied) => {
+                if (!proxied) {
                     url = `https://training.galaxyproject.org/training-material/${autoLoadTutorial}?utm_source=webhook&utm_medium=noproxy&utm_campaign=gxy`;
                     message = `
                         <span>

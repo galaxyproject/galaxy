@@ -45,6 +45,10 @@ def _answer_as_gtn(route, request) -> None:
         route.fulfill(status=404, content_type="text/html", body="Not found")
 
 
+def _answer_as_galaxy(route, request) -> None:
+    route.continue_()
+
+
 class TestTutorialModeSeleniumIntegration(SeleniumIntegrationTestCase):
     ensure_registered = True
 
@@ -70,6 +74,26 @@ class TestTutorialModeSeleniumIntegration(SeleniumIntegrationTestCase):
         self.components.tool_form.execute.wait_for_visible()
         assert f"tool_id={TOOL_ID}" in self.current_url
         self.screenshot("tutorial_mode_proxied_tool_form")
+
+    @selenium_test
+    @playwright_only(USES_ROUTE)
+    def test_unproxied_gtn_opens_public_site(self) -> None:
+        self._route_training_material(on_galaxy=_answer_as_galaxy)
+        self.home()
+        self.tutorial_mode_activate()
+
+        self._assert_public_gtn_shown()
+        self.screenshot("tutorial_mode_unproxied")
+
+    def _assert_public_gtn_shown(self) -> None:
+        tutorial_mode = self.components.tutorial_mode
+        embed_url = self._embed_url()
+        assert embed_url.hostname == PUBLIC_GTN_HOST
+        assert embed_url.path == "/training-material/"
+        tutorial_mode.click_to_run_unavailable.wait_for_visible()
+        with self.tutorial_mode_embed():
+            tutorial_mode.gtn_navbar.wait_for_visible()
+        assert self._public_gtn_requests, "the frame was not served by the stub of the public GTN"
 
     def _embed_url(self) -> ParseResult:
         """The address tutorial mode gave its frame, as written: relative for a proxied GTN."""
