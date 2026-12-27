@@ -31,10 +31,8 @@ if TYPE_CHECKING:
 
     CollectionLike: TypeAlias = DatasetCollectionElement | HistoryDatasetCollectionAssociation
 
-# Per-element ``when`` values of a conditional step; a single entry applies to every element.
-WhenValues: TypeAlias = list[bool | None]
-# One mapped execution: the element sliced from each input, and its ``when`` value.
-CollectionSlice: TypeAlias = tuple[dict[str, DatasetCollectionElement], bool | None]
+# The position of a leaf in a structure, one index per level: (1, 0) is the first element of the second element.
+Coordinate: TypeAlias = tuple[int, ...]
 
 
 class Leaf:
@@ -64,7 +62,6 @@ class BaseTree(ABC):
     """Structure of a collection: enumerated (``Tree``) or known only by type (``UninitializedTree``)."""
 
     children_known: bool
-    when_values: WhenValues | None = None
 
     def __init__(self, collection_type_description: "CollectionTypeDescription") -> None:
         self.collection_type_description = collection_type_description
@@ -73,11 +70,24 @@ class BaseTree(ABC):
     def is_leaf(self) -> bool:
         return False
 
+    @property
+    def rank(self) -> int:
+        """Number of collection levels, e.g. 2 for ``list:paired``."""
+        return self.collection_type_description.dimension - 1
+
     @abstractmethod
     def __len__(self) -> int: ...
 
     @abstractmethod
-    def walk_collections(self, collection_dict: dict[str, "DatasetCollection"]) -> Iterator[CollectionSlice]: ...
+    def walk_coordinates(self) -> Iterator[Coordinate]:
+        """Yield the coordinate of every leaf, in collection order."""
+
+    def walk_collections(
+        self, collections: dict[str, "DatasetCollection"]
+    ) -> Iterator[dict[str, DatasetCollectionElement]]:
+        """Yield the element that each collection has at every leaf."""
+        for coordinate in self.walk_coordinates():
+            yield {name: element_at(collection, coordinate) for name, collection in collections.items()}
 
     @abstractmethod
     def compatible_shape(self, other_structure: "BaseTree") -> bool: ...
@@ -99,7 +109,7 @@ class UninitializedTree(BaseTree):
     def __len__(self) -> int:
         raise _unknown_children("compute the cardinality")
 
-    def walk_collections(self, collection_dict: dict[str, "DatasetCollection"]) -> Iterator[CollectionSlice]:
+    def walk_coordinates(self) -> Iterator[Coordinate]:
         raise _unknown_children("walk the elements")
 
     def compatible_shape(self, other_structure: BaseTree) -> bool:
@@ -126,13 +136,11 @@ class Tree(BaseTree):
         self,
         children: list[tuple[str | None, Structure]],
         collection_type_description: "CollectionTypeDescription",
-        when_values: WhenValues | None = None,
         columns_metadata: dict[str | None, Any] | None = None,
         column_definitions: "SampleSheetColumnDefinitions | None" = None,
     ) -> None:
         super().__init__(collection_type_description)
         self.children = children
-        self.when_values = when_values
         # columns_metadata maps element_identifier (nullable in the model) to columns data
         self.columns_metadata = columns_metadata or {}
         self.column_definitions = column_definitions
@@ -164,24 +172,13 @@ class Tree(BaseTree):
             column_definitions=dataset_collection.column_definitions,
         )
 
-    def walk_collections(self, collection_dict: dict[str, "DatasetCollection"]) -> Iterator[CollectionSlice]:
+    def walk_coordinates(self) -> Iterator[Coordinate]:
         for index, (_identifier, substructure) in enumerate(self.children):
-            elements: dict[str, DatasetCollectionElement] = {
-                name: collection[index] for name, collection in collection_dict.items()
-            }
-            when_value = None
-            if self.when_values:
-                if len(self.when_values) == 1:
-                    when_value = self.when_values[0]
-                else:
-                    when_value = self.when_values[index]
-
             if isinstance(substructure, Leaf):
-                yield elements, when_value
+                yield (index,)
             else:
-                sub_collections = {name: _child_collection(element) for name, element in elements.items()}
-                for sub_elements, _when_value in substructure.walk_collections(sub_collections):
-                    yield sub_elements, when_value
+                for coordinate in substructure.walk_coordinates():
+                    yield (index, *coordinate)
 
     def compatible_shape(self, other_structure: BaseTree) -> bool:
         """Symmetric sibling-matching check.
@@ -277,6 +274,15 @@ def tool_output_to_structure(
 
     # TODO: build a paired Tree for paired outputs instead of an UninitializedTree.
     return tree
+
+
+def element_at(collection: "DatasetCollection", coordinate: Coordinate) -> DatasetCollectionElement:
+    """Select an element by following one index per collection level."""
+    *outer_indices, last_index = coordinate
+    for index in outer_indices:
+        collection = _child_collection(collection[index])
+    element: DatasetCollectionElement = collection[last_index]
+    return element
 
 
 def _child_collection(element: DatasetCollectionElement) -> "DatasetCollection":

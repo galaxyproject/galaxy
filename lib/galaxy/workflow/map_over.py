@@ -43,12 +43,10 @@ class MapOverPlanner:
         collection_info = self.trans.app.dataset_collection_manager.match_collections(collections_to_match)
         if collection_info:
             if progress.subworkflow_collection_info:
-                # We've mapped over a subworkflow. Slices of the invocation might be conditional
-                # and progress.subworkflow_collection_info.when_values holds the appropriate when_values
-                collection_info.when_values = progress.subworkflow_collection_info.when_values
+                # We've mapped over a subworkflow, and some of its executions might be skipped.
+                collection_info.when_values = collection_info.when_values_from(progress.subworkflow_collection_info)
             else:
                 # The invocation is not mapped over, but it might still be conditional.
-                # Multiplication and linking should be handled by slice_collection()
                 collection_info.when_values = progress.when_values
         return collection_info or progress.subworkflow_collection_info
 

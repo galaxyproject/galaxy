@@ -329,6 +329,9 @@ class MockCollection:
         self.populated = True
         self.column_definitions = None
 
+    def __getitem__(self, index):
+        return self.elements[index]
+
 
 class MockCollectionElement:
     def __init__(self, element_identifier, collection):

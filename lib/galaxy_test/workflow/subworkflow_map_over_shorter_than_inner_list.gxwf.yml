@@ -1,0 +1,31 @@
+class: GalaxyWorkflow
+inputs:
+  mapped_list:
+    type: collection
+    collection_type: list
+  inner_list:
+    type: collection
+    collection_type: list
+outputs:
+  inner_output:
+    outputSource: nested_workflow/workflow_output
+steps:
+  nested_workflow:
+    run:
+      class: GalaxyWorkflow
+      inputs:
+        mapped_input: data
+        list_input:
+          type: collection
+          collection_type: list
+      outputs:
+        workflow_output:
+          outputSource: copy_each/out_file1
+      steps:
+        copy_each:
+          tool_id: cat1
+          in:
+            input1: list_input
+    in:
+      mapped_input: mapped_list
+      list_input: inner_list

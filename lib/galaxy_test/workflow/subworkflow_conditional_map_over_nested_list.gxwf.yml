@@ -1,0 +1,33 @@
+class: GalaxyWorkflow
+inputs:
+  boolean_files:
+    type: collection
+    collection_type: list:list
+outputs:
+  mapped_output:
+    outputSource: nested_workflow/workflow_output
+steps:
+  read_booleans:
+    tool_id: param_value_from_file
+    in:
+      input1: boolean_files
+    state:
+      param_type: boolean
+  nested_workflow:
+    run:
+      class: GalaxyWorkflow
+      inputs:
+        boolean_file: data
+        should_run: boolean
+      outputs:
+        workflow_output:
+          outputSource: copy/out_file1
+      steps:
+        copy:
+          tool_id: cat1
+          in:
+            input1: boolean_file
+    in:
+      boolean_file: boolean_files
+      should_run: read_booleans/boolean_param
+    when: $(inputs.should_run)

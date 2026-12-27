@@ -116,6 +116,17 @@ def test_get_structure_list_of_lists_over_single_datasests():
     assert not tree.children[0][1].is_leaf
 
 
+def test_walking_a_nested_structure():
+    paired_and_unpaired = list_of_paired_and_unpaired_instance().collection
+    tree = get_structure(paired_and_unpaired, factory.for_collection_type("list:paired_or_unpaired"))
+    assert tree.rank == 2
+    assert list(tree.walk_coordinates()) == [(0, 0), (0, 1), (1, 0)]
+    elements = [
+        elements["input"].element_identifier for elements in tree.walk_collections({"input": paired_and_unpaired})
+    ]
+    assert elements == ["forward", "reverse", "unpaired"]
+
+
 def test_unenumerated_tree_of_another_type_is_not_compatible():
     unenumerated_pair = UninitializedTree(factory.for_collection_type("paired"))
     enumerated_list = get_structure(list_instance().collection, factory.for_collection_type("list"))
