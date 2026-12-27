@@ -165,6 +165,8 @@ def test_store_update_refuses_to_overwrite_malformed_file(tmp_path: Path):
         ("galaxy.jobs.runners.gcp_batch:GoogleCloudBatchJobRunner", "galaxy.jobs.runners.gcp_batch"),
         ("my_package.runner:Runner", "my_package.runner"),
         ("my_package.runner", "my_package.runner"),
+        ("my_package:Runner", "my_package"),
+        ("my_package", "my_package"),
     ],
 )
 def test_runner_module_name(load: str, expected: str):

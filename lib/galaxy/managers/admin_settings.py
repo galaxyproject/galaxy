@@ -2,6 +2,7 @@
 
 import fcntl
 import importlib
+import importlib.util
 import logging
 import os
 import tempfile
@@ -139,11 +140,18 @@ def load_settings_schema(provider: str) -> AdminSettingsSchema:
 
 
 def runner_module_name(load: str) -> str:
-    """Return the module a job configuration ``load`` value refers to."""
-    module_name = load.rsplit(":", 1)[0]
-    if "." not in module_name:
-        return f"{RUNNERS_PACKAGE}.{module_name}"
-    return module_name
+    """Return the module a job configuration ``load`` value refers to.
+
+    As when the runners are loaded, a name without a class and without a dot is looked up in
+    ``galaxy.jobs.runners`` first.
+    """
+    if ":" in load:
+        return load.rsplit(":", 1)[0]
+    if "." not in load:
+        bundled = f"{RUNNERS_PACKAGE}.{load}"
+        if importlib.util.find_spec(bundled) is not None:
+            return bundled
+    return load
 
 
 class AdminSettingsManager:
