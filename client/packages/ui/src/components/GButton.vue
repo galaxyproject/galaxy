@@ -313,7 +313,7 @@ const buttonElementRef = useResolveElement(buttonRef);
             &:focus-visible {
                 border-color: var(--color-#{$color}-900);
                 background-color: var(--color-#{$color}-200);
-                color: var(--color-#{$color}-600);
+                color: var(--color-#{$color}-700);
             }
         }
     }
@@ -381,6 +381,12 @@ const buttonElementRef = useResolveElement(buttonRef);
 
         &.g-inline {
             padding: 2px;
+        }
+
+        // WCAG 2.2 target size
+        &:not(.g-inline) {
+            min-height: 24px;
+            min-width: 24px;
         }
     }
 

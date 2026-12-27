@@ -93,6 +93,8 @@ watch(
 .custom-tool-workspace-content {
     display: flex;
     flex: 1;
+    /* Room for the panel's narrow drag handle, so that it is hard to hit the editor by mistake */
+    gap: var(--spacing-3);
     min-height: 0;
     position: relative;
 }
