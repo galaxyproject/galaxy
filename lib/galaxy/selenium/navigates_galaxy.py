@@ -3057,28 +3057,41 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         self.extract_workflow_set_name(name)
         self.extract_workflow_submit()
 
-    def extract_workflow_toggle_job(self, job_id: str):
+    def extract_workflow_toggle_job(self, job_id: str) -> None:
         """Toggle the selection checkbox for a specific job card by job_id.
 
         The card's Bootstrap checkbox input is transparent and its label is empty (zero-size), so
-        neither can take a regular click; click the input via script.
+        neither can take a regular click; click the input via script. Returns once the card
+        shows the new state.
         """
         checkbox = self.components.workflow_extract.card_checkbox_by_job_id(job_id=job_id)
         element = checkbox.wait_for_present()
+        was_selected = element.is_selected()
         self.execute_script_click(element)
+        self._wait_on(
+            lambda: checkbox.wait_for_present().is_selected() != was_selected,
+            f"extraction card checkbox for job {job_id} to toggle",
+            wait_type=WAIT_TYPES.UX_TRANSITION,
+        )
 
-    def extract_workflow_toggle_output_star(self, job_id: str):
+    def extract_workflow_toggle_output_star(self, job_id: str) -> None:
         """Star/un-star the first output of the tool card for the given job.
-        The star button in WorkflowExtractionCard.vue is disabled while
-        `!props.job.checked` — a regression that defaults cards to
-        unchecked turns the click into a silent no-op, so the test surfaces
-        the bug directly rather than via a downstream timeout."""
-        star = self.components.workflow_extract.output_star_for_job(job_id=job_id).wait_for_present()
-        assert not star.get_attribute("disabled"), f"star for job {job_id} is disabled — its card is unchecked"
-        self.execute_script_click(star)
-        self.sleep_for(self.wait_types.UX_RENDER)
 
-    def extract_workflow_rename_output(self, job_id: str, new_label: str):
+        Raises if the star is disabled, as it is while its card is unchecked, since the click
+        would do nothing. Returns once the star shows the new state.
+        """
+        star_target = self.components.workflow_extract.output_star_for_job(job_id=job_id)
+        star = star_target.wait_for_present()
+        assert not star.get_attribute("disabled"), f"star for job {job_id} is disabled — its card is unchecked"
+        was_active = star_target.has_class("active")
+        self.execute_script_click(star)
+        self._wait_on(
+            lambda: star_target.has_class("active") != was_active,
+            f"output star for job {job_id} to toggle",
+            wait_type=WAIT_TYPES.UX_TRANSITION,
+        )
+
+    def extract_workflow_rename_output(self, job_id: str, new_label: str) -> None:
         """Click the output label button, type a new label in the modal, and
         click the modal OK button. Requires the output to already be starred
         (label button is v-if=output.exposed)."""
@@ -3086,7 +3099,7 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         self.execute_script_click(label_button)
         self.rename_modal_rename("output", new_label)
 
-    def extract_workflow_cancel_rename_output(self, job_id: str):
+    def extract_workflow_cancel_rename_output(self, job_id: str) -> None:
         """Open the rename modal, type some text, and dismiss without
         confirming. Asserts the modal closes without applying the rename."""
         label_button = self.components.workflow_extract.output_label_for_job(job_id=job_id).wait_for_present()
