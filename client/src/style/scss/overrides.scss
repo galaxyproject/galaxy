@@ -175,6 +175,11 @@ table thead.thead-dark tr th[role="columnheader"] {
     background: $state-info-bg !important;
 }
 
+// Colour alone doesn't set a link apart from the sentence around it
+[data-rendered-html] a[href]:not(.btn) {
+    text-decoration: underline;
+}
+
 // increase visibility of dropdown menu section headers
 .dropdown-header {
     font-size: 1rem;

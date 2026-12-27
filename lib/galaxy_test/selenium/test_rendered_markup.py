@@ -42,6 +42,7 @@ class TestRenderedMarkup(SeleniumTestCase):
             return {
                 bold: field.querySelector("b").textContent,
                 linkified: field.querySelector("a[href='https://galaxyproject.org']") !== null,
+                linkDecoration: getComputedStyle(field.querySelector("a[href]")).textDecorationLine,
                 style: field.querySelector("style") !== null,
                 form: field.querySelector("form, button") !== null,
                 plainLink: field.querySelector("a:not([href])")?.textContent ?? null,
@@ -52,6 +53,8 @@ class TestRenderedMarkup(SeleniumTestCase):
         assert description == {
             "bold": "Bold",
             "linkified": True,
+            # Told apart from the text around it by more than its colour
+            "linkDecoration": "underline",
             "style": False,
             "form": False,
             "plainLink": "plain link",
