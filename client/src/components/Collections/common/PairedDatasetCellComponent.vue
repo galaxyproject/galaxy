@@ -108,7 +108,6 @@ export default defineComponent({
                 inline
                 size="small"
                 title="Swap forward and reverse"
-                data-description="swap pair"
                 @click="onSwap">
                 <FontAwesomeIcon size="2x" :icon="faUndo" class="paired-action-icon" />
             </GButton>
