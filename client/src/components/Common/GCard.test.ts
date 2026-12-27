@@ -250,6 +250,15 @@ describe("GCard", () => {
             expect(withoutControls.classes()).not.toContain("g-card-header-line");
         });
 
+        it("renders a heading only when the card has something to show in it", () => {
+            const heading = "#g-card-title-card";
+
+            expect(mountCard({ title: "" }).find(heading).exists()).toBe(false);
+            expect(mountCard({}).get(heading).text()).toBe("Card");
+            expect(mountCard({ title: "", canRenameTitle: true }).find(`${heading} button`).exists()).toBe(true);
+            expect(mountCard({ title: "" }, { titleActions: "<b>Action</b>" }).get(heading).text()).toBe("Action");
+        });
+
         it("omits the badges and actions groups when the card has nothing to show in them", () => {
             const header = mountCard({
                 badges: [{ id: "hidden", label: "Hidden", title: "Hidden", visible: false }],

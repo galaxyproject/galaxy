@@ -429,6 +429,11 @@ const badgesElement = ref<HTMLElement | null>(null);
 const badgeListElement = ref<HTMLElement | null>(null);
 const indicatorsElement = ref<HTMLElement | null>(null);
 const actionsElement = ref<HTMLElement | null>(null);
+/** Whether the title heading has content; an empty heading would still be announced by screen readers */
+const hasTitle = computed(() =>
+    Boolean(props.title || props.titleIcon?.icon || props.canRenameTitle || props.canClearTitle),
+);
+
 const headerLayout = ref<GCardHeaderLayout>("inline");
 let headerFrame: number | undefined;
 
@@ -577,7 +582,12 @@ function onKeyDown(event: KeyboardEvent) {
                             :class="{ 'g-card-header-line': hasHeaderControls }">
                             <div :id="`g-card-${props.id}-header-title`">
                                 <slot name="title">
-                                    <Heading :id="getElementId(props.id, 'title')" bold inline :size="props.titleSize">
+                                    <Heading
+                                        v-if="hasTitle || $slots.titleActions"
+                                        :id="getElementId(props.id, 'title')"
+                                        bold
+                                        inline
+                                        :size="props.titleSize">
                                         <FontAwesomeIcon
                                             v-if="props.titleIcon?.icon"
                                             class="mr-1"
