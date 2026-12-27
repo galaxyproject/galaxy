@@ -5,7 +5,8 @@ than the input consumes, Galaxy runs the step once per matching coordinate and
 collects the results - the step is "mapped over" its inputs.
 ``MapOverPlanner.plan_map_over`` builds that plan for one step: the
 resulting ``MatchingCollections`` (called ``collection_info`` throughout the
-workflow run code) records how each input is sliced.
+workflow run code) records how each input is sliced. See
+``galaxy.model.dataset_collections.mapping_axes`` for how such a plan works.
 """
 
 from typing import TYPE_CHECKING

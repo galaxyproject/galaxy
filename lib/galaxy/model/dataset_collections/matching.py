@@ -1,34 +1,23 @@
-from collections import defaultdict
-from collections.abc import (
-    ItemsView,
-    Iterator,
-)
-from copy import copy
+from collections.abc import ItemsView
 from dataclasses import dataclass
-from itertools import repeat
-from typing import (
-    TYPE_CHECKING,
-    TypeAlias,
-)
+from typing import TYPE_CHECKING
 
 from galaxy import exceptions
+from .mapping_axes import (
+    InputBinding,
+    MappingAxis,
+    MappingPlan,
+)
 from .structure import (
     get_collection,
     get_structure,
-    Leaf,
-    leaf,
 )
 
 if TYPE_CHECKING:
-    from galaxy.model import (
-        DatasetCollection,
-        DatasetCollectionElement,
-    )
+    from galaxy.model import DatasetCollection
     from .structure import (
         BaseTree,
         CollectionLike,
-        Coordinate,
-        Structure,
     )
     from .type_description import (
         CollectionTypeDescription,
@@ -37,14 +26,6 @@ if TYPE_CHECKING:
     )
 
 CANNOT_MATCH_ERROR_MESSAGE = "Cannot match collection types."
-CANNOT_MATCH_WHEN_VALUES_ERROR_MESSAGE = (
-    "Cannot match the collections a step maps over to the 'when' values of the subworkflow it is in."
-)
-
-# The ``when`` value of each execution of a mapped step, in order. A single value applies to every execution.
-WhenValues: TypeAlias = list[bool | None]
-# One execution of a mapped step: the element taken from each input, and its ``when`` value.
-CollectionSlice: TypeAlias = tuple[dict[str, "DatasetCollectionElement"], bool | None]
 
 
 @dataclass
@@ -84,23 +65,21 @@ class CollectionsToMatch:
         return self.collections.items()
 
 
-class MatchingCollections:
-    """Structure holding the result of matching a list of collections
-    together. This class being different than the class above and being
-    created in the DatasetCollectionManager layer may seem like
-    overkill but I suspect in the future plugins will be subtypable for
-    instance so matching collections will need to make heavy use of the
-    dataset collection type registry managed by the dataset collections
-    service - hence the complexity now.
+class MatchingCollections(MappingPlan):
+    """The plan for mapping a tool or workflow step over the collections matched for its inputs.
+
+    ``bindings`` has every mapped input, but ``collections`` and ``subcollection_types`` only the linked ones.
+
+    This is a separate class from ``CollectionsToMatch``, created by the dataset collections service, so
+    matching can use the service's registry of collection types if types ever become pluggable.
     """
 
     def __init__(self) -> None:
+        super().__init__()
         self.linked_structure: BaseTree | None = None
-        self.unlinked_structures: list[BaseTree] = []
         self.collections: dict[str, CollectionLike] = {}
         self.subcollection_types: dict[str, CollectionTypeLike | None] = {}
         self.action_tuples: dict[str, list[tuple[str, int]]] = {}
-        self.when_values: WhenValues | None = None
 
     def __attempt_add_to_linked_match(
         self,
@@ -123,66 +102,14 @@ class MatchingCollections:
             self.collections[input_name] = hdca
             self.subcollection_types[input_name] = subcollection_type
 
-    def slice_collections(self) -> Iterator[CollectionSlice]:
-        """Yield the elements of each linked collection, and the ``when`` value, for every execution."""
-        linked_structure = self.linked_structure
-        assert linked_structure is not None
-        elements = linked_structure.walk_collections({k: get_collection(v) for k, v in self.collections.items()})
-        when_values = self.when_values or [None]
-        if len(when_values) == 1:
-            return zip(elements, repeat(when_values[0]))
-        return zip(elements, when_values, strict=True)
-
-    def with_when_values(self, when_values: WhenValues) -> "MatchingCollections":
-        """Copy these collections with other ``when`` values.
-
-        The steps of a mapped-over subworkflow share its collections, so one step must not set its
-        ``when`` values on them.
-        """
-        matching_collections = copy(self)
-        matching_collections.when_values = when_values
-        return matching_collections
-
-    def when_values_from(self, outer: "MatchingCollections") -> WhenValues | None:
-        """Take the ``when`` value of each execution from the subworkflow execution it belongs to.
-
-        ``self`` maps over a step of a subworkflow that is itself mapped over ``outer``. The step's
-        collections start with the levels of the outer ones and can have deeper levels, so the start of
-        an execution's coordinate says which outer execution it belongs to. If the subworkflow is mapped
-        over a list and the step over a list of lists, (1, 0) and (1, 2) belong to outer execution (1,).
-        """
-        if not outer.when_values:
-            return None
-        if len(set(outer.when_values)) == 1:
-            return outer.when_values[:1]
-
-        shared_rank = min(self.structure.rank, outer.structure.rank)
-        outer_values: dict[Coordinate, set[bool | None]] = defaultdict(set)
-        for coordinate, when_value in zip(outer.structure.walk_coordinates(), outer.when_values, strict=True):
-            outer_values[coordinate[:shared_rank]].add(when_value)
-
-        when_values: WhenValues = []
-        for coordinate in self.structure.walk_coordinates():
-            # A step that consumes some of the outer levels has several outer executions, which must agree.
-            candidates = outer_values.get(coordinate[:shared_rank], set())
-            if len(candidates) != 1:
-                raise exceptions.MessageException(CANNOT_MATCH_WHEN_VALUES_ERROR_MESSAGE)
-            when_values.extend(candidates)
-        return when_values
+    def _add_axis(self, structure: "BaseTree", inputs: dict[str, "CollectionLike"]) -> None:
+        axis_index = len(self.mapping_axes)
+        self.mapping_axes.append(MappingAxis(structure))
+        for input_name, collection in inputs.items():
+            self.bindings[input_name] = InputBinding(collection, axis_index)
 
     def subcollection_mapping_type(self, input_name: str) -> "CollectionTypeLike | None":
         return self.subcollection_types[input_name]
-
-    @property
-    def structure(self) -> "BaseTree":
-        """Cross product of all unlinked collection structures with the linked collection structure."""
-        effective_structure: Structure = leaf
-        for unlinked_structure in self.unlinked_structures:
-            effective_structure = effective_structure.multiply(unlinked_structure)
-        linked_structure = self.linked_structure
-        effective_structure = effective_structure.multiply(leaf if linked_structure is None else linked_structure)
-        assert not isinstance(effective_structure, Leaf), "MatchingCollections has no collections to map over"
-        return effective_structure
 
     def map_over_action_tuples(self, input_name: str) -> list[tuple[str, int]]:
         if input_name not in self.action_tuples:
@@ -225,6 +152,9 @@ class MatchingCollections:
                     collection_type_description,
                     leaf_subcollection_type=subcollection_type,
                 )
-                matching_collections.unlinked_structures.append(structure)
+                matching_collections._add_axis(structure, {input_key: hdca})
 
+        if matching_collections.linked_structure is not None:
+            # Innermost, so linked inputs vary fastest.
+            matching_collections._add_axis(matching_collections.linked_structure, matching_collections.collections)
         return matching_collections

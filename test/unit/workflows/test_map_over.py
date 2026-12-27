@@ -9,10 +9,10 @@ from galaxy import model
 from galaxy.exceptions import MessageException
 from galaxy.managers.context import ProvidesHistoryContext
 from galaxy.model import WorkflowStep
+from galaxy.model.dataset_collections.mapping_axes import WhenValues
 from galaxy.model.dataset_collections.matching import (
     CollectionsToMatch,
     MatchingCollections,
-    WhenValues,
 )
 from galaxy.model.dataset_collections.type_description import CollectionTypeDescriptionFactory
 from galaxy.util.bunch import Bunch

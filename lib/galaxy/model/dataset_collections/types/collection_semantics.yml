@@ -1291,6 +1291,49 @@
             framework_test: "collection_semantics_cat_sample_sheet_0"
         workflow_editor: "accepts sample_sheet -> sample_sheet connection"
 
+- doc: "## Mapping Axes"
+- doc: |
+    This section is for implementers. It describes how the backend turns the collections mapped
+    over a tool or workflow step into executions and implicit collections. The implementation is
+    ``MappingPlan`` in `lib/galaxy/model/dataset_collections/mapping_axes.py`.
+
+    ### Axes
+
+    A *mapping axis* is one independent dimension of a map-over. Linked inputs advance together, so
+    they all share one axis. An unlinked input is combined with every element of the others, so it
+    has an axis of its own. The executions are nested loops over the axes. Unlinked axes come first,
+    ordered by input name, and the linked axis is last, so it varies fastest.
+
+    | Inputs mapped over a dataset input | Axes | Executions | Implicit collections |
+    |---|---|---|---|
+    | linked `list` of 3 and `list` of 3 | 1 | 3 | `list` |
+    | unlinked `list` of 2, linked `list` of 3 | 2 | 6 | `list:list` |
+    | `list:paired` of 2 pairs | 1 | 4 | `list:paired` |
+
+    The last row has one axis because its levels are not independent: each pair has its own datasets.
+    The number of levels is the *rank* of the axis, 2 here. A *coordinate* on the axis has one index
+    per level, so `(1, 0)` is the first dataset of the second pair.
+
+    ### Implicit collections
+
+    An execution is identified by one coordinate per axis. Joined together, they are the position of
+    its outputs in the implicit collections, whose structure is every axis nested in the ones before
+    it. Outputs are placed by counting, so jobs have to be created in the order of those positions.
+    An axis without elements leaves no executions, and gives empty implicit collections.
+
+    ### Conditional steps
+
+    A conditional step evaluates its `when` expression once per execution, and skips the executions
+    where it is false. Skipped executions keep their place in the implicit collections.
+
+    If the step is a subworkflow, each step inside takes the value of the subworkflow execution it
+    belongs to. The start of a coordinate says which one that is. If a subworkflow is mapped over a
+    `list` and a step inside goes on to map over a `list:list` with the same outer elements, the
+    step's executions `(1, 0)` and `(1, 1)` both belong to subworkflow execution `(1)`.
+
+    A step that consumes a whole inner list belongs to several subworkflow executions at once. If
+    their `when` values differ, no single value is right for the step, and the workflow fails.
+
 - doc: "## Type Compatibility Algebra"
 - doc: |
     This section is for implementers. It describes the three operations that
