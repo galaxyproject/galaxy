@@ -31,3 +31,18 @@ def test_context_from_dict():
         assert context.wait_length(WAIT_TYPES.UX_RENDER) == WAIT_TYPES.UX_RENDER.default_length * 3
     finally:
         context.configured_driver.quit()
+
+
+def context_without_browser(monkeypatch, **urls) -> GalaxySeleniumContextImpl:
+    # Only the launch is stubbed, as in test_jupyter_init_from_config.
+    monkeypatch.setattr(driver_factory, "get_playwright_driver", lambda **kwds: Mock())
+    return GalaxySeleniumContextImpl({**CONFIG, **urls})
+
+
+def test_build_url_uses_the_browser_or_local_base(monkeypatch):
+    context = context_without_browser(
+        monkeypatch, local_galaxy_url="http://localhost:8080/", selenium_galaxy_url="http://galaxy:8080/"
+    )
+    assert context.build_url("workflows/list") == "http://galaxy:8080/workflows/list"
+    assert context.build_url("api/version", for_selenium=False) == "http://localhost:8080/api/version"
+    assert context.build_url("") == "http://galaxy:8080/"
