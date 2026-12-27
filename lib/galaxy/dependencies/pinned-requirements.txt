@@ -65,8 +65,7 @@ distro==1.9.0
 dnspython==2.9.2
 docopt==0.6.2
 docstring-parser==0.18.0
-docutils==0.22.4 ; python_full_version < '3.13'
-docutils==0.23.2 ; python_full_version >= '3.13'
+docutils==0.23.2
 dparse==0.6.4
 edam-ontology==1.25.3
 email-validator==2.4.0

@@ -204,7 +204,8 @@ languages:
 - [Markdown](https://myst-parser.readthedocs.io/en/latest/syntax/typography.html)
   (with MyST-Parser extensions).
 These source files are then built into HTML documentation with
-[Sphinx](https://www.sphinx-doc.org/) by running ``make docs`` and published on
+[Sphinx](https://www.sphinx-doc.org/) by running ``make docs`` (see
+[doc/README.md](doc/README.md) for instructions) and published on
 the [Galaxy Documentation website](https://docs.galaxyproject.org/).
 
 ## A Quick Note about Tools

@@ -97,11 +97,16 @@ export_requirements() {
 export_requirements "$this_directory/pinned-requirements.txt" --no-dev
 export_requirements "$requirements_dir/pinned-test-requirements.txt" --only-group=test
 export_requirements "$requirements_dir/dev-requirements.txt" --only-group=dev
+# The docs group requires a newer Python than the one CI sets in `UV_PYTHON`.
+(
+    export UV_PYTHON=3.13
+    export_requirements "$requirements_dir/pinned-docs-requirements.txt" --only-group=docs
+)
 export_requirements "$requirements_dir/pinned-typecheck-requirements.txt" --only-group=typecheck
 
 if [ "$mode" != check ]; then
     cp "$temp_dir/pinned-requirements.txt" "$this_directory/pinned-requirements.txt"
-    for file in pinned-test-requirements.txt dev-requirements.txt pinned-typecheck-requirements.txt; do
+    for file in pinned-test-requirements.txt dev-requirements.txt pinned-docs-requirements.txt pinned-typecheck-requirements.txt; do
         cp "$temp_dir/$file" "$requirements_dir/$file"
     done
 fi

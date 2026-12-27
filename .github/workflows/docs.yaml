@@ -34,7 +34,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python-version: ['3.11']
+        python-version: ['3.13']
     steps:
       - name: Get target branch name (push)
         if: github.event_name == 'push'
@@ -58,7 +58,7 @@ jobs:
         run: |
           uv venv .venv
           . .venv/bin/activate
-          uv pip install -r requirements.txt -r packages/app/src/galaxy/dependencies/dev-requirements.txt sphinxcontrib-simpleversioning
+          uv pip install -r requirements.txt -r packages/app/src/galaxy/dependencies/pinned-test-requirements.txt -r packages/app/src/galaxy/dependencies/pinned-docs-requirements.txt sphinxcontrib-simpleversioning
       - name: Add Google Analytics to doc/source/conf.py
         run: |
           sed -i -e "/html_theme_options = {/a\

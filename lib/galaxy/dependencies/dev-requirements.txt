@@ -4,14 +4,12 @@ aiocop==1.2.1
 aiohappyeyeballs==2.7.1
 aiohttp==3.14.5
 aiosignal==1.4.0
-alabaster==1.0.0
 annotated-types==0.8.0
 ase==3.30.0
 ast-serialize==0.13.1
 attrs==26.1.0
 axe-selenium-python==2.1.6 ; python_full_version < '3.12'
 axe-selenium-python==3.0.0 ; python_full_version >= '3.12'
-babel==2.19.0
 backports-tarfile==1.2.0 ; python_full_version < '3.12' and platform_machine != 'ppc64le' and platform_machine != 's390x'
 black==26.12.0
 boto3==1.43.117
@@ -38,8 +36,7 @@ darker==3.0.0
 darkgraylib==2.4.1
 decorator==5.3.2
 defusedxml==0.7.1
-docutils==0.22.4 ; python_full_version < '3.13'
-docutils==0.23.2 ; python_full_version >= '3.13'
+docutils==0.23.2
 dogpile-cache==1.5.0
 enum-tools==0.12.0
 execnet==2.1.2
@@ -68,7 +65,6 @@ html5rdf==1.2.1
 hvac==2.4.0
 id==1.6.1
 idna==3.22
-imagesize==2.0.1
 importlib-metadata==10.2.0 ; python_full_version < '3.12'
 iniconfig==2.3.1
 inquirerpy==0.3.4
@@ -93,7 +89,6 @@ markdown-it-py==4.4.0
 markdown-it-reporter==0.0.2
 markupsafe==3.0.4
 matplotlib==3.11.2
-mdit-py-plugins==0.8.0
 mdurl==0.1.2
 mirakuru==4.0.0
 mistune==3.4.0
@@ -102,7 +97,6 @@ msgpack==1.2.4
 multidict==7.3.0
 mypy==2.5.0
 mypy-extensions==1.2.0
-myst-parser==5.2.1
 nh3==0.3.8
 numpy==2.4.6 ; python_full_version < '3.12'
 numpy==2.5.5 ; python_full_version >= '3.12'
@@ -176,7 +170,6 @@ rich==14.3.4
 rich-argparse==1.8.0
 rich-click==1.9.9
 roc-validator==0.14.0
-roman-numerals==4.1.0
 rpds-py==2026.9.1 ; python_full_version < '3.12'
 rpds-py==2026.12.2 ; python_full_version >= '3.12'
 ruamel-yaml==0.19.1
@@ -190,20 +183,7 @@ selenium==4.55.0
 seletools==1.5.0
 six==1.17.0
 sniffio==1.3.1
-snowballstemmer==3.2.1
 sortedcontainers==2.4.0
-sphinx==9.0.4 ; python_full_version < '3.12'
-sphinx==9.1.1 ; python_full_version == '3.12.*'
-sphinx==9.2.0 ; python_full_version >= '3.13'
-sphinx-rtd-theme==3.1.1
-sphinxcontrib-applehelp==2.0.0
-sphinxcontrib-devhelp==2.0.0
-sphinxcontrib-htmlhelp==2.1.0
-sphinxcontrib-jquery==4.1
-sphinxcontrib-jsmath==2.0.0
-sphinxcontrib-mermaid==2.1.1
-sphinxcontrib-qthelp==2.0.0
-sphinxcontrib-serializinghtml==2.0.0
 statsd==4.0.1
 stevedore==5.10.0
 tabulate==0.10.0
