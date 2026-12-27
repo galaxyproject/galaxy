@@ -142,7 +142,9 @@ function onDismiss(event: Event) {
                         aria-valuemax="100" />
                 </div>
 
-                <div v-if="expanded" class="batch-uploads mt-2 pl-3">
+                <!-- Clicks on the files are not clicks on the batch, which would collapse it -->
+                <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -->
+                <div v-if="expanded" class="batch-uploads mt-2 pl-3" @click.stop>
                     <UploadFileRow v-for="file in batch.uploads" :key="file.id || file.name" :file="file" nested />
                 </div>
             </template>
@@ -164,6 +166,7 @@ function onDismiss(event: Event) {
 
 .batch-uploads {
     border-left: 2px solid $border-color;
+    cursor: auto;
 }
 
 .batch-error {
