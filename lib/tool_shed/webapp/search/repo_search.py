@@ -27,6 +27,10 @@ from galaxy import exceptions
 from galaxy.exceptions import ObjectNotFound
 from galaxy.util.search import parse_filters
 from tool_shed.context import ProvidesAppContext
+from tool_shed.webapp.search.multi_term import (
+    stream_multi_terms,
+    validate_search_term,
+)
 
 log = logging.getLogger(__name__)
 
@@ -106,6 +110,8 @@ class RepoSearch:
         lower_search_term = search_term.lower()
         allow_query, search_term_without_filters = self._parse_reserved_filters(lower_search_term)
         log.debug(f"term without filters: #{str(search_term_without_filters)}")
+        if search_term_without_filters:
+            validate_search_term(search_term_without_filters)
 
         whoosh_index_dir = trans.app.config.whoosh_index_dir
         index_exists = whoosh.index.exists_in(whoosh_index_dir)
@@ -146,7 +152,7 @@ class RepoSearch:
                     user_query = Every("name")
                     sortedby = "name"
                 else:
-                    user_query = parser.parse(f"*{search_term_without_filters}*")
+                    user_query = stream_multi_terms(parser.parse(f"*{search_term_without_filters}*"))
                     sortedby = ""
                 try:
                     hits = searcher.search_page(
