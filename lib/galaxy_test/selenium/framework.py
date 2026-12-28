@@ -19,6 +19,7 @@ from typing import (
     TYPE_CHECKING,
 )
 
+import pytest
 import requests
 import yaml
 from requests.models import Response
@@ -55,7 +56,7 @@ from galaxy.util import (
     classproperty,
     DEFAULT_SOCKET_TIMEOUT,
 )
-from galaxy.util.unittest_utils import skip_if_github_down
+from galaxy.util.unittest_utils.mock_http_server import MockHttpServer
 from galaxy.util.wait import TimeoutAssertionError
 from galaxy_test.base import populators
 from galaxy_test.base.api import (
@@ -426,6 +427,13 @@ class TestWithSeleniumMixin(GalaxyTestSeleniumContext, UsesApiTestCaseMixin, Use
     # boolean used to skip axe testing, might be useful to speed up
     # tests or may be required if you have no external internet access
     axe_skip = GALAXY_TEST_SKIP_AXE
+
+    mock_http_server: MockHttpServer
+
+    @pytest.fixture(autouse=True)
+    def _attach_mock_http_server(self, mock_http_server: MockHttpServer) -> None:
+        """Expose the session mock HTTP server to every Selenium test as ``self.mock_http_server``."""
+        self.mock_http_server = mock_http_server
 
     def assert_baseline_accessibility(self):
         axe_results = self.axe_eval()
@@ -1350,16 +1358,30 @@ EXAMPLE_WORKFLOW_URL_1 = (
 
 
 class UsesWorkflowAssertions(NavigatesGalaxyMixin):
+    # Attached by TestWithSeleniumMixin._attach_mock_http_server.
+    mock_http_server: MockHttpServer
+    _example_workflow_url: Optional[str] = None
+
     @retry_assertion_during_transitions
     def _assert_showing_n_workflows(self, n):
         if (actual_count := len(self.workflow_card_elements())) != n:
             message = f"Expected {n} workflows to be displayed, based on DOM found {actual_count} workflow rows."
             raise AssertionError(message)
 
-    @skip_if_github_down
-    def _workflow_import_from_url(self, url=EXAMPLE_WORKFLOW_URL_1):
+    @property
+    def example_workflow_url(self) -> str:
+        """URL the workflow import tests import from, served locally unless targeting a remote Galaxy."""
+        if self._example_workflow_url is None:
+            self._example_workflow_url = self.mock_http_server.get_url(
+                remote_url=EXAMPLE_WORKFLOW_URL_1,
+                file_path="lib/galaxy_test/base/data/test_workflow_1.ga",
+                content_type="application/json",
+            )
+        return self._example_workflow_url
+
+    def _workflow_import_from_url(self, url: Optional[str] = None):
         self.workflow_index_click_import()
-        self.workflow_import_submit_url(url)
+        self.workflow_import_submit_url(url or self.example_workflow_url)
 
     @retry_assertion_during_transitions
     def assert_wf_annotation_is(self, expected_annotation):
