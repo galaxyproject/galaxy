@@ -81,7 +81,7 @@
                         v-if="popoverShow"
                         :step-id="id"
                         :datatypes-mapper="datatypesMapper"
-                        @onCreate="onCreate" />
+                        @on-create="onCreate" />
                 </div>
             </GPopover>
             <i :class="iconClass" />
@@ -138,7 +138,7 @@
                 :parent-node="elHtml ?? undefined"
                 :readonly="readonly"
                 :connect-by-tap="connectByTap"
-                @onChange="onChange" />
+                @on-change="onChange" />
             <div v-if="!isInvocation && showRule" class="rule" />
             <NodeInvocationText v-if="isInvocation || isPopulatedInput" :invocation-step="invocationStep" />
             <NodeOutput
@@ -159,9 +159,9 @@
                 :parent-node="elHtml"
                 :readonly="readonly"
                 :connect-by-tap="connectByTap"
-                @onDragConnector="onDragConnector"
-                @stopDragging="onStopDragging"
-                @onChange="onChange" />
+                @on-drag-connector="onDragConnector"
+                @stop-dragging="onStopDragging"
+                @on-change="onChange" />
         </div>
     </DraggableWrapper>
 </template>
@@ -169,7 +169,7 @@
 <script setup lang="ts">
 import { faCodeBranch, faKey } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
-import type { UseElementBoundingReturn, UseScrollReturn, VueInstance } from "@vueuse/core";
+import { type UseElementBoundingReturn, useEventListener, type UseScrollReturn, type VueInstance } from "@vueuse/core";
 import type { PropType, Ref } from "vue";
 import { computed, reactive, ref } from "vue";
 
@@ -379,6 +379,17 @@ let lastPosition: XYPosition | null = null;
 
 const inspectorStore = useWorkflowNodeInspectorStore();
 
+// A pinch that starts on the step ends its drag, so the distance it moved does not tell it from a click.
+let pinched = false;
+useEventListener(
+    window,
+    "pointerdown",
+    (e: PointerEvent) => {
+        pinched = e.isPrimary === false;
+    },
+    { capture: true },
+);
+
 function onPointerDown() {
     mouseDownTime = Date.now();
 }
@@ -394,7 +405,7 @@ function onPointerUp(e: PointerEvent) {
     const mouseUpTime = Date.now();
     const clickTime = mouseUpTime - mouseDownTime;
 
-    if (clickTime <= singleClickTimeout && movementDistance <= mouseMovementThreshold) {
+    if (!pinched && clickTime <= singleClickTimeout && movementDistance <= mouseMovementThreshold) {
         makeActive();
     }
 

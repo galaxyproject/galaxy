@@ -17,6 +17,8 @@ export function useDraggable(target, options = {}) {
     const cleanUpPointerMove = ref();
     const cleanUpDragMove = ref();
     let nativeDrag = false;
+    /** The pointer that drags. Events of a native drag have no pointer. */
+    let dragPointerId;
 
     const filterEvent = (e) => {
         if (options.pointerTypes) {
@@ -34,8 +36,14 @@ export function useDraggable(target, options = {}) {
         }
     };
 
+    const isOtherPointer = (e) => !nativeDrag && e.pointerId !== dragPointerId;
+
     const start = (e) => {
         if (!filterEvent(e)) {
+            return;
+        }
+        // a second finger makes the touch a gesture, not another drag
+        if (e.isPrimary === false) {
             return;
         }
         if (resolveUnref(options.exact) && e.target !== resolveUnref(target)) {
@@ -51,6 +59,7 @@ export function useDraggable(target, options = {}) {
             return;
         }
         pressedDelta.value = pos;
+        dragPointerId = e.pointerId;
         // define move inline because the event lister scope never receives updates to the initial pressedDelta value
         // (interestingly not a problem if using move directly)
         const move = (e) => {
@@ -68,6 +77,10 @@ export function useDraggable(target, options = {}) {
             handleEvent(e);
         };
         function throttleMove(e) {
+            // checked here, because a throttled event replaces the one that waits for the next frame
+            if (e.type === "pointermove" && isOtherPointer(e)) {
+                return;
+            }
             return throttledWrite(() => move(e));
         }
 
@@ -82,19 +95,29 @@ export function useDraggable(target, options = {}) {
         );
         handleEvent(e);
     };
+    const stop = (e) => {
+        pressedDelta.value = undefined;
+        nativeDrag = false;
+        options.onEnd?.(position.value, e);
+        cleanUpPointerMove.value && cleanUpPointerMove.value();
+        cleanUpDragMove.value && cleanUpDragMove.value();
+    };
     const end = (e) => {
         if (!filterEvent(e)) {
             return;
         }
-        if (!pressedDelta.value) {
+        if (!pressedDelta.value || isOtherPointer(e)) {
             return;
         }
-        pressedDelta.value = undefined;
-        nativeDrag = false;
-        options.onEnd?.(position.value, e);
+        stop(e);
         handleEvent(e);
-        cleanUpPointerMove.value && cleanUpPointerMove.value();
-        cleanUpDragMove.value && cleanUpDragMove.value();
+    };
+
+    // Two fingers pinch: the drag ends where it is, and the event stays with whoever takes the gesture.
+    const endForGesture = (e) => {
+        if (pressedDelta.value && e.isPrimary === false) {
+            stop(e);
+        }
     };
 
     // The browser cancels a pointer it takes over, a touch it scrolls with for example, and no
@@ -113,6 +136,8 @@ export function useDraggable(target, options = {}) {
         useEventListener(draggingElement, "dragend", end, useCapture);
         useEventListener(draggingElement, "pointerup", end, useCapture);
         useEventListener(draggingElement, "pointercancel", cancel, useCapture);
+        // captured, because the element under the second finger may keep the event to itself
+        useEventListener(window, "pointerdown", endForGesture, true);
     }
 
     return {

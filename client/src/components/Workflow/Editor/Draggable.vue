@@ -207,12 +207,13 @@ const onEnd = (_position: Position, event: DragEvent) => {
 
 const maybeDraggable = computed(() => (props.disabled ? null : draggable.value));
 
-// A touch also sends touch events, which the canvas pans and zooms by. This one moves the element.
+// A touch also sends touch events, which the canvas pans and zooms by. One finger moves the element
+// instead. A second finger makes it a pinch, which the canvas has to see to zoom by.
 useEventListener(
     maybeDraggable,
     "touchstart",
     (event: TouchEvent) => {
-        if (props.stopPropagation) {
+        if (props.stopPropagation && event.touches.length < 2) {
             event.stopPropagation();
         }
     },

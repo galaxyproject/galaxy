@@ -17,6 +17,21 @@ function pointer(type: string, clientX = 0, clientY = 0) {
     return new MouseEvent(type, { bubbles: true, cancelable: true, clientX, clientY });
 }
 
+function touchPointer(type: string, pointerId: number, clientX: number) {
+    return new PointerEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        pointerType: "touch",
+        pointerId,
+        isPrimary: pointerId === 1,
+        clientX,
+    });
+}
+
+function touchStart(fingers: number) {
+    return Object.assign(new Event("touchstart", { bubbles: true }), { touches: Array(fingers).fill({}) });
+}
+
 function nextFrame() {
     return new Promise((resolve) => requestAnimationFrame(resolve));
 }
@@ -111,14 +126,59 @@ describe("Draggable", () => {
         wrapper.unmount();
     });
 
-    it("keeps a touch on it from panning the canvas", async () => {
+    it("follows only the finger that drags it", async () => {
+        const wrapper = await mountDraggable();
+
+        wrapper.element.dispatchEvent(touchPointer("pointerdown", 1, 10));
+        window.dispatchEvent(touchPointer("pointermove", 1, 60));
+        window.dispatchEvent(touchPointer("pointermove", 2, 300));
+        await nextFrame();
+        await nextFrame();
+        window.dispatchEvent(touchPointer("pointerup", 2, 300));
+
+        expect(wrapper.emitted("move")).toHaveLength(1);
+        expect(wrapper.emitted("move")![0]![0]).toMatchObject({ unscaled: { x: 50 } });
+        expect(wrapper.emitted("stop")).toBeUndefined();
+
+        window.dispatchEvent(touchPointer("pointerup", 1, 60));
+        expect(wrapper.emitted("stop")).toHaveLength(1);
+        wrapper.unmount();
+    });
+
+    it("gives way to a pinch when a second finger touches the screen", async () => {
+        const wrapper = await mountDraggable({ dragData });
+        document.elementFromPoint = vi.fn(() => document.body);
+
+        wrapper.element.dispatchEvent(touchPointer("pointerdown", 1, 10));
+        window.dispatchEvent(touchPointer("pointermove", 1, 60));
+        await nextFrame();
+        await nextFrame();
+        const moves = wrapper.emitted("move")!.length;
+
+        // the second finger lands on the element as well, and does not start a drag of its own
+        wrapper.element.dispatchEvent(touchPointer("pointerdown", 2, 300));
+        expect(wrapper.emitted("stop")).toHaveLength(1);
+        window.dispatchEvent(touchPointer("pointermove", 1, 20));
+        window.dispatchEvent(touchPointer("pointermove", 2, 400));
+        await nextFrame();
+        await nextFrame();
+
+        expect(wrapper.emitted("move")).toHaveLength(moves);
+        expect(wrapper.emitted("start")).toHaveLength(1);
+        expect(document.elementFromPoint).not.toHaveBeenCalled();
+        wrapper.unmount();
+    });
+
+    it("keeps a touch on it from panning the canvas, but not a pinch from zooming it", async () => {
         const wrapper = await mountDraggable();
         const onCanvasTouch = vi.fn();
         document.body.addEventListener("touchstart", onCanvasTouch);
 
-        wrapper.element.dispatchEvent(new Event("touchstart", { bubbles: true }));
-
+        wrapper.element.dispatchEvent(touchStart(1));
         expect(onCanvasTouch).not.toHaveBeenCalled();
+
+        wrapper.element.dispatchEvent(touchStart(2));
+        expect(onCanvasTouch).toHaveBeenCalledTimes(1);
         document.body.removeEventListener("touchstart", onCanvasTouch);
         wrapper.unmount();
     });
