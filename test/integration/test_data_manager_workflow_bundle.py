@@ -50,9 +50,9 @@ inputs:
   id:
     optional: false
     type: string
-  url:
+  fasta:
     optional: false
-    type: string
+    type: data
 steps:
   fasta_index:
     tool_id: toolshed.g2.bx.psu.edu/repos/devteam/data_manager_fetch_genome_dbkeys_all_fasta/data_manager_fetch_genome_all_fasta_dbkey/0.0.4
@@ -61,7 +61,7 @@ steps:
       dbkey_source:
         dbkey_source_selector: new
       reference_source:
-        reference_source_selector: url
+        reference_source_selector: history
       sorting:
         sort_selector: as_is
       __data_manager_mode: bundle
@@ -70,8 +70,8 @@ steps:
         source: dbkey
       dbkey_source|dbkey_name:
         source: display name
-      reference_source|user_url:
-        source: url
+      reference_source|input_fasta:
+        source: fasta
       sequence_id:
         source: id
       sequence_name:
@@ -98,9 +98,10 @@ test_data:
     name:
         value: workflow bundle
         type: raw
-    url:
-        value: https://raw.githubusercontent.com/galaxyproject/galaxy/dev/test-data/1.fasta
-        type: raw
+    fasta:
+        value: 1.fasta
+        type: File
+        file_type: fasta
 """,
                 history_id=history_id,
                 wait=True,
