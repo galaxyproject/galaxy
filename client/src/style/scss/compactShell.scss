@@ -101,7 +101,10 @@
         }
     }
 
-    .flex-panel {
+    // Only the panels of the shell: one inside the center panel, such as the toolbox of the Markdown
+    // editor, is laid out by the component it belongs to.
+    > .flex-panel,
+    .activity-bar-container > .flex-panel {
         position: absolute;
         top: 0;
         left: var(--compact-shell-inset-left);
@@ -119,7 +122,7 @@
     }
 
     // A closed panel leaves no handle behind: the activity bar opens it instead.
-    .flex-panel-closed {
+    > .flex-panel-closed {
         display: none;
     }
 }

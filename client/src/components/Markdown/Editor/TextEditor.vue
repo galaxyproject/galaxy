@@ -177,15 +177,19 @@ function onDrop(_evt: DragEvent) {
         position: relative;
         flex-direction: column;
 
-        :deep(.flex-panel) {
+        :deep(.flex-panel.left) {
             position: absolute;
             inset: 0;
-            // the shell keeps its own panels above its bottom bar; this one is inside the center panel
-            bottom: 0 !important;
             z-index: 10;
             width: auto;
             border-style: none;
             background: var(--body-bg, white);
+
+            &::after,
+            .drag-handle,
+            .collapse-button {
+                display: none;
+            }
         }
 
         :deep(.flex-panel-closed) {
