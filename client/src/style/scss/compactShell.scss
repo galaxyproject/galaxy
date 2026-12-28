@@ -72,11 +72,6 @@
 
             .nav {
                 flex-direction: row !important;
-
-                // the draggable list of activities
-                > div {
-                    display: flex;
-                }
             }
 
             .activity-item {
