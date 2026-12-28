@@ -1,0 +1,26 @@
+<?xml version="1.0"?>
+<!--
+    An asynchronous data source: the remote application answers the submission with "OK" and later
+    calls GALAXY_URL back with the STATUS of the data and the URL to fetch it from.
+-->
+<tool name="test_data_source_async" id="test_data_source_async" tool_type="data_source_async" version="1.0.0" profile="20.09">
+    <command><![CDATA[
+python '$__tool_directory__/data_source.py' '$output' $__app__.config.output_size_limit
+    ]]></command>
+    <inputs action="http://localhost/data_source" check_values="false" method="get">
+        <display>go to the test data source $GALAXY_URL</display>
+    </inputs>
+    <request_param_translation>
+        <request_param galaxy_name="URL_method" remote_name="URL_method" missing="get" />
+        <request_param galaxy_name="URL" remote_name="URL" missing="" />
+        <request_param galaxy_name="dbkey" remote_name="db" missing="?" />
+        <request_param galaxy_name="name" remote_name="name" missing="Asynchronous Data Source Data" />
+        <request_param galaxy_name="info" remote_name="info" missing="" />
+        <request_param galaxy_name="data_type" remote_name="data_type" missing="txt" />
+    </request_param_translation>
+    <uihints minwidth="800"/>
+    <outputs>
+        <data name="output" format="txt" />
+    </outputs>
+    <options sanitize="False" refresh="True"/>
+</tool>
