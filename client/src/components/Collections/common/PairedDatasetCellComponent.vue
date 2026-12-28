@@ -8,11 +8,14 @@ import { usePairingDatasetTargetsStore } from "@/stores/collectionBuilderItemsSt
 
 import { showHid } from "./useCollectionCreator";
 
+import GButton from "@/components/BaseComponents/GButton.vue";
+
 type StoreType = ReturnType<typeof usePairingDatasetTargetsStore>;
 
 export default defineComponent({
     components: {
         FontAwesomeIcon,
+        GButton,
     },
     props: {
         // ag-grid-vue3 mounts cell renderers with their params as this prop
@@ -98,18 +101,40 @@ export default defineComponent({
 <template>
     <div>
         <div v-if="isPaired" class="paired-datasets-cell">
-            <FontAwesomeIcon size="2x" :icon="faUndo" class="paired-action-icon" @click="onSwap" />
-            <FontAwesomeIcon size="2x" :icon="faUnlink" class="paired-action-icon" @click="onUnpair" />
+            <GButton
+                class="paired-action-button"
+                transparent
+                icon-only
+                inline
+                size="small"
+                title="Swap forward and reverse"
+                @click="onSwap">
+                <FontAwesomeIcon size="2x" :icon="faUndo" class="paired-action-icon" />
+            </GButton>
+            <GButton
+                class="paired-action-button"
+                transparent
+                icon-only
+                inline
+                size="small"
+                title="Unpair"
+                @click="onUnpair">
+                <FontAwesomeIcon size="2x" :icon="faUnlink" class="paired-action-icon" />
+            </GButton>
             <div class="text-container">
                 <span>
                     <span class="direction">FORWARD</span>
                     <span v-if="showHid" class="dataset-hid">{{ params.value.forward.hid }}: </span>
-                    <span class="dataset-name">{{ params.value.forward.name }}</span>
+                    <span class="dataset-name" data-description="forward dataset name">{{
+                        params.value.forward.name
+                    }}</span>
                 </span>
                 <span>
                     <span class="direction">REVERSE</span>
                     <span v-if="showHid" class="dataset-hid">{{ params.value.reverse.hid }}: </span>
-                    <span class="dataset-name">{{ params.value.reverse.name }}</span>
+                    <span class="dataset-name" data-description="reverse dataset name">{{
+                        params.value.reverse.name
+                    }}</span>
                 </span>
             </div>
         </div>
@@ -160,6 +185,15 @@ export default defineComponent({
 
 .paired-datasets-cell .paired-action-icon {
     margin-right: 10px;
+}
+
+/* The button's padding and border already add 6px around the icon. */
+.paired-datasets-cell .paired-action-button {
+    margin-right: 4px;
+
+    .paired-action-icon {
+        margin-right: 0;
+    }
 }
 
 .paired-datasets-cell .direction {
