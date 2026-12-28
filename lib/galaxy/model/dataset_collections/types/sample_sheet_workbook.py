@@ -1,5 +1,6 @@
 from collections.abc import Callable
 from dataclasses import dataclass
+from math import isfinite
 from typing import (
     Any,
     cast,
@@ -279,7 +280,8 @@ def _typed_column_value(
     text file, a number stored as text in an Excel file, and a 1 or 0 in a
     ``boolean`` column of an Excel file. Text that is not of the column's type,
     such as a date or a boolean in a number column, is returned as text so
-    validation can report it.
+    validation can report it. So is ``NaN`` or an infinite number, which JSON
+    would turn into ``null``.
     """
     column_type = column_definition.type
     if column_type == "int" and isinstance(value, float) and value.is_integer():
@@ -294,7 +296,8 @@ def _typed_column_value(
         if column_type == "int":
             return int(text or "")
         elif column_type == "float":
-            return float(text or "")
+            number = float(text or "")
+            return number if isfinite(number) else text
         else:
             return boolean_from_text(text or "", column_definition.optional)
     except ValueError:

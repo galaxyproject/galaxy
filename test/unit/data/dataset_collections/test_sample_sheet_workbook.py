@@ -615,6 +615,23 @@ def test_parse_xlsx_boolean_in_number_columns_is_left_as_text_for_validation():
     assert row["control"] is True
 
 
+@pytest.mark.parametrize("cell", ["NaN", "inf", "-Infinity", "1e999"])
+@pytest.mark.parametrize("optional", [True, False])
+@pytest.mark.parametrize("as_text_file", [True, False])
+def test_parse_non_finite_number_text_is_left_for_validation(cell, optional, as_text_file):
+    rows = [["URI", "Element identifier", "ratio"], ["https://example.org/a.fastq.gz", "s1", cell]]
+    if as_text_file:
+        content = base64.b64encode("\n".join("\t".join(row) for row in rows).encode("utf-8")).decode("utf-8")
+    else:
+        content = _typed_cells_workbook_base64(rows)
+    payload = ParseWorkbook(
+        collection_type="sample_sheet",
+        column_definitions=[{"name": "ratio", "type": "float", "optional": optional}],
+        content=content,
+    )
+    assert parse_workbook(payload).rows[0]["ratio"] == cell
+
+
 def test_parse_tsv_unrecognized_boolean_text_is_false():
     tsv = "URI\tElement identifier\treplicate\tcondition\tratio\tcontrol\nhttps://example.org/a.fastq.gz\ts1\t3\tx\t2.5\tbadbool\n"
     payload = ParseWorkbook(
