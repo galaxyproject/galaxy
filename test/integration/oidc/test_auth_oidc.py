@@ -527,6 +527,26 @@ class TestGalaxyOIDCLoginIntegration(AbstractTestCases.BaseKeycloakIntegrationTe
         assert "access_token_decoded" in extra_data
         assert "realm_access" in extra_data["access_token_decoded"]
 
+    def test_oidc_refreshes_expiring_token(self):
+        session, _ = self._login_via_keycloak("rincewind_test", KEYCLOAK_TEST_PASSWORD)
+        sa_session = self._app.model.session
+        user = sa_session.query(model.User).filter_by(email="rincewind@galaxy.org").one()
+        association = sa_session.query(model.UserAuthnzToken).filter_by(user_id=user.id, provider="keycloak").one()
+        # The keycloak backend stores no token lifetime; without one Galaxy never refreshes.
+        old_extra_data = {**(association.extra_data or {}), "auth_time": int(time.time()) - 60, "expires": 6}
+        association.extra_data = old_extra_data
+        sa_session.commit()
+
+        # Only legacy (WSGI) requests refresh tokens, FastAPI routes don't.
+        self._assert_status_code_is(session.get(f"{self.url}login/start"), 200)
+
+        sa_session.refresh(association)
+        new_extra_data = association.extra_data
+        assert new_extra_data is not None
+        assert new_extra_data["access_token"]
+        assert new_extra_data["access_token"] != old_extra_data["access_token"]
+        assert new_extra_data["auth_time"] > old_extra_data["auth_time"]
+
     def test_oidc_login_account_linkup(self):
         # pre-create a user account manually
         sa_session = self._app.model.session
