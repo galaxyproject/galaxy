@@ -126,6 +126,9 @@ const actions = {
 
 const { success } = useToast();
 
+/** Counts the user's changes of the accessible and published switches. */
+let switchChanges = 0;
+
 async function setSharing(
     action: (typeof actions)[keyof typeof actions],
     userId?: string | string[],
@@ -142,6 +145,7 @@ async function setSharing(
         user_ids: userIds,
         share_option: shareOption ? shareOption : undefined,
     };
+    const switchChangesWhenSent = switchChanges;
 
     try {
         const response = await axios.put(
@@ -151,7 +155,13 @@ async function setSharing(
 
         errors.value = [];
         const userIdsSaved = userIds && !permissionsChangeRequired(response.data) && response.data.errors.length === 0;
-        assignItem(response.data, userIdsSaved ?? false);
+        const newItem = response.data;
+        if (switchChanges !== switchChangesWhenSent) {
+            // The user changed a switch after this request was sent, so its response does not know about that.
+            newItem.importable = item.value.importable;
+            newItem.published = item.value.published;
+        }
+        assignItem(newItem, userIdsSaved ?? false);
 
         if (!permissionsChangeRequired(response.data)) {
             success("Sharing preferences saved");
@@ -179,6 +189,7 @@ async function assignItem(newItem: AnyShareableItemWithStatus, overwriteCandidat
 }
 
 function onImportable(importable: boolean) {
+    switchChanges++;
     if (importable) {
         setSharing(actions.enableLinkAccess);
     } else {
@@ -187,6 +198,7 @@ function onImportable(importable: boolean) {
     }
 }
 function onPublish(published: boolean) {
+    switchChanges++;
     if (published) {
         item.value.importable = true;
         setSharing(actions.publish);
