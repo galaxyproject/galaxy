@@ -91,7 +91,7 @@ onMounted(async () => {
 </script>
 
 <template>
-    <div class="dataset-attributes" aria-labelledby="dataset-attributes-heading">
+    <div class="dataset-attributes p-1" aria-labelledby="dataset-attributes-heading">
         <Heading id="dataset-attributes-heading" h1 separator inline size="md">
             {{ localize("Edit Dataset Attributes") }}
         </Heading>

@@ -510,7 +510,7 @@ defineExpose({
     border-right: $border-default;
 }
 
-.activity-bar::-webkit-scrollbar {
+.vertical-overflow::-webkit-scrollbar {
     display: none;
 }
 
@@ -548,5 +548,6 @@ defineExpose({
 .vertical-overflow {
     overflow-y: auto;
     overflow-x: hidden;
+    scrollbar-width: none;
 }
 </style>
