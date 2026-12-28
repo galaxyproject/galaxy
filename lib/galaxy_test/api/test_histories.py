@@ -661,6 +661,13 @@ class TestHistoriesApi(ApiTestCase, BaseHistories):
         cleared = self._post("histories", data=dict(name="Cleared", history_id=history_id, annotation=""), json=True)
         assert self._show(cleared.json()["id"])["annotation"] is None
         assert self._show(history_id)["annotation"] == "Original"
+        name = f"Refused_{uuid4()}"
+        refused = self._post(
+            "histories", data=dict(name=name, history_id=history_id, annotation="Liver\x00"), json=True
+        )
+        self._assert_status_code_is(refused, 400)
+        # A refused annotation leaves no copy behind.
+        assert name not in [history["name"] for history in self._get("histories").json()]
 
     def test_create_tag(self):
         post_data = dict(name="TestHistoryForTag")
