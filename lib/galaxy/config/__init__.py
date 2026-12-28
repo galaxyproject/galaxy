@@ -43,7 +43,10 @@ from galaxy.util.config_parsers import parse_allowlist_ips
 from galaxy.util.custom_logging import LOGLV_TRACE
 from galaxy.util.dynamic import HasDynamicProperties
 from galaxy.util.facts import get_facts
-from galaxy.util.hash_util import HashFunctionNameEnum
+from galaxy.util.hash_util import (
+    HashFunctionNameEnum,
+    hmac_new,
+)
 from galaxy.util.properties import (
     read_properties_from_file,
     running_from_source,
@@ -905,7 +908,8 @@ class GalaxyAppConfiguration(BaseAppConfiguration, CommonConfigurationMixin):
             self.hours_between_check = 12
         self.update_integrated_tool_panel = kwargs.get("update_integrated_tool_panel", True)
         self.galaxy_data_manager_data_path = self.galaxy_data_manager_data_path or self.tool_data_path
-        self.tool_secret = kwargs.get("tool_secret", "")
+        # Signs the secrets given to asynchronous data sources. Unless set, it is derived from id_secret.
+        self.tool_secret = kwargs.get("tool_secret") or hmac_new(self.id_secret, "tool_secret")
         if self.calculate_dataset_hash not in ("always", "upload", "never"):
             raise ConfigurationError(
                 f"Unrecognized value for calculate_dataset_hash option: {self.calculate_dataset_hash}"
