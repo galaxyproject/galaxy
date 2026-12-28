@@ -3,6 +3,9 @@
 import io
 import tarfile
 import zipfile
+from urllib.parse import urljoin
+
+import requests
 
 from galaxy_test.base.populators import DatasetPopulator
 from galaxy_test.driver import integration_util
@@ -78,6 +81,96 @@ class TestExportDatasetAccessIntegration(integration_util.IntegrationTestCase):
         assert UNREADABLE in archive
         assert UNREADABLE_ELEMENT in archive
 
+    def test_job_based_export_is_kept_from_users_who_cannot_read_every_dataset(self):
+        history_id, _ = self._published_history_with_unreadable_dataset()
+        assert UNREADABLE in self._job_export(history_id)
+        (owner_export_url,) = self._job_export_urls(history_id)
+        for requester in ({"email": OTHER_USER}, {"anon": True}):
+            with self._different_user(**requester):
+                self._assert_status_code_is(self._get(owner_export_url), 404)
+                self._assert_status_code_is(self._get(f"histories/{history_id}/exports/latest"), 404)
+                assert self._job_export_urls(history_id) == []
+                # Asking for an export starts one for the requester instead of handing out the owner's.
+                archive = self._job_export(history_id)
+                assert READABLE in archive
+                assert UNREADABLE not in archive
+                (own_export_url,) = self._job_export_urls(history_id)
+                assert own_export_url != owner_export_url
+                latest = self._get(f"histories/{history_id}/exports/latest")
+                self._assert_status_code_is(latest, 200)
+                assert UNREADABLE not in _tar_text(latest.content)
+        assert self._job_export_urls(history_id) == [owner_export_url]
+        latest = self._get(f"histories/{history_id}/exports/latest")
+        self._assert_status_code_is(latest, 200)
+        assert UNREADABLE in _tar_text(latest.content)
+        # An admin gets the owner's export, not the ones that leave datasets out.
+        admin_exports = self._get(f"histories/{history_id}/exports", admin=True)
+        admin_exports.raise_for_status()
+        assert [export["download_url"] for export in admin_exports.json()] == [owner_export_url]
+
+    def test_task_based_export_is_kept_from_users_who_cannot_read_every_dataset(self):
+        history_id, _ = self._published_history_with_unreadable_dataset()
+        assert UNREADABLE in self._download_store(f"histories/{history_id}/prepare_store_download")
+        (owner_export,) = self.dataset_populator.get_history_export_tasks(history_id)
+        # The record is enough to download the archive.
+        owner_storage_request_id = owner_export["export_metadata"]["request_data"]["payload"][
+            "short_term_storage_request_id"
+        ]
+        assert UNREADABLE in _tar_text(self._download_storage(owner_storage_request_id))
+        with self._different_user(OTHER_USER):
+            assert self.dataset_populator.get_history_export_tasks(history_id) == []
+            archive = self._download_store(f"histories/{history_id}/prepare_store_download")
+            assert READABLE in archive
+            assert UNREADABLE not in archive
+            (own_export,) = self.dataset_populator.get_history_export_tasks(history_id)
+            assert own_export["id"] != owner_export["id"]
+        with self._different_user(anon=True):
+            assert self.dataset_populator.get_history_export_tasks(history_id) == []
+        assert [export["id"] for export in self.dataset_populator.get_history_export_tasks(history_id)] == [
+            owner_export["id"]
+        ]
+
+    def test_export_made_before_an_unreadable_dataset_was_purged_is_kept_from_other_users(self):
+        history_id, unreadable_id = self._published_history_with_unreadable_dataset()
+        assert UNREADABLE in self._job_export(history_id)
+        (owner_export_url,) = self._job_export_urls(history_id)
+        self.dataset_populator.delete_dataset(history_id, unreadable_id, purge=True, wait_for_purge=True)
+        with self._different_user(OTHER_USER):
+            self._assert_status_code_is(self._get(owner_export_url), 404)
+            assert self._job_export_urls(history_id) == []
+        # An export made after the purge holds nothing other users may not read.
+        assert UNREADABLE not in self._job_export(history_id)
+        new_export_url, old_export_url = self._job_export_urls(history_id)
+        assert old_export_url == owner_export_url
+        with self._different_user(OTHER_USER):
+            assert self._job_export_urls(history_id) == [new_export_url]
+
+    def test_exports_are_shared_between_users_who_can_read_every_dataset(self):
+        history_id = self.dataset_populator.new_history()
+        self.dataset_populator.new_dataset(history_id, content=f"{READABLE}\n", wait=True)
+        self.dataset_populator.make_public(history_id)
+        self._download_store(f"histories/{history_id}/prepare_store_download")
+        owner_task_export_ids = [export["id"] for export in self.dataset_populator.get_history_export_tasks(history_id)]
+        assert len(owner_task_export_ids) == 1
+        assert READABLE in self._job_export(history_id)
+        (owner_export_url,) = self._job_export_urls(history_id)
+        for requester in ({"email": OTHER_USER}, {"anon": True}):
+            with self._different_user(**requester):
+                assert self._job_export_urls(history_id) == [owner_export_url]
+                latest = self._get(f"histories/{history_id}/exports/latest")
+                self._assert_status_code_is(latest, 200)
+                assert READABLE in _tar_text(latest.content)
+                # The owner's export is up to date, so no new one is started.
+                reused = self._put(f"histories/{history_id}/exports")
+                self._assert_status_code_is(reused, 200)
+                assert reused.json()["download_url"] == owner_export_url
+                task_exports = self.dataset_populator.get_history_export_tasks(history_id)
+                assert [export["id"] for export in task_exports] == owner_task_export_ids
+        # How another Galaxy server imports the history by its export link: no user and no session.
+        external = requests.get(urljoin(self.url, f"api/histories/{history_id}/exports/latest"))
+        self._assert_status_code_is(external, 200)
+        assert READABLE in _tar_text(external.content)
+
     def _history_shared_without_dataset_access(self) -> tuple[str, str]:
         history_id = self.dataset_populator.new_history()
         self.dataset_populator.new_dataset(history_id, content=f"{READABLE}\n", wait=True)
@@ -105,6 +198,25 @@ class TestExportDatasetAccessIntegration(integration_util.IntegrationTestCase):
             json=True,
         ).raise_for_status()
         return history_id, hdca["id"]
+
+    def _published_history_with_unreadable_dataset(self) -> tuple[str, str]:
+        history_id = self.dataset_populator.new_history()
+        self.dataset_populator.new_dataset(history_id, content=f"{READABLE}\n", wait=True)
+        unreadable = self.dataset_populator.new_dataset(history_id, content=f"{UNREADABLE}\n", wait=True)
+        # Publishing makes the datasets public, so restrict the dataset afterwards.
+        self.dataset_populator.make_public(history_id)
+        self.dataset_populator.make_private(history_id, unreadable["id"])
+        return history_id, unreadable["id"]
+
+    def _job_export(self, history_id: str) -> str:
+        """Ask for a job based export as the current user and return the archive they are given."""
+        download_url = self.dataset_populator.export_url(history_id, {}, check_download=False)
+        return _tar_text(self.dataset_populator.get_export_url(download_url).content)
+
+    def _job_export_urls(self, history_id: str) -> list[str]:
+        response = self._get(f"histories/{history_id}/exports")
+        response.raise_for_status()
+        return [export["download_url"] for export in response.json()]
 
     def _download_store(self, route: str) -> str:
         response = self._post(route, {"model_store_format": "tar.gz", "include_files": True}, json=True)
