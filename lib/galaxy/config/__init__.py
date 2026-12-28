@@ -32,7 +32,10 @@ from urllib.parse import urlparse
 import yaml
 
 from galaxy.config.schema import AppSchema
-from galaxy.exceptions import ConfigurationError
+from galaxy.exceptions import (
+    ConfigDoesNotAllowException,
+    ConfigurationError,
+)
 from galaxy.util import (
     listify,
     size_to_bytes,
@@ -1401,6 +1404,13 @@ class GalaxyAppConfiguration(BaseAppConfiguration, CommonConfigurationMixin):
         """Whether id_secret is the publicly known default, so that anything derived from it can be forged."""
         return self.id_secret == self.schema.defaults["id_secret"]
 
+    def check_job_keys_allowed(self) -> None:
+        """Raise while anyone can derive job keys - they depend on nothing but id_secret."""
+        if self.id_secret_is_default:
+            raise ConfigDoesNotAllowException(
+                "Job keys are not accepted while the id_secret option of this Galaxy instance has its default value."
+            )
+
     def ensure_tempdir(self):
         self._ensure_directory(self.new_file_path)
 
@@ -1433,7 +1443,8 @@ class GalaxyAppConfiguration(BaseAppConfiguration, CommonConfigurationMixin):
         if self.id_secret_is_default:
             log.warning(
                 "The id_secret option is not set, so Galaxy is using its publicly known default and the ids and keys "
-                "it encodes can be forged. Set id_secret to a random string that is kept secret."
+                "it encodes can be forged. Set id_secret to a random string that is kept secret. Until then Galaxy "
+                "refuses the job keys that Pulsar and interactive tools use to call back."
             )
         # Check for deprecated options.
         for key in self.config_dict.keys():

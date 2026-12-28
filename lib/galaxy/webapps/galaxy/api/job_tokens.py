@@ -53,6 +53,7 @@ class FastAPIJobTokens:
 
     def __authorize_job_access(self, trans, encoded_job_id, job_key):
         session = trans.sa_session
+        trans.app.config.check_job_keys_allowed()
         job_id = trans.security.decode_id(encoded_job_id)
         job = session.get(Job, job_id)
         secret = job.destination_params.get("job_secret_base", "jobs_token")
