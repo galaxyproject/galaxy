@@ -40,7 +40,7 @@ class AuthenticationService:
         if not user:
             raise exceptions.ObjectNotFound("The user does not exist.")
         is_valid_user = self._auth_manager.check_password(user, password, request)
-        if is_valid_user:
+        if is_valid_user and self._user_manager.is_login_allowed(user):
             key = self._api_keys_manager.get_or_create_api_key(user)
             return APIKeyResponse(api_key=key)
         else:
