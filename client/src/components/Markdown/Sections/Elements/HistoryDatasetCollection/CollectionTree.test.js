@@ -1,0 +1,28 @@
+import { mount } from "@vue/test-utils";
+import { getLocalVue } from "tests/jest/helpers";
+
+import CollectionTree from "./CollectionTree.vue";
+
+describe("CollectionTree", () => {
+    it("shows element info as text and renders a sanitized peek", () => {
+        const markup = '<img src="x" onerror="alert(1)"><i>info</i>';
+        const peek = '<table><tr><td onclick="alert(1)">row</td></tr></table><script>alert(1)</script>';
+        const wrapper = mount(CollectionTree, {
+            localVue: getLocalVue(),
+            propsData: {
+                node: {
+                    name: "list",
+                    elements: [{ id: "e1", element_identifier: "a", object: { misc_info: markup, peek } }],
+                },
+            },
+        });
+
+        const child = wrapper.findAllComponents(CollectionTree).at(1);
+        const [info, peekBlock] = child.findAll("pre code").wrappers;
+        expect(info.text()).toBe(markup);
+        expect(info.element.children.length).toBe(0);
+        expect(peekBlock.find("td").text()).toBe("row");
+        expect(peekBlock.find("td").attributes("onclick")).toBeUndefined();
+        expect(peekBlock.find("script").exists()).toBe(false);
+    });
+});
