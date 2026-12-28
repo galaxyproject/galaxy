@@ -1396,6 +1396,11 @@ class GalaxyAppConfiguration(BaseAppConfiguration, CommonConfigurationMixin):
                     line.strip() for line in f.readlines() if line.strip() and not line.startswith("#")
                 )
 
+    @property
+    def id_secret_is_default(self) -> bool:
+        """Whether id_secret is the publicly known default, so that anything derived from it can be forged."""
+        return self.id_secret == self.schema.defaults["id_secret"]
+
     def ensure_tempdir(self):
         self._ensure_directory(self.new_file_path)
 
@@ -1425,6 +1430,11 @@ class GalaxyAppConfiguration(BaseAppConfiguration, CommonConfigurationMixin):
         for datatypes_config in listify(self.datatypes_config):
             if not os.path.isfile(datatypes_config):
                 raise ConfigurationError(f"Datatypes config file not found: {datatypes_config}")
+        if self.id_secret_is_default:
+            log.warning(
+                "The id_secret option is not set, so Galaxy is using its publicly known default and the ids and keys "
+                "it encodes can be forged. Set id_secret to a random string that is kept secret."
+            )
         # Check for deprecated options.
         for key in self.config_dict.keys():
             if key in self.deprecated_options:
