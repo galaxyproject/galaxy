@@ -1,4 +1,5 @@
 import os
+import tempfile
 from typing import Any
 
 from galaxy.selenium.navigates_galaxy import TourCallbackProtocol
@@ -11,6 +12,7 @@ from .framework import (
 )
 
 STOCK_TOURS_DIRECTORY = os.path.join(galaxy_root_path, "config", "plugins", "tours")
+DEFERRED_TOUR_URL = "https://raw.githubusercontent.com/galaxyproject/galaxy/dev/test-data/1.fasta"
 
 
 class TestStockToursTestCase(SeleniumTestCase):
@@ -43,10 +45,15 @@ class TestStockToursTestCase(SeleniumTestCase):
 
     @selenium_test
     def test_core_deferred(self):
-        self.run_tour(
-            os.path.join(STOCK_TOURS_DIRECTORY, "core.deferred.yaml"),
-            tour_callback=TourCallback(self),
-        )
+        # The tour shows users a real URL, run a copy that downloads the file from the test server instead.
+        with open(os.path.join(STOCK_TOURS_DIRECTORY, "core.deferred.yaml")) as f:
+            tour = f.read()
+        assert DEFERRED_TOUR_URL in tour
+        url = self.test_http_server.get_url(remote_url=DEFERRED_TOUR_URL, file_path="test-data/1.fasta")
+        with tempfile.NamedTemporaryFile("w", suffix=".yaml") as local_tour:
+            local_tour.write(tour.replace(DEFERRED_TOUR_URL, url))
+            local_tour.flush()
+            self.run_tour(local_tour.name, tour_callback=TourCallback(self))
 
 
 class TourCallback(TourCallbackProtocol):

@@ -11,6 +11,8 @@ import { useServerMock } from "@/api/client/__mocks__";
 import { Toast } from "@/composables/toast";
 import { usePairingDatasetTargetsStore } from "@/stores/collectionBuilderItemsStore";
 
+import type { DatasetPair } from "./common/buildCollectionModal";
+
 import PairedOrUnpairedListCollectionCreator from "./PairedOrUnpairedListCollectionCreator.vue";
 
 vi.mock("@/composables/toast");
@@ -92,6 +94,25 @@ async function mountCreator(initialElements: HDASummary[]) {
 /** Row ids as our AG Grid stub renders them - the `RowT.id` contract the namespacing fix targets. */
 function gridRowIds(wrapper: ReturnType<typeof mount>): string[] {
     return wrapper.findAll(".grid-row").map((row) => row.attributes("data-row-id") ?? "");
+}
+
+type GridRow = { id: string; identifier: string; datasets: DatasetPair };
+type GridContext = { onSwap: (pair: DatasetPair) => void; onRemove: (pair: DatasetPair) => void };
+
+/** The rows handed to AG Grid; a cell renderer gets a row's `datasets` as its value. */
+function gridRows(wrapper: ReturnType<typeof mount>): GridRow[] {
+    return wrapper.findComponent({ name: "AgGridVue" }).props("rowData");
+}
+
+/** The callbacks the cell renderers reach through AG Grid's `context`. */
+function gridContext(wrapper: ReturnType<typeof mount>): GridContext {
+    return (wrapper.findComponent({ name: "AgGridVue" }).vm.$attrs as unknown as { context: GridContext }).context;
+}
+
+/** Swap the pair in the first grid row, as the swap button in that row does. */
+async function swapFirstPair(wrapper: ReturnType<typeof mount>) {
+    gridContext(wrapper).onSwap(gridRows(wrapper)[0]!.datasets);
+    await flushPromises();
 }
 
 describe("PairedOrUnpairedListCollectionCreator", () => {
@@ -254,6 +275,70 @@ describe("PairedOrUnpairedListCollectionCreator", () => {
         // b comes back (undeleted) and a is still in the history: a stays gone because the user
         // discarded it, b returns because it was only transiently missing
         await wrapper.setProps({ initialElements: [a, b] });
+        await flushPromises();
+
+        expect(gridRowIds(wrapper)).toEqual(["single:b"]);
+    });
+
+    it("creates a swapped pair with its forward and reverse datasets exchanged, in its place in the list", async () => {
+        const a = buildFakeDataset("a", "sample_1");
+        const b = buildFakeDataset("b", "sample_2");
+        const c = buildFakeDataset("c", "other_1");
+        const d = buildFakeDataset("d", "other_2");
+        const wrapper = await mountCreator([a, b, c, d]);
+
+        await swapFirstPair(wrapper);
+        await (wrapper.vm as unknown as { attemptCreate: () => Promise<void> }).attemptCreate();
+
+        const [payload] = wrapper.emitted("on-create")![0] as [{ element_identifiers: unknown[] }];
+        expect(payload.element_identifiers).toEqual([
+            expect.objectContaining({
+                name: "sample",
+                element_identifiers: [
+                    { name: "forward", id: "b", src: "hda" },
+                    { name: "reverse", id: "a", src: "hda" },
+                ],
+            }),
+            expect.objectContaining({
+                name: "other",
+                element_identifiers: [
+                    { name: "forward", id: "c", src: "hda" },
+                    { name: "reverse", id: "d", src: "hda" },
+                ],
+            }),
+        ]);
+    });
+
+    it("keeps an edited list identifier when the pair is swapped", async () => {
+        const a = buildFakeDataset("a", "sample_1");
+        const b = buildFakeDataset("b", "sample_2");
+        const wrapper = await mountCreator([a, b]);
+        gridRows(wrapper)[0]!.identifier = "renamed";
+
+        await swapFirstPair(wrapper);
+
+        expect(gridRows(wrapper)[0]!.identifier).toBe("renamed");
+    });
+
+    it("removes a swapped pair", async () => {
+        const a = buildFakeDataset("a", "sample_1");
+        const b = buildFakeDataset("b", "sample_2");
+        const wrapper = await mountCreator([a, b]);
+        await swapFirstPair(wrapper);
+
+        gridContext(wrapper).onRemove(gridRows(wrapper)[0]!.datasets);
+        await flushPromises();
+
+        expect(gridRowIds(wrapper)).toEqual([]);
+    });
+
+    it("splits a swapped pair when one of its datasets leaves the history", async () => {
+        const a = buildFakeDataset("a", "sample_1");
+        const b = buildFakeDataset("b", "sample_2");
+        const wrapper = await mountCreator([a, b]);
+        await swapFirstPair(wrapper);
+
+        await wrapper.setProps({ initialElements: [b] });
         await flushPromises();
 
         expect(gridRowIds(wrapper)).toEqual(["single:b"]);

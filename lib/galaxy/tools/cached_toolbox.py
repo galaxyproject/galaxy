@@ -42,7 +42,10 @@ from galaxy.tool_util.deps.requirements import (
 from galaxy.tool_util.ontologies.ontology_data import curated_tool_tags
 from galaxy.tool_util.parameters.data_inputs import ToolDataInput
 from galaxy.tool_util.parser import get_tool_source
-from galaxy.tool_util.patches import patches_as_dicts
+from galaxy.tool_util.patches import (
+    patches_as_dicts,
+    UnreadableToolPatchError,
+)
 from galaxy.tool_util.toolbox.base import (
     MaterializationReasonName,
     ToolConfRepository,
@@ -70,6 +73,7 @@ from galaxy.tools.source_store.populator import (
 )
 from galaxy.tools.source_store.unavailable import UnavailableToolSourceStore
 from galaxy.util.hash_util import md5_hash_file
+from galaxy.util.path import StrPath
 from galaxy.util.tool_version import (
     is_shed_guid,
     remove_version_from_guid,
@@ -1303,7 +1307,9 @@ class CachedToolBox(ToolBox):
         # drop it so the next materialise rebuilds from the stamped entry.
         self._purge_tool_object_cache(entry.id)
 
-    def create_tool(self, config_file, tool_shed_repository=None, guid=None, **kwds) -> "Tool":
+    def create_tool(
+        self, config_file, apply_patches: bool = True, tool_shed_repository=None, guid=None, **kwds
+    ) -> "Tool":
         """Return a :class:`CachedTool` for every indexed tool source.
 
         The populator (cold-start in :meth:`_init_tools_from_configs`, shed
@@ -1317,7 +1323,15 @@ class CachedToolBox(ToolBox):
         load cloned tools during metadata generation, before any conf is
         persisted. A miss for anything else is a contract failure and
         raises.
+
+        The index has no entry for a tool refused for an unreadable patch
+        file, so the eager parse raises for it, and ``apply_patches=False``
+        (see :meth:`load_tool_for_config`) always parses the file.
         """
+        if not apply_patches:
+            return super().create_tool(
+                config_file, apply_patches=False, tool_shed_repository=tool_shed_repository, guid=guid, **kwds
+            )
         entry = self._resolve_index_entry(config_file, guid)
         if entry is None and config_file is not None and os.path.exists(str(config_file)):
             # The file is real but the index doesn't know it. The main
@@ -1353,6 +1367,48 @@ class CachedToolBox(ToolBox):
         # The eager initialization pipeline is typed around Tool, but only
         # consumes the indexed ToolLike surface before registering the entry.
         return cast("Tool", self._cached_tool_for_entry(entry))
+
+    def _remove_tools_loaded_from(self, config_file: StrPath) -> None:
+        """Also drop the refused file's stubs and materialized tools; the populate dropped its index entries."""
+        with self.app._toolbox_lock:
+            super()._remove_tools_loaded_from(config_file)
+            from_path = self._loaded_from(config_file)
+            for key in [key for key, stub in self._cached_tools.items() if from_path(stub)]:
+                del self._cached_tools[key]
+            with self._cache_lock:
+                for cache_key in [key for key, tool in self._tool_object_cache.items() if from_path(tool)]:
+                    self._tool_object_cache.pop(cache_key, None)
+
+    def _loaded_from(self, config_file: StrPath) -> Callable[[Any], bool]:
+        """Stubs hold the indexed path. Tools built from a stored source hold none, so match those by the id and
+        version last stored for the file."""
+        path = os.path.abspath(config_file)
+        paths = {path, os.path.realpath(config_file)}
+        stored = self._store.get_by_source_path(path) if self._store is not None else None
+
+        def from_path(tool: Any) -> bool:
+            if tool.config_file:
+                return tool.config_file in paths
+            return stored is not None and tool.id == stored.tool_id and stored.tool_version in (None, "", tool.version)
+
+        return from_path
+
+    def adopt_data_manager_tools(self, data_manager_tools: dict[str, "Tool"]) -> None:
+        """Building this toolbox from the index doesn't load refused tools, so find the refused data managers first."""
+        if self.app.tool_patches is not None:
+            # Typed as eager tools, but the previous toolbox registered stubs.
+            tools: list[Any] = list(data_manager_tools.values())
+            for tool in tools:
+                path = tool.config_file
+                if not isinstance(tool, CachedTool) or not path or os.path.abspath(path) in self._index_source_paths():
+                    continue
+                try:
+                    self.load_tool(path, guid=tool.guid, data_manager_id=tool._entry.data_manager_id)
+                except UnreadableToolPatchError as e:
+                    log.error("%s", e)
+                except Exception as e:
+                    log.warning("Loading data manager tool %s for the new toolbox raised: %s", tool.id, e)
+        super().adopt_data_manager_tools(data_manager_tools)
 
     def _cached_tool_for_entry(self, entry: ToolIndexEntry) -> CachedTool:
         key = (entry.id, entry.version or "")
