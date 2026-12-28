@@ -44,17 +44,21 @@ class TestDataSourceAsyncIntegration(integration_util.IntegrationTestCase):
 
         return wait_on(dataset_in_state, f"dataset to become {state}", timeout=60)
 
-    def test_round_trip(self, httpserver):
+    def _submit_to_data_source(self, session: requests.Session, httpserver) -> str:
+        """Submit to a data source that accepts the query and return the URL it is to call back."""
         httpserver.expect_request("/query").respond_with_data("received parameters\nOK")
-        httpserver.expect_request("/data.txt").respond_with_data(DATA)
-        session = requests.Session()
-
         self._submit(session, httpserver.url_for("/query"))
         assert self._dataset(session)["state"] == "running"
         query, _ = httpserver.log[-1]
         assert query.path == "/query"
         galaxy_url = query.args["GALAXY_URL"]
         assert f"/async/{TOOL_ID}/{query.args['data_id']}/" in galaxy_url
+        return galaxy_url
+
+    def test_round_trip(self, httpserver):
+        httpserver.expect_request("/data.txt").respond_with_data(DATA)
+        session = requests.Session()
+        galaxy_url = self._submit_to_data_source(session, httpserver)
 
         # The data source calls back without the user's session once the data is ready.
         callback = requests.get(galaxy_url, params={"STATUS": "OK", "URL": httpserver.url_for("/data.txt")})
@@ -63,3 +67,33 @@ class TestDataSourceAsyncIntegration(integration_util.IntegrationTestCase):
         dataset = self._wait_for_state(session, "ok")
         content = session.get(self._url(f"api/datasets/{dataset['id']}/display"))
         assert content.text == DATA
+
+        # The data source can no longer change the finished dataset.
+        data_id = galaxy_url.split("/")[-2]
+        late_callback = requests.get(galaxy_url, params={"STATUS": "OK", "URL": httpserver.url_for("/data.txt")})
+        assert late_callback.headers["content-type"].startswith("text/plain")
+        assert late_callback.text == f"Data {data_id} has finished processing before job could be completed"
+
+    def test_callback_reports_an_error(self, httpserver):
+        session = requests.Session()
+        galaxy_url = self._submit_to_data_source(session, httpserver)
+        data_id = galaxy_url.split("/")[-2]
+
+        callback = requests.get(galaxy_url, params={"STATUS": "query failed", "URL": httpserver.url_for("/data.txt")})
+        assert callback.text == f"Data {data_id} with status query failed received. OK"
+        dataset = self._dataset(session)
+        assert dataset["state"] == "error"
+        details = session.get(self._url(f"api/datasets/{dataset['id']}")).json()
+        assert details["misc_info"] == "Error -> query failed"
+
+    def test_callback_needs_the_secret_of_the_dataset(self, httpserver):
+        session = requests.Session()
+        galaxy_url = self._submit_to_data_source(session, httpserver)
+        without_secret = galaxy_url.rsplit("/", 1)[0]
+        data_id = without_secret.split("/")[-1]
+
+        for callback_url in (without_secret, f"{without_secret}/not-the-secret"):
+            for status in ("query failed", "OK"):
+                callback = requests.get(callback_url, params={"STATUS": status, "URL": httpserver.url_for("/data.txt")})
+                assert callback.text == f"You do not have permission to alter data {data_id}."
+                assert self._dataset(session)["state"] == "running"

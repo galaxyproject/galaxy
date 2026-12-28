@@ -34,13 +34,11 @@ class TestDataSourceAsyncMessages(ApiTestCase):
 
     @requires_admin
     @skip_without_tool("test_data_source_async")
-    def test_finished_dataset_message_is_plain_text(self, history_id):
+    def test_wrong_secret_message_is_plain_text(self, history_id):
         dataset = self.dataset_populator.new_dataset(history_id, wait=True)
         # the data source callback takes the unencoded dataset id
         dataset_id = self._get(f"configuration/decode/{dataset['id']}", admin=True).json()["decoded_id"]
         response = self._async(
             f"test_data_source_async/{dataset_id}/secret", STATUS="OK", URL="https://example.org/data"
         )
-        self._assert_plain_text_message(
-            response, f"Data {dataset_id} has finished processing before job could be completed"
-        )
+        self._assert_plain_text_message(response, f"You do not have permission to alter data {dataset_id}.")
