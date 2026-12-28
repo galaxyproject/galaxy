@@ -107,3 +107,26 @@ class TestDatasetsList(SeleniumTestCase):
             ("copied.txt", False),
             ("left.txt", False),
         ]
+
+    @selenium_test
+    def test_datasets_list_history_link(self):
+        history_id = self.dataset_populator.new_history(name="linked history")
+        for name in ("linked", "sibling"):
+            self.dataset_populator.new_dataset(history_id, content=f"{name}\n", name=f"{name}.txt", wait=True)
+        # Creating a history over the API leaves the user's first one current.
+        assert self.current_history_id() != history_id
+
+        self.navigate_to_datasets_list()
+        # newest first
+        self._assert_row_names(["sibling.txt", "linked.txt"])
+
+        self.datasets_list_click_history(1)
+
+        self.wait_for_current_history_id(history_id)
+        # The panel shows the row's dataset alone, by a filter on its hid.
+        self.history_panel_wait_for_hid_ok(1)
+        self.history_panel_wait_for_hid_hidden(2)
+        # The filter is in the search box, where the user can clear it.
+        assert self.components.history_panel.search.wait_for_value() == "hid:1"
+        assert self.history_panel_name() == "linked history"
+        self.screenshot("datasets_list_history_link")

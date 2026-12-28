@@ -1876,6 +1876,10 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         self.components.datasets.bulk_copy_button.wait_for_and_click()
         self.history_selector_modal_select(history_id)
 
+    def datasets_list_click_history(self, index: int):
+        """Click the history link of row ``index`` of the Datasets list: switch to it and show that dataset."""
+        self.components.datasets.history_name(index=index).wait_for_and_click()
+
     def navigate_to_saved_visualizations(self):
         self.home()
         visualizations = self.components.visualization
