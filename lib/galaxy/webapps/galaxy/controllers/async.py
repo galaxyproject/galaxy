@@ -14,6 +14,7 @@ from galaxy.util import (
     DEFAULT_SOCKET_TIMEOUT,
     Params,
     requests,
+    safe_str_cmp,
     unicodify,
 )
 from galaxy.util.hash_util import hmac_new
@@ -63,6 +64,11 @@ class ASync(BaseUIController):
 
             if not data:
                 return f"Data {data_id} does not exist or has already been deleted"
+            # only the data source that was given the secret of this dataset may report on it
+            if not safe_str_cmp(
+                hmac_new(trans.app.config.tool_secret, f"{data.id}:{data.history_id}"), data_secret or ""
+            ):
+                return f"You do not have permission to alter data {data_id}."
             if data.state in data.dataset.terminal_states:
                 log.debug(f"Tool {tool.id}: execution stopped as data {data_id} has entered terminal state prematurely")
                 trans.log_event(
