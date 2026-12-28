@@ -731,6 +731,7 @@ datasets:
     bulk_delete_button: '#dataset-list-footer-bulk-delete-button'
     # shown over the table while it reloads after a bulk action
     loading_overlay: '#g-table-container-dataset-table .g-overlay'
+    bulk_copy_button: '#dataset-list-footer-bulk-copy-button'
 
 histories:
   selectors:

@@ -74,3 +74,36 @@ class TestDatasetsList(SeleniumTestCase):
 
         assert is_deleted(doomed)
         assert not is_deleted(kept)
+
+    @selenium_test
+    def test_datasets_list_copy_selected(self):
+        target_history_id = self.dataset_populator.new_history(name="target history")
+        source_history_id = self.dataset_populator.new_history(name="source history")
+        for name in ("copied", "left"):
+            self.dataset_populator.new_dataset(source_history_id, content=f"{name}\n", name=f"{name}.txt", wait=True)
+
+        self.navigate_to_datasets_list()
+        original = {"name": "copied.txt", "history": "source history", "extension": "txt"}
+        left = {**original, "name": "left.txt"}
+        # newest first
+        self._assert_rows([left, original])
+
+        self.datasets_list_select_row(1)
+        self.datasets_list_copy_selected_to(target_history_id)
+
+        # The list reloads with the copy, newest first.
+        self.components.datasets.cell(field="name", index=2).wait_for_visible()
+        self._assert_rows([{**original, "history": "target history"}, left, original])
+        # nothing is selected any more
+        self.components.datasets.bulk_copy_button.wait_for_absent_or_hidden()
+        self.components.datasets.loading_overlay.wait_for_absent()
+        self.screenshot("datasets_list_copied")
+
+        copies = self.dataset_populator.get_history_contents(target_history_id)
+        assert [(copy["name"], copy["deleted"]) for copy in copies] == [("copied.txt", False)]
+        assert self.dataset_populator.get_history_dataset_content(target_history_id, hid=1) == "copied\n"
+        source = self.dataset_populator.get_history_contents(source_history_id)
+        assert sorted((dataset["name"], dataset["deleted"]) for dataset in source) == [
+            ("copied.txt", False),
+            ("left.txt", False),
+        ]

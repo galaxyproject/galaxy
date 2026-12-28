@@ -1871,6 +1871,11 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         self.components.datasets.bulk_delete_button.wait_for_and_click()
         self.components.confirm_dialog.ok_button.wait_for_and_click()
 
+    def datasets_list_copy_selected_to(self, history_id: str):
+        """Copy the Datasets list's selected rows into ``history_id`` with Copy Selected."""
+        self.components.datasets.bulk_copy_button.wait_for_and_click()
+        self.history_selector_modal_select(history_id)
+
     def navigate_to_saved_visualizations(self):
         self.home()
         visualizations = self.components.visualization
