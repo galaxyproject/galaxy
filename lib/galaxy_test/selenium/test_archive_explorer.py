@@ -1,4 +1,3 @@
-from galaxy.util.unittest_utils import skip_if_github_down
 from .framework import (
     selenium_test,
     SeleniumTestCase,
@@ -53,7 +52,6 @@ class TestArchiveExplorer(SeleniumTestCase, UsesHistoryItemAssertions, UsesUploa
         self.expect_history_item_to_be_imported(hid=1, name="README.txt")
 
     @selenium_test
-    @skip_if_github_down
     def test_import_from_remote_zip(self):
         self.login()
         self.ensure_empty_history()
@@ -75,7 +73,6 @@ class TestArchiveExplorer(SeleniumTestCase, UsesHistoryItemAssertions, UsesUploa
         self.expect_workflow_to_be_imported_with_name(name="Simple Workflow")
 
     @selenium_test
-    @skip_if_github_down
     def test_explore_remote_zip_paste_url(self):
         self.login()
         self.ensure_empty_history()
