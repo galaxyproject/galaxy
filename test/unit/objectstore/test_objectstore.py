@@ -1,3 +1,4 @@
+import errno
 import hashlib
 import io
 import os
@@ -218,6 +219,19 @@ def test_disk_store():
             assert object_store.delete(to_delete_dataset)
             assert not object_store.exists(to_delete_dataset)
             assert not os.path.exists(to_delete_real_path)
+
+
+def test_disk_store_delete_job_working_directory_rmtree_oserror():
+    """A failed rmtree is reported as an unsuccessful delete, not an exception."""
+    with TestConfig(DISK_TEST_CONFIG) as (directory, object_store):
+        job = MockDataset(1)
+        directory.write("output", "job_working_directory1/000/1/outputs/out.dat")
+        job_directory = os.path.join(directory.temp_directory, "job_working_directory1", "000", "1")
+        not_empty = OSError(errno.ENOTEMPTY, "Directory not empty", job_directory)
+        with patch("galaxy.objectstore.shutil.rmtree", side_effect=not_empty):
+            # Same call as JobWorkingDirectory.delete(); the public delete() always forwards auth.
+            assert not object_store.delete(job, base_dir="job_work", entire_dir=True, dir_only=True, obj_dir=True)
+        assert os.path.exists(job_directory)
 
 
 DISK_TEST_CONFIG_BY_UUID_YAML = """

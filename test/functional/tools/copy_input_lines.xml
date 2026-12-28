@@ -1,0 +1,18 @@
+<tool id="copy_input_lines" name="copy_input_lines" version="1.0.0">
+    <!-- The tool patch tests target this command line. Keep it as it is. -->
+    <command><![CDATA[
+cat '$input1' > '$output1'
+    ]]></command>
+    <inputs>
+        <param name="input1" type="data" format="txt" label="Input 1" />
+    </inputs>
+    <outputs>
+        <data name="output1" format="txt" />
+    </outputs>
+    <tests>
+        <test>
+            <param name="input1" value="simple_line.txt" />
+            <output name="output1" file="simple_line.txt" />
+        </test>
+    </tests>
+</tool>

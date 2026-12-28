@@ -141,6 +141,10 @@ from galaxy.tool_util.parser.xml import (
     XmlToolSource,
 )
 from galaxy.tool_util.parser.yaml import YamlToolSource
+from galaxy.tool_util.patches import (
+    patches_as_dicts,
+    ToolPatchInfo,
+)
 from galaxy.tool_util.provided_metadata import (
     NullToolProvidedMetadata,
     parse_tool_provided_metadata,
@@ -250,6 +254,7 @@ from galaxy.tools.parameters.dataset_matcher import (
 from galaxy.tools.parameters.grouping import (
     Conditional,
     ConditionalWhen,
+    DroppedCaseValuesT,
     Repeat,
     Section,
     UploadDataset,
@@ -266,6 +271,7 @@ from galaxy.tools.parameters.workflow_utils import (
     workflow_building_modes,
 )
 from galaxy.tools.parameters.wrapped_json import json_wrap
+from galaxy.tools.patches import apply_tool_patches
 from galaxy.util import (
     asbool,
     in_directory,
@@ -901,7 +907,7 @@ class ToolBox(AbstractToolBox):
                 tool_location_fetcher=self.tool_location_fetcher,
             )
             self._tools_parsed_from_file += 1
-            return tool_source
+            return apply_tool_patches(self.app.tool_patches, tool_source, tool_id, config_file)
         except Exception as e:
             # capture and log parsing errors
             global_tool_errors.add_error(config_file, "Tool XML parsing", e)
@@ -923,6 +929,10 @@ class ToolBox(AbstractToolBox):
         # defect that used to live on this path only manifested under the cached
         # toolbox, so default deployments stay on the eager parse path.
         if not self.app.config.use_cached_toolbox:
+            return None
+
+        # Stored rows carry no patch state, so with tool patches configured the file is parsed and patched.
+        if self.app.tool_patches is not None:
             return None
 
         store = self.app.tool_source_store
@@ -1112,23 +1122,28 @@ class DefaultToolState:
         for input in tool.inputs.values():
             self.inputs[input.name] = input.get_initial_value(trans, context)
 
-    def encode(self, tool, app, nested=False):
+    def encode(self, tool, app, nested=False, dropped_case_values: DroppedCaseValuesT | None = None):
         """
         Convert the data to a string
         """
-        value = cast(dict[str, Any], params_to_strings(tool.inputs, self.inputs, app, nested=nested))
+        value = cast(
+            dict[str, Any],
+            params_to_strings(tool.inputs, self.inputs, app, nested=nested, dropped_case_values=dropped_case_values),
+        )
         value["__page__"] = self.page
         value["__rerun_remap_job_id__"] = self.rerun_remap_job_id
         return value
 
-    def decode(self, values, tool, app):
+    def decode(self, values, tool, app, dropped_case_values: DroppedCaseValuesT | None = None):
         """
         Restore the state from a string
         """
         values = safe_loads(values) or {}
         self.page = values.pop("__page__") if "__page__" in values else 0
         self.rerun_remap_job_id = values.pop("__rerun_remap_job_id__") if "__rerun_remap_job_id__" in values else None
-        self.inputs = params_from_strings(tool.inputs, values, app, ignore_errors=True)
+        self.inputs = params_from_strings(
+            tool.inputs, values, app, ignore_errors=True, dropped_case_values=dropped_case_values
+        )
 
     def copy(self):
         """
@@ -1616,6 +1631,7 @@ class Tool(AbstractTool, UsesDictVisibleKeys, MaybeToolParameterBundle):
         Read tool configuration from the element `root` and fill in `self`.
         """
         self.profile = parse_profile_version(tool_source)
+        self.patch: ToolPatchInfo | None = tool_source.patch_state
         # Get the UNIQUE id for the tool
         self.old_id = tool_source.parse_id()
         if guid is None:
@@ -3288,6 +3304,8 @@ class Tool(AbstractTool, UsesDictVisibleKeys, MaybeToolParameterBundle):
             )
         if trans.user_is_admin:
             kwargs["config_file"] = None if not self.config_file else os.path.abspath(self.config_file)
+            if (patches := patches_as_dicts(self.patch)) is not None:
+                kwargs["patches"] = patches
         return ToolPanelEntry(**kwargs).model_dump(exclude_unset=True)
 
     def to_dict(self, trans: "ProvidesHistoryContext", link_details=False, io_details=False, tool_help=False):

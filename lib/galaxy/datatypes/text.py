@@ -1748,6 +1748,57 @@ class Param(Yaml):
 
 
 @build_sniff_from_prefix
+class Topas(Text):
+    """TOPAS parameter file
+
+    https://opentopas.readthedocs.io/en/latest/parameters/intro/syntax.html
+    """
+
+    file_ext = "topas"
+
+    def sniff_prefix(self, file_prefix: FilePrefix) -> bool:
+        """
+        Determines whether the file is a TOPAS parameter file.
+
+        TOPAS parameter files consist of lines of the form
+        ``Parameter_Type : Parameter_Name = Parameter_Value`` (plus optional
+        comments introduced by ``#`` and ``includeFile = ...`` lines).
+        Lines not containing ``=`` are treated as comments, as are text
+        following ``#``. TOPAS also accepts untyped parameter lines for
+        parameters in its standard namespaces (e.g. ``Ge/...``). Types and
+        names are case-insensitive. At least one parameter name has to contain
+        a ``/``, as the names in the standard namespaces do.
+
+        >>> from galaxy.datatypes.sniff import get_test_fname
+        >>> fname = get_test_fname("OneBox.topas")
+        >>> Topas().sniff(fname)
+        True
+        >>> fname = get_test_fname("Si.param")
+        >>> Topas().sniff(fname)
+        False
+        >>> fname = get_test_fname("temp.txt")
+        >>> Topas().sniff(fname)
+        False
+        """
+        name = r"[^\s=+\-*\"'`]+"
+        typed_parameter_line = re.compile(rf"^[duibs]v?c?:{name}\s*=\s*\S.*$", re.IGNORECASE)
+        untyped_parameter_line = re.compile(rf"^(?:Ma|El|Is|Ge|So|Ph|Vr|Sc|Gr|Tf|Ts)/{name}\s*=\s*\S.*$", re.IGNORECASE)
+        include_line = re.compile(r"^includeFile\s*=\s*\S.*$", re.IGNORECASE)
+        has_slashed_name = False
+        for raw_line in file_prefix.line_iterator():
+            line = raw_line.split("#", 1)[0].strip()
+            if not line or "=" not in line or set(line) == {"="}:
+                continue
+            if include_line.match(line):
+                continue
+            if not typed_parameter_line.match(line) and not untyped_parameter_line.match(line):
+                return False
+            if "/" in line.split("=", 1)[0]:
+                has_slashed_name = True
+        return has_slashed_name
+
+
+@build_sniff_from_prefix
 class FormattedDensity(Text):
     """Final electron density from a CASTEP calculation written to an ASCII file"""
 

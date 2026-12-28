@@ -55,6 +55,10 @@ def build_title_search_query(query: str | None) -> str:
     return f"title:({prefix_terms})"
 
 
+# Characters Dataverse does not allow in file names (FileMetadata.label).
+_FORBIDDEN_FILENAME_CHARS = re.compile(r'[:<>;#/"*|?\\]')
+
+
 class DataverseDataset(TypedDict):
     name: str
     type: str
@@ -257,8 +261,8 @@ class DataverseRDMFilesSource(RDMFilesSource):
         self._ensure_target_in_container(target_path)
         dataset_id, _ = self.parse_path(target_path)
         # parse_path expands the last segment into a dataset-scoped persistent ID, but the
-        # upload needs the bare filename (Dataverse rejects names containing '/' or ':').
-        filename = target_path.rsplit("/", 1)[-1]
+        # upload needs the bare filename, without the characters Dataverse refuses.
+        filename = _FORBIDDEN_FILENAME_CHARS.sub("_", target_path.rsplit("/", 1)[-1])
         self.repository.upload_file_to_draft_container(dataset_id, filename, native_path, context)
 
 
@@ -437,7 +441,10 @@ class DataverseRepositoryInteractor(RDMRepositoryInteractor):
             files = {"file": (filename, file)}
             add_files_url = self.add_files_to_dataset_url(dataset_id)
             response = requests.post(add_files_url, files=files, headers=headers)
-            self._ensure_response_has_expected_status_code(response, 200)
+            # Dataverse's message is often just "Failed to add file to dataset.", so name the file.
+            self._ensure_response_has_expected_status_code(
+                response, 200, action=f"add file '{filename}' to dataset {dataset_id}"
+            )
 
     def download_file_from_container(
         self,
@@ -595,14 +602,13 @@ class DataverseRepositoryInteractor(RDMRepositoryInteractor):
             self._raise_auth_required()
         return headers
 
-    def _ensure_response_has_expected_status_code(self, response, expected_status_code: int):
+    def _ensure_response_has_expected_status_code(self, response, expected_status_code: int, action: str | None = None):
         if response.status_code != expected_status_code:
             error_message = self._get_response_error_message(response)
             if response.status_code == 403:
                 self._raise_auth_required(error_message)
-            raise MessageException(
-                f"Request to {response.url} failed with status code {response.status_code}: {error_message}"
-            )
+            failure = f"Request to {response.url} failed with status code {response.status_code}: {error_message}"
+            raise MessageException(f"Could not {action}. {failure}" if action else failure)
 
     def _raise_auth_required(self, message: str | None = None):
         raise AuthenticationRequired(

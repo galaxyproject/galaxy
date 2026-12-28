@@ -12,6 +12,7 @@ from sqlalchemy import update
 from galaxy import model
 from galaxy.app_unittest_utils import tools_support
 from galaxy.exceptions import (
+    RequestParameterInvalidException,
     ToolInputsNotReadyException,
     UserActivationRequiredException,
 )
@@ -31,6 +32,7 @@ from galaxy.tools.execution_helpers import (
 from galaxy.tools.output_planning import determine_output_format
 from galaxy.util import XML
 from galaxy.util.unittest import TestCase
+from galaxy.workflow.scheduling_dependencies import input_readiness_dependencies
 
 # I cannot think of a saner way to test if data is being wrapped than use a
 # data param in the output label - though you would probably never want to do
@@ -369,6 +371,37 @@ class TestDefaultToolAction(TestCase, tools_support.UsesTools):
         self.history = self.trans.history = session.get_one(model.History, history_id)
         output = self.__execute_filter_on_input_ext(hdca_id)
         assert list(output) == ["out_tabular"]
+
+    def test_datatype_resolved_after_collection_summary(self):
+        hdca_id = self.__add_list(extension="auto", state="running")
+
+        def resolve_then_check(*args, **kwargs):
+            # The upload job finishes between the summary read and the readiness check.
+            with self.app.model.new_session() as job_session:
+                job_session.execute(update(model.HistoryDatasetAssociation).values(extension="tabular"))
+                job_session.execute(update(model.Dataset).values(state="ok"))
+                job_session.commit()
+            return input_readiness_dependencies(*args, **kwargs)
+
+        with patch("galaxy.tools.actions.input_readiness_dependencies", side_effect=resolve_then_check):
+            input_datasets = self.__collect_collection_input(hdca_id)
+        assert [hda.extension for hda in input_datasets.values()] == ["tabular", "tabular"]
+
+    def test_collection_input_finished_without_resolving_datatype(self):
+        hdca_id = self.__add_list(extension="auto", state="ok")
+        with pytest.raises(RequestParameterInvalidException, match="Extension 'auto' unknown"):
+            self.__collect_collection_input(hdca_id)
+
+    def __collect_collection_input(self, hdca_id):
+        self._init_tool(
+            '<tool id="collection_input" name="Collection input" version="1.0"><command>echo</command>'
+            '<inputs><param name="input" type="data_collection" collection_type="list" format="txt"/></inputs></tool>'
+        )
+        hdca = self.app.model.context.get_one(model.HistoryDatasetCollectionAssociation, hdca_id)
+        input_datasets, _ = self.action._collect_input_datasets(
+            self.tool, {"input": hdca}, cast(ProvidesHistoryContext, self.trans), self.history, current_user_roles=[]
+        )
+        return input_datasets
 
     def __execute_filter_on_input_ext(self, hdca_id):
         hdca = self.app.model.context.get_one(model.HistoryDatasetCollectionAssociation, hdca_id)

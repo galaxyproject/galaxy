@@ -266,7 +266,7 @@ class TestToolsUpload(ApiTestCase):
                 "hashes": [{"hash_function": "SHA-1", "hash_value": "f030155d3459c233efd37e13bc1061c1dc744ebf"}],
             }
         }
-        inputs, datasets = stage_inputs(self.galaxy_interactor, history_id, job, use_path_paste=False)
+        inputs, datasets = stage_inputs(self.galaxy_interactor, history_id, job, use_path_paste=False, by_shape=True)
         dataset = datasets[0]
         content = self.dataset_populator.get_history_dataset_content(history_id=history_id, dataset=dataset)
         # By default this appends the newline.
@@ -277,7 +277,7 @@ class TestToolsUpload(ApiTestCase):
     def test_stage_object(self, history_id: str) -> None:
         job = {"input1": "randomstr"}
         inputs, datasets = stage_inputs(
-            self.galaxy_interactor, history_id, job, use_path_paste=False, use_fetch_api=False
+            self.galaxy_interactor, history_id, job, use_path_paste=False, use_fetch_api=False, by_shape=True
         )
         dataset = datasets[0]
         content = self.dataset_populator.get_history_dataset_content(history_id=history_id, dataset=dataset)
@@ -285,7 +285,7 @@ class TestToolsUpload(ApiTestCase):
 
     def test_stage_object_fetch(self, history_id: str) -> None:
         job = {"input1": "randomstr"}
-        inputs, datasets = stage_inputs(self.galaxy_interactor, history_id, job, use_path_paste=False)
+        inputs, datasets = stage_inputs(self.galaxy_interactor, history_id, job, use_path_paste=False, by_shape=True)
         dataset = datasets[0]
         content = self.dataset_populator.get_history_dataset_content(history_id=history_id, dataset=dataset)
         assert content == '"randomstr"'
@@ -300,7 +300,7 @@ class TestToolsUpload(ApiTestCase):
             }
         }
         inputs, datasets = stage_inputs(
-            self.galaxy_interactor, history_id, job, use_path_paste=False, to_posix_lines=False
+            self.galaxy_interactor, history_id, job, use_path_paste=False, to_posix_lines=False, by_shape=True
         )
         dataset = datasets[0]
         content = self.dataset_populator.get_history_dataset_content(history_id=history_id, dataset=dataset)
@@ -320,7 +320,7 @@ class TestToolsUpload(ApiTestCase):
             }
         }
         inputs, datasets = stage_inputs(
-            self.galaxy_interactor, history_id, job, use_path_paste=False, to_posix_lines=False
+            self.galaxy_interactor, history_id, job, use_path_paste=False, to_posix_lines=False, by_shape=True
         )
         dataset = datasets[0]
         content = self.dataset_populator.get_history_dataset_content(history_id=history_id, dataset=dataset)
@@ -337,7 +337,7 @@ class TestToolsUpload(ApiTestCase):
             }
         }
         inputs, datasets = stage_inputs(
-            self.galaxy_interactor, history_id, job, use_path_paste=False, to_posix_lines=False
+            self.galaxy_interactor, history_id, job, use_path_paste=False, to_posix_lines=False, by_shape=True
         )
         dataset = datasets[0]
         content = self.dataset_populator.get_history_dataset_content(history_id=history_id, dataset=dataset)
@@ -507,7 +507,7 @@ class TestToolsUpload(ApiTestCase):
                 ],
             }
         }
-        stage_inputs(self.galaxy_interactor, history_id, job, use_path_paste=False)
+        stage_inputs(self.galaxy_interactor, history_id, job, use_path_paste=False, by_shape=True)
         self.dataset_populator.wait_for_history(history_id, assert_ok=True)
 
     @skip_without_datatype("velvet")
@@ -523,7 +523,7 @@ class TestToolsUpload(ApiTestCase):
                 ],
             }
         }
-        stage_inputs(self.galaxy_interactor, history_id, job, use_path_paste=False)
+        stage_inputs(self.galaxy_interactor, history_id, job, use_path_paste=False, by_shape=True)
         self.dataset_populator.wait_for_history(history_id, assert_ok=True)
 
     @skip_without_datatype("velvet")
@@ -539,7 +539,7 @@ class TestToolsUpload(ApiTestCase):
                 ],
             }
         }
-        stage_inputs(self.galaxy_interactor, history_id, job, use_path_paste=False, use_fetch_api=False)
+        stage_inputs(self.galaxy_interactor, history_id, job, use_path_paste=False, use_fetch_api=False, by_shape=True)
         self.dataset_populator.wait_for_history(history_id, assert_ok=True)
 
     @skip_without_datatype("velvet")

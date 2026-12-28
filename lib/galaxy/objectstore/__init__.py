@@ -1382,7 +1382,6 @@ class DiskObjectStore(ConcreteObjectStore):
             # Likely a race condition in which we delete the job working directory
             # and another process writes files into that directory.
             # If the path doesn't exist anymore, another rmtree call was successful.
-            path = self.__get_filename(obj, **kwargs)
             if not os.path.exists(path):
                 return True
             else:
