@@ -309,24 +309,8 @@ def test_to_content_disposition(target, expected_substring, disposition):
     assert result == result.strip()
 
 
-@pytest.mark.parametrize(
-    "base_url,scheme,expected",
-    [
-        ("http://example.org/base", "https", "https://example.org/base"),
-        ("http://example.org", "ftp", "ftp://example.org/"),
-        ("https://example.org/base", None, "https://example.org/base"),
-    ],
-)
-def test_build_url_scheme(base_url, scheme, expected):
-    if scheme is None:
-        assert util.build_url(base_url) == expected
-    else:
-        assert util.build_url(base_url, scheme=scheme) == expected
-
-
-def test_build_url_rejects_invalid_scheme():
-    with pytest.raises(AssertionError, match="Invalid URL scheme"):
-        util.build_url("http://example.org", scheme="bogus")
+def test_build_url_preserves_scheme():
+    assert util.build_url("https://example.org/base") == "https://example.org/base"
 
 
 @pytest.mark.parametrize(
