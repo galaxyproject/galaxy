@@ -26,7 +26,11 @@ from galaxy.tool_shed.util.hg_util import (
 from galaxy.util import unicodify
 
 if TYPE_CHECKING:
+    from mercurial.interfaces.repository import IRepo
+
     from galaxy.util.path import StrPath
+    from tool_shed.structured_app import ToolShedApp
+    from tool_shed.webapp.model import Repository
 
 log = logging.getLogger(__name__)
 
@@ -45,19 +49,43 @@ def add_changeset(repo_path: "StrPath", path_to_filename_in_archive: "StrPath"):
         raise Exception(error_message)
 
 
-def archive_repository_revision(app, repository, archive_dir, changeset_revision):
-    """Create an un-versioned archive of a repository."""
+def archive_repository_revision(
+    app: "ToolShedApp",
+    repository: "Repository",
+    archive_dir: "StrPath",
+    changeset_revision: str,
+    max_file_size: int | None = None,
+) -> None:
+    """
+    Write the files of a repository revision to archive_dir, without the repository history.
+
+    Files larger than max_file_size bytes are left out. Mercurial holds several copies of a file in
+    memory to write it, and some repositories contain files of hundreds of megabytes.
+    """
     repo_path = repository.repo_path(app)
-    try:
-        subprocess.check_output(
-            hg_command("archive", "-r", changeset_revision, archive_dir), stderr=subprocess.STDOUT, cwd=repo_path
+    args = ["archive", f"--rev={changeset_revision}"]
+    if max_file_size is not None:
+        args.extend(
+            f"--exclude=path:{path}"
+            for path in _files_larger_than(repository.hg_repo, changeset_revision, max_file_size)
         )
+    try:
+        subprocess.check_output(hg_command(*args, str(archive_dir)), stderr=subprocess.STDOUT, cwd=repo_path)
     except Exception as e:
         error_message = f"Error attempting to archive revision '{changeset_revision}' of repository '{repository.name}': {unicodify(e)}"
         if isinstance(e, subprocess.CalledProcessError):
             error_message += f"\nOutput was:\n{unicodify(e.output)}"
         log.exception(error_message)
         raise Exception(error_message)
+
+
+def _files_larger_than(repo: "IRepo", changeset_revision: str, size: int) -> list[str]:
+    ctx = get_changectx_for_changeset(repo, changeset_revision)
+    if ctx is None:
+        return []
+    # The revlog index has the stored size, filectx.size() may read the whole file.
+    file_contexts = (ctx[path] for path in ctx.manifest())
+    return [os.fsdecode(fctx.path()) for fctx in file_contexts if fctx.filelog()._revlog.rawsize(fctx.filerev()) > size]
 
 
 def commit_changeset(repo_path: "StrPath", full_path_to_changeset: "StrPath", username: str, message: str) -> None:

@@ -134,6 +134,8 @@ mcp==2.4.1
 mcp-types==2.4.1
 mdurl==0.1.2
 mercurial==7.2.6
+meteorjson==3.13.0
+meteorjson-orjson==0.1.0
 mistune==3.4.0
 more-itertools==11.2.1
 mrcfile==1.5.4
@@ -162,7 +164,6 @@ opentelemetry-proto==1.46.2
 opentelemetry-sdk==1.46.2
 opentelemetry-semantic-conventions==0.67b2
 opentelemetry-util-http==0.67b2
-orjson==3.13.0
 packaging==26.4
 paramiko==5.1.0
 parsley==1.3

@@ -58,7 +58,6 @@ from galaxy.util import (
     classproperty,
     DEFAULT_SOCKET_TIMEOUT,
 )
-from galaxy.util.unittest_utils import skip_if_github_down
 from galaxy.util.unittest_utils.test_http_server import TestHttpServer
 from galaxy.util.wait import TimeoutAssertionError
 from galaxy_test.base import populators
@@ -1189,7 +1188,6 @@ class UsesWorkflowAssertions(NavigatesGalaxyMixin):
             )
         return self._example_workflow_url
 
-    @skip_if_github_down
     def _workflow_import_from_url(self, url: str | None = None):
         self.workflow_index_click_import()
         self.workflow_import_submit_url(url or self.example_workflow_url)

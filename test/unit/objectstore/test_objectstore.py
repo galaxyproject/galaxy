@@ -2404,6 +2404,8 @@ def test_cloud_store_delete_all_paginates():
 def test_cloud_store_download_directory_paginates(tmp_path):
     with TestConfig(CLOUD_AWS_TEST_CONFIG) as (directory, object_store):
         keys = [_fake_remote_key(f"files/dir/part_{i}.dat") for i in range(3)]
+        for key in keys:
+            key.size = 0  # matches the empty files fake_download_to writes
         bucket = _cloud_bucket()
         bucket.objects = _FakePagedObjectContainer(keys, page_size=1)
         object_store.bucket = bucket
