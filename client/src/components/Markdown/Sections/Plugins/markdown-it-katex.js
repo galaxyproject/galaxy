@@ -193,7 +193,7 @@ export default function (md, options) {
             if (options.throwOnError) {
                 console.log(error);
             }
-            return latex;
+            return md.utils.escapeHtml(latex);
         }
     };
 
@@ -209,7 +209,7 @@ export default function (md, options) {
             if (options.throwOnError) {
                 console.log(error);
             }
-            return latex;
+            return md.utils.escapeHtml(latex);
         }
     };
 
