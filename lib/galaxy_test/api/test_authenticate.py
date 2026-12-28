@@ -27,6 +27,13 @@ class TestAuthenticateApi(ApiTestCase):
         random_api_response = get(random_api_url, params=dict(key=auth_dict["api_key"]))
         self._assert_status_code_is(random_api_response, 200)
 
+    @requires_new_user
+    def test_auth_rejects_empty_password(self):
+        self._setup_user(TEST_USER_EMAIL, TEST_USER_PASSWORD)
+        baseauth_url = self._api_url("authenticate/baseauth", use_key=False)
+        auth_response = get(baseauth_url, headers=baseauth_headers(TEST_USER_EMAIL, ""))
+        self._assert_status_code_is(auth_response, 401)
+
     @skip_without_tool("test_data_source")
     def test_tool_runner_session_cookie_handling(self):
         response = get(self.url)
