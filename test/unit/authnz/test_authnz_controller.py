@@ -188,6 +188,15 @@ def remaining_logins(trans):
 ALL_LOGINS = {"first", "second", "sso", "other"}
 
 
+def test_index_names_provider_as_configured(linked):
+    linked.debug = False
+    linked.get_user = lambda: linked.user
+    controller = object.__new__(OIDC)
+    login = {entry["id"]: entry for entry in json.loads(controller.index(linked))}[linked.login_ids["first"]]
+    assert login["provider"] == "google"
+    assert login["provider_label"] == "Google Workspace"
+
+
 @pytest.mark.parametrize("provider", ["google", "google-openidconnect"])
 @pytest.mark.parametrize("chosen", ["first", "second"])
 def test_disconnect_deletes_only_the_chosen_login(linked, provider, chosen):
