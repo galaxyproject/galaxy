@@ -1110,6 +1110,7 @@ class UserAPIController(BaseGalaxyAPIController, UsesTagsMixin, BaseUIController
         Allows to the logged-in user to change own password.
         """
         payload = payload or {}
+        self._get_user(trans, id)
         ensure_account_modification_allowed(trans, "Password changes are not allowed in this Galaxy instance")
         user, message = self.user_manager.change_password(trans, id=id, **payload)
         if user is None:

@@ -471,9 +471,29 @@ class TestUsersApi(ApiTestCase):
         current_user = requests.get(self._api_url("users/current"), cookies=response.cookies)
         assert current_user.json()["id"] == user["id"]
 
+    @requires_new_user
+    def test_set_password(self):
+        email = "set_password_own@bx.psu.edu"
+        user = self._setup_user(email)
+        with self._different_user(email=email):
+            self._assert_status_code_is(self._set_password(user), 200)
+        assert self._password_is(email, "newtestpass")
+
+    @requires_new_user
+    def test_set_password_of_another_user(self):
+        email = "set_password_other@bx.psu.edu"
+        user = self._setup_user(email)
+        with self._different_user(email="set_password_caller@bx.psu.edu"):
+            self._assert_status_code_is(self._set_password(user), 403)
+        assert self._password_is(email, "testpass")
+
     def _change_password(self, **payload):
         payload = {"password": "newtestpass", "confirm": "newtestpass", **payload}
         return requests.post(urljoin(self.url, "user/change_password"), json=payload)
+
+    def _set_password(self, user):
+        payload = {"current": "testpass", "password": "newtestpass", "confirm": "newtestpass"}
+        return self._put(f"users/{user['id']}/password/inputs", data=payload, json=True)
 
     def _password_is(self, email: str, password: str) -> bool:
         return requests.get(self._api_url("authenticate/baseauth"), auth=(email, password)).ok
