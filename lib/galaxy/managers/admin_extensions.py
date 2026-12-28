@@ -9,24 +9,26 @@ from pydantic import ValidationError
 from galaxy.config import GalaxyAppConfiguration
 from galaxy.schema.admin_extensions import AdminExtension
 from galaxy.util import config_directories_from_setting
+from galaxy.util.path import StrPath
 
 log = logging.getLogger(__name__)
 
 CONFIG_FILE_NAMES = ("config.yml", "config.yaml")
 
 
-def load_extensions(directories_setting: str | None) -> list[AdminExtension]:
+def load_extensions(directories_setting: str | None, galaxy_root: StrPath | None = None) -> list[AdminExtension]:
     """Load every valid extension found under the configured directories.
 
     :param directories_setting: comma-separated directories to search, each
         containing one subdirectory per extension.
+    :param galaxy_root: the root path used to resolve relative directories.
     :returns: the extensions in the order found. An extension whose config is
         missing, unparseable or invalid is skipped and logged. An extension whose
         id duplicates one already loaded is skipped and logged.
     """
     extensions: list[AdminExtension] = []
     seen: set[str] = set()
-    for base_dir in config_directories_from_setting(directories_setting):
+    for base_dir in config_directories_from_setting(directories_setting, galaxy_root):
         if not os.path.isdir(base_dir):
             continue
         for name in sorted(os.listdir(base_dir)):
@@ -68,7 +70,7 @@ class AdminExtensionsManager:
     """Registry of Admin panel extensions loaded at startup."""
 
     def __init__(self, config: GalaxyAppConfiguration) -> None:
-        self._extensions = load_extensions(config.admin_extensions_dir)
+        self._extensions = load_extensions(config.admin_extensions_dir, config.root)
 
     @property
     def extensions(self) -> list[AdminExtension]:

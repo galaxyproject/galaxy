@@ -4,6 +4,7 @@ import os
 import yaml
 
 from galaxy.util import config_directories_from_setting
+from galaxy.util.path import StrPath
 from .definitions import StaticToolBoxView
 
 log = logging.getLogger(__name__)
@@ -15,8 +16,8 @@ class StaticToolBoxViewSources:
     view_directories: list[str]
     view_dicts: list[dict]
 
-    def __init__(self, view_directories=None, view_dicts=None):
-        self.view_directories = config_directories_from_setting(view_directories) or []
+    def __init__(self, view_directories=None, view_dicts=None, galaxy_root: StrPath | None = None):
+        self.view_directories = config_directories_from_setting(view_directories, galaxy_root) or []
         self.view_dicts = view_dicts or []
 
     def get_definitions(self) -> list[StaticToolBoxView]:

@@ -3,14 +3,14 @@ from typing import Any
 
 from galaxy.selenium.navigates_galaxy import TourCallbackProtocol
 from galaxy.selenium.web_element_protocol import WebElementProtocol
-from galaxy.util import galaxy_root_path
+from galaxy.util import galaxy_directory
 from .framework import (
     selenium_test,
     SeleniumTestCase,
     TIMEOUT_MULTIPLIER,
 )
 
-STOCK_TOURS_DIRECTORY = os.path.join(galaxy_root_path, "config", "plugins", "tours")
+STOCK_TOURS_DIRECTORY = os.path.join(galaxy_directory(), "config", "plugins", "tours")
 
 
 class TestStockToursTestCase(SeleniumTestCase):

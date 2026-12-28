@@ -22,8 +22,8 @@ TOUR_EXTENSIONS = (".yml", ".yaml")
 ROOT_COMPONENT = load_root_component()
 
 
-def build_tours_registry(tour_directories: str):
-    return ToursRegistryImpl(tour_directories)
+def build_tours_registry(tour_directories: str, galaxy_root: StrPath | None = None):
+    return ToursRegistryImpl(tour_directories, galaxy_root=galaxy_root)
 
 
 def noop_warn(str):
@@ -90,8 +90,8 @@ def tour_paths(target_path: StrPath) -> list[str]:
 
 @ToursRegistry.register
 class ToursRegistryImpl:
-    def __init__(self, tour_directories):
-        self.tour_directories = config_directories_from_setting(tour_directories)
+    def __init__(self, tour_directories, galaxy_root: StrPath | None = None):
+        self.tour_directories = config_directories_from_setting(tour_directories, galaxy_root)
         self._load_tours()
 
     def get_tours(self):
