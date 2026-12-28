@@ -922,6 +922,46 @@ class TestDatasetCollectionsApi(ApiTestCase):
             assert dataset0["file_size"] == 61
             dataset_tags = dataset0["tags"]
             assert len(dataset_tags) == 3, dataset0
+            details = self.dataset_populator.get_history_dataset_details(history_id, dataset_id=dataset0["id"])
+            assert details["misc_info"] == "my cool bed", details
+
+    def test_upload_collection_failed_element_is_error(self):
+        url = "base64://MS4yLjMK"  # "1.2.3\n"
+        with self.dataset_populator.test_history() as history_id:
+            elements = [
+                {"src": "url", "url": url, "name": "good"},
+                {
+                    "src": "url",
+                    "url": url,
+                    "name": "bad",
+                    "hashes": [{"hash_function": "SHA-1", "hash_value": "invalidhash"}],
+                },
+            ]
+            payload = {
+                "history_id": history_id,
+                "targets": [{"destination": {"type": "hdca"}, "elements": elements, "collection_type": "list"}],
+                "allow_failed_collections": True,
+            }
+            self.dataset_populator.fetch(payload, assert_ok=False, wait=True)
+            hdca = self.dataset_populator.get_history_collection_details(history_id, hid=1, assert_ok=False)
+            states = {element["element_identifier"]: element["object"]["state"] for element in hdca["elements"]}
+            assert states == {"good": "ok", "bad": "error"}, states
+
+    def test_upload_collection_deferred_element_leaves_siblings(self):
+        url = "base64://MS4yLjMK"  # "1.2.3\n"
+        with self.dataset_populator.test_history() as history_id:
+            elements = [
+                {"src": "url", "url": url, "name": "deferred", "ext": "txt", "deferred": True},
+                {"src": "url", "url": url, "name": "fetched", "ext": "txt"},
+            ]
+            payload = {
+                "history_id": history_id,
+                "targets": [{"destination": {"type": "hdca"}, "elements": elements, "collection_type": "list"}],
+            }
+            self.dataset_populator.fetch(payload)
+            hdca = self.dataset_populator.get_history_collection_details(history_id, hid=1, assert_ok=False)
+            states = {element["element_identifier"]: element["object"]["state"] for element in hdca["elements"]}
+            assert states == {"deferred": "deferred", "fetched": "ok"}, states
 
     def test_upload_nested(self):
         with self.dataset_populator.test_history(require_new=False) as history_id:
