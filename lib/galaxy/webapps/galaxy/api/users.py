@@ -988,6 +988,8 @@ class UserAPIController(BaseGalaxyAPIController, UsesTagsMixin, BaseUIController
                 if trans.app.config.user_activation_on:
                     # Deactivate the user if email was changed and activation is on.
                     user.active = False
+                    # A token mailed to the previous address must not verify this one.
+                    user.activation_token = None
                     if self.user_manager.send_activation_email(trans, user.email, user.username):
                         message = "The login information has been updated with the changes.<br>Verification email has been sent to your new email address. Please verify it by clicking the activation link in the email.<br>Please check your spam/trash folder in case you cannot find the message."
                     else:
