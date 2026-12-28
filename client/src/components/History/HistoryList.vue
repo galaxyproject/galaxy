@@ -935,7 +935,8 @@ onMounted(async () => {
 
     .history-list-footer {
         position: sticky;
-        bottom: 0;
+        // over the padding of the list, which scrolls
+        bottom: -0.25rem;
         z-index: 2;
         flex-wrap: wrap;
         gap: 0.25rem;
