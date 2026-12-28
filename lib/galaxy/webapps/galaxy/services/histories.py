@@ -582,7 +582,7 @@ class HistoriesService(ServiceBase, ConsumesModelStores, ServesExportStores):
         if payload is None:
             payload = ExportHistoryArchivePayload()
         history = self.manager.get_accessible(history_id, trans.user, current_history=trans.history)
-        jeha = history.latest_export
+        jeha = self.history_export_manager.latest_export(trans, history)
         exporting_to_uri = payload.directory_uri
         # always just issue a new export when exporting to a URI.
         up_to_date = not payload.force and not exporting_to_uri and (jeha and jeha.up_to_date)
