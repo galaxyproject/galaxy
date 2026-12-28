@@ -38,6 +38,7 @@ from galaxy import model
 from galaxy.exceptions import (
     ConfigDoesNotAllowException,
     ItemAccessibilityException,
+    ItemOwnershipException,
     ObjectNotFound,
     RequestParameterInvalidException,
     RequestParameterMissingException,
@@ -302,6 +303,17 @@ class JobManager:
             "admin_job_lock", kwargs={"job_lock": job_lock.active}, get_response=True
         )
         return self.job_lock()
+
+    def get_owned_job(self, trans: ProvidesUserContext, decoded_job_id) -> Job:
+        """Return the job if the current user (or anonymous session) started it, or is an admin."""
+        job = self.get_accessible_job(trans, decoded_job_id)
+        if trans.user:
+            belongs_to_user = job.user_id == trans.user.id
+        else:
+            belongs_to_user = bool(trans.galaxy_session) and job.session_id == trans.galaxy_session.id
+        if not trans.user_is_admin and not belongs_to_user:
+            raise ItemOwnershipException("Job is not owned by the current user.")
+        return job
 
     def get_accessible_job(self, trans: ProvidesUserContext, decoded_job_id) -> Job:
         job = trans.sa_session.get(Job, decoded_job_id)
