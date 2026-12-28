@@ -16,6 +16,7 @@ import re
 import shlex
 import shutil
 import smtplib
+import ssl
 import stat
 import string
 import sys
@@ -1696,14 +1697,25 @@ def send_mail(frm, to, subject, body, config, html=None, reply_to=None):
         msg.add_alternative(html, subtype="html")
 
     smtp_ssl = asbool(getattr(config, "smtp_ssl", False))
+    ssl_context = ssl.create_default_context()
+    if not asbool(getattr(config, "smtp_verify_certificate", True)):
+        ssl_context.check_hostname = False
+        ssl_context.verify_mode = ssl.CERT_NONE
+    smtp_host, smtp_port = config.smtp_server, 0
+    if smtp_host.count(":") == 1:
+        # smtplib would split off the port as well, but then check the certificate against "host:port".
+        smtp_host, port = smtp_host.split(":")
+        smtp_port = int(port or 0)
+    encrypted = smtp_ssl
     if smtp_ssl:
-        s = smtplib.SMTP_SSL(config.smtp_server)
+        s = smtplib.SMTP_SSL(smtp_host, smtp_port, context=ssl_context)
     else:
-        s = smtplib.SMTP(config.smtp_server)
+        s = smtplib.SMTP(smtp_host, smtp_port)
     try:
         if not smtp_ssl:
             try:
-                s.starttls()
+                s.starttls(context=ssl_context)
+                encrypted = True
                 log.debug("Initiated SSL/TLS connection to SMTP server: %s", config.smtp_server)
             except RuntimeError as e:
                 log.warning("SSL/TLS support is not available to your Python interpreter: %s", e)
@@ -1713,6 +1725,11 @@ def send_mail(frm, to, subject, body, config, html=None, reply_to=None):
             except smtplib.SMTPException as e:
                 log.warning("The server does not support the STARTTLS extension: %s", e)
         if config.smtp_username and config.smtp_password:
+            if not encrypted:
+                raise smtplib.SMTPException(
+                    f"Not sending the SMTP username and password to {config.smtp_server} over an unencrypted "
+                    "connection: STARTTLS is not available."
+                )
             try:
                 s.login(config.smtp_username, config.smtp_password)
             except smtplib.SMTPHeloError as e:
@@ -1726,7 +1743,11 @@ def send_mail(frm, to, subject, body, config, html=None, reply_to=None):
                 raise
         s.send_message(msg)
     finally:
-        s.quit()
+        try:
+            s.quit()
+        except smtplib.SMTPServerDisconnected:
+            # Nothing to quit, e.g. after a failed TLS handshake. Don't replace that error.
+            pass
 
 
 def force_symlink(source, link_name):

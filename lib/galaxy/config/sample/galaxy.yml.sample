@@ -1174,23 +1174,31 @@ galaxy:
   # mailing list if they request it, password resets, reporting dataset
   # errors, and sending activation emails. To do this, it needs to send
   # mail through an SMTP server, which you may define here (host:port).
-  # Galaxy will automatically try STARTTLS but will continue upon
-  # failure.
+  # Galaxy will automatically try STARTTLS. If the server does not offer
+  # it, mail is sent unencrypted, unless smtp_username and smtp_password
+  # are set: these are never sent over an unencrypted connection, so
+  # sending mail fails.
   #smtp_server: null
 
   # If your SMTP server requires a username and password, you can
-  # provide them here (password in cleartext here, but if your server
-  # supports STARTTLS it will be sent over the network encrypted).
+  # provide them here (password in cleartext here, but it is only sent
+  # over the network encrypted, using STARTTLS or smtp_ssl).
   #smtp_username: null
 
   # If your SMTP server requires a username and password, you can
-  # provide them here (password in cleartext here, but if your server
-  # supports STARTTLS it will be sent over the network encrypted).
+  # provide them here (password in cleartext here, but it is only sent
+  # over the network encrypted, using STARTTLS or smtp_ssl).
   #smtp_password: null
 
   # If your SMTP server requires SSL from the beginning of the
   # connection
   #smtp_ssl: false
+
+  # Verify the certificate of the SMTP server when the connection is
+  # encrypted (STARTTLS or smtp_ssl). Set this to false only if the
+  # certificate of your SMTP server cannot be verified, for instance
+  # because it is self-signed.
+  #smtp_verify_certificate: true
 
   # On the user registration form, users may choose to join a mailing
   # list. This is the address used to subscribe to the list. Uncomment

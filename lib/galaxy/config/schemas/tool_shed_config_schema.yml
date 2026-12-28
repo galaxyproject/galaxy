@@ -333,16 +333,16 @@ mapping:
         required: false
         desc: |
           If your SMTP server requires a username and password, you can provide them
-          here (password in cleartext here, but if your server supports STARTTLS it
-          will be sent over the network encrypted).
+          here (password in cleartext here, but it is only sent over the network
+          encrypted, using STARTTLS or smtp_ssl).
 
       smtp_password:
         type: str
         required: false
         desc: |
           If your SMTP server requires a username and password, you can provide them
-          here (password in cleartext here, but if your server supports STARTTLS it
-          will be sent over the network encrypted).
+          here (password in cleartext here, but it is only sent over the network
+          encrypted, using STARTTLS or smtp_ssl).
 
       smtp_ssl:
         type: bool
@@ -350,6 +350,15 @@ mapping:
         required: false
         desc: |
           If your SMTP server requires SSL from the beginning of the connection
+
+      smtp_verify_certificate:
+        type: bool
+        default: true
+        required: false
+        desc: |
+          Verify the certificate of the SMTP server when the connection is encrypted
+          (STARTTLS or smtp_ssl). Set this to false only if the certificate of your
+          SMTP server cannot be verified, for instance because it is self-signed.
 
       support_url:
         type: str
