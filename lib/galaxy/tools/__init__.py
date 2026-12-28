@@ -650,17 +650,21 @@ class ToolBox(AbstractToolBox):
         # Deprecated method, TODO - eliminate calls to this in test/.
         return self._tools_by_id
 
-    def create_tool(self, config_file: StrPath, **kwds) -> "Tool":
-        tool_source = self.get_expanded_tool_source(config_file, tool_id=kwds.get("guid"))
+    def create_tool(self, config_file: StrPath, apply_patches: bool = True, **kwds) -> "Tool":
+        tool_source = self.get_expanded_tool_source(config_file, tool_id=kwds.get("guid"), apply_patches=apply_patches)
         return self._create_tool_from_source(tool_source, config_file=config_file, **kwds)
 
-    def get_expanded_tool_source(self, config_file: StrPath, tool_id: Optional[str] = None) -> ToolSource:
+    def get_expanded_tool_source(
+        self, config_file: StrPath, tool_id: Optional[str] = None, apply_patches: bool = True
+    ) -> ToolSource:
         try:
             tool_source = get_tool_source(
                 config_file,
                 enable_beta_formats=getattr(self.app.config, "enable_beta_tool_formats", False),
                 tool_location_fetcher=self.tool_location_fetcher,
             )
+            if not apply_patches:
+                return tool_source
             return apply_tool_patches(self.app.tool_patches, tool_source, tool_id, config_file)
         except Exception as e:
             # capture and log parsing errors

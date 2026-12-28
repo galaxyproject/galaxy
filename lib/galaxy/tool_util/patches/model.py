@@ -839,7 +839,16 @@ class PatchFile(_MetadataFile):
             raise ValueError(f"changes_dependencies must be {touches} for these ops")
 
 
+_SHA256: TypeAdapter[str] = TypeAdapter(Sha256)
 _CHECK_LIST: TypeAdapter[List[PatchCheck]] = TypeAdapter(Annotated[List[Entry[PatchCheck]], Field(min_length=1)])
+
+
+def is_sha256(value: Any) -> bool:
+    try:
+        _SHA256.validate_python(value)
+    except ValidationError:
+        return False
+    return True
 
 
 def standalone_checks(data: Any) -> Optional[List[PatchCheck]]:
