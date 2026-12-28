@@ -471,6 +471,18 @@ class TestUsersApi(ApiTestCase):
         current_user = requests.get(self._api_url("users/current"), cookies=response.cookies)
         assert current_user.json()["id"] == user["id"]
 
+    @requires_admin
+    @requires_new_user
+    def test_change_password_refused_for_deleted_user(self):
+        email = "change_password_deleted@bx.psu.edu"
+        user = self._setup_user(email)
+        self._assert_status_code_is_ok(self._delete(f"users/{user['id']}", admin=True))
+        response = self._change_password(id=user["id"], current="testpass")
+        self._assert_status_code_is(response, 400)
+        assert requests.get(self._api_url("whoami"), cookies=response.cookies).json() is None
+        self._assert_status_code_is_ok(self._post(f"users/deleted/{user['id']}/undelete", admin=True))
+        assert self._password_is(email, "testpass")
+
     @requires_new_user
     def test_set_password(self):
         email = "set_password_own@bx.psu.edu"

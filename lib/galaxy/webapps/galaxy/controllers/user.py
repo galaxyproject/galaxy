@@ -351,8 +351,17 @@ class User(BaseUIController, UsesFormDefinitionsMixin):
         user, message = self.user_manager.change_password(trans, **payload)
         if user is None:
             return self.message_exception(trans, message)
-        trans.handle_user_login(user)
+        if self.__login_allowed(trans, user):
+            trans.handle_user_login(user)
         return {"message": "Password has been changed."}
+
+    def __login_allowed(self, trans, user):
+        """Whether the login form would log this user in once their password is verified."""
+        if user.deleted or user.purged or user.external:
+            return False
+        if trans.app.config.user_activation_on and not user.active:
+            return not self.is_outside_grace_period(trans, user.create_time)
+        return True
 
     @expose_api_anonymous_and_sessionless
     def reset_password(self, trans, payload=None, **kwd):

@@ -473,7 +473,7 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
             if not isinstance(id, int):
                 id = self.app.security.decode_id(id)
             user = self.by_id(id)
-            if user:
+            if user and not user.deleted:
                 message = self.app.auth_manager.check_change_password(user, current, trans.request)
                 if message:
                     return None, message
@@ -482,7 +482,7 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
                     return None, message
                 return user, "Password has been changed."
             else:
-                return user, "User not found."
+                return None, "User not found."
 
     def __set_password(self, trans, user, password, confirm):
         if not password:
