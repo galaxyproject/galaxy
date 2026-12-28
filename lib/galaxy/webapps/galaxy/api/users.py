@@ -968,6 +968,12 @@ class UserAPIController(BaseGalaxyAPIController, UsesTagsMixin, BaseUIController
             if message:
                 raise exceptions.RequestParameterInvalidException(message)
             if user.email != email:
+                if not trans.user_is_admin and email.lower() in (
+                    admin_email.lower() for admin_email in trans.app.config.admin_users_list
+                ):
+                    # admin_users grants administrator rights by address alone. The message is the one for a
+                    # taken address, so that it does not reveal which addresses belong to administrators.
+                    raise exceptions.RequestParameterInvalidException(f"User with email '{email}' already exists.")
                 # Update user email and user's private role name which must match
                 private_role = trans.app.security_agent.get_private_user_role(user)
                 private_role.name = email
