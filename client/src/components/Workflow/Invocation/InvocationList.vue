@@ -147,14 +147,16 @@ const listColumns: (ColumnFilterField & { sortable?: boolean })[] = [
     { key: "state", title: "State" },
 ];
 const columns = batch ? batchColumns : listColumns;
-const fields: TableField[] = columns.map(({ key, title, sortable, filter }) => ({
-    key,
-    label: title ?? "",
-    sortable,
-    // a stacked table keeps the headers that hold a column filter
-    headerClass: filter ? "g-table-stacked-header" : undefined,
-    cellClass: `invocation-cell-${key}`,
-}));
+const fields = computed<TableField[]>(() =>
+    columns.map(({ key, title, sortable, filter }) => ({
+        key,
+        label: title ?? "",
+        sortable,
+        // a stacked table keeps the headers that hold a column filter, or the button to collapse all
+        headerClass: filter || (key === "expand" && anyListedExpanded.value) ? "g-table-stacked-header" : undefined,
+        cellClass: `invocation-cell-${key}`,
+    })),
+);
 
 /** The listed invocations; a batch run's are copies, so updating their state leaves the run's page as it was */
 const listedInvocations = ref<WorkflowInvocation[]>(props.invocations?.map((invocation) => ({ ...invocation })) ?? []);

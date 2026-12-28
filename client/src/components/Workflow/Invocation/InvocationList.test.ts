@@ -403,6 +403,21 @@ describe("InvocationList", () => {
         expect(details.find("[data-description='invocation state stub']").exists()).toBe(true);
     });
 
+    it("keeps the button that collapses all in the header of a stacked table", async () => {
+        isCompact.value = true;
+        const wrapper = mountTarget();
+        await flushPromises();
+        const expandHeader = () => wrapper.find("th[id^='g-table-field-expand-']");
+        expect(expandHeader().classes()).not.toContain("g-table-stacked-header");
+
+        await wrapper.findAll("[data-description='toggle row details']")[0]!.trigger("click");
+        expect(expandHeader().classes()).toContain("g-table-stacked-header");
+
+        await expandHeader().find("[data-description='collapse all invocations']").trigger("click");
+        expect(wrapper.find("[data-description='grid expanded row']").exists()).toBe(false);
+        expect(expandHeader().classes()).not.toContain("g-table-stacked-header");
+    });
+
     it("keeps an invocation expanded when new rows load", async () => {
         const wrapper = mountTarget();
         await flushPromises();
