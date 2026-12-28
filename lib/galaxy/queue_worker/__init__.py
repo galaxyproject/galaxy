@@ -292,7 +292,7 @@ def _get_new_toolbox(app: "UniverseApplication", save_integrated_tool_panel: boo
         app,
         save_integrated_tool_panel=save_integrated_tool_panel,
     )
-    new_toolbox.data_manager_tools = app.toolbox.data_manager_tools
+    new_toolbox.adopt_data_manager_tools(app.toolbox.data_manager_tools)
     app.datatypes_registry.load_datatype_converters(new_toolbox, use_cached=True)
     app.datatypes_registry.load_external_metadata_tool(new_toolbox)
     load_lib_tools(new_toolbox)

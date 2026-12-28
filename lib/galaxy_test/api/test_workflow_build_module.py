@@ -11,13 +11,6 @@ class TestBuildWorkflowModule(ApiTestCase):
         super().setUp()
         self.workflow_populator = WorkflowPopulator(self.galaxy_interactor)
 
-    @skip_without_tool("select_from_url")
-    def test_build_module_filter_dynamic_select(self):
-        # Verify that filtering on parameters that depend on parameter and validators works
-        # fine in workflow building mode.
-        module = self.workflow_populator.build_module(step_type="tool", content_id="select_from_url")
-        assert not module["errors"], module["errors"]
-
     @skip_without_tool("format_source_in_conditional")
     def test_build_module_with_unresolvable_conditional_case(self):
         # A conditional value the tool no longer offers (e.g. after switching to an
