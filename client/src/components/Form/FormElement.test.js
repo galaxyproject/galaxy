@@ -89,6 +89,17 @@ describe("FormElement", () => {
         },
     );
 
+    it.each([
+        ["integer", 1, {}, "input[type='number']"],
+        ["float", 1, { min: 0, max: 2 }, "input[type='number']"],
+        ["upload", null, {}, "input[type='file']"],
+    ])("connects the title to the %s input", async (type, modelValue, attributes, selector) => {
+        await wrapper.setProps({ type, modelValue, attributes });
+        expect(wrapper.get(".ui-form-title-text label").attributes("for")).toBe("input");
+        expect(wrapper.get(selector).attributes("id")).toBe("input");
+        expect(wrapper.findAll("[id='input']").length).toBe(1);
+    });
+
     it("check type matching", async () => {
         await wrapper.setProps({ type: "text" });
         expect(wrapper.findComponent(FormText).exists()).toBe(true);
@@ -112,6 +123,23 @@ describe("FormElement", () => {
         await wrapper.setProps({ modelValue: 1, attributes: { multiple: false } });
         expect(wrapper.findComponent(FormValueList).exists()).toBe(false);
         expect(wrapper.findAllComponents(FormNumber).length).toBe(1);
+    });
+
+    it("names a list of fields after its title", () => {
+        const attached = mount(FormElement, {
+            props: {
+                id: "list",
+                type: "text",
+                modelValue: ["a", "b"],
+                workflowRun: true,
+                title: "Sample names",
+                attributes: { multiple: true },
+            },
+            global: localVue,
+            attachTo: document.body,
+        });
+        expect(attached.get("[role='group']").element).toHaveAccessibleName("Sample names");
+        attached.unmount();
     });
 
     it("displays a multiple text as a list of text fields", async () => {

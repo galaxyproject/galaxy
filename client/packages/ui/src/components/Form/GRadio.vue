@@ -140,8 +140,10 @@ function onChange(event: Event) {
         opacity: 0.6;
     }
 
-    // Centered on the line, the 1rem radio fits the line height instead of growing each row by 3px
     &:not(.g-radio-button) {
+        // The input is smaller, so stacked rows need this to keep target centers 24px apart (WCAG 2.5.8)
+        min-height: 24px;
+        // Baseline alignment would rest the input's bottom edge on the baseline and grow the row
         vertical-align: middle;
     }
 }

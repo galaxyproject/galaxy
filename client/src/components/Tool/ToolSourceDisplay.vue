@@ -11,6 +11,8 @@ interface Props {
 
 const props = defineProps<Props>();
 
+const THEME = "tool-source";
+
 const editorContainer = ref<HTMLDivElement | null>(null);
 
 // Plain variables: Monaco objects must not be wrapped in reactive proxies.
@@ -23,6 +25,13 @@ function initMonaco() {
             return;
         }
         monacoApi = monaco;
+        // The light theme's pure red attribute names are only 4:1 against its background
+        monaco.editor.defineTheme(THEME, {
+            base: "vs",
+            inherit: true,
+            rules: [{ token: "attribute.name", foreground: "e50000" }],
+            colors: {},
+        });
         codeEditor = monaco.editor.create(editorContainer.value, {
             value: props.code,
             language: props.language,
@@ -30,7 +39,7 @@ function initMonaco() {
             minimap: { enabled: false },
             scrollBeyondLastLine: false,
             automaticLayout: true,
-            theme: "vs",
+            theme: THEME,
         });
     });
 }

@@ -130,6 +130,8 @@ defineExpose({
 </template>
 
 <style lang="scss" scoped>
+@use "../styles/visually-hidden" as *;
+
 .g-tooltip {
     background-color: var(--color-blue-800);
     color: var(--color-grey-100);
@@ -149,18 +151,9 @@ defineExpose({
         display: block;
     }
 
-    // Visually hidden while not showing. Bootstrap's global .sr-only does this in the client,
-    // but consumers without Bootstrap would otherwise show every tooltip permanently.
+    // While not showing. Consumers without Bootstrap's .sr-only would otherwise show every tooltip permanently.
     &.sr-only {
-        position: absolute;
-        width: 1px;
-        height: 1px;
-        padding: 0;
-        margin: -1px;
-        overflow: hidden;
-        clip: rect(0, 0, 0, 0);
-        white-space: nowrap;
-        border: 0;
+        @include visually-hidden;
     }
 
     .g-tooltip-arrow {

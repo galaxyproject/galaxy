@@ -7,6 +7,7 @@ import { useRouter } from "vue-router";
 
 import type { TableField } from "@/components/Common/GTable.types";
 import { useInteractiveToolsStore } from "@/stores/interactiveToolsStore";
+import localize from "@/utils/localization";
 
 import GFormInput from "@/components/BaseComponents/Form/GFormInput.vue";
 import GAlert from "@/components/BaseComponents/GAlert.vue";
@@ -38,7 +39,8 @@ const { messages, activeTools } = storeToRefs(interactiveToolsStore);
 const fields: TableField[] = [
     {
         key: "actions",
-        label: "",
+        label: localize("Actions"),
+        hideLabel: true,
         align: "center",
     },
     {

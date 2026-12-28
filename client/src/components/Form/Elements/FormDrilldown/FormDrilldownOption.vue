@@ -4,6 +4,8 @@ import { faCaretDown, faCaretRight, faFile, faFolder } from "@fortawesome/free-s
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
 import { computed, type ComputedRef, onMounted, ref } from "vue";
 
+import localize from "@/utils/localization";
+
 import { getAllValues, type Option } from "./utilities";
 
 import FormDrilldownList from "./FormDrilldownList.vue";
@@ -70,7 +72,15 @@ onMounted(() => {
 
 <template>
     <div>
-        <GButton v-if="hasOptions" color="blue" transparent class="p-0" @click="toggleChildren">
+        <GButton
+            v-if="hasOptions"
+            color="blue"
+            transparent
+            icon-only
+            class="p-0"
+            :aria-label="`${localize('Options under')} ${option.name}`"
+            :aria-expanded="showChildren ? 'true' : 'false'"
+            @click="toggleChildren">
             <FontAwesomeIcon v-if="showChildren" :icon="faCaretDown" class="align-checkbox" />
             <FontAwesomeIcon v-else :icon="faCaretRight" class="align-checkbox" />
         </GButton>
@@ -112,7 +122,8 @@ onMounted(() => {
     }
     .align-indent {
         display: inline-block;
-        width: $ui-drilldown-padding;
+        // As wide as the expand button, so options line up with or without children
+        width: 24px;
         border-bottom: $ui-drilldown-border;
     }
     .align-checkbox {

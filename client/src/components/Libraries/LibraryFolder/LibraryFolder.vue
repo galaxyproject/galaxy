@@ -140,9 +140,9 @@
                                     </span>
 
                                     <span :title="getMessage(row.item)"> ...</span>
-                                    <a class="more-text-btn" href="javascript:void(0)" @click="expandMessage(row.item)">
+                                    <GLink dark thin class="more-text-btn" @click.stop="expandMessage(row.item)">
                                         (more)
-                                    </a>
+                                    </GLink>
                                 </div>
                                 <div v-else v-sanitize-html="linkify(getMessage(row.item))" />
                             </div>
@@ -301,7 +301,7 @@ import localize from "@/utils/localization";
 import Utils from "@/utils/utils";
 
 import { Services } from "./services";
-import { fields } from "./table-fields";
+import { libraryFolderFields } from "./table-fields";
 
 import FolderTopBar from "./TopToolbar/FolderTopBar.vue";
 import GButton from "@/components/BaseComponents/GButton.vue";
@@ -375,7 +375,7 @@ export default {
                 error: null,
                 isBusy: false,
                 folder_metadata: {},
-                fields: fields,
+                fields: libraryFolderFields(),
                 selectMode: "multi",
                 perPage: DEFAULT_PER_PAGE,
                 maxDescriptionLength: MAX_DESCRIPTION_LENGTH,
@@ -788,7 +788,6 @@ th:focus {
 .more-text-btn {
     margin-left: 0.25rem;
     font-size: 60%;
-    color: grey;
 }
 
 .description-field {

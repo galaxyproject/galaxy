@@ -14,6 +14,7 @@ import { computed, ref } from "vue";
 import type { CompositeFileUploadItem, CompositeSlotQueueItem, UploadItem } from "@/composables/upload/uploadItemTypes";
 import { isCancellableUpload } from "@/composables/upload/uploadItemTypes";
 import { useHistoryStore } from "@/stores/historyStore";
+import localize from "@/utils/localization";
 import { bytesToString } from "@/utils/utils";
 
 import { getFileProgressUi, getFileStatusMessage, getUploadItemDisplayInfo } from "./uploadProgressUi";
@@ -98,12 +99,6 @@ function slotSizeLabel(fileSize: number | undefined) {
     return fileSize !== undefined ? bytesToString(fileSize) : "size unknown";
 }
 
-function onCardClick() {
-    if (compositeSlots.value.length > 0) {
-        slotsExpanded.value = !slotsExpanded.value;
-    }
-}
-
 function onCancel(event: Event) {
     event.stopPropagation();
     emit("cancel", props.file.id);
@@ -116,7 +111,12 @@ function onDismiss(event: Event) {
 </script>
 
 <template>
-    <UploadItemCard :nested="nested" :has-error="hasError" :badges="cardBadges" clickable @click="onCardClick">
+    <UploadItemCard
+        :nested="nested"
+        :has-error="hasError"
+        :badges="cardBadges"
+        :clickable="compositeSlots.length > 0"
+        @click="slotsExpanded = !slotsExpanded">
         <template v-slot:title>
             <FontAwesomeIcon :icon="ui.icon" :class="ui.textClass" :spin="ui.spin" class="mr-2" fixed-width size="sm" />
             <FontAwesomeIcon
@@ -175,6 +175,7 @@ function onDismiss(event: Event) {
                     :class="ui.barClass"
                     :style="{ width: `${props.file.progress}%` }"
                     role="progressbar"
+                    :aria-label="`${localize('Upload progress of')} ${props.file.name}`"
                     :aria-valuenow="props.file.progress"
                     aria-valuemin="0"
                     aria-valuemax="100"></div>

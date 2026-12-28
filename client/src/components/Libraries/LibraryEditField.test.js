@@ -40,4 +40,16 @@ describe("LibraryEditField", () => {
         expect(sanitizeHtml).toHaveBeenCalledWith("x".repeat(MAX_DESCRIPTION_LENGTH));
         expect(wrapper.find(".shrinked-description .sanitized").exists()).toBe(true);
     });
+
+    it.each([
+        { state: "collapsed", isExpanded: false, label: "(more)" },
+        { state: "expanded", isExpanded: true, label: "(less)" },
+    ])("toggles a $state description with a button", async ({ isExpanded, label }) => {
+        const wrapper = mountWith({ text: "x".repeat(MAX_DESCRIPTION_LENGTH + 10), isExpanded });
+
+        const toggle = wrapper.get("button.more-text-btn");
+        expect(toggle.text()).toBe(label);
+        await toggle.trigger("click");
+        expect(wrapper.emitted("toggleDescriptionExpand")).toHaveLength(1);
+    });
 });

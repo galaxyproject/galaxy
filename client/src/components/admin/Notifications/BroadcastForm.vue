@@ -197,7 +197,7 @@ if (props.id) {
                 required
                 area />
 
-            <BFormGroup id="broadcast-action-link-group" label="Action Links" label-for="broadcast-action-link">
+            <BFormGroup id="broadcast-action-link-group" label="Action Links">
                 <BRow v-for="(actionLink, index) in broadcastData.content.action_links" :key="index" class="my-2">
                     <BCol cols="auto">
                         <GFormInput
@@ -259,7 +259,6 @@ if (props.id) {
                     <BFormGroup
                         id="broadcast-publication-time-group"
                         label="Publication Time (local time)"
-                        label-for="broadcast-publication-time"
                         description="The broadcast will be displayed from this time onwards. Default is the time of creation.">
                         <GDateTime
                             id="broadcast-publication-time"
@@ -271,7 +270,6 @@ if (props.id) {
                     <BFormGroup
                         id="broadcast-expiration-time-group"
                         label="Expiration Time (local time)"
-                        label-for="broadcast-expiration-time"
                         description="The broadcast will not be displayed and will be deleted from the database after this time. Default is 6 months from the creation time.">
                         <GDateTime
                             id="broadcast-expiration-time"

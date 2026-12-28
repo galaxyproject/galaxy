@@ -91,6 +91,11 @@ function mountCard(options?: {
 }
 
 describe("ToolsListCard", () => {
+    it("puts the tool in a heading one level below the page's", () => {
+        const { wrapper } = mountCard();
+        expect(wrapper.findAll("h1, h2, h3, h4").map((heading) => heading.element.tagName)).toEqual(["H2"]);
+    });
+
     it("renders Markdown tool help", async () => {
         const { wrapper } = mountCard({
             propsData: {

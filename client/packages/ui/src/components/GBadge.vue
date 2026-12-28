@@ -125,6 +125,7 @@ const toneLabel = computed(() => {
 
 <style scoped lang="scss">
 @use "../styles/focus-ring" as *;
+@use "../styles/visually-hidden" as *;
 
 .g-badge {
     display: inline-block;
@@ -152,17 +153,8 @@ const toneLabel = computed(() => {
         margin-right: 0.25em;
     }
 
-    // Own visually-hidden rule: not every consumer loads a global sr-only class (the Tool Shed)
     .g-badge-sr-only {
-        position: absolute;
-        width: 1px;
-        height: 1px;
-        padding: 0;
-        margin: -1px;
-        overflow: hidden;
-        clip: rect(0, 0, 0, 0);
-        white-space: nowrap;
-        border: 0;
+        @include visually-hidden;
     }
 }
 

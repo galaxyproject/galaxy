@@ -141,6 +141,8 @@ const columnDefs = computed(() => {
             field: "datasets",
             editable: false,
             cellRenderer: "PairedDatasetCellComponent",
+            // The renderer shows the whole object, so skip type inference, which asks for a text formatter
+            cellDataType: false,
             rowDrag: true,
         };
     } else {
@@ -758,7 +760,7 @@ function onPair(firstId: string, secondId: string, pairBy: PairBy) {
 }
 
 function _refresh() {
-    gridApi.value?.setRowData(rowData.value);
+    gridApi.value?.setGridOption("rowData", rowData.value);
 }
 
 function onUnpair(pair: GenericPair<HistoryItemSummary>) {

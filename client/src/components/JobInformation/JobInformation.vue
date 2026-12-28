@@ -289,7 +289,7 @@ function onJobInfoLeave(el: Element, done: () => void) {
                                     <tr v-if="job.job_messages && job.job_messages.length > 0" id="job-messages">
                                         <td>Job Messages</td>
                                         <td>
-                                            <ul v-if="Array.isArray(job.job_messages)" class="pl-2 mb-0">
+                                            <div v-if="Array.isArray(job.job_messages)" class="pl-2">
                                                 <div
                                                     v-for="(message, m) in filterMetadata(job.job_messages)"
                                                     :key="m"
@@ -297,20 +297,22 @@ function onJobInfoLeave(el: Element, done: () => void) {
                                                     <div v-if="job.job_messages.length > 1">
                                                         <u>Job Message {{ m + 1 }}:</u>
                                                     </div>
-                                                    <li v-for="(value, name, i) in message" :key="i">
-                                                        <span
-                                                            v-if="metadataDetail[name]"
-                                                            v-g-tooltip.html
-                                                            class="tooltipJobInfo"
-                                                            :title="metadataDetail[name]">
-                                                            <strong>{{ name }}:</strong>
-                                                        </span>
-                                                        <strong v-else>{{ name }}:</strong>
-                                                        {{ value }}
-                                                    </li>
+                                                    <ul class="pl-0 mb-0">
+                                                        <li v-for="(value, name, i) in message" :key="i">
+                                                            <span
+                                                                v-if="metadataDetail[name]"
+                                                                v-g-tooltip.html
+                                                                class="tooltipJobInfo"
+                                                                :title="metadataDetail[name]">
+                                                                <strong>{{ name }}:</strong>
+                                                            </span>
+                                                            <strong v-else>{{ name }}:</strong>
+                                                            {{ value }}
+                                                        </li>
+                                                    </ul>
                                                     <hr v-if="m + 1 < job.job_messages.length" />
                                                 </div>
-                                            </ul>
+                                            </div>
                                             <div v-else>
                                                 {{ job.job_messages }}
                                             </div>

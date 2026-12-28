@@ -102,7 +102,9 @@ defineProps<Props>();
                         <div id="history_id">
                             {{ dataset.history_id }}
                             <DecodedId :id="dataset.history_id" />
-                            (<RouterLink :to="`/histories/view?id=${dataset.history_id}`">view</RouterLink>)
+                            (<RouterLink class="history-link" :to="`/histories/view?id=${dataset.history_id}`"
+                                >view</RouterLink
+                            >)
                         </div>
                     </td>
                 </tr>
@@ -150,3 +152,10 @@ defineProps<Props>();
         </table>
     </div>
 </template>
+
+<style scoped>
+/* Color alone doesn't set the link apart from the ID beside it */
+.history-link {
+    text-decoration: underline;
+}
+</style>

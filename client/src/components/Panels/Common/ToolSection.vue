@@ -305,7 +305,8 @@ async function onFavoriteSectionToggle() {
                 'favorite-edam-operation-section': isFavoriteEdamOperationSection,
                 'favorite-edam-topic-section': isFavoriteEdamTopicSection,
             },
-        ]">
+        ]"
+        :data-section-id="props.category.id">
         <div v-g-tooltip.topright.hover class="toolSectionTitle" :title="props.category.description || undefined">
             <div
                 v-if="props.showDragHandle"
@@ -319,26 +320,25 @@ async function onFavoriteSectionToggle() {
                 role="button"
                 :aria-expanded="String(opened)"
                 @click="toggleMenu()">
-                <span>
-                    <span class="name">
-                        <FontAwesomeIcon
-                            v-if="favoriteSectionIcon"
-                            :icon="favoriteSectionIcon"
-                            fixed-width
-                            :class="['mr-1', favoriteSectionIconClass, { [favoriteSectionIconOpenClass]: opened }]" />
-                        {{ props.category.title || props.category.name }}
-                    </span>
-                    <ToolPanelLinks v-if="props.category.links" :links="props.category.links" />
-                    <button
-                        v-if="props.hasFilterButton"
-                        v-g-tooltip.hover.bottom
-                        title="Show full section"
-                        class="inline-icon-button"
-                        @click.stop="emit('onFilter', `section:${props.category.name}`)">
-                        <FontAwesomeIcon :icon="faFilter" />
-                    </button>
+                <span class="name">
+                    <FontAwesomeIcon
+                        v-if="favoriteSectionIcon"
+                        :icon="favoriteSectionIcon"
+                        fixed-width
+                        :class="['mr-1', favoriteSectionIconClass, { [favoriteSectionIconOpenClass]: opened }]" />
+                    {{ props.category.title || props.category.name }}
                 </span>
             </a>
+            <ToolPanelLinks v-if="props.category.links" :links="props.category.links" />
+            <button
+                v-if="props.hasFilterButton"
+                v-g-tooltip.hover.bottom
+                title="Show full section"
+                class="inline-icon-button"
+                data-description="show full tool section"
+                @click="emit('onFilter', `section:${props.category.name}`)">
+                <FontAwesomeIcon :icon="faFilter" />
+            </button>
             <div v-if="favoriteSectionKind" class="favorite-section-actions">
                 <GButton
                     v-if="favoriteSectionKind"
@@ -418,11 +418,14 @@ async function onFavoriteSectionToggle() {
     margin-left: 1.5rem;
 }
 
+.toolSectionTitle {
+    align-items: center;
+    display: flex;
+}
+
 .favorite-tag-section .toolSectionTitle,
 .favorite-edam-operation-section .toolSectionTitle,
 .favorite-edam-topic-section .toolSectionTitle {
-    align-items: center;
-    display: flex;
     font-size: 0.9rem;
     gap: 0.25rem;
     padding-bottom: 0.25rem;
@@ -450,9 +453,7 @@ async function onFavoriteSectionToggle() {
     transform: rotate(-90deg);
 }
 
-.favorite-tag-section .title-link,
-.favorite-edam-operation-section .title-link,
-.favorite-edam-topic-section .title-link {
+.title-link {
     flex: 1 1 auto;
     min-width: 0;
 }
@@ -529,7 +530,7 @@ async function onFavoriteSectionToggle() {
     max-height: 0;
 }
 
-.title-link {
+.toolSectionTitle {
     &:deep(.tool-panel-links) {
         display: none;
     }

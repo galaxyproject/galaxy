@@ -182,7 +182,6 @@ function onRename(id: string, name: string) {
             v-for="history in props.histories"
             :ref="props.itemRefs[history.id]"
             :key="history.id"
-            tabindex="0"
             :history="history"
             :grid-view="props.gridView"
             :shared-view="props.sharedView"

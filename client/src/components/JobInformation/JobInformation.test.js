@@ -102,6 +102,7 @@ describe("JobInformation/JobInformation.vue", () => {
                 `desc: ${expected.desc}`,
                 `error_level: ${expected.error_level}`,
             ]);
+            expect(message.findAll("ul > li")).toHaveLength(3);
         });
     });
 
