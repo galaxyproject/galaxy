@@ -12,6 +12,7 @@ import os
 import re
 import threading
 import time
+from collections.abc import Generator
 from dataclasses import (
     dataclass,
     field,
@@ -26,6 +27,7 @@ from urllib.parse import urlparse
 
 import pytest
 
+from galaxy.util import galaxy_directory
 from galaxy.util.unittest_utils import is_site_up
 
 
@@ -176,8 +178,7 @@ class MockHttpServer:
             file_path_obj = Path(file_path)
             if not file_path_obj.is_absolute():
                 # Resolve relative paths from the Galaxy project root
-                galaxy_root = Path(__file__).resolve().parents[3]
-                file_path_obj = galaxy_root / file_path_obj
+                file_path_obj = Path(galaxy_directory()) / file_path_obj
             encoded_body = file_path_obj.read_bytes()
         elif isinstance(body, str):
             encoded_body = body.encode()
@@ -217,3 +218,16 @@ def start_mock_http_server(host: str = "127.0.0.1", port: int = 0) -> tuple[HTTP
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     return server, f"http://{host}:{actual_port}"
+
+
+@pytest.fixture(scope="session")
+def mock_http_server() -> Generator[MockHttpServer, None, None]:
+    """Session-scoped mock HTTP server, re-exported by the conftest of every suite that needs it."""
+    if os.environ.get("GALAXY_TEST_EXTERNAL"):
+        yield MockHttpServer(base_url=None, handler_class=None, is_remote=True)
+    else:
+        server, base_url = start_mock_http_server()
+        try:
+            yield MockHttpServer(base_url=base_url, handler_class=MockHTTPRequestHandler, is_remote=False)
+        finally:
+            server.shutdown()
