@@ -6,6 +6,7 @@ include src/galaxy/files/templates/examples/ssh.yml
 include src/galaxy/files/templates/examples/production_rspace.yml
 include src/galaxy/files/templates/examples/dropbox_client_secrets_in_vault.yml
 include src/galaxy/files/templates/examples/production_s3fs.yml
+include src/galaxy/files/templates/examples/production_ssh.yml
 include src/galaxy/files/templates/examples/production_invenio.yml
 include src/galaxy/files/templates/examples/onedata.yml
 include src/galaxy/files/templates/examples/production_google_drive.yml

@@ -124,6 +124,9 @@
   passwd: "passwd"
   timeout: 10
   path: "/home/cooluser/"
+  # Connect only if the server's host key has this fingerprint (as ssh-keygen -l prints it).
+  # Without it, any host key is accepted.
+  #host_key: "SHA256:..."
   config_path: ""
   port: 2222
 
