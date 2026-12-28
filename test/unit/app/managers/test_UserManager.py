@@ -312,6 +312,13 @@ class TestUserManager(BaseTestCase):
             == ignore_email_capitalization_user
         )
 
+    def test_logins_resolve_accounts_by_email(self):
+        assert not self.user_manager.logins_resolve_accounts_by_email()
+        for option in ("use_remote_user", "disable_local_accounts", "fixed_delegated_auth"):
+            setattr(self.app.config, option, True)
+            assert self.user_manager.logins_resolve_accounts_by_email()
+            setattr(self.app.config, option, False)
+
 
 # =============================================================================
 class TestUserSerializer(BaseTestCase):

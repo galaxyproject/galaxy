@@ -355,6 +355,17 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
             return trans and trans.user_is_admin
         return self.app.config.is_admin_user(user)
 
+    def logins_resolve_accounts_by_email(self) -> bool:
+        """
+        Whether a login can land in an existing account by its email address alone, so that a self-chosen
+        address would claim the account that someone else's first login lands in. Remote user logins look
+        accounts up by email, accounts come only from external logins when local accounts are disabled, and
+        with a single OIDC provider and no other authenticators (``fixed_delegated_auth``) a first OIDC login
+        is associated with the account that has its email.
+        """
+        config = self.app.config
+        return config.use_remote_user or config.disable_local_accounts or config.fixed_delegated_auth
+
     def admins(self, filters=None, **kwargs):
         """
         Return a list of admin Users.

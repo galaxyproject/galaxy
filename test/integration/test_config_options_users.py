@@ -157,3 +157,38 @@ class TestAccountInterfaceDisabledExtraPreferencesIntegration(
             response = self._put(f"users/{user_id}/information/inputs", data={"address_0|desc": "home"}, json=True)
             self._assert_status_code_is(response, 403)
             self._assert_error_code_is(response, error_codes.error_codes_by_name["CONFIG_DOES_NOT_ALLOW"])
+
+
+class TestLocalAccountsDisabledIntegration(integration_util.IntegrationTestCase):
+    @classmethod
+    def handle_galaxy_config_kwds(cls, config):
+        super().handle_galaxy_config_kwds(config)
+        config["disable_local_accounts"] = True
+
+    def test_set_information_email_rejected_for_non_admin(self):
+        taken = self._setup_user("localdisabled-taken@bx.psu.edu")
+        with self._different_user("localdisabled-information@bx.psu.edu"):
+            user_id = self._get("users/current").json()["id"]
+            # A taken address is refused the same way, so that the error does not reveal whether it is registered.
+            for email in ("claimed-information@bx.psu.edu", taken["email"]):
+                response = self._put(f"users/{user_id}/information/inputs", data={"email": email}, json=True)
+                self._assert_status_code_is(response, 403)
+                self._assert_error_code_is(response, error_codes.error_codes_by_name["CONFIG_DOES_NOT_ALLOW"])
+            assert self._get("users/current").json()["email"] == "localdisabled-information@bx.psu.edu"
+
+    def test_set_information_without_an_email_change_still_allowed_for_non_admin(self):
+        email = "localdisabled-username@bx.psu.edu"
+        with self._different_user(email):
+            user_id = self._get("users/current").json()["id"]
+            url = f"users/{user_id}/information/inputs"
+            response = self._put(url, data={"email": email, "username": "localdisabled-renamed"}, json=True)
+            self._assert_status_code_is(response, 200)
+            assert self._get("users/current").json()["username"] == "localdisabled-renamed"
+
+    def test_admins_can_still_change_email(self):
+        user = self._setup_user("localdisabled-admintarget@bx.psu.edu")
+        response = self._put(
+            f"users/{user['id']}/information/inputs", data={"email": "changedbyadmin@bx.psu.edu"}, json=True, admin=True
+        )
+        self._assert_status_code_is(response, 200)
+        assert self._get(f"users/{user['id']}", admin=True).json()["email"] == "changedbyadmin@bx.psu.edu"

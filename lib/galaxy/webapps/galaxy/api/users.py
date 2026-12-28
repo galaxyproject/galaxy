@@ -964,6 +964,9 @@ class UserAPIController(BaseGalaxyAPIController, UsesTagsMixin, BaseUIController
         # Update email
         if "email" in payload:
             email = payload.get("email")
+            if user.email != email and not trans.user_is_admin and self.user_manager.logins_resolve_accounts_by_email():
+                # Refused before validation, so that the error does not reveal whether the address is registered.
+                raise exceptions.ConfigDoesNotAllowException("Email changes are not allowed in this Galaxy instance")
             message = validate_email(trans, email, user)
             if message:
                 raise exceptions.RequestParameterInvalidException(message)
