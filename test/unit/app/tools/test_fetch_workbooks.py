@@ -681,14 +681,34 @@ def test_parse_xlsx_list_identifier_text(cell, text):
     ],
 )
 def test_parse_xlsx_whole_number_stored_as_a_float_has_no_decimal_point(stored_number, text):
+    rows = _parse_stored_number(stored_number)
+    assert rows == [{"url": "https://example.org/a.fastq.gz", "list_identifiers": text}]
+
+
+@pytest.mark.parametrize(
+    "stored_number,text",
+    [
+        ("1.2000000000000002", "1.2"),
+        ("0.30000000000000004", "0.3"),
+        ("0.123456789012345", "0.123456789012345"),
+        ("9.9999999999999995E-8", "1e-07"),
+        ("1E+16", "1e+16"),
+    ],
+)
+def test_parse_xlsx_float_has_the_15_digits_excel_shows(stored_number, text):
+    rows = _parse_stored_number(stored_number)
+    assert rows == [{"url": "https://example.org/a.fastq.gz", "list_identifiers": text}]
+
+
+def _parse_stored_number(stored_number: str) -> list[dict[str, str | None]]:
+    """Parse a fetch workbook whose one list identifier is a number stored as this text."""
     workbook = Workbook()
     worksheet = workbook.active
     worksheet.append(["URI", "List Identifier"])
     worksheet.append(["https://example.org/a.fastq.gz", 0])
     worksheet.cell(2, 2)._value = stored_number
     content = base64.b64encode(workbook_to_bytes(workbook).getvalue()).decode("utf-8")
-    parsed = parse(ParseFetchWorkbook(content=content))
-    assert parsed.rows == [{"url": "https://example.org/a.fastq.gz", "list_identifiers": text}]
+    return parse(ParseFetchWorkbook(content=content)).rows
 
 
 def test_generated_workbook_columns_are_formatted_as_text():

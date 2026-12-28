@@ -331,7 +331,7 @@ def load_workbook_from_base64(content: str) -> ReadOnlyWorkbook:
     return workbook
 
 
-# From here up ``repr`` of a float uses an exponent, which is also how Excel shows it.
+# A whole float from here up is written with an exponent, which is also how Excel shows it.
 _FIRST_EXPONENT_FLOAT = 1e16
 
 
@@ -340,12 +340,14 @@ def cell_value_to_text(value: Any) -> str | None:
 
     Excel stores numbers, dates and booleans as typed values, so a sample named
     ``1`` arrives as an integer. Text files only ever hold text. This gives both
-    the same result for the same sheet:
+    the same result for the same sheet, except where the sheet formats a number or
+    date: a cell shown as ``50%`` gives ``0.5``, and an exported text file has ``50%``.
 
     - an empty cell stays ``None`` and text is returned unchanged,
     - a whole number becomes its digits (``1`` and ``1.0`` both give ``"1"``),
       except that a float of 1e16 or more keeps its exponent (``1e+16``),
-    - other numbers use the shortest text that reads back as the same number,
+    - other floats keep 15 significant digits, the most Excel shows, so a computed
+      ``1.2000000000000002`` gives ``1.2``,
     - booleans become ``TRUE`` or ``FALSE``, as Excel shows them,
     - dates and times read ``2026-01-15`` and ``2026-01-15 13:30:00``, with the
       time left off a date at midnight,
@@ -360,8 +362,8 @@ def cell_value_to_text(value: Any) -> str | None:
         return "TRUE" if value else "FALSE"
     if isinstance(value, float) and value.is_integer() and abs(value) < _FIRST_EXPONENT_FLOAT:
         return str(int(value))
-    if isinstance(value, (int, float)):
-        return repr(value)
+    if isinstance(value, float):
+        return format(value, ".15g")
     if isinstance(value, datetime):
         if value.time() == time.min:
             return value.date().isoformat()
