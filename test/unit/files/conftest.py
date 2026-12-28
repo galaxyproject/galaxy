@@ -11,6 +11,7 @@ from typing import (
 import pytest
 
 from galaxy.files.unittest_utils.ftp_server import serve_ftp_directory
+from galaxy.util.unittest_utils.mock_http_server import mock_http_server  # noqa: F401
 
 
 class FtpServerFixture(NamedTuple):
