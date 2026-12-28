@@ -4,6 +4,7 @@ import io
 import tarfile
 import zipfile
 from urllib.parse import urljoin
+from uuid import UUID
 
 import requests
 
@@ -224,7 +225,7 @@ class TestExportDatasetAccessIntegration(integration_util.IntegrationTestCase):
         return _tar_text(self._download_storage(response.json()["storage_request_id"]))
 
     def _download_storage(self, storage_request_id: str) -> bytes:
-        self.dataset_populator.wait_for_download_ready(storage_request_id)
+        self.dataset_populator.wait_for_download_ready(UUID(storage_request_id))
         response = self._get(f"short_term_storage/{storage_request_id}")
         response.raise_for_status()
         return response.content
