@@ -4408,8 +4408,10 @@ class SortTool(DatabaseOperationTool):
                     with open(hda.get_file_name()) as fh:
                         sorted_elements = [old_elements_dict[line.strip()] for line in fh]
                 except KeyError:
-                    hdca_history_name = f"{hdca.hid}: {hdca.name}"
-                    message = f"List of element identifiers does not match element identifiers in collection '{hdca_history_name}'"
+                    message = "List of element identifiers does not match element identifiers in collection"
+                    if isinstance(hdca, model.HistoryDatasetCollectionAssociation):
+                        # Collection adapters have no hid and name
+                        message = f"{message} '{hdca.hid}: {hdca.name}'"
                     raise exceptions.MessageException(message)
             else:
                 message = f"Number of lines must match number of list elements ({len(elements)}), but file has {data_lines} lines"
