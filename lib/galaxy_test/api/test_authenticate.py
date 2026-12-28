@@ -9,6 +9,7 @@ from ._framework import ApiTestCase
 
 TEST_USER_EMAIL = "auth_user_test@bx.psu.edu"
 TEST_USER_PASSWORD = "testpassword1"
+UNKNOWN_USER_EMAIL = "auth_unknown_user_test@bx.psu.edu"
 
 
 class TestAuthenticateApi(ApiTestCase):
@@ -33,6 +34,16 @@ class TestAuthenticateApi(ApiTestCase):
         baseauth_url = self._api_url("authenticate/baseauth", use_key=False)
         auth_response = get(baseauth_url, headers=baseauth_headers(TEST_USER_EMAIL, ""))
         self._assert_status_code_is(auth_response, 401)
+
+    @requires_new_user
+    def test_auth_response_same_for_wrong_password_and_unknown_user(self):
+        self._setup_user(TEST_USER_EMAIL, TEST_USER_PASSWORD)
+        baseauth_url = self._api_url("authenticate/baseauth", use_key=False)
+        wrong_password_response = get(baseauth_url, headers=baseauth_headers(TEST_USER_EMAIL, "wrongpassword1"))
+        unknown_user_response = get(baseauth_url, headers=baseauth_headers(UNKNOWN_USER_EMAIL, "wrongpassword1"))
+        self._assert_status_code_is(wrong_password_response, 401)
+        self._assert_status_code_is(unknown_user_response, 401)
+        assert unknown_user_response.json() == wrong_password_response.json()
 
     @skip_without_tool("test_data_source")
     def test_tool_runner_session_cookie_handling(self):
