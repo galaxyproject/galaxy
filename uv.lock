@@ -2740,7 +2740,7 @@ requires-dist = [
     { name = "paramiko", specifier = "!=2.9.0,!=2.9.1" },
     { name = "pebble", specifier = "!=5.2.1,!=5.2.2" },
     { name = "pkce", marker = "extra == 'test'" },
-    { name = "pulsar-galaxy-lib", specifier = ">=0.16.4" },
+    { name = "pulsar-galaxy-lib", specifier = ">=0.16.7" },
     { name = "pydantic", specifier = ">=2.7.4" },
     { name = "pydantic-ai", specifier = ">=1.99.0" },
     { name = "pyjwt" },
@@ -4093,7 +4093,7 @@ requires-dist = [
     { name = "pillow" },
     { name = "pkg-resources-backport" },
     { name = "psutil" },
-    { name = "pulsar-galaxy-lib", specifier = ">=0.16.4" },
+    { name = "pulsar-galaxy-lib", specifier = ">=0.16.7" },
     { name = "pycryptodome" },
     { name = "pydantic", extras = ["email"], specifier = ">=2.7.4" },
     { name = "pydantic-ai", specifier = ">=1.56.0" },
@@ -7789,7 +7789,7 @@ wheels = [
 
 [[package]]
 name = "pulsar-galaxy-lib"
-version = "0.16.4"
+version = "0.16.7"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "google-cloud-batch" },
@@ -7803,9 +7803,9 @@ dependencies = [
     { name = "typing-extensions" },
     { name = "webob" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/e3/9f/8d23e633cd641a015055ca1b1dbedb0b214607ed35187c1250400f90be34/pulsar_galaxy_lib-0.16.4.tar.gz", hash = "sha256:c4fda4de80d8f086c9d80543bd62c19dc7ab959f3b6265bb657d7a4266e4ef8d", size = 279962, upload-time = "2026-12-03T08:38:12.432Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/bc/91/36b268529e60a33460d5df4671017878e14f656db45842bf5d36024c4fb4/pulsar_galaxy_lib-0.16.7.tar.gz", hash = "sha256:7a7d522dfa3faf9033e53ae53ecefdf042a045ee44a85d995553173443ec50e6", size = 299069, upload-time = "2026-12-28T10:33:18.218Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/de/52/707eb69fbebd198c878ebbe96d8ccfad99491aa25c339e14ccbefaa63e31/pulsar_galaxy_lib-0.16.4-py3-none-any.whl", hash = "sha256:0f8126ad077dbfb70668bdc138b8a6d6ca2facae7f41f711f15e4a5e2f8d5cd3", size = 290080, upload-time = "2026-12-03T08:38:09.46Z" },
+    { url = "https://files.pythonhosted.org/packages/d1/28/74988ef305044c7323cd1ab9a29fba9c667fdb38cb26dfdc7b35c4dc33db/pulsar_galaxy_lib-0.16.7-py3-none-any.whl", hash = "sha256:eaf69e6373dcdc896fe3812f690e3feda4b10a5f46438477932a6cce5c01b327", size = 308516, upload-time = "2026-12-28T10:33:15.839Z" },
 ]
 
 [[package]]
