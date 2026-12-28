@@ -495,6 +495,10 @@ class PSAAuthnz(IdentityProvider):
                     # can complete RP-initiated logout without showing a confirmation page.
                     if id_token := self._get_user_id_token(trans.user):
                         logout_params["id_token_hint"] = id_token
+                    else:
+                        # Without an ID token, e.g. after disconnecting the user's last login,
+                        # the client id tells the provider which client is asking.
+                        logout_params["client_id"] = self.config["KEY"]
 
                     if post_user_logout_href:
                         logout_params["post_logout_redirect_uri"] = post_user_logout_href
