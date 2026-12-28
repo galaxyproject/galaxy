@@ -427,9 +427,25 @@ class NavigatesGalaxy(HasDriver):
         title_element = self.history_element("name display").wait_for_present()
         return title_element
 
-    def make_accessible_and_publishable(self):
-        self.components.histories.sharing.make_accessible.wait_for_and_click()
-        self.components.histories.sharing.make_publishable.wait_for_and_click()
+    def make_accessible_and_publishable(self, api_name: str, item_id: str) -> None:
+        """Publish an item on its open sharing page and wait until the server has saved it.
+
+        The page shows a change before it is sent, and leaving the page at once can drop it, so
+        this waits on the sharing API (``api_name`` is e.g. ``histories``). Clicking a setting
+        that is already on would turn it off, so a retried test skips what is already set.
+        """
+
+        def enable(switch: SmartComponent, setting: str) -> None:
+            def enabled(*_) -> bool:
+                return self.api_get(f"{api_name}/{item_id}/sharing")[setting]
+
+            if not enabled():
+                switch.wait_for_and_click()
+                self._wait_on(enabled, f"{api_name} {item_id} to become {setting}")
+
+        sharing = self.components.histories.sharing
+        enable(sharing.make_accessible, "importable")
+        enable(sharing.make_publishable, "published")
 
     def history_contents(self, history_id=None, view="summary", datasets_only=True):
         if history_id is None:
@@ -452,8 +468,9 @@ class NavigatesGalaxy(HasDriver):
         return self.current_history()["id"]
 
     def current_history_publish(self):
+        history_id = self.current_history_id()
         self.click_history_option_sharing()
-        self.make_accessible_and_publishable()
+        self.make_accessible_and_publishable("histories", history_id)
 
     def latest_history_entry(self):
         entry_dict = self._latest_history_item()

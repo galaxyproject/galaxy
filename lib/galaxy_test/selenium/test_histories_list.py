@@ -42,8 +42,9 @@ class TestSavedHistories(SharedStateSeleniumTestCase):
         self.navigate_to_histories_page()
 
         # Publish the history
+        history_id = next(h["id"] for h in self.api_get("histories") if h["name"] == self.history2_name)
         self.select_history_card_operation(self.history2_name, '[id^="g-card-action-share-access-management-history-"]')
-        self.make_accessible_and_publishable()
+        self.make_accessible_and_publishable("histories", history_id)
 
         self.navigate_to_histories_page()
         self.components.histories.advanced_search_toggle.wait_for_and_click()
