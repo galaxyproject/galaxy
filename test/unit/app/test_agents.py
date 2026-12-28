@@ -19,6 +19,7 @@ and emits comparison reports.
     export GALAXY_TEST_ENABLE_LIVE_LLM=1
 """
 
+import contextlib
 import dataclasses
 import json
 import os
@@ -40,12 +41,14 @@ from markdown_it import MarkdownIt
 
 # Skip entire module if pydantic_ai is not installed
 pydantic_ai = pytest.importorskip("pydantic_ai")
-from pydantic import ValidationError
+from pydantic import (
+    BaseModel,
+    ValidationError,
+)
 from pydantic_ai import Agent
 from pydantic_ai.exceptions import (
     ModelAPIError,
     ModelHTTPError,
-    UnexpectedModelBehavior,
 )
 from pydantic_ai.messages import (
     ModelMessage,
@@ -75,9 +78,11 @@ from galaxy.agents.base import (
     truncate_middle,
 )
 from galaxy.agents.custom_tool import (
+    _invalid_attempt_yaml,
     check_user_tool_source_for_agent,
     collect_script_invocation_problems,
     CritiqueReport,
+    InferredDependencies,
     ToolEdit,
 )
 from galaxy.agents.registry import build_default_registry
@@ -369,31 +374,24 @@ class TestAgentUnitMocked:
         self.mock_config.ai_model = "gpt-4o"
         agent = CustomToolAgent(self.deps)
 
-        # Mock the agent run to return a UserToolSource
-        with mock.patch.object(agent.agent, "run") as mock_run:
-            mock_tool = UserToolSource(
-                **{
-                    "class": "GalaxyUserTool",
-                    "id": "test-tool",
-                    "name": "Test Tool",
-                    "version": "1.0.0",
-                    "description": "A test tool",
-                    "container": "ubuntu:latest",
-                    "shell_command": "echo test",
-                    "inputs": [],
-                    "outputs": [],
-                }
-            )
+        tool = UserToolSource(
+            **{
+                "class": "GalaxyUserTool",
+                "id": "test-tool",
+                "name": "Test Tool",
+                "version": "1.0.0",
+                "description": "A test tool",
+                "container": "ubuntu:latest",
+                "shell_command": "echo test",
+                "inputs": [],
+                "outputs": [],
+            }
+        )
+        _, response = await _generate(agent, "Create a test tool", producer=[tool])
 
-            mock_result = mock.Mock()
-            mock_result.output = mock_tool
-            mock_run.return_value = mock_result
-
-            response = await agent.process("Create a test tool")
-
-            assert response.confidence.value in ["high", "medium"]
-            assert response.metadata["tool_id"] == "test-tool"
-            assert response.metadata["method"] == "structured"
+        assert response.confidence.value in ["high", "medium"]
+        assert response.metadata["tool_id"] == "test-tool"
+        assert response.metadata["method"] == "structured"
 
     @pytest.mark.asyncio
     async def test_custom_tool_agent_requires_structured_output(self):
@@ -3096,45 +3094,6 @@ class TestAgentUnitLiveLLM:
         assert "tool_yaml" in response.metadata
 
 
-def _validation_error_for(payload: dict) -> ValidationError:
-    """Trigger a real ValidationError from UserToolSource for use in mocks.
-
-    Returning a real ValidationError (rather than a hand-constructed one)
-    keeps the tests honest about what pydantic-ai actually surfaces when
-    the producer's structured output fails validation.
-    """
-    try:
-        UserToolSource(**payload)
-    except ValidationError as e:
-        return e
-    raise AssertionError(f"Expected ValidationError for payload: {payload}")
-
-
-def _producer_validation_failure() -> UnexpectedModelBehavior:
-    """Build the exception pydantic-ai raises when output validation fails.
-
-    With ``output_retries=0`` on the producer Agent, pydantic-ai wraps the
-    underlying ``ValidationError`` in ``UnexpectedModelBehavior`` and
-    bubbles it up via ``__cause__`` -- which is what ``_find_validation_error``
-    walks.
-    """
-    ve = _validation_error_for(
-        {
-            "class": "GalaxyUserTool",
-            "id": "Bad-ID-Caps",  # capital letters fail the model regex
-            "name": "Bad",
-            "version": "0.1.0",
-            "container": "ubuntu:latest",
-            "shell_command": "echo hi",
-            "inputs": [],
-            "outputs": [],
-        }
-    )
-    exc = UnexpectedModelBehavior("output validation failed")
-    exc.__cause__ = ve
-    return exc
-
-
 BIOCONTAINERS_ONLY = ContainerAllowlist(["quay.io/biocontainers/*"])
 
 
@@ -3163,27 +3122,13 @@ OFF_LIST = _valid_tool().model_copy(update={"container": "ubuntu:latest"})
 # Unterminated at line 1, column 7; it still passes the schema.
 BAD_COMMAND = 'echo "$(inputs.message" > out.txt'
 RECOMMENDED_IMAGE = "quay.io/biocontainers/samtools:1.17--h00cdaf9_0"
+SAMTOOLS = InferredDependencies(packages=[CondaPackage(name="samtools")])
+PROSE = "You could write the tool like this."
 # A model call that fails outright: refused by the provider, or never answered.
 FAILED_MODEL_CALLS = [
     pytest.param(ModelHTTPError(status_code=400, model_name="gpt-4o"), id="refused"),
     pytest.param(ModelAPIError("gpt-4o", "no answer from the model"), id="unreachable"),
 ]
-
-
-def _mock_run_result(tool: UserToolSource) -> mock.Mock:
-    result = mock.Mock()
-    result.output = tool
-    return result
-
-
-def _answers(*parts: TextPart | ToolCallPart) -> FunctionModel:
-    """A model that gives these answers in turn, so pydantic-ai's own output handling reads them."""
-    queue = list(parts)
-
-    def model_fn(messages, info):
-        return ModelResponse(parts=[queue.pop(0)])
-
-    return FunctionModel(model_fn)
 
 
 def _tool_call(tool: UserToolSource) -> ToolCallPart:
@@ -3192,12 +3137,90 @@ def _tool_call(tool: UserToolSource) -> ToolCallPart:
     return ToolCallPart(tool_name="final_result", args=json.dumps(args))
 
 
+def _schema_failure(tool: UserToolSource | None = None) -> ToolCallPart:
+    """A tool call the schema refuses, for its id must be lower case. Its arguments can still be read back."""
+    call = _tool_call(tool or _valid_tool())
+    call.args = json.dumps({**call.args_as_dict(), "id": "Bad-ID-Caps"})
+    return call
+
+
+def _truncated() -> ToolCallPart:
+    """A tool call cut off part way, so nothing of the draft can be read back."""
+    return ToolCallPart(tool_name="final_result", args='{"class": "GalaxyUserTool", "id": "ec')
+
+
 # Answers with no tool to read back. pydantic-ai turns each into a schema failure, not an empty output.
 NO_TOOL_ANSWERS = [
-    pytest.param(TextPart(content="You could write the tool like this."), id="prose"),
-    pytest.param(ToolCallPart(tool_name="final_result", args='{"class": "GalaxyUserTool", "id": "ec'), id="truncated"),
+    pytest.param(TextPart(content=PROSE), id="prose"),
+    pytest.param(_truncated(), id="truncated"),
     pytest.param(ToolCallPart(tool_name="final_result", args="{}"), id="empty"),
 ]
+# A retry that leaves nothing to put in place of the draft it was for.
+NO_TOOL_RETRIES = [*NO_TOOL_ANSWERS, *FAILED_MODEL_CALLS]
+
+
+def _part(answer: BaseModel | str | TextPart | ToolCallPart) -> TextPart | ToolCallPart:
+    if isinstance(answer, (TextPart, ToolCallPart)):
+        return answer
+    if isinstance(answer, str):
+        return TextPart(content=answer)
+    if isinstance(answer, UserToolSource):
+        return _tool_call(answer)
+    return ToolCallPart(tool_name="final_result", args=answer.model_dump_json())
+
+
+class _ScriptedModels:
+    """Stands in for the three models the custom tool agent calls, each answering from its own queue.
+
+    pydantic-ai reads every answer as it reads a real model's, so a schema failure or a reply in prose
+    reaches the agent in the form pydantic-ai gives it. An answer is a tool, a critique or packages for
+    the critics, prose, a ready-made part, or an exception for a call that fails. ``prompts`` holds what
+    each model was asked. A call with no answer left fails the test, and so does an answer never asked for.
+    """
+
+    def __init__(self, agent: CustomToolAgent, producer=(), critic=(), container=()):
+        self._agent = agent
+        self._answers = {"producer": list(producer), "critic": list(critic), "container": list(container)}
+        self.prompts: dict[str, list[str]] = {role: [] for role in self._answers}
+        self._overrides = contextlib.ExitStack()
+
+    def _model(self, role: str) -> FunctionModel:
+        def respond(messages: list[ModelMessage], info) -> ModelResponse:
+            asked = [part.content for part in messages[-1].parts if isinstance(part, UserPromptPart)]
+            self.prompts[role].append(str(asked[-1]))
+            if not self._answers[role]:
+                raise AssertionError(f"the {role} model was called with no answer left")
+            answer = self._answers[role].pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return ModelResponse(parts=[_part(answer)])
+
+        return FunctionModel(respond)
+
+    def __enter__(self) -> "_ScriptedModels":
+        agents = {
+            "producer": self._agent.agent,
+            "critic": self._agent._get_critic_agent(),
+            "container": self._agent._get_container_critic_agent(),
+        }
+        for role, agent in agents.items():
+            self._overrides.enter_context(agent.override(model=self._model(role)))
+        return self
+
+    def __exit__(self, exc_type, *_):
+        self._overrides.close()
+        if exc_type is None:
+            unused = {role: answers for role, answers in self._answers.items() if answers}
+            assert not unused, f"answers never asked for: {unused}"
+
+
+async def _generate(
+    agent: CustomToolAgent, query: str = "Create a tool", **answers
+) -> tuple[_ScriptedModels, AgentResponse]:
+    """Run ``agent`` on ``query`` with its models answering as ``answers`` says, by role."""
+    with _ScriptedModels(agent, **answers) as models:
+        response = await agent.process(query)
+    return models, response
 
 
 class _RecordingRecommender:
@@ -3233,9 +3256,9 @@ def _quay_recommendation(
 class TestCustomToolAgentReflection:
     """Tests for CustomToolAgent's validator-retry and quality-critic loops.
 
-    With #22615's integrated validation, pydantic-ai wraps any UserToolSource
-    ValidationError in UnexpectedModelBehavior; the agent's reflection logic
-    surfaces those as a structured retry prompt or low-confidence response.
+    The models answer through ``_ScriptedModels``, so pydantic-ai's own output handling reads each
+    answer: a schema failure reaches the agent as the ``UnexpectedModelBehavior`` pydantic-ai raises,
+    and the agent's reflection logic surfaces it as a structured retry prompt or low-confidence response.
     """
 
     def setup_method(self):
@@ -3266,23 +3289,13 @@ class TestCustomToolAgentReflection:
     async def test_validator_retry_recovers_when_second_attempt_passes(self):
         """First call fails validation, retry returns a valid tool -> success."""
         agent = CustomToolAgent(self.deps)
-
-        with mock.patch.object(
-            agent.agent,
-            "run",
-            side_effect=[
-                _producer_validation_failure(),
-                _mock_run_result(_valid_tool()),
-            ],
-        ) as mock_run:
-            response = await agent.process("Create a tool")
-
-        assert mock_run.call_count == 2
+        models, response = await _generate(agent, producer=[_schema_failure(), _valid_tool()])
         assert response.confidence == ConfidenceLevel.HIGH
         assert response.metadata.get("tool_id") == "echo-tool"
-        # Retry prompt embeds the formatted error list as guidance.
-        retry_prompt = mock_run.call_args_list[1][0][0]
+        # Retry prompt embeds the formatted error list as guidance, and the arguments the schema refused.
+        retry_prompt = models.prompts["producer"][1]
         assert "previous attempt" in retry_prompt.lower()
+        assert "id: Bad-ID-Caps" in retry_prompt
 
     @pytest.mark.asyncio
     async def test_lint_failure_retry_anchors_prior_yaml(self):
@@ -3290,20 +3303,10 @@ class TestCustomToolAgentReflection:
         rendered YAML back into the retry prompt so the model fixes it in place,
         rather than regenerating blind from the error list alone."""
         agent = CustomToolAgent(self.deps)
-
-        with mock.patch.object(
-            agent.agent,
-            "run",
-            side_effect=[
-                # Tool validates both times; lint fails the first attempt, passes the second.
-                _mock_run_result(_valid_tool().model_copy(update={"container": "totally bogus value"})),
-                _mock_run_result(_valid_tool()),
-            ],
-        ) as mock_run:
-            response = await agent.process("Create a tool")
-
-        assert mock_run.call_count == 2
-        retry_prompt = mock_run.call_args_list[1][0][0]
+        # Tool validates both times; lint fails the first attempt, passes the second.
+        bogus = _valid_tool().model_copy(update={"container": "totally bogus value"})
+        models, response = await _generate(agent, producer=[bogus, _valid_tool()])
+        retry_prompt = models.prompts["producer"][1]
         # The previous attempt's YAML is embedded and the model is told to patch it.
         assert "```yaml" in retry_prompt
         assert "fix it in place" in retry_prompt.lower()
@@ -3315,13 +3318,6 @@ class TestCustomToolAgentReflection:
         """A schema-validation failure has no constructed model, but the model's
         rejected tool-call args can still be recovered from the run messages and
         rendered as YAML for the retry to patch."""
-        from pydantic_ai.messages import (
-            ModelResponse,
-            ToolCallPart,
-        )
-
-        from galaxy.agents.custom_tool import _invalid_attempt_yaml
-
         messages = [
             ModelResponse(
                 parts=[
@@ -3339,13 +3335,6 @@ class TestCustomToolAgentReflection:
         assert "min: 1" in out
 
     def test_invalid_attempt_yaml_unrecoverable_returns_none(self):
-        from pydantic_ai.messages import (
-            ModelResponse,
-            ToolCallPart,
-        )
-
-        from galaxy.agents.custom_tool import _invalid_attempt_yaml
-
         # No tool call at all.
         assert _invalid_attempt_yaml([]) is None
         # Malformed JSON surfaces as pydantic-ai's INVALID_JSON sentinel, not a tool.
@@ -3356,18 +3345,7 @@ class TestCustomToolAgentReflection:
     async def test_validator_retry_exhausted_returns_validation_failure(self):
         """Both producer calls fail validation -> low-confidence validation_failed."""
         agent = CustomToolAgent(self.deps)
-
-        with mock.patch.object(
-            agent.agent,
-            "run",
-            side_effect=[
-                _producer_validation_failure(),
-                _producer_validation_failure(),
-            ],
-        ) as mock_run:
-            response = await agent.process("Create a tool")
-
-        assert mock_run.call_count == 2
+        _, response = await _generate(agent, producer=[_schema_failure(), _schema_failure()])
         assert response.confidence == ConfidenceLevel.LOW
         assert response.metadata.get("error") == "validation_failed"
 
@@ -3378,28 +3356,15 @@ class TestCustomToolAgentReflection:
             "custom_tool": {"validator_retry_enabled": False},
         }
         agent = CustomToolAgent(self.deps)
-
-        with mock.patch.object(
-            agent.agent,
-            "run",
-            side_effect=[_producer_validation_failure()],
-        ) as mock_run:
-            response = await agent.process("Create a tool")
-
-        assert mock_run.call_count == 1
+        _, response = await _generate(agent, producer=[_schema_failure()])
         assert response.confidence == ConfidenceLevel.LOW
         assert response.metadata.get("error") == "validation_failed"
 
     @pytest.mark.asyncio
     async def test_critic_disabled_by_default_skips_critic_call(self):
-        """Default config: producer succeeds, critic is never invoked."""
+        """Default config: producer succeeds, critic is never invoked (it has no answer to give)."""
         agent = CustomToolAgent(self.deps)
-
-        with mock.patch.object(agent.agent, "run", return_value=_mock_run_result(_valid_tool())):
-            with mock.patch.object(agent, "_run_critic", new_callable=mock.AsyncMock) as mock_critic:
-                response = await agent.process("Create a tool")
-
-        mock_critic.assert_not_called()
+        _, response = await _generate(agent, producer=[_valid_tool()])
         assert response.confidence == ConfidenceLevel.HIGH
 
     @pytest.mark.asyncio
@@ -3410,12 +3375,7 @@ class TestCustomToolAgentReflection:
         }
         agent = CustomToolAgent(self.deps)
         clean = CritiqueReport(summary="looks fine")
-
-        with mock.patch.object(agent.agent, "run", return_value=_mock_run_result(_valid_tool())) as mock_run:
-            with mock.patch.object(agent, "_run_critic", new_callable=mock.AsyncMock, return_value=clean):
-                response = await agent.process("Create a tool")
-
-        assert mock_run.call_count == 1
+        _, response = await _generate(agent, producer=[_valid_tool()], critic=[clean])
         assert response.confidence == ConfidenceLevel.HIGH
 
     @pytest.mark.asyncio
@@ -3433,12 +3393,10 @@ class TestCustomToolAgentReflection:
             ],
             summary="minor clarity polish",
         )
-
-        with mock.patch.object(agent.agent, "run", return_value=_mock_run_result(_valid_tool())) as mock_run:
-            with mock.patch.object(agent, "_run_critic", new_callable=mock.AsyncMock, return_value=critique):
-                response = await agent.process("Create a tool")
-
-        assert mock_run.call_count == 1  # deterministic patch, no refine round-trip
+        # One producer answer: a deterministic patch, no refine round-trip.
+        models, response = await _generate(agent, producer=[_valid_tool()], critic=[critique])
+        # The critic reviews the tool the producer wrote.
+        assert "id: echo-tool" in models.prompts["critic"][0]
         tool_yaml = response.metadata.get("tool_yaml", "")
         assert "Echo a message to a file, clearly" in tool_yaml
         assert "Message to echo" in tool_yaml
@@ -3458,16 +3416,8 @@ class TestCustomToolAgentReflection:
             needs_full_refine=True,
             summary="needs a new parameter",
         )
-
-        with mock.patch.object(
-            agent.agent,
-            "run",
-            side_effect=[_mock_run_result(original), _mock_run_result(refined)],
-        ) as mock_run:
-            with mock.patch.object(agent, "_run_critic", new_callable=mock.AsyncMock, return_value=critique):
-                response = await agent.process("Create a tool")
-
-        assert mock_run.call_count == 2
+        models, response = await _generate(agent, producer=[original, refined], critic=[critique])
+        assert "should expose a threads input" in models.prompts["producer"][1]
         assert response.confidence == ConfidenceLevel.HIGH
         assert "refined" in response.metadata.get("tool_yaml", "").lower()
 
@@ -3485,16 +3435,8 @@ class TestCustomToolAgentReflection:
             edits=[ToolEdit(target="input", name="does-not-exist", attribute="label", value="X")],
             summary="label fix",
         )
-
-        with mock.patch.object(
-            agent.agent,
-            "run",
-            side_effect=[_mock_run_result(original), _mock_run_result(refined)],
-        ) as mock_run:
-            with mock.patch.object(agent, "_run_critic", new_callable=mock.AsyncMock, return_value=critique):
-                response = await agent.process("Create a tool")
-
-        assert mock_run.call_count == 2  # patch applied nothing -> full refine
+        # The patch applied nothing, so the producer is asked for a full refine.
+        _, response = await _generate(agent, producer=[original, refined], critic=[critique])
         assert "refined" in response.metadata.get("tool_yaml", "").lower()
 
     @pytest.mark.asyncio
@@ -3510,15 +3452,7 @@ class TestCustomToolAgentReflection:
             needs_full_refine=True,
             summary="needs a new parameter",
         )
-
-        with mock.patch.object(
-            agent.agent,
-            "run",
-            side_effect=[_mock_run_result(original), _producer_validation_failure()],
-        ):
-            with mock.patch.object(agent, "_run_critic", new_callable=mock.AsyncMock, return_value=critique):
-                response = await agent.process("Create a tool")
-
+        _, response = await _generate(agent, producer=[original, _schema_failure()], critic=[critique])
         assert response.confidence == ConfidenceLevel.HIGH
         assert response.metadata.get("tool_id") == "echo-tool"
 
@@ -3559,19 +3493,14 @@ class TestCustomToolAgentReflection:
 
         Resolution is gated specifically to avoid the model + network calls, so the
         contract is "neither invoked" -- state alone can't express that (a non-match
-        also leaves the container unchanged). We assert both.
+        also leaves the container unchanged). The container critic has no answer to
+        give, and the recommender records no lookup.
         """
         self.mock_config.inference_services = {"custom_tool": {"quality_critic_enabled": True}}
         recommender = _RecordingRecommender(_quay_recommendation("quay.io/biocontainers/samtools:1.17--h0_0"))
         agent = CustomToolAgent(self.deps, recommender=recommender)
         tool = _valid_tool().model_copy(update={"container": "ubuntu:latest"})
-
-        with mock.patch.object(agent.agent, "run", return_value=_mock_run_result(tool)):
-            with mock.patch.object(agent, "_run_critic", new_callable=mock.AsyncMock, return_value=CritiqueReport()):
-                with mock.patch.object(agent, "_infer_packages", new_callable=mock.AsyncMock) as infer:
-                    response = await agent.process("Create a samtools tool")
-
-        infer.assert_not_called()  # container critic not consulted
+        _, response = await _generate(agent, "Create a samtools tool", producer=[tool], critic=[CritiqueReport()])
         assert recommender.calls == []  # no network lookup
         assert "ubuntu:latest" in response.metadata.get("tool_yaml", "")
 
@@ -3585,19 +3514,13 @@ class TestCustomToolAgentReflection:
         recommended = "quay.io/biocontainers/samtools:1.17--h00cdaf9_0"
         recommender = _RecordingRecommender(_quay_recommendation(recommended))
         agent = CustomToolAgent(self.deps, recommender=recommender)
-        tool = _valid_tool().model_copy(update={"container": "ubuntu:latest"})
-
-        with mock.patch.object(agent.agent, "run", return_value=_mock_run_result(tool)) as mock_run:
-            with mock.patch.object(agent, "_run_critic", new_callable=mock.AsyncMock, return_value=CritiqueReport()):
-                with mock.patch.object(
-                    agent,
-                    "_infer_packages",
-                    new_callable=mock.AsyncMock,
-                    return_value=[CondaPackage(name="samtools", version="1.17")],
-                ):
-                    response = await agent.process("Create a samtools tool")
-
-        assert mock_run.call_count == 1  # no refine round-trip
+        tool = _valid_tool().model_copy(update={"container": "ubuntu:latest", "shell_command": "samtools view x"})
+        inferred = InferredDependencies(packages=[CondaPackage(name="samtools", version="1.17")])
+        models, response = await _generate(
+            agent, "Create a samtools tool", producer=[tool], critic=[CritiqueReport()], container=[inferred]
+        )
+        # The container critic is shown the command alone.
+        assert "samtools view x" in models.prompts["container"][0]
         assert [p.name for p in recommender.calls[0]] == ["samtools"]
         assert recommended in response.metadata.get("tool_yaml", "")
 
@@ -3613,19 +3536,9 @@ class TestCustomToolAgentReflection:
         recommender = _RecordingRecommender(_quay_recommendation(recommended))
         agent = CustomToolAgent(self.deps, recommender=recommender)
         tool = _valid_tool().model_copy(update={"container": "ubuntu:latest"})
-
-        with mock.patch.object(agent.agent, "run", return_value=_mock_run_result(tool)) as mock_run:
-            with mock.patch.object(agent, "_run_critic", new_callable=mock.AsyncMock) as run_critic:
-                with mock.patch.object(
-                    agent,
-                    "_infer_packages",
-                    new_callable=mock.AsyncMock,
-                    return_value=[CondaPackage(name="samtools", version="1.17")],
-                ):
-                    response = await agent.process("Create a samtools tool")
-
-        run_critic.assert_not_called()  # quality critic disabled, yet resolution ran
-        assert mock_run.call_count == 1
+        inferred = InferredDependencies(packages=[CondaPackage(name="samtools", version="1.17")])
+        # The quality critic has no answer to give, so calling it would fail the test.
+        _, response = await _generate(agent, "Create a samtools tool", producer=[tool], container=[inferred])
         assert [p.name for p in recommender.calls[0]] == ["samtools"]
         assert recommended in response.metadata.get("tool_yaml", "")
         assert "ubuntu:latest" not in response.metadata.get("tool_yaml", "")
@@ -3647,15 +3560,9 @@ class TestCustomToolAgentReflection:
         present = "quay.io/biocontainers/samtools:1.16--h0_0"
         agent = CustomToolAgent(self.deps, recommender=recommender, tag_verifier=lambda c: c == present)
         tool = _valid_tool().model_copy(update={"container": present})
-
-        with mock.patch.object(agent.agent, "run", return_value=_mock_run_result(tool)) as mock_run:
-            with mock.patch.object(agent, "_run_critic", new_callable=mock.AsyncMock, return_value=CritiqueReport()):
-                with mock.patch.object(
-                    agent, "_infer_packages", new_callable=mock.AsyncMock, return_value=[CondaPackage(name="samtools")]
-                ):
-                    response = await agent.process("Create a samtools tool")
-
-        assert mock_run.call_count == 1
+        _, response = await _generate(
+            agent, "Create a samtools tool", producer=[tool], critic=[CritiqueReport()], container=[SAMTOOLS]
+        )
         assert recommendation.image is not None
         assert recommendation.image not in response.metadata.get("tool_yaml", "")
         assert present in response.metadata.get("tool_yaml", "")
@@ -3672,13 +3579,8 @@ class TestCustomToolAgentReflection:
         recommender = _RecordingRecommender(_quay_recommendation(recommended, match_quality=MatchQuality.NAME_ONLY))
         agent = CustomToolAgent(self.deps, recommender=recommender, tag_verifier=lambda _: None)
         tool = _valid_tool().model_copy(update={"container": "rocker/tidyverse:4.3.0"})
-
-        with mock.patch.object(agent.agent, "run", return_value=_mock_run_result(tool)):
-            with mock.patch.object(
-                agent, "_infer_packages", new_callable=mock.AsyncMock, return_value=[CondaPackage(name="r-ggplot2")]
-            ):
-                response = await agent.process("Create a ggplot2 tool")
-
+        inferred = InferredDependencies(packages=[CondaPackage(name="r-ggplot2")])
+        _, response = await _generate(agent, "Create a ggplot2 tool", producer=[tool], container=[inferred])
         tool_yaml = response.metadata.get("tool_yaml", "")
         assert recommended in tool_yaml
         assert "rocker/tidyverse" not in tool_yaml
@@ -3702,18 +3604,11 @@ class TestCustomToolAgentReflection:
 
         agent = CustomToolAgent(self.deps, recommender=recommender, tag_verifier=verifier)
         tool = _valid_tool().model_copy(update={"container": broken})
-
-        with mock.patch.object(agent.agent, "run", return_value=_mock_run_result(tool)) as mock_run:
-            with mock.patch.object(agent, "_run_critic", new_callable=mock.AsyncMock, return_value=CritiqueReport()):
-                with mock.patch.object(
-                    agent,
-                    "_infer_packages",
-                    new_callable=mock.AsyncMock,
-                    return_value=[CondaPackage(name="pandas", version="2.1.4")],
-                ):
-                    response = await agent.process("Create a pandas tool")
-
-        assert mock_run.call_count == 1  # deterministic override, no refine
+        inferred = InferredDependencies(packages=[CondaPackage(name="pandas", version="2.1.4")])
+        # One producer answer: a deterministic override, no refine.
+        _, response = await _generate(
+            agent, "Create a pandas tool", producer=[tool], critic=[CritiqueReport()], container=[inferred]
+        )
         tool_yaml = response.metadata.get("tool_yaml", "")
         assert recommended in tool_yaml
         assert broken not in tool_yaml
@@ -3727,19 +3622,10 @@ class TestCustomToolAgentReflection:
         recommender = _RecordingRecommender(_quay_recommendation(None, match_quality=MatchQuality.NOT_FOUND))
         agent = CustomToolAgent(self.deps, recommender=recommender)
         tool = _valid_tool().model_copy(update={"container": "ubuntu:latest"})
-
-        with mock.patch.object(agent.agent, "run", return_value=_mock_run_result(tool)) as mock_run:
-            with mock.patch.object(agent, "_run_critic", new_callable=mock.AsyncMock, return_value=CritiqueReport()):
-                with mock.patch.object(
-                    agent,
-                    "_infer_packages",
-                    new_callable=mock.AsyncMock,
-                    return_value=[CondaPackage(name="notarealpackage")],
-                ):
-                    response = await agent.process("Create a tool")
-
+        inferred = InferredDependencies(packages=[CondaPackage(name="notarealpackage")])
+        # Nothing found, so no refine either: the producer has one answer.
+        _, response = await _generate(agent, producer=[tool], critic=[CritiqueReport()], container=[inferred])
         assert recommender.calls  # lookup happened (packages were inferred)
-        assert mock_run.call_count == 1  # but nothing found -> no refine
         assert "ubuntu:latest" in response.metadata.get("tool_yaml", "")
 
     @pytest.mark.asyncio
@@ -3752,11 +3638,7 @@ class TestCustomToolAgentReflection:
         recommender = _RecordingRecommender(_quay_recommendation("quay.io/biocontainers/samtools:1.17--h0_0"))
         agent = CustomToolAgent(self.deps, recommender=recommender)
         tool = _valid_tool().model_copy(update={"container": "ubuntu:latest"})
-
-        with mock.patch.object(agent.agent, "run", return_value=_mock_run_result(tool)):
-            with mock.patch.object(agent, "_infer_packages", new_callable=mock.AsyncMock, return_value=[]):
-                response = await agent.process("Create an echo tool")
-
+        _, response = await _generate(agent, "Create an echo tool", producer=[tool], container=[InferredDependencies()])
         assert recommender.calls == []  # nothing to resolve -> no lookup
         assert "ubuntu:latest" in response.metadata.get("tool_yaml", "")
 
@@ -3856,14 +3738,8 @@ class TestCustomToolAgentReflection:
         agent = CustomToolAgent(self.deps)  # validator retry on by default
         broken = self._script_tool(with_configfile=False)
         fixed = self._script_tool(with_configfile=True)
-
-        with mock.patch.object(
-            agent.agent, "run", side_effect=[_mock_run_result(broken), _mock_run_result(fixed)]
-        ) as mock_run:
-            response = await agent.process("Create a boxplot tool")
-
-        assert mock_run.call_count == 2
-        retry_prompt = mock_run.call_args_list[1][0][0]
+        models, response = await _generate(agent, "Create a boxplot tool", producer=[broken, fixed])
+        retry_prompt = models.prompts["producer"][1]
         assert "boxplot.R" in retry_prompt
         assert "configfile" in retry_prompt
         assert response.confidence == ConfidenceLevel.HIGH
@@ -3885,12 +3761,10 @@ class TestCustomToolAgentReflection:
     async def test_generate_returns_a_tool_whose_script_is_still_unwritten_after_the_retry(self):
         # Save takes this tool: the image may ship the script, or the command may put it in place.
         agent = CustomToolAgent(self.deps)
-        unwritten = _mock_run_result(self._script_tool(with_configfile=False))
-        with mock.patch.object(agent.agent, "run", return_value=unwritten) as mock_run:
-            response = await agent.process("Create a boxplot tool")
-        assert mock_run.call_count == 2
+        unwritten = self._script_tool(with_configfile=False)
+        models, response = await _generate(agent, "Create a boxplot tool", producer=[unwritten, unwritten])
         # The producer is still asked for the script once.
-        assert self.SCRIPT_NOTE in mock_run.call_args_list[1][0][0]
+        assert self.SCRIPT_NOTE in models.prompts["producer"][1]
         assert response.metadata["attempts"] == 2
         self._assert_a_tool_with_a_script_note(response)
 
@@ -3898,31 +3772,40 @@ class TestCustomToolAgentReflection:
     async def test_generate_returns_a_tool_with_an_unwritten_script_when_the_retry_is_off(self):
         self.mock_config.inference_services = {"custom_tool": {"validator_retry_enabled": False}}
         agent = CustomToolAgent(self.deps)
-        unwritten = _mock_run_result(self._script_tool(with_configfile=False))
-        with mock.patch.object(agent.agent, "run", return_value=unwritten) as mock_run:
-            response = await agent.process("Create a boxplot tool")
-        assert mock_run.call_count == 1
+        unwritten = self._script_tool(with_configfile=False)
+        _, response = await _generate(agent, "Create a boxplot tool", producer=[unwritten])
         self._assert_a_tool_with_a_script_note(response)
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize(
-        "retry", [pytest.param(mock.Mock(output="prose, not a tool"), id="prose"), *FAILED_MODEL_CALLS]
-    )
+    @pytest.mark.parametrize("retry", NO_TOOL_RETRIES)
     async def test_generate_returns_the_first_draft_with_an_unwritten_script_when_the_retry_writes_no_tool(self, retry):
         agent = CustomToolAgent(self.deps)
-        unwritten = _mock_run_result(self._script_tool(with_configfile=False))
-        with mock.patch.object(agent.agent, "run", side_effect=[unwritten, retry]) as mock_run:
-            response = await agent.process("Create a boxplot tool")
-        assert mock_run.call_count == 2
+        unwritten = self._script_tool(with_configfile=False)
+        _, response = await _generate(agent, "Create a boxplot tool", producer=[unwritten, retry])
+        self._assert_a_tool_with_a_script_note(response)
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("worse", ["broken_command", "schema"])
+    async def test_generate_returns_the_first_draft_with_an_unwritten_script_when_the_retry_writes_a_worse_tool(
+        self, worse
+    ):
+        # Once the retry is spent the first draft passes, so a retry that breaks something else must not cost it.
+        agent = CustomToolAgent(self.deps)
+        retried = self._script_tool(with_configfile=True)
+        if worse == "broken_command":
+            retry = _tool_call(retried.model_copy(update={"shell_command": "Rscript boxplot.R $("}))
+        else:
+            retry = _schema_failure(retried)
+        unwritten = self._script_tool(with_configfile=False)
+        _, response = await _generate(agent, "Create a boxplot tool", producer=[unwritten, retry])
+        assert response.metadata["attempts"] == 2
         self._assert_a_tool_with_a_script_note(response)
 
     @pytest.mark.asyncio
     async def test_generate_refuses_a_tool_with_an_unwritten_script_and_something_else_wrong(self):
         agent = CustomToolAgent(self.deps)
         broken = self._script_tool(with_configfile=False).model_copy(update={"shell_command": "Rscript boxplot.R $("})
-        with mock.patch.object(agent.agent, "run", return_value=_mock_run_result(broken)) as mock_run:
-            response = await agent.process("Create a boxplot tool")
-        assert mock_run.call_count == 2
+        _, response = await _generate(agent, "Create a boxplot tool", producer=[broken, broken])
         assert response.metadata["error"] == "validation_failed"
         assert "notes" not in response.metadata
         # A refusal still lists the script, so the author hears about all of it.
@@ -3939,13 +3822,10 @@ class TestCustomToolAgentReflection:
         recommender = _RecordingRecommender(_quay_recommendation(RECOMMENDED_IMAGE))
         agent = CustomToolAgent(self._restricted(), recommender=recommender)
         critique = CritiqueReport(edits=[ToolEdit(target="tool", attribute="description", value="better words")])
-        unwritten = _mock_run_result(self._script_tool(with_configfile=False))
-        with mock.patch.object(agent.agent, "run", return_value=unwritten):
-            with mock.patch.object(agent, "_run_critic", new_callable=mock.AsyncMock, return_value=critique):
-                with mock.patch.object(
-                    agent, "_infer_packages", new_callable=mock.AsyncMock, return_value=[CondaPackage(name="samtools")]
-                ):
-                    response = await agent.process("Create a boxplot tool")
+        unwritten = self._script_tool(with_configfile=False)
+        _, response = await _generate(
+            agent, "Create a boxplot tool", producer=[unwritten, unwritten], critic=[critique], container=[SAMTOOLS]
+        )
         self._assert_a_tool_with_a_script_note(response)
         tool = yaml.safe_load(response.metadata["tool_yaml"])
         assert (tool["description"], tool["container"]) == ("better words", RECOMMENDED_IMAGE)
@@ -3958,13 +3838,10 @@ class TestCustomToolAgentReflection:
         self.mock_config.inference_services = {"custom_tool": {"quality_critic_enabled": True}}
         agent = CustomToolAgent(self.deps)
         critique = CritiqueReport(edits=[ToolEdit(target="tool", attribute="shell_command", value="Rscript boxplot.R")])
-        drafts = [_mock_run_result(_valid_tool())]
+        drafts = [_valid_tool()]
         if retried:
-            drafts.insert(0, _mock_run_result(_valid_tool().model_copy(update={"shell_command": BAD_COMMAND})))
-        with mock.patch.object(agent.agent, "run", side_effect=drafts) as mock_run:
-            with mock.patch.object(agent, "_run_critic", new_callable=mock.AsyncMock, return_value=critique):
-                response = await agent.process("Create a tool")
-        assert mock_run.call_count == len(drafts)
+            drafts.insert(0, _valid_tool().model_copy(update={"shell_command": BAD_COMMAND}))
+        _, response = await _generate(agent, producer=drafts, critic=[critique])
         assert yaml.safe_load(response.metadata["tool_yaml"])["shell_command"] == _valid_tool().shell_command
         assert "notes" not in response.metadata
         (dropped,) = response.metadata["dropped_changes"]
@@ -3974,9 +3851,8 @@ class TestCustomToolAgentReflection:
         self.mock_config.inference_services = {"custom_tool": {"quality_critic_enabled": True}}
         agent = CustomToolAgent(self.deps)
         critique = CritiqueReport(clarity_issues=["the help text is vague"], needs_full_refine=True)
-        with mock.patch.object(agent.agent, "run", side_effect=[_mock_run_result(draft) for draft in drafts]):
-            with mock.patch.object(agent, "_run_critic", new_callable=mock.AsyncMock, return_value=critique):
-                return await agent.process("Create a tool")
+        _, response = await _generate(agent, producer=drafts, critic=[critique])
+        return response
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("retried", [False, True])
@@ -4016,10 +3892,10 @@ class TestCustomToolAgentReflection:
         agent = CustomToolAgent(self.deps)
         command = "Rscript ./boxplot.R '$(inputs.table.path)'"
         critique = CritiqueReport(edits=[ToolEdit(target="tool", attribute="shell_command", value=command)])
-        unwritten = _mock_run_result(self._script_tool(with_configfile=False))
-        with mock.patch.object(agent.agent, "run", return_value=unwritten):
-            with mock.patch.object(agent, "_run_critic", new_callable=mock.AsyncMock, return_value=critique):
-                response = await agent.process("Create a boxplot tool")
+        unwritten = self._script_tool(with_configfile=False)
+        _, response = await _generate(
+            agent, "Create a boxplot tool", producer=[unwritten, unwritten], critic=[critique]
+        )
         assert yaml.safe_load(response.metadata["tool_yaml"])["shell_command"] == command
         assert "dropped_changes" not in response.metadata
         (note,) = response.metadata["notes"]
@@ -4029,22 +3905,16 @@ class TestCustomToolAgentReflection:
         return dataclasses.replace(self.deps, container_allowlist=allowlist)
 
     @staticmethod
-    async def _process_with_samtools_inferred(agent: CustomToolAgent, produced: UserToolSource):
-        with mock.patch.object(agent.agent, "run", return_value=_mock_run_result(produced)) as mock_run:
-            with mock.patch.object(
-                agent, "_infer_packages", new_callable=mock.AsyncMock, return_value=[CondaPackage(name="samtools")]
-            ):
-                response = await agent.process("Create a samtools tool")
-        return mock_run, response
+    async def _process_with_samtools_inferred(agent: CustomToolAgent, produced: UserToolSource, critic=()):
+        return await _generate(
+            agent, "Create a samtools tool", producer=[produced], critic=critic, container=[SAMTOOLS]
+        )
 
     @pytest.mark.asyncio
     async def test_generate_retries_an_off_list_container(self):
         agent = CustomToolAgent(self._restricted())
-        results = [_mock_run_result(OFF_LIST), _mock_run_result(_valid_tool())]
-        with mock.patch.object(agent.agent, "run", side_effect=results) as mock_run:
-            response = await agent.process("Create a tool")
-        assert mock_run.call_count == 2
-        assert "Container 'ubuntu:latest' is not allowed for user defined tools" in mock_run.call_args_list[1][0][0]
+        models, response = await _generate(agent, producer=[OFF_LIST, _valid_tool()])
+        assert "Container 'ubuntu:latest' is not allowed for user defined tools" in models.prompts["producer"][1]
         assert response.confidence == ConfidenceLevel.HIGH
         # A retry replaces the draft; nothing that had passed was dropped.
         assert "dropped_changes" not in response.metadata
@@ -4052,9 +3922,7 @@ class TestCustomToolAgentReflection:
     @pytest.mark.asyncio
     async def test_generate_refuses_an_off_list_container_after_the_retry(self):
         agent = CustomToolAgent(self._restricted())
-        with mock.patch.object(agent.agent, "run", return_value=_mock_run_result(OFF_LIST)) as mock_run:
-            response = await agent.process("Create a tool")
-        assert mock_run.call_count == 2
+        _, response = await _generate(agent, producer=[OFF_LIST, OFF_LIST])
         assert response.metadata["error"] == "validation_failed"
         assert response.metadata["validation_errors"] == [BIOCONTAINERS_ONLY.rejection("ubuntu:latest")]
 
@@ -4062,8 +3930,7 @@ class TestCustomToolAgentReflection:
     async def test_generate_hands_back_the_tool_it_refused(self):
         agent = CustomToolAgent(self._restricted())
         broken = _valid_tool().model_copy(update={"shell_command": BAD_COMMAND})
-        with mock.patch.object(agent.agent, "run", side_effect=[_mock_run_result(OFF_LIST), _mock_run_result(broken)]):
-            response = await agent.process("Create a tool")
+        _, response = await _generate(agent, producer=[OFF_LIST, broken])
         assert response.metadata["error"] == "validation_failed"
         (error,) = response.metadata["validation_errors"]
         assert "Unterminated expression in tool shell_command at line 1, column 7" in error
@@ -4075,8 +3942,7 @@ class TestCustomToolAgentReflection:
     async def test_generate_shows_the_tool_it_refused_in_its_reply(self):
         # A chat shows the reply's text and keeps only that for later turns, so the tool has to be in it.
         agent = CustomToolAgent(self._restricted())
-        with mock.patch.object(agent.agent, "run", return_value=_mock_run_result(OFF_LIST)):
-            response = await agent.process("Create a tool")
+        _, response = await _generate(agent, producer=[OFF_LIST, OFF_LIST])
         problems, shown = response.content.split("```yaml\n")
         assert f"- {BIOCONTAINERS_ONLY.rejection('ubuntu:latest')}" in problems
         assert shown.endswith("```")
@@ -4088,8 +3954,7 @@ class TestCustomToolAgentReflection:
         agent = CustomToolAgent(self._restricted())
         command = "cat > out.txt <<'EOF'\n```\n$(inputs.message)\n```\n\n[a link](https://example.org)\nEOF"
         refused = OFF_LIST.model_copy(update={"shell_command": command})
-        with mock.patch.object(agent.agent, "run", return_value=_mock_run_result(refused)):
-            response = await agent.process("Create a tool")
+        _, response = await _generate(agent, producer=[refused, refused])
         assert "```" in response.metadata["rejected_tool_yaml"]
         (block,) = [token for token in MarkdownIt("js-default").parse(response.content) if token.type == "fence"]
         assert block.content == response.metadata["rejected_tool_yaml"]
@@ -4098,21 +3963,9 @@ class TestCustomToolAgentReflection:
     @pytest.mark.asyncio
     async def test_generate_shows_no_tool_in_its_reply_when_none_could_be_read(self):
         agent = CustomToolAgent(self._restricted())
-        failures = [_producer_validation_failure(), _producer_validation_failure()]
-        with mock.patch.object(agent.agent, "run", side_effect=failures):
-            with mock.patch("galaxy.agents.custom_tool._invalid_attempt_yaml", return_value=None):
-                response = await agent.process("Create a tool")
+        _, response = await _generate(agent, producer=[_truncated(), _truncated()])
         assert response.metadata["error"] == "validation_failed"
         assert "```" not in response.content
-
-    async def _process_with_a_retry_that_writes_no_tool(self, retry: mock.Mock | Exception):
-        """A first draft with a broken command, then a retry that leaves nothing to put in its place."""
-        agent = CustomToolAgent(self._restricted())
-        broken = _valid_tool().model_copy(update={"shell_command": BAD_COMMAND})
-        with mock.patch.object(agent.agent, "run", side_effect=[_mock_run_result(broken), retry]) as mock_run:
-            response = await agent.process("Create a tool")
-        assert mock_run.call_count == 2
-        return response
 
     @staticmethod
     def _assert_the_first_draft_came_back(response):
@@ -4123,70 +3976,29 @@ class TestCustomToolAgentReflection:
         assert yaml.safe_load(response.metadata["rejected_tool_yaml"])["shell_command"] == BAD_COMMAND
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize(
-        "retry", [pytest.param(mock.Mock(output="prose, not a tool"), id="prose"), *FAILED_MODEL_CALLS]
-    )
+    @pytest.mark.parametrize("retry", NO_TOOL_RETRIES)
     async def test_generate_keeps_the_first_draft_when_the_retry_writes_no_tool(self, retry):
-        response = await self._process_with_a_retry_that_writes_no_tool(retry)
+        agent = CustomToolAgent(self._restricted())
+        broken = _valid_tool().model_copy(update={"shell_command": BAD_COMMAND})
+        _, response = await _generate(agent, producer=[broken, retry])
         self._assert_the_first_draft_came_back(response)
 
     @pytest.mark.asyncio
     async def test_generate_keeps_what_the_schema_refused_when_the_retry_writes_no_tool(self):
         # There is no tool to hand back, but the first answer's problems still say more than "no tool".
         agent = CustomToolAgent(self._restricted())
-        results = [_producer_validation_failure(), mock.Mock(output="prose, not a tool")]
-        with mock.patch.object(agent.agent, "run", side_effect=results):
-            with mock.patch("galaxy.agents.custom_tool._invalid_attempt_yaml", return_value="id: Bad-ID-Caps"):
-                response = await agent.process("Create a tool")
+        _, response = await _generate(agent, producer=[_schema_failure(), PROSE])
         assert response.metadata["error"] == "validation_failed"
         assert response.metadata["validation_errors"]
-        assert response.metadata["rejected_tool_yaml"] == "id: Bad-ID-Caps"
-        assert response.content.endswith("```yaml\nid: Bad-ID-Caps\n```")
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("answer", NO_TOOL_ANSWERS)
-    async def test_generate_keeps_the_first_draft_when_the_model_answers_the_retry_with_no_tool(self, answer):
-        agent = CustomToolAgent(self._restricted())
-        broken = _valid_tool().model_copy(update={"shell_command": BAD_COMMAND})
-        with agent.agent.override(model=_answers(_tool_call(broken), answer)):
-            response = await agent.process("Create a tool")
-        self._assert_the_first_draft_came_back(response)
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("answer", NO_TOOL_ANSWERS)
-    async def test_generate_returns_an_unwritten_script_note_when_the_model_answers_the_retry_with_no_tool(
-        self, answer
-    ):
-        agent = CustomToolAgent(self.deps)
-        with agent.agent.override(model=_answers(_tool_call(self._script_tool(with_configfile=False)), answer)):
-            response = await agent.process("Create a boxplot tool")
-        self._assert_a_tool_with_a_script_note(response)
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("worse", ["broken_command", "schema"])
-    async def test_generate_returns_the_first_draft_with_an_unwritten_script_when_the_retry_writes_a_worse_tool(
-        self, worse
-    ):
-        # Once the retry is spent the first draft passes, so a retry that breaks something else must not cost it.
-        agent = CustomToolAgent(self.deps)
-        retried = self._script_tool(with_configfile=True)
-        if worse == "broken_command":
-            retry = _tool_call(retried.model_copy(update={"shell_command": "Rscript boxplot.R $("}))
-        else:
-            retry = _tool_call(retried)
-            retry.args = json.dumps({**retry.args_as_dict(), "id": "Bad-ID-Caps"})
-        with agent.agent.override(model=_answers(_tool_call(self._script_tool(with_configfile=False)), retry)):
-            response = await agent.process("Create a boxplot tool")
-        assert response.metadata["attempts"] == 2
-        self._assert_a_tool_with_a_script_note(response)
+        rejected = response.metadata["rejected_tool_yaml"]
+        assert yaml.safe_load(rejected)["id"] == "Bad-ID-Caps"
+        assert response.content.endswith(f"```yaml\n{rejected}```")
 
     @pytest.mark.asyncio
     async def test_generate_hands_back_the_first_draft_when_the_retry_is_off(self):
         self.mock_config.inference_services = {"custom_tool": {"validator_retry_enabled": False}}
         agent = CustomToolAgent(self._restricted())
-        with mock.patch.object(agent.agent, "run", return_value=_mock_run_result(OFF_LIST)) as mock_run:
-            response = await agent.process("Create a tool")
-        assert mock_run.call_count == 1
+        _, response = await _generate(agent, producer=[OFF_LIST])
         assert response.metadata["error"] == "validation_failed"
         assert yaml.safe_load(response.metadata["rejected_tool_yaml"])["container"] == "ubuntu:latest"
 
@@ -4199,11 +4011,9 @@ class TestCustomToolAgentReflection:
         }
         agent = CustomToolAgent(self._restricted())
         broken = OFF_LIST.model_copy(update={"shell_command": BAD_COMMAND})
-        with mock.patch.object(agent.agent, "run", return_value=_mock_run_result(broken)) as mock_run:
-            response = await agent.process("Create a tool")
-        assert mock_run.call_count == (2 if retry else 1)
+        models, response = await _generate(agent, producer=[broken] * (2 if retry else 1))
         # The producer is only asked for what its gate holds it to.
-        assert all("is not allowed" not in call[0][0] for call in mock_run.call_args_list)
+        assert all("is not allowed" not in prompt for prompt in models.prompts["producer"])
         assert response.metadata["error"] == "validation_failed"
         allowlist_error, template_error = response.metadata["validation_errors"]
         assert allowlist_error == BIOCONTAINERS_ONLY.rejection("ubuntu:latest")
@@ -4211,25 +4021,24 @@ class TestCustomToolAgentReflection:
         assert yaml.safe_load(response.metadata["rejected_tool_yaml"])["container"] == "ubuntu:latest"
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize("recovered", ["id: Bad-ID-Caps\n", None])
-    async def test_generate_hands_back_what_it_can_read_of_a_draft_the_schema_refused(self, recovered):
+    @pytest.mark.parametrize(
+        "answer, recovered_id",
+        [pytest.param(_schema_failure, "Bad-ID-Caps", id="readable"), pytest.param(_truncated, None, id="unreadable")],
+    )
+    async def test_generate_hands_back_what_it_can_read_of_a_draft_the_schema_refused(self, answer, recovered_id):
         # No tool was built, so all there is to return is the model's own arguments, when they can be read.
         agent = CustomToolAgent(self._restricted())
-        failures = [_producer_validation_failure(), _producer_validation_failure()]
-        with mock.patch.object(agent.agent, "run", side_effect=failures):
-            with mock.patch("galaxy.agents.custom_tool._invalid_attempt_yaml", return_value=recovered):
-                response = await agent.process("Create a tool")
+        _, response = await _generate(agent, producer=[answer(), answer()])
         assert response.metadata["error"] == "validation_failed"
-        assert response.metadata.get("rejected_tool_yaml") == recovered
+        rejected = response.metadata.get("rejected_tool_yaml")
+        assert (yaml.safe_load(rejected)["id"] if rejected else None) == recovered_id
 
     @pytest.mark.asyncio
     async def test_generate_retries_a_template_error(self):
         agent = CustomToolAgent(self._restricted())
         broken = _valid_tool().model_copy(update={"shell_command": BAD_COMMAND})
-        results = [_mock_run_result(broken), _mock_run_result(_valid_tool())]
-        with mock.patch.object(agent.agent, "run", side_effect=results) as mock_run:
-            response = await agent.process("Create a tool")
-        assert "Unterminated expression in tool shell_command at line 1, column 7" in mock_run.call_args_list[1][0][0]
+        models, response = await _generate(agent, producer=[broken, _valid_tool()])
+        assert "Unterminated expression in tool shell_command at line 1, column 7" in models.prompts["producer"][1]
         assert response.confidence == ConfidenceLevel.HIGH
         assert "dropped_changes" not in response.metadata
 
@@ -4238,11 +4047,8 @@ class TestCustomToolAgentReflection:
         self.mock_config.inference_services = {"custom_tool": {"quality_critic_enabled": True}}
         agent = CustomToolAgent(self._restricted())
         critique = CritiqueReport(edits=[ToolEdit(target="tool", attribute="shell_command", value=BAD_COMMAND)])
-        with mock.patch.object(agent.agent, "run", return_value=_mock_run_result(_valid_tool())) as mock_run:
-            with mock.patch.object(agent, "_run_critic", new_callable=mock.AsyncMock, return_value=critique):
-                response = await agent.process("Create a tool")
         # The draft passed before the critic touched it, so that draft comes back, with no second producer call.
-        assert mock_run.call_count == 1
+        _, response = await _generate(agent, producer=[_valid_tool()], critic=[critique])
         assert response.confidence == ConfidenceLevel.HIGH
         assert yaml.safe_load(response.metadata["tool_yaml"])["shell_command"] == _valid_tool().shell_command
         (dropped,) = response.metadata["dropped_changes"]
@@ -4261,10 +4067,7 @@ class TestCustomToolAgentReflection:
                 ToolEdit(target="input", name="message", attribute="label", value="Message"),
             ]
         )
-        with mock.patch.object(agent.agent, "run", return_value=_mock_run_result(_valid_tool())) as mock_run:
-            with mock.patch.object(agent, "_run_critic", new_callable=mock.AsyncMock, return_value=critique):
-                response = await agent.process("Create a tool")
-        assert mock_run.call_count == 1
+        _, response = await _generate(agent, producer=[_valid_tool()], critic=[critique])
         assert response.confidence == ConfidenceLevel.HIGH
         tool = yaml.safe_load(response.metadata["tool_yaml"])
         assert (tool["description"], tool["inputs"][0]["label"]) == ("better words", "Message")
@@ -4279,11 +4082,7 @@ class TestCustomToolAgentReflection:
         agent = CustomToolAgent(self._restricted())
         critique = CritiqueReport(clarity_issues=["the help text is vague"], needs_full_refine=True)
         broken = _valid_tool().model_copy(update={"shell_command": BAD_COMMAND})
-        results = [_mock_run_result(_valid_tool()), _mock_run_result(broken)]
-        with mock.patch.object(agent.agent, "run", side_effect=results) as mock_run:
-            with mock.patch.object(agent, "_run_critic", new_callable=mock.AsyncMock, return_value=critique):
-                response = await agent.process("Create a tool")
-        assert mock_run.call_count == 2
+        _, response = await _generate(agent, producer=[_valid_tool(), broken], critic=[critique])
         assert response.confidence == ConfidenceLevel.HIGH
         assert yaml.safe_load(response.metadata["tool_yaml"])["shell_command"] == _valid_tool().shell_command
         (dropped,) = response.metadata["dropped_changes"]
@@ -4295,32 +4094,25 @@ class TestCustomToolAgentReflection:
         self.mock_config.inference_services = {"custom_tool": {"container_recommendation_enabled": True}}
         recommender = _RecordingRecommender(_quay_recommendation(RECOMMENDED_IMAGE))
         agent = CustomToolAgent(self._restricted(), recommender=recommender)
-        mock_run, response = await self._process_with_samtools_inferred(agent, OFF_LIST)
-        assert mock_run.call_count == 1
+        # One producer answer: no retry.
+        _, response = await self._process_with_samtools_inferred(agent, OFF_LIST)
         assert response.confidence == ConfidenceLevel.HIGH
         assert RECOMMENDED_IMAGE in response.metadata["tool_yaml"]
 
-    async def _process_with_no_image_recommended(self, *drafts: UserToolSource | str | Exception, **options):
+    async def _process_with_no_image_recommended(self, *drafts, critic=(), **options):
         """Container recommendation on, and finding nothing to put in place of the image a draft came with.
 
-        A draft given as text stands for a reply with no tool in it, and an exception for a call that fails.
+        ``drafts`` are the producer's answers in turn: a tool, prose, or an exception for a call that fails.
         """
         self.mock_config.inference_services = {"custom_tool": {"container_recommendation_enabled": True, **options}}
         agent = CustomToolAgent(self._restricted(), recommender=_RecordingRecommender(_quay_recommendation(None)))
-        results = [draft if isinstance(draft, Exception) else mock.Mock(output=draft) for draft in drafts]
-        with mock.patch.object(agent.agent, "run", side_effect=results) as mock_run:
-            with mock.patch.object(
-                agent, "_infer_packages", new_callable=mock.AsyncMock, return_value=[CondaPackage(name="samtools")]
-            ):
-                response = await agent.process("Create a samtools tool")
-        return mock_run, response
+        return await _generate(agent, "Create a samtools tool", producer=drafts, critic=critic, container=[SAMTOOLS])
 
     @pytest.mark.asyncio
     async def test_generate_retries_an_off_list_container_the_container_stage_left(self):
         # The same draft gets this retry with container recommendation off; having it on must not cost it one.
-        mock_run, response = await self._process_with_no_image_recommended(OFF_LIST, _valid_tool())
-        assert mock_run.call_count == 2
-        assert "Container 'ubuntu:latest' is not allowed for user defined tools" in mock_run.call_args_list[1][0][0]
+        models, response = await self._process_with_no_image_recommended(OFF_LIST, _valid_tool())
+        assert "Container 'ubuntu:latest' is not allowed for user defined tools" in models.prompts["producer"][1]
         assert response.confidence == ConfidenceLevel.HIGH
         assert response.metadata["attempts"] == 2
         assert yaml.safe_load(response.metadata["tool_yaml"])["container"] == _valid_tool().container
@@ -4329,16 +4121,14 @@ class TestCustomToolAgentReflection:
     async def test_generate_returns_a_tool_with_an_unwritten_script_from_the_off_list_image_retry(self):
         # That retry is the last one, so a script problem in what it writes is a note.
         unwritten = self._script_tool(with_configfile=False).model_copy(update={"container": RECOMMENDED_IMAGE})
-        mock_run, response = await self._process_with_no_image_recommended(OFF_LIST, unwritten)
-        assert mock_run.call_count == 2
+        _, response = await self._process_with_no_image_recommended(OFF_LIST, unwritten)
         assert response.metadata["attempts"] == 2
         self._assert_a_tool_with_a_script_note(response)
 
     @pytest.mark.asyncio
     async def test_generate_refuses_an_off_list_container_the_container_stage_left(self):
         # The retried draft's own gate leaves the image to the container stage, so it is checked in full here.
-        mock_run, response = await self._process_with_no_image_recommended(OFF_LIST, OFF_LIST)
-        assert mock_run.call_count == 2
+        _, response = await self._process_with_no_image_recommended(OFF_LIST, OFF_LIST)
         assert response.metadata["error"] == "validation_failed"
         assert response.metadata["attempts"] == 2
         assert response.metadata["validation_errors"] == [BIOCONTAINERS_ONLY.rejection("ubuntu:latest")]
@@ -4348,8 +4138,7 @@ class TestCustomToolAgentReflection:
     async def test_generate_reports_everything_wrong_with_the_draft_that_retry_wrote(self):
         # The retried draft fails its gate on the command alone, and is still on the image the retry was for.
         broken = OFF_LIST.model_copy(update={"shell_command": BAD_COMMAND})
-        mock_run, response = await self._process_with_no_image_recommended(OFF_LIST, broken)
-        assert mock_run.call_count == 2
+        _, response = await self._process_with_no_image_recommended(OFF_LIST, broken)
         assert response.metadata["error"] == "validation_failed"
         allowlist_error, template_error = response.metadata["validation_errors"]
         assert allowlist_error == BIOCONTAINERS_ONLY.rejection("ubuntu:latest")
@@ -4357,19 +4146,10 @@ class TestCustomToolAgentReflection:
         assert yaml.safe_load(response.metadata["rejected_tool_yaml"])["shell_command"] == BAD_COMMAND
 
     @pytest.mark.asyncio
-    async def test_generate_keeps_the_off_list_draft_when_that_retry_writes_no_tool(self):
-        mock_run, response = await self._process_with_no_image_recommended(OFF_LIST, "prose, not a tool")
-        assert mock_run.call_count == 2
-        assert response.metadata["error"] == "validation_failed"
-        assert response.metadata["validation_errors"] == [BIOCONTAINERS_ONLY.rejection("ubuntu:latest")]
-        assert yaml.safe_load(response.metadata["rejected_tool_yaml"])["container"] == "ubuntu:latest"
-
-    @pytest.mark.asyncio
-    @pytest.mark.parametrize("failed_call", FAILED_MODEL_CALLS)
-    async def test_generate_keeps_the_off_list_draft_when_that_retry_fails(self, failed_call):
+    @pytest.mark.parametrize("retry", NO_TOOL_RETRIES)
+    async def test_generate_keeps_the_off_list_draft_when_that_retry_writes_no_tool(self, retry):
         # The first call's draft and its problem are what there is to report.
-        mock_run, response = await self._process_with_no_image_recommended(OFF_LIST, failed_call)
-        assert mock_run.call_count == 2
+        _, response = await self._process_with_no_image_recommended(OFF_LIST, retry)
         assert response.metadata["error"] == "validation_failed"
         assert response.metadata["validation_errors"] == [BIOCONTAINERS_ONLY.rejection("ubuntu:latest")]
         assert yaml.safe_load(response.metadata["rejected_tool_yaml"])["container"] == "ubuntu:latest"
@@ -4378,11 +4158,9 @@ class TestCustomToolAgentReflection:
     async def test_generate_reports_nothing_dropped_from_a_draft_that_retry_replaced(self):
         # The critic's edit was dropped from the first draft, which the retry then replaces outright.
         critique = CritiqueReport(edits=[ToolEdit(target="tool", attribute="shell_command", value=BAD_COMMAND)])
-        with mock.patch.object(CustomToolAgent, "_run_critic", new_callable=mock.AsyncMock, return_value=critique):
-            mock_run, response = await self._process_with_no_image_recommended(
-                OFF_LIST, _valid_tool(), quality_critic_enabled=True
-            )
-        assert mock_run.call_count == 2
+        _, response = await self._process_with_no_image_recommended(
+            OFF_LIST, _valid_tool(), critic=[critique], quality_critic_enabled=True
+        )
         assert response.confidence == ConfidenceLevel.HIGH
         assert "dropped_changes" not in response.metadata
 
@@ -4390,16 +4168,14 @@ class TestCustomToolAgentReflection:
     async def test_generate_does_not_retry_an_off_list_container_twice(self):
         # The one retry went on the template error, and the draft it produced is the one handed back.
         broken = OFF_LIST.model_copy(update={"shell_command": BAD_COMMAND})
-        mock_run, response = await self._process_with_no_image_recommended(broken, OFF_LIST)
-        assert mock_run.call_count == 2
+        _, response = await self._process_with_no_image_recommended(broken, OFF_LIST)
         assert response.metadata["error"] == "validation_failed"
         assert response.metadata["validation_errors"] == [BIOCONTAINERS_ONLY.rejection("ubuntu:latest")]
         assert yaml.safe_load(response.metadata["rejected_tool_yaml"])["shell_command"] == OFF_LIST.shell_command
 
     @pytest.mark.asyncio
     async def test_generate_leaves_an_off_list_container_alone_when_the_retry_is_off(self):
-        mock_run, response = await self._process_with_no_image_recommended(OFF_LIST, validator_retry_enabled=False)
-        assert mock_run.call_count == 1
+        _, response = await self._process_with_no_image_recommended(OFF_LIST, validator_retry_enabled=False)
         assert response.metadata["error"] == "validation_failed"
         assert response.metadata["attempts"] == 1
 
@@ -4426,11 +4202,9 @@ class TestCustomToolAgentReflection:
         recommender = _RecordingRecommender(_quay_recommendation(RECOMMENDED_IMAGE))
         agent = CustomToolAgent(self._restricted(), recommender=recommender)
         critique = CritiqueReport(edits=[ToolEdit(target="tool", attribute="shell_command", value=BAD_COMMAND)])
-        with mock.patch.object(agent, "_run_critic", new_callable=mock.AsyncMock, return_value=critique):
-            mock_run, response = await self._process_with_samtools_inferred(agent, OFF_LIST)
         # The off-list draft is the version to keep: it passed the attempt's gate, which leaves the image to
-        # the container stage.
-        assert mock_run.call_count == 1
+        # the container stage. One producer answer, so no retry.
+        _, response = await self._process_with_samtools_inferred(agent, OFF_LIST, critic=[critique])
         assert response.confidence == ConfidenceLevel.HIGH
         tool = yaml.safe_load(response.metadata["tool_yaml"])
         assert tool["container"] == RECOMMENDED_IMAGE
@@ -4445,11 +4219,9 @@ class TestCustomToolAgentReflection:
         recommender = _RecordingRecommender(_quay_recommendation(RECOMMENDED_IMAGE))
         agent = CustomToolAgent(self._restricted(), recommender=recommender)
         critique = CritiqueReport(edits=[ToolEdit(target="tool", attribute="description", value="better words")])
-        with mock.patch.object(agent, "_run_critic", new_callable=mock.AsyncMock, return_value=critique):
-            mock_run, response = await self._process_with_samtools_inferred(agent, OFF_LIST)
         # The edit is held to the attempt's gate, so the off-list image the container stage is about to
         # replace does not cost the draft a good edit.
-        assert mock_run.call_count == 1
+        _, response = await self._process_with_samtools_inferred(agent, OFF_LIST, critic=[critique])
         assert response.confidence == ConfidenceLevel.HIGH
         tool = yaml.safe_load(response.metadata["tool_yaml"])
         assert tool["description"] == "better words"
@@ -4464,21 +4236,16 @@ class TestCustomToolAgentReflection:
         agent = CustomToolAgent(self._restricted(), recommender=_RecordingRecommender(recommendation))
         critique = CritiqueReport(clarity_issues=["the help text is vague"], needs_full_refine=True)
         refined = OFF_LIST.model_copy(update={"description": "refined words"})
-        results = [_mock_run_result(_valid_tool()), _mock_run_result(refined)]
-        with mock.patch.object(agent.agent, "run", side_effect=results) as mock_run:
-            with mock.patch.object(agent, "_run_critic", new_callable=mock.AsyncMock, return_value=critique):
-                with mock.patch.object(
-                    agent, "_infer_packages", new_callable=mock.AsyncMock, return_value=[CondaPackage(name="samtools")]
-                ):
-                    response = await agent.process("Create a samtools tool")
-        return mock_run, response
+        _, response = await _generate(
+            agent, "Create a samtools tool", producer=[_valid_tool(), refined], critic=[critique], container=[SAMTOOLS]
+        )
+        return response
 
     @pytest.mark.asyncio
     async def test_generate_returns_the_draft_when_a_full_refine_leaves_an_off_list_container(self):
-        mock_run, response = await self._process_with_an_off_list_full_refine(_quay_recommendation(None))
+        response = await self._process_with_an_off_list_full_refine(_quay_recommendation(None))
         # The refine got past the attempt's gate, which leaves the image to the container stage, and that
         # stage found nothing to replace it with. The draft had passed everything, so it comes back.
-        assert mock_run.call_count == 2
         assert response.confidence == ConfidenceLevel.HIGH
         tool = yaml.safe_load(response.metadata["tool_yaml"])
         assert (tool["container"], tool["description"]) == (_valid_tool().container, _valid_tool().description)
@@ -4499,13 +4266,9 @@ class TestCustomToolAgentReflection:
         critique = CritiqueReport(clarity_issues=["the help text is vague"], needs_full_refine=True)
         unwritten = self._script_tool(with_configfile=False).model_copy(update={"container": RECOMMENDED_IMAGE})
         refined = unwritten.model_copy(update={"container": "ubuntu:latest", "description": "refined words"})
-        results = [_mock_run_result(unwritten), _mock_run_result(refined)]
-        with mock.patch.object(agent.agent, "run", side_effect=results):
-            with mock.patch.object(agent, "_run_critic", new_callable=mock.AsyncMock, return_value=critique):
-                with mock.patch.object(
-                    agent, "_infer_packages", new_callable=mock.AsyncMock, return_value=[CondaPackage(name="samtools")]
-                ):
-                    response = await agent.process("Create a samtools tool")
+        _, response = await _generate(
+            agent, "Create a samtools tool", producer=[unwritten, refined], critic=[critique], container=[SAMTOOLS]
+        )
         self._assert_a_tool_with_a_script_note(response)
         tool = yaml.safe_load(response.metadata["tool_yaml"])
         assert (tool["container"], tool["description"]) == (RECOMMENDED_IMAGE, unwritten.description)
@@ -4514,8 +4277,7 @@ class TestCustomToolAgentReflection:
 
     @pytest.mark.asyncio
     async def test_generate_lets_the_container_stage_fix_an_off_list_full_refine(self):
-        mock_run, response = await self._process_with_an_off_list_full_refine(_quay_recommendation(RECOMMENDED_IMAGE))
-        assert mock_run.call_count == 2
+        response = await self._process_with_an_off_list_full_refine(_quay_recommendation(RECOMMENDED_IMAGE))
         assert response.confidence == ConfidenceLevel.HIGH
         # The refine is kept: only its image was off the list, and the container stage owns that.
         tool = yaml.safe_load(response.metadata["tool_yaml"])
@@ -4525,9 +4287,7 @@ class TestCustomToolAgentReflection:
     @pytest.mark.asyncio
     async def test_generate_without_an_allowlist_says_which_check_did_not_run(self):
         agent = CustomToolAgent(self._restricted(allowlist=None))
-        with mock.patch.object(agent.agent, "run", return_value=_mock_run_result(_valid_tool())) as mock_run:
-            response = await agent.process("Create a tool")
-        assert mock_run.call_count == 1
+        _, response = await _generate(agent, producer=[_valid_tool()])
         assert response.metadata["error"] == "validation_failed"
         assert response.metadata["validation_errors"] == [
             "The 'container_allowlist' check did not run, so this tool cannot be confirmed."
