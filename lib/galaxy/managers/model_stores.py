@@ -342,7 +342,7 @@ class ModelStoreManager:
     def _can_access_dataset(self, user_id: Optional[int]) -> Callable[[model.DatasetInstance], bool]:
         """Checks datasets against what the user an export is for may read; no user means anonymous."""
         user = self._user_manager.by_id(user_id) if user_id is not None else None
-        dataset_manager = self._app.hda_manager.dataset_manager
+        dataset_manager = self._history_manager.hda_manager.dataset_manager
         return lambda dataset_instance: dataset_manager.is_accessible(dataset_instance.dataset, user)
 
     def _build_user_context(self, user_id: int):
