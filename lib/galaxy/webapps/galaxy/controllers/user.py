@@ -344,6 +344,10 @@ class User(BaseUIController, UsesFormDefinitionsMixin):
             * confirm:          new password (confirmation)
         """
         payload = payload or {}
+        user_id = payload.get("id")
+        if user_id is not None and not isinstance(user_id, str):
+            # Database ids are sequential, so they would let a caller address every account in turn.
+            return self.message_exception(trans, "Invalid user id specified.")
         user, message = self.user_manager.change_password(trans, **payload)
         if user is None:
             return self.message_exception(trans, message)

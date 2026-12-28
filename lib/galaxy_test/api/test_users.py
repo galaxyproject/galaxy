@@ -1,3 +1,7 @@
+from urllib.parse import urljoin
+
+import requests
+
 from galaxy_test.api._framework import ApiTestCase
 from galaxy_test.base.api_asserts import assert_object_id_error
 from galaxy_test.base.decorators import (
@@ -435,3 +439,41 @@ class TestUsersApi(ApiTestCase):
                 self._assert_status_code_is(response, 403)
                 builds = self._get(f"users/{user_id}/custom_builds").json()
                 assert "inaccessible_build" not in [build["id"] for build in builds]
+
+    @requires_admin
+    @requires_new_user
+    def test_change_password_requires_an_encoded_user_id(self):
+        email = "change_password_raw_id@bx.psu.edu"
+        user = self._setup_user(email)
+        raw_id = self._get(f"configuration/decode/{user['id']}", admin=True).json()["decoded_id"]
+        for user_id in (raw_id, str(raw_id), True):
+            messages = set()
+            for current in ("testpass", "not the password"):
+                response = self._change_password(id=user_id, current=current)
+                self._assert_status_code_is(response, 400)
+                messages.add(response.json()["err_msg"])
+            # The answer must not tell whether the password was right.
+            assert len(messages) == 1, messages
+        assert self._password_is(email, "testpass")
+
+    @requires_new_user
+    def test_change_password_with_encoded_user_id_and_current_password(self):
+        email = "change_password_encoded_id@bx.psu.edu"
+        user = self._setup_user(email)
+        response = self._change_password(id=user["id"], current="not the password")
+        self._assert_status_code_is(response, 400)
+        assert self._password_is(email, "testpass")
+
+        response = self._change_password(id=user["id"], current="testpass")
+        self._assert_status_code_is(response, 200)
+        assert self._password_is(email, "newtestpass")
+        # The form for expired passwords relies on the user being logged in afterwards.
+        current_user = requests.get(self._api_url("users/current"), cookies=response.cookies)
+        assert current_user.json()["id"] == user["id"]
+
+    def _change_password(self, **payload):
+        payload = {"password": "newtestpass", "confirm": "newtestpass", **payload}
+        return requests.post(urljoin(self.url, "user/change_password"), json=payload)
+
+    def _password_is(self, email: str, password: str) -> bool:
+        return requests.get(self._api_url("authenticate/baseauth"), auth=(email, password)).ok
