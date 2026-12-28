@@ -73,6 +73,8 @@ class AuthManager:
 
     def check_password(self, user, password, request):
         """Checks the username/email and password using auth providers."""
+        if not password:
+            return False
         for provider, options in self.active_authenticators(user.email, user.username, password):
             if provider is None:
                 log.debug(f"Unable to find module: {options}")
@@ -88,6 +90,8 @@ class AuthManager:
         """Checks that auth provider allows password changes and current_password
         matches.
         """
+        if not current_password:
+            return "Invalid current password."
         for provider, options in self.active_authenticators(user.email, user.username, current_password):
             if provider is None:
                 log.debug(f"Unable to find module: {options}")
