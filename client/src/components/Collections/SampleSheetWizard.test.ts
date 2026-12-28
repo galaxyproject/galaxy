@@ -367,6 +367,14 @@ describe("SampleSheetWizard uploaded workbook", () => {
     const PARSE_ERROR =
         'Row 3 has values but nothing in the "URI" column. Fill in that column or clear the other cells.';
 
+    function serveParseError() {
+        server.use(
+            http.post("/api/sample_sheet_workbook/parse", ({ response }) =>
+                response("4XX").json({ err_msg: PARSE_ERROR, err_code: 400008 }, { status: 400 }),
+            ),
+        );
+    }
+
     async function uploadWorkbook(wrapper: VueWrapper) {
         await wrapper.find("[data-import-source-from='workbook']").trigger("click");
         await clickNext(wrapper);
@@ -375,17 +383,27 @@ describe("SampleSheetWizard uploaded workbook", () => {
     }
 
     it("shows why a workbook was rejected and stays on the upload step", async () => {
-        server.use(
-            http.post("/api/sample_sheet_workbook/parse", ({ response }) =>
-                response("4XX").json({ err_msg: PARSE_ERROR, err_code: 400008 }, { status: 400 }),
-            ),
-        );
+        serveParseError();
         const wrapper = mountWizard("sample_sheet");
         await uploadWorkbook(wrapper);
 
         expect(wrapper.find("[data-description='sample sheet workbook upload error']").text()).toContain(PARSE_ERROR);
         expect(wrapper.findComponent({ name: "UploadSampleSheet" }).exists()).toBe(true);
         expect(wrapper.findComponent({ name: "SampleSheetGrid" }).exists()).toBe(false);
+    });
+
+    it("drops the message of a rejected workbook when another source is picked", async () => {
+        serveParseError();
+        const wrapper = mountWizard("sample_sheet");
+        await uploadWorkbook(wrapper);
+        expect(wrapper.find("[data-description='sample sheet workbook upload error']").exists()).toBe(true);
+
+        await wrapper.find(".go-back-btn").trigger("click");
+        await wrapper.find("[data-import-source-from='pasted_table']").trigger("click");
+        await clickNext(wrapper);
+
+        expect(wrapper.find(".paste-data").exists()).toBe(true);
+        expect(wrapper.find("[data-description='sample sheet workbook upload error']").exists()).toBe(false);
     });
 
     it("fills the sheet from a workbook that parses", async () => {

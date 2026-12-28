@@ -154,6 +154,7 @@ const parsedWorkbook = ref<AnyParsedSampleSheetWorkbook | undefined>(undefined);
 
 function setSourceForm(newValue: RulesSourceFrom) {
     sourceFrom.value = newValue;
+    uploadErrorMessage.value = undefined;
     if (sourceFrom.value == "collection") {
         prefixColumnsType.value = "ModelObjects";
     } else {
