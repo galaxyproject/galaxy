@@ -77,11 +77,6 @@ class IdentityProvider:
         """
         raise NotImplementedError()
 
-    def disconnect(
-        self, provider, trans: "GalaxyWebTransaction", disconnect_redirect_url=None, email=None, association_id=None
-    ):
-        raise NotImplementedError()
-
     def logout(self, trans: "GalaxyWebTransaction", post_user_logout_href=None):
         """
         Return a URL that will log the user out of the IDP. In OIDC this is

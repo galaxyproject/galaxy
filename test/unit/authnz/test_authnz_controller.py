@@ -3,8 +3,11 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from sqlalchemy import select
 from webob import Request
 
+from galaxy import model
+from galaxy.app_unittest_utils.galaxy_mock import MockTrans
 from galaxy.authnz.flow_state import InvalidFlow
 from galaxy.authnz.managers import AuthnzManager
 from galaxy.web.framework.base import Response
@@ -141,3 +144,119 @@ def test_get_logout_url_passes_csrf_token_to_logout(trans, monkeypatch):
     assert redirect["action"] == "logout"
     assert redirect["provider"] == "keycloak"
     assert redirect["session_csrf_token"] == "csrf"
+
+
+@pytest.fixture
+def linked(trans):
+    """Two users, the first logged in with two Google logins and one Keycloak login."""
+    mock_trans = MockTrans()
+    trans.sa_session = mock_trans.sa_session
+    trans.app.security = mock_trans.app.security
+    manager = object.__new__(AuthnzManager)
+    manager.oidc_backends_config = {"google": {"label": "Google Workspace"}, "keycloak": {}}
+    trans.app.authnz_manager = manager
+    trans.user = model.User(email="jane@example.org", username="jane", password="password")
+    other_user = model.User(email="joe@example.org", username="joe", password="password")
+    trans.sa_session.add_all([trans.user, other_user])
+    trans.sa_session.flush()
+    logins = {
+        uid: model.UserAuthnzToken(provider, uid, user=user)
+        for provider, uid, user in [
+            ("google-openidconnect", "first", trans.user),
+            ("google-openidconnect", "second", trans.user),
+            ("keycloak", "sso", trans.user),
+            ("google-openidconnect", "other", other_user),
+        ]
+    }
+    trans.sa_session.add_all(logins.values())
+    trans.sa_session.commit()
+    trans.login_ids = {uid: trans.app.security.encode_id(login.id) for uid, login in logins.items()}
+    return trans
+
+
+def disconnect(trans, provider, id=None, *, method="DELETE", csrf: str | None = "csrf"):
+    trans.request = Request.blank(f"/authnz/{provider}/disconnect/", method=method)
+    kwargs = {} if csrf is None else {"session_csrf_token": csrf}
+    controller = object.__new__(OIDC)
+    return json.loads(controller.disconnect(trans, provider, id=id, **kwargs))
+
+
+def remaining_logins(trans):
+    return set(trans.sa_session.scalars(select(model.UserAuthnzToken.uid)))
+
+
+ALL_LOGINS = {"first", "second", "sso", "other"}
+
+
+@pytest.mark.parametrize("provider", ["google", "google-openidconnect"])
+@pytest.mark.parametrize("chosen", ["first", "second"])
+def test_disconnect_deletes_only_the_chosen_login(linked, provider, chosen):
+    result = disconnect(linked, provider, linked.login_ids[chosen])
+    assert linked.response.status == 200
+    assert result == {}
+    assert remaining_logins(linked) == ALL_LOGINS - {chosen}
+
+
+@pytest.mark.parametrize("provider", ["google", "google-openidconnect"])
+def test_disconnect_login_of_provider_no_longer_configured(linked, provider):
+    linked.app.authnz_manager.oidc_backends_config = {}
+    disconnect(linked, provider, linked.login_ids["second"])
+    assert linked.response.status == 200
+    assert remaining_logins(linked) == ALL_LOGINS - {"second"}
+
+
+@pytest.mark.parametrize(
+    "provider,chosen",
+    [("google", "other"), ("google", "sso"), ("keycloak", "first"), ("unknown", "first")],
+)
+def test_disconnect_refuses_login_of_other_user_or_provider(linked, provider, chosen):
+    result = disconnect(linked, provider, linked.login_ids[chosen])
+    assert linked.response.status == 404
+    assert result == {"err_msg": "This login is not linked to your account."}
+    assert remaining_logins(linked) == ALL_LOGINS
+
+
+def test_disconnect_reports_login_that_is_already_gone(linked):
+    disconnect(linked, "google", linked.login_ids["first"])
+    result = disconnect(linked, "google", linked.login_ids["first"])
+    assert linked.response.status == 404
+    assert "err_msg" in result
+    assert remaining_logins(linked) == ALL_LOGINS - {"first"}
+
+
+@pytest.mark.parametrize("id", [None, "", "not-an-id", "jane@example.org", "abcd"])
+def test_disconnect_requires_valid_id(linked, id):
+    result = disconnect(linked, "google", id)
+    assert linked.response.status == 400
+    assert "err_msg" in result
+    assert remaining_logins(linked) == ALL_LOGINS
+
+
+@pytest.mark.parametrize(
+    "method,csrf,status",
+    [("GET", "csrf", 405), ("POST", "csrf", 405), ("DELETE", None, 403), ("DELETE", "", 403), ("DELETE", "wrong", 403)],
+)
+def test_disconnect_guards(linked, method, csrf, status):
+    result = disconnect(linked, "google", linked.login_ids["first"], method=method, csrf=csrf)
+    assert linked.response.status == status
+    assert "err_msg" in result
+    if status == 405:
+        assert linked.response.headers["Allow"] == "DELETE"
+    assert remaining_logins(linked) == ALL_LOGINS
+
+
+def test_disconnect_requires_login(linked):
+    linked.user = None
+    result = disconnect(linked, "google", linked.login_ids["first"])
+    assert linked.response.status == 403
+    assert "err_msg" in result
+    assert remaining_logins(linked) == ALL_LOGINS
+
+
+def test_disconnect_when_oidc_is_disabled(linked):
+    linked.app.config.enable_oidc = False
+    linked.app.authnz_manager = None
+    result = disconnect(linked, "google", linked.login_ids["first"])
+    assert linked.response.status == 400
+    assert "err_msg" in result
+    assert remaining_logins(linked) == ALL_LOGINS
