@@ -958,7 +958,9 @@ class UserAPIController(BaseGalaxyAPIController, UsesTagsMixin, BaseUIController
         """
         payload = payload or {}
         user = self._get_user(trans, id)
-        ensure_account_modification_allowed(trans, "Account modification is not allowed in this Galaxy instance")
+        # The form still offers the user info form and the extra preferences while the account interface is disabled.
+        if any(key in ("email", "username") or key.startswith("address_") for key in payload):
+            ensure_account_modification_allowed(trans, "Account modification is not allowed in this Galaxy instance")
         # Update email
         if "email" in payload:
             email = payload.get("email")

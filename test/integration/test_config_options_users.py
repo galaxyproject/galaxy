@@ -1,5 +1,7 @@
 """Integration tests for user config options."""
 
+import os
+
 from galaxy.exceptions import error_codes
 from galaxy_test.driver import integration_util
 
@@ -123,3 +125,35 @@ class TestAccountInterfaceDisabledIntegration(integration_util.IntegrationTestCa
         self._assert_status_code_is(response, 200)
         updated = self._get(f"users/{user['id']}/information/inputs", admin=True).json()
         assert updated["username"] == "renamedbyadmin"
+
+
+class TestAccountInterfaceDisabledExtraPreferencesIntegration(
+    integration_util.IntegrationTestCase, integration_util.ConfiguresDatabaseVault
+):
+    """The information form keeps saving extra preferences while ``enable_account_interface`` is false."""
+
+    @classmethod
+    def handle_galaxy_config_kwds(cls, config):
+        super().handle_galaxy_config_kwds(config)
+        cls._configure_database_vault(config)
+        config["enable_account_interface"] = False
+        config["user_preferences_extra_conf_path"] = os.path.join(
+            os.path.dirname(__file__), "user_preferences_extra_conf.yml"
+        )
+
+    def test_set_information_extra_preferences_allowed_for_non_admin(self):
+        with self._different_user("accountiface-extraprefs@bx.psu.edu"):
+            user_id = self._get("users/current").json()["id"]
+            url = f"users/{user_id}/information/inputs"
+            response = self._put(url, data={"non_vault_test_section|user": "a_user"}, json=True)
+            self._assert_status_code_is(response, 200)
+            sections = self._get(url).json()["inputs"]
+            section = [s for s in sections if s["name"] == "non_vault_test_section"][0]
+            assert [i for i in section["inputs"] if i["name"] == "user"][0]["value"] == "a_user"
+
+    def test_set_information_addresses_rejected_for_non_admin(self):
+        with self._different_user("accountiface-address@bx.psu.edu"):
+            user_id = self._get("users/current").json()["id"]
+            response = self._put(f"users/{user_id}/information/inputs", data={"address_0|desc": "home"}, json=True)
+            self._assert_status_code_is(response, 403)
+            self._assert_error_code_is(response, error_codes.error_codes_by_name["CONFIG_DOES_NOT_ALLOW"])
