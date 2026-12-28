@@ -182,7 +182,7 @@ class ToolRecommendationAgent(BaseGalaxyAgent):
 
         try:
             tool = self.deps.toolbox.get_tool(tool_id)
-            if not tool:
+            if not tool or not tool.allow_user_access(self.deps.user, attempting_access=False):
                 return {"id": tool_id, "error": "Tool not found"}
 
             # Build tool details
