@@ -5,7 +5,11 @@ OAuth 2.0 and OpenID Connect Authentication and Authorization Controller.
 import datetime
 import json
 import logging
-from typing import TYPE_CHECKING
+from functools import partial
+from typing import (
+    Any,
+    TYPE_CHECKING,
+)
 from urllib.parse import quote
 
 import jwt
@@ -59,6 +63,13 @@ def login_destination(trans) -> str:
     login_next = quote(login_next, safe=URL_SAFE_CHARACTERS)
     # Only paths on this server need galaxy_url_prefix.
     return url_for(login_next) if is_safe_local_redirect(login_next) else login_next
+
+
+def json_response(trans, status: int, data: dict[str, Any]) -> str:
+    trans.response.status = status
+    trans.response.set_content_type("application/json")
+    trans.response.headers["Cache-Control"] = "no-store"
+    return json.dumps(data)
 
 
 class OIDC(BaseUIController):
@@ -208,11 +219,7 @@ class OIDC(BaseUIController):
         return self._complete_user_confirmation(trans, provider, kwargs, cancel=True)
 
     def _complete_user_confirmation(self, trans, provider, kwargs, cancel=False):
-        def respond(status, data):
-            trans.response.status = status
-            trans.response.set_content_type("application/json")
-            trans.response.headers["Cache-Control"] = "no-store"
-            return json.dumps(data)
+        respond = partial(json_response, trans)
 
         # Enforce these at the action, including the generic controller/action route.
         if trans.request.method != "POST":
@@ -243,19 +250,31 @@ class OIDC(BaseUIController):
         return respond(200, {"redirect_uri": redirect_url or url_for("/")})
 
     @web.expose
-    @web.require_login("authenticate against the selected identity provider")
-    def disconnect(self, trans: "GalaxyWebTransaction", provider, email=None, **kwargs):
-        if trans.user is None:
-            # Only logged in users are allowed here.
-            return
-        success, message, redirect_url = trans.app.authnz_manager.disconnect(
-            provider, trans, email, disconnect_redirect_url=url_for("/")
-        )
-        if success is False:
-            return trans.show_error_message(message)
-        if redirect_url is None:
-            redirect_url = url_for("/")
-        return trans.response.send_redirect(redirect_url)
+    def disconnect(self, trans: "GalaxyWebTransaction", provider, id=None, **kwargs):
+        """
+        DELETE /authnz/{provider}/disconnect/{id}
+            unlinks one of the user's logins, identified by its id in ``GET /authnz``.
+        """
+        respond = partial(json_response, trans)
+
+        # Enforce these at the action, including the generic controller/action route.
+        if trans.request.method != "DELETE":
+            trans.response.headers["Allow"] = "DELETE"
+            return respond(405, {"err_msg": "Disconnecting a login requires DELETE."})
+        if not trans.app.config.enable_oidc:
+            return respond(400, {"err_msg": "Third-party logins are not enabled on this Galaxy instance."})
+        if not trans.user:
+            return respond(403, {"err_msg": "You must be logged in to disconnect a login."})
+        if message := trans.check_csrf_token(kwargs):
+            return respond(403, {"err_msg": message})
+        if not id:
+            return respond(400, {"err_msg": "The id of the login to disconnect is required."})
+        try:
+            login_id = trans.app.security.decode_id(id, object_name="login")
+            trans.app.authnz_manager.disconnect(provider, trans, login_id)
+        except exceptions.MessageException as e:
+            return respond(e.status_code, {"err_msg": str(e)})
+        return respond(200, {})
 
     @web.json
     @web.expose
