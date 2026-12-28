@@ -2,6 +2,7 @@ import pytest
 
 from galaxy.app_unittest_utils.galaxy_mock import MockApp
 from galaxy.tools.data import ToolDataTableManager
+from galaxy.tools.parameters import dynamic_options
 from galaxy.tools.parameters.dynamic_options import DynamicOptions
 from galaxy.tools.parameters.options import ParameterOption
 from galaxy.util import XML
@@ -187,3 +188,19 @@ def test_merged_data_table_filters_versions_before_resolving_value(tmp_path, ver
             app.tool_data_tables.reload_tables()
         assert opts.get_options(trans, {}) == [ParameterOption("Human (hg38)", "hg38", False)]
         assert opts.get_field_by_name_for_value("path", "hg38", trans, {}) == [f"/indexes/{version}/hg38"]
+
+
+@pytest.mark.parametrize("response", [ValueError("Expecting value"), None])
+def test_from_url_failed_request_without_postprocess_gives_no_options(monkeypatch, response):
+    def request(**kwargs):
+        if isinstance(response, Exception):
+            raise response
+        return response
+
+    monkeypatch.setattr(dynamic_options, "request", request)
+    from_url_option = DynamicOptions(
+        XML("""<options from_url="https://example.org/options.json"/>"""),
+        Bunch(tool=Bunch(app=Bunch())),
+    )
+    trans = WorkRequestContext(app=MockApp())
+    assert from_url_option.get_options(trans, {}) == []
