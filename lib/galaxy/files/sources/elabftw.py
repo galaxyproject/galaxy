@@ -657,6 +657,10 @@ class eLabFTWFilesSource(BaseFilesSource[eLabFTWFileSourceTemplateConfiguration,
                 upload,
             )
 
+    def _exists(self, path: str, context: FilesSourceRuntimeContext[eLabFTWFileSourceConfiguration]) -> bool:
+        # Uploads always add a new attachment, so nothing is ever overwritten.
+        return False
+
     def _write_from(
         self, target_path: str, native_path: str, context: FilesSourceRuntimeContext[eLabFTWFileSourceConfiguration]
     ) -> str:
