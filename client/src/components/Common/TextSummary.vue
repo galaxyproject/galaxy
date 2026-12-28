@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { faChevronDown, faChevronUp } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
+import purify from "dompurify";
 import { computed, ref } from "vue";
 
 interface Props {
@@ -17,6 +18,8 @@ interface Props {
     component?: string;
     /** If `true`, shows the full text */
     showExpandText?: boolean;
+    /** If `true`, renders the description as sanitized HTML instead of plain text */
+    isHtml?: boolean;
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -37,12 +40,23 @@ const textTooLong = computed(() => {
         return false;
     }
 });
+
+const sanitizedDescription = computed(() =>
+    purify.sanitize(props.description, {
+        USE_PROFILES: { html: true },
+        FORBID_TAGS: ["style", "form", "input", "button", "textarea", "select"],
+    }),
+);
 </script>
 
 <template>
     <div class="text-summary" :class="{ 'text-summary-short': !showDetails || props.oneLineSummary }">
         <component :is="props.component" ref="refOneLineSummary">
-            <div class="html-paragraph d-inline-block overflow-hidden w-100" v-html="props.description" />
+            <div
+                v-if="props.isHtml"
+                class="html-paragraph d-inline-block overflow-hidden w-100"
+                v-html="sanitizedDescription" />
+            <div v-else class="html-paragraph d-inline-block overflow-hidden w-100">{{ props.description }}</div>
         </component>
 
         <span
