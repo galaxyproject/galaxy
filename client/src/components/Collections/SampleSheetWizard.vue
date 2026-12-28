@@ -32,6 +32,7 @@ import { useHistoryStore } from "@/stores/historyStore";
 import { errorMessageAsString } from "@/utils/simple-error";
 
 import { attemptCreate, type CollectionCreatorComponent } from "./common/useCollectionCreator";
+import { rawToTable } from "./tables";
 import { useAutoPairing } from "./usePairing";
 import { checkPastedHeader, sampleSheetPasteHeader, tableToBase64Tsv } from "./wizard/pastedSampleSheet";
 import type { RulesSourceFrom } from "./wizard/types";
@@ -58,8 +59,16 @@ const { currentHistoryId } = storeToRefs(historyStore);
 
 const sourceIsBusy = ref<boolean>(false);
 const workbookCompleted = ref<boolean>(false);
-const { pasteData, tabularDatasetContents, uris, setRemoteFilesFolder, onFtp, setDatasetContents, setPasteTable } =
-    useFileSetSources(sourceIsBusy);
+const {
+    pasteData,
+    pasteText,
+    tabularDatasetContents,
+    uris,
+    setRemoteFilesFolder,
+    onFtp,
+    setDatasetContents,
+    setPasteTable,
+} = useFileSetSources(sourceIsBusy);
 
 interface Props {
     collectionType: SampleSheetCollectionType;
@@ -347,14 +356,15 @@ const parsePastedWorkbook = useDebounceFn(async (request: number, table: string[
     }
 }, 300);
 
-watch(pasteData, (table) => {
+watch(pasteData, () => {
     pastedWorkbookRequest++;
     pastedWorkbook.value = undefined;
     pastedWorkbookError.value = undefined;
     const check = pastedHeaderCheck.value;
     parsingPastedWorkbook.value = check.hasHeader && !check.error;
     if (parsingPastedWorkbook.value) {
-        parsePastedWorkbook(pastedWorkbookRequest, table);
+        // Blank lines are kept so the row numbers in a parse error match the pasted text.
+        parsePastedWorkbook(pastedWorkbookRequest, rawToTable(pasteText.value, { keepBlankLines: true }));
     }
 });
 

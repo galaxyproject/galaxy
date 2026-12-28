@@ -340,6 +340,16 @@ describe("SampleSheetWizard pasted table with a header row", () => {
         });
     });
 
+    it("sends blank lines along, so reported row numbers match the pasted text", async () => {
+        const wrapper = mountWizard("sample_sheet:paired", { columnDefinitions: COLUMNS });
+        const [header, firstRow, ...otherRows] = PASTED_TSV.split("\n");
+        const pasted = [header, firstRow, "", "", ...otherRows].join("\n");
+        await pasteWithHeader(wrapper, pasted);
+
+        expect(parseRequests.map(({ content }) => atob(content))).toEqual([pasted]);
+        expect(wrapper.find(".go-next-btn").attributes("disabled")).toBeUndefined();
+    });
+
     it("explains a header whose columns are out of order and does not continue", async () => {
         const wrapper = mountWizard("sample_sheet:paired", { columnDefinitions: COLUMNS });
         await pasteWithHeader(wrapper, PASTED_TSV.replace("Condition\tReplicate", "Replicate\tCondition"));
