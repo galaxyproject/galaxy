@@ -22,6 +22,7 @@ from __future__ import annotations
 import os
 import subprocess
 import time
+from argparse import ArgumentParser
 from typing import Protocol
 
 from galaxy.util import requests
@@ -113,7 +114,7 @@ def get_pkg_names(args: _ChannelPackagesArgs) -> None:
     print("\n".join(pkg_name for pkg_name, pkg_tests in get_affected_packages(args)))
 
 
-def add_channel_arguments(parser):
+def add_channel_arguments(parser: ArgumentParser) -> None:
     """Add arguments only used if running mulled over a whole conda channel."""
     parser.add_argument(
         "--channel",
@@ -139,7 +140,7 @@ def add_channel_arguments(parser):
     )
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> None:
     """Main entry-point for the CLI tool."""
     parser = arg_parser(argv, globals())
     add_channel_arguments(parser)

@@ -1,7 +1,10 @@
 import os
+from pathlib import Path
 from subprocess import CalledProcessError
+from typing import Any
 
 import pytest
+from pytest_mock import MockerFixture
 
 from galaxy.tool_util.deps.container_classes import DOCKER_CONTAINER_TYPE
 from galaxy.tool_util.deps.container_resolvers.explicit import CachedExplicitSingularityContainerResolver
@@ -34,7 +37,7 @@ def appinfo() -> AppInfo:
 
 
 @pytest.fixture
-def container_registry():
+def container_registry() -> ContainerRegistry:
     app_info = AppInfo(
         involucro_auto_init=True,
         enable_mulled_containers=True,
@@ -43,7 +46,7 @@ def container_registry():
     return ContainerRegistry(app_info)
 
 
-def test_container_registry(container_registry, mocker):
+def test_container_registry(container_registry: ContainerRegistry, mocker: MockerFixture) -> None:
     mocker.patch("galaxy.tool_util.deps.mulled.util.quay_repositories", return_value=["samtools"])
     tool_info = ToolInfo(requirements=[ToolRequirement(name="samtools", version="1.10", type="package")])
     container_description = container_registry.find_best_container_description(
@@ -51,17 +54,18 @@ def test_container_registry(container_registry, mocker):
         tool_info,
         install=False,
     )
+    assert container_description
     assert container_description.type == "docker"
     assert "samtools:1.10" in container_description.identifier
 
 
-def test_docker_container_resolver_detects_docker_cli_absent(appinfo, mocker):
+def test_docker_container_resolver_detects_docker_cli_absent(appinfo: AppInfo, mocker: MockerFixture) -> None:
     mocker.patch("galaxy.tool_util.deps.container_resolvers.mulled.which", return_value=None)
     resolver = CachedMulledDockerContainerResolver(appinfo)
     assert resolver._cli_available is False
 
 
-def test_docker_container_resolver_detects_docker_cli(appinfo, mocker):
+def test_docker_container_resolver_detects_docker_cli(appinfo: AppInfo, mocker: MockerFixture) -> None:
     """
     - CachedMulledDockerContainerResolver properly detects present docker binary
     """
@@ -70,14 +74,14 @@ def test_docker_container_resolver_detects_docker_cli(appinfo, mocker):
     assert resolver.cli_available
 
 
-def test_cached_docker_container_docker_cli_absent_resolve(appinfo, mocker) -> None:
+def test_cached_docker_container_docker_cli_absent_resolve(appinfo: AppInfo, mocker: MockerFixture) -> None:
     mocker.patch("galaxy.tool_util.deps.container_resolvers.mulled.which", return_value=None)
     resolver = CachedMulledDockerContainerResolver(appinfo)
     assert resolver.cli_available is False
     assert resolver.resolve(enabled_container_types=[], tool_info=ToolInfo()) is None
 
 
-def test_docker_container_docker_cli_absent_resolve(appinfo, mocker):
+def test_docker_container_docker_cli_absent_resolve(appinfo: AppInfo, mocker: MockerFixture) -> None:
     mocker.patch("galaxy.tool_util.deps.container_resolvers.mulled.which", return_value=None)
     resolver = MulledDockerContainerResolver(appinfo)
     assert resolver.cli_available is False
@@ -93,10 +97,10 @@ def test_docker_container_docker_cli_absent_resolve(appinfo, mocker):
     assert container_description.identifier == "quay.io/biocontainers/samtools:1.10--h2e538c0_3"
 
 
-def test_docker_container_docker_cli_exception_resolve(appinfo, mocker):
+def test_docker_container_docker_cli_exception_resolve(appinfo: AppInfo, mocker: MockerFixture) -> None:
     mocker.patch("galaxy.tool_util.deps.container_resolvers.mulled.which", return_value="/bin/docker")
     resolver = MulledDockerContainerResolver(appinfo)
-    assert resolver.cli_available is True
+    assert resolver.cli_available
     requirement = ToolRequirement(name="samtools", version="1.10", type="package")
     tool_info = ToolInfo(requirements=[requirement])
     mocker.patch(
@@ -108,13 +112,13 @@ def test_docker_container_docker_cli_exception_resolve(appinfo, mocker):
         side_effect=CalledProcessError(1, "bla"),
     )
     container_description = resolver.resolve(enabled_container_types=["docker"], tool_info=tool_info, install=True)
-    assert resolver.cli_available is True
+    assert resolver.cli_available
     assert container_description
     assert container_description.type == "docker"
     assert container_description.identifier == "quay.io/biocontainers/samtools:1.10--h2e538c0_3"
 
 
-def test_cached_singularity_container_resolver_uncached(mocker):
+def test_cached_singularity_container_resolver_uncached(mocker: MockerFixture) -> None:
     mocker.patch("os.listdir", return_value=SINGULARITY_IMAGES)
     mocker.patch("os.path.exists", return_value=True)
     mocker.patch("galaxy.tool_util.deps.container_resolvers.mulled.safe_makedirs")
@@ -127,7 +131,7 @@ def test_cached_singularity_container_resolver_uncached(mocker):
     assert container_description.identifier == "/singularity/mulled/foo:1.0--bar"
 
 
-def test_cached_singularity_container_resolver_dir_mtime_cached(mocker):
+def test_cached_singularity_container_resolver_dir_mtime_cached(mocker: MockerFixture) -> None:
     mocker.patch("os.listdir", return_value=SINGULARITY_IMAGES)
     mocker.patch("os.path.exists", return_value=True)
     mocker.patch("galaxy.tool_util.deps.container_resolvers.mulled.safe_makedirs")
@@ -152,7 +156,7 @@ def test_cached_singularity_container_resolver_dir_mtime_cached(mocker):
     )
 
 
-def test_dir_mtime_cache_directory_listing_shared_across_registries(tmp_path, mocker):
+def test_dir_mtime_cache_directory_listing_shared_across_registries(tmp_path: Path, mocker: MockerFixture) -> None:
     cache_directory = tmp_path / "singularity"
     cache_directory.mkdir()
     for image in SINGULARITY_IMAGES:
@@ -181,7 +185,7 @@ def test_dir_mtime_cache_directory_listing_shared_across_registries(tmp_path, mo
         cache_directories.extend([explicit.cache_directory, mulled.cache_directory])
     listdir = mocker.spy(os, "listdir")
 
-    def cache_listings():
+    def cache_listings() -> list[Any]:
         return [call for call in listdir.call_args_list if call.args == (str(cache_directory),)]
 
     tool_info = ToolInfo(requirements=[ToolRequirement(name="foo", version="1.0", type="package")])
@@ -202,14 +206,14 @@ def test_dir_mtime_cache_directory_listing_shared_across_registries(tmp_path, mo
     assert "qux:3.0--0" in [image.image_identifier for image in listings[0]]
 
 
-def test_cached_singularity_container_resolver_picks_newest_cached_image(tmp_path):
+def test_cached_singularity_container_resolver_picks_newest_cached_image(tmp_path: Path) -> None:
     for image in ("foo:1.0--0", "bar:2.0--0", "foo:1.10--0", "foo:1.2--0", "bar:10.0--0", "foo:1.2--1"):
         (tmp_path / image).touch()
     resolver = CachedMulledSingularityContainerResolver(
         app_info=AppInfo(container_image_cache_path=str(tmp_path)), cache_directory=str(tmp_path)
     )
 
-    def resolve(name, version):
+    def resolve(name: str, version: str | None) -> str:
         tool_info = ToolInfo(requirements=[ToolRequirement(name=name, version=version, type="package")])
         container_description = resolver.resolve(enabled_container_types=["singularity"], tool_info=tool_info)
         assert container_description

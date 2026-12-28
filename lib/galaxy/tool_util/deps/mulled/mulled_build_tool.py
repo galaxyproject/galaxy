@@ -9,10 +9,15 @@ Build mulled images for requirements defined in a tool:
 
 """
 
+from __future__ import annotations
+
+from argparse import Namespace
+from collections.abc import Iterable
 from typing import (
     TYPE_CHECKING,
 )
 
+from galaxy.tool_util.deps.requirements import ToolRequirement
 from galaxy.tool_util.parser import get_tool_source
 from ._cli import arg_parser
 from .mulled_build import (
@@ -28,7 +33,7 @@ if TYPE_CHECKING:
     from galaxy.util.path import StrPath
 
 
-def _mulled_build_tool(tool: "StrPath", args):
+def _mulled_build_tool(tool: StrPath, args: Namespace) -> None:
     tool_source = get_tool_source(tool)
     requirements, *_ = tool_source.parse_requirements()
     targets = requirements_to_mulled_targets(requirements)
@@ -36,7 +41,7 @@ def _mulled_build_tool(tool: "StrPath", args):
     mull_targets(targets, **kwds)
 
 
-def main(argv=None) -> None:
+def main(argv: list[str] | None = None) -> None:
     """Main entry-point for the CLI tool."""
     parser = arg_parser(argv, globals())
     add_build_arguments(parser)
@@ -47,7 +52,7 @@ def main(argv=None) -> None:
     _mulled_build_tool(args.tool, args)
 
 
-def requirements_to_mulled_targets(requirements) -> list["CondaTarget"]:
+def requirements_to_mulled_targets(requirements: Iterable[ToolRequirement]) -> list[CondaTarget]:
     """Convert Galaxy's representation of requirements into a list of CondaTarget objects.
 
     Only package requirements are retained.

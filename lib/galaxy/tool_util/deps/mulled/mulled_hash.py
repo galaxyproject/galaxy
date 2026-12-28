@@ -12,6 +12,8 @@ Produce a mulled hash with:
     mulled-hash samtools=1.3.1,bedtools=2.22
 """
 
+from __future__ import annotations
+
 from typing import Literal
 
 from ._cli import arg_parser
@@ -43,7 +45,7 @@ def _mulled_hash(hash_type: HashType, targets_str: str) -> str:
     return v2_image_name(targets)
 
 
-def main(argv=None):
+def main(argv: list[str] | None = None) -> None:
     """Main entry-point for the CLI tool."""
     parser = arg_parser(argv, globals())
     parser.add_argument(

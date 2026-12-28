@@ -38,24 +38,24 @@ test:
 """
 
 
-def test_get_commands_from_yaml():
+def test_get_commands_from_yaml() -> None:
     commands = get_commands_from_yaml(smart_str(TEST_RECIPE))
     assert commands and commands["imports"] == ["eagle"]
     assert commands and commands["commands"] == ["eagle --help"]
     assert commands and commands["import_lang"] == "python -c"
 
 
-def test_get_run_test():
+def test_get_run_test() -> None:
     commands = get_run_test(' #!/bin/bash\npslScore 2> /dev/null || [[ "$?" == 255 ]]')
     assert commands["commands"] == [' #!/bin/bash && pslScore 2> /dev/null || [[ "$?" == 255 ]]']
 
 
-def test_get_anaconda_url():
+def test_get_anaconda_url() -> None:
     url = get_anaconda_url("samtools:1.7--1", conda_platform_str="linux-64")
     assert url == "https://anaconda.org/bioconda/samtools/1.7/download/linux-64/samtools-1.7-1.tar.bz2"
 
 
-def test_get_anaconda_url_delegates_to_conda_platform():
+def test_get_anaconda_url_delegates_to_conda_platform() -> None:
     with mock.patch("galaxy.tool_util.deps.mulled.get_tests.conda_platform", return_value="linux-aarch64"):
         url = get_anaconda_url("samtools:1.7--1")
     assert url == "https://anaconda.org/bioconda/samtools/1.7/download/linux-aarch64/samtools-1.7-1.tar.bz2"
@@ -63,7 +63,7 @@ def test_get_anaconda_url_delegates_to_conda_platform():
 
 @external_dependency_management
 @skip_on_network_error
-def test_get_test_from_anaconda():
+def test_get_test_from_anaconda() -> None:
     # test old fashion tar.bz2 package
     tests = get_test_from_anaconda(
         "https://anaconda.org/bioconda/samtools/1.3.1/download/linux-64/samtools-1.3.1-5.tar.bz2"
@@ -90,7 +90,7 @@ def test_get_test_from_anaconda():
 
 @external_dependency_management
 @skip_on_network_error
-def test_find_anaconda_download_url():
+def test_find_anaconda_download_url() -> None:
     download_url = find_anaconda_download_url("2pg_cartesian", "1.0.0")
     assert download_url is None
     # anaconda decides the download host and path layout, so only check the scheme and the file
@@ -106,14 +106,14 @@ def test_find_anaconda_download_url():
 
 @external_dependency_management
 @skip_on_network_error
-def test_open_recipe_file():
+def test_open_recipe_file() -> None:
     recipe = open_recipe_file("recipes/samtools/1.1/meta.yaml")
     assert b"samtools" in recipe
 
 
 @external_dependency_management
 @skip_on_network_error
-def test_get_alternative_versions():
+def test_get_alternative_versions() -> None:
     local_versions = get_alternative_versions("recipes/my_recipe", "meta.yaml", recipes_path=SCRIPT_DIRECTORY)
     assert local_versions == ["recipes/my_recipe/1.0/meta.yaml"]
 
@@ -128,7 +128,7 @@ def test_get_alternative_versions():
 
 @external_dependency_management
 @skip_on_network_error
-def test_deep_test_search():
+def test_deep_test_search() -> None:
     tests = deep_test_search("abundancebin:1.0.1--0")
     assert tests["commands"] == ["command -v abundancebin", 'abundancebin &> /dev/null || [[ "$?" == "255" ]]']
     assert tests["container"] == "abundancebin:1.0.1--0"
@@ -136,7 +136,7 @@ def test_deep_test_search():
 
 
 @external_dependency_management
-def test_main_test_search():
+def test_main_test_search() -> None:
     tests = main_test_search("abundancebin:1.0.1--0")
     assert tests["commands"] == ["command -v abundancebin", 'abundancebin &> /dev/null || [[ "$?" == "255" ]]']
     assert tests["container"] == "abundancebin:1.0.1--0"
@@ -145,7 +145,7 @@ def test_main_test_search():
 
 @external_dependency_management
 @skip_on_network_error
-def test_hashed_test_search():
+def test_hashed_test_search() -> None:
     tests = hashed_test_search(
         "mulled-v2-0560a8046fc82aa4338588eca29ff18edab2c5aa:c17ce694dd57ab0ac1a2b86bb214e65fedef760e-0"
     )

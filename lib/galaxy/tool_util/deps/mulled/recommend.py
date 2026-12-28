@@ -14,6 +14,8 @@ Examples::
     mulled-recommend --json "samtools=1.3.1,bedtools=2.26.0"
 """
 
+from __future__ import annotations
+
 import argparse
 import itertools
 import json
@@ -332,10 +334,11 @@ def _recommend_multi(
     # Partial / unpinned: the mulled-v2 repo depends only on package names. Fetch its tags once,
     # then (optionally) resolve the unpinned versions against the tags that are actually built.
     repo = v2_image_name([build_target(p.name) for p in specs]).split(":")[0]
+    tags: list[str] = []
     try:
         tags = mulled_tags_for(BIOCONTAINERS_NAMESPACE, repo, session=session)
     except HTTPError:
-        tags = []
+        pass
     if not tags:
         return _no_recommendation(specs, True, f"no multi-package biocontainer built for {[p.name for p in specs]}")
 

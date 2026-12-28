@@ -1,4 +1,5 @@
 #!/usr/bin/env python
+from __future__ import annotations
 
 import argparse
 import os.path
@@ -8,6 +9,7 @@ from glob import glob
 from subprocess import check_output
 from typing import (
     Any,
+    TypedDict,
 )
 
 from galaxy.util import unicodify
@@ -19,7 +21,7 @@ from .get_tests import (
 )
 
 
-def get_list_from_file(filename):
+def get_list_from_file(filename: StrPath) -> list[str]:
     """
     Returns a list of containers stored in a file (one on each line)
     """
@@ -27,7 +29,7 @@ def get_list_from_file(filename):
         return [_ for _ in fh.read().splitlines() if _]  # if blank lines are in the file empty strings must be removed
 
 
-def docker_to_singularity(container, installation, filepath, no_sudo=False):
+def docker_to_singularity(container: str, installation: str, filepath: StrPath, no_sudo: bool = False) -> None:
     """
     Convert docker to singularity container.
     """
@@ -36,19 +38,26 @@ def docker_to_singularity(container, installation, filepath, no_sudo=False):
         if no_sudo:
             check_output(cmd, stderr=subprocess.STDOUT)
         else:
-            check_output(cmd.insert(0, "sudo"), stderr=subprocess.STDOUT)
+            cmd.insert(0, "sudo")
+            check_output(cmd, stderr=subprocess.STDOUT)
             check_output(["sudo", "rm", "-rf", "/root/.singularity/docker/"], stderr=subprocess.STDOUT)
     except subprocess.CalledProcessError as e:
         raise Exception(f"Docker to Singularity conversion failed.\nOutput was:\n{unicodify(e.output)}")
 
 
+class SingularityTestResults(TypedDict):
+    passed: list[str]
+    failed: list[dict[str, Any]]
+    notest: list[str]
+
+
 def singularity_container_test(
     tests: dict[str, dict[str, Any]], installation: str, filepath: StrPath
-) -> dict[str, list]:
+) -> SingularityTestResults:
     """
     Run tests, record if they pass or fail
     """
-    test_results: dict[str, list] = {"passed": [], "failed": [], "notest": []}
+    test_results: SingularityTestResults = {"passed": [], "failed": [], "notest": []}
 
     # create a 'sanitised home' directory in which the containers may be mounted - see http://singularity.lbl.gov/faq#solution-1-specify-the-home-to-mount
     with tempfile.TemporaryDirectory() as tmpdirname:
@@ -58,7 +67,7 @@ def singularity_container_test(
             else:
                 exec_command = [installation, "exec", "-H", tmpdirname, os.path.join(filepath, container)]
                 test_passed = True
-                errors = []
+                errors: list[dict[str, str]] = []
                 for test_command in test.get("commands", []):
                     test_command = test_command.replace("$PREFIX", "/usr/local/")
                     test_command = test_command.replace("${PREFIX}", "/usr/local/")
@@ -91,7 +100,7 @@ def singularity_container_test(
     return test_results
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description="Updates index of singularity containers.")
     parser.add_argument(
         "-c",
@@ -149,7 +158,7 @@ def main():
         )
 
 
-def container_testing(args=None):
+def container_testing(args: dict[str, Any] | None = None) -> None:
     if not args:  # i.e. if testing is called directly from CLI and not via main()
         parser = argparse.ArgumentParser(description="Tests.")
         parser.add_argument(
@@ -209,7 +218,7 @@ def container_testing(args=None):
 
     with open(args["logfile"], "w") as f:
         f.write("SINGULARITY CONTAINERS GENERATED:")
-        tests = {}
+        tests: dict[str, dict[str, Any]] = {}
         for container in containers:
             if container[0:6] == "mulled":  # if it is a 'hashed container'
                 tests[container] = hashed_test_search(

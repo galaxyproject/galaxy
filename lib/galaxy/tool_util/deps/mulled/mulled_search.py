@@ -1,15 +1,26 @@
 #!/usr/bin/env python
+from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import logging
 import os
 import sys
 import tempfile
 import time
+from collections.abc import Iterator
 from shutil import which
+from typing import (
+    Any,
+    cast,
+    NamedTuple,
+)
 
-from galaxy.tool_util.deps.conda_util import CondaContext
+from galaxy.tool_util.deps.conda_util import (
+    CondaContext,
+    CondaTarget,
+)
 from galaxy.util import (
     check_github_api_response_rate_limit,
     requests,
@@ -21,19 +32,39 @@ from .util import (
     v2_image_name,
 )
 
-try:
-    from whoosh.fields import (
-        Schema,
-        STORED,
-        TEXT,
+
+class _WhooshAPI(NamedTuple):
+    schema: Any
+    text: Any
+    stored: Any
+    create_in: Any
+    open_dir: Any
+    query_parser: Any
+
+
+def _import_whoosh() -> _WhooshAPI:
+    try:
+        from whoosh.fields import (
+            Schema,
+            STORED,
+            TEXT,
+        )
+        from whoosh.index import (
+            create_in,
+            open_dir,
+        )
+        from whoosh.qparser import QueryParser
+    except ImportError as exc:
+        raise RuntimeError(deps_error_message("Whoosh")) from exc
+    return _WhooshAPI(
+        schema=Schema,
+        text=TEXT,
+        stored=STORED,
+        create_in=create_in,
+        open_dir=open_dir,
+        query_parser=QueryParser,
     )
-    from whoosh.index import (
-        create_in,
-        open_dir,
-    )
-    from whoosh.qparser import QueryParser
-except ImportError:
-    Schema = TEXT = STORED = create_in = QueryParser = None
+
 
 QUAY_API_URL = "https://quay.io/api/v1/repository"
 conda_path = which("conda")
@@ -46,17 +77,17 @@ class QuaySearch:
 
     tmp_dir_prefix = "mulled_search.quay."
 
-    def __init__(self, organization, cache_time=900):
-        self.index = None
+    def __init__(self, organization: str, cache_time: int = 900) -> None:
+        self.index: Any | None = None
         self.organization = organization
         self.cache_time = cache_time
 
-    def paginator(self):
+    def paginator(self) -> Iterator[dict[str, Any]]:
         # download all information about the repositories from the
         # given organization in self.organization
         json_decoder = json.JSONDecoder()
         parameters = {"public": "true", "namespace": self.organization}
-        next_page = ""
+        next_page: str | None = ""
         while next_page is not None:
             if next_page:
                 parameters["next_page"] = next_page
@@ -64,15 +95,15 @@ class QuaySearch:
                 QUAY_API_URL, headers={"Accept-encoding": "gzip"}, params=parameters, timeout=MULLED_SOCKET_TIMEOUT
             )
             r.raise_for_status()
-            decoded_request = json_decoder.decode(r.text)
+            decoded_request = cast(dict[str, Any], json_decoder.decode(r.text))
             next_page = decoded_request.get("next_page")
             yield decoded_request
 
-    def build_index(self):
+    def build_index(self) -> None:
         """
         Create an index to quickly examine the repositories of a given quay.io organization.
         """
-        entries = []
+        entries: list[tuple[float, str]] = []
         uid = os.getuid()
         now = time.time()
         for entry in os.scandir(tempfile.gettempdir()):
@@ -86,31 +117,37 @@ class QuaySearch:
             if entry_st.st_mtime < (now - self.cache_time):
                 continue
             entries.append((entry_st.st_mtime, entry.path))
+        whoosh = _import_whoosh()
         if entries:
             tmp_dir = sorted(entries)[-1][1]
             print(
                 f"Using existing quay.io index, remove or decrease --cache-time to rebuild: {tmp_dir}", file=sys.stderr
             )
-            self.index = open_dir(tmp_dir)
+            index = whoosh.open_dir(tmp_dir)
+            self.index = index
         else:
             tmp_dir = tempfile.mkdtemp(prefix=QuaySearch.tmp_dir_prefix)
-            schema = Schema(title=TEXT(stored=True), content=STORED)
-            self.index = create_in(tmp_dir, schema)
-            writer = self.index.writer()
+            schema = whoosh.schema(title=whoosh.text(stored=True), content=whoosh.stored)
+            index = whoosh.create_in(tmp_dir, schema)
+            self.index = index
+            writer = index.writer()
             for decoded_request in self.paginator():
                 for repository in decoded_request["repositories"]:
                     writer.add_document(title=repository["name"], content=repository["description"])
             writer.commit()
 
-    def search_repository(self, search_string, non_strict):
+    def search_repository(self, search_string: str, non_strict: bool) -> list[dict[str, str]]:
         """
         Search Docker containers on quay.io.
         Results are displayed with all available versions,
         including the complete image name.
         """
+        if self.index is None:
+            raise RuntimeError("Quay index has not been built")
+        query_parser = _import_whoosh().query_parser
         # with statement closes searcher after usage.
         with self.index.searcher() as searcher:
-            query = QueryParser("title", self.index.schema).parse(search_string)
+            query = query_parser("title", self.index.schema).parse(search_string)
             results = searcher.search(query)
             if non_strict:
                 # look for spelling errors and use suggestions as a search term too
@@ -120,14 +157,14 @@ class QuaySearch:
                 # get all repositories with suggested keywords
                 for suggestion in suggestions:
                     search_string = f"*{suggestion}*"
-                    query = QueryParser("title", self.index.schema).parse(search_string)
+                    query = query_parser("title", self.index.schema).parse(search_string)
                     results_tmp = searcher.search(query)
                     results.extend(results_tmp)
 
-            out = []
+            out: list[dict[str, str]] = []
 
             for result in results:
-                title = result["title"]
+                title = cast(str, result["title"])
                 for version in self.get_additional_repository_information(title):
                     out.append(
                         {
@@ -138,7 +175,7 @@ class QuaySearch:
 
             return out
 
-    def get_additional_repository_information(self, repository_string):
+    def get_additional_repository_information(self, repository_string: str) -> dict[str, Any]:
         """
         Function downloads additional information from quay.io to
         get the tag-field which includes the version number.
@@ -147,8 +184,8 @@ class QuaySearch:
         r = requests.get(url, headers={"Accept-encoding": "gzip"}, timeout=MULLED_SOCKET_TIMEOUT)
 
         json_decoder = json.JSONDecoder()
-        decoded_request = json_decoder.decode(r.text)
-        return decoded_request["tags"]
+        decoded_request = cast(dict[str, Any], json_decoder.decode(r.text))
+        return cast(dict[str, Any], decoded_request["tags"])
 
 
 class CondaSearch:
@@ -156,10 +193,10 @@ class CondaSearch:
     Tool to search the bioconda channel
     """
 
-    def __init__(self, channel):
+    def __init__(self, channel: str) -> None:
         self.channel = channel
 
-    def get_json(self, search_string) -> list[dict[str, str]]:
+    def get_json(self, search_string: str) -> list[dict[str, str]]:
         """
         Function takes search_string variable and returns results from the bioconda channel in JSON format
 
@@ -190,7 +227,7 @@ class GitHubSearch:
     Tool to search the GitHub bioconda-recipes repo
     """
 
-    def get_json(self, search_string):
+    def get_json(self, search_string: str) -> dict[str, Any]:
         """
         Takes search_string variable and return results from the bioconda-recipes github repository in JSON format
 
@@ -203,16 +240,16 @@ class GitHubSearch:
         )
         check_github_api_response_rate_limit(response)
         response.raise_for_status()
-        return response.json()
+        return cast(dict[str, Any], response.json())
 
-    def process_json(self, json_response, search_string):
+    def process_json(self, json_response: dict[str, Any], search_string: str) -> list[dict[str, str]]:
         """
         Take JSON input and process it, returning the required data
         """
         top_10_items = json_response["items"][0:10]  # get top ten results
         return [{"name": result["name"], "path": result["path"]} for result in top_10_items]
 
-    def recipe_present(self, search_string):
+    def recipe_present(self, search_string: str) -> bool:
         """
         Check if a recipe exists in bioconda-recipes which matches search_string exactly
         """
@@ -224,12 +261,12 @@ class GitHubSearch:
         return response.status_code == 200
 
 
-def get_package_hash(packages, versions):
+def get_package_hash(packages: list[str], versions: dict[str, str]) -> dict[str, Any]:
     """
     Take packages and versions (if the latter are given) and returns a hash for each. Also checks github to see if the container is already present.
     """
-    hash_results = {}
-    targets = []
+    hash_results: dict[str, Any] = {}
+    targets: list[CondaTarget] = []
     if versions:
         for p in packages:
             targets.append(build_target(p, version=versions[p]))
@@ -259,11 +296,11 @@ def get_package_hash(packages, versions):
     return hash_results
 
 
-def singularity_search(search_string):
+def singularity_search(search_string: str) -> list[dict[str, str]]:
     """
     Check if a singularity package is present and return the link.
     """
-    results = []
+    results: list[dict[str, str]] = []
 
     containers = get_singularity_containers()
 
@@ -276,7 +313,7 @@ def singularity_search(search_string):
     return results
 
 
-def readable_output(json, organization="biocontainers", channel="bioconda"):
+def readable_output(json: dict[str, Any], organization: str = "biocontainers", channel: str = "bioconda") -> None:
     # if json is empty:
     if sum(len(json[destination][results]) for destination in json for results in json[destination]) == 0:
         sys.stdout.write("No results found for that query.\n")
@@ -376,12 +413,12 @@ def readable_output(json, organization="biocontainers", channel="bioconda"):
             sys.stdout.write("".join((line[0].ljust(col_width0), line[1].ljust(col_width1), line[2])))  # output
 
 
-def deps_error_message(package):
+def deps_error_message(package: str) -> str:
     return f"Required dependency [{package}] is not installed. Run 'pip install galaxy-tool-util[mulled]'."
 
 
-def main(argv=None):
-    if Schema is None:
+def main(argv: list[str] | None = None) -> None:
+    if importlib.util.find_spec("whoosh") is None:
         sys.stdout.write(deps_error_message("Whoosh"))
         return
 
@@ -424,14 +461,14 @@ def main(argv=None):
     parser.add_argument("-s", "--search", required=True, nargs="+", help="The name of the tool(s) to search for.")
 
     args = parser.parse_args()
-    json_results = {dest: {} for dest in args.search_dest}
-    versions = {}
+    json_results: dict[str, Any] = {dest: {} for dest in args.search_dest}
+    versions: dict[str, str] = {}
 
     if len(args.search) > 1:  # get hash if multiple packages are searched
         args.search.append(get_package_hash(args.search, versions)["package_hash"])
 
     if "conda" in args.search_dest:
-        conda_results = {}
+        conda_results: dict[str, Any] = {}
         conda = CondaSearch(args.channel_string)
 
         for item in args.search:
@@ -439,8 +476,8 @@ def main(argv=None):
         json_results["conda"] = conda_results
 
     if "github" in args.search_dest:
-        github_results = {}
-        github_recipe_present = []
+        github_results: dict[str, Any] = {}
+        github_recipe_present: list[str] = []
         github = GitHubSearch()
 
         for item in args.search:
@@ -454,7 +491,7 @@ def main(argv=None):
         json_results["github_recipe_present"] = {"recipes": github_recipe_present}
 
     if "quay" in args.search_dest:
-        quay_results = {}
+        quay_results: dict[str, Any] = {}
         quay = QuaySearch(args.organization_string, cache_time=args.cache_time)
         quay.build_index()
 
@@ -464,7 +501,7 @@ def main(argv=None):
         json_results["quay"] = quay_results
 
     if "singularity" in args.search_dest:
-        singularity_results = {}
+        singularity_results: dict[str, Any] = {}
         for item in args.search:
             singularity_results[item] = singularity_search(item)
         json_results["singularity"] = singularity_results
