@@ -113,6 +113,10 @@ class RootController(controller.JSAppLauncher, UsesAnnotations):
             else:
                 trans.response.status = 403
                 return "You are not allowed to access this dataset."
+            if display_app not in data.datatype.get_display_types():
+                trans.response.status = 400
+                trans.response.set_content_type("text/plain")
+                return f"This display type ({display_app}) is not implemented for this datatype ({data.ext})."
             try:
                 self.app.hda_manager.ensure_dataset_on_disk(trans, data)
             except exceptions.MessageException as e:
@@ -123,6 +127,7 @@ class RootController(controller.JSAppLauncher, UsesAnnotations):
             return data.as_display_type(display_app, **kwd)
         else:
             trans.response.status = 400
+            trans.response.set_content_type("text/plain")
             return f"No data with id={id}"
 
     @web.expose
