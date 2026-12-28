@@ -60,6 +60,18 @@ describe("DetailsLayout", () => {
         expect(wrapper.find(".click-to-edit-label").exists()).toBe(false);
     });
 
+    it("shows a summarized name as text", () => {
+        const name = "Run <b>2</b> of the assembly";
+        const wrapper = mount(DetailsLayout, {
+            localVue,
+            pinia: createPinia(),
+            propsData: { name, summarized: "both" },
+        });
+        const nameDisplay = wrapper.find("[data-description='name display']");
+        expect(nameDisplay.find("b").exists()).toBe(false);
+        expect(nameDisplay.text()).toBe(name);
+    });
+
     it("saves only the fields edited in the editor", async () => {
         const wrapper = await createWrapper(DetailsLayout, localVue, { id: "user.id", email: "user.email" }, false, {
             name: "history name",
@@ -87,5 +99,17 @@ describe("DetailsLayout", () => {
         await wrapper.find("[data-description='editor save button']").trigger("click");
 
         expect(wrapper.emitted("save")).toBeUndefined();
+    });
+
+    it("shows a summarized annotation as text", () => {
+        const annotation = 'Reads <b onclick="alert(1)">trimmed</b> with default settings';
+        const wrapper = mount(DetailsLayout, {
+            localVue,
+            pinia: createPinia(),
+            propsData: { name: "history name", annotation, summarized: "both" },
+        });
+        const annotationDisplay = wrapper.find("[data-description='annotation value']");
+        expect(annotationDisplay.find("b").exists()).toBe(false);
+        expect(annotationDisplay.text()).toBe(annotation);
     });
 });
