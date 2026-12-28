@@ -6,6 +6,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 
 import { useCompactShell } from "@/composables/useCompactShell";
+import { useNarrowTouchViewport } from "@/composables/useCompactViewport";
 import { usePanels } from "@/composables/usePanels";
 import { useChatStore } from "@/stores/chatStore";
 import { useUserStore } from "@/stores/userStore";
@@ -79,6 +80,13 @@ function closeDockedChat() {
     }
 }
 
+function uncoverCenter() {
+    if (activityStore.isSideBarOpen) {
+        activityStore.closeSideBar();
+    }
+    onShow(false);
+}
+
 function closeCompactPanels(fromPath) {
     onShow(false);
     // Docking the center chat leaves its route to show the docked chat: that one stays.
@@ -110,24 +118,36 @@ watch(
 );
 watch(isRightPanelOpen, (open) => {
     if (open && isCompact.value) {
-        if (activityStore.isSideBarOpen) {
-            activityStore.closeSideBar();
-        }
-        onShow(false);
+        uncoverCenter();
     }
 });
 
-// The history panel is as the user left it when the window is wide again.
+// The chat docked at the bottom is part of the center panel. It stays open under a panel that covers
+// it, which keeps what was typed there. Toggling it then uncovers it: closing what nobody sees would
+// look like nothing happened.
+watch([isBottomPanelOpen, isCompact], ([open, compact], [_wasOpen, wasCompact]) => {
+    const covered = activityStore.isSideBarOpen || isHistoryPanelShown.value;
+    if (compact && wasCompact && covered) {
+        if (!open && chatStore.chatLocation === "bottom") {
+            chatStore.showChat();
+        }
+        uncoverCenter();
+    }
+});
+
+// An upright tablet has no room for both side panels next to the center panel: the history panel
+// starts out closed there, as on a compact viewport. It is as the user left it when the window is
+// wide again.
+const { isNarrowTouch } = useNarrowTouchViewport();
+const historyStartsClosed = computed(() => isCompact.value || isNarrowTouch.value);
 const historyShownWhenWide = ref(true);
 watch(isHistoryPanelShown, (shown) => {
-    if (!isCompact.value) {
+    if (!historyStartsClosed.value) {
         historyShownWhenWide.value = shown;
     }
 });
-watch(isCompact, (compact) => {
-    if (!compact) {
-        onShow(historyShownWhenWide.value);
-    }
+watch([isCompact, isNarrowTouch], () => {
+    onShow(!historyStartsClosed.value && historyShownWhenWide.value);
 });
 
 // methods
@@ -177,7 +197,7 @@ onUnmounted(() => {
             ref="historyPanel"
             v-model:reactive-width="historyPanelWidth"
             side="right"
-            :initially-shown="!isCompact">
+            :initially-shown="!historyStartsClosed">
             <template v-slot:closed-button="{ open }">
                 <GButton v-if="!isCompact" class="history-expand-button" size="small" @click="open">
                     <FontAwesomeIcon fixed-width :icon="faChevronLeft" />

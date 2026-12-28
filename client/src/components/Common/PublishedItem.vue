@@ -1,5 +1,8 @@
 <script setup lang="ts">
+import { ref, watch } from "vue";
+
 import { useCompactShell } from "@/composables/useCompactShell";
+import { useNarrowTouchViewport } from "@/composables/useCompactViewport";
 
 import type { PublishedItem } from "./models/PublishedItem";
 
@@ -15,6 +18,19 @@ interface Props {
 const props = defineProps<Props>();
 
 const { isCompact } = useCompactShell();
+
+// An upright tablet has no room for the details next to the item and the activity bar's panel.
+const { isNarrowTouch } = useNarrowTouchViewport();
+const aboutPanel = ref<InstanceType<typeof FlexPanel> | null>(null);
+const aboutShownWhenWide = ref(true);
+watch(isNarrowTouch, (narrow) => {
+    if (aboutPanel.value) {
+        if (narrow) {
+            aboutShownWhenWide.value = aboutPanel.value.show;
+        }
+        aboutPanel.value.show = !narrow && aboutShownWhenWide.value;
+    }
+});
 </script>
 
 <template>
@@ -32,7 +48,7 @@ const { isCompact } = useCompactShell();
                 :override-path="props.overridePath" />
         </div>
 
-        <FlexPanel v-if="!isCompact" side="right">
+        <FlexPanel v-if="!isCompact" ref="aboutPanel" side="right" :initially-shown="!isNarrowTouch">
             <PublishedItemAbout class="m-3" :item="props.item" :override-path="props.overridePath" />
 
             <div class="flex-fill" />

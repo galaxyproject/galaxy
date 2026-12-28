@@ -5,7 +5,7 @@ import flushPromises from "flush-promises";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h, onMounted } from "vue";
 
-import { COMPACT_VIEWPORT_QUERY } from "@/composables/useCompactViewport";
+import { COMPACT_VIEWPORT_QUERY, NARROW_TOUCH_QUERY } from "@/composables/useCompactViewport";
 import { useActivityStore } from "@/stores/activityStore";
 import { useChatStore } from "@/stores/chatStore";
 import { eventBus } from "@/utils/eventBus";
@@ -50,36 +50,33 @@ async function mountAnalysis() {
     return { mounts, router };
 }
 
-let compactViewport = false;
-const viewportListeners = new Set<(event: { matches: boolean }) => void>();
+let matchingQueries: string[] = [];
+const viewportListeners = new Map<(event: { matches: boolean }) => void, string>();
 
 /**
  * Makes the viewport report as phone-sized (or not) to media queries. Every caller shares one
  * query for it, which outlives a test, so a change is reported as a browser would.
  */
-function stubViewport(compact: boolean) {
-    compactViewport = compact;
+function stubViewport(compact: boolean, narrowTouch = false) {
+    matchingQueries = [...(compact ? [COMPACT_VIEWPORT_QUERY] : []), ...(narrowTouch ? [NARROW_TOUCH_QUERY] : [])];
     vi.stubGlobal(
         "matchMedia",
         vi.fn((query: string) => ({
             get matches() {
-                return compactViewport && query === COMPACT_VIEWPORT_QUERY;
+                return matchingQueries.includes(query);
             },
             media: query,
-            addEventListener: (_type: string, listener: (event: { matches: boolean }) => void) => {
-                if (query === COMPACT_VIEWPORT_QUERY) {
-                    viewportListeners.add(listener);
-                }
-            },
+            addEventListener: (_type: string, listener: (event: { matches: boolean }) => void) =>
+                viewportListeners.set(listener, query),
             removeEventListener: (_type: string, listener: (event: { matches: boolean }) => void) =>
                 viewportListeners.delete(listener),
         })),
     );
-    viewportListeners.forEach((listener) => listener({ matches: compact }));
+    viewportListeners.forEach((query, listener) => listener({ matches: matchingQueries.includes(query) }));
 }
 
-async function mountShell(compact: boolean) {
-    stubViewport(compact);
+async function mountShell(compact: boolean, narrowTouch = false) {
+    stubViewport(compact, narrowTouch);
     const router = createTestRouter([
         { path: "/", component: countingPage("Home", []) },
         { path: "/other", component: countingPage("Other", []) },
@@ -186,6 +183,83 @@ describe("Analysis", () => {
         await router.push("/other");
         await flushPromises();
         expect(wrapper.find("#chat-panel").exists()).toBe(false);
+    });
+
+    it("uncovers the chat docked at the bottom when it is toggled under a panel", async () => {
+        const { wrapper, router, activityStore, chatStore } = await mountShell(true);
+        const toggle = wrapper.find("[data-description='compact history toggle']");
+        const chatPanel = () => wrapper.findComponent({ name: "ChatPanel" });
+        chatStore.setLocation("bottom");
+
+        await toggle.trigger("click");
+        chatStore.toggleChat();
+        await flushPromises();
+        expect(chatPanel().exists()).toBe(true);
+        expect(wrapper.find(".flex-panel.right").exists()).toBe(false);
+
+        // a panel covers the chat without closing it, and the chat that comes back is the same one
+        const element = chatPanel().element;
+        for (const openPanel of [() => activityStore.toggleSideBar("tools"), () => toggle.trigger("click")]) {
+            openPanel();
+            await flushPromises();
+            expect(chatPanel().exists()).toBe(true);
+            chatStore.toggleChat();
+            await flushPromises();
+            expect(chatPanel().element).toBe(element);
+            expect(activityStore.isSideBarOpen).toBe(false);
+            expect(wrapper.find(".flex-panel.right").exists()).toBe(false);
+        }
+
+        // it covers nothing, so a page that opens leaves it in place
+        await router.push("/other");
+        await flushPromises();
+        expect(chatPanel().exists()).toBe(true);
+
+        // in view, a toggle closes it
+        chatStore.toggleChat();
+        await flushPromises();
+        expect(chatPanel().exists()).toBe(false);
+    });
+
+    it("starts with the history panel closed on an upright tablet and shows it on its side", async () => {
+        const { wrapper, activityStore } = await mountShell(false, true);
+
+        expect(wrapper.find("#columns").classes()).not.toContain("compact-shell");
+        expect(activityStore.isSideBarOpen).toBe(true);
+        expect(wrapper.find("#right").exists()).toBe(false);
+        expect(wrapper.find(".history-expand-button").exists()).toBe(true);
+
+        stubViewport(false, false);
+        await flushPromises();
+        expect(wrapper.find("#right").exists()).toBe(true);
+
+        stubViewport(false, true);
+        await flushPromises();
+        expect(wrapper.find("#right").exists()).toBe(false);
+    });
+
+    it("closes the history panel of a phone that is turned on its side", async () => {
+        const { wrapper, activityStore } = await mountShell(true, true);
+        await wrapper.find("[data-description='compact history toggle']").trigger("click");
+        expect(wrapper.find("#right").exists()).toBe(true);
+
+        // wide enough for the desktop layout, whose tool panel is open, but not for a second panel
+        stubViewport(false, true);
+        await flushPromises();
+        expect(activityStore.isSideBarOpen).toBe(true);
+        expect(wrapper.find("#right").exists()).toBe(false);
+    });
+
+    it("brings the history panel back when a narrow window is wide again", async () => {
+        const { wrapper } = await mountShell(false);
+
+        stubViewport(true);
+        await flushPromises();
+        expect(wrapper.find("#right").exists()).toBe(false);
+
+        stubViewport(false);
+        await flushPromises();
+        expect(wrapper.find("#right").exists()).toBe(true);
     });
 
     it("keeps the chat that is docked from the center chat", async () => {
