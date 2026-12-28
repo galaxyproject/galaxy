@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { BLink } from "bootstrap-vue";
+import purify from "dompurify";
 import { computed } from "vue";
 
 import { hasDetails } from "@/api";
@@ -32,6 +33,14 @@ const emit = defineEmits<{
 
 const result = computed(() => datasetStore.getDataset(props.id));
 const isLoading = computed(() => datasetStore.isLoadingDataset(props.id));
+
+// A peek is an HTML table, so it keeps its markup but not styles, scripts or form controls.
+const sanitizedPeek = computed(() =>
+    purify.sanitize(result.value && hasDetails(result.value) ? (result.value.peek ?? "") : "", {
+        USE_PROFILES: { html: true },
+        FORBID_TAGS: ["style", "form", "input", "button", "textarea", "select"],
+    }),
+);
 
 const stateText = computed(() => result.value && STATES[result.value.state] && STATES[result.value.state].text);
 
@@ -67,7 +76,7 @@ function toggleHighlights() {
                     :show-highlight="showHighlight"
                     :item-urls="itemUrls"
                     @toggleHighlights="toggleHighlights" />
-                <pre v-if="result.peek" class="dataset-peek p-1" v-html="result.peek" />
+                <pre v-if="result.peek" class="dataset-peek p-1" v-html="sanitizedPeek" />
             </div>
         </div>
         <div v-else class="dataset">

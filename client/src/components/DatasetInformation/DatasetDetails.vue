@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { BAlert } from "bootstrap-vue";
+import purify from "dompurify";
 import { storeToRefs } from "pinia";
-import { onMounted, onUnmounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 
 import { GalaxyApi, type HDADetailed, isAdminUser } from "@/api";
 import { fetchDatasetDetails } from "@/api/datasets";
@@ -39,6 +40,14 @@ const jobDetails = ref<JobDetails>();
 const dataset = ref<HDADetailed | null>(null);
 const jobLoadingError = ref<string | null>(null);
 const datasetLoadingError = ref<string | null>(null);
+
+// A peek is an HTML table, so it keeps its markup but not styles, scripts or form controls.
+const sanitizedPeek = computed(() =>
+    purify.sanitize(dataset.value?.peek ?? "", {
+        USE_PROFILES: { html: true },
+        FORBID_TAGS: ["style", "form", "input", "button", "textarea", "select"],
+    }),
+);
 
 async function getDatasetDetails() {
     loading.value = true;
@@ -128,7 +137,7 @@ onUnmounted(() => {
                 <div v-if="dataset.peek">
                     <Heading id="dataset-peek-heading" h2 separator inline size="md"> Dataset Peek </Heading>
 
-                    <div class="dataset-peek" v-html="dataset.peek" />
+                    <div class="dataset-peek" v-html="sanitizedPeek" />
                 </div>
             </div>
 
