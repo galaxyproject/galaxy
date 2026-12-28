@@ -1,4 +1,5 @@
 import base64
+import json
 import socket
 from os import environ
 from unittest import (
@@ -200,8 +201,8 @@ def _response(status_code, text, headers=None):
 
 def _mock_get(trs_response):
     def get(url, **kwargs):
-        if url == "https://workflowhub.eu/":
-            return _response(200, "<html>WorkflowHub</html>")
+        if url in ("https://dockstore.org/", "https://workflowhub.eu/"):
+            return _response(200, "<html>Home page</html>")
         if isinstance(trs_response, Exception):
             raise trs_response
         return trs_response
@@ -231,6 +232,16 @@ def test_timeout_is_gateway_timeout():
             server.get_tool("138")
 
 
+each_trs_server = pytest.mark.parametrize(
+    "skip_if_server_down,trs_url",
+    [
+        pytest.param(skip_if_dockstore_down, "https://dockstore.org/api", id="dockstore"),
+        pytest.param(skip_if_workflowhub_down, "https://workflowhub.eu", id="workflowhub"),
+    ],
+)
+
+
+@each_trs_server
 @pytest.mark.parametrize(
     "trs_response",
     [
@@ -240,24 +251,50 @@ def test_timeout_is_gateway_timeout():
         requests.exceptions.ConnectionError("connection refused"),
     ],
 )
-def test_skip_if_workflowhub_down_skips_unavailable_server(trs_response):
-    @skip_if_workflowhub_down
+def test_skip_if_trs_server_down_skips_unavailable_server(skip_if_server_down, trs_url, trs_response):
+    @skip_if_server_down
     def fetch_tool():
-        get_trs_proxy().server_from_url("https://workflowhub.eu").get_tool("138")
+        get_trs_proxy().server_from_url(trs_url).get_tool("138")
 
     with _mock_get(trs_response):
-        with pytest.raises(SkipTest):
+        with pytest.raises(SkipTest, match="it became unavailable"):
             fetch_tool()
 
 
-def test_skip_if_workflowhub_down_reports_other_failures():
-    @skip_if_workflowhub_down
+@pytest.mark.parametrize(
+    "message",
+    [
+        "There was an error processing your request. It has been logged (ID 00c3f1a29b7de845).",
+        "Your request failed for the following reason: the database could not be updated.  Please try again",
+    ],
+)
+def test_skip_if_dockstore_down_skips_internal_error_document(message):
+    @skip_if_dockstore_down
     def fetch_tool():
-        tool = get_trs_proxy().server_from_url("https://workflowhub.eu").get_tool("138")
+        get_trs_proxy().server_from_url("https://dockstore.org/api").get_tool("138")
+
+    with _mock_get(_response(500, json.dumps({"code": 500, "message": message}))):
+        with pytest.raises(SkipTest, match="it became unavailable"):
+            fetch_tool()
+
+
+@each_trs_server
+@pytest.mark.parametrize(
+    "trs_response,expected_exception",
+    [
+        (_response(200, '{"id": "138"}'), AssertionError),
+        (_response(400, '{"code": 400, "message": "bad version"}'), MessageException),
+        (_response(404, "<h2>HTTP ERROR 404 Not Found</h2>"), MessageException),
+    ],
+)
+def test_skip_if_trs_server_down_reports_other_failures(skip_if_server_down, trs_url, trs_response, expected_exception):
+    @skip_if_server_down
+    def fetch_tool():
+        tool = get_trs_proxy().server_from_url(trs_url).get_tool("138")
         assert "description" in tool
 
-    with _mock_get(_response(200, '{"id": "138"}')):
-        with pytest.raises(AssertionError):
+    with _mock_get(trs_response):
+        with pytest.raises(expected_exception):
             fetch_tool()
 
 
@@ -320,12 +357,15 @@ def _message_sent_to_client(exception):
     return "Uncaught exception in exposed API method:"
 
 
+@each_trs_server
 @pytest.mark.parametrize("trs_error,reason", UNRESPONSIVE_SERVER_ERRORS)
-def test_skip_if_workflowhub_down_skips_unresponsive_server_reported_to_client(trs_error, reason):
-    @skip_if_workflowhub_down
+def test_skip_if_trs_server_down_skips_unresponsive_server_reported_to_client(
+    skip_if_server_down, trs_url, trs_error, reason
+):
+    @skip_if_server_down
     def import_workflow():
         try:
-            get_trs_proxy().server_from_url("https://workflowhub.eu").get_tool("138")
+            get_trs_proxy().server_from_url(trs_url).get_tool("138")
         except Exception as e:
             raise AssertionError(f"Errors shown on page: ['Error: {_message_sent_to_client(e)}']")
 
