@@ -726,6 +726,11 @@ datasets:
     # the history's name alone; the link's text also holds its tooltip
     history_name: '#g-table-cell-history_id-${index}-dataset-table .history-link-name'
     no_match: '#no-dataset-found'
+    row_select: '[data-test-id="g-table-row-${index}-dataset-table-select-label"]'
+    selected_row: '#g-table-row-${index}-dataset-table.g-table-row-selected'
+    bulk_delete_button: '#dataset-list-footer-bulk-delete-button'
+    # shown over the table while it reloads after a bulk action
+    loading_overlay: '#g-table-container-dataset-table .g-overlay'
 
 histories:
   selectors:

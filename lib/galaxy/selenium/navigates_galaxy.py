@@ -1856,6 +1856,17 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         """Filter the Datasets list by name."""
         self.components.datasets.search_input.wait_for_and_clear_and_send_keys(text)
 
+    def datasets_list_select_row(self, index: int):
+        """Tick row ``index`` of the Datasets list for its bulk actions."""
+        datasets = self.components.datasets
+        datasets.row_select(index=index).wait_for_and_click()
+        datasets.selected_row(index=index).wait_for_visible()
+
+    def datasets_list_delete_selected(self):
+        """Delete the Datasets list's selected rows with Delete Selected, confirming the dialog."""
+        self.components.datasets.bulk_delete_button.wait_for_and_click()
+        self.components.confirm_dialog.ok_button.wait_for_and_click()
+
     def navigate_to_saved_visualizations(self):
         self.home()
         visualizations = self.components.visualization

@@ -16,6 +16,11 @@ class TestDatasetsList(SeleniumTestCase):
         """Assert the Datasets list shows ``expected``, retrying while the table reloads."""
         assert self.datasets_list_rows() == expected
 
+    @retry_assertion_during_transitions
+    def _assert_row_names(self, expected: list[str]):
+        """Like ``_assert_rows``, by name alone."""
+        assert [row["name"] for row in self.datasets_list_rows()] == expected
+
     @selenium_test
     def test_datasets_list_spans_histories(self):
         for name in ("first", "second"):
@@ -39,3 +44,33 @@ class TestDatasetsList(SeleniumTestCase):
         self.datasets_list_search("matches nothing")
         self.components.datasets.no_match.wait_for_visible()
         self.components.datasets.table.wait_for_absent_or_hidden()
+
+    @selenium_test
+    def test_datasets_list_delete_selected(self):
+        history_id = self.dataset_populator.new_history(name="delete history")
+        kept, doomed = (
+            self.dataset_populator.new_dataset(history_id, content=f"{name}\n", name=f"{name}.txt", wait=True)
+            for name in ("kept", "doomed")
+        )
+
+        self.navigate_to_datasets_list()
+        datasets = self.components.datasets
+        # newest first
+        self._assert_row_names(["doomed.txt", "kept.txt"])
+
+        self.datasets_list_select_row(0)
+        self.screenshot("datasets_list_row_selected")
+        self.datasets_list_delete_selected()
+
+        datasets.cell(field="name", index=1).wait_for_absent()
+        self._assert_row_names(["kept.txt"])
+        # Nothing is left selected, so the bulk actions go away.
+        datasets.bulk_delete_button.wait_for_absent_or_hidden()
+        datasets.loading_overlay.wait_for_absent()
+        self.screenshot("datasets_list_row_deleted")
+
+        def is_deleted(dataset):
+            return self.dataset_populator.get_history_dataset_details(history_id, dataset_id=dataset["id"])["deleted"]
+
+        assert is_deleted(doomed)
+        assert not is_deleted(kept)
