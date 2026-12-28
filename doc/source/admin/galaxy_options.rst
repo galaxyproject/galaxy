@@ -1755,7 +1755,8 @@
     Verify the certificate of the SMTP server when the connection is
     encrypted (STARTTLS or smtp_ssl). Set this to false only if the
     certificate of your SMTP server cannot be verified, for instance
-    because it is self-signed.
+    because it is self-signed. The certificate of a server on
+    localhost is never verified.
 :Default: ``true``
 :Type: bool
 

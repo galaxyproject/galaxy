@@ -196,7 +196,8 @@ tool_shed:
   # Verify the certificate of the SMTP server when the connection is
   # encrypted (STARTTLS or smtp_ssl). Set this to false only if the
   # certificate of your SMTP server cannot be verified, for instance
-  # because it is self-signed.
+  # because it is self-signed. The certificate of a server on localhost
+  # is never verified.
   #smtp_verify_certificate: true
 
   # The URL linked by the "Support" link in the "Help" menu.

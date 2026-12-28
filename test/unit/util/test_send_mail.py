@@ -117,6 +117,13 @@ def test_certificate_verification_can_be_disabled(connections, smtp_ssl):
     assert len(connection.messages) == 1
 
 
+@pytest.mark.parametrize("smtp_server", ["localhost", "localhost:25", "127.0.0.1:587", "LOCALHOST"])
+def test_certificate_of_server_on_this_machine_not_verified(connections, smtp_server):
+    connection = _send(connections, smtp_server=smtp_server)
+    assert connection.context.verify_mode == ssl.CERT_NONE
+    assert len(connection.messages) == 1
+
+
 @pytest.mark.parametrize("smtp_ssl", [False, True])
 def test_credentials_sent_over_encrypted_connection(connections, smtp_ssl):
     connection = _send(connections, smtp_ssl=smtp_ssl, smtp_username="galaxy", smtp_password="secret")

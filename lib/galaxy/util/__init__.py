@@ -8,6 +8,7 @@ import codecs
 import collections
 import errno
 import importlib
+import ipaddress
 import itertools
 import json
 import os
@@ -1635,6 +1636,15 @@ def size_to_bytes(size):
         raise ValueError(f"Unknown multiplier '{multiple}' in '{size}'")
 
 
+def _is_loopback_host(host: str) -> bool:
+    if host.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host.strip("[]")).is_loopback
+    except ValueError:
+        return False
+
+
 def send_mail(frm, to, subject, body, config, html=None, reply_to=None):
     """
     Sends an email.
@@ -1697,15 +1707,16 @@ def send_mail(frm, to, subject, body, config, html=None, reply_to=None):
         msg.add_alternative(html, subtype="html")
 
     smtp_ssl = asbool(getattr(config, "smtp_ssl", False))
-    ssl_context = ssl.create_default_context()
-    if not asbool(getattr(config, "smtp_verify_certificate", True)):
-        ssl_context.check_hostname = False
-        ssl_context.verify_mode = ssl.CERT_NONE
     smtp_host, smtp_port = config.smtp_server, 0
     if smtp_host.count(":") == 1:
         # smtplib would split off the port as well, but then check the certificate against "host:port".
         smtp_host, port = smtp_host.split(":")
         smtp_port = int(port or 0)
+    ssl_context = ssl.create_default_context()
+    # A mail server on this machine usually has a self-signed certificate, and nothing can get in between.
+    if not asbool(getattr(config, "smtp_verify_certificate", True)) or _is_loopback_host(smtp_host):
+        ssl_context.check_hostname = False
+        ssl_context.verify_mode = ssl.CERT_NONE
     encrypted = smtp_ssl
     if smtp_ssl:
         s = smtplib.SMTP_SSL(smtp_host, smtp_port, context=ssl_context)
