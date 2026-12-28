@@ -19,6 +19,7 @@ from galaxy.tools.fetch.workbooks import (
     DEFAULT_WORKBOOK_TITLE,
     EXCEPTION_NO_URIS_FOUND,
     EXCEPTION_TOO_MANY_URI_COLUMNS,
+    FetchWorkbookType,
     generate,
     GenerateFetchWorkbookRequest,
     parse,
@@ -313,6 +314,39 @@ def test_parse_generated_workbook_with_added_columns_over_instructions():
         {"url": "https://example.org/a.fastq.gz", "list_identifiers": "a", "dbkey": "hg38", "name": "first"},
         {"url": "https://example.org/b.fastq.gz", "list_identifiers": "b", "dbkey": "mm10", "name": "second"},
     ]
+
+
+@pytest.mark.parametrize(
+    "workbook_type, added_titles",
+    [
+        ("collection", ["Genome", "Collection Name"]),
+        ("datasets", ["Genome", "List Identifier"]),
+        # Two identifying columns, over the labels and over the text beside them.
+        ("collection", ["Genome", "Collection Name", "Paired Identifier"]),
+        ("collection", ["Notes", "Collection Name"]),
+    ],
+)
+def test_parse_generated_workbook_with_added_identifying_columns_over_instructions(
+    workbook_type: FetchWorkbookType, added_titles: list[str]
+):
+    workbook = generate(GenerateFetchWorkbookRequest(type=workbook_type, collection_type="list"))
+    for column, title in enumerate(added_titles, start=3):
+        workbook.active.cell(row=1, column=column, value=title)
+    filled_in = ["x"] * len(added_titles)
+    _write_rows(workbook, [[f"https://example.org/{i}.fastq.gz", i, *filled_in] for i in "ab"], first_row=2)
+    assert workbook.active.cell(row=4, column=4).value == "> 1."
+    parsed = parse(ParseFetchWorkbook(content=_xlsx_base64(workbook)))
+    assert [row["url"] for row in parsed.rows] == ["https://example.org/a.fastq.gz", "https://example.org/b.fastq.gz"]
+
+
+def test_parse_rejects_row_with_identifier_but_no_uri_beside_instructions():
+    workbook = _generated_list_workbook([["https://example.org/a.fastq.gz", "a"], [], ["", "c"]])
+    workbook.active.cell(row=1, column=3, value="Genome")
+    workbook.active.cell(row=1, column=4, value="Collection Name")
+    assert workbook.active.cell(row=4, column=4).value == "> 1."
+    with pytest.raises(RequestParameterInvalidException) as exception_info:
+        parse(ParseFetchWorkbook(content=_xlsx_base64(workbook)))
+    assert str(exception_info.value).startswith('Row 4 has values but nothing in the "URI" column.')
 
 
 def test_parse_ignores_formatted_cell_far_below_the_data():

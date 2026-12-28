@@ -401,6 +401,13 @@ def add_instructions_to_sheet(worksheet: Worksheet, help_configuration: HelpConf
         current_row += 1
 
 
+def instruction_texts(help_configuration: HelpConfiguration) -> set[str]:
+    """Return the text of every cell ``add_instructions_to_sheet`` writes."""
+    worksheet = Workbook().active
+    add_instructions_to_sheet(worksheet, help_configuration)
+    return {value for row in worksheet.iter_rows(values_only=True) for value in row if value}
+
+
 def write_instructions_to_sheet(
     worksheet: Worksheet, instructions: list[str], start_row: int, help_label_index: int, help_width: int
 ) -> int:
@@ -440,12 +447,12 @@ def _is_empty_cell(row: tuple[Any, ...], column_index: int) -> bool:
     return value is None or (isinstance(value, str) and not value.strip())
 
 
-def _is_blank_row(row: tuple[Any, ...], sorted_column_indexes: list[int]) -> bool:
-    """Whether ``row`` holds nothing in any of the columns, looking no further than the row is long."""
+def _is_blank_row(row: tuple[Any, ...], sorted_column_indexes: list[int], ignored_texts: Collection[str]) -> bool:
+    """Whether ``row`` holds nothing but ``ignored_texts`` in the columns, looking no further than the row is long."""
     for column_index in sorted_column_indexes:
         if column_index >= len(row):
             break
-        if not _is_empty_cell(row, column_index):
+        if not _is_empty_cell(row, column_index) and row[column_index] not in ignored_texts:
             return False
     return True
 
@@ -457,16 +464,18 @@ def read_data_rows(
     identifying_column_indexes: Collection[int],
     required_column_index: int,
     required_column_title: str,
+    ignored_texts: Collection[str] = frozenset(),
 ) -> list[tuple[Any, ...]]:
     """Return the rows below the header row that hold data, as ``iter_numbered_rows`` gives them.
 
     A row with ``required_column_index`` filled in holds data. Of the other rows, only
     the cells in ``identifying_column_indexes`` decide whether one is blank. Callers
     leave out the columns users add for extra metadata, because the instructions a
-    generated workbook carries beside its own columns sit under them. A row with no
-    identifying cell filled in is blank and skipped wherever it is. A row with some
-    filled in is rejected rather than dropped, and all such rows are reported together
-    by their row number in the sheet.
+    generated workbook carries beside its own columns sit under them. An added column
+    can be an identifying one too, so a cell holding exactly one of ``ignored_texts``
+    counts as empty here. A row with no identifying cell filled in is blank and skipped
+    wherever it is. A row with some filled in is rejected rather than dropped, and all
+    such rows are reported together by their row number in the sheet.
     """
     rows: list[tuple[Any, ...]] = []
     incomplete_row_numbers: list[int] = []
@@ -476,7 +485,7 @@ def read_data_rows(
             continue
         if not _is_empty_cell(row, required_column_index):
             rows.append(row)
-        elif not _is_blank_row(row, sorted_identifying_column_indexes):
+        elif not _is_blank_row(row, sorted_identifying_column_indexes, ignored_texts):
             incomplete_row_numbers.append(row_number)
     if incomplete_row_numbers:
         raise RequestParameterInvalidException(_incomplete_rows_message(incomplete_row_numbers, required_column_title))

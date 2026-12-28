@@ -1,5 +1,7 @@
 from dataclasses import dataclass
+from functools import cache
 from typing import (
+    get_args,
     Literal,
 )
 
@@ -37,6 +39,7 @@ from galaxy.model.dataset_collections.workbook_util import (
     freeze_header_row,
     HasHelp,
     HelpConfiguration,
+    instruction_texts,
     load_workbook_from_base64,
     make_headers_bold,
     parse_format_messages,
@@ -131,22 +134,35 @@ def generate(request: GenerateFetchWorkbookRequest) -> Workbook:
     uri_data_validator = uri_data_validation("A")
     add_column_validation("A", uri_data_validator, worksheet)
 
-    columns_for_help = [HasHelp(c.title, c.help) for c in header_columns]
-    help_configuration = HelpConfiguration(
-        instructions=INSTRUCTIONS_BY_TYPE[request.type],
-        columns=columns_for_help,
-        text_width=50,
-        column_width=50,
-    )
     add_instructions_to_sheet(
         worksheet,
-        help_configuration,
+        _help_configuration(request),
     )
     extra_column_configuration = ExtraColumnsHelpConfiguration(
         EXTRA_COLUMN_INSTRUCTIONS, text_width=50, column_targets=COMMON_COLUMN_TARGETS
     )
     add_extra_column_help_as_new_sheet(workbook, extra_column_configuration)
     return workbook
+
+
+def _help_configuration(request: GenerateFetchWorkbookRequest) -> HelpConfiguration:
+    return HelpConfiguration(
+        instructions=INSTRUCTIONS_BY_TYPE[request.type],
+        columns=[HasHelp(c.title, c.help) for c in _request_to_columns(request)],
+        text_width=50,
+        column_width=50,
+    )
+
+
+@cache
+def _all_instruction_texts() -> frozenset[str]:
+    """The instruction cells of every kind of generated workbook."""
+    texts: set[str] = set()
+    for workbook_type in get_args(FetchWorkbookType):
+        for collection_type in get_args(FetchWorkbookCollectionType):
+            request = GenerateFetchWorkbookRequest(type=workbook_type, collection_type=collection_type)
+            texts |= instruction_texts(_help_configuration(request))
+    return frozenset(texts)
 
 
 ParsedRow = dict[str, str | None]
@@ -332,6 +348,7 @@ def _load_row_data(
         identifying_column_indexes=_identifying_column_indexes(column_headers, column_indexes),
         required_column_index=column_indexes[first_uri],
         required_column_title=column_headers[first_uri].title,
+        ignored_texts=_all_instruction_texts(),
     )
     for row in data_rows:
         parsed_row: ParsedRow = {}
