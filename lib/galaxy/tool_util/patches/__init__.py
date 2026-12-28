@@ -8,6 +8,7 @@ from .database import (
     BUILTIN,
     load_tool_patch_database,
     ToolPatchDatabase,
+    UnreadableToolPatchError,
 )
 from .keys import (
     key_from_ids,
@@ -41,5 +42,6 @@ __all__ = (
     "ToolPatchCollectionsSummary",
     "ToolPatchDatabase",
     "ToolPatchInfo",
+    "UnreadableToolPatchError",
     "UpstreamInfo",
 )
