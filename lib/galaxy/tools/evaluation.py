@@ -418,6 +418,12 @@ class ToolEvaluator:
         # Deferred inputs the tool consumes as URIs (``allow_uri_if_protocol``).
         uri_inputs: set[str] = set()
 
+        def keep_as_uri(input: DataToolParameter, prefixed_name: str, dataset_count: int = 1):
+            uri_inputs.add(prefixed_name)
+            if input.multiple:
+                # input_datasets also has the datasets of a multiple input as name1, name2, ...
+                uri_inputs.update(f"{prefixed_name}{i}" for i in range(1, dataset_count + 1))
+
         def find_deferred_collections(input, value, context, prefixed_name=None, **kwargs):
             if (
                 isinstance(value, (model.HistoryDatasetCollectionAssociation, model.DatasetCollectionElement))
@@ -431,7 +437,7 @@ class ToolEvaluator:
                     if self._should_materialize_deferred_input(input, value):
                         deferred_objects[prefixed_name] = value
                     else:
-                        uri_inputs.add(prefixed_name)
+                        keep_as_uri(input, prefixed_name)
                 elif isinstance(value, list):
                     # handle single list reduction as a collection input
                     if (
@@ -448,6 +454,8 @@ class ToolEvaluator:
                         if self._should_materialize_deferred_input(input, v):
                             deferred_objects[prefixed_name] = value
                             break
+                    else:
+                        keep_as_uri(input, prefixed_name, len(value))
 
         visit_input_values(self.tool.inputs, incoming, find_deferred_datasets)
         visit_input_values(self.tool.inputs, incoming, find_deferred_collections)
