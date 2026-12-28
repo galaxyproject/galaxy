@@ -6,10 +6,12 @@ import pytest
 import requests
 
 from galaxy.tool_util.verify.wait import wait_on
+from galaxy.util.hash_util import hmac_new
 from galaxy_test.driver import integration_util
 
 TOOL_ID = "test_data_source_async"
 DATA = "data from the data source\n"
+TOOL_SECRET = "a configured tool secret"
 
 
 @pytest.fixture(scope="session")
@@ -55,6 +57,13 @@ class TestDataSourceAsyncIntegration(integration_util.IntegrationTestCase):
         assert f"/async/{TOOL_ID}/{query.args['data_id']}/" in galaxy_url
         return galaxy_url
 
+    def _secret(self, key: str, session: requests.Session) -> str:
+        """The secret of the session's dataset, as the controller signs it with ``key``."""
+        dataset = self._dataset(session)
+        data_id = self._app.security.decode_id(dataset["id"])
+        history_id = self._app.security.decode_id(dataset["history_id"])
+        return hmac_new(key, f"{data_id}:{history_id}")
+
     def test_round_trip(self, httpserver):
         httpserver.expect_request("/data.txt").respond_with_data(DATA)
         session = requests.Session()
@@ -97,3 +106,30 @@ class TestDataSourceAsyncIntegration(integration_util.IntegrationTestCase):
                 callback = requests.get(callback_url, params={"STATUS": status, "URL": httpserver.url_for("/data.txt")})
                 assert callback.text == f"You do not have permission to alter data {data_id}."
                 assert self._dataset(session)["state"] == "running"
+
+    def test_callback_signed_with_an_empty_key_is_refused(self, httpserver):
+        session = requests.Session()
+        galaxy_url = self._submit_to_data_source(session, httpserver)
+        without_secret = galaxy_url.rsplit("/", 1)[0]
+        data_id = without_secret.split("/")[-1]
+
+        callback = requests.get(
+            f"{without_secret}/{self._secret('', session)}",
+            params={"STATUS": "query failed", "URL": httpserver.url_for("/data.txt")},
+        )
+        assert callback.text == f"You do not have permission to alter data {data_id}."
+        assert self._dataset(session)["state"] == "running"
+
+
+class TestDataSourceAsyncToolSecretIntegration(TestDataSourceAsyncIntegration):
+    """The same data source exchanges on an instance that sets ``tool_secret``."""
+
+    @classmethod
+    def handle_galaxy_config_kwds(cls, config):
+        super().handle_galaxy_config_kwds(config)
+        config["tool_secret"] = TOOL_SECRET
+
+    def test_secret_is_signed_with_tool_secret(self, httpserver):
+        session = requests.Session()
+        galaxy_url = self._submit_to_data_source(session, httpserver)
+        assert galaxy_url.rsplit("/", 1)[1] == self._secret(TOOL_SECRET, session)
