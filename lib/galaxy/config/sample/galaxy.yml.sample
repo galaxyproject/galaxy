@@ -2189,6 +2189,13 @@ galaxy:
 
   # Add an option to the library upload form which allows administrators
   # to upload a directory of files.
+  # Note that setting this option also exposes the directory to every
+  # user, not only administrators: its contents appear as the "Library
+  # Import Directory" remote file source (the ``gximport`` scheme), from
+  # which any user can browse the directory and import its files into
+  # their own histories. On a server that does not require login,
+  # anonymous sessions can do the same. Only point this at a directory
+  # whose entire contents are safe to make available to all users.
   #library_import_dir: null
 
   # Add an option to the library upload form which allows authorized
