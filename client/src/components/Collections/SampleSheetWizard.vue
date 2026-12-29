@@ -32,6 +32,7 @@ import { useHistoryStore } from "@/stores/historyStore";
 import { errorMessageAsString } from "@/utils/simple-error";
 
 import { attemptCreate, type CollectionCreatorComponent } from "./common/useCollectionCreator";
+import { rawToTable } from "./tables";
 import { useAutoPairing } from "./usePairing";
 import { checkPastedHeader, sampleSheetPasteHeader, tableToBase64Tsv } from "./wizard/pastedSampleSheet";
 import type { RulesSourceFrom } from "./wizard/types";
@@ -58,8 +59,16 @@ const { currentHistoryId } = storeToRefs(historyStore);
 
 const sourceIsBusy = ref<boolean>(false);
 const workbookCompleted = ref<boolean>(false);
-const { pasteData, tabularDatasetContents, uris, setRemoteFilesFolder, onFtp, setDatasetContents, setPasteTable } =
-    useFileSetSources(sourceIsBusy);
+const {
+    pasteData,
+    pasteText,
+    tabularDatasetContents,
+    uris,
+    setRemoteFilesFolder,
+    onFtp,
+    setDatasetContents,
+    setPasteTable,
+} = useFileSetSources(sourceIsBusy);
 
 interface Props {
     collectionType: SampleSheetCollectionType;
@@ -70,9 +79,10 @@ interface Props {
 }
 
 async function handleUploadFromWizard(workbookContents: string) {
-    workbookCompleted.value = true;
-    await handleWorkbook(workbookContents);
-    wizard.goTo("fill-grid");
+    if (await handleWorkbook(workbookContents)) {
+        workbookCompleted.value = true;
+        wizard.goTo("fill-grid");
+    }
 }
 
 const props = defineProps<Props>();
@@ -86,7 +96,9 @@ const sourceInstructions = computed(() => {
     return `Sample sheets can be initialized from a set or files, URIs, or existing collections of datasets.`;
 });
 
-async function handleWorkbook(base64Content: string) {
+/** Parses the workbook into the sheet - false, with the reason shown, when it could not be parsed. */
+async function handleWorkbook(base64Content: string): Promise<boolean> {
+    uploadErrorMessage.value = undefined;
     const { data, error } = await parseWorkbook(
         props.collectionType,
         props.extendedCollectionType.columnDefinitions,
@@ -102,12 +114,13 @@ async function handleWorkbook(base64Content: string) {
         } catch (error) {
             Toast.error(errorMessageAsString(error));
         }
+        return true;
     } else {
-        console.log(error);
+        uploadErrorMessage.value = "There was an error processing the file. " + errorMessageAsString(error);
+        return false;
     }
 }
 
-// TODO: import and use uploadErrorMessage
 const {
     browseFiles,
     dropZoneClasses,
@@ -117,6 +130,7 @@ const {
     HiddenWorkbookUploadInput,
     isDragging,
     onFileUpload,
+    uploadErrorMessage,
     uploadRef,
 } = useWorkbookDropHandling(handleUploadFromWizard);
 
@@ -140,6 +154,7 @@ const parsedWorkbook = ref<AnyParsedSampleSheetWorkbook | undefined>(undefined);
 
 function setSourceForm(newValue: RulesSourceFrom) {
     sourceFrom.value = newValue;
+    uploadErrorMessage.value = undefined;
     if (sourceFrom.value == "collection") {
         prefixColumnsType.value = "ModelObjects";
     } else {
@@ -342,14 +357,15 @@ const parsePastedWorkbook = useDebounceFn(async (request: number, table: string[
     }
 }, 300);
 
-watch(pasteData, (table) => {
+watch(pasteData, () => {
     pastedWorkbookRequest++;
     pastedWorkbook.value = undefined;
     pastedWorkbookError.value = undefined;
     const check = pastedHeaderCheck.value;
     parsingPastedWorkbook.value = check.hasHeader && !check.error;
     if (parsingPastedWorkbook.value) {
-        parsePastedWorkbook(pastedWorkbookRequest, table);
+        // Blank lines are kept so the row numbers in a parse error match the pasted text.
+        parsePastedWorkbook(pastedWorkbookRequest, rawToTable(pasteText.value, { keepBlankLines: true }));
     }
 });
 
@@ -493,6 +509,15 @@ async function download() {
 
 <template>
     <GenericWizard :use="wizard" :is-busy="wizardIsBusy" :submit-button-label="importButtonLabel" @submit="submit">
+        <GAlert
+            :show="!!uploadErrorMessage"
+            variant="danger"
+            class="my-2"
+            data-description="sample sheet workbook upload error"
+            dismissible
+            @dismissed="uploadErrorMessage = undefined">
+            {{ uploadErrorMessage }}
+        </GAlert>
         <div v-if="wizard.isCurrent('select-source')">
             <BCardGroup columns>
                 <SourceFromRemoteFiles

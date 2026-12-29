@@ -43,19 +43,18 @@ export function useTableSummary() {
     };
 }
 
-export function rawToTable(content: string): string[][] {
-    const hasNonWhitespaceChars = RegExp(/[^\s]/);
+/** Splits text into rows. `keepBlankLines` keeps blank lines below the first row, as rows without cells. */
+export function rawToTable(content: string, { keepBlankLines = false } = {}): string[][] {
+    const hasContent = (line: string) => line.trim().length > 0;
     // Have pasted data, data from a history dataset, or FTP list.
-    const lines = content.split(/[\n\r]/).filter((line) => line.length > 0 && hasNonWhitespaceChars.exec(line));
+    const allLines = content.split(/\r\n|\n|\r/);
+    const firstLine = allLines.find(hasContent);
+    if (firstLine === undefined) {
+        return [];
+    }
+    const lines = keepBlankLines ? allLines.slice(allLines.indexOf(firstLine)) : allLines.filter(hasContent);
     // Really poor tabular parser - we should get a library for this or expose options? I'm not
     // sure.
-    let hasTabs = false;
-    if (lines.length > 0) {
-        const firstLine = lines[0];
-        if (firstLine && firstLine.indexOf("\t") >= 0) {
-            hasTabs = true;
-        }
-    }
-    const regex = hasTabs ? /\t/ : /\s+/;
-    return lines.map((line) => line.split(regex));
+    const regex = firstLine.includes("\t") ? /\t/ : /\s+/;
+    return lines.map((line) => (hasContent(line) ? line.split(regex) : []));
 }

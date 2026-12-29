@@ -1,5 +1,7 @@
 from dataclasses import dataclass
+from functools import cache
 from typing import (
+    get_args,
     Literal,
 )
 
@@ -24,6 +26,7 @@ from galaxy.model.dataset_collections.rule_target_columns import (
 )
 from galaxy.model.dataset_collections.rule_target_models import (
     COMMON_COLUMN_TARGETS,
+    RuleBuilderMappingTargetKey,
 )
 from galaxy.model.dataset_collections.workbook_util import (
     add_column_validation,
@@ -36,9 +39,11 @@ from galaxy.model.dataset_collections.workbook_util import (
     freeze_header_row,
     HasHelp,
     HelpConfiguration,
+    instruction_texts,
     load_workbook_from_base64,
     make_headers_bold,
     parse_format_messages,
+    read_data_rows,
     ReadOnlyWorkbook,
     set_column_width,
     uri_data_validation,
@@ -129,22 +134,35 @@ def generate(request: GenerateFetchWorkbookRequest) -> Workbook:
     uri_data_validator = uri_data_validation("A")
     add_column_validation("A", uri_data_validator, worksheet)
 
-    columns_for_help = [HasHelp(c.title, c.help) for c in header_columns]
-    help_configuration = HelpConfiguration(
-        instructions=INSTRUCTIONS_BY_TYPE[request.type],
-        columns=columns_for_help,
-        text_width=50,
-        column_width=50,
-    )
     add_instructions_to_sheet(
         worksheet,
-        help_configuration,
+        _help_configuration(request),
     )
     extra_column_configuration = ExtraColumnsHelpConfiguration(
         EXTRA_COLUMN_INSTRUCTIONS, text_width=50, column_targets=COMMON_COLUMN_TARGETS
     )
     add_extra_column_help_as_new_sheet(workbook, extra_column_configuration)
     return workbook
+
+
+def _help_configuration(request: GenerateFetchWorkbookRequest) -> HelpConfiguration:
+    return HelpConfiguration(
+        instructions=INSTRUCTIONS_BY_TYPE[request.type],
+        columns=[HasHelp(c.title, c.help) for c in _request_to_columns(request)],
+        text_width=50,
+        column_width=50,
+    )
+
+
+@cache
+def _all_instruction_texts() -> frozenset[str]:
+    """The instruction cells of every kind of generated workbook."""
+    texts: set[str] = set()
+    for workbook_type in get_args(FetchWorkbookType):
+        for collection_type in get_args(FetchWorkbookCollectionType):
+            request = GenerateFetchWorkbookRequest(type=workbook_type, collection_type=collection_type)
+            texts |= instruction_texts(_help_configuration(request))
+    return frozenset(texts)
 
 
 ParsedRow = dict[str, str | None]
@@ -286,6 +304,31 @@ def _request_to_columns(request: GenerateFetchWorkbookRequest) -> list[HeaderCol
         return header_columns
 
 
+# The columns that say which dataset a row is, as opposed to metadata about it. Generated
+# workbooks hold only these, and their instructions can sit under metadata columns added later.
+IDENTIFYING_COLUMN_TYPES: set[RuleBuilderMappingTargetKey] = {
+    "url",
+    "url_deferred",
+    "ftp_path",
+    "list_identifiers",
+    "paired_identifier",
+    "paired_or_unpaired_identifier",
+    "collection_name",
+}
+
+
+def _identifying_column_indexes(column_headers: list[HeaderColumn], column_indexes: list[int]) -> list[int]:
+    identifying_column_types = set(IDENTIFYING_COLUMN_TYPES)
+    if not _is_fetch_workbook_for_collections(column_headers):
+        # Nothing but its name identifies a dataset outside of a collection, a collection element's name is metadata.
+        identifying_column_types.add("name")
+    return [
+        column_index
+        for column, column_index in zip(column_headers, column_indexes)
+        if column.type in identifying_column_types
+    ]
+
+
 def _load_row_data(
     workbook: ReadOnlyWorkbook, column_headers: list[HeaderColumn], column_indexes: list[int]
 ) -> ParsedRows:
@@ -293,22 +336,25 @@ def _load_row_data(
 
     ``column_indexes`` holds the sheet position of each entry of ``column_headers``,
     so columns with unrecognized titles are skipped instead of shifting the values
-    of the columns after them.
+    of the columns after them. Rows with no identifying column filled in are
+    skipped and a row with one but no first URI is rejected, see ``read_data_rows``.
     """
     rows: ParsedRows = []
 
-    columns_to_read = max(column_indexes) + 1
-    index_of_first_uri = column_indexes[_index_of_fist_uri_column(column_headers)]
-
-    for row_index, row in enumerate(workbook.iter_rows(columns_to_read)):
-        if row_index == 0:  # skip column headers
-            continue
-        if index_of_first_uri >= len(row) or not row[index_of_first_uri]:
-            break
+    first_uri = _index_of_fist_uri_column(column_headers)
+    data_rows = read_data_rows(
+        workbook,
+        max(column_indexes) + 1,
+        identifying_column_indexes=_identifying_column_indexes(column_headers, column_indexes),
+        required_column_index=column_indexes[first_uri],
+        required_column_title=column_headers[first_uri].title,
+        ignored_texts=_all_instruction_texts(),
+    )
+    for row in data_rows:
         parsed_row: ParsedRow = {}
         for column, column_index in zip(column_headers, column_indexes):
-            if column_index < len(row):
-                parsed_row[column.name] = row[column_index]
+            # A line of a text workbook can be shorter than the header, the cells it lacks are empty.
+            parsed_row[column.name] = row[column_index] if column_index < len(row) else None
         rows.append(parsed_row)
     return rows
 
