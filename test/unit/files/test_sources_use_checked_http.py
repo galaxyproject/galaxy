@@ -9,18 +9,22 @@ from pathlib import Path
 
 import galaxy.files.sources
 
-# The calls that send a request, or create a client that does, by the module they come from.
-REQUESTS_CALLS = {"delete", "get", "head", "options", "patch", "post", "put", "request", "session", "Session"}
-DIRECT_HTTP_CALLS = {
-    "requests": REQUESTS_CALLS,
-    "galaxy.util.requests": REQUESTS_CALLS,
+# The names that send a request, or create a client that does, by the module they come from.
+REQUEST_FUNCTIONS = {"delete", "get", "head", "options", "patch", "post", "put", "request"}
+REQUESTS_NAMES = REQUEST_FUNCTIONS | {"session", "Session"}
+DIRECT_HTTP_NAMES = {
+    "requests": REQUESTS_NAMES,
+    "requests.api": REQUESTS_NAMES,
+    "requests.sessions": REQUESTS_NAMES,
+    "galaxy.util.requests": REQUESTS_NAMES,
     "urllib.request": {"build_opener", "OpenerDirector", "urlopen", "urlretrieve"},
+    "urllib3": {"HTTPConnectionPool", "HTTPSConnectionPool", "PoolManager", "ProxyManager", "request"},
+    "http.client": {"HTTPConnection", "HTTPSConnection"},
     "aiohttp": {"ClientSession", "request"},
+    "httpx": REQUEST_FUNCTIONS | {"AsyncClient", "Client", "stream"},
 }
-# No call into these is expected in a plugin.
-DIRECT_HTTP_MODULES = ("httpx", "http.client")
 
-# plugin module -> call -> why the plugin may make it
+# plugin module -> name -> why the plugin may use it
 PERMITTED = {
     "http.py": {
         "urllib.request.build_opener": "the opener is built from the Validating handlers of galaxy.files.uris,"
@@ -56,30 +60,53 @@ def _dotted_name(node: ast.expr) -> str | None:
     return ".".join([node.id, *reversed(parts)])
 
 
-def _is_direct_http_call(call: str) -> bool:
-    module, _, name = call.rpartition(".")
-    if name in DIRECT_HTTP_CALLS.get(module, ()):
+class _DirectHttpNames(ast.NodeVisitor):
+    """Collect the uses of ``DIRECT_HTTP_NAMES``: calls, base classes and names passed on, but not type annotations."""
+
+    def __init__(self, imported: dict[str, str]) -> None:
+        self.imported = imported
+        self.found: set[str] = set()
+
+    def _record(self, node: ast.expr) -> bool:
+        name = _dotted_name(node)
+        if not name:
+            return False
+        first, _, rest = name.partition(".")
+        if first in self.imported:
+            used = f"{self.imported[first]}.{rest}" if rest else self.imported[first]
+            module, _, attribute = used.rpartition(".")
+            if attribute in DIRECT_HTTP_NAMES.get(module, ()):
+                self.found.add(used)
         return True
-    return any(call.startswith(f"{http_module}.") for http_module in DIRECT_HTTP_MODULES)
+
+    def visit_Name(self, node: ast.Name) -> None:
+        self._record(node)
+
+    def visit_Attribute(self, node: ast.Attribute) -> None:
+        if not self._record(node):
+            self.generic_visit(node)
+
+    def visit_arg(self, node: ast.arg) -> None:
+        pass
+
+    def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
+        if node.value:
+            self.visit(node.value)
+
+    def _visit_function(self, node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
+        for child in [*node.decorator_list, *node.args.defaults, *node.args.kw_defaults, *node.body]:
+            if child:
+                self.visit(child)
+
+    visit_FunctionDef = _visit_function
+    visit_AsyncFunctionDef = _visit_function
 
 
 def direct_http_calls(source: str) -> set[str]:
     tree = ast.parse(source)
-    imported = _imported_names(tree)
-    calls = set()
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
-        name = _dotted_name(node.func)
-        if not name:
-            continue
-        first, _, rest = name.partition(".")
-        if first not in imported:
-            continue
-        call = f"{imported[first]}.{rest}" if rest else imported[first]
-        if _is_direct_http_call(call):
-            calls.add(call)
-    return calls
+    visitor = _DirectHttpNames(_imported_names(tree))
+    visitor.visit(tree)
+    return visitor.found
 
 
 def test_direct_http_calls_are_found():
@@ -88,33 +115,46 @@ import urllib.request
 from urllib.request import urlopen as open_url
 
 import aiohttp
+import http.client
 import httpx
 import requests as r
+import urllib3
 from requests import Session as RequestsSession
+from requests.sessions import Session as SessionsSession
 
 from galaxy.util import requests
 
 
-def fetch(url, session: RequestsSession):
+class Client(SessionsSession):
+    pass
+
+
+def fetch(url, executor, session: RequestsSession, pool: urllib3.PoolManager) -> aiohttp.ClientSession:
     requests.get(url)
-    r.post(url)
     RequestsSession()
     urllib.request.urlopen(url)
     open_url(url)
     aiohttp.ClientSession()
     httpx.Client()
+    http.client.HTTPSConnection(url)
+    executor.submit(r.post, url)
     # These send nothing by themselves.
     aiohttp.ClientTimeout(total=1)
     urllib.request.Request(url)
+    httpx.Timeout(10)
+    http.client.responses.get(404)
     session.get(url)
+    checked: RequestsSession = session
 """
     assert direct_http_calls(source) == {
         "galaxy.util.requests.get",
-        "requests.post",
         "requests.Session",
         "urllib.request.urlopen",
         "aiohttp.ClientSession",
         "httpx.Client",
+        "http.client.HTTPSConnection",
+        "requests.post",
+        "requests.sessions.Session",
     }
 
 
