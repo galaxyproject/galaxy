@@ -467,6 +467,9 @@ history_panel:
     other_sources_over_quota:
       selector: 'other sources over quota message'
       type: data-description
+    archived_message:
+      selector: 'history archived message'
+      type: data-description
 
     annotation_icon: '.actions .history-annotate-btn'
     annotation_area: '.details .history-annotation'
@@ -777,6 +780,8 @@ histories:
       tags_toggle: '${_} .stateless-tags .toggle-button'
       tag: '${_} .stateless-tags .tag[data-option="${tag}"]'
       unarchive: '${_} [id^="g-card-action-restore-history-"]'
+      set_as_current: '${_} [id^="g-card-action-switch-history-"]'
+      current: '${_} [id^="g-card-action-current-history-"]'
   archive:
     selectors:
       archive_button: '.history-archive-wizard .archive-history-btn'

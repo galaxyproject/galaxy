@@ -56,6 +56,21 @@ class TestHistoryArchive(SeleniumTestCase):
         self.navigate_to_histories_page()
         assert archived_card.title.wait_for_text() == name
 
+    @selenium_test
+    def test_archived_history_set_as_current_shows_notice(self):
+        _, history_id = self._archive_non_current_history()
+        archived_card = self.components.histories.history_card.selector(history_id=history_id)
+        archived_message = self.components.history_panel.archived_message
+        self.navigate_to_archived_histories()
+        archived_message.assert_absent_or_hidden()
+        archived_card.set_as_current.wait_for_and_click()
+        archived_message.wait_for_visible()
+        archived_card.current.wait_for_visible()
+        self.screenshot("history_panel_archived_notice")
+        self.wait_for_current_history_id(history_id)
+        history = self.dataset_populator.get_history(history_id)
+        assert history["archived"], history
+
     def _archive_non_current_history(self) -> tuple[str, str]:
         """Create and archive a named history through the API, which leaves the current history as it is."""
         name = self._get_random_name(prefix="archive")
