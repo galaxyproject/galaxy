@@ -4675,6 +4675,7 @@ steps:
                 f"invocations/{summary.invocation_id}/metrics",
                 f"invocations/{summary.invocation_id}/jobs_summary",
                 f"invocations/{summary.invocation_id}/step_jobs_summary",
+                f"histories/{history_id}/jobs_summary?ids={summary.invocation_id}&types=WorkflowInvocation",
             ]
             for path in paths:
                 self._assert_status_code_is(self._get(path), 200)

@@ -2533,10 +2533,11 @@ export interface paths {
          * Return job state summary info for jobs, implicit groups jobs for collections or workflow invocations.
          * @description Return job state summary info for jobs, implicit groups jobs for collections or workflow invocations.
          *
-         *     **Warning**: We allow anyone to fetch job state information about any object they
-         *     can guess an encoded ID for - it isn't considered protected data. This keeps
-         *     polling IDs as part of state calculation for large histories and collections as
-         *     efficient as possible.
+         *     **Warning**: We allow anyone to fetch job state information about any job or
+         *     implicit collection jobs object they can guess an encoded ID for - it isn't
+         *     considered protected data. This keeps polling IDs as part of state calculation
+         *     for large histories and collections as efficient as possible. The caller must
+         *     be able to access each workflow invocation.
          */
         get: operations["index_jobs_summary_api_histories__history_id__jobs_summary_get"];
         put?: never;
