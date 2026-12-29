@@ -5,7 +5,8 @@ A file source that sends requests to an address taken from its configuration use
 written by a user. Each URL requested through them, redirect hops included, is checked against
 ``fetch_url_allowlist``, and their connections go only to addresses that were checked.
 
-Requests sent through an outbound proxy are checked by URL only: the proxy resolves the host.
+Requests sent through an outbound proxy are not covered: the proxy resolves the host. Galaxy has to be
+able to resolve the host of the server itself, also when a proxy is set.
 """
 
 import asyncio
@@ -21,6 +22,7 @@ import requests
 
 try:
     import aiohttp
+    from aiohttp import SocketFactoryType
     from aiohttp.abc import (
         AbstractResolver,
         ResolveResult,
@@ -122,26 +124,33 @@ class _CheckedResolver(AbstractResolver):
         pass
 
 
+def _checked_socket_factory(ip_allowlist: IpAllowlist) -> "SocketFactoryType":
+    def checked_socket(addr_info: Any) -> socket.socket:
+        family, type_, proto, _, address = addr_info
+        # aiohttp makes every connection with a socket from here, also the one to a host given as an IP
+        # address, which it does not pass to the resolver.
+        resolve_allowed_addresses(address[0], address[1], ip_allowlist)
+        return socket.socket(family=family, type=type_, proto=proto)
+
+    return checked_socket
+
+
 def checked_aiohttp_session(
     ip_allowlist: IpAllowlist, connection_limit: int = 100, **kwargs: Any
 ) -> "aiohttp.ClientSession":
     """Return an ``aiohttp`` session for the server of a file source; ``kwargs`` go to ``aiohttp.ClientSession``.
 
-    Create it inside a running event loop.
+    The check is made when a connection is set up, for the first request and for each redirect hop alike:
+    a host is resolved once, and the connection goes to one of the addresses that were checked. Create
+    the session inside a running event loop.
     """
     if aiohttp is None:
         raise ImportError("aiohttp is required for this file source")
-
-    async def check_url(request: "aiohttp.ClientRequest", handler: Any) -> "aiohttp.ClientResponse":
-        # aiohttp runs this for each request it sends, so for each redirect hop too. The resolver is not
-        # asked about a host that is an IP address, this check is what covers those.
-        await asyncio.get_running_loop().run_in_executor(None, validate_non_local, str(request.url), ip_allowlist)
-        return await handler(request)
-
     connector = aiohttp.TCPConnector(
         resolver=_CheckedResolver(ip_allowlist),
+        socket_factory=_checked_socket_factory(ip_allowlist),
         # Each connection is made to addresses resolved and checked for it.
         use_dns_cache=False,
         limit=connection_limit,
     )
-    return aiohttp.ClientSession(connector=connector, middlewares=(check_url,), **kwargs)
+    return aiohttp.ClientSession(connector=connector, **kwargs)

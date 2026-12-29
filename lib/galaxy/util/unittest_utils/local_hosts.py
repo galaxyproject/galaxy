@@ -66,16 +66,22 @@ def fake_dns(monkeypatch: pytest.MonkeyPatch) -> FakeDns:
 
 
 @pytest.fixture
-def public_address_served_locally(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Send connections to ``PUBLIC_ADDRESS`` to the loopback interface, where a local server stands in for a public one."""
+def public_address_served_locally(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Send connections to ``PUBLIC_ADDRESS`` to the loopback interface, where a local server stands in for a public one.
+
+    Returns the list of ports such connections were made to, which grows as they are made.
+    """
     real_connect = socket.socket.connect
+    ports: list[int] = []
 
     def connect(sock: socket.socket, address: Any) -> None:
         if isinstance(address, tuple) and address[0] == PUBLIC_ADDRESS:
+            ports.append(address[1])
             address = (LOCAL_ADDRESS, *address[1:])
         real_connect(sock, address)
 
     monkeypatch.setattr(socket.socket, "connect", connect)
+    return ports
 
 
 @dataclass

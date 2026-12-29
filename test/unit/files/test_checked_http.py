@@ -89,11 +89,36 @@ def test_refuses_redirect_to_private_address(
     assert [request.path for request in local_http_server.requests] == ["/start"]
 
 
+@pytest.mark.parametrize("get", [_get_with_requests, _get_with_urllib], ids=["requests", "urllib"])
 def test_connects_only_to_checked_address(get: Get, fake_dns: FakeDns, local_http_server: LocalServer):
     # The first lookup is the one of the check that precedes the request.
     fake_dns.set("changing.example", [PUBLIC_ADDRESS], [LOCAL_ADDRESS], [PUBLIC_ADDRESS])
     with pytest.raises(ConfigDoesNotAllowException):
         get(local_http_server.url("changing.example"), [])
+    assert not local_http_server.requests
+
+
+def test_aiohttp_session_connects_to_the_address_it_checked(
+    fake_dns: FakeDns, local_http_server: LocalServer, public_address_served_locally: list[int]
+):
+    # The session looks a host up once: it checks the answer and connects to it.
+    fake_dns.set("changing.example", [PUBLIC_ADDRESS], [LOCAL_ADDRESS])
+    assert _get_with_aiohttp(local_http_server.url("changing.example"), []) == LocalServer.BODY
+    assert public_address_served_locally == [local_http_server.port]
+
+
+def test_aiohttp_session_refuses_host_with_a_private_address_among_others(
+    fake_dns: FakeDns, local_http_server: LocalServer
+):
+    fake_dns.set("several.example", [LOCAL_ADDRESS, PUBLIC_ADDRESS])
+    with pytest.raises(ConfigDoesNotAllowException):
+        _get_with_aiohttp(local_http_server.url("several.example"), [])
+    assert not local_http_server.requests
+
+
+def test_aiohttp_session_checks_requests_that_set_their_own_middlewares(local_http_server: LocalServer):
+    with pytest.raises(ConfigDoesNotAllowException):
+        _get_with_aiohttp(local_http_server.url(), [], middlewares=())
     assert not local_http_server.requests
 
 

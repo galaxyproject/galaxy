@@ -120,14 +120,23 @@ def test_refuses_redirect_to_private_address(
 
 
 @pytest.mark.usefixtures("public_address_served_locally")
-@pytest.mark.parametrize("operation", [_list_entity_types, _download])
-def test_refuses_server_whose_address_changes(operation: Operation, fake_dns: FakeDns, local_http_server: LocalServer):
+def test_download_refuses_server_whose_address_changes(fake_dns: FakeDns, local_http_server: LocalServer):
     # The first lookup is the one of the check that precedes the request.
     fake_dns.set("changing.example", [PUBLIC_ADDRESS], [LOCAL_ADDRESS])
     _serve_experiment(local_http_server, "changing.example")
     with pytest.raises(ConfigDoesNotAllowException):
-        operation(*_file_sources(local_http_server, "changing.example"))
+        _download(*_file_sources(local_http_server, "changing.example"))
     assert not local_http_server.requests
+
+
+def test_listing_connects_to_the_address_it_checked(
+    fake_dns: FakeDns, local_http_server: LocalServer, public_address_served_locally: list[int]
+):
+    # A listing looks the host up once: it checks the answer and connects to it.
+    fake_dns.set("changing.example", [PUBLIC_ADDRESS], [LOCAL_ADDRESS])
+    _serve_experiment(local_http_server, "changing.example")
+    _list_entity_types(*_file_sources(local_http_server, "changing.example"))
+    assert public_address_served_locally == [local_http_server.port]
 
 
 def test_reaches_allowlisted_private_address(fake_dns: FakeDns, local_http_server: LocalServer):

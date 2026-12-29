@@ -329,6 +329,9 @@ class eLabFTWFilesSource(BaseFilesSource[eLabFTWFileSourceTemplateConfiguration,
         :type sort_by: Optional[str]
 
         :raises aiohttp.ClientError: When there is a connection error.
+        :raises ConfigDoesNotAllowException: When the server, or a server it redirects to, has an address that
+                                             ``fetch_url_allowlist`` does not permit.
+        :raises RequestParameterInvalidException: When the address of the server cannot be resolved.
         :raises ValidationError: If any HTTP response from the eLabFTW server is invalid.
         :raises DirectoryExpected: If the path refers to an attachment id.
         :raises InvalidPath: Path constraints described in the docstring of :class:`InvalidPath` are not satisfied.
@@ -714,6 +717,9 @@ class eLabFTWFilesSource(BaseFilesSource[eLabFTWFileSourceTemplateConfiguration,
         :rtype: str
 
         :raises requests.RequestException: When there is a connection error.
+        :raises ConfigDoesNotAllowException: When the server, or a server it redirects to, has an address that
+                                             ``fetch_url_allowlist`` does not permit.
+        :raises RequestParameterInvalidException: When the address of the server cannot be resolved.
         :raises ValidationError: If the HTTP response from the eLabFTW server is invalid.
         :raises InvalidPath: After splitting `target_path` into the URI of the experiment or resource that the file will
                              be attached to and the name it will be assigned, the former is validated normally, and thus
@@ -786,6 +792,9 @@ class eLabFTWFilesSource(BaseFilesSource[eLabFTWFileSourceTemplateConfiguration,
         :type native_path: str
 
         :raises requests.RequestException: When there is a connection error.
+        :raises ConfigDoesNotAllowException: When the server, or a server it redirects to, has an address that
+                                             ``fetch_url_allowlist`` does not permit.
+        :raises RequestParameterInvalidException: When the address of the server cannot be resolved.
         :raises ValidationError: If the HTTP response from the eLabFTW server is invalid.
         :raises AttachmentExpected: When referencing an entity type, an entity or the root rather than an attachment.
         """
