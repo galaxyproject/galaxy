@@ -64,8 +64,9 @@ class ASync(BaseUIController):
 
             if not data:
                 return f"Data {data_id} does not exist or has already been deleted"
-            # only the data source that was given the secret of this dataset may report on it
-            if not safe_str_cmp(
+            # only the data source that was given the secret of this dataset may report on it,
+            # and only through an asynchronous data source tool
+            if tool.tool_type != "data_source_async" or not safe_str_cmp(
                 hmac_new(trans.app.config.tool_secret, f"{data.id}:{data.history_id}"), data_secret or ""
             ):
                 return f"You do not have permission to alter data {data_id}."
@@ -159,6 +160,10 @@ class ASync(BaseUIController):
             #   {base_url}/async/{tool_id}/{data_id}/{data_secret}, and which
             #   when used by the remote server to send a data download link,
             #   will trigger the if branch above.
+            if tool.tool_type != "data_source_async":
+                # other tools have no remote site to submit to
+                trans.response.set_content_type("text/plain; charset=UTF-8")
+                return f"Tool with id {tool_id} not found"
             GALAXY_TYPE = None
             if params.data_type:
                 GALAXY_TYPE = params.data_type
