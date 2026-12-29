@@ -2,8 +2,10 @@ import ipaddress
 import logging
 import os
 import socket
+import sys
 import tempfile
 import urllib.request
+from functools import partial
 from typing import Optional
 from urllib.parse import (
     unquote,
@@ -11,6 +13,20 @@ from urllib.parse import (
 )
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.connection import (
+    HTTPConnection,
+    HTTPSConnection,
+)
+from urllib3.connectionpool import (
+    HTTPConnectionPool,
+    HTTPSConnectionPool,
+)
+from urllib3.exceptions import (
+    ConnectTimeoutError,
+    NewConnectionError,
+)
+from urllib3.util.connection import create_connection
 
 from galaxy.exceptions import (
     AdminRequiredException,
@@ -160,18 +176,27 @@ def validate_non_local(
 
     # safe to log out, no credentials/request path, just an IP + port
     log.debug("parsed url %s, port:  %s", parsed_url, port)
-    # Call getaddrinfo to resolve hostname into tuples containing IPs.
     try:
-        addrinfo = socket.getaddrinfo(parsed_url, port)
+        resolve_allowed_addresses(parsed_url, port, ip_allowlist)
     except socket.gaierror as e:
         log.debug("Could not resolve url '%s': '%s'", url, e)
         raise RequestParameterInvalidException(f"Could not verify url '{url}'.")
-    # Get the IP addresses that this entry resolves to (uniquely)
+    return url
+
+
+def resolve_allowed_addresses(host: str, port: int | None, ip_allowlist: list[IpAllowedListEntryT]) -> list[str]:
+    """Resolve ``host`` and return its addresses, or refuse if one of them is private and not in ``ip_allowlist``.
+
+    Connecting to a returned address, instead of to ``host``, rules out that a second lookup names another one.
+    """
+    # Call getaddrinfo to resolve hostname into tuples containing IPs.
+    addrinfo = socket.getaddrinfo(host, port)
+    # Get the IP addresses that this entry resolves to (uniquely, in the order to try them)
     # We drop:
     #   AF_* family: It will resolve to AF_INET or AF_INET6, getaddrinfo(3) doesn't even mention AF_UNIX,
     #   socktype: We don't care if a stream/dgram/raw protocol
     #   protocol: we don't care if it is tcp or udp.
-    addrinfo_results = {info[4][0] for info in addrinfo}
+    addrinfo_results = list(dict.fromkeys(str(info[4][0]) for info in addrinfo))
     # There may be multiple (e.g. IPv4 + IPv6 or DNS round robin). Any one of these
     # could resolve to a local addresses (and could be returned by chance),
     # therefore we must check them all.
@@ -198,7 +223,7 @@ def validate_non_local(
             else:
                 # Otherwise, we deny access.
                 raise ConfigDoesNotAllowException("Access to this address is not permitted by server configuration")
-    return url
+    return addrinfo_results
 
 
 class ValidatingRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -215,12 +240,99 @@ class ValidatingRedirectHandler(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+class _ValidatingConnection(HTTPConnection):
+    """A urllib3 connection to an address of its host that ``ip_allowlist`` permits."""
+
+    def __init__(self, *args, ip_allowlist: list[IpAllowedListEntryT], **kwargs):
+        super().__init__(*args, **kwargs)
+        self.ip_allowlist = ip_allowlist
+
+    def _new_conn(self) -> socket.socket:
+        # Replaces urllib3's own lookup of the host, so the addresses that are checked are the ones connected to.
+        try:
+            addresses = resolve_allowed_addresses(self._dns_host, self.port, self.ip_allowlist)
+        except (socket.gaierror, UnicodeError) as e:
+            raise NewConnectionError(self, f"Failed to resolve '{self.host}': {e}") from e
+        error = None
+        for address in addresses:
+            try:
+                sock = create_connection(
+                    (address, self.port),
+                    self.timeout,
+                    source_address=self.source_address,
+                    socket_options=self.socket_options,
+                )
+            except OSError as e:
+                error = e
+                continue
+            sys.audit("http.client.connect", self, self.host, self.port)
+            return sock
+        if isinstance(error, socket.timeout):
+            raise ConnectTimeoutError(
+                self, f"Connection to {self.host} timed out. (connect timeout={self.timeout})"
+            ) from error
+        raise NewConnectionError(self, f"Failed to establish a new connection: {error}") from error
+
+
+class _ValidatingHTTPSConnection(_ValidatingConnection, HTTPSConnection):
+    """TLS is set up by urllib3 as usual, so the certificate is verified for the host."""
+
+
+class _ValidatingConnectionPool(HTTPConnectionPool):
+    ConnectionCls = _ValidatingConnection
+
+
+class _ValidatingHTTPSConnectionPool(HTTPSConnectionPool):
+    ConnectionCls = _ValidatingHTTPSConnection
+
+
+class ValidatingAdapter(HTTPAdapter):
+    """A requests adapter that connects only to addresses ``ip_allowlist`` permits.
+
+    The host is resolved and checked when a connection is made, and the connection goes to one of
+    the checked addresses. Requests sent through an outbound proxy are not covered: the proxy
+    resolves the host.
+    """
+
+    __attrs__ = [*HTTPAdapter.__attrs__, "ip_allowlist"]
+
+    def __init__(self, ip_allowlist: list[IpAllowedListEntryT], **kwargs):
+        self.ip_allowlist = ip_allowlist
+        super().__init__(**kwargs)
+
+    def init_poolmanager(self, *args, **kwargs):
+        super().init_poolmanager(*args, **kwargs)
+        # Connections to proxies come from other pool managers.
+        self.poolmanager.pool_classes_by_scheme = {
+            "http": partial(_ValidatingConnectionPool, ip_allowlist=self.ip_allowlist),
+            "https": partial(_ValidatingHTTPSConnectionPool, ip_allowlist=self.ip_allowlist),
+        }
+
+
+class ValidatingFTPHandler(urllib.request.FTPHandler):
+    """A urllib FTP handler that connects only to addresses ``ip_allowlist`` permits."""
+
+    def __init__(self, ip_allowlist: list[IpAllowedListEntryT]):
+        self.ip_allowlist = ip_allowlist
+
+    def connect_ftp(self, user, passwd, host, port, dirs, timeout):
+        # urllib has resolved the host by now: ``host`` is the address it connects to.
+        resolve_allowed_addresses(host, port, self.ip_allowlist)
+        return super().connect_ftp(user, passwd, host, port, dirs, timeout)
+
+
 class ValidatingSession(requests.Session):
-    """A requests session that runs validate_non_local on each URL before sending it, redirect hops included."""
+    """A requests session that runs validate_non_local on each URL before sending it, redirect hops included.
+
+    Its connections go to checked addresses only, see :class:`ValidatingAdapter`.
+    """
 
     def __init__(self, ip_allowlist: list[IpAllowedListEntryT]):
         super().__init__()
         self.ip_allowlist = ip_allowlist
+        adapter = ValidatingAdapter(ip_allowlist)
+        self.mount("https://", adapter)
+        self.mount("http://", adapter)
 
     def send(self, request, **kwargs):
         assert request.url

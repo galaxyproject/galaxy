@@ -10,6 +10,7 @@ from galaxy.files.models import (
 )
 from galaxy.files.uris import (
     validate_non_local,
+    ValidatingFTPHandler,
     ValidatingRedirectHandler,
 )
 from galaxy.util import (
@@ -72,7 +73,9 @@ class HTTPFilesSource(BaseFilesSource[HTTPFileSourceTemplateConfiguration, HTTPF
         allowlist = self._allowlist or config.fetch_url_allowlist
         validate_non_local(source_path, allowlist, schemes=FETCH_SCHEMES)
         req = urllib.request.Request(source_path, headers=config.http_headers)
-        opener = urllib.request.build_opener(ValidatingRedirectHandler(allowlist, schemes=FETCH_SCHEMES))
+        opener = urllib.request.build_opener(
+            ValidatingRedirectHandler(allowlist, schemes=FETCH_SCHEMES), ValidatingFTPHandler(allowlist)
+        )
 
         with opener.open(req, timeout=DEFAULT_SOCKET_TIMEOUT) as page:
             # Verify url post-redirects is still allowlisted
