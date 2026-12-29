@@ -140,6 +140,8 @@ class ASync(BaseUIController):
                 trans.log_event(f"Async error -> {STATUS}")
                 data.state = data.blurb = "error"
                 data.info = f"Error -> {STATUS}"
+                # A dataset in the error state needs a size
+                data.set_size()
 
             trans.sa_session.commit()
 
