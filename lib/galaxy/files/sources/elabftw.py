@@ -80,6 +80,10 @@ from typing_extensions import (
 )
 
 from galaxy import exceptions as galaxy_exceptions
+from galaxy.files.checked_http import (
+    checked_aiohttp_session,
+    checked_session,
+)
 from galaxy.files.models import (
     AnyRemoteEntry,
     BaseFileSourceConfiguration,
@@ -93,7 +97,6 @@ from galaxy.files.sources import (
     PluginKind,
 )
 from galaxy.files.sources._defaults import DEFAULT_SCHEME
-from galaxy.util import requests
 from galaxy.util.config_templates import TemplateExpansion
 
 __all__ = ("eLabFTWFilesSource",)
@@ -211,19 +214,19 @@ class eLabFTWFilesSource(BaseFilesSource[eLabFTWFileSourceTemplateConfiguration,
 
     def _create_session(self, config: eLabFTWFileSourceConfiguration) -> RequestsSession:
         """
-        Create a Galaxy ``requests`` session.
+        Create a ``requests`` session that connects only to addresses permitted by ``fetch_url_allowlist``.
         """
-        return requests.Session(
-            headers=self._get_session_headers(config),  # type: ignore[call-arg]
-        )
+        session = checked_session(self._file_sources_config.fetch_url_allowlist)
+        session.headers.update(self._get_session_headers(config))
+        return session
 
     def _create_session_async(self, config: eLabFTWFileSourceConfiguration) -> aiohttp.ClientSession:
         """
-        Create an ``aiohttp`` session.
+        Create an ``aiohttp`` session that connects only to addresses permitted by ``fetch_url_allowlist``.
         """
-        connector = aiohttp.TCPConnector(limit=MAX_CONCURRENT_REQUESTS)
-        return aiohttp.ClientSession(
-            connector=connector,
+        return checked_aiohttp_session(
+            self._file_sources_config.fetch_url_allowlist,
+            connection_limit=MAX_CONCURRENT_REQUESTS,
             raise_for_status=True,
             headers=self._get_session_headers(config),
         )

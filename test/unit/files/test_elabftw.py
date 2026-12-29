@@ -1,0 +1,140 @@
+import ipaddress
+from typing import Callable
+
+import pytest
+
+from galaxy.exceptions import ConfigDoesNotAllowException
+from galaxy.files import ConfiguredFileSources
+from galaxy.files.models import FileSourcePluginsConfig
+from galaxy.util.unittest_utils.local_hosts import (
+    FakeDns,
+    LOCAL_ADDRESS,
+    LocalServer,
+    PUBLIC_ADDRESS,
+    Reply,
+)
+from ._util import (
+    configured_file_sources,
+    list_dir,
+    realize_to_temp_file,
+    write_from,
+)
+
+LOOPBACK_ALLOWED = FileSourcePluginsConfig(fetch_url_allowlist=[ipaddress.ip_address(LOCAL_ADDRESS)])
+
+Operation = Callable[[ConfiguredFileSources, str], object]
+
+
+def _file_sources(
+    server: LocalServer, host: str, file_sources_config: FileSourcePluginsConfig | None = None
+) -> tuple[ConfiguredFileSources, str]:
+    """Return file sources with an eLabFTW source for ``server`` at ``host``, and the root URI of that source."""
+    conf = {
+        "type": "elabftw",
+        "id": "test_elabftw",
+        "endpoint": server.url(host, path=""),
+        "api_key": "test-key",
+        "writable": True,
+    }
+    return configured_file_sources([conf], file_sources_config), f"elabftw://{host}:{server.port}"
+
+
+def _list_entity_types(file_sources: ConfiguredFileSources, root: str):
+    return list_dir(file_sources, root, recursive=False)
+
+
+def _list_experiments(file_sources: ConfiguredFileSources, root: str):
+    return list_dir(file_sources, f"{root}/experiments", recursive=False)
+
+
+def _list_attachments(file_sources: ConfiguredFileSources, root: str):
+    return list_dir(file_sources, f"{root}/experiments/1", recursive=False)
+
+
+def _list_recursively(file_sources: ConfiguredFileSources, root: str):
+    return list_dir(file_sources, root, recursive=True)
+
+
+def _download(file_sources: ConfiguredFileSources, root: str):
+    return realize_to_temp_file(file_sources, f"{root}/experiments/1/7")
+
+
+def _upload(file_sources: ConfiguredFileSources, root: str):
+    return write_from(file_sources, f"{root}/experiments/1/a.txt", "content")
+
+
+OPERATIONS = [_list_entity_types, _list_experiments, _list_attachments, _list_recursively, _download, _upload]
+
+
+def _serve_experiment(server: LocalServer, host: str) -> None:
+    """Make ``server`` answer like an eLabFTW instance at ``host`` with one experiment that has one attachment.
+
+    The experiment is left out of the list of experiments, so a recursive listing ends with the entity types.
+    """
+    attachment = {"id": 7, "real_name": "a.txt", "filesize": 10, "created_at": "2026-01-01 00:00:00"}
+    server.reply_json("/api/v2/info", {"elabftw_version": "5.0.0"})
+    server.reply_json("/api/v2/experiments", [])
+    server.reply_json("/api/v2/items", [])
+    server.reply_json("/api/v2/experiments/1", {"uploads": [attachment]})
+    server.replies["/api/v2/experiments/1/uploads"] = Reply(
+        201, b"", {"Location": server.url(host, "/api/v2/experiments/1/uploads/8")}
+    )
+
+
+@pytest.mark.parametrize("operation", OPERATIONS)
+@pytest.mark.parametrize("host", [LOCAL_ADDRESS, "internal.example"])
+def test_refuses_server_on_private_address(
+    operation: Operation, host: str, fake_dns: FakeDns, local_http_server: LocalServer
+):
+    fake_dns.set("internal.example", [LOCAL_ADDRESS])
+    _serve_experiment(local_http_server, host)
+    with pytest.raises(ConfigDoesNotAllowException):
+        operation(*_file_sources(local_http_server, host))
+    assert not local_http_server.requests
+
+
+@pytest.mark.usefixtures("public_address_served_locally")
+@pytest.mark.parametrize(
+    "operation, redirected_path",
+    [
+        (_list_entity_types, "/api/v2/info"),
+        (_list_experiments, "/api/v2/experiments"),
+        (_list_attachments, "/api/v2/experiments/1"),
+        (_list_recursively, "/api/v2/items"),
+        (_download, "/api/v2/experiments/1/uploads/7"),
+        (_upload, "/api/v2/experiments/1/uploads"),
+    ],
+)
+@pytest.mark.parametrize("private_host", [LOCAL_ADDRESS, "internal.example"])
+def test_refuses_redirect_to_private_address(
+    operation: Operation, redirected_path: str, private_host: str, fake_dns: FakeDns, local_http_server: LocalServer
+):
+    fake_dns.set("public.example", [PUBLIC_ADDRESS])
+    fake_dns.set("internal.example", [LOCAL_ADDRESS])
+    _serve_experiment(local_http_server, "public.example")
+    local_http_server.redirect(redirected_path, local_http_server.url(private_host))
+    with pytest.raises(ConfigDoesNotAllowException):
+        operation(*_file_sources(local_http_server, "public.example"))
+    assert local_http_server.requests_to("public.example")
+    assert not local_http_server.requests_to(private_host)
+
+
+@pytest.mark.usefixtures("public_address_served_locally")
+@pytest.mark.parametrize("operation", [_list_entity_types, _download])
+def test_refuses_server_whose_address_changes(operation: Operation, fake_dns: FakeDns, local_http_server: LocalServer):
+    # The first lookup is the one of the check that precedes the request.
+    fake_dns.set("changing.example", [PUBLIC_ADDRESS], [LOCAL_ADDRESS])
+    _serve_experiment(local_http_server, "changing.example")
+    with pytest.raises(ConfigDoesNotAllowException):
+        operation(*_file_sources(local_http_server, "changing.example"))
+    assert not local_http_server.requests
+
+
+def test_reaches_allowlisted_private_address(fake_dns: FakeDns, local_http_server: LocalServer):
+    fake_dns.set("internal.example", [LOCAL_ADDRESS])
+    _serve_experiment(local_http_server, "internal.example")
+    file_sources, root = _file_sources(local_http_server, "internal.example", LOOPBACK_ALLOWED)
+
+    assert [entry.name for entry in _list_entity_types(file_sources, root)] == ["Experiments", "Resources"]
+    assert _download(file_sources, root) == LocalServer.BODY.decode()
+    assert _upload(file_sources, root) == "/experiments/1/8"
