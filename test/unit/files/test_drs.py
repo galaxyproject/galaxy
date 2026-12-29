@@ -2,10 +2,18 @@ import io
 import ipaddress
 import json
 import os
+import time
+from datetime import (
+    datetime,
+    timedelta,
+    timezone,
+)
+from email.utils import format_datetime
 from typing import Any
 from unittest import mock
 
 import pytest
+import requests
 import responses
 
 from galaxy.exceptions import (
@@ -14,6 +22,8 @@ from galaxy.exceptions import (
 )
 from galaxy.files.sources.util import (
     fetch_drs_to_file,
+    MAX_RETRY_AFTER_SECONDS,
+    retry_and_get,
     RetryOptions,
 )
 from ._util import (
@@ -177,6 +187,57 @@ def test_drs_retry_after_202_keeps_headers(tmp_path):
         )
 
     assert [call.request.headers.get("Authorization") for call in responses.calls] == ["Bearer IBearTokens"] * 2
+
+
+def _waits_of_retry_and_get(monkeypatch: pytest.MonkeyPatch, retry_after: str, accepted_responses: int = 1) -> list:
+    """Get a URL answered ``accepted_responses`` times with 202 and ``retry_after``; return the waits in between."""
+    waits: list[float] = []
+    monkeypatch.setattr(time, "sleep", waits.append)
+    url = "https://drs.example.org/ga4gh/drs/v1/objects/1"
+    for _ in range(accepted_responses):
+        responses.get(url, status=202, headers={"Retry-After": retry_after})
+    responses.get(url, json=_public_object())
+    with requests.Session() as session:
+        assert retry_and_get(session, url, RetryOptions()).status_code == 200
+    return waits
+
+
+@responses.activate
+@pytest.mark.parametrize(
+    "retry_after, expected_wait",
+    [
+        ("0", 0),
+        ("1", 1),
+        ("2.5", 2.5),
+        (str(MAX_RETRY_AFTER_SECONDS), MAX_RETRY_AFTER_SECONDS),
+        ("3600", MAX_RETRY_AFTER_SECONDS),
+        ("1e308", MAX_RETRY_AFTER_SECONDS),
+        ("inf", MAX_RETRY_AFTER_SECONDS),
+        ("nan", MAX_RETRY_AFTER_SECONDS),
+        ("-1", MAX_RETRY_AFTER_SECONDS),
+        ("soon", MAX_RETRY_AFTER_SECONDS),
+        ("", MAX_RETRY_AFTER_SECONDS),
+        ("Fri, 31 Dec 9999 23:59:59 GMT", MAX_RETRY_AFTER_SECONDS),
+        ("Wed, 21 Oct 2015 07:28:00 GMT", 0),
+        ("Wed, 21 Oct 2015 07:28:00 -0000", 0),
+    ],
+)
+def test_drs_retry_after_wait_is_limited(monkeypatch: pytest.MonkeyPatch, retry_after: str, expected_wait: float):
+    assert _waits_of_retry_and_get(monkeypatch, retry_after) == [expected_wait]
+
+
+@responses.activate
+def test_drs_retry_after_accepts_http_date(monkeypatch: pytest.MonkeyPatch):
+    retry_at = datetime.now(timezone.utc) + timedelta(seconds=10)
+    (wait,) = _waits_of_retry_and_get(monkeypatch, format_datetime(retry_at, usegmt=True))
+    assert 5 < wait <= 10
+
+
+@responses.activate
+def test_drs_retry_after_waits_are_limited_in_total(monkeypatch: pytest.MonkeyPatch):
+    retry_times = RetryOptions.retry_times
+    waits = _waits_of_retry_and_get(monkeypatch, "86400", accepted_responses=retry_times)
+    assert waits == [MAX_RETRY_AFTER_SECONDS] * retry_times
 
 
 @responses.activate

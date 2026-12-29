@@ -1,4 +1,10 @@
+import math
 import time
+from datetime import (
+    datetime,
+    timezone,
+)
+from email.utils import parsedate_to_datetime
 from typing import Optional
 
 from requests import Session as RequestsSession
@@ -39,6 +45,33 @@ class RetryOptions:
     override_retry_after: Optional[float] = None
 
 
+# The longest wait before a DRS request is repeated, whatever the server asks for.
+MAX_RETRY_AFTER_SECONDS = 30.0
+
+
+def _retry_after_seconds(retry_after: str) -> float:
+    """Return the wait a Retry-After header asks for, between 0 and ``MAX_RETRY_AFTER_SECONDS``.
+
+    The header holds a number of seconds or an HTTP date. Anything else gives the longest wait.
+    """
+    try:
+        seconds = float(retry_after)
+        if math.isnan(seconds) or seconds < 0:
+            return MAX_RETRY_AFTER_SECONDS
+    except ValueError:
+        try:
+            retry_at = parsedate_to_datetime(retry_after)
+        except (TypeError, ValueError):
+            return MAX_RETRY_AFTER_SECONDS
+        if retry_at.tzinfo is None:
+            retry_at = retry_at.replace(tzinfo=timezone.utc)
+        try:
+            seconds = (retry_at - datetime.now(timezone.utc)).total_seconds()
+        except OverflowError:
+            return MAX_RETRY_AFTER_SECONDS
+    return min(max(seconds, 0.0), MAX_RETRY_AFTER_SECONDS)
+
+
 def retry_and_get(
     session: RequestsSession, get_url: str, retry_options: RetryOptions, headers: Optional[dict] = None
 ) -> requests.Response:
@@ -49,7 +82,7 @@ def retry_and_get(
             raise Exception("Timeout waiting on DRS URI response")
         if "Retry-After" not in response.headers:
             raise ValueError("Remote DRS URI response invalid (Retry-After must be specified for 202 statuses)")
-        retry_after = retry_options.override_retry_after or float(response.headers["Retry-After"])
+        retry_after = retry_options.override_retry_after or _retry_after_seconds(response.headers["Retry-After"])
         time.sleep(retry_after)
         retry_options.retry_times -= 1
         return retry_and_get(session, get_url, retry_options, headers=headers)
