@@ -301,8 +301,8 @@ class ColumnDefinition:
 
 
 def galaxy_url(base: str, path: str = "") -> str:
-    """``path`` under the Galaxy at ``base``, keeping a path prefix such as ``/galaxy`` with or without its ``/``."""
-    return urljoin(base.rstrip("/") + "/", path) if path else base
+    """``path``, with or without a leading ``/``, under the Galaxy at ``base``, keeping a prefix such as ``/galaxy``."""
+    return urljoin(base.rstrip("/") + "/", path.lstrip("/")) if path else base
 
 
 class NavigatesGalaxy(HasDriverProxy[WaitType]):

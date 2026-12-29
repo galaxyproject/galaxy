@@ -56,3 +56,9 @@ def test_build_url_keeps_a_galaxy_path_prefix(monkeypatch, base):
     assert context.build_url("api/users/current") == "https://example.org/galaxy/api/users/current"
     assert context.build_url("api/users/current", for_selenium=False) == "https://example.org/galaxy/api/users/current"
     assert context.build_url("") == base
+
+
+def test_build_url_with_a_leading_slash_keeps_the_prefix(monkeypatch):
+    context = context_without_browser(monkeypatch, local_galaxy_url="https://example.org/galaxy")
+    assert context.build_url("/workflows/list") == "https://example.org/galaxy/workflows/list"
+    assert context.build_url("/") == "https://example.org/galaxy/"
