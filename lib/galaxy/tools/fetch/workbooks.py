@@ -345,7 +345,7 @@ def _identifying_column_indexes(column_headers: list[HeaderColumn], column_index
 
 def _load_row_data(
     workbook: ReadOnlyWorkbook, column_headers: list[HeaderColumn], column_indexes: list[int]
-) -> ParsedRows:
+) -> list[dict[str, Any]]:
     """Read each recognized column from its own position in the sheet.
 
     ``column_indexes`` holds the sheet position of each entry of ``column_headers``,
@@ -353,7 +353,7 @@ def _load_row_data(
     of the columns after them. Rows with no identifying column filled in are
     skipped and a row with one but no first URI is rejected, see ``read_data_rows``.
     """
-    rows: ParsedRows = []
+    rows: list[dict[str, Any]] = []
 
     first_uri = _index_of_fist_uri_column(column_headers)
     data_rows = read_data_rows(
@@ -365,7 +365,7 @@ def _load_row_data(
         ignored_texts=_all_instruction_texts(),
     )
     for row in data_rows:
-        parsed_row: ParsedRow = {}
+        parsed_row: dict[str, Any] = {}
         for column, column_index in zip(column_headers, column_indexes):
             # A line of a text workbook can be shorter than the header, the cells it lacks are empty.
             parsed_row[column.name] = row[column_index] if column_index < len(row) else None
