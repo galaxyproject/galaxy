@@ -307,25 +307,23 @@ class JobManager:
     def get_owned_job(self, trans: ProvidesUserContext, decoded_job_id) -> Job:
         """Return the job if the current user (or anonymous session) started it, or is an admin."""
         job = self.get_accessible_job(trans, decoded_job_id)
-        belongs_to_user = False
-        if trans.user:
-            belongs_to_user = job.user_id == trans.user.id
-        elif trans.galaxy_session:
-            belongs_to_user = job.session_id == trans.galaxy_session.id
-        if not trans.user_is_admin and not belongs_to_user:
+        if not trans.user_is_admin and not self._is_job_owner(trans, job):
             raise ItemOwnershipException("Job is not owned by the current user.")
         return job
+
+    def _is_job_owner(self, trans: ProvidesUserContext, job: Job) -> bool:
+        """Whether the current user, or the current anonymous session, started the job."""
+        if trans.user:
+            return job.user_id == trans.user.id
+        if trans.galaxy_session:
+            return job.session_id == trans.galaxy_session.id
+        return False
 
     def get_accessible_job(self, trans: ProvidesUserContext, decoded_job_id) -> Job:
         job = trans.sa_session.get(Job, decoded_job_id)
         if job is None:
             raise ObjectNotFound()
-        belongs_to_user = False
-        if trans.user:
-            belongs_to_user = job.user_id == trans.user.id
-        elif trans.galaxy_session:
-            belongs_to_user = job.session_id == trans.galaxy_session.id
-        if not trans.user_is_admin and not belongs_to_user:
+        if not trans.user_is_admin and not self._is_job_owner(trans, job):
             # Check access granted via output datasets.
             if not job.output_datasets:
                 raise ItemAccessibilityException("Job has no output datasets.")
