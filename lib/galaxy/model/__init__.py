@@ -1303,9 +1303,13 @@ FROM new LEFT JOIN user_quota_source_usage AS old ON new.user_id = old.user_id A
 """
                 else:
                     # Lock the user row before the label row, in the same order as a recalculation and as an
-                    # adjustment of the default source in the same transaction, so they can't deadlock
+                    # adjustment of the default source in the same transaction, so they can't deadlock.
+                    # FOR NO KEY UPDATE is the lock that updating disk_usage takes. Unlike FOR UPDATE it doesn't
+                    # wait for the FOR KEY SHARE locks of foreign key checks, which transactions of the user's
+                    # other jobs hold: two of them asking for FOR UPDATE would wait for each other.
                     sa_session.execute(
-                        text("SELECT id FROM galaxy_user WHERE id = :user_id FOR UPDATE"), {"user_id": self.id}
+                        text("SELECT id FROM galaxy_user WHERE id = :user_id FOR NO KEY UPDATE"),
+                        {"user_id": self.id},
                     )
                     sql = """
 INSERT INTO user_quota_source_usage(user_id, disk_usage, quota_source_label)

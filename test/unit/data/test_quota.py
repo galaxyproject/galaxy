@@ -1,8 +1,10 @@
+import threading
 import uuid
 from decimal import Decimal
 from typing import cast
 
 from sqlalchemy import update
+from sqlalchemy.orm import Session
 
 from galaxy import model
 from galaxy.model.unittest_utils.utils import random_email
@@ -571,6 +573,62 @@ class TestCalculateUsagePostgres(TestCalculateUsage):
     @classmethod
     def _db_uri(cls):
         return create_postgres_test_database()
+
+
+@skip_if_not_postgres_base
+class TestConcurrentUsageAdjustmentsPostgres(BaseModelTestCase):
+    """Jobs of the same user that finish at the same time, each charging the user for its outputs."""
+
+    @classmethod
+    def _db_uri(cls):
+        return create_postgres_test_database()
+
+    def test_labeled_adjustments_do_not_deadlock_on_foreign_key_locks(self):
+        user = model.User(email=random_email(), password="password")
+        history = model.History(name="History of concurrent jobs", user=user)
+        jobs = [model.Job(), model.Job()]
+        for job in jobs:
+            job.user = user
+            job.history = history
+        self.persist(user, history, *jobs)
+        user_id = user.id
+        errors: list[Exception] = []
+
+        def charge(session: Session) -> None:
+            try:
+                job_user = session.get(model.User, user_id)
+                assert job_user
+                job_user.adjust_total_disk_usage(10, "alt_source")
+                session.commit()
+            except Exception as e:
+                errors.append(e)
+
+        # Configured like the sessions of the job handlers, see galaxy.model.base
+        sessions = [Session(self.model.engine, autoflush=False) for _ in jobs]
+        try:
+            for session, job in zip(sessions, jobs):
+                running_job = session.get(model.Job, job.id)
+                assert running_job
+                # PostgreSQL checks the foreign keys of a row that the same transaction has already written, even
+                # if they don't change, so the second update takes a FOR KEY SHARE lock on the row of the job's user.
+                running_job.set_state(model.Job.states.RUNNING)
+                session.flush()
+                running_job.exit_code = 0
+                session.flush()
+            threads = [threading.Thread(target=charge, args=(session,), daemon=True) for session in sessions]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(30)
+            assert not any(thread.is_alive() for thread in threads)
+        finally:
+            for session in sessions:
+                session.close()
+        assert not errors, errors
+        self.model.session.refresh(user)
+        assert [(usage.quota_source_label, usage.disk_usage) for usage in user.quota_source_usages] == [
+            ("alt_source", Decimal(20))
+        ]
 
 
 class TestQuota(BaseModelTestCase):
