@@ -99,10 +99,10 @@ class RootController(controller.JSAppLauncher, UsesAnnotations):
         Returns a file in a format that can successfully be displayed in display_app;
         if the file could not be returned, returns a message as a string.
         """
-        # TODO: unencoded id
-        authz_method = kwd.get("authz_method", "rbac")
         # Error messages are plain text, a served dataset sets its own content type below.
         trans.response.set_content_type("text/plain")
+        # TODO: unencoded id
+        authz_method = kwd.get("authz_method", "rbac")
         if data := trans.sa_session.query(HistoryDatasetAssociation).get(id):
             if authz_method == "rbac" and trans.app.security_agent.can_access_dataset(
                 trans.get_current_user_roles(), data.dataset
