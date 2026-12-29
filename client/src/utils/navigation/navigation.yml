@@ -223,6 +223,21 @@ citations:
     bibtex_tab: '[data-description="citations bibtex tab"]'
     reference: '${_} .formatted-reference'
 
+dataset_error:
+  selectors:
+    tab: '.dataset-error-tab > a.nav-link'
+    tool_id: '#dataset-error-tool-id'
+    job_messages: '#dataset-error-job-messages'
+    tool_stderr: '#dataset-error-tool-stderr'
+
+# Issue Report form on the dataset error page and invocation feedback
+email_report:
+  selectors:
+    _: '#email-report-form'
+    message: '#email-report-message'
+    submit: '#email-report-submit'
+    result: '.email-report-result'
+
 object_store_details:
   selectors:
     _: '[aria-labelledby="dataset-details-heading"]'
@@ -342,6 +357,9 @@ history_panel:
       # Action buttons...
       download_button: '${_} .download-btn'
       info_button: '${_} .info-btn'
+      copy_link_button: '${_} .copy-link-btn'
+      # The bug icon on an error dataset
+      error_button: '${_} .error-btn'
       highlight_button: '${_} .highlight-btn'
       alltags: '${_} .stateless-tags .tag'
       tag_area_button: '${_} .stateless-tags .toggle-button'
@@ -537,6 +555,10 @@ edit_dataset_attributes:
     save_button: '#dataset-attributes-default-save'
     auto_detect_metadata_button: '#dataset-attributes-autodetect-metadata'
     auto_detect_datatype_button: '#dataset-attributes-autodetect-datatype'
+    datatype_save_button: '#dataset-attributes-datatype-save'
+    conversion_dropdown: '#target_type-container .multiselect'
+    conversion_option: '#target_type-container .multiselect__option [data-option-value="${datatype}"]'
+    convert_button: '#dataset-attributes-convert'
     alert: '.dataset-attributes-alert'
 
   dbkey_dropdown_results:
@@ -704,6 +726,23 @@ data_landing:
     cell_input: '[data-description="fetch grid"] [aria-rowindex="${row_index}"] [col-id="${column_identifier}"] input'
     execute: 'button#execute'
     success: '[data-description="fetch landing success"]'
+
+datasets:
+  selectors:
+    activity: '#activity-datasets'
+    table: '#g-table-dataset-table'
+    search_input: '.dataset-list-header [data-description="filter text input"]'
+    rows: '#g-table-dataset-table tbody tr[id^="g-table-row-"]'
+    cell: '#g-table-cell-${field}-${index}-dataset-table'
+    # the history's name alone; the link's text also holds its tooltip
+    history_name: '#g-table-cell-history_id-${index}-dataset-table .history-link-name'
+    no_match: '#no-dataset-found'
+    row_select: '[data-test-id="g-table-row-${index}-dataset-table-select-label"]'
+    selected_row: '#g-table-row-${index}-dataset-table.g-table-row-selected'
+    bulk_delete_button: '#dataset-list-footer-bulk-delete-button'
+    # shown over the table while it reloads after a bulk action
+    loading_overlay: '#g-table-container-dataset-table .g-overlay'
+    bulk_copy_button: '#dataset-list-footer-bulk-copy-button'
 
 histories:
   selectors:
@@ -2168,6 +2207,8 @@ job_details:
       type: xpath
       selector: '//td[@id="galaxy-tool-id"][text()[normalize-space(.) = "${tool_id}"]]'
     tool_exit_code: '#exit-code'
+    tool_stdout: '#stdout pre'
+    tool_stderr: '#stderr pre'
 
 galaxyai:
   selectors:
