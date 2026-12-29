@@ -4,7 +4,10 @@ User Manager testing.
 Executable directly using: python -m test.unit.managers.test_UserManager
 """
 
-from datetime import datetime
+from datetime import (
+    datetime,
+    timedelta,
+)
 from unittest.mock import patch
 
 import pytest
@@ -22,6 +25,7 @@ from galaxy.managers import (
     histories,
     users,
 )
+from galaxy.model.orm.now import now
 from galaxy.security.passwords import check_password
 from .base import BaseTestCase
 
@@ -256,19 +260,26 @@ class TestUserManager(BaseTestCase):
         assert message == "Invalid or expired password reset token, please request a new one."
         assert check_password(changed_password, user.password)
 
-    def test_requesting_a_token_expires_the_earlier_ones(self):
+    def test_requesting_a_token_again_returns_the_live_one(self):
         user = self.user_manager.create(**user2_data)
         _, first = self.user_manager.get_reset_token(self.trans, user.email)
         _, second = self.user_manager.get_reset_token(self.trans, user.email)
+        assert second.token == first.token
 
-        _, message = self.user_manager.change_password(
+        redeemed, _ = self.user_manager.change_password(
             self.trans, token=first.token, password=changed_password, confirm=changed_password
         )
-        assert message == "Invalid or expired password reset token, please request a new one."
-        redeemed, _ = self.user_manager.change_password(
-            self.trans, token=second.token, password=changed_password, confirm=changed_password
-        )
         assert redeemed is user
+
+    def test_requesting_a_token_after_expiry_issues_a_new_one(self):
+        user = self.user_manager.create(**user2_data)
+        _, first = self.user_manager.get_reset_token(self.trans, user.email)
+        first.expiration_time = now() - timedelta(minutes=1)
+        self.trans.sa_session.commit()
+
+        _, second = self.user_manager.get_reset_token(self.trans, user.email)
+        assert second.token != first.token
+        assert second.expiration_time > now()
 
     def test_redeeming_a_token_expires_the_others(self):
         user = self.user_manager.create(**user2_data)

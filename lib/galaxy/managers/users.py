@@ -626,11 +626,20 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
         if not reset_user:
             reset_user = self._get_user_by_email_case_insensitive(trans.sa_session, email)
         if reset_user and not reset_user.deleted:
-            # Only the most recent link works, so repeated requests cannot pile up live tokens.
-            self.expire_reset_tokens(trans, reset_user)
-            prt = self.app.model.PasswordResetToken(reset_user)
-            trans.sa_session.add(prt)
-            trans.sa_session.commit()
+            # A repeated request gets the live link again: requests cannot pile up live tokens,
+            # and a request by someone else leaves a link that was already sent working.
+            PasswordResetToken = self.app.model.PasswordResetToken
+            stmt = (
+                select(PasswordResetToken)
+                .where(PasswordResetToken.user_id == reset_user.id, PasswordResetToken.expiration_time > now())
+                .order_by(PasswordResetToken.expiration_time.desc())
+                .limit(1)
+            )
+            prt = trans.sa_session.scalars(stmt).first()
+            if prt is None:
+                prt = PasswordResetToken(reset_user)
+                trans.sa_session.add(prt)
+                trans.sa_session.commit()
             return reset_user, prt
         return None, None
 
