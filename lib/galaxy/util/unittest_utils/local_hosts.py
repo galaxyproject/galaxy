@@ -88,11 +88,20 @@ class LocalServer:
             protocol_version = "HTTP/1.1"
 
             def do_GET(self) -> None:
+                self._send_headers()
+                self.wfile.write(LocalServer.BODY)
+
+            def do_HEAD(self) -> None:
+                self._send_headers()
+
+            def _send_headers(self) -> None:
                 received.append(ReceivedRequest(path=self.path, host=self.headers.get("Host")))
                 self.send_response(200)
                 self.send_header("Content-Length", str(len(LocalServer.BODY)))
+                if self.headers.get("Connection", "").lower() == "close":
+                    # confirms that it closes the connection, like most servers
+                    self.send_header("Connection", "close")
                 self.end_headers()
-                self.wfile.write(LocalServer.BODY)
 
             def log_message(self, format: str, *args: Any) -> None:
                 pass

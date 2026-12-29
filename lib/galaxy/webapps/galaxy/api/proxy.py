@@ -161,7 +161,7 @@ class FastAPIProxy:
                 # For HEAD requests, return immediately and cleanup in finally block
                 return Response(
                     status_code=response.status_code,
-                    headers=response.headers,
+                    headers=self._drop_connection_headers(response.headers),
                 )
 
         except httpx.InvalidURL as e:
@@ -238,6 +238,10 @@ class FastAPIProxy:
         except ValueError:
             raise RequestParameterInvalidException("Invalid Range header format")
         return f"bytes={start}-{end}" if end else f"bytes={start}-"
+
+    def _drop_connection_headers(self, headers: httpx.Headers) -> dict[str, str]:
+        """Drop the headers that describe the connection to the upstream server, which is not the one to the client."""
+        return {key: value for key, value in headers.items() if key.lower() not in ("connection", "keep-alive")}
 
     def _filter_response_headers(self, headers: httpx.Headers) -> dict[str, str]:
         """

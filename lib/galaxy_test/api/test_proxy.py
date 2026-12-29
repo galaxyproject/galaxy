@@ -220,6 +220,14 @@ class TestProxyApi(ApiTestCase):
         self._assert_status_code_is(response, 403)
         assert not local_http_server.requests
 
+    @pytest.mark.parametrize("method", ["GET", "HEAD"])
+    def test_proxy_drops_connection_header_of_upstream_response(self, method: str, local_http_server: LocalServer):
+        request = self._get if method == "GET" else self._head
+        response = request(f"proxy?url={local_http_server.url()}")
+        self._assert_status_code_is_ok(response)
+        assert response.headers["content-length"] == str(len(LocalServer.BODY))
+        assert "connection" not in response.headers
+
     def test_proxy_leaves_lookup_to_outbound_proxy(
         self, fake_dns: FakeDns, local_http_server: LocalServer, monkeypatch: pytest.MonkeyPatch
     ):
