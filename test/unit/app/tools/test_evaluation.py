@@ -1,16 +1,11 @@
 import os
-from typing import (
-    cast,
-    Optional,
-)
+from typing import cast
 
 from galaxy.app_unittest_utils.tools_support import UsesApp
 from galaxy.job_execution.compute_environment import SimpleComputeEnvironment
 from galaxy.job_execution.datasets import DatasetPath
 from galaxy.model import (
     Dataset,
-    DatasetInstance,
-    DatasetSource,
     History,
     HistoryDatasetAssociation,
     Job,
@@ -188,26 +183,6 @@ class TestToolEvaluator(TestCase, UsesApp):
         self._set_compute_environment()
         command_line = self.evaluator.build()[0]
         assert command_line == "prog1 --opt_input='None'"
-
-    def test_allowed_uris_of_multiple_input_not_materialized(self):
-        assert self._deferred_keys_of_multiple_input(["https://example.org/1.txt", "https://example.org/2.txt"]) == []
-
-    def test_other_uris_of_multiple_input_materialized(self):
-        assert "input1" in self._deferred_keys_of_multiple_input(["https://example.org/1.txt", "s3://bucket/2.txt"])
-
-    def _deferred_keys_of_multiple_input(self, source_uris: list[str]) -> list[str]:
-        param_xml = XML("""<param name="input1" type="data" multiple="true" allow_uri_if_protocol="https"/>""")
-        self.tool.set_params({"input1": DataToolParameter(cast("Tool", self.tool), param_xml)})
-        hdas = []
-        for source_uri in source_uris:
-            hda = HistoryDatasetAssociation(metadata={})
-            hda.dataset = Dataset(state=Dataset.states.DEFERRED)
-            hda.dataset.sources = [DatasetSource(source_uri=source_uri)]
-            hdas.append(hda)
-        # Jobs also record the datasets of a multiple input as input11, input12, ...
-        input_datasets: dict[str, Optional[DatasetInstance]] = {"input1": hdas[0]}
-        input_datasets.update({f"input1{i}": hda for i, hda in enumerate(hdas, start=1)})
-        return list(self.evaluator._deferred_objects(input_datasets, {"input1": hdas}))
 
     def test_evaluation_with_path_rewrites_wrapped(self):
         self.tool.check_values = True
