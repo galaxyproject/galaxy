@@ -10,19 +10,6 @@ from galaxy_test.driver.uses_shed import (
     UsesShed,
 )
 
-FETCH_TOOL_ID = "toolshed.g2.bx.psu.edu/repos/devteam/data_manager_fetch_genome_dbkeys_all_fasta/data_manager_fetch_genome_all_fasta_dbkey/0.0.3"
-FETCH_GENOME_DBKEYS_ALL_FASTA_INPUT = {
-    "dbkey_source|dbkey_source_selector": "new",
-    "dbkey_source|dbkey": "NC_001617.1",
-    "dbkey_source|dbkey_name": "NC_001617.1",
-    "sequence_name": "NC_001617.1",
-    "sequence_id": "NC_001617.1",
-    "reference_source|reference_source_selector": "url",
-    "reference_source|user_url": "https://raw.githubusercontent.com/galaxyproject/galaxy-test-data/master/NC_001617.1.fasta",
-    "sorting|sort_selector": "as_is",
-}
-SAM_FASTA_ID = "toolshed.g2.bx.psu.edu/repos/devteam/data_manager_sam_fasta_index_builder/sam_fasta_index_builder/0.0.3"
-SAM_FASTA_INPUT = {"all_fasta_source": "NC_001617.1", "sequence_name": "", "sequence_id": ""}
 DATA_MANAGER_MANUAL_ID = "toolshed.g2.bx.psu.edu/repos/iuc/data_manager_manual/data_manager_manual/0.0.2"
 DATA_MANAGER_MANUAL_INPUT = {
     "data_tables_0|data_table_name": "all_fasta",
