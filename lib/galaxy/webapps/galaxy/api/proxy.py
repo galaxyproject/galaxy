@@ -3,11 +3,13 @@ API Controller to handle remote zip operations.
 """
 
 import logging
+import socket
 from urllib.parse import (
     urljoin,
     urlparse,
 )
 
+import anyio
 import httpx
 from fastapi import (
     Query,
@@ -22,8 +24,12 @@ from galaxy.exceptions import (
     RequestParameterInvalidException,
     UserRequiredException,
 )
-from galaxy.files.uris import validate_uri_access
+from galaxy.files.uris import (
+    resolve_allowed_addresses,
+    validate_uri_access,
+)
 from galaxy.managers.context import ProvidesUserContext
+from galaxy.util.config_parsers import IpAllowedListEntryT
 from . import (
     DependsOnTrans,
     Router,
@@ -59,6 +65,50 @@ def is_valid_url(url: str) -> bool:
         return False
 
 
+class ValidatingTransport(httpx.AsyncBaseTransport):
+    """An httpx transport that sends each request to an address of its host that ``ip_allowlist`` permits.
+
+    The host is resolved and checked here, and ``transport`` gets the request with the address in place
+    of the host, so it cannot connect to another one. The Host header and the TLS server name, and with
+    it the certificate check, stay those of the host.
+    """
+
+    def __init__(self, ip_allowlist: list[IpAllowedListEntryT], transport: httpx.AsyncBaseTransport):
+        self._ip_allowlist = ip_allowlist
+        self._transport = transport
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        host = request.url.raw_host.decode("ascii")
+        try:
+            addresses = await anyio.to_thread.run_sync(
+                resolve_allowed_addresses, host, request.url.port, self._ip_allowlist
+            )
+        except (socket.gaierror, UnicodeError) as e:
+            raise httpx.ConnectError(f"Failed to resolve '{host}': {e}", request=request) from e
+        # Connections are kept by address: one that stayed open would serve other hosts at that address
+        # without a check of their certificate.
+        headers = request.headers.copy()
+        headers["Connection"] = "close"
+        error = None
+        for address in addresses:
+            address_request = httpx.Request(
+                request.method,
+                request.url.copy_with(host=address),
+                headers=headers,
+                stream=request.stream,
+                extensions={**request.extensions, "sni_hostname": host},
+            )
+            try:
+                return await self._transport.handle_async_request(address_request)
+            except (httpx.ConnectError, httpx.ConnectTimeout) as e:
+                error = e
+        assert error
+        raise error
+
+    async def aclose(self) -> None:
+        await self._transport.aclose()
+
+
 @router.cbv
 class FastAPIProxy:
 
@@ -82,6 +132,9 @@ class FastAPIProxy:
         timeout = httpx.Timeout(10.0, connect=60.0)
 
         client = httpx.AsyncClient(timeout=timeout)
+        # Requests that go through an outbound proxy use other transports of the client: the proxy resolves their hosts.
+        client._transport = ValidatingTransport(trans.app.config.fetch_url_allowlist_ips, client._transport)
+        response = None
         try:
             response = await self._handle_redirects_validation(request, url, trans, headers, client)
 
