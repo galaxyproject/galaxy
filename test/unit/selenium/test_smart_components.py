@@ -6,7 +6,10 @@ methods for Galaxy's component locators.
 
 import pytest
 
-from galaxy.navigation.components import SelectorTemplate
+from galaxy.navigation.components import (
+    Component,
+    SelectorTemplate,
+)
 from galaxy.selenium.smart_components import (
     SmartComponent,
     SmartTarget,
@@ -69,6 +72,14 @@ class TestSmartComponentWrapping:
         # Check that the wrapped target has the same selector as the original
         assert button._target.selector == "#test-button"
         assert button._target.selector_type == "css"
+
+    def test_resolve_component_wraps_path_target(self, has_driver_instance, base_url):
+        """Test that resolve_component returns a driver-aware SmartTarget for a path."""
+        component = Component.from_dict("root", {"page": {"selectors": {"button": "#test-button"}}})
+        has_driver_instance.navigate_to(f"{base_url}/smart_components.html")
+        button = SmartComponent(component, has_driver_instance).resolve_component("page.button")
+        assert isinstance(button, SmartTarget)
+        assert button.wait_for_visible().text == "Click Me"
 
 
 class TestSmartTargetBasicMethods:

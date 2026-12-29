@@ -6,7 +6,6 @@ from .framework import (
     selenium_test,
     SeleniumTestCase,
 )
-from .upload_activity_helpers import UsesUploadActivity
 
 NEW_HISTORY_NAME = "New History Name"
 HISTORY_PANEL_AXE_IMPACT_LEVEL = "moderate"
@@ -18,7 +17,7 @@ OPEN_DIALOG = "dialog.g-dialog[open]"
 TAG_OPTIONS = f"{OPEN_DIALOG} .headless-multiselect__options"
 
 
-class TestHistoryPanel(SeleniumTestCase, UsesUploadActivity):
+class TestHistoryPanel(SeleniumTestCase):
     ensure_registered = True
 
     @selenium_test

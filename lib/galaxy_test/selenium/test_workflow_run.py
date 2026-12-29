@@ -43,7 +43,6 @@ from .framework import (
     UsesHistoryItemAssertions,
 )
 from .test_workflow_editor import CHIPSEQ_COLUMNS
-from .upload_activity_helpers import UsesUploadActivity
 
 # Single cat1 step with no workflow-level ``inputs`` — the step's ``input1``
 # stays unconnected so the run form renders it as a dropdown via
@@ -56,7 +55,7 @@ steps:
 """
 
 
-class TestWorkflowRun(SeleniumTestCase, UsesHistoryItemAssertions, RunsWorkflows, UsesUploadActivity):
+class TestWorkflowRun(SeleniumTestCase, UsesHistoryItemAssertions, RunsWorkflows):
     ensure_registered = True
 
     @selenium_test

@@ -9,7 +9,6 @@ from .framework import (
     SeleniumTestCase,
     UsesHistoryItemAssertions,
 )
-from .upload_activity_helpers import UsesUploadActivity
 
 BUTTON_TOOLTIPS = {
     "display": "View",
@@ -25,7 +24,7 @@ TEST_DBKEY_TEXT = "Honeybee (Apis mellifera): apiMel3 (apiMel3)"
 FIRST_HID = 1
 
 
-class TestHistoryDatasetState(SeleniumTestCase, UsesHistoryItemAssertions, UsesUploadActivity):
+class TestHistoryDatasetState(SeleniumTestCase, UsesHistoryItemAssertions):
     ensure_registered = True
 
     @selenium_test

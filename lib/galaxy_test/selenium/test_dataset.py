@@ -4,13 +4,12 @@ from .framework import (
     selenium_test,
     SeleniumTestCase,
 )
-from .upload_activity_helpers import UsesUploadActivity
 
 TEST_ANNOTATION = "my cool annotation"
 TEST_INFO = "my cool info"
 
 
-class TestDataset(UsesUploadActivity, SeleniumTestCase):
+class TestDataset(SeleniumTestCase):
     ensure_registered = True
 
     def _upload_single_file(self, test_path, ext=None):
@@ -19,7 +18,7 @@ class TestDataset(UsesUploadActivity, SeleniumTestCase):
         item = uploader.stage_local_file(test_path)
         if ext is not None:
             item.set_extension(ext)
-        uploader._start_and_wait_for_uploaded_hids()
+        uploader.start_and_wait_for_uploaded_hids()
         after_latest_history_item = self.latest_history_entry()
         assert after_latest_history_item
         if before_latest_history_item is not None:

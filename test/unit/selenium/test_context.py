@@ -2,6 +2,8 @@
 
 from unittest.mock import Mock
 
+import pytest
+
 from galaxy.selenium import (
     driver_factory,
     jupyter_context,
@@ -31,3 +33,32 @@ def test_context_from_dict():
         assert context.wait_length(WAIT_TYPES.UX_RENDER) == WAIT_TYPES.UX_RENDER.default_length * 3
     finally:
         context.configured_driver.quit()
+
+
+def context_without_browser(monkeypatch, **urls) -> GalaxySeleniumContextImpl:
+    # Only the launch is stubbed, as in test_jupyter_init_from_config.
+    monkeypatch.setattr(driver_factory, "get_playwright_driver", lambda **kwds: Mock())
+    return GalaxySeleniumContextImpl({**CONFIG, **urls})
+
+
+def test_build_url_uses_the_browser_or_local_base(monkeypatch):
+    context = context_without_browser(
+        monkeypatch, local_galaxy_url="http://localhost:8080/", selenium_galaxy_url="http://galaxy:8080/"
+    )
+    assert context.build_url("workflows/list") == "http://galaxy:8080/workflows/list"
+    assert context.build_url("api/version", for_selenium=False) == "http://localhost:8080/api/version"
+    assert context.build_url("") == "http://galaxy:8080/"
+
+
+@pytest.mark.parametrize("base", ["https://example.org/galaxy", "https://example.org/galaxy/"])
+def test_build_url_keeps_a_galaxy_path_prefix(monkeypatch, base):
+    context = context_without_browser(monkeypatch, local_galaxy_url=base)
+    assert context.build_url("api/users/current") == "https://example.org/galaxy/api/users/current"
+    assert context.build_url("api/users/current", for_selenium=False) == "https://example.org/galaxy/api/users/current"
+    assert context.build_url("") == base
+
+
+def test_build_url_with_a_leading_slash_keeps_the_prefix(monkeypatch):
+    context = context_without_browser(monkeypatch, local_galaxy_url="https://example.org/galaxy")
+    assert context.build_url("/workflows/list") == "https://example.org/galaxy/workflows/list"
+    assert context.build_url("/") == "https://example.org/galaxy/"

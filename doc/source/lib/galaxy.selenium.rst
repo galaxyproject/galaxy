@@ -146,6 +146,14 @@ galaxy.selenium.smart\_components module
    :show-inheritance:
    :undoc-members:
 
+galaxy.selenium.upload\_activity\_helpers module
+-------------------------------------------------
+
+.. automodule:: galaxy.selenium.upload_activity_helpers
+   :members:
+   :show-inheritance:
+   :undoc-members:
+
 galaxy.selenium.wait\_methods\_mixin module
 -------------------------------------------
 

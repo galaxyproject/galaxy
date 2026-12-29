@@ -34,6 +34,7 @@ from typing import (
 from urllib.parse import (
     quote,
     urlencode,
+    urljoin,
 )
 
 import yaml
@@ -297,6 +298,11 @@ class ColumnDefinition:
     type: Literal["Text", "Integer", "Element Identifier"] = "Text"
     optional: bool = False
     default_value: str | None = None
+
+
+def galaxy_url(base: str, path: str = "") -> str:
+    """``path``, with or without a leading ``/``, under the Galaxy at ``base``, keeping a prefix such as ``/galaxy``."""
+    return urljoin(base.rstrip("/") + "/", path.lstrip("/")) if path else base
 
 
 class NavigatesGalaxy(HasDriverProxy[WaitType]):
@@ -679,6 +685,7 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         return final_state
 
     def history_panel_create_new_with_name(self, name):
+        """Create a new current history and wait until it is named ``name``."""
         self.history_panel_create_new()
         self.history_panel_rename(name)
 
@@ -2439,6 +2446,7 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
             raise KeyError(f"Failed to find tag {tag} on workflow with index {workflow_index}")
 
     def workflow_import_submit_url(self, url):
+        """Import a workflow from ``url`` via the import wizard; call from the workflow import page."""
         # Click the "Fetch URL" card to select that import method
         # (auto-navigates to the URL input step)
         self.components.workflows.import_url_link.wait_for_and_click()
@@ -2497,6 +2505,14 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
     def workflow_run_submit(self):
         self.components.workflow_run.run_workflow_disabled.wait_for_absent()
         self.components.workflow_run.run_workflow.wait_for_and_click()
+
+    def workflow_run_wait_for_ok(self, hid: int, expand: bool = False) -> None:
+        """Wait for a workflow output to be ok in the history panel, optionally expanding it."""
+        timeout = self.wait_length(self.wait_types.JOB_COMPLETION)
+        item = self.content_item_by_attributes(hid=hid, state="ok")
+        item.wait_for_present(timeout=timeout)
+        if expand:
+            item.title.wait_for_and_click()
 
     def workflow_run_ensure_expanded(self):
         workflow_run = self.components.workflow_run
@@ -2585,6 +2601,7 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         invocations.activity.wait_for_and_click()
 
     def open_toolbox(self) -> None:
+        """Open the Tools activity panel (tool search and sections), in the analysis view or workflow editor."""
         self.sleep_for(self.wait_types.UX_RENDER)
 
         def click_activity() -> None:
@@ -3049,6 +3066,62 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         self.extract_workflow_set_name(name)
         self.extract_workflow_submit()
 
+    def extract_workflow_toggle_job(self, job_id: str) -> None:
+        """Toggle the selection checkbox for a specific job card by job_id.
+
+        The card's Bootstrap checkbox input is transparent and its label is empty (zero-size), so
+        neither can take a regular click; click the input via script. Returns once the card
+        shows the new state.
+        """
+        checkbox = self.components.workflow_extract.card_checkbox_by_job_id(job_id=job_id)
+        element = checkbox.wait_for_present()
+        was_selected = element.is_selected()
+        self.execute_script_click(element)
+        self._wait_on(
+            lambda: checkbox.wait_for_present().is_selected() != was_selected,
+            f"extraction card checkbox for job {job_id} to toggle",
+            wait_type=WAIT_TYPES.UX_TRANSITION,
+        )
+
+    def extract_workflow_toggle_output_star(self, job_id: str) -> None:
+        """Star/un-star the first output of the tool card for the given job.
+
+        Raises if the star is disabled, as it is while its card is unchecked, since the click
+        would do nothing. Returns once the star shows the new state.
+        """
+        star_target = self.components.workflow_extract.output_star_for_job(job_id=job_id)
+        star = star_target.wait_for_present()
+        assert not star.get_attribute("disabled"), f"star for job {job_id} is disabled — its card is unchecked"
+        was_active = star_target.has_class("active")
+        self.execute_script_click(star)
+        self._wait_on(
+            lambda: star_target.has_class("active") != was_active,
+            f"output star for job {job_id} to toggle",
+            wait_type=WAIT_TYPES.UX_TRANSITION,
+        )
+
+    def extract_workflow_rename_output(self, job_id: str, new_label: str) -> None:
+        """Click the output label button, type a new label in the modal, and
+        click the modal OK button. Requires the output to already be starred
+        (label button is v-if=output.exposed)."""
+        label_button = self.components.workflow_extract.output_label_for_job(job_id=job_id).wait_for_present()
+        self.execute_script_click(label_button)
+        self.rename_modal_rename("output", new_label)
+
+    def extract_workflow_cancel_rename_output(self, job_id: str) -> None:
+        """Open the rename modal, type some text, and dismiss without
+        confirming. Asserts the modal closes without applying the rename."""
+        label_button = self.components.workflow_extract.output_label_for_job(job_id=job_id).wait_for_present()
+        self.execute_script_click(label_button)
+        self.components.workflow_extract.output_rename_input.wait_for_and_clear_and_send_keys("discarded label")
+        self.components.workflow_extract.output_rename_cancel.wait_for_and_click()
+        self.components.workflow_extract.output_rename_input.wait_for_absent()
+
+    def extract_workflow_rename_input(self, hid: int, new_name: str) -> None:
+        """Rename the workflow input built from dataset ``hid`` via its card's pencil and the rename modal."""
+        self.components.workflow_extract.input_rename_for_hid(hid=hid).wait_for_and_click()
+        self.rename_modal_rename("input", new_name)
+
     def click_history_option(self, option_label_or_component):
         # Open menu
         self.click_history_options()
@@ -3308,6 +3381,7 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
 
     @edit_details
     def history_panel_add_tags(self, tags):
+        """Add each tag in ``tags`` to the current history."""
         history_panel = self.components.history_panel
         self.tags_add_from_button(history_panel.tag_area_button, history_panel.tag_area_input, tags)
 
@@ -3325,6 +3399,7 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         self.send_escape(input_element)
 
     def history_panel_rename(self, new_name):
+        """Rename the current history from the history panel's name editor."""
         editable_text_input_element = self.history_panel_name_input()
         # a simple .clear() doesn't work here since we perform a .blur because of that
         self.aggressive_clear(editable_text_input_element)
@@ -3432,6 +3507,7 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         self.components.history_panel.search.wait_for_and_clear_and_send_keys(text)
 
     def open_history_multi_view(self):
+        """Open History Multiview from the history panel's histories menu."""
         self.components.history_panel.histories_operation_menu.wait_for_and_click()
         self.components.history_panel.multi_view_button.wait_for_and_click()
 
@@ -3489,11 +3565,13 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         edit.convert_btn.wait_for_and_click()
 
     def display_dataset(self, hid):
+        """Show dataset ``hid`` in the center panel (the history item's eye icon)."""
         item = self.history_panel_item_component(hid=hid)
         item.display_button.wait_for_and_click()
         self.components.dataset_view._.wait_for_visible()
 
     def show_dataset_details(self, hid):
+        """Open the Details tab for dataset ``hid`` in the center panel."""
         self.display_dataset(hid)
         # Find and click the Details tab
         details_tab_button = self.wait_for_selector_clickable(
@@ -3599,6 +3677,7 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         self.history_panel_item_view_dataset_details(hid)
 
     def history_panel_click_item_title(self, hid, **kwds):
+        """Click history item ``hid``'s title to expand or collapse it; ``wait=True`` waits for the toggle."""
         item_component = self.history_panel_item_component(hid=hid)
         details_component = item_component.details
         details_displayed = not details_component.is_absent and details_component.is_displayed
@@ -3728,6 +3807,7 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
             self.logout()
 
     def logout(self):
+        """Log out through the masthead user menu and confirm the API sees no user."""
         self.components.masthead.logged_in_only.wait_for_visible()
         self.components.masthead.user.wait_for_and_click()
         self.components.masthead.logout.wait_for_and_click()

@@ -1,6 +1,6 @@
-"""Helper classes for testing the Upload Activity.
+"""Helper classes for driving the Upload Activity.
 
-This module provides a fluent API for testing using the new Upload Activity
+This module provides a fluent API for using the Upload Activity
 in Galaxy.
 
 Example usage:
@@ -41,8 +41,12 @@ from typing import (
     TypeVar,
 )
 
-from galaxy.selenium.web_element_protocol import WebElementProtocol
-from .framework import NavigatesGalaxyMixin
+from .navigates_galaxy import NavigatesGalaxy
+from .smart_components import (
+    SmartComponent,
+    SmartTarget,
+)
+from .web_element_protocol import WebElementProtocol
 
 T = TypeVar("T", bound="UploadItem")
 TUploadContext = TypeVar("TUploadContext", bound="BaseUploadContext")
@@ -94,13 +98,7 @@ class UploadItem:
 
     def set_deferred(self, deferred: bool) -> "UploadItem":
         checkbox = self.context._row_deferred_checkbox(self.index)
-        if checkbox is None:
-            if deferred:
-                raise AssertionError("Deferred is not available for the current Upload Activity method")
-            return self
-
-        is_checked = checkbox.is_selected()
-        if deferred != is_checked:
+        if deferred != checkbox.is_selected():
             self.context._row_deferred_label(self.index).wait_for_and_click()
         return self
 
@@ -166,13 +164,13 @@ class _UploadStaging:
     start-specific hooks.
     """
 
-    def __init__(self, driver_wrapper: NavigatesGalaxyMixin):
+    def __init__(self, driver_wrapper: NavigatesGalaxy):
         self.driver_wrapper = driver_wrapper
         self._item_count = 0
         self._current_method_id: UploadMethodId | None = None
 
     @property
-    def components(self):
+    def components(self) -> SmartComponent:
         """Access to component selectors."""
         return self.driver_wrapper.components
 
@@ -257,15 +255,15 @@ class _UploadStaging:
     def _row_number(self, index: int) -> int:
         return index + 1
 
-    def _row_name_input(self, index: int):
+    def _row_name_input(self, index: int) -> SmartTarget:
         row = self._row_number(index)
         return self.components.upload_activity.row_name_input(row=row)
 
-    def _row_extension_select(self, index: int):
+    def _row_extension_select(self, index: int) -> SmartTarget:
         row = self._row_number(index)
         return self.components.upload_activity.row_extension_select(row=row)
 
-    def _row_dbkey_select(self, index: int):
+    def _row_dbkey_select(self, index: int) -> SmartTarget:
         row = self._row_number(index)
         return self.components.upload_activity.row_dbkey_select(row=row)
 
@@ -276,7 +274,7 @@ class _UploadStaging:
         self._current_method_id = method_id
 
     @property
-    def _button_group(self):
+    def _button_group(self) -> SmartComponent:
         raise NotImplementedError("Subclasses must provide _button_group")
 
     def _pre_start(self) -> None:
@@ -290,13 +288,13 @@ class _UploadStaging:
     def cancel(self) -> None:
         self._button_group.cancel_button.wait_for_and_click()
 
-    def _row_remove_button(self, index):
+    def _row_remove_button(self, index: int) -> SmartTarget:
         raise AssertionError("Item removal is not available for this upload context")
 
-    def _row_deferred_checkbox(self, index: int):
+    def _row_deferred_checkbox(self, index: int) -> WebElementProtocol:
         raise AssertionError("Deferred option is not available for this upload context")
 
-    def _row_deferred_label(self, index: int):
+    def _row_deferred_label(self, index: int) -> SmartTarget:
         raise AssertionError("Deferred label is not available for this upload context")
 
     def to_list(self, name: str) -> "_UploadStaging":
@@ -307,15 +305,16 @@ class _UploadStaging:
 
 
 class UploadContext(_UploadStaging):
-    def __init__(self, method_id: UploadMethodId, driver_wrapper: NavigatesGalaxyMixin):
+    def __init__(self, method_id: UploadMethodId, driver_wrapper: NavigatesGalaxy):
         self._collection_config: tuple[str, CollectionType] | None = None
+        self._targets_current_history = True
         super().__init__(driver_wrapper)
 
         self._open_upload_activity(method_id)
         self._select_method(method_id)
 
     @property
-    def _button_group(self):
+    def _button_group(self) -> SmartComponent:
         return self.components.upload_activity
 
     def _pre_start(self) -> None:
@@ -527,6 +526,7 @@ class UploadContext(_UploadStaging):
     def select_target_history(self, history_id: str) -> "UploadContext":
         self.components.upload_activity.target_history_change_link.wait_for_and_click()
         self.driver_wrapper.history_selector_modal_select(history_id)
+        self._targets_current_history = False
         return self
 
     def to_list(self, name: str) -> "UploadContext":
@@ -581,12 +581,6 @@ class UploadContext(_UploadStaging):
         ).wait_for_and_click()
         return self
 
-    def _select_method(self, method_id: UploadMethodId) -> None:
-        if self._current_method_id == method_id:
-            return
-        self.components.upload_activity.method_card(method_id=method_id).wait_for_and_click()
-        self._current_method_id = method_id
-
     def _open_upload_activity(self, method_id: UploadMethodId) -> None:
         method_card = self.components.upload_activity.method_card(method_id=method_id)
         if not method_card.is_absent and method_card.is_displayed:
@@ -620,17 +614,17 @@ class UploadContext(_UploadStaging):
 
         method_card.wait_for_visible()
 
-    def _row_remove_button(self, index):
+    def _row_remove_button(self, index: int) -> SmartTarget:
         row = self._row_number(index)
         return self.components.upload_activity.row_remove_button(row=row)
 
-    def _row_deferred_checkbox(self, index: int):
+    def _row_deferred_checkbox(self, index: int) -> WebElementProtocol:
         if self._current_method_id != "paste-links":
             raise AssertionError("Deferred option is only available for the paste-links method")
         row = self._row_number(index)
         return self.components.upload_activity.paste_links_row_deferred_checkbox(row=row).wait_for_present()
 
-    def _row_deferred_label(self, index: int):
+    def _row_deferred_label(self, index: int) -> SmartTarget:
         if self._current_method_id != "paste-links":
             raise AssertionError("Deferred label is only available for the paste-links method")
         row = self._row_number(index)
@@ -640,13 +634,13 @@ class UploadContext(_UploadStaging):
 class UploadMethodInlineContext(_UploadStaging):
     """Inline upload context for workflow form inputs."""
 
-    def __init__(self, method_id: UploadMethodId, driver_wrapper: NavigatesGalaxyMixin, label: str | None = None):
+    def __init__(self, method_id: UploadMethodId, driver_wrapper: NavigatesGalaxy, label: str | None = None):
         self._label = label
         super().__init__(driver_wrapper)
         self._select_method(method_id)
 
     @property
-    def _button_group(self):
+    def _button_group(self) -> SmartComponent:
         return self.components.upload_method_inline
 
     def _scoped_selector(self, child_selector: str) -> str:
@@ -728,24 +722,41 @@ class BaseUploadContext:
         self._context.sort_by(field)
         return self
 
-    def _start_and_wait_for_uploaded_hids(self) -> list[int]:
-        staged_item_count = self._context._item_count
-        if staged_item_count < 1:
-            raise AssertionError("No staged upload items found. Stage files/content before creating collections.")
+    def start_for_uploaded_hids(self) -> list[int]:
+        """Start the staged uploads and return the hids they will get, without waiting on them.
 
-        initial_hid = self._current_latest_hid() + 1
+        The hids are counted up from the current history's hid counter, so the uploads must target it.
+        """
+        if not self._context._targets_current_history:
+            raise AssertionError("Uploaded hids are only known for uploads into the current history.")
+        staged_item_count = self._staged_dataset_count()
+        if staged_item_count < 1:
+            raise AssertionError("No staged upload items found. Stage files or content before starting the upload.")
+
+        # a copied history's counter can be past its latest item
+        initial_hid = self._context.driver_wrapper.current_history()["hid_counter"]
         self._context.start()
-        last_hid = initial_hid + staged_item_count - 1
-        uploaded_hids = list(range(initial_hid, last_hid + 1))
-        for hid in uploaded_hids:
-            self._context.driver_wrapper.history_panel_wait_for_hid_ok(hid)
+        # a collection upload adds only the collection to the history
+        new_item_count = 1 if self._context._collection_config else staged_item_count
+        return list(range(initial_hid, initial_hid + new_item_count))
+
+    def start_and_wait_for_uploaded_hids(self) -> list[int]:
+        """Start the staged uploads, wait until each is ok (or deferred) in the history panel, and return their hids."""
+        states = self._staged_dataset_states()
+        if self._context._collection_config:
+            # a collection with any deferred element shows as deferred
+            states = ["deferred" if "deferred" in states else "ok"]
+        uploaded_hids = self.start_for_uploaded_hids()
+        for hid, state in zip(uploaded_hids, states):
+            self._context.driver_wrapper.history_panel_wait_for_hid_state(hid, state)
         return uploaded_hids
 
-    def _current_latest_hid(self) -> int:
-        latest_item = self._context.driver_wrapper._latest_history_item()
-        if latest_item and isinstance(latest_item, dict) and "hid" in latest_item:
-            return int(latest_item["hid"])
-        return 0
+    def _staged_dataset_count(self) -> int:
+        return self._context._item_count
+
+    def _staged_dataset_states(self) -> list[str]:
+        """The state each staged dataset should end in, in row order."""
+        return ["ok"] * self._staged_dataset_count()
 
     def activate_advanced_mode(self: TUploadContext) -> TUploadContext:
         self._context.activate_advanced_mode()
@@ -781,6 +792,11 @@ class PasteLinksContext(BaseUploadContext):
     def stage_paste_links(self, url_metadata_pairs: list[tuple[str, UploadMetadata | None]]) -> "PasteLinksContext":
         self._context.stage_paste_links(url_metadata_pairs)
         return self
+
+    def _staged_dataset_states(self) -> list[str]:
+        # Read from the rows, since set_deferred() and sort_by() change them after staging.
+        rows = range(self._staged_dataset_count())
+        return ["deferred" if self._context._row_deferred_checkbox(row).is_selected() else "ok" for row in rows]
 
 
 class RemoteFilesContext(BaseUploadContext):
@@ -821,6 +837,10 @@ class CompositeFileContext(BaseUploadContext):
         self._context.stage_composite_file_slot(slot, file_path)
         return self
 
+    def _staged_dataset_count(self) -> int:
+        # However many slots are filled, a composite upload creates one dataset.
+        return 1
+
 
 class DataLibraryContext(BaseUploadContext):
     def stage_data_library_dataset(self, library_label: str, dataset_label: str) -> DataLibraryUploadItem:
@@ -839,7 +859,7 @@ class DataLibraryContext(BaseUploadContext):
 
 class ExploreZipContext(BaseUploadContext):
     @property
-    def _wizard(self):
+    def _wizard(self) -> SmartComponent:
         return self._context.driver_wrapper.components.zip_import_wizard
 
     def explore_local_zip(self, test_path: str) -> "ExploreZipContext":
@@ -874,7 +894,7 @@ class ExploreZipContext(BaseUploadContext):
         self._context.driver_wrapper.sleep_for(self._context.driver_wrapper.wait_types.UX_RENDER)
         return self
 
-    def get_visible_item_cards(self) -> list:
+    def get_visible_item_cards(self) -> list[WebElementProtocol]:
         return self._context.driver_wrapper.find_elements_by_selector(".zip-file-selector .g-card")
 
     def wait_for_preview(self) -> "ExploreZipContext":
@@ -905,13 +925,13 @@ class ExploreZipContext(BaseUploadContext):
 
 
 class RuleImportContext:
-    def __init__(self, driver_wrapper: NavigatesGalaxyMixin):
+    def __init__(self, driver_wrapper: NavigatesGalaxy):
         self.driver_wrapper = driver_wrapper
         self.driver_wrapper.get("rules")
         self.driver_wrapper.components.file_set_wizard.creating_what_datasets.wait_for_visible()
 
     @property
-    def components(self):
+    def components(self) -> SmartComponent:
         return self.driver_wrapper.components
 
     def creating(self, creating_what: RuleImportTarget) -> "RuleImportContext":
@@ -1008,8 +1028,8 @@ _CONTEXT_CLASS_MAP: dict[UploadMethodId, type[BaseUploadContext]] = {
 }
 
 
-class UsesUploadActivity(NavigatesGalaxyMixin):
-    """Mixin for using the Upload Activity in the testing framework."""
+class UsesUploadActivity(NavigatesGalaxy):
+    """A ``NavigatesGalaxy`` that can also drive the Upload Activity."""
 
     @overload
     def upload_context(self, method_id: Literal["local-file"]) -> LocalFileContext: ...
@@ -1062,13 +1082,6 @@ class UsesUploadActivity(NavigatesGalaxyMixin):
             label,
         )
         assert overflow <= 0, f"{what} runs {overflow}px past the Name column"
-
-    def _rule_import_context(self) -> RuleImportContext:
-        context = getattr(self, "_active_rule_import_context", None)
-        if context is None:
-            context = self.upload_context("rule")
-            self._active_rule_import_context = context
-        return context
 
     def upload_inline(self, method_id: UploadMethodId, label: str | None = None) -> UploadMethodInlineContext:
         """Upload context for inline upload methods (used in workflow form inputs).

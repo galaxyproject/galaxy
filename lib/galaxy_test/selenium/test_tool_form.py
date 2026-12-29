@@ -20,14 +20,13 @@ from .framework import (
     SeleniumTestCase,
     UsesHistoryItemAssertions,
 )
-from .upload_activity_helpers import UsesUploadActivity
 
 APPLY_RULES_TUTORIAL_DATA_BASE_URL = (
     "https://raw.githubusercontent.com/jmchilton/galaxy/apply_rules_tutorials/test-data/rules"
 )
 
 
-class TestToolForm(SeleniumTestCase, UsesHistoryItemAssertions, UsesUploadActivity):
+class TestToolForm(SeleniumTestCase, UsesHistoryItemAssertions):
     @selenium_test
     def test_run_tool_verify_contents_by_peek(self):
         self._run_environment_test_tool()
@@ -708,7 +707,7 @@ class TestToolForm(SeleniumTestCase, UsesHistoryItemAssertions, UsesUploadActivi
         self.tool_form_execute()
 
 
-class TestLoggedInToolForm(SeleniumTestCase, UsesUploadActivity):
+class TestLoggedInToolForm(SeleniumTestCase):
     ensure_registered = True
 
     @selenium_test

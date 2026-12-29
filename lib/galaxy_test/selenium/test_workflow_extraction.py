@@ -190,7 +190,7 @@ test_data:
         # Also uncheck any remaining checked cards (e.g. input_collection / input_dataset)
         for element in self.components.workflow_extract.all_card_checkboxes_checked.all():
             self.execute_script_click(element)
-        self.sleep_for(self.wait_types.UX_RENDER)
+        self.components.workflow_extract.all_card_checkboxes_checked.wait_for_absent()
 
         assert self.count_checked_job_checkboxes() == 0, "Expected 0 tool steps checked after unchecking all"
 
@@ -205,7 +205,6 @@ test_data:
         # Re-check tool steps — submit should now work
         for job_id in rendered_job_ids:
             self.extract_workflow_toggle_job(job_id)
-        self.sleep_for(self.wait_types.UX_RENDER)
 
         assert self.count_checked_job_checkboxes() == 2, "Expected tool steps checked again"
         self.extract_workflow_submit()
@@ -233,13 +232,11 @@ test_data:
 
         # Toggle checkbox off
         self.extract_workflow_toggle_job(cat1_job_id)
-        self.sleep_for(self.wait_types.UX_RENDER)
         cat1_checkbox = self.components.workflow_extract.card_checkbox_by_job_id(job_id=cat1_job_id).wait_for_present()
         assert not cat1_checkbox.is_selected(), "Expected checkbox unchecked after toggle"
 
         # Toggle back on
         self.extract_workflow_toggle_job(cat1_job_id)
-        self.sleep_for(self.wait_types.UX_RENDER)
         cat1_checkbox = self.components.workflow_extract.card_checkbox_by_job_id(job_id=cat1_job_id).wait_for_present()
         assert cat1_checkbox.is_selected(), "Expected checkbox checked after second toggle"
         self.screenshot("workflow_extract_toggle_checkbox")
@@ -270,7 +267,6 @@ test_data:
         job_id_first = rendered_job_ids[0]
         job_id_second = rendered_job_ids[1]
         self.extract_workflow_toggle_job(job_id_first)
-        self.sleep_for(self.wait_types.UX_RENDER)
 
         # Verify first job unchecked, second job still checked
         checkbox1 = self.components.workflow_extract.card_checkbox_by_job_id(job_id=job_id_first).wait_for_present()
@@ -467,6 +463,31 @@ test_data:
         workflow = self.get_workflow_by_name(workflow_name)
         tool_steps = self.assert_steps_of_type(workflow, "tool", expected_len=1)
         assert tool_steps[0]["label"] == "my cat step", tool_steps[0]
+
+    @skip_without_tool("cat1")
+    @selenium_test
+    @managed_history
+    def test_extract_rename_input(self):
+        """Rename a workflow input from its card and confirm the downloaded workflow uses the new label."""
+        history_id = self.current_history_id()
+        cat1_job_id = self.setup_cat1_history(history_id)
+        job_inputs = self.dataset_populator.get_job_details(cat1_job_id, full=True).json()["inputs"]
+        input_dataset_id = next(iter(job_inputs.values()))["id"]
+        input_hid = self.dataset_populator.get_history_dataset_details(history_id, dataset_id=input_dataset_id)["hid"]
+
+        self.navigate_to_workflow_extraction()
+        input_card = self.components.workflow_extract.input_card_by_hid(hid=input_hid)
+        assert "renamed input" not in input_card.wait_for_text()
+        self.extract_workflow_rename_input(input_hid, "renamed input")
+        assert "renamed input" in input_card.wait_for_text()
+        self.screenshot("workflow_extract_input_renamed")
+
+        workflow_name = "Selenium Rename Input"
+        self.extract_workflow_name_and_submit(workflow_name)
+
+        workflow = self.get_workflow_by_name(workflow_name)
+        input_labels = [step["label"] for step in self.assert_steps_of_type(workflow, "data_input", expected_len=2)]
+        assert "renamed input" in input_labels, input_labels
 
     @skip_without_tool("cat1")
     @selenium_test

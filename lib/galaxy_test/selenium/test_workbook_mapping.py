@@ -14,10 +14,9 @@ from .framework import (
     selenium_test,
     SeleniumTestCase,
 )
-from .upload_activity_helpers import UsesUploadActivity
 
 
-class TestWorkbookMapping(SeleniumTestCase, UsesUploadActivity):
+class TestWorkbookMapping(SeleniumTestCase):
     ensure_registered = True
 
     def _workbook(self, index: int) -> str:

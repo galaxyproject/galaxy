@@ -8,7 +8,6 @@ BACKEND_DESCRIPTION = "Browser automation backend to use (selenium or playwright
 
 import argparse
 from typing import Literal
-from urllib.parse import urljoin
 
 from .driver_factory import (
     ConfiguredDriver,
@@ -16,8 +15,9 @@ from .driver_factory import (
 )
 from .navigates_galaxy import (
     galaxy_timeout_handler,
-    NavigatesGalaxy,
+    galaxy_url,
 )
+from .upload_activity_helpers import UsesUploadActivity
 
 
 def add_selenium_arguments(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
@@ -65,7 +65,7 @@ def add_selenium_arguments(parser: argparse.ArgumentParser) -> argparse.Argument
     return parser
 
 
-class DriverWrapper(NavigatesGalaxy):
+class DriverWrapper(UsesUploadActivity):
     """Adapt argparse command-line options to a browser automation driver."""
 
     def __init__(self, args: argparse.Namespace) -> None:
@@ -100,7 +100,7 @@ class DriverWrapper(NavigatesGalaxy):
         return self.configured_driver.driver_impl
 
     def build_url(self, url="", for_selenium: bool = True):
-        return urljoin(self.target_url, url)
+        return galaxy_url(self.target_url, url)
 
     def screenshot(self, label: str) -> None:
         """No-op in this context, not saving debugging/testing screenshots.

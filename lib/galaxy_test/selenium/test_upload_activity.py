@@ -1,5 +1,7 @@
 """Integration coverage for the new Upload Activity."""
 
+import pytest
+
 from galaxy_test.base.decorators import (
     requires_admin,
     requires_new_history,
@@ -12,10 +14,9 @@ from .framework import (
     SeleniumTestCase,
     UsesHistoryItemAssertions,
 )
-from .upload_activity_helpers import UsesUploadActivity
 
 
-class TestUploadActivity(SeleniumTestCase, UsesUploadActivity, UsesHistoryItemAssertions):
+class TestUploadActivity(SeleniumTestCase, UsesHistoryItemAssertions):
     ensure_registered = True
 
     @selenium_test
@@ -67,8 +68,23 @@ class TestUploadActivity(SeleniumTestCase, UsesUploadActivity, UsesHistoryItemAs
         url = self.dataset_populator.base64_url_for_test_file("1.txt")
         item = uploader.stage_paste_link(url)
         item.set_deferred(True)
-        uploader.start()
+        assert uploader.start_and_wait_for_uploaded_hids() == [1]
         self.history_panel_wait_for_hid_deferred(1)
+
+    @selenium_test
+    @managed_history
+    def test_deferred_list_upload(self):
+        """A list with a deferred element is deferred itself"""
+        uploader = self.upload_context("paste-links")
+        uploader.stage_paste_links(
+            [
+                (self.dataset_populator.base64_url_for_string("a"), {"deferred": True}),
+                (self.dataset_populator.base64_url_for_string("b"), None),
+            ]
+        )
+        assert uploader.to_list("Deferred List").start_and_wait_for_uploaded_hids() == [1]
+        self.history_panel_wait_for_hid_deferred(1)
+        self.assert_item_name(1, "Deferred List")
 
     @selenium_test
     @managed_history
@@ -76,7 +92,7 @@ class TestUploadActivity(SeleniumTestCase, UsesUploadActivity, UsesHistoryItemAs
         """Upload from multiple URLs with individual metadata"""
         url1 = self.dataset_populator.base64_url_for_test_file("1.txt")
         url2 = self.dataset_populator.base64_url_for_test_file("2.txt")
-        (
+        uploaded_hids = (
             self.upload_context("paste-links")
             .stage_paste_links(
                 [
@@ -84,8 +100,9 @@ class TestUploadActivity(SeleniumTestCase, UsesUploadActivity, UsesHistoryItemAs
                     (url2, {"name": "link2", "deferred": True}),
                 ]
             )
-            .start()
+            .start_and_wait_for_uploaded_hids()
         )
+        assert uploaded_hids == [1, 2]
         self.history_panel_wait_for_hid_ok(1)
         self.history_panel_click_item_title(hid=1, wait=True)
         self.assert_item_name(1, "link1")
@@ -102,17 +119,40 @@ class TestUploadActivity(SeleniumTestCase, UsesUploadActivity, UsesHistoryItemAs
     def test_composite_file_upload(self):
         """Upload a composite datatype by filling slots with mixed source modes."""
         slot_url = self.dataset_populator.base64_url_for_string("a")
-        (
+        uploaded_hids = (
             self.upload_context("composite-file")
             .select_composite("velvet")
             .stage_composite_file_slot(slot=1, file_path=self.get_filename("1.txt"))
             .stage_composite_paste_slot(slot=2, content="b")
             .stage_composite_url_slot(slot=3, url=slot_url)
-            .start()
+            .start_and_wait_for_uploaded_hids()
         )
-        self.history_panel_wait_for_hid_ok(1)
+        # three filled slots, one dataset
+        assert uploaded_hids == [1]
         self.history_panel_click_item_title(hid=1, wait=True)
         self.assert_item_extension(1, "velvet")
+
+    @selenium_test
+    @requires_new_history
+    def test_uploaded_hids_in_copied_history(self):
+        """A copied history keeps its source's hid counter, even without the source's latest item."""
+        with self.dataset_populator.test_history(require_new=True, name="source history") as source_history_id:
+            self.dataset_populator.new_dataset(source_history_id, content="kept", wait=True)
+            latest = self.dataset_populator.new_dataset(source_history_id, content="deleted", wait=True)
+            self.dataset_populator.delete_dataset(source_history_id, latest["id"])
+            copy_response = self.dataset_populator.copy_history(source_history_id, all_datasets=False)
+            copy_response.raise_for_status()
+            copied_history_id = copy_response.json()["id"]
+            contents = self.dataset_populator.get_history_contents(history_id=copied_history_id)
+            assert [item["hid"] for item in contents] == [1]
+
+            self.home()
+            self.history_panel_switch_to(copied_history_id)
+            self.wait_for_current_history_id(copied_history_id)
+            uploader = self.upload_context("paste-content")
+            uploader.stage_paste_content("uploaded into the copy", {"name": "after copy"})
+            assert uploader.start_and_wait_for_uploaded_hids() == [3]
+            self.assert_item_name(3, "after copy")
 
     @selenium_test
     @requires_new_history
@@ -124,6 +164,9 @@ class TestUploadActivity(SeleniumTestCase, UsesUploadActivity, UsesHistoryItemAs
                 context = self.upload_context("paste-content")
                 context.stage_paste_content("upload to another history", {"name": "redirected_upload"})
                 context.select_target_history(target_history_id)
+                # hids are predicted from the current history, so they are refused for another one
+                with pytest.raises(AssertionError, match="current history"):
+                    context.start_for_uploaded_hids()
                 context.start()
 
                 self.wait_for_history_to_have_hid(target_history_id, 1)
@@ -134,7 +177,7 @@ class TestUploadActivity(SeleniumTestCase, UsesUploadActivity, UsesHistoryItemAs
                 assert len(source_contents) == 0
 
 
-class TestUploadActivityDataLibrary(SeleniumTestCase, UsesUploadActivity, UsesHistoryItemAssertions):
+class TestUploadActivityDataLibrary(SeleniumTestCase, UsesHistoryItemAssertions):
     run_as_admin = True
 
     def setup_with_driver(self) -> None:
