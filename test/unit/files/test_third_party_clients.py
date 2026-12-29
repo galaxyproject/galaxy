@@ -13,6 +13,8 @@ import pytest
 
 from galaxy.files.models import FileSourcePluginsConfig
 from galaxy.files.sources import (
+    anvil,
+    basespace,
     huggingface,
     onedata,
     rspace,
@@ -62,6 +64,27 @@ PLUGINS = [
         ["OnedataRESTFS"],
         {"type": "onedata", "onezone_domain": "internal.example", "access_token": "token"},
         "onezone_domain",
+    ),
+    Plugin(
+        basespace,
+        "BaseSpaceFilesSource",
+        ["BASESPACEFS"],
+        {"type": "basespace", "dir_path": "/", "basespace_server": "https://internal.example"},
+        "basespace_server",
+    ),
+    Plugin(
+        anvil,
+        "AnVILFilesSource",
+        ["AnVILFS"],
+        {"type": "anvil", "namespace": "n", "workspace": "w", "api_url": "https://internal.example"},
+        "api_url",
+    ),
+    Plugin(
+        anvil,
+        "AnVILFilesSource",
+        ["AnVILFS"],
+        {"type": "anvil", "namespace": "n", "workspace": "w", "drs_url": "https://internal.example"},
+        "drs_url",
     ),
 ]
 
