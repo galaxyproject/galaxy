@@ -254,3 +254,27 @@ class TestToolPatchChecksPass(BaseToolPatchesIntegrationTestCase):
         assert (state["state"], state["collection"], state["path"]) == ("applied", CHECKS_COLLECTION, PATCH_PATH)
         assert (state["checks"], state["failed_checks"], state["shadowed"]) == ("passed", [], [SITE_COLLECTION])
         assert "#set $clean_identifier" in self._raw_tool_source()
+
+
+class TestToolPatchUnreadable(BaseToolPatchesIntegrationTestCase):
+    """A security patch file with something only a later Galaxy knows: the tool isn't loaded, so it can't be used."""
+
+    collection = "identifier_single_unsanitized_later_format"
+
+    def test_tool_is_not_loaded(self):
+        response = self._get("tools", data={"in_panel": False}, admin=True)
+        self._assert_status_code_is(response, 200)
+        listed = {tool["id"] for tool in response.json()}
+        # tools without a patch file load as usual
+        assert TOOL_ID not in listed and COPY_TOOL_ID in listed
+        with self.dataset_populator.test_history() as history_id:
+            hda = self.dataset_populator.new_dataset(history_id, content="1\n", name="a.b", wait=True)
+            response = self.dataset_populator.run_tool_raw(TOOL_ID, _inputs(hda["id"]), history_id)
+            self._assert_status_code_is(response, 400)
+            assert response.json()["err_msg"] == "Tool not found."
+
+    def test_admins_are_told_why(self):
+        response = self._get("tools/error_stack", admin=True)
+        self._assert_status_code_is(response, 200)
+        (error,) = [e["error"] for e in response.json() if TOOL_ID in e["error"]]
+        assert "is not loaded: Galaxy can't read patches/_local/identifier_single_unsanitized/1.0.0.yml" in error

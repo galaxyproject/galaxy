@@ -8,6 +8,8 @@ When targeting a remote Galaxy server (GALAXY_TEST_EXTERNAL), falls back to
 the real external URLs with automatic skip-if-down behavior.
 """
 
+from __future__ import annotations
+
 import os
 import re
 import threading
@@ -203,17 +205,22 @@ class MockHttpServer:
         return url
 
 
-def start_mock_http_server(host: str = "127.0.0.1", port: int = 0) -> tuple[HTTPServer, str]:
+def start_mock_http_server(
+    host: str = "127.0.0.1",
+    port: int = 0,
+    handler_class: type[MockHTTPRequestHandler] = MockHTTPRequestHandler,
+) -> tuple[HTTPServer, str]:
     """Start a mock HTTP server in a daemon thread.
 
     Args:
         host: Address to bind to. Defaults to 127.0.0.1.
         port: Port to bind to. 0 means OS-assigned.
+        handler_class: Request handler; subclasses carry their own routes.
 
     Returns:
         Tuple of (server, base_url).
     """
-    server = HTTPServer((host, port), MockHTTPRequestHandler)
+    server = HTTPServer((host, port), handler_class)
     actual_port = server.server_address[1]
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()

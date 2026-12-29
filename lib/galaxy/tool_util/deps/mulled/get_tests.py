@@ -92,12 +92,12 @@ def get_commands_from_yaml(yaml_content: bytes) -> Optional[Dict[str, Any]]:
     return package_tests
 
 
-def get_run_test(file: str) -> Dict[str, Any]:
+def get_run_test(file: bytes) -> Dict[str, Any]:
     r"""
     Get tests from a run_test.sh file
     """
     package_tests = {}
-    package_tests["commands"] = [file.replace("\n", " && ")]
+    package_tests["commands"] = [unicodify(file).replace("\n", " && ")]
     return package_tests
 
 
@@ -122,7 +122,7 @@ def get_test_from_anaconda(url: str) -> Optional[Dict[str, Any]]:
         if package_tests:
             return package_tests
     if "info/recipe/run_test.sh" in content_dict:
-        return get_run_test(unicodify(content_dict["info/recipe/run_test.sh"]))
+        return get_run_test(content_dict["info/recipe/run_test.sh"])
     return None
 
 
@@ -148,21 +148,20 @@ def find_anaconda_download_url(
     return None
 
 
-def open_recipe_file(file, recipes_path=None, github_repo="bioconda/bioconda-recipes"):
+def open_recipe_file(file, recipes_path=None, github_repo="bioconda/bioconda-recipes") -> bytes:
     """
-    Open a file at a particular location and return contents as string
+    Open a file at a particular location and return its contents as bytes
     """
     if recipes_path:
-        return open(f"{recipes_path}/{file}").read()
+        with open(f"{recipes_path}/{file}", "rb") as f:
+            return f.read()
     else:  # if no clone of the repo is available locally, download from GitHub
         r = requests.get(
             f"https://raw.githubusercontent.com/{github_repo}/master/{file}",
             timeout=MULLED_SOCKET_TIMEOUT,
         )
-        if r.status_code == 404:
-            raise OSError
-        else:
-            return r.content
+        r.raise_for_status()
+        return r.content
 
 
 def get_alternative_versions(filepath, filename, recipes_path=None, github_repo="bioconda/bioconda-recipes"):
@@ -181,13 +180,12 @@ def get_alternative_versions(filepath, filename, recipes_path=None, github_repo=
     r.raise_for_status()
     for subfile in json.loads(r.text):
         if subfile["type"] == "dir":
-            if (
-                requests.get(
-                    f"https://raw.githubusercontent.com/{github_repo}/master/{subfile['path']}/{filename}",
-                    timeout=MULLED_SOCKET_TIMEOUT,
-                ).status_code
-                == 200
-            ):
+            r = requests.get(
+                f"https://raw.githubusercontent.com/{github_repo}/master/{subfile['path']}/{filename}",
+                timeout=MULLED_SOCKET_TIMEOUT,
+            )
+            if r.status_code != 404:
+                r.raise_for_status()
                 versions.append(f"{subfile['path']}/{filename}")
     return versions
 
@@ -198,6 +196,12 @@ def try_a_func(func1, func2, param, container):
     """
     try:
         result = func1(func2(*param))
+    except requests.exceptions.RequestException as e:
+        # This is an OSError too, but only a 404 means that there is no such file.
+        # Anything else is an outage, which must not be reported as "no tests".
+        if e.response is not None and e.response.status_code == 404:
+            return None
+        raise
     except OSError:
         return None
     if result:

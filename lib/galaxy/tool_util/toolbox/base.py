@@ -11,6 +11,7 @@ from typing import (
     Dict,
     List,
     Optional,
+    Set,
     Tuple,
     TYPE_CHECKING,
     Union,
@@ -30,6 +31,7 @@ from galaxy.exceptions import (
     ObjectNotFound,
     RequestParameterInvalidException,
 )
+from galaxy.tool_util.patches import UnreadableToolPatchError
 from galaxy.util import (
     etree,
     ExecutionTimer,
@@ -201,6 +203,8 @@ class AbstractToolBox(ManagesIntegratedToolPanelMixin):
         self._tool_panel = ToolPanelElements()
         self._index = 0
         self.data_manager_tools: Dict[str, Tool] = {}
+        # real paths of the tools refused for an unreadable patch file
+        self._refused_paths: Set[str] = set()
         self._lineage_map = LineageMap(app)
         # Sets self._integrated_tool_panel and self._integrated_tool_panel_config_has_contents
         self._init_integrated_tool_panel(app.config)
@@ -975,6 +979,9 @@ class AbstractToolBox(ManagesIntegratedToolPanelMixin):
         except OSError as exc:
             exc_info = exc.errno != ENOENT
             log.error("Error reading tool configuration file from path '%s': %s", path, exc, exc_info=exc_info)
+        except UnreadableToolPatchError as exc:
+            # no need for a stack trace, the message says which file to fix
+            log.error("%s", exc)
         except Exception:
             log.exception("Error reading tool from path: %s", path)
 
@@ -1162,7 +1169,7 @@ class AbstractToolBox(ManagesIntegratedToolPanelMixin):
                 return tool.id
             except ToolLoadConfigurationConflict as e:
                 log.warning(f"Configuration does not permit loading tool {tool_file} - {e}")
-            except ToolLoadError as e:
+            except (ToolLoadError, UnreadableToolPatchError) as e:
                 # no need for full stack trace - ToolLoadError corresponds to a known load
                 # error with defined cause that is included in the message
                 log.error(f"Failed to load potential tool {tool_file} - {e}")
@@ -1187,6 +1194,14 @@ class AbstractToolBox(ManagesIntegratedToolPanelMixin):
         if (tool_loaded or force_watch) and self._tool_watcher:
             self._tool_watcher.watch_directory(directory, quick_load)
 
+    def load_tool_for_config(self, config_file: "StrPath", guid: str) -> "Tool":
+        """Load a Tool Shed tool only to write its entry in Galaxy's config files, without registering or caching it.
+
+        This works for a tool that Galaxy refuses to load for an unreadable patch file, so its entry is there when the
+        file can be read. Never run the returned tool: it may be unpatched. Its code files aren't run either.
+        """
+        return self.create_tool(config_file, guid=guid, apply_patches=False, allow_code_files=False)
+
     def load_tool(
         self,
         config_file: "StrPath",
@@ -1208,6 +1223,11 @@ class AbstractToolBox(ManagesIntegratedToolPanelMixin):
                     guid=guid,
                     **kwds,
                 )
+            except UnreadableToolPatchError:
+                # A copy loaded earlier lacks the patch, or the tool's files changed since it was read. Drop it rather
+                # than recover it.
+                self._remove_tools_loaded_from(config_file)
+                raise
             except Exception:
                 # If the tool is broken but still exists we can load it from the cache
                 tool = self.load_tool_from_cache(config_file, recover_tool=True)
@@ -1303,12 +1323,16 @@ class AbstractToolBox(ManagesIntegratedToolPanelMixin):
         else:
             old_tool = self._tools_by_id[tool_id]
             assert old_tool.config_file
-            new_tool = self.load_tool(
-                old_tool.config_file,
-                guid=old_tool.guid,
-                tool_shed_repository=old_tool.tool_shed_repository,
-                use_cached=False,
-            )
+            try:
+                new_tool = self.load_tool(
+                    old_tool.config_file,
+                    guid=old_tool.guid,
+                    tool_shed_repository=old_tool.tool_shed_repository,
+                    use_cached=False,
+                )
+            except UnreadableToolPatchError as e:
+                log.error("%s", e)
+                return str(e), "error"
             # The tool may have been installed from a tool shed, so set the tool shed attributes.
             # Since the tool version may have changed, we don't override it here.
             new_tool.id = old_tool.id
@@ -1327,6 +1351,50 @@ class AbstractToolBox(ManagesIntegratedToolPanelMixin):
             message = {"name": old_tool.name, "id": old_tool.id, "version": old_tool.version}
             status = "done"
         return message, status
+
+    def _remove_tools_loaded_from(self, config_file: "StrPath") -> None:
+        """Drop every registered or cached copy of the tool in ``config_file``, however it can be looked up."""
+        path = os.path.realpath(config_file)
+        self._refused_paths.add(path)
+
+        def from_path(tool: "Tool") -> bool:
+            # A tool resolves its path when it loads. Resolving every tool's again here is slow with many tools.
+            return tool.config_file == path
+
+        for tool_id, versions in list(self._tool_versions_by_id.items()):
+            kept = {version: tool for version, tool in versions.items() if not from_path(tool)}
+            if kept:
+                self._tool_versions_by_id[tool_id] = kept
+            else:
+                del self._tool_versions_by_id[tool_id]
+        for tool_id, tool in list(self._tools_by_id.items()):
+            if from_path(tool):
+                if others := self._tool_versions_by_id.get(tool_id):
+                    self._tools_by_id[tool_id] = newest = max(others.values(), key=lambda t: t.version_object)
+                    self._tool_panel.replace_tool_for_id(tool_id, newest)
+                else:
+                    del self._tools_by_id[tool_id]
+                    self._tool_panel.remove_tool(tool_id)
+        for old_id, tools in list(self._tools_by_old_id.items()):
+            if others_by_old_id := [tool for tool in tools if not from_path(tool)]:
+                self._tools_by_old_id[old_id] = others_by_old_id
+            else:
+                del self._tools_by_old_id[old_id]
+        for tool_id, tool in list(self.data_manager_tools.items()):
+            if from_path(tool):
+                del self.data_manager_tools[tool_id]
+        tool_cache: Optional[ToolCache] = getattr(self.app, "tool_cache", None)
+        if tool_cache:
+            tool_cache.expire_path(config_file)
+        datatypes_registry = getattr(self.app, "datatypes_registry", None)
+        if datatypes_registry:
+            datatypes_registry.remove_converters(from_path)
+
+    def adopt_data_manager_tools(self, data_manager_tools: Dict[str, "Tool"]) -> None:
+        """Take over a previous toolbox's data manager tools, except those this toolbox refused to load."""
+        self.data_manager_tools = {
+            tool_id: tool for tool_id, tool in data_manager_tools.items() if tool.config_file not in self._refused_paths
+        }
 
     def remove_tool_by_id(self, tool_id, remove_from_panel=True):
         """
