@@ -381,6 +381,25 @@ def test_parse_reads_text_row_after_many_empty_lines():
     assert [row["name"] for row in parsed.rows] == ["a", "z"]
 
 
+def test_parse_xlsx_with_many_unrecognized_columns_between_recognized_ones():
+    unrecognized: list[str | None] = [f"note {i}" for i in range(60)]
+    blank: list[str | None] = [None] * 60
+    rows: list[list[str | None]] = [
+        ["URI", *unrecognized, "Name"],
+        ["https://example.org/a.bed", *blank, "a"],
+        [None, *unrecognized, None],
+        ["https://example.org/b.bed", *unrecognized, "b"],
+        ["https://example.org/c.bed", *blank, None],
+    ]
+    parsed = parse(ParseFetchWorkbook(content=_fetch_workbook_base64(rows, "xlsx")))
+    assert [column.type for column in parsed.columns] == ["url", "name"]
+    assert parsed.rows == [
+        {"url": "https://example.org/a.bed", "name": "a"},
+        {"url": "https://example.org/b.bed", "name": "b"},
+        {"url": "https://example.org/c.bed", "name": None},
+    ]
+
+
 def test_parse_paired_list():
     # workbook has URI 1 and URI 2 columns - make sure they are broken out and have a paired_indicator column
     # for the rule builder.
