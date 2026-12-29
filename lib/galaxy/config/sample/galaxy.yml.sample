@@ -2232,14 +2232,16 @@ galaxy:
 
   # List of allowed local network addresses for "Upload from URL" dialog
   # and for file sources that users create from templates, such as an
-  # FTP, S3 or WebDAV server on the local network (file sources an
-  # administrator configures are not checked). By default, Galaxy will
-  # deny access to the local network address space, to prevent users
-  # making requests to services which the administrator did not intend
-  # to expose. Previously, you could request any network service that
-  # Galaxy might have had access to, even if the user could not normally
-  # access it. It should be a comma-separated list of IP addresses or IP
-  # address/mask, e.g. 10.10.10.10,10.0.1.0/24,fd00::/8
+  # FTP, S3 or WebDAV server on the local network. That includes
+  # templates in which the administrator set the address; file sources
+  # in the file sources configuration are not checked. An address on
+  # this list is open to both uses, on every port. By default, Galaxy
+  # will deny access to the local network address space, to prevent
+  # users making requests to services which the administrator did not
+  # intend to expose. Previously, you could request any network service
+  # that Galaxy might have had access to, even if the user could not
+  # normally access it. It should be a comma-separated list of IP
+  # addresses or IP address/mask, e.g. 10.10.10.10,10.0.1.0/24,fd00::/8
   #fetch_url_allowlist: null
 
   # Enables GDPR Compliance mode. This makes several changes to the way
