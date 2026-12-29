@@ -371,7 +371,7 @@ def test_parse_reads_xlsx_row_far_below_the_data():
     parsed = parse(ParseFetchWorkbook(content=_xlsx_base64(workbook)))
     assert [row["name"] for row in parsed.rows] == ["a", "z"]
     # The rows between are not visited, or a single cell at the bottom of a sheet would make it slow to read.
-    numbered_rows = workbook_util.load_workbook_from_base64(_xlsx_base64(workbook)).iter_numbered_rows(2)
+    numbered_rows = workbook_util.load_workbook_from_base64(_xlsx_base64(workbook)).iter_numbered_rows([0, 1])
     assert [row_number for row_number, _ in numbered_rows] == [1, 2, 100_000]
 
 
