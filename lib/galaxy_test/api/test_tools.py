@@ -542,7 +542,11 @@ class TestToolsApi(ApiTestCase, TestsTools):
             response.raise_for_status()
             input_param = next(i for i in response.json()["inputs"] if i["name"] == "input1")
             assert input_param["optional"] is False
-            assert input_param["default_location"].endswith("/test-data/1.bed")
+            # The default of cat_default is the first line of test-data/1.bed as a base64:// URI.
+            scheme, _, encoded = input_param["default_location"].partition("://")
+            assert scheme == "base64"
+            with open(self.get_filename("1.bed"), "rb") as fh:
+                assert base64.b64decode(encoded) == fh.readline()
 
     @skip_without_tool("cat1")
     def test_build_data_options_limit_clamped(self):
