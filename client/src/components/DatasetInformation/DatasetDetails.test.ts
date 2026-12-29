@@ -17,13 +17,13 @@ jest.mock("@/composables/config", () => ({
 const DATASET_ID = "dataset_id";
 const JOB_ID = "job_id";
 const PEEK =
-    '<table cellspacing="0" cellpadding="3"><tr><td onclick="alert(1)">col1</td></tr></table>' +
-    "<script>alert(1)</script>";
+    '<table cellspacing="0" cellpadding="3"><tr><td onclick="alert(1)" style="position: fixed">col1</td></tr></table>' +
+    '<img src="https://example.org/image.png"><script>alert(1)</script>';
 
 const { server, http } = useServerMock();
 
 describe("DatasetDetails", () => {
-    it("renders the dataset peek as a table without event handlers or scripts", async () => {
+    it("renders the dataset peek as a table without event handlers, scripts, styles or images", async () => {
         server.use(
             http.untyped.get("/api/datasets/:dataset_id", () => {
                 return HttpResponse.json({ id: DATASET_ID, state: "ok", creating_job: JOB_ID, peek: PEEK });
@@ -45,5 +45,7 @@ describe("DatasetDetails", () => {
         expect(peek.find("td").text()).toBe("col1");
         expect(peek.find("td").attributes("onclick")).toBeUndefined();
         expect(peek.find("script").exists()).toBe(false);
+        expect(peek.find("td").attributes("style")).toBeUndefined();
+        expect(peek.find("img").exists()).toBe(false);
     });
 });

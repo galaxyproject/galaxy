@@ -5,11 +5,11 @@ import { shallowMount } from "@vue/test-utils";
 import DatasetDetails from "./DatasetDetails.vue";
 
 const PEEK =
-    '<table cellspacing="0" cellpadding="3"><tr><td onclick="alert(1)">chr1</td><td>100</td></tr></table>' +
-    "<script>alert(1)</script>";
+    '<table cellspacing="0" cellpadding="3"><tr><td onclick="alert(1)" style="position: fixed">chr1</td><td>100</td></tr></table>' +
+    '<img src="https://example.org/image.png"><script>alert(1)</script>';
 
 describe("History DatasetDetails", () => {
-    it("renders the dataset peek as a table without event handlers or scripts", () => {
+    it("renders the dataset peek as a table without event handlers, scripts, styles or images", () => {
         const pinia = createTestingPinia({
             initialState: { datasetStore: { storedDatasets: { abc: { id: "abc", state: "ok", peek: PEEK } } } },
         });
@@ -25,5 +25,7 @@ describe("History DatasetDetails", () => {
         expect(peek.findAll("td").at(0).text()).toBe("chr1");
         expect(peek.findAll("td").at(0).attributes("onclick")).toBeUndefined();
         expect(peek.find("script").exists()).toBe(false);
+        expect(peek.findAll("td").at(0).attributes("style")).toBeUndefined();
+        expect(peek.find("img").exists()).toBe(false);
     });
 });

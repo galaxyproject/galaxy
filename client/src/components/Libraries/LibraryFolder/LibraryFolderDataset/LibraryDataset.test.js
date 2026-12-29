@@ -25,7 +25,8 @@ const CANNOT_MANAGE_DATASET_ID = "cannot_manage_dataset_id";
 const EXPECTED_DATASET_DATA = unrestrictedDatasetResponse;
 const TABLE_PEEK_DATASET_ID = "table_peek_dataset_id";
 const TABLE_PEEK =
-    '<table cellspacing="0" cellpadding="3"><tr><td onclick="alert(1)">chr1</td></tr></table><script>alert(1)</script>';
+    '<table cellspacing="0" cellpadding="3"><tr><td onclick="alert(1)" style="position: fixed">chr1</td></tr></table>' +
+    '<img src="https://example.org/image.png"><script>alert(1)</script>';
 
 const mockDatatypesProvider = {
     render() {
@@ -152,7 +153,7 @@ describe("Libraries/LibraryFolder/LibraryFolderDataset/LibraryDataset.vue", () =
         expect(peek.text()).toBe(EXPECTED_DATASET_DATA.peek);
     });
 
-    it("renders the dataset peek as a table without event handlers or scripts", async () => {
+    it("renders the dataset peek as a table without event handlers, scripts, styles or images", async () => {
         const wrapper = await mountLibraryDatasetWrapper(localVue, TABLE_PEEK_DATASET_ID);
         const peek = wrapper.find(PEEK_VIEW);
 
@@ -160,6 +161,8 @@ describe("Libraries/LibraryFolder/LibraryFolderDataset/LibraryDataset.vue", () =
         expect(peek.find("td").text()).toBe("chr1");
         expect(peek.find("td").attributes("onclick")).toBeUndefined();
         expect(peek.find("script").exists()).toBe(false);
+        expect(peek.find("td").attributes("style")).toBeUndefined();
+        expect(peek.find("img").exists()).toBe(false);
     });
 
     it("should display input fields when `Modify` button is clicked", async () => {
