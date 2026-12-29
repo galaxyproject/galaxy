@@ -202,6 +202,19 @@ class TestExportDatasetAccessIntegration(integration_util.IntegrationTestCase):
             assert self._job_export_urls(history_id) == []
             assert UNREADABLE_ELEMENT not in self._job_export(history_id)
 
+    def test_task_based_export_is_listed_for_its_user_before_it_is_ready(self):
+        history_id, _ = self._published_history_with_unreadable_dataset()
+        with self._different_user(OTHER_USER):
+            response = self._post(
+                f"histories/{history_id}/prepare_store_download",
+                {"model_store_format": "tar.gz", "include_files": True},
+                json=True,
+            )
+            response.raise_for_status()
+            (own_export,) = self.dataset_populator.get_history_export_tasks(history_id)
+            assert own_export["task_uuid"] == response.json()["task"]["id"]
+            self.dataset_populator.wait_for_download_ready(UUID(response.json()["storage_request_id"]))
+
     def _history_shared_without_dataset_access(self) -> tuple[str, str]:
         history_id = self.dataset_populator.new_history()
         self.dataset_populator.new_dataset(history_id, content=f"{READABLE}\n", wait=True)

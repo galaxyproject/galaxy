@@ -852,7 +852,7 @@ class HistoryExportManager:
         """Returns the user a task-based export was created for."""
         metadata: Any = export.export_metadata
         if not metadata:
-            # The task has not started and there is no archive yet, so its record is shown like the owner's.
+            # Nothing was recorded for the request, so there is no archive; the record is shown like the owner's.
             return history.user_id
         if not isinstance(metadata, dict):
             metadata = json.loads(metadata)
