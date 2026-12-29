@@ -2,7 +2,6 @@
 Manager and Serializer for Users.
 """
 
-import calendar
 import hashlib
 import logging
 import random
@@ -636,23 +635,15 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
         session = self.session()
         session.commit()
 
-    def is_login_allowed(self, user) -> bool:
+    def may_obtain_api_key(self, user) -> bool:
         """
-        Whether a user who proved their password may log in: not deleted or purged, and activated
-        or still within the activation grace period. The login form also refuses external users,
-        this check deliberately does not.
+        Whether a user may be handed an API key: not deleted or purged, and activated when
+        ``user_activation_on`` is set. The activation grace period of the login form does not
+        apply, because a key keeps working after that period ends.
         """
         if user.deleted or user.purged:
             return False
-        if self.app.config.user_activation_on and not user.active:
-            return self._is_within_activation_grace_period(user)
-        return True
-
-    def _is_within_activation_grace_period(self, user) -> bool:
-        grace_period_hours = int(self.app.config.activation_grace_period)
-        # create_time is a naive UTC timestamp
-        seconds_since_created = time.time() - calendar.timegm(user.create_time.timetuple())
-        return grace_period_hours != 0 and seconds_since_created <= grace_period_hours * 3600
+        return not self.app.config.user_activation_on or bool(user.active)
 
     def get_or_create_remote_user(self, remote_user_email):
         """
