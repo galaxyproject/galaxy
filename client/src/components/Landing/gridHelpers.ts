@@ -6,6 +6,10 @@ import { useUploadConfigurations } from "@/composables/uploadConfigurations";
 export function enforceColumnUniqueness(colDef: ColDef) {
     colDef.valueSetter = (params: ValueSetterParams) => {
         const newValue = params.newValue;
+        if (typeof newValue !== "string" || newValue.trim() === "") {
+            Toast.error("Element identifiers can't be empty.");
+            return false;
+        }
         const rowIndex = params.node?.rowIndex ?? -1;
         let isDuplicate = false;
         params.api.forEachNode((node) => {
