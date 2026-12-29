@@ -7,6 +7,7 @@ import datetime
 import os
 import time
 from collections import defaultdict
+from dataclasses import dataclass
 from queue import (
     Empty,
     Queue,
@@ -27,6 +28,7 @@ from sqlalchemy.sql.expression import (
     or_,
     select,
     true,
+    update,
 )
 
 from galaxy import model
@@ -1296,6 +1298,18 @@ class JobHandlerQueue(BaseJobHandlerQueue):
             self.dispatcher.shutdown()
 
 
+# Failed kills are retried after 1, 2, 4, ... seconds, then every MAX_KILL_RETRY_DELAY seconds, for about 8 hours.
+MAX_KILL_RETRY_DELAY = 300
+MAX_KILL_ATTEMPTS = 100
+
+
+@dataclass
+class FailedKill:
+    attempts: int = 0
+    # time.monotonic() value
+    retry_at: float = 0
+
+
 class JobHandlerStopQueue(BaseJobHandlerQueue):
     """
     A queue for jobs which need to be terminated prematurely.
@@ -1305,8 +1319,8 @@ class JobHandlerStopQueue(BaseJobHandlerQueue):
         super().__init__(app, dispatcher)
         # self.queue contains tuples: (job_id, error message)
 
-        # Contains job ids whose kill raised an exception (only use from monitor thread)
-        self.kills_to_retry: list[int] = []
+        # Kills that raised an exception, by job id (only use from monitor thread)
+        self.failed_kills: dict[int, FailedKill] = {}
         name = "JobHandlerStopQueue.monitor_thread"
         self._init_monitor_thread(name, target=self.__monitor, config=app.config)
 
@@ -1356,9 +1370,6 @@ class JobHandlerStopQueue(BaseJobHandlerQueue):
                 self._pull_from_queue(jobs_to_check)
             except StopSignalException:
                 return
-        kills_to_retry, self.kills_to_retry = self.kills_to_retry, []
-        for job_id in kills_to_retry:
-            self.__kill(job_id)
         self._check_jobs(jobs_to_check)
 
     def put(self, job_id: int, error_msg: str | None = None):
@@ -1381,11 +1392,21 @@ class JobHandlerStopQueue(BaseJobHandlerQueue):
     def _add_newly_deleted_jobs(self, jobs_to_check: list[tuple[int, str | None]]):
         if self.track_jobs_in_database:
             newly_deleted_jobs = self._get_new_jobs()
+            # Forget the failed kills of jobs that have finished in the meantime
+            job_ids = {job.id for job in newly_deleted_jobs}
+            self.failed_kills = {job_id: kill for job_id, kill in self.failed_kills.items() if job_id in job_ids}
             for job in newly_deleted_jobs:
-                # job.stderr is always a string (job.job_stderr + job.tool_stderr, possibly `''`),
-                # while any `not None` message returned in self.queue.get_nowait() is interpreted
-                # as an error, so here we use None if job.stderr is false-y
-                jobs_to_check.append((job.id, job.stderr or None))
+                if self.__is_kill_due(job.id):
+                    # job.stderr is always a string (job.job_stderr + job.tool_stderr, possibly `''`),
+                    # while any `not None` message returned in self.queue.get_nowait() is interpreted
+                    # as an error, so here we use None if job.stderr is false-y
+                    jobs_to_check.append((job.id, job.stderr or None))
+        else:
+            jobs_to_check.extend((job_id, None) for job_id in self.failed_kills if self.__is_kill_due(job_id))
+
+    def __is_kill_due(self, job_id: int) -> bool:
+        failed_kill = self.failed_kills.get(job_id)
+        return failed_kill is None or failed_kill.retry_at <= time.monotonic()
 
     def _get_new_jobs(self):
         states = (model.Job.states.DELETING, model.Job.states.STOPPING)
@@ -1411,15 +1432,23 @@ class JobHandlerStopQueue(BaseJobHandlerQueue):
             # threads can only tell a job stopped by the user from a failed one by the committed state.
             try:
                 with self.sa_session.begin():
-                    needs_kill = self.__update_state(job_id, error_msg)
+                    states = self.__update_state(job_id, error_msg)
             except Exception:
                 log.exception("Failed to update the state of job %s, not stopping it", job_id)
                 continue
-            if needs_kill:
-                self.__kill(job_id)
+            if states:
+                try:
+                    self.__kill(job_id, *states)
+                except Exception:
+                    log.exception("Failed to schedule another attempt to stop job %s", job_id)
+            else:
+                self.failed_kills.pop(job_id, None)
 
-    def __update_state(self, job_id: int, error_msg: str | None) -> bool:
-        """Move the job to the state requested by the user, return whether its runner needs to stop it."""
+    def __update_state(self, job_id: int, error_msg: str | None) -> tuple[str, str] | None:
+        """Move the job to the state requested by the user.
+
+        Returns the job's previous and new state if its runner needs to stop it.
+        """
         job = self.sa_session.get(model.Job, job_id)
         assert job
         if (
@@ -1434,15 +1463,16 @@ class JobHandlerStopQueue(BaseJobHandlerQueue):
         ):
             # terminated before it got here
             log.debug("Job %s already finished, not deleting or stopping", job.id)
-            return False
+            return None
+        previous_state = job.state
         if job.state == job.states.DELETING:
             self.__delete(job, error_msg)
         elif job.state == job.states.STOPPING:
             self.__stop(job)
-        return job.job_runner_name is not None
+        return (previous_state, job.state) if job.job_runner_name is not None else None
 
-    def __kill(self, job_id: int):
-        """Tell the dispatcher to stop the job, and try again in the next monitor step if that fails."""
+    def __kill(self, job_id: int, previous_state: str, new_state: str):
+        """Tell the dispatcher to stop the job, and schedule another attempt if that fails."""
         try:
             job = self.sa_session.get(model.Job, job_id)
             assert job
@@ -1451,9 +1481,28 @@ class JobHandlerStopQueue(BaseJobHandlerQueue):
             self.sa_session.commit()
         except Exception:
             self.sa_session.rollback()
-            log.exception("Failed to stop job %s in its runner, will retry", job_id)
-            # The job is no longer in a state that _get_new_jobs selects.
-            self.kills_to_retry.append(job_id)
+            log.exception("Failed to stop job %s in its runner", job_id)
+            self.__schedule_retry(job_id, previous_state, new_state)
+        else:
+            self.failed_kills.pop(job_id, None)
+
+    def __schedule_retry(self, job_id: int, previous_state: str, new_state: str):
+        failed_kill = self.failed_kills.setdefault(job_id, FailedKill())
+        failed_kill.attempts += 1
+        if failed_kill.attempts >= MAX_KILL_ATTEMPTS:
+            log.error("Giving up on stopping job %s after %s attempts, it may still run", job_id, failed_kill.attempts)
+            del self.failed_kills[job_id]
+            return
+        failed_kill.retry_at = time.monotonic() + min(2 ** (failed_kill.attempts - 1), MAX_KILL_RETRY_DELAY)
+        if previous_state != new_state:
+            # Jobs waiting for a retry stay in the requested state in the database, so that a restarted handler finds
+            # them. The runner's threads may have finished the job already, in which case there is nothing to retry.
+            with self.sa_session.begin():
+                self.sa_session.execute(
+                    update(model.Job)
+                    .where(model.Job.id == job_id, model.Job.state == new_state)
+                    .values(state=previous_state)
+                )
 
 
 class DefaultJobDispatcher:

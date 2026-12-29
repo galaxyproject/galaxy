@@ -9,6 +9,7 @@ import pytest
 from galaxy.jobs.handler import (
     DefaultJobDispatcher,
     JobHandlerStopQueue,
+    MAX_KILL_ATTEMPTS,
 )
 from galaxy.model import Job
 from galaxy.model.unittest_utils.data_app import (
@@ -96,6 +97,21 @@ def monitor_step(stop_queue: JobHandlerStopQueue):
     stop_queue._JobHandlerStopQueue__monitor_step()  # type: ignore[attr-defined]
 
 
+def set_state(app: GalaxyDataTestApp, job_id: int, state: str):
+    with app.model.new_session() as session, session.begin():
+        job = session.get(Job, job_id)
+        assert job
+        job.state = state
+
+
+def raise_unreachable(job_id: int):
+    raise Exception("runner is unreachable")
+
+
+def make_retry_due(stop_queue: JobHandlerStopQueue, job_id: int):
+    stop_queue.failed_kills[job_id].retry_at = 0
+
+
 @pytest.mark.parametrize(
     "requested_state,tool_stderr,final_state",
     [
@@ -118,7 +134,7 @@ def test_failed_kill_is_retried_and_does_not_affect_other_jobs(app, runner, stop
 
     def fail_first_job(job_id):
         if job_id == failing_id:
-            raise Exception("runner is unreachable")
+            raise_unreachable(job_id)
 
     runner.on_stop = fail_first_job
     monitor_step(stop_queue)
@@ -127,11 +143,92 @@ def test_failed_kill_is_retried_and_does_not_affect_other_jobs(app, runner, stop
     runner.kills.clear()
     runner.on_stop = None
     monitor_step(stop_queue)
+    assert runner.kills == []
+
+    make_retry_due(stop_queue, failing_id)
+    monitor_step(stop_queue)
     assert runner.kills == [(failing_id, Job.states.DELETED)]
+    assert committed_state(app, failing_id) == Job.states.DELETED
 
     runner.kills.clear()
     monitor_step(stop_queue)
     assert runner.kills == []
+
+
+@pytest.mark.parametrize(
+    "requested_state,tool_stderr,final_state",
+    [
+        (Job.states.STOPPING, None, Job.states.STOPPED),
+        (Job.states.DELETING, None, Job.states.DELETED),
+        (Job.states.DELETING, "stopped by an administrator", Job.states.ERROR),
+    ],
+)
+def test_failed_kill_is_retried_after_restart(app, runner, stop_queue, requested_state, tool_stderr, final_state):
+    job_id = create_job(app, requested_state, tool_stderr=tool_stderr)
+    runner.on_stop = raise_unreachable
+    monitor_step(stop_queue)
+    assert committed_state(app, job_id) == requested_state
+
+    runner.kills.clear()
+    runner.on_stop = None
+    monitor_step(JobHandlerStopQueue(app, stop_queue.dispatcher))
+
+    assert runner.kills == [(job_id, final_state)]
+
+
+@pytest.mark.parametrize("finishes_during_kill", [True, False])
+def test_failed_kill_is_not_retried_once_job_finished(app, runner, stop_queue, finishes_during_kill):
+    job_id = create_job(app, Job.states.STOPPING)
+
+    def finish_and_fail(job_id):
+        if finishes_during_kill:
+            set_state(app, job_id, Job.states.OK)
+        raise_unreachable(job_id)
+
+    runner.on_stop = finish_and_fail
+    monitor_step(stop_queue)
+    if not finishes_during_kill:
+        set_state(app, job_id, Job.states.OK)
+    make_retry_due(stop_queue, job_id)
+    monitor_step(stop_queue)
+
+    assert runner.kills == [(job_id, Job.states.STOPPED)]
+    assert committed_state(app, job_id) == Job.states.OK
+    assert stop_queue.failed_kills == {}
+
+
+def test_gives_up_on_kills_that_keep_failing(app, runner, stop_queue):
+    job_id = create_job(app, Job.states.DELETING)
+    runner.on_stop = raise_unreachable
+    monitor_step(stop_queue)
+    stop_queue.failed_kills[job_id].attempts = MAX_KILL_ATTEMPTS - 1
+    make_retry_due(stop_queue, job_id)
+
+    monitor_step(stop_queue)
+    monitor_step(stop_queue)
+
+    assert len(runner.kills) == 2
+    assert committed_state(app, job_id) == Job.states.DELETED
+
+
+@pytest.mark.parametrize("finished", [True, False])
+def test_failed_kill_without_database_tracking(app, runner, stop_queue, finished):
+    stop_queue.track_jobs_in_database = False
+    job_id = create_job(app, Job.states.STOPPED)
+    stop_queue.put(job_id)
+    runner.on_stop = raise_unreachable
+    monitor_step(stop_queue)
+    assert len(runner.kills) == 1
+
+    runner.on_stop = None
+    if finished:
+        set_state(app, job_id, Job.states.OK)
+    make_retry_due(stop_queue, job_id)
+    monitor_step(stop_queue)
+    monitor_step(stop_queue)
+
+    assert len(runner.kills) == (1 if finished else 2)
+    assert stop_queue.failed_kills == {}
 
 
 def test_runner_can_commit_while_stopping_a_job(app, runner, stop_queue):
