@@ -15,6 +15,7 @@ from urllib.parse import (
 
 import requests
 from requests.adapters import HTTPAdapter
+from requests.sessions import SessionRedirectMixin
 from urllib3.connection import (
     HTTPConnection,
     HTTPSConnection,
@@ -227,8 +228,15 @@ def resolve_allowed_addresses(host: str, port: int | None, ip_allowlist: list[Ip
     return addrinfo_results
 
 
+CREDENTIAL_HEADERS = ("authorization", "cookie", "proxy-authorization")
+
+
 class ValidatingRedirectHandler(urllib.request.HTTPRedirectHandler):
-    """A urllib redirect handler that runs validate_non_local on each redirect target before following it."""
+    """A urllib redirect handler that runs validate_non_local on each redirect target before following it.
+
+    A redirect to another host, or to another scheme or port other than the upgrade from http to https, is
+    followed without the credential headers of the request.
+    """
 
     def __init__(self, ip_allowlist: list[IpAllowedListEntryT], schemes: tuple[str, ...] = HTTP_SCHEMES):
         self.ip_allowlist = ip_allowlist
@@ -238,7 +246,14 @@ class ValidatingRedirectHandler(urllib.request.HTTPRedirectHandler):
         if urlparse(newurl).scheme.lower() not in self.schemes:
             raise RequestParameterInvalidException(f"Refusing to follow redirect to unchecked URL scheme '{newurl}'.")
         validate_non_local(newurl, self.ip_allowlist, schemes=self.schemes)
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+        redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
+        # urllib copies the request headers to the new request. Credentials go on only where requests would
+        # send them: to the same host, on the same scheme and port or upgraded from http to https.
+        if redirected is not None and SessionRedirectMixin().should_strip_auth(req.full_url, newurl):
+            for name in list(redirected.headers):
+                if name.lower() in CREDENTIAL_HEADERS:
+                    del redirected.headers[name]
+        return redirected
 
 
 class _ValidatingConnection(HTTPConnection):
