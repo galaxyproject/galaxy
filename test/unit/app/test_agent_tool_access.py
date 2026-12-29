@@ -10,7 +10,10 @@ from pydantic_ai.models.test import TestModel  # noqa: E402
 
 from galaxy.agents import GalaxyAgentDependencies  # noqa: E402
 from galaxy.agents.registry import AgentRegistry  # noqa: E402
-from galaxy.agents.tools import ToolRecommendationAgent  # noqa: E402
+from galaxy.agents.tools import (  # noqa: E402
+    SimplifiedToolRecommendationResult,
+    ToolRecommendationAgent,
+)
 from galaxy.app_unittest_utils.toolbox_support import BaseToolBoxTestCase  # noqa: E402
 from galaxy.model import User  # noqa: E402
 from galaxy.work.context import WorkRequestContext  # noqa: E402
@@ -19,6 +22,7 @@ ADMIN_EMAIL = "admin@example.org"
 USER_EMAIL = "user@example.org"
 REGULAR_TOOL_ID = "regular_tool"
 ADMIN_ONLY_TOOL_ID = "admin_only_data_manager"
+NOT_INSTALLED = "does not appear to be installed"
 
 # Data manager tools may only be accessed by admins.
 ADMIN_ONLY_TOOL_CONTENTS = """<tool id="${tool_id}" name="Admin Only Data Manager" version="$version" tool_type="manage_data" profile="$profile">
@@ -41,7 +45,7 @@ class TestToolRecommendationAgentToolAccess(BaseToolBoxTestCase):
         self._init_tool(ADMIN_ONLY_TOOL_CONTENTS, filename="data_manager.xml", tool_id=ADMIN_ONLY_TOOL_ID)
         self._add_config("""<toolbox><tool file="tool.xml" /><tool file="data_manager.xml" /></toolbox>""")
 
-    def _get_tool_details(self, email: str, tool_id: str) -> dict[str, Any]:
+    def _agent(self, email: str) -> ToolRecommendationAgent:
         user = User(email=email, username=email.split("@")[0])
         deps = GalaxyAgentDependencies(
             trans=WorkRequestContext(app=self.app, user=user),
@@ -51,7 +55,19 @@ class TestToolRecommendationAgentToolAccess(BaseToolBoxTestCase):
             toolbox=self.toolbox,
             model_factory=TestModel,
         )
-        return asyncio.run(ToolRecommendationAgent(deps).get_tool_details(tool_id))
+        return ToolRecommendationAgent(deps)
+
+    def _get_tool_details(self, email: str, tool_id: str) -> dict[str, Any]:
+        return asyncio.run(self._agent(email).get_tool_details(tool_id))
+
+    def _recommend(self, email: str, tool_id: str) -> tuple[str, list[str]]:
+        agent = self._agent(email)
+        recommendation = SimplifiedToolRecommendationResult(
+            primary_tools=[{"id": tool_id, "name": "Recommended"}], confidence="high", reasoning=""
+        )
+        content = agent._format_recommendation_response(recommendation)
+        suggested_tool_ids = [s.parameters["tool_id"] for s in agent._create_suggestions(recommendation)]
+        return content, suggested_tool_ids
 
     def test_regular_tool_details(self):
         details = self._get_tool_details(USER_EMAIL, REGULAR_TOOL_ID)
@@ -68,3 +84,19 @@ class TestToolRecommendationAgentToolAccess(BaseToolBoxTestCase):
         details = self._get_tool_details(ADMIN_EMAIL, ADMIN_ONLY_TOOL_ID)
         assert details["name"] == "Admin Only Data Manager"
         assert [i["name"] for i in details["inputs"]] == ["admin_only_param"]
+
+    def test_regular_tool_is_suggested(self):
+        content, suggested_tool_ids = self._recommend(USER_EMAIL, REGULAR_TOOL_ID)
+        assert NOT_INSTALLED not in content
+        assert suggested_tool_ids == [REGULAR_TOOL_ID]
+
+    def test_admin_only_tool_is_not_suggested_to_regular_user(self):
+        assert self._recommend(USER_EMAIL, "no_such_tool")[1] == []
+        content, suggested_tool_ids = self._recommend(USER_EMAIL, ADMIN_ONLY_TOOL_ID)
+        assert NOT_INSTALLED in content
+        assert suggested_tool_ids == []
+
+    def test_admin_only_tool_is_suggested_to_admin(self):
+        content, suggested_tool_ids = self._recommend(ADMIN_EMAIL, ADMIN_ONLY_TOOL_ID)
+        assert NOT_INSTALLED not in content
+        assert suggested_tool_ids == [ADMIN_ONLY_TOOL_ID]

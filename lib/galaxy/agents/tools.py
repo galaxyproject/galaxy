@@ -456,7 +456,9 @@ class ToolRecommendationAgent(BaseGalaxyAgent):
 
         try:
             tool = self.deps.toolbox.get_tool(tool_id)
-            return tool is not None and not tool.hidden
+            return (
+                tool is not None and not tool.hidden and tool.allow_user_access(self.deps.user, attempting_access=False)
+            )
         except (AttributeError, KeyError, TypeError) as e:
             log.debug(f"Error verifying tool {tool_id}: {e}")
             return False
