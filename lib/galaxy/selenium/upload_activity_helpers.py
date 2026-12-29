@@ -725,7 +725,7 @@ class BaseUploadContext:
     def start_for_uploaded_hids(self) -> list[int]:
         """Start the staged uploads and return the hids they will get, without waiting on them.
 
-        The hids are counted up from the current history's latest item, so the uploads must target it.
+        The hids are counted up from the current history's hid counter, so the uploads must target it.
         """
         if not self._context._targets_current_history:
             raise AssertionError("Uploaded hids are only known for uploads into the current history.")
@@ -733,7 +733,8 @@ class BaseUploadContext:
         if staged_item_count < 1:
             raise AssertionError("No staged upload items found. Stage files or content before starting the upload.")
 
-        initial_hid = self._current_latest_hid() + 1
+        # a copied history's counter can be past its latest item
+        initial_hid = self._context.driver_wrapper.current_history()["hid_counter"]
         self._context.start()
         # a collection upload adds only the collection to the history
         new_item_count = 1 if self._context._collection_config else staged_item_count
@@ -748,12 +749,6 @@ class BaseUploadContext:
 
     def _staged_dataset_count(self) -> int:
         return self._context._item_count
-
-    def _current_latest_hid(self) -> int:
-        latest_item = self._context.driver_wrapper._latest_history_item()
-        if latest_item and isinstance(latest_item, dict) and "hid" in latest_item:
-            return int(latest_item["hid"])
-        return 0
 
     def activate_advanced_mode(self: TUploadContext) -> TUploadContext:
         self._context.activate_advanced_mode()

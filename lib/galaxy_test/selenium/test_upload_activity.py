@@ -118,6 +118,28 @@ class TestUploadActivity(SeleniumTestCase, UsesHistoryItemAssertions):
 
     @selenium_test
     @requires_new_history
+    def test_uploaded_hids_in_copied_history(self):
+        """A copied history keeps its source's hid counter, even without the source's latest item."""
+        with self.dataset_populator.test_history(require_new=True, name="source history") as source_history_id:
+            self.dataset_populator.new_dataset(source_history_id, content="kept", wait=True)
+            latest = self.dataset_populator.new_dataset(source_history_id, content="deleted", wait=True)
+            self.dataset_populator.delete_dataset(source_history_id, latest["id"])
+            copy_response = self.dataset_populator.copy_history(source_history_id, all_datasets=False)
+            copy_response.raise_for_status()
+            copied_history_id = copy_response.json()["id"]
+            contents = self.dataset_populator.get_history_contents(history_id=copied_history_id)
+            assert [item["hid"] for item in contents] == [1]
+
+            self.home()
+            self.history_panel_switch_to(copied_history_id)
+            self.wait_for_current_history_id(copied_history_id)
+            uploader = self.upload_context("paste-content")
+            uploader.stage_paste_content("uploaded into the copy", {"name": "after copy"})
+            assert uploader.start_and_wait_for_uploaded_hids() == [3]
+            self.assert_item_name(3, "after copy")
+
+    @selenium_test
+    @requires_new_history
     def test_target_history_change(self):
         """Upload can be redirected to a non-current history via target selector."""
         with self.dataset_populator.test_history(require_new=True, name="target history") as target_history_id:
