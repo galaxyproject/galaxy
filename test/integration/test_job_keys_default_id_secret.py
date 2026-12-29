@@ -1,14 +1,31 @@
 """Job keys depend on nothing but id_secret, so Galaxy refuses them while id_secret has its public default."""
 
+import os
 import tempfile
 
 import requests
 
 from galaxy import model
 from galaxy_test.base import api_asserts
+from galaxy_test.base.populators import DatasetPopulator
 from galaxy_test.driver import integration_util
 
 FILE_CONTENT = "content only the job should read"
+PULSAR_REMOTE_TRANSFER_JOB_CONF = """
+runners:
+  pulsar_embed:
+    load: galaxy.jobs.runners.pulsar:PulsarEmbeddedJobRunner
+    pulsar_app_config:
+      tool_dependency_dir: none
+      conda_auto_init: false
+      conda_auto_install: false
+execution:
+  default: pulsar_embed
+  environments:
+    pulsar_embed:
+      runner: pulsar_embed
+      default_file_action: remote_transfer
+"""
 
 
 class TestJobKeysDefaultIdSecretIntegration(integration_util.IntegrationTestCase):
@@ -60,3 +77,28 @@ class TestJobKeysDefaultIdSecretIntegration(integration_util.IntegrationTestCase
         api_asserts.assert_status_code_is(response, 403)
         api_asserts.assert_error_code_is(response, 403004)
         api_asserts.assert_error_message_contains(response, "id_secret")
+
+
+class TestPulsarRemoteTransferDefaultIdSecretIntegration(integration_util.IntegrationTestCase):
+    framework_tool_and_types = True
+    dataset_populator: DatasetPopulator
+
+    @classmethod
+    def handle_galaxy_config_kwds(cls, config):
+        super().handle_galaxy_config_kwds(config)
+        del config["id_secret"]
+        job_conf_path = os.path.join(cls._test_driver.mkdtemp(), "job_conf.yml")
+        with open(job_conf_path, "w") as f:
+            f.write(PULSAR_REMOTE_TRANSFER_JOB_CONF)
+        config["job_config_file"] = job_conf_path
+
+    def setUp(self):
+        super().setUp()
+        self.dataset_populator = DatasetPopulator(self.galaxy_interactor)
+
+    def test_job_fails_at_submission(self):
+        with self.dataset_populator.test_history() as history_id:
+            self.dataset_populator.run_tool("create_2", inputs={}, history_id=history_id)
+            dataset = self.dataset_populator.get_history_dataset_details(history_id, wait=True, assert_ok=False)
+            assert dataset["state"] == "error"
+            assert "id_secret" in dataset["misc_info"]
