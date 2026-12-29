@@ -28,10 +28,10 @@ describe("TextSummary", () => {
 
     it("keeps the target of a link and stops a new window from reaching its opener", () => {
         const description =
-            '<a id="new" href="https://example.org" target="_blank">new</a>' +
-            '<a id="named" href="https://example.org" target="docs" rel="nofollow">named</a>' +
-            '<a id="self" href="https://example.org" target="_self">self</a>' +
-            '<a id="plain" href="https://example.org">plain</a>';
+            '<a href="https://example.org" target="_blank">new</a>' +
+            '<a href="https://example.org" target="docs" rel="nofollow">named</a>' +
+            '<a href="https://example.org" target="_self">self</a>' +
+            '<a href="https://example.org">plain</a>';
         const paragraph = mountSummary({ description, isHtml: true }).find(".html-paragraph");
         const link = (text: string) =>
             paragraph
@@ -45,5 +45,13 @@ describe("TextSummary", () => {
         expect(link("self").attributes("rel")).toBeUndefined();
         expect(link("plain").attributes("target")).toBeUndefined();
         expect(link("plain").attributes("rel")).toBeUndefined();
+    });
+
+    it("drops style, class and id attributes from an HTML description", () => {
+        const description = '<p id="masthead" class="position-fixed w-100" style="position: fixed; top: 0">Mapped</p>';
+        const paragraph = mountSummary({ description, isHtml: true }).find(".html-paragraph p");
+
+        expect(paragraph.text()).toBe("Mapped");
+        expect(paragraph.attributes()).toEqual({});
     });
 });

@@ -33,6 +33,8 @@ export function sanitizeSummaryHtml(html: string): string {
     return getSummaryPurifier().sanitize(html, {
         USE_PROFILES: { html: true },
         FORBID_TAGS: ["style", "form", "input", "button", "textarea", "select"],
+        // A summary is inline text: it keeps its formatting tags and leaves layout to the page.
+        FORBID_ATTR: ["style", "class", "id"],
         ADD_ATTR: ["target"],
     });
 }
