@@ -2105,11 +2105,12 @@ upload_activity:
     table_sortable_header: 'th.g-table-sortable[id^="g-table-field-${field}-"]'
     row_extension_select: '[data-test-id="upload-row-${row}-extension"] .single-item-selector'
     row_dbkey_select: '[data-test-id="upload-row-${row}-dbkey"] .single-item-selector'
+    # ${option} is one of space-to-tab, to-posix-lines, deferred, auto-decompress
+    row_option_checkbox: '[data-test-id="upload-row-${row}-options"] [data-test-id="${option}-toggle"]'
+    row_option_label: '[data-test-id="upload-row-${row}-options"] [data-test-id="${option}-toggle"] + .g-checkbox-label'
     paste_content_row_toggle_button: '[data-test-id="paste-content-toggle-${row}"]'
     paste_content_row_textarea: '[data-test-id="paste-content-textarea-${row}"]'
     row_remove_button: '[data-test-id="upload-row-${row}-remove"]'
-    paste_links_row_deferred_checkbox: '.url-table tbody tr:nth-child(${row}) [data-test-id="deferred-toggle"]'
-    paste_links_row_deferred_label: '.url-table tbody tr:nth-child(${row}) [data-test-id="deferred-toggle"] + .g-checkbox-label'
     # Target-history selectors (TargetHistorySelector inside UploadMethodView)
     target_history_banner: '.target-history-banner'
     target_history_change_link: '.target-history-banner .change-history-link'

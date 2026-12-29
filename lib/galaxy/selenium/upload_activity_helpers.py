@@ -68,6 +68,10 @@ RuleImportSource = Literal["pasted_table", "dataset_as_table", "remote_files", "
 CollectionType = Literal["list", "list:paired"]
 
 
+# The ${option} of navigation.yml's upload_activity.row_option_checkbox / row_option_label
+UploadRowOption = Literal["space-to-tab", "to-posix-lines", "deferred", "auto-decompress"]
+
+
 class UploadMetadata(TypedDict, total=False):
     name: str
     extension: str
@@ -97,10 +101,20 @@ class UploadItem:
         return self
 
     def set_deferred(self, deferred: bool) -> "UploadItem":
-        checkbox = self.context._row_deferred_checkbox(self.index)
-        if deferred != checkbox.is_selected():
-            self.context._row_deferred_label(self.index).wait_for_and_click()
+        return self._set_option("deferred", deferred)
+
+    def _set_option(self, option: UploadRowOption, checked: bool) -> "UploadItem":
+        """Set one of the row's option checkboxes; an option the upload method doesn't offer times out."""
+        if checked != self.is_option_checked(option):
+            self.context._toggle_checkbox(
+                self.context._row_option_checkbox(self.index, option),
+                self.context._row_option_label(self.index, option),
+                f"{option} option of upload row {self.index + 1}",
+            )
         return self
+
+    def is_option_checked(self, option: UploadRowOption) -> bool:
+        return self.context.is_row_option_checked(self.index, option)
 
     def apply_metadata(self, metadata: UploadMetadata) -> "UploadItem":
         if "name" in metadata:
@@ -259,6 +273,27 @@ class _UploadStaging:
         row = self._row_number(index)
         return self.components.upload_activity.row_dbkey_select(row=row)
 
+    def _row_option_checkbox(self, index: int, option: UploadRowOption) -> SmartTarget:
+        row = self._row_number(index)
+        return self.components.upload_activity.row_option_checkbox(row=row, option=option)
+
+    def is_row_option_checked(self, index: int, option: UploadRowOption) -> bool:
+        return self._row_option_checkbox(index, option).wait_for_present().is_selected()
+
+    def _row_option_label(self, index: int, option: UploadRowOption) -> SmartTarget:
+        row = self._row_number(index)
+        return self.components.upload_activity.row_option_label(row=row, option=option)
+
+    def _toggle_checkbox(self, checkbox: SmartTarget, label: SmartTarget, what: str) -> None:
+        """Click the label of an option checkbox, whose input takes no click, and wait for the input to change state."""
+        was_checked = checkbox.wait_for_present().is_selected()
+        label.wait_for_and_click()
+        self.driver_wrapper._wait_on(
+            lambda: checkbox.wait_for_present().is_selected() != was_checked,
+            f"{what} to be {'unchecked' if was_checked else 'checked'}",
+            wait_type=self.driver_wrapper.wait_types.UX_TRANSITION,
+        )
+
     def _select_method(self, method_id: UploadMethodId) -> None:
         if self._current_method_id == method_id:
             return
@@ -282,12 +317,6 @@ class _UploadStaging:
 
     def _row_remove_button(self, index: int) -> SmartTarget:
         raise AssertionError("Item removal is not available for this upload context")
-
-    def _row_deferred_checkbox(self, index: int) -> WebElementProtocol:
-        raise AssertionError("Deferred option is not available for this upload context")
-
-    def _row_deferred_label(self, index: int) -> SmartTarget:
-        raise AssertionError("Deferred label is not available for this upload context")
 
     def to_list(self, name: str) -> "_UploadStaging":
         raise AssertionError("Collection creation is not available for this upload context")
@@ -610,18 +639,6 @@ class UploadContext(_UploadStaging):
         row = self._row_number(index)
         return self.components.upload_activity.row_remove_button(row=row)
 
-    def _row_deferred_checkbox(self, index: int) -> WebElementProtocol:
-        if self._current_method_id != "paste-links":
-            raise AssertionError("Deferred option is only available for the paste-links method")
-        row = self._row_number(index)
-        return self.components.upload_activity.paste_links_row_deferred_checkbox(row=row).wait_for_present()
-
-    def _row_deferred_label(self, index: int) -> SmartTarget:
-        if self._current_method_id != "paste-links":
-            raise AssertionError("Deferred label is only available for the paste-links method")
-        row = self._row_number(index)
-        return self.components.upload_activity.paste_links_row_deferred_label(row=row)
-
 
 class UploadMethodInlineContext(_UploadStaging):
     """Inline upload context for workflow form inputs."""
@@ -746,6 +763,10 @@ class BaseUploadContext:
     def _staged_dataset_count(self) -> int:
         return self._context._item_count
 
+    def is_row_option_checked(self, index: int, option: UploadRowOption) -> bool:
+        """Whether the option checkbox of the staged row at ``index`` (from 0) is checked."""
+        return self._context.is_row_option_checked(index, option)
+
     def _staged_dataset_states(self) -> list[str]:
         """The state each staged dataset should end in, in row order."""
         return ["ok"] * self._staged_dataset_count()
@@ -788,7 +809,7 @@ class PasteLinksContext(BaseUploadContext):
     def _staged_dataset_states(self) -> list[str]:
         # Read from the rows, since set_deferred() and sort_by() change them after staging.
         rows = range(self._staged_dataset_count())
-        return ["deferred" if self._context._row_deferred_checkbox(row).is_selected() else "ok" for row in rows]
+        return ["deferred" if self.is_row_option_checked(row, "deferred") else "ok" for row in rows]
 
 
 class RemoteFilesContext(BaseUploadContext):

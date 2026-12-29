@@ -19,17 +19,12 @@ function updateOption(key: UploadOptionKey, value: boolean) {
     emit("update", { key, value });
 }
 
-function getToggleTestId(key: UploadOptionKey): string | undefined {
-    if (key === "deferred") {
-        return "deferred-toggle";
-    }
-
-    if (key === "autoDecompress") {
-        return "auto-decompress-toggle";
-    }
-
-    return undefined;
-}
+const toggleTestIds: Record<UploadOptionKey, string> = {
+    spaceToTab: "space-to-tab-toggle",
+    toPosixLines: "to-posix-lines-toggle",
+    deferred: "deferred-toggle",
+    autoDecompress: "auto-decompress-toggle",
+};
 </script>
 
 <template>
@@ -39,7 +34,7 @@ function getToggleTestId(key: UploadOptionKey): string | undefined {
             :key="option.key"
             v-g-tooltip.hover
             size="small"
-            :data-test-id="getToggleTestId(option.key)"
+            :data-test-id="toggleTestIds[option.key]"
             :model-value="option.checked"
             :title="option.title"
             @update:model-value="updateOption(option.key, $event)">
