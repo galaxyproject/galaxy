@@ -19,7 +19,7 @@ class TestDataSourceAsyncMessages(ApiTestCase):
 
     def _assert_plain_text_message(self, response, message: str):
         self._assert_status_code_is(response, 200)
-        assert response.headers["content-type"].startswith("text/plain")
+        assert response.headers["content-type"] == "text/plain; charset=UTF-8"
         assert response.text == message
 
     def test_unknown_tool_message_is_plain_text(self):

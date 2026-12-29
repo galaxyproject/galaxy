@@ -50,7 +50,7 @@ class ASync(BaseUIController):
         toolbox = self.get_toolbox()
         tool = toolbox.get_tool(tool_id)
         if not tool:
-            trans.response.set_content_type("text/plain")
+            trans.response.set_content_type("text/plain; charset=UTF-8")
             return f"Tool with id {tool_id} not found"
 
         if data_id:
@@ -58,7 +58,7 @@ class ASync(BaseUIController):
             # we have an incoming data_id
             #
             # every answer to a data source callback is a plain text message
-            trans.response.set_content_type("text/plain")
+            trans.response.set_content_type("text/plain; charset=UTF-8")
             data = trans.sa_session.query(HistoryDatasetAssociation).get(data_id)
 
             if not data:
