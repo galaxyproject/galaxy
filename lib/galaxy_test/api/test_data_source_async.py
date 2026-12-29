@@ -1,3 +1,5 @@
+from urllib.parse import urljoin
+
 from galaxy_test.base.decorators import requires_admin
 from galaxy_test.base.populators import (
     DatasetPopulator,
@@ -14,8 +16,7 @@ class TestDataSourceAsyncMessages(ApiTestCase):
         self.dataset_populator = DatasetPopulator(self.galaxy_interactor)
 
     def _async(self, path: str, **params):
-        instance_url = self.galaxy_interactor.api_url.split("/api")[0]
-        return self._get(f"{instance_url}/async/{path}", data=params, anon=True, allow_redirects=False)
+        return self._get(urljoin(self.url, f"async/{path}"), data=params, anon=True, allow_redirects=False)
 
     def _assert_plain_text_message(self, response, message: str):
         self._assert_status_code_is(response, 200)
