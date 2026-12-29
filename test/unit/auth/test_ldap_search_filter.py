@@ -48,10 +48,13 @@ OPTIONS = {
 }
 
 
-@pytest.fixture(params=["ldap", "ldap3"])
-def provider(request, monkeypatch):
-    connection = SearchRecorder()
+@pytest.fixture
+def connection():
+    return SearchRecorder()
 
+
+@pytest.fixture(params=["ldap", "ldap3"])
+def provider(request, monkeypatch, connection):
     def connect(server, user=None, **kwargs):
         if user is not None:
             connection.bind_users.append(user)
@@ -72,25 +75,24 @@ def provider(request, monkeypatch):
         monkeypatch.setattr(provider, "get_server", lambda options, params: None)
         provider.server, provider.auto_bind, provider.ldap_tls = None, True, True
     monkeypatch.setattr(ldap_ad, request.param, library)
-    provider.connection = connection
     return provider
 
 
 @pytest.fixture
-def search_filter(provider):
+def search_filter(provider, connection):
     def search(username, template=OPTIONS["search-filter"]):
         provider.ldap_search(None, username, {**OPTIONS, "search-filter": template})
-        (used,) = provider.connection.filters
+        (used,) = connection.filters
         return used
 
     return search
 
 
 @pytest.fixture
-def bind_user(provider):
+def bind_user(provider, connection):
     def bind(template, **params):
         assert provider._authenticate({"password": "secret", **params}, {**OPTIONS, "bind-user": template})
-        (used,) = provider.connection.bind_users
+        (used,) = connection.bind_users
         return used
 
     return bind
@@ -129,9 +131,9 @@ def test_wildcards_in_the_template_are_kept(search_filter):
         ('a"<>;\\\0b', r"a\22\3c\3e\3b\5c\00b"),
     ],
 )
-def test_search_base_values_are_matched_literally(provider, username, expected):
+def test_search_base_values_are_matched_literally(provider, connection, username, expected):
     provider.ldap_search(None, username, {**OPTIONS, "search-base": "ou={username},dc=example,dc=com"})
-    assert provider.connection.bases == [f"ou={expected},dc=example,dc=com"]
+    assert connection.bases == [f"ou={expected},dc=example,dc=com"]
 
 
 def test_bind_user_values_are_matched_literally_in_a_distinguished_name(bind_user):
