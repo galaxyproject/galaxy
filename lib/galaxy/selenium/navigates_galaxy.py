@@ -1814,9 +1814,13 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
             self.send_enter(elem)
             self.sleep_for(self.wait_types.UX_RENDER)
 
-    def navigate_to_histories_page(self):
+    def navigate_to_histories_activity(self) -> None:
+        """Open the Histories activity from the home page, without waiting for a tab's content."""
         self.home()
         self.components.histories.activity.wait_for_and_click()
+
+    def navigate_to_histories_page(self):
+        self.navigate_to_histories_activity()
         self.components.histories.history_cards.wait_for_present()
 
     def navigate_to_storage_dashboard(self):
@@ -1894,8 +1898,7 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         visualizations.show_all_button.wait_for_and_click()
 
     def navigate_to_histories_shared_with_me_page(self):
-        self.home()
-        self.components.histories.activity.wait_for_and_click()
+        self.navigate_to_histories_activity()
         self.components.shared_histories.shared_tab.wait_for_and_click()
 
     def navigate_to_manage_information(self):
@@ -2015,8 +2018,7 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         self.components.workflows.curated_tab.wait_for_and_click()
 
     def navigate_to_published_histories(self):
-        self.home()
-        self.components.histories.activity.wait_for_and_click()
+        self.navigate_to_histories_activity()
         self.components.published_histories.tab.wait_for_and_click()
 
     def navigate_to_tools(self):
