@@ -565,9 +565,14 @@ class BaseFilesSource(FilesSource, Generic[TTemplateConfig, TResolvedConfig]):
         if not self.get_writable():
             raise Exception("Cannot write to a non-writable file source.")
 
+    @property
+    def _from_user_template(self) -> bool:
+        return self.get_scheme() == USER_TEMPLATE_SCHEME
+
     def _refuse_private_addresses(self, context: FilesSourceRuntimeContext[TResolvedConfig]) -> None:
-        # a server an admin configured is trusted; one a user typed into a template is checked
-        if self.get_scheme() != USER_TEMPLATE_SCHEME:
+        # a source in the file sources configuration is trusted; every source made from a user template is
+        # checked, because its address can come from the user
+        if not self._from_user_template:
             return
         # galaxy.files.uris imports galaxy.files, which imports this module
         from galaxy.files.uris import refuse_private_addresses

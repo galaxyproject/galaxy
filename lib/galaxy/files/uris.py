@@ -103,7 +103,11 @@ def split_port(parsed_url: str, url: str) -> tuple[str, int]:
 
 
 def refuse_private_addresses(addresses: Iterable[str], ip_allowlist: list[IpAllowedListEntryT], label: str) -> None:
-    """Refuse URLs or host names (``host``, ``host:port`` or ``host/path``) that resolve to this server's own network."""
+    """Refuse URLs or host names (``host``, ``host:port`` or ``host/path``) that resolve to this server's own network.
+
+    An empty address is left to the caller, for whom it can mean the default server of a service. Any other
+    address has to name a host.
+    """
     for address in addresses:
         address = address.strip()
         if not address:
@@ -118,7 +122,10 @@ def refuse_private_addresses(addresses: Iterable[str], ip_allowlist: list[IpAllo
                 hosts.add(parse_url(url).host or "")
             except LocationParseError:
                 raise RequestParameterInvalidException(f"Could not verify the address '{address}'.")
-        for host in hosts - {""}:
+        hosts.discard("")
+        if not hosts:
+            raise RequestParameterInvalidException(f"Could not find a host in '{address}', the address of {label}.")
+        for host in hosts:
             host = host.strip("[]")
             try:
                 validate_non_local(f"http://{host}", ip_allowlist)

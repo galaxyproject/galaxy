@@ -2,7 +2,10 @@ import ipaddress
 
 import pytest
 
-from galaxy.exceptions import ConfigDoesNotAllowException
+from galaxy.exceptions import (
+    ConfigDoesNotAllowException,
+    RequestParameterInvalidException,
+)
 from galaxy.files.models import FileSourcePluginsConfig
 from galaxy.files.uris import refuse_private_addresses
 from ._util import configured_file_sources
@@ -62,3 +65,32 @@ def test_allowlisted_user_source_and_admin_source_connect(ftp_server, tmp_path):
 def test_disguised_and_ipv6_addresses_refused(address):
     with pytest.raises(ConfigDoesNotAllowException):
         refuse_private_addresses([address], [], "test source")
+
+
+@pytest.mark.parametrize("address", ["http:///latest", "/latest", "http://"])
+def test_address_without_a_host_refused(address):
+    with pytest.raises(RequestParameterInvalidException):
+        refuse_private_addresses([address], [], "test source")
+
+
+def _user_source(conf):
+    file_sources = configured_file_sources([{"id": "mine", "doc": "user source", "scheme": "gxuserfiles", **conf}])
+    return file_sources.get_file_source_path("gxuserfiles://mine/").file_source
+
+
+@pytest.mark.parametrize("host", ["", " "])
+def test_user_template_ftp_source_needs_a_host(host, ftp_server):
+    # the server listens on localhost, where an FTP client given an empty host connects
+    file_source = _user_source({"type": "ftp", "host": host, "port": ftp_server.port})
+    with pytest.raises(RequestParameterInvalidException, match="host name"):
+        file_source.list("/")
+
+
+@pytest.mark.parametrize("account_name", ["169.254.169.254/x?", "internal.example.org#", "Account", "ab"])
+def test_user_template_azure_source_refuses_account_name_that_is_not_one(account_name):
+    pytest.importorskip("fs.azblob")
+    file_source = _user_source(
+        {"type": "azure", "account_name": account_name, "container_name": "container", "account_key": "key"}
+    )
+    with pytest.raises(RequestParameterInvalidException, match="storage account name"):
+        file_source.list("/")
