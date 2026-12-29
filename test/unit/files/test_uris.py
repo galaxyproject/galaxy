@@ -155,6 +155,32 @@ def test_redirect_handler_refuses_unchecked_scheme():
 
 @pytest.mark.usefixtures("fake_public_dns")
 @pytest.mark.parametrize(
+    "url, redirect_url, keeps_credentials",
+    [
+        ("https://example.org/a", "https://example.org/b", True),
+        ("https://example.org/a", "https://EXAMPLE.org:443/b", True),
+        ("http://example.org/a", "https://example.org/b", True),
+        ("http://example.org:80/a", "https://example.org:443/b", True),
+        ("https://example.org/a", "https://storage.example.org/b", False),
+        ("https://example.org/a", "https://example.org.other.example/b", False),
+        ("https://example.org/a", "http://example.org/b", False),
+        ("https://example.org/a", "https://example.org:8443/b", False),
+        ("http://example.org:8080/a", "https://example.org:8443/b", False),
+        ("http://example.org/a", "ftp://example.org/b", False),
+    ],
+)
+def test_redirect_handler_keeps_credential_headers_on_same_origin_only(url, redirect_url, keeps_credentials):
+    handler = ValidatingRedirectHandler([], schemes=("http", "https", "ftp"))
+    credentials = {"Authorization": "Bearer token", "Cookie": "session=1", "Proxy-Authorization": "Basic cHJveHk="}
+    request = urllib.request.Request(url, headers={**credentials, "X-Other": "kept"})
+    redirected = handler.redirect_request(request, None, 302, "Found", {}, redirect_url)
+    assert redirected.get_header("X-other") == "kept"
+    sent = {name: redirected.get_header(name.capitalize()) for name in credentials}
+    assert sent == (credentials if keeps_credentials else dict.fromkeys(credentials))
+
+
+@pytest.mark.usefixtures("fake_public_dns")
+@pytest.mark.parametrize(
     "url, expected",
     [
         ("  http://example.org/a", "http://example.org/a"),

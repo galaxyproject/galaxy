@@ -40,6 +40,11 @@ FILE_SOURCES_CONF_WITHOUT_STOCK = os.path.join(SCRIPT_DIRECTORY, "http_without_s
 # localhost may resolve to either loopback address.
 LOOPBACK_ALLOWLIST = [ipaddress.ip_network("127.0.0.0/8"), ipaddress.ip_address("::1")]
 LOCALHOST_ALLOWLIST = FileSourcePluginsConfig(fetch_url_allowlist=[ipaddress.ip_network("127.0.0.0/24")])
+CREDENTIAL_HEADERS = {
+    "Authorization": "Bearer IBearTokens",
+    "Cookie": "session=1",
+    "Proxy-Authorization": "Basic cHJveHk=",
+}
 
 
 @pytest.mark.usefixtures("fake_public_dns")
@@ -326,6 +331,47 @@ def test_file_source_http_downloads_from_allowlisted_address(
     target = _realize(local_http_server.url("internal.example"), tmp_path, file_sources_config=LOCALHOST_ALLOWLIST)
     assert target.read_bytes() == LocalServer.BODY
     assert [request.host for request in local_http_server.requests] == [f"internal.example:{local_http_server.port}"]
+
+
+def _realize_with_headers_through_redirect(tmp_path, httpserver, start_host: str, redirect_url: str) -> dict[str, str]:
+    """Realize a URL on ``start_host`` that redirects to ``redirect_url``; return the headers the target received."""
+    httpserver.expect_request("/start").respond_with_data(status=302, headers={"Location": redirect_url})
+    httpserver.expect_request("/final").respond_with_data("redirected")
+    start_url = f"http://{start_host}:{httpserver.port}/start"
+    file_sources = configured_file_sources(FILE_SOURCES_CONF, LOCALHOST_ALLOWLIST)
+    file_source_pair = file_sources.get_file_source_path(start_url)
+    opts = FilesSourceOptions(
+        extra_props=PartialFilesSourceProperties.model_validate({"http_headers": CREDENTIAL_HEADERS})
+    )
+    target = tmp_path / "realized"
+    file_source_pair.file_source.realize_to(file_source_pair.path, str(target), opts=opts)
+    assert target.read_text() == "redirected"
+    start_request, final_request = (request for request, _ in httpserver.log)
+    assert {name: start_request.headers.get(name) for name in CREDENTIAL_HEADERS} == CREDENTIAL_HEADERS
+    return {name: final_request.headers[name] for name in CREDENTIAL_HEADERS if name in final_request.headers}
+
+
+def test_file_source_http_keeps_credential_headers_on_redirect_to_same_host(tmp_path, fake_dns: FakeDns, httpserver):
+    fake_dns.set("data.example", [LOCAL_ADDRESS])
+    received = _realize_with_headers_through_redirect(
+        tmp_path, httpserver, "data.example", f"http://data.example:{httpserver.port}/final"
+    )
+    assert received == CREDENTIAL_HEADERS
+
+
+def test_file_source_http_keeps_credential_headers_on_relative_redirect(tmp_path, fake_dns: FakeDns, httpserver):
+    fake_dns.set("data.example", [LOCAL_ADDRESS])
+    received = _realize_with_headers_through_redirect(tmp_path, httpserver, "data.example", "/final")
+    assert received == CREDENTIAL_HEADERS
+
+
+def test_file_source_http_drops_credential_headers_on_redirect_to_other_host(tmp_path, fake_dns: FakeDns, httpserver):
+    fake_dns.set("data.example", [LOCAL_ADDRESS])
+    fake_dns.set("storage.example", [LOCAL_ADDRESS])
+    received = _realize_with_headers_through_redirect(
+        tmp_path, httpserver, "data.example", f"http://storage.example:{httpserver.port}/final"
+    )
+    assert received == {}
 
 
 def test_file_source_ftp_connects_only_to_checked_address(tmp_path, fake_dns: FakeDns, ftp_server: FtpServerFixture):
