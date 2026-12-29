@@ -774,8 +774,9 @@ defineExpose<UploadMethodComponent>({ prepareUpload, reset });
                     table-class="table-sm file-table"
                     v-on="tableSortEvents">
                     <!-- Name column -->
-                    <template v-slot:cell(name)="{ item }">
+                    <template v-slot:cell(name)="{ item, index }">
                         <UploadTableNameCell
+                            :data-test-id="`upload-row-${index + 1}-name`"
                             :model-value="item.name"
                             :state="isNameValid(item.name)"
                             @update:model-value="item.name = $event"
@@ -805,8 +806,9 @@ defineExpose<UploadMethodComponent>({ prepareUpload, reset });
                             @update:model-value="bulk.setAllExtensions" />
                     </template>
 
-                    <template v-slot:cell(extension)="{ item }">
+                    <template v-slot:cell(extension)="{ item, index }">
                         <UploadTableExtensionCell
+                            :data-test-id="`upload-row-${index + 1}-extension`"
                             :model-value="item.extension"
                             :extensions="effectiveExtensions"
                             :warning="bulk.getExtensionWarning(item.extension)"
@@ -824,8 +826,9 @@ defineExpose<UploadMethodComponent>({ prepareUpload, reset });
                             @update:model-value="bulk.setAllDbKeys" />
                     </template>
 
-                    <template v-slot:cell(dbKey)="{ item }">
+                    <template v-slot:cell(dbKey)="{ item, index }">
                         <UploadTableDbKeyCell
+                            :data-test-id="`upload-row-${index + 1}-dbkey`"
                             :model-value="item.dbkey"
                             :db-keys="listDbKeys"
                             :disabled="!configurationsReady"
@@ -837,15 +840,19 @@ defineExpose<UploadMethodComponent>({ prepareUpload, reset });
                         <UploadTableOptionsHeader v-bind="headerOptionProps" v-on="headerOptionEvents" />
                     </template>
 
-                    <template v-slot:cell(options)="{ item }">
-                        <UploadTableOptionsCell v-bind="getRowOptionProps(item)" v-on="getRowOptionEvents(item)" />
+                    <template v-slot:cell(options)="{ item, index }">
+                        <UploadTableOptionsCell
+                            :data-test-id="`upload-row-${index + 1}-options`"
+                            v-bind="getRowOptionProps(item)"
+                            v-on="getRowOptionEvents(item)" />
                     </template>
 
                     <!-- Actions column -->
-                    <template v-slot:cell(actions)="{ item }">
+                    <template v-slot:cell(actions)="{ item, index }">
                         <GButton
                             v-g-tooltip.hover
                             class="remove-btn"
+                            :data-test-id="`upload-row-${index + 1}-remove`"
                             outline
                             transparent
                             title="Remove file from list"

@@ -798,13 +798,8 @@ class PasteContentContext(BaseUploadContext):
         return self._context.stage_paste_content(content, metadata)
 
 
-class PasteLinksContext(BaseUploadContext):
-    def stage_paste_link(self, url: str, metadata: UploadMetadata | None = None) -> UploadItem:
-        return self._context.stage_paste_link(url, metadata)
-
-    def stage_paste_links(self, url_metadata_pairs: list[tuple[str, UploadMetadata | None]]) -> "PasteLinksContext":
-        self._context.stage_paste_links(url_metadata_pairs)
-        return self
+class UrlUploadContext(BaseUploadContext):
+    """An upload method that has Galaxy fetch each dataset from a URL, so its rows offer the Deferred option."""
 
     def _staged_dataset_states(self) -> list[str]:
         # Read from the rows, since set_deferred() and sort_by() change them after staging.
@@ -812,7 +807,16 @@ class PasteLinksContext(BaseUploadContext):
         return ["deferred" if self.is_row_option_checked(row, "deferred") else "ok" for row in rows]
 
 
-class RemoteFilesContext(BaseUploadContext):
+class PasteLinksContext(UrlUploadContext):
+    def stage_paste_link(self, url: str, metadata: UploadMetadata | None = None) -> UploadItem:
+        return self._context.stage_paste_link(url, metadata)
+
+    def stage_paste_links(self, url_metadata_pairs: list[tuple[str, UploadMetadata | None]]) -> "PasteLinksContext":
+        self._context.stage_paste_links(url_metadata_pairs)
+        return self
+
+
+class RemoteFilesContext(UrlUploadContext):
     def stage_remote_file(
         self, source_label: str, file_label: str, metadata: UploadMetadata | None = None, path: str = ""
     ) -> RemoteFileUploadItem:
