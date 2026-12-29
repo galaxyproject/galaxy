@@ -776,6 +776,7 @@ histories:
       select: '${_} input[id^="g-card-select-history-"]'
       tags_toggle: '${_} .stateless-tags .toggle-button'
       tag: '${_} .stateless-tags .tag[data-option="${tag}"]'
+      unarchive: '${_} [id^="g-card-action-restore-history-"]'
   archive:
     selectors:
       archive_button: '.history-archive-wizard .archive-history-btn'

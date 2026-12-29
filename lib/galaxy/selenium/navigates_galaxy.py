@@ -3058,6 +3058,13 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         self.components.histories.archived_tab.wait_for_and_click()
         self.components.histories.archived_tab_active.wait_for_visible()
 
+    def histories_unarchive(self, history_id: str) -> None:
+        """Unarchive a history from its card on Histories > Archived Histories, confirming the dialog."""
+        card = self.components.histories.history_card.selector(history_id=history_id)
+        card.unarchive.wait_for_and_click()
+        self.components.confirm_dialog.ok_button.wait_for_and_click()
+        card.wait_for_absent_or_hidden()
+
     def click_history_option_extract_workflow(self):
         self.use_bootstrap_dropdown(option="extract workflow", menu="history options")
 

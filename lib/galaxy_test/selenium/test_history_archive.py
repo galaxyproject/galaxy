@@ -39,3 +39,26 @@ class TestHistoryArchive(SeleniumTestCase):
         self.navigate_to_archived_histories()
         assert archived_card.title.wait_for_text() == name
         self.screenshot("histories_archived_list")
+
+    @selenium_test
+    def test_unarchive_history(self):
+        name, history_id = self._archive_non_current_history()
+        archived_card = self.components.histories.history_card.selector(history_id=history_id)
+        self.navigate_to_archived_histories()
+        assert archived_card.title.wait_for_text() == name
+        self.histories_unarchive(history_id)
+        # let the confirmation toast finish sliding in so the screenshot doesn't catch it half off the page
+        self.components.toast.message.wait_for_visible()
+        self.sleep_for(self.wait_types.UX_RENDER)
+        self.screenshot("histories_archived_list_after_unarchive")
+        history = self.dataset_populator.get_history(history_id)
+        assert not history["archived"], history
+        self.navigate_to_histories_page()
+        assert archived_card.title.wait_for_text() == name
+
+    def _archive_non_current_history(self) -> tuple[str, str]:
+        """Create and archive a named history through the API, which leaves the current history as it is."""
+        name = self._get_random_name(prefix="archive")
+        history_id = self.dataset_populator.new_history(name)
+        self.dataset_populator.archive_history(history_id).raise_for_status()
+        return name, history_id
