@@ -141,6 +141,27 @@ class TestUploadActivity(SeleniumTestCase, UsesHistoryItemAssertions):
 
     @selenium_test
     @managed_history
+    def test_paste_links_spaces_to_tabs(self):
+        """Spaces→Tabs set on one of several pasted links converts that dataset only"""
+        converted_url = self.dataset_populator.base64_url_for_string("gene start end\nORF1ab 266 21555\n")
+        as_is_url = self.dataset_populator.base64_url_for_string("gene start end\nS 21563 25384\n")
+        uploader = self.upload_context("paste-links")
+        uploader.stage_paste_links(
+            [(converted_url, {"name": "converted", "space_to_tab": True}), (as_is_url, {"name": "as is"})]
+        )
+        assert uploader.start_and_wait_for_uploaded_hids() == [1, 2]
+        history_id = self.current_history_id()
+        contents = sorted(
+            (hda["name"], self.dataset_populator.get_history_dataset_content(history_id, dataset_id=hda["id"]))
+            for hda in self.history_contents(history_id)
+        )
+        assert contents == [
+            ("as is", "gene start end\nS 21563 25384\n"),
+            ("converted", "gene\tstart\tend\nORF1ab\t266\t21555\n"),
+        ], contents
+
+    @selenium_test
+    @managed_history
     def test_composite_file_upload(self):
         """Upload a composite datatype by filling slots with mixed source modes."""
         slot_url = self.dataset_populator.base64_url_for_string("a")
