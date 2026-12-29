@@ -1,3 +1,4 @@
+import json
 import os
 import tarfile
 from uuid import uuid4
@@ -275,6 +276,24 @@ class TestImportExportHistoryContentsViaTasksIntegration(IntegrationTestCase):
         assert new_hda["model_class"] == "HistoryDatasetAssociation"
         assert new_hda["state"] == "discarded"
         assert not new_hda["deleted"]
+
+    def test_export_imported_job_output(self, history_id: str):
+        # The store of a single dataset holds its creating job, but not the job's inputs.
+        output = self.dataset_populator.get_history_dataset_details(
+            history_id, dataset_id=self.dataset_populator.run_cat1(history_id).output_id
+        )
+        second_history_id, as_list = self.dataset_populator.reupload_contents(output)
+        assert len(as_list) == 1
+        imported_output = as_list[0]
+
+        temp_tar = self.dataset_populator.download_contents_to_store(second_history_id, imported_output, "tgz")
+        with tarfile.open(name=temp_tar) as tf:
+            jobs_attrs_file = tf.extractfile("jobs_attrs.txt")
+            assert jobs_attrs_file
+            jobs_attrs = json.load(jobs_attrs_file)
+        assert len(jobs_attrs) == 1
+        assert jobs_attrs[0]["tool_id"] == "cat1"
+        assert jobs_attrs[0]["params"]["input1"] == {"values": [{"id": None, "src": "hda"}]}
 
     def test_import_as_discarded_from_dict(self, history_id: str):
         as_list = self.dataset_populator.create_contents_from_store(
