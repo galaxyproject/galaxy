@@ -1712,12 +1712,19 @@ def send_mail(frm, to, subject, body, config, html=None, reply_to=None):
         # smtplib would split off the port as well, but then check the certificate against "host:port".
         smtp_host, port = smtp_host.split(":")
         smtp_port = int(port or 0)
+    has_credentials = bool(config.smtp_username and config.smtp_password)
+    # Nothing can get in between Galaxy and a mail server on this machine, which usually has a self-signed certificate.
+    is_loopback = _is_loopback_host(smtp_host)
+    # STARTTLS without credentials is opportunistic: a server that doesn't offer it gets the mail unencrypted,
+    # so its certificate is only verified when the connection carries credentials or smtp_ssl requires TLS.
+    verify_certificate = (
+        asbool(getattr(config, "smtp_verify_certificate", True)) and not is_loopback and (smtp_ssl or has_credentials)
+    )
     ssl_context = ssl.create_default_context()
-    # A mail server on this machine usually has a self-signed certificate, and nothing can get in between.
-    if not asbool(getattr(config, "smtp_verify_certificate", True)) or _is_loopback_host(smtp_host):
+    if not verify_certificate:
         ssl_context.check_hostname = False
         ssl_context.verify_mode = ssl.CERT_NONE
-    encrypted = smtp_ssl
+    safe_for_credentials = smtp_ssl or is_loopback
     if smtp_ssl:
         s = smtplib.SMTP_SSL(smtp_host, smtp_port, context=ssl_context)
     else:
@@ -1726,7 +1733,7 @@ def send_mail(frm, to, subject, body, config, html=None, reply_to=None):
         if not smtp_ssl:
             try:
                 s.starttls(context=ssl_context)
-                encrypted = True
+                safe_for_credentials = True
                 log.debug("Initiated SSL/TLS connection to SMTP server: %s", config.smtp_server)
             except RuntimeError as e:
                 log.warning("SSL/TLS support is not available to your Python interpreter: %s", e)
@@ -1735,11 +1742,15 @@ def send_mail(frm, to, subject, body, config, html=None, reply_to=None):
                 raise
             except smtplib.SMTPException as e:
                 log.warning("The server does not support the STARTTLS extension: %s", e)
-        if config.smtp_username and config.smtp_password:
-            if not encrypted:
+        if has_credentials:
+            if not safe_for_credentials:
+                log.error(
+                    "Not sending the SMTP username and password to %s over an unencrypted connection",
+                    config.smtp_server,
+                )
                 raise smtplib.SMTPException(
-                    f"Not sending the SMTP username and password to {config.smtp_server} over an unencrypted "
-                    "connection: STARTTLS is not available."
+                    "Not sending the SMTP username and password over an unencrypted connection: "
+                    "the mail server does not offer STARTTLS."
                 )
             try:
                 s.login(config.smtp_username, config.smtp_password)

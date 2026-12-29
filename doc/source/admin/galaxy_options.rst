@@ -1707,7 +1707,8 @@
     here (host:port). Galaxy will automatically try STARTTLS. If the
     server does not offer it, mail is sent unencrypted, unless
     smtp_username and smtp_password are set: these are never sent over
-    an unencrypted connection, so sending mail fails.
+    an unencrypted connection to another machine, so sending mail
+    fails.
 :Default: ``None``
 :Type: str
 
@@ -1752,11 +1753,15 @@
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 :Description:
-    Verify the certificate of the SMTP server when the connection is
-    encrypted (STARTTLS or smtp_ssl). Set this to false only if the
-    certificate of your SMTP server cannot be verified, for instance
-    because it is self-signed. The certificate of a server on
-    localhost is never verified.
+    Verify the certificate of the SMTP server when smtp_ssl is set, or
+    when smtp_username and smtp_password are sent after STARTTLS. Set
+    this to false only if the certificate of your SMTP server cannot
+    be verified, for instance because it is self-signed. A certificate
+    signed by your own certificate authority is verified if the
+    SSL_CERT_FILE environment variable points to that authority's
+    certificate. The certificate is never verified for a server on
+    localhost, or for STARTTLS without smtp_username and
+    smtp_password.
 :Default: ``true``
 :Type: bool
 

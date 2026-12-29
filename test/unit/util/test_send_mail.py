@@ -85,15 +85,29 @@ def _send(connections, **config) -> FakeSMTP:
     return connection
 
 
+CREDENTIALS = {"smtp_username": "galaxy", "smtp_password": "secret"}
+
+
 def _assert_verifies_certificate(context: ssl.SSLContext):
     assert context.verify_mode == ssl.CERT_REQUIRED
     assert context.check_hostname
 
 
-@pytest.mark.parametrize("smtp_ssl", [False, True])
-def test_certificate_verified(connections, smtp_ssl):
-    connection = _send(connections, smtp_ssl=smtp_ssl)
+def _assert_does_not_verify_certificate(context: ssl.SSLContext):
+    assert context.verify_mode == ssl.CERT_NONE
+    assert not context.check_hostname
+
+
+def test_certificate_verified_with_smtp_ssl(connections):
+    connection = _send(connections, smtp_ssl=True)
     _assert_verifies_certificate(connection.context)
+    assert len(connection.messages) == 1
+
+
+def test_certificate_not_verified_for_starttls_without_credentials(connections):
+    # Such a connection falls back to no encryption at all, so a certificate that fails verification must not stop mail.
+    connection = _send(connections)
+    _assert_does_not_verify_certificate(connection.context)
     assert len(connection.messages) == 1
 
 
@@ -111,22 +125,22 @@ def test_default_port_used_without_port(connections):
 
 @pytest.mark.parametrize("smtp_ssl", [False, True])
 def test_certificate_verification_can_be_disabled(connections, smtp_ssl):
-    connection = _send(connections, smtp_ssl=smtp_ssl, smtp_verify_certificate=False)
-    assert connection.context.verify_mode == ssl.CERT_NONE
-    assert not connection.context.check_hostname
+    connection = _send(connections, smtp_ssl=smtp_ssl, smtp_verify_certificate=False, **CREDENTIALS)
+    _assert_does_not_verify_certificate(connection.context)
     assert len(connection.messages) == 1
 
 
-@pytest.mark.parametrize("smtp_server", ["localhost", "localhost:25", "127.0.0.1:587", "LOCALHOST"])
-def test_certificate_of_server_on_this_machine_not_verified(connections, smtp_server):
-    connection = _send(connections, smtp_server=smtp_server)
-    assert connection.context.verify_mode == ssl.CERT_NONE
+@pytest.mark.parametrize("smtp_ssl", [False, True])
+@pytest.mark.parametrize("smtp_server", ["localhost", "localhost:25", "127.0.0.1:587", "LOCALHOST", "::1"])
+def test_certificate_of_server_on_this_machine_not_verified(connections, smtp_server, smtp_ssl):
+    connection = _send(connections, smtp_server=smtp_server, smtp_ssl=smtp_ssl, **CREDENTIALS)
+    _assert_does_not_verify_certificate(connection.context)
     assert len(connection.messages) == 1
 
 
 @pytest.mark.parametrize("smtp_ssl", [False, True])
 def test_credentials_sent_over_encrypted_connection(connections, smtp_ssl):
-    connection = _send(connections, smtp_ssl=smtp_ssl, smtp_username="galaxy", smtp_password="secret")
+    connection = _send(connections, smtp_ssl=smtp_ssl, **CREDENTIALS)
     _assert_verifies_certificate(connection.context)
     assert connection.credentials == ("galaxy", "secret")
     assert len(connection.messages) == 1
@@ -134,12 +148,21 @@ def test_credentials_sent_over_encrypted_connection(connections, smtp_ssl):
 
 def test_credentials_not_sent_without_starttls(connections):
     connections.use(FakeSMTPWithoutStartTLS)
-    with pytest.raises(smtplib.SMTPException, match="unencrypted"):
-        _send(connections, smtp_username="galaxy", smtp_password="secret")
+    with pytest.raises(smtplib.SMTPException, match="unencrypted") as exc_info:
+        _send(connections, **CREDENTIALS)
+    # Password reset shows this message to anonymous users.
+    assert "mail.example.org" not in str(exc_info.value)
     _, connection = connections.opened[0]
     assert connection.credentials is None
     assert connection.messages == []
     assert connection.closed
+
+
+def test_credentials_sent_to_server_on_this_machine_without_starttls(connections):
+    connections.use(FakeSMTPWithoutStartTLS)
+    connection = _send(connections, smtp_server="localhost:2525", **CREDENTIALS)
+    assert connection.credentials == ("galaxy", "secret")
+    assert len(connection.messages) == 1
 
 
 def test_mail_without_credentials_sent_without_starttls(connections):
@@ -152,7 +175,7 @@ def test_mail_without_credentials_sent_without_starttls(connections):
 def test_failed_certificate_verification_reported(connections):
     connections.use(FakeSMTPWithUntrustedCertificate)
     with pytest.raises(ssl.SSLCertVerificationError):
-        _send(connections, smtp_username="galaxy", smtp_password="secret")
+        _send(connections, **CREDENTIALS)
     _, connection = connections.opened[0]
     assert connection.credentials is None
     assert connection.messages == []
