@@ -1,6 +1,11 @@
+from collections.abc import (
+    Mapping,
+    Sequence,
+)
 from dataclasses import dataclass
 from functools import cache
 from typing import (
+    Any,
     get_args,
     Literal,
 )
@@ -33,9 +38,11 @@ from galaxy.model.dataset_collections.workbook_util import (
     add_extra_column_help_as_new_sheet,
     add_instructions_to_sheet,
     Base64StringT,
+    cell_value_to_text,
     ContentTypeMessage,
     CsvDialectInferenceMessage,
     ExtraColumnsHelpConfiguration,
+    format_column_as_text,
     freeze_header_row,
     HasHelp,
     HelpConfiguration,
@@ -130,6 +137,7 @@ def generate(request: GenerateFetchWorkbookRequest) -> Workbook:
     freeze_header_row(worksheet)
     for i, column in enumerate(header_columns):
         set_column_width(worksheet, i, column.width)
+        format_column_as_text(worksheet, i)
 
     uri_data_validator = uri_data_validation("A")
     add_column_validation("A", uri_data_validator, worksheet)
@@ -167,6 +175,11 @@ def _all_instruction_texts() -> frozenset[str]:
 
 ParsedRow = dict[str, str | None]
 ParsedRows = list[ParsedRow]
+
+
+def _cells_to_text(rows: Sequence[Mapping[str, Any]]) -> ParsedRows:
+    """Every fetch workbook column is text, so turn the typed cells of an Excel file into text."""
+    return [{name: cell_value_to_text(value) for name, value in row.items()} for row in rows]
 
 
 class ParseLogEntry(BaseModel):
@@ -225,10 +238,11 @@ def parse(payload: ParseFetchWorkbook) -> ParsedFetchWorkbook:
     _validate_parsed_column_headers(column_headers)
     column_indexes = [mapping.column_index for mapping in inferred_column_log]
     raw_rows = _load_row_data(workbook, column_headers, column_indexes)
+    text_rows = _cells_to_text(raw_rows)
     # the rule builder does require splitting the paired data in this way but it might
     # be worth it to do it with an "initial rule" instead to demo how you'd do it
     # with actual rule builder rules? Not sure.
-    rows, column_headers, split_data_log_entry = _split_paired_data_if_needed(raw_rows, column_headers)
+    rows, column_headers, split_data_log_entry = _split_paired_data_if_needed(text_rows, column_headers)
     if split_data_log_entry:
         parse_log.append(split_data_log_entry)
     columns = [ParsedColumn(title=c.title, type=c.type, type_index=c.type_index) for c in column_headers]
@@ -331,7 +345,7 @@ def _identifying_column_indexes(column_headers: list[HeaderColumn], column_index
 
 def _load_row_data(
     workbook: ReadOnlyWorkbook, column_headers: list[HeaderColumn], column_indexes: list[int]
-) -> ParsedRows:
+) -> list[dict[str, Any]]:
     """Read each recognized column from its own position in the sheet.
 
     ``column_indexes`` holds the sheet position of each entry of ``column_headers``,
@@ -339,7 +353,7 @@ def _load_row_data(
     of the columns after them. Rows with no identifying column filled in are
     skipped and a row with one but no first URI is rejected, see ``read_data_rows``.
     """
-    rows: ParsedRows = []
+    rows: list[dict[str, Any]] = []
 
     first_uri = _index_of_fist_uri_column(column_headers)
     data_rows = read_data_rows(
@@ -351,7 +365,7 @@ def _load_row_data(
         ignored_texts=_all_instruction_texts(),
     )
     for row in data_rows:
-        parsed_row: ParsedRow = {}
+        parsed_row: dict[str, Any] = {}
         for column, column_index in zip(column_headers, column_indexes):
             # A line of a text workbook can be shorter than the header, the cells it lacks are empty.
             parsed_row[column.name] = row[column_index] if column_index < len(row) else None
