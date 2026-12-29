@@ -251,7 +251,7 @@ class HistoriesService(ServiceBase, ConsumesModelStores, ServesExportStores):
             archive_file = payload.archive_file
             if archive_source:
                 archive_type = payload.archive_type
-                if archive_type == HistoryImportArchiveSourceType.file and not trans.user_is_admin:
+                if archive_type != HistoryImportArchiveSourceType.url and not trans.user_is_admin:
                     raise glx_exceptions.AdminRequiredException(
                         "Only admins can import a history archive from a path on the Galaxy server."
                     )

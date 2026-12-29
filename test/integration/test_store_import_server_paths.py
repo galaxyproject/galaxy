@@ -62,8 +62,10 @@ class TestStoreImportServerPathsIntegration(integration_util.IntegrationTestCase
         self.dataset_populator.new_dataset(history_id, wait=True)
         archive = self.dataset_populator.download_history_to_store(history_id, serve_file=True)
         with self._different_user(USER):
-            response = self._post("histories", data={"archive_source": archive, "archive_type": "file"})
-        self._assert_status_code_is(response, 403)
+            as_file = self._post("histories", data={"archive_source": archive, "archive_type": "file"})
+            without_type = self._post("histories", data={"archive_source": archive, "archive_type": None}, json=True)
+        self._assert_status_code_is(as_file, 403)
+        self._assert_status_code_is(without_type, 403)
 
     def test_users_can_still_import_a_store_sent_with_the_request(self):
         with self._different_user(USER):
