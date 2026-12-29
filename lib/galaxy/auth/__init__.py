@@ -26,6 +26,10 @@ class AuthManager:
         for provider, options in self.active_authenticators(email, username, password):
             allow_reg = _get_allow_register(options)
             if allow_reg == "challenge":
+                if not password:
+                    message = "Invalid email address/username or password."
+                    status = "error"
+                    break
                 auth_results = provider.authenticate(email, username, password, options, request)
                 if auth_results[0] is True:
                     break
@@ -53,6 +57,8 @@ class AuthManager:
             email = None
             username = login
         auth_return = {"auto_reg": False, "email": "", "username": ""}
+        if not password and not no_password_check:
+            return auth_return
         for provider, options in self.active_authenticators(email, username, password):
             if provider is None:
                 log.debug(f"Unable to find module: {options}")
