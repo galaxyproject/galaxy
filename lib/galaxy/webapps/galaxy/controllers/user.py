@@ -348,6 +348,9 @@ class User(BaseUIController, UsesFormDefinitionsMixin):
         if user_id is not None and not isinstance(user_id, str):
             # Database ids are sequential, so they would let a caller address every account in turn.
             return self.message_exception(trans, "Invalid user id specified.")
+        if not payload.get("token") and not trans.app.config.enable_account_interface and not trans.user_is_admin:
+            # A reset token is still accepted.
+            return self.message_exception(trans, "Password changes are not allowed in this Galaxy instance")
         user, message = self.user_manager.change_password(trans, **payload)
         if user is None:
             return self.message_exception(trans, message)
