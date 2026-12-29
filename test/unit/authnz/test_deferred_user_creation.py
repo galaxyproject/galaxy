@@ -32,6 +32,8 @@ from galaxy.authnz.psa_authnz import (
     Strategy,
 )
 from galaxy.authnz.tapis import TapisOAuth2
+from galaxy.web.framework.base import Response
+from galaxy.webapps.galaxy.controllers.authnz import OIDC
 
 
 def url_builder(path, **query):
@@ -472,3 +474,105 @@ def test_existing_user_found_by_email_keeps_username_details(trans, provider, mo
     assert user.username == "custom-name"
     assert trans.sa_session.query(model.UserAuthnzToken).one().user_id == user.id
     assert [details["username"] for details in seen_details] == [None]
+
+
+@pytest.fixture
+def browser(trans, provider, monkeypatch):
+    """Drive the controller with a browser that keeps its cookies, for a provider with IdP logout."""
+    cookies: dict[str, str] = {}
+    monkeypatch.setattr(trans, "set_cookie", lambda value, name, **kwd: cookies.update({name: value}), raising=False)
+    monkeypatch.setattr(trans, "get_cookie", lambda name: cookies.get(name), raising=False)
+    monkeypatch.setattr(trans, "handle_user_login", trans.set_user)
+    monkeypatch.setattr(trans, "handle_user_logout", lambda **kwd: trans.set_user(None), raising=False)
+    monkeypatch.setattr(trans.app.config, "allowed_login_redirect_hosts", [], raising=False)
+    monkeypatch.setattr(trans.app.config, "post_user_logout_href", None, raising=False)
+    monkeypatch.setattr("galaxy.webapps.galaxy.controllers.authnz.url_for", lambda path: f"/galaxy{path}")
+    keycloak = trans.app.authnz_manager.oidc_backends_config["keycloak"]
+    keycloak.update(enable_idp_logout=True, require_create_confirmation=False)
+    discovery = {**KeycloakOpenIdConnect.oidc_config(None), "end_session_endpoint": "https://idp.example/logout"}
+    monkeypatch.setattr(KeycloakOpenIdConnect, "oidc_config", lambda backend: discovery)
+    controller = object.__new__(OIDC)
+
+    def log_in(sub):
+        provider.claims["sub"] = provider.userinfo["sub"] = sub
+        state = start(trans, provider)["state"][0]
+        params = {"state": state, "code": "local-code"}
+        trans.request = Request.blank(f"https://galaxy.example/authnz/keycloak/callback?{urlencode(params)}")
+        trans.response = Response()
+        trans.response.send_redirect = Mock()
+        controller.callback(trans, "keycloak", **params)
+        trans.sa_session.expire_all()
+
+    def disconnect(sub):
+        login = trans.sa_session.query(model.UserAuthnzToken).filter_by(uid=sub).one()
+        trans.request = Request.blank("https://galaxy.example/", method="DELETE")
+        controller.disconnect(trans, "keycloak", id=trans.app.security.encode_id(login.id))
+        assert trans.response.status == 200
+        trans.sa_session.expire_all()
+
+    def log_out():
+        """Log out and return the subject of the ID token sent to the provider, or the client id."""
+        trans.request = Request.blank("https://galaxy.example/authnz/keycloak/logout")
+        query = parse_qs(urlsplit(json.loads(controller.logout(trans, "keycloak"))["redirect_uri"]).query)
+        if "id_token_hint" in query:
+            assert "client_id" not in query
+            return jwt.decode(query["id_token_hint"][0], options={"verify_signature": False})["sub"]
+        return query["client_id"][0]
+
+    return SimpleNamespace(cookies=cookies, log_in=log_in, disconnect=disconnect, log_out=log_out)
+
+
+@pytest.fixture
+def two_logins(browser):
+    browser.log_in("first")
+    browser.log_in("second")
+    return browser
+
+
+@pytest.mark.parametrize("sub", ["first", "second"])
+def test_logout_sends_id_token_of_login_that_started_the_session(two_logins, sub):
+    two_logins.log_out()
+    two_logins.log_in(sub)
+    assert two_logins.log_out() == sub
+
+
+def test_logout_after_linking_sends_id_token_of_linked_login(two_logins):
+    assert two_logins.log_out() == "second"
+
+
+def test_logout_does_not_guess_between_logins(two_logins):
+    # Sessions started before Galaxy recorded the login have no cookie for it.
+    del two_logins.cookies["galaxy-oidc-login"]
+    assert two_logins.log_out() == "galaxy-client"
+
+
+def test_logout_without_recorded_login_sends_id_token_of_only_login(browser):
+    browser.log_in("first")
+    del browser.cookies["galaxy-oidc-login"]
+    assert browser.log_out() == "first"
+
+
+def test_logout_after_disconnecting_the_session_login_does_not_use_another(two_logins):
+    two_logins.disconnect("second")
+    assert two_logins.log_out() == "galaxy-client"
+
+
+def test_logout_after_disconnecting_last_login_still_sends_its_id_token(trans, browser):
+    browser.log_in("first")
+    browser.disconnect("first")
+    assert counts(trans)[2] == 0
+    assert browser.log_out() == "first"
+    # The kept token is used once.
+    assert trans.sa_session.query(model.PSAPartial).count() == 0
+
+
+@pytest.mark.parametrize("configured", [True, False])
+def test_disconnect_keeps_no_id_token_without_idp_logout(trans, browser, configured):
+    browser.log_in("first")
+    backends_config = trans.app.authnz_manager.oidc_backends_config
+    if configured:
+        backends_config["keycloak"]["enable_idp_logout"] = False
+    else:
+        backends_config.clear()
+    browser.disconnect("first")
+    assert trans.sa_session.query(model.PSAPartial).count() == 0

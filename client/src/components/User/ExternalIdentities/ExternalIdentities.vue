@@ -37,7 +37,6 @@
             <GButton
                 v-for="item in items"
                 :key="item.id"
-                aria-label="Disconnect External Identity"
                 title="Disconnect External Identity"
                 class="d-block mt-3"
                 @click="onDisconnect(item)">

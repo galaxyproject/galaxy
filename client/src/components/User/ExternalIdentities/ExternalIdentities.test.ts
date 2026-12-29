@@ -61,6 +61,14 @@ describe("ExternalIdentities.vue", () => {
         confirm.mockResolvedValue(true);
     });
 
+    it("names each disconnect button after its login", async () => {
+        const wrapper = await mountWith([firstLogin, secondLogin]);
+
+        // An aria-label would replace the text as the accessible name.
+        expect(disconnectButtons(wrapper).map((b) => b.attributes("aria-label"))).toEqual([undefined, undefined]);
+        expect(linkedEmails(wrapper)).toEqual(["first@example.edu", "second@example.edu"]);
+    });
+
     it("disconnects the chosen login after confirmation", async () => {
         vi.mocked(svc.disconnectIdentity).mockResolvedValue(undefined);
         const wrapper = await mountWith([firstLogin, secondLogin]);

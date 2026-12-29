@@ -479,6 +479,8 @@ def _logout_query_params(social_auth) -> dict[str, list[str]]:
         request=SimpleNamespace(host="http://localhost"),
         session={},
         sa_session=MagicMock(),
+        galaxy_session=None,
+        get_cookie=lambda name: None,
         user=SimpleNamespace(social_auth=social_auth),
     )
 

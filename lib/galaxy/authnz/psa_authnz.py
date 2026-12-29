@@ -90,6 +90,26 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
+# Holds the encoded id of the login the session was started with.
+SESSION_LOGIN_COOKIE_NAME = "galaxy-oidc-login"
+# FlowState binds records to the session and provider, so a fixed identifier is enough.
+LOGOUT_FLOW_ID = authentication_id("logout")
+
+
+def get_session_login(trans: "GalaxyWebTransaction", provider: str) -> UserAuthnzToken | None:
+    """
+    Return the user's login with this provider that the current session was started with.
+
+    :param provider: name of the provider as stored with the login (``google-openidconnect``).
+    """
+    if trans.user is None:
+        return None
+    logins = [login for login in trans.user.social_auth if login.provider == provider]
+    if session_login_id := trans.get_cookie(name=SESSION_LOGIN_COOKIE_NAME):
+        return next((login for login in logins if trans.app.security.encode_id(login.id) == session_login_id), None)
+    # Without the cookie, only a single login is unambiguous.
+    return logins[0] if len(logins) == 1 else None
+
 
 def locate_token_expiration(extra_data):
     expires = extra_data.get("expires", None) or extra_data.get("expires_in", None)
@@ -326,18 +346,26 @@ class PSAAuthnz(IdentityProvider):
         backend = get_backend(backends, BACKENDS_NAME[self.config["provider"]])
         return backend(strategy, redirect_uri)
 
-    def _get_user_id_token(self, user):
-        if user is None:
+    def _get_session_id_token(self, trans: "GalaxyWebTransaction") -> str | None:
+        login = get_session_login(trans, BACKENDS_NAME[self.config["provider"]])
+        if login is not None:
+            return (login.extra_data or {}).get("id_token")
+        try:
+            return self._logout_flow_state(trans).consume("logout", LOGOUT_FLOW_ID)["id_token"]
+        except InvalidFlow:
             return None
 
-        provider_name = BACKENDS_NAME[self.config["provider"]]
-        for social_auth in user.social_auth:
-            if social_auth.provider != provider_name:
-                continue
-            extra_data = social_auth.extra_data or {}
-            return extra_data.get("id_token")
+    def keep_id_token_for_logout(self, trans: "GalaxyWebTransaction", login: UserAuthnzToken) -> None:
+        """
+        Keep the login's ID token for the logout that follows disconnecting it.
 
-        return None
+        The token is bound to this session, can be used once, and expires after a few minutes.
+        """
+        if id_token := (login.extra_data or {}).get("id_token"):
+            self._logout_flow_state(trans).save("logout", {"id_token": id_token}, identifier=LOGOUT_FLOW_ID)
+
+    def _logout_flow_state(self, trans: "GalaxyWebTransaction") -> FlowState:
+        return FlowState(trans.sa_session, trans.galaxy_session, self.config["provider"])
 
     def _login_user(self, backend, user, social_user):
         self.config["user"] = user
@@ -493,11 +521,10 @@ class PSAAuthnz(IdentityProvider):
 
                     # Provide the current ID token so providers such as Keycloak
                     # can complete RP-initiated logout without showing a confirmation page.
-                    if id_token := self._get_user_id_token(trans.user):
+                    if id_token := self._get_session_id_token(trans):
                         logout_params["id_token_hint"] = id_token
                     else:
-                        # Without an ID token, e.g. after disconnecting the user's last login,
-                        # the client id tells the provider which client is asking.
+                        # Without an ID token, the client id tells the provider which client is asking.
                         logout_params["client_id"] = self.config["KEY"]
 
                     if post_user_logout_href:

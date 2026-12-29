@@ -28,8 +28,8 @@ from galaxy.model import (
 
 FLOW_LIFETIME = 600
 FLOW_NAMESPACE = "gxy-flow-"
-FLOW_STEPS = {"authentication": -1, "confirmation": -2}
-FlowPurpose = Literal["authentication", "confirmation"]
+FLOW_STEPS = {"authentication": -1, "confirmation": -2, "logout": -3}
+FlowPurpose = Literal["authentication", "confirmation", "logout"]
 
 
 class InvalidFlow(AuthenticationFailed):
