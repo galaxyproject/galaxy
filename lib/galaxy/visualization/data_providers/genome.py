@@ -940,7 +940,7 @@ class BamDataProvider(GenomeDataProvider, FilterableMixin):
         #
         # Encode reads as list of lists.
         #
-        results = []
+        results: list[list[Any]] = []
         paired_pending: dict[str, dict[str, Any]] = {}
         unmapped = 0
         message = None

@@ -137,6 +137,10 @@ class CKANRDMFilesSource(RDMFilesSource):
         dataset_id, resource_name = self.parse_path(source_path)
         self.repository.download_file_from_container(dataset_id, resource_name, native_path, context)
 
+    def _exists(self, path: str, context: FilesSourceRuntimeContext[RDMFileSourceConfiguration]) -> bool:
+        # Uploads always add a new resource, so nothing is ever overwritten.
+        return False
+
     def _write_from(
         self, target_path: str, native_path: str, context: FilesSourceRuntimeContext[RDMFileSourceConfiguration]
     ):

@@ -119,6 +119,19 @@ class TestHistoryManager(BaseTestCase):
         copied_hda_annotation = self.hda_manager.annotation(copied_hda)
         assert hda_annotation == copied_hda_annotation
 
+    def test_removing_an_annotation_without_flush_leaves_the_commit_to_the_caller(self):
+        user2 = self.user_manager.create(**user2_data)
+        history = self.history_manager.create(name="history", user=user2)
+        self.history_manager.annotate(history, "annotation", user=user2)
+        assert len(history.annotations) == 1
+
+        self.history_manager.annotate(history, None, user=user2, flush=False)
+        assert self.history_manager.annotation(history) is None
+        assert history.annotations == []
+        self.trans.sa_session.rollback()
+
+        assert self.history_manager.annotation(history) == "annotation"
+
     def test_has_user(self):
         owner = self.user_manager.create(**user2_data)
         non_owner = self.user_manager.create(**user3_data)

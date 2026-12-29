@@ -82,16 +82,17 @@ class OIDC(BaseUIController):
 
         # Process PSA tokens (unified authentication system)
         for authnz in trans.user.social_auth:
+            # Name the provider as the configuration does, not by its PSA backend name
+            # (e.g. "google", not "google-openidconnect").
+            provider = trans.app.authnz_manager.unify_provider_name(authnz.provider) or authnz.provider
             token_info = {
                 "id": trans.app.security.encode_id(authnz.id),
-                "provider": authnz.provider,
+                "provider": provider,
                 "email": authnz.uid,
             }
 
             # Add provider label if available
-            provider_label = trans.app.authnz_manager.oidc_backends_config.get(authnz.provider, {}).get(
-                "label", authnz.provider
-            )
+            provider_label = trans.app.authnz_manager.oidc_backends_config.get(provider, {}).get("label", provider)
             token_info["provider_label"] = provider_label
 
             # Try to extract expiration from id_token if available

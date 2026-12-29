@@ -132,6 +132,20 @@ describe("ActivitySettings", () => {
         expect(activityStore.getAll().length).toBe(0);
     });
 
+    it("keeps the actions beside the button that opens the activity", async () => {
+        activityStore.setAll([testActivity("1", { click: true })]);
+        await nextTick();
+        const item = wrapper.get(activityItemSelector);
+        expect(item.findAll("button button")).toHaveLength(0);
+
+        await item.get("[data-title='Hide in Activity Bar']").trigger("click");
+        await item.get("[data-description='delete activity']").trigger("click");
+        expect(wrapper.emitted("activityClicked")).toBeUndefined();
+
+        await item.get(".activity-settings-open").trigger("click");
+        expect(wrapper.emitted("activityClicked")).toEqual([["activity-test-1"]]);
+    });
+
     it("non-removable", async () => {
         activityStore.setAll([
             testActivity("1", {

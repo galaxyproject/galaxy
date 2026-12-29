@@ -160,6 +160,13 @@ class OneDriveFilesSource(BaseFilesSource[OneDriveFileSourceTemplateConfiguratio
         entries = [self._entry_from_item(item, path) for item in items]
         return entries, len(entries)
 
+    def _exists(self, path: str, context: FilesSourceRuntimeContext[OneDriveFilesSourceConfiguration]) -> bool:
+        try:
+            self._request("GET", self._item_url(context.config, path), context)
+        except RequestParameterInvalidException:  # what _request raises for a 404
+            return False
+        return True
+
     def _realize_to(
         self, source_path: str, native_path: str, context: FilesSourceRuntimeContext[OneDriveFilesSourceConfiguration]
     ):

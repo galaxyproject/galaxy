@@ -258,8 +258,11 @@ defineExpose({
                         </GCheckbox>
                     </div>
                 </div>
-                <span class="text-sm mt-1"><b>OR</b> Provide a New History Name:</span>
+                <label for="dataset-copy-new-history-name" class="text-sm mt-1 mb-0">
+                    <b>OR</b> Provide a New History Name:
+                </label>
                 <GFormInput
+                    id="dataset-copy-new-history-name"
                     v-model="newHistoryName"
                     data-description="copy history name"
                     @update:model-value="

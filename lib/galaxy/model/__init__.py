@@ -4322,11 +4322,12 @@ class History(Base, HasTags, UsesAnnotations, HasName, Serializable, UsesCreateA
         self.dataset_collections.append(history_dataset_collection)
         return history_dataset_collection
 
-    def copy(self, name=None, target_user=None, activatable=False, all_datasets=False):
+    def copy(self, name=None, target_user=None, activatable=False, all_datasets=False, flush=True):
         """
         Return a copy of this history using the given `name` and `target_user`.
         If `activatable`, copy only non-deleted datasets. If `all_datasets`, copy
-        non-deleted, deleted, and purged datasets.
+        non-deleted, deleted, and purged datasets. Without `flush`, the copy is
+        flushed but left for the caller to commit.
         """
         name = name or self.name
         applies_to_quota = target_user != self.user
@@ -4391,7 +4392,10 @@ class History(Base, HasTags, UsesAnnotations, HasName, Serializable, UsesCreateA
             new_history.charge_added_datasets(new_hdas)
 
         new_history.hid_counter = self.hid_counter
-        db_session.commit()
+        if flush:
+            db_session.commit()
+        else:
+            db_session.flush()
 
         return new_history
 
@@ -8321,6 +8325,11 @@ class DatasetCollection(Base, Dictifiable, UsesAnnotations, Serializable):
                 sorted(filtered_dbkeys), sorted(filtered_extensions), summary.states, summary.deleted, summary.purged
             )
         return self._dataset_states_and_extensions_summary
+
+    def refresh_dataset_states_and_extensions_summary(self):
+        """Query the summary again, replacing the one cached for this session."""
+        self.__dict__.pop("_dataset_states_and_extensions_summary", None)
+        return self.dataset_states_and_extensions_summary
 
     @property
     def has_deferred_data(self):

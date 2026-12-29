@@ -37,6 +37,7 @@ function mountComponent(overrides: Record<string, unknown> = {}) {
             isReverting: false,
             ...overrides,
         },
+        stubs: { LineDiff: false, LineDiffStats: false },
     });
 }
 

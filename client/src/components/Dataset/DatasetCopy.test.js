@@ -260,6 +260,12 @@ it("labels the history search inputs with their visible captions", async () => {
     expect(labels).toEqual(["Select a Source History:", "Select a Target History:"]);
 });
 
+it("labels the new history name input with its visible caption", async () => {
+    const wrapper = await setupBase([{ id: "h1", name: "H1" }], []);
+    const nameInput = wrapper.get("input[data-description='copy history name']");
+    expect(wrapper.get(`label[for="${nameInput.attributes("id")}"]`).text()).toBe("OR Provide a New History Name:");
+});
+
 it("keeps the selection hook on the content checkbox input", async () => {
     const wrapper = await setupBase(
         [{ id: "h1", name: "H1" }],

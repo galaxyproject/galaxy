@@ -1,3 +1,4 @@
+from galaxy.files.models import FilesSourceRuntimeContext
 from galaxy.files.sources.gitlab import (
     GitLabFileSourceConfiguration,
     GitLabFileSourceTemplateConfiguration,
@@ -58,6 +59,10 @@ class ARCFilesSource(GitLabFilesSource):
 
     template_config_class = ARCFileSourceTemplateConfiguration
     resolved_config_class = ARCFileSourceConfiguration
+
+    def _exists(self, path: str, context: FilesSourceRuntimeContext[GitLabFileSourceConfiguration]) -> bool:
+        # Exports go to a separate branch, and a maintainer decides in the merge request what they replace.
+        return False
 
 
 __all__ = ("ARCFilesSource",)

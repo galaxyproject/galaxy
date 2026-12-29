@@ -14,6 +14,7 @@ const { mockEditor, mockModel, mockMonaco } = vi.hoisted(() => {
     const mockMonaco = {
         editor: {
             create: vi.fn(() => mockEditor),
+            defineTheme: vi.fn(),
             setModelLanguage: vi.fn(),
         },
     };

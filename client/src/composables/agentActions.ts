@@ -162,7 +162,7 @@ export function useAgentActions() {
             const { data, error } = await GalaxyApi().POST("/api/unprivileged_tools", { body: payload });
 
             if (error) {
-                toast.error(`Failed to save tool: ${String(error)}`);
+                toast.error(`Failed to save tool: ${errorMessageAsString(error)}`);
                 return;
             }
 

@@ -1,5 +1,9 @@
 import os
 from functools import wraps
+from urllib.parse import (
+    parse_qs,
+    urlparse,
+)
 
 from galaxy.util.unittest_utils import (
     skip_if_dockstore_down,
@@ -188,6 +192,33 @@ class TestTrsImport(SeleniumIntegrationTestCase):
     def test_auto_import_by_trs_url_workflowhub(self):
         import_url = f"workflows/trs_import?trs_url={TRS_URL_WORKFLOWHUB}"
         self._import_workflow_by_url(import_url)
+
+    @skip_if_dockstore_down
+    def test_auto_import_by_trs_url_run_form(self):
+        import_url = f"workflows/trs_import?trs_url={TRS_URL_DOCKSTORE}&run_form=true"
+        self._import_workflow_to_run_form(import_url)
+
+    @skip_if_dockstore_down
+    def test_auto_import_by_trs_id_run_form(self):
+        import_url = f"workflows/trs_import?trs_server=dockstore.org&trs_version={TRS_VERSION_DOCKSTORE}&trs_id=%23{TRS_ID_DOCKSTORE}&run_form=true"
+        self._import_workflow_to_run_form(import_url, trs_requests=2)
+
+    def _import_workflow_to_run_form(self, import_url, trs_requests=1):
+        # With run_form=true a launch link opens the run form of the workflow it imported.
+        existing_ids = set(self.workflow_populator.index_ids())
+        self.get(import_url)
+        self._wait_on(
+            lambda: urlparse(self.current_url).path.endswith("/workflows/run"),
+            "the imported workflow's run page",
+            timeout=self._trs_response_timeout(trs_requests),
+        )
+        imported_ids = [i for i in self.workflow_populator.index_ids() if i not in existing_ids]
+        assert len(imported_ids) == 1, imported_ids
+        assert parse_qs(urlparse(self.current_url).query)["id"] == imported_ids
+        workflow = self.workflow_populator.download_workflow(imported_ids[0])
+        source_metadata = workflow["source_metadata"]
+        assert source_metadata["trs_tool_id"] == f"#{TRS_ID_DOCKSTORE}"
+        assert source_metadata["trs_version_id"] == TRS_VERSION_DOCKSTORE
 
     def _import_by_id(self, trs_id, server):
         self.go_to_trs_by_id()

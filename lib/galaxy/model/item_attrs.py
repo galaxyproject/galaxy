@@ -93,10 +93,15 @@ class UsesAnnotations:
     def add_item_annotation(self, db_session, user, item, annotation):
         return add_item_annotation(db_session, user, item, annotation)
 
-    def delete_item_annotation(self, db_session, user, item):
+    def delete_item_annotation(self, db_session, user, item, flush=True):
         if annotation_assoc := get_item_annotation_obj(db_session, user, item):
             db_session.delete(annotation_assoc)
-            db_session.commit()
+            if flush:
+                db_session.commit()
+            else:
+                db_session.flush()
+                # Until the commit expires it, the item still lists the deleted annotation.
+                db_session.expire(item, ["annotations"])
 
     def copy_item_annotation(self, db_session, source_user, source_item, target_user, target_item):
         """Copy an annotation from a user/item source to a user/item target."""

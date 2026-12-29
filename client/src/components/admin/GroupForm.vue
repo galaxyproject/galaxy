@@ -188,11 +188,15 @@ loadGroupData();
             <template v-if="!loadFailed">
                 <FormCard :title="isEditMode ? `Group '${savedGroupName}'` : 'Create a new Group'" icon="fa-users">
                     <template v-slot:body>
-                        <FormElementLabel title="Name" :required="true" :condition="!!groupName">
+                        <FormElementLabel
+                            title="Name"
+                            label-for="admin-group-name-input"
+                            :required="true"
+                            :condition="!!groupName">
                             <FormInput id="admin-group-name-input" v-model="groupName" />
                         </FormElementLabel>
 
-                        <FormElementLabel title="Users">
+                        <FormElementLabel title="Users" label-for="admin-group-users-select">
                             <Multiselect
                                 id="admin-group-users-select"
                                 v-model="selectedUsers"
@@ -215,7 +219,7 @@ loadGroupData();
                             </Multiselect>
                         </FormElementLabel>
 
-                        <FormElementLabel title="Roles">
+                        <FormElementLabel title="Roles" label-for="admin-group-roles-select">
                             <Multiselect
                                 id="admin-group-roles-select"
                                 v-model="selectedRoles"

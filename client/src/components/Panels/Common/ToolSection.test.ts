@@ -92,6 +92,29 @@ describe("ToolSection", () => {
         expect(toggle.attributes("aria-expanded")).toBe("false");
     });
 
+    test("keeps the section's link and filter button outside its toggle", async () => {
+        const wrapper = mount(ToolSection, {
+            props: {
+                category: {
+                    model_class: "ToolSection",
+                    id: "tool_section",
+                    name: "tool_section",
+                    title: "tool_section",
+                    links: { docs: "https://example.org/docs" },
+                    elems: [{ name: "name" } as Tool],
+                },
+                hasFilterButton: true,
+            },
+            global: withPlugins(localVue, pinia),
+        });
+        expect(wrapper.find(".toolSectionTitle a[href='https://example.org/docs']").exists()).toBe(true);
+        expect(wrapper.get(".title-link").findAll("a, button")).toHaveLength(0);
+
+        await wrapper.get(".toolSectionTitle .inline-icon-button").trigger("click");
+        expect(wrapper.emitted("onFilter")).toEqual([["section:tool_section"]]);
+        expect(sectionIsOpened(wrapper)).toBe(false);
+    });
+
     test("test tool slider state", async () => {
         const wrapper = mount(ToolSection, {
             props: {

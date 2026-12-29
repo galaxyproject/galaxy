@@ -75,6 +75,16 @@ describe("GroupForm.vue edit mode", () => {
         expect(mockPush).toHaveBeenCalledWith("/admin/groups");
     });
 
+    it("labels its name, users and roles fields", async () => {
+        useGroupHandlers();
+        const wrapper = await mountTarget();
+        const labels = ["admin-group-name-input", "admin-group-users-select", "admin-group-roles-select"].map((id) => {
+            expect(wrapper.find(`input#${id}`).exists()).toBe(true);
+            return wrapper.get(`label[for="${id}"]`).text();
+        });
+        expect(labels).toEqual(["Name*", "Users", "Roles"]);
+    });
+
     it("does not save an empty name", async () => {
         useGroupHandlers();
         const requests = captureUpdate();

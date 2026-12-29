@@ -24,7 +24,6 @@ from galaxy.schema.invocation import (
     FAILURE_REASONS_EXPECTED,
     FailureReason,
     InvocationCancellationHistoryDeleted,
-    InvocationFailureCollectionFailed,
     InvocationFailureDatasetFailed,
     InvocationFailureJobFailed,
     InvocationFailureOutputNotFound,
@@ -542,12 +541,21 @@ class WorkflowProgress:
             # workflow submitted with step parameters populates state directly
             # via populate_module_and_state
             replacement = state_input
-        elif (step_input := step.inputs_by_name.get(prefixed_name)) and step_input.default_value_set:
-            replacement = step_input.default_value
-            if is_data:
-                assert trans.history is not None
-                replacement = raw_to_galaxy(trans.app, trans.history, step_input.default_value)
+        else:
+            replacement = self.replacement_for_step_input_default(trans, step, prefixed_name, is_data=is_data)
         return replacement
+
+    def replacement_for_step_input_default(
+        self, trans: "ProvidesHistoryContext", step: "WorkflowStep", input_name: str | None, is_data: bool
+    ) -> modules.StepInputReplacement:
+        """Return the default set on ``step``'s input ``input_name``, or ``NO_REPLACEMENT``."""
+        step_input = step.inputs_by_name.get(input_name)
+        if not step_input or not step_input.default_value_set:
+            return NO_REPLACEMENT
+        if is_data:
+            assert trans.history is not None
+            return raw_to_galaxy(trans.app, trans.history, step_input.default_value)
+        return step_input.default_value
 
     def replacement_for_connection(
         self,
@@ -591,29 +599,7 @@ class WorkflowProgress:
         if isinstance(replacement, MutableMapping) and replacement.get("__class__") == "NoReplacement":
             return NO_REPLACEMENT
         if isinstance(replacement, model.HistoryDatasetCollectionAssociation):
-            if not replacement.collection.populated:
-                if not replacement.waiting_for_elements:
-                    # If we are not waiting for elements, there was some
-                    # problem creating the collection. Collection will never
-                    # be populated.
-                    # We want to be certain of this however, so refresh attribute ...
-                    replacement.collection.expire_populated_state()
-                    # ... and repeat check to avoid race condition
-                    if not replacement.collection.populated:
-                        raise modules.FailWorkflowEvaluation(
-                            why=InvocationFailureCollectionFailed(
-                                reason=FailureReason.collection_failed,
-                                hdca_id=replacement.id,
-                                workflow_step_id=connection.input_step_id,
-                                dependent_workflow_step_id=output_step_id,
-                            )
-                        )
-
-                delayed_why = f"dependent collection [{replacement.id}] not yet populated with datasets"
-                raise modules.DelayedWorkflowEvaluation(
-                    why=delayed_why,
-                    dependencies=unpopulated_collection_dependencies(replacement.collection),
-                )
+            modules.wait_for_elements(replacement, connection.input_step_id, output_step_id)
 
         if isinstance(replacement, model.DatasetCollection):
             raise NotImplementedError
@@ -885,6 +871,10 @@ class WorkflowProgress:
                         modules.replace_expression_json_dataset(replacement, step)
                     subworkflow_inputs[subworkflow_step_id] = replacement
                     break
+            else:
+                default = modules.subworkflow_input_default(step, input_subworkflow_step)
+                if default is not NO_REPLACEMENT:
+                    subworkflow_inputs[subworkflow_step_id] = default
 
         return WorkflowProgress(
             subworkflow_invocation,

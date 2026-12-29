@@ -93,8 +93,6 @@ class UniverseApplication(ToolShedApp, SentryClientMixin, HaltableContainer):
         self.security_agent = model.security_agent
         # The Tool Shed makes no use of a quota, but this attribute is still required.
         self.quota_agent = self._register_singleton(QuotaAgent, NoQuotaAgent())
-        # Initialize the baseline Tool Shed statistics component.
-        self.shed_counter = model.shed_counter
         # Let the Tool Shed's HgwebConfigManager know where the hgweb.config file is located.
         self.hgweb_config_manager = hgweb_config_manager
         self.hgweb_config_manager.hgweb_config_dir = self.config.hgweb_config_dir

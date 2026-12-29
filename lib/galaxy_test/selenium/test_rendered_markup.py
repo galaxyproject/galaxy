@@ -32,22 +32,29 @@ class TestRenderedMarkup(SeleniumTestCase):
         self.libraries_open()
         self.libraries_index_search_for(name)
         # Long descriptions start out truncated
-        self.wait_for_selector_clickable(".more-text-btn").click()
-        self.wait_for_selector_visible(".text-field b")
+        libraries = self.components.libraries
+        libraries.show_full_description.wait_for_and_click()
+        full_description = libraries.full_description.wait_for_visible()
 
-        description = self.execute_script("""
-            const field = [...document.querySelectorAll(".text-field")].find((el) => el.querySelector("b"));
+        description = self.execute_script(
+            """
+            const field = arguments[0];
             return {
                 bold: field.querySelector("b").textContent,
                 linkified: field.querySelector("a[href='https://galaxyproject.org']") !== null,
+                linkDecoration: getComputedStyle(field.querySelector("a[href]")).textDecorationLine,
                 style: field.querySelector("style") !== null,
                 form: field.querySelector("form, button") !== null,
                 plainLink: field.querySelector("a:not([href])")?.textContent ?? null,
             };
-            """)
+            """,
+            full_description,
+        )
         assert description == {
             "bold": "Bold",
             "linkified": True,
+            # Told apart from the text around it by more than its colour
+            "linkDecoration": "underline",
             "style": False,
             "form": False,
             "plainLink": "plain link",

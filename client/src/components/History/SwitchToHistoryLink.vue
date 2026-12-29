@@ -126,7 +126,7 @@ const linkClass = computed(() => {
                 data-description="switch to history link"
                 :title="linkTitle"
                 @click.stop="onClick($event, history)">
-                {{ history.name }}
+                <span class="history-link-name">{{ history.name }}</span>
             </GLink>
 
             <FontAwesomeIcon v-if="history.purged" :icon="faBurn" fixed-width />

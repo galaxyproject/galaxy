@@ -424,6 +424,9 @@ class TestHistoriesApi(ApiTestCase, BaseHistories):
             index_response = self._get("histories", data=data).json()
             assert len(index_response) == 1
 
+            # Other tests publish histories too, so only count the published histories of this test.
+            published_by_this_test = f"{unique_id} is:published"
+
             archived_history_id = self._create_history(f"Archived history_{uuid4()}")["id"]
             name_contains = "history"
             data = dict(search=name_contains, show_published=False)
@@ -436,7 +439,7 @@ class TestHistoriesApi(ApiTestCase, BaseHistories):
             index_response = self._get("histories", data=data).json()
             assert len(index_response) == 3
 
-            self._create_history_then_publish_and_archive_it(f"Public Archived history_{uuid4()}")
+            self._create_history_then_publish_and_archive_it(f"Public Archived history_{unique_id}")
             data = dict(search=name_contains, show_published=False)
             index_response = self._get("histories", data=data).json()
             assert len(index_response) == 3
@@ -447,28 +450,28 @@ class TestHistoriesApi(ApiTestCase, BaseHistories):
             assert len(index_response) == 0
 
             # Archived public histories should be included when filtering by show_published and show_archived
-            data = dict(search="is:published", show_archived=True)
+            data = dict(search=published_by_this_test, show_archived=True)
             index_response = self._get("histories", data=data).json()
             assert len(index_response) == 2
 
             # Searching all published histories will NOT include the archived if show_archived is not set
-            data = dict(search="is:published")
+            data = dict(search=published_by_this_test)
             index_response = self._get("histories", data=data).json()
             assert len(index_response) == 1
 
             # Searching all published histories will include our own archived when show_own is false
             # as long as they are published
-            data = dict(search="is:published", show_own=False)
+            data = dict(search=published_by_this_test, show_own=False)
             index_response = self._get("histories", data=data).json()
             assert len(index_response) == 2
 
             # Publish a history and archive it by a different user
             with self._different_user(f"other_user_{uuid4()}@bx.psu.edu"):
-                self._create_history_then_publish_and_archive_it(f"Public Archived history_{uuid4()}")
+                self._create_history_then_publish_and_archive_it(f"Public Archived history_{unique_id}")
 
             # Searching all published histories will include archived from other users and our own
             # as long as they are published
-            data = dict(search="is:published", show_own=False)
+            data = dict(search=published_by_this_test, show_own=False)
             index_response = self._get("histories", data=data).json()
             assert len(index_response) == 3
 
@@ -635,8 +638,13 @@ class TestHistoriesApi(ApiTestCase, BaseHistories):
                 create_response = self._post("histories", data=dict(name=name, **unannotated), json=as_json)
                 self._assert_status_code_is(create_response, 200)
                 assert self._show(create_response.json()["id"])["annotation"] is None
-        too_long = dict(name="Too long", annotation="a" * (MAX_ANNOTATION_SIZE + 1))
-        self._assert_status_code_is(self._post("histories", data=too_long), 400)
+        for as_json in [True, False]:
+            for refused in ["a" * (MAX_ANNOTATION_SIZE + 1), "Liver\x00"]:
+                name = f"Refused_{uuid4()}"
+                create_response = self._post("histories", data=dict(name=name, annotation=refused), json=as_json)
+                self._assert_status_code_is(create_response, 400)
+                # A refused annotation leaves no history behind.
+                assert name not in [history["name"] for history in self._get("histories").json()]
 
     def test_import_history_refuses_annotation(self):
         # The history an import fills isn't the one created for `name`, so neither could carry the annotation.
@@ -656,6 +664,13 @@ class TestHistoriesApi(ApiTestCase, BaseHistories):
         cleared = self._post("histories", data=dict(name="Cleared", history_id=history_id, annotation=""), json=True)
         assert self._show(cleared.json()["id"])["annotation"] is None
         assert self._show(history_id)["annotation"] == "Original"
+        name = f"Refused_{uuid4()}"
+        refused = self._post(
+            "histories", data=dict(name=name, history_id=history_id, annotation="Liver\x00"), json=True
+        )
+        self._assert_status_code_is(refused, 400)
+        # A refused annotation leaves no copy behind.
+        assert name not in [history["name"] for history in self._get("histories").json()]
 
     def test_create_tag(self):
         post_data = dict(name="TestHistoryForTag")

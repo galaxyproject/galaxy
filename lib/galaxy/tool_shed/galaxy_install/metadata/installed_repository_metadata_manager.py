@@ -18,6 +18,7 @@ from galaxy.tool_shed.util.repository_util import (
     get_repository_owner,
 )
 from galaxy.tool_shed.util.tool_util import generate_message_for_invalid_tools
+from galaxy.tool_util.patches import UnreadableToolPatchError
 from galaxy.util import inflector
 from galaxy.util.tool_shed import (
     common_util,
@@ -105,12 +106,18 @@ class InstalledRepositoryMetadataManager(GalaxyMetadataGenerator):
                 log.exception("Error while indexing the tools of repository %s", self.repository)
         for relative_path, guid, load_path in tool_files:
             try:
-                tool = self.app.toolbox.load_tool(load_path, guid=guid, use_cached=False)
-                # Install-time bookkeeping downstream inspects parsed
-                # parameter state (``params_with_missing_data_table_entry``,
-                # ``params_with_missing_index_file``), so hand consumers a
-                # fully parsed tool like the eager toolbox always did.
-                tool = self.app.toolbox.materialize_tool(tool, reason="installation")
+                try:
+                    tool = self.app.toolbox.load_tool(load_path, guid=guid, use_cached=False)
+                    # Install-time bookkeeping downstream inspects parsed
+                    # parameter state (``params_with_missing_data_table_entry``,
+                    # ``params_with_missing_index_file``), so hand consumers a
+                    # fully parsed tool like the eager toolbox always did.
+                    tool = self.app.toolbox.materialize_tool(tool, reason="installation")
+                except UnreadableToolPatchError as e:
+                    # The toolbox keeps refusing the tool, but its config file entries are still written, so it
+                    # loads once Galaxy can read the patch file.
+                    log.error("%s", e)
+                    tool = self.app.toolbox.load_tool_for_config(load_path, guid=guid)
             except Exception:
                 log.exception("Error while loading tool at path '%s'", load_path)
                 continue

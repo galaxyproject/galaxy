@@ -9,6 +9,7 @@ cannot alter it to reach any other object.
 import hashlib
 import hmac
 import time
+from typing import Literal
 
 from galaxy.util import smart_str
 
@@ -35,8 +36,26 @@ class StagingUrlSigner:
         signature: str,
         now: float | None = None,
     ) -> bool:
-        if (time.time() if now is None else now) >= expires:
-            return False
+        return self.refusal(job_id, kind, object_id, path, expires, signature, now=now) is None
+
+    def refusal(
+        self,
+        job_id: int,
+        kind: str,
+        object_id: int,
+        path: str,
+        expires: int,
+        signature: str,
+        now: float | None = None,
+    ) -> Literal["bad signature", "expired"] | None:
+        """Why a URL with this signature does not authorize the transfer, or None if it does.
+
+        The signature is checked first, so a URL signed with another id_secret shows as one even after it expires.
+        """
         expected = self.sign(job_id, kind, object_id, path, expires)
         # Compare bytes: compare_digest rejects non-ASCII str, and signatures arrive from URLs.
-        return hmac.compare_digest(expected.encode("utf-8"), signature.encode("utf-8"))
+        if not hmac.compare_digest(expected.encode("utf-8"), signature.encode("utf-8")):
+            return "bad signature"
+        if (time.time() if now is None else now) >= expires:
+            return "expired"
+        return None

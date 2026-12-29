@@ -105,6 +105,16 @@ describe("RemoteFilesUpload", () => {
         vi.clearAllMocks();
     });
 
+    it("names the selection column where there is nothing to select", async () => {
+        const wrapper = await mountComponent();
+        expect(wrapper.findAll("th").at(0)!.text()).toBe("Select");
+
+        await clickRow(wrapper, "Source");
+        expect(wrapper.findAll("th").at(0)!.find("input[aria-label='Select all files on this page']").exists()).toBe(
+            true,
+        );
+    });
+
     it("lists the source again for a search and for another page", async () => {
         const wrapper = await mountComponent();
         await clickRow(wrapper, "Source");

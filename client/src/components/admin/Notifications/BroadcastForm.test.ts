@@ -125,6 +125,21 @@ describe("BroadcastForm.vue", () => {
         await createBroadcast(wrapper, mockRouter, true);
     });
 
+    it("groups each date and time under its title", async () => {
+        const { wrapper } = await mountBroadcastForm();
+
+        const legends = ["publication", "expiration"].map((time) =>
+            wrapper.get(`fieldset#broadcast-${time}-time-group legend`).text(),
+        );
+        expect(legends).toEqual(["Publication Time (local time)", "Expiration Time (local time)"]);
+    });
+
+    it("groups the action links under their title", async () => {
+        const { wrapper } = await mountBroadcastForm();
+
+        expect(wrapper.get("fieldset#broadcast-action-link-group legend").text()).toBe("Action Links");
+    });
+
     it("sends a new-tab target for an action link marked to open in a new tab", async () => {
         let submittedActionLinks: unknown;
         server.use(

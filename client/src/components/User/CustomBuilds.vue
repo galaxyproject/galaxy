@@ -148,6 +148,7 @@ import Multiselect from "vue-multiselect";
 
 import { getGalaxyInstance } from "@/app";
 import { useHistoryStore } from "@/stores/historyStore";
+import localize from "@/utils/localization";
 import { withPrefix } from "@/utils/redirect";
 
 import GAlert from "@/components/BaseComponents/GAlert.vue";
@@ -192,7 +193,7 @@ export default {
                 { key: "name", label: "Name" },
                 { key: "id", label: "Key" },
                 { key: "count", label: "Number of chroms/contigs" },
-                { key: "action", label: "" },
+                { key: "action", label: localize("Actions"), hideLabel: true },
             ],
             customBuilds: [],
             alertType: "info",

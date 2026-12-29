@@ -1,3 +1,4 @@
+import hashlib
 import json
 import zipfile
 from io import BytesIO
@@ -922,6 +923,46 @@ class TestDatasetCollectionsApi(ApiTestCase):
             assert dataset0["file_size"] == 61
             dataset_tags = dataset0["tags"]
             assert len(dataset_tags) == 3, dataset0
+            details = self.dataset_populator.get_history_dataset_details(history_id, dataset_id=dataset0["id"])
+            assert details["misc_info"] == "my cool bed", details
+
+    def test_upload_collection_failed_element_is_error(self):
+        url = "base64://MS4yLjMK"  # "1.2.3\n"
+        with self.dataset_populator.test_history() as history_id:
+            elements = [
+                {"src": "url", "url": url, "name": "good"},
+                {
+                    "src": "url",
+                    "url": url,
+                    "name": "bad",
+                    "hashes": [{"hash_function": "SHA-1", "hash_value": "invalidhash"}],
+                },
+            ]
+            payload = {
+                "history_id": history_id,
+                "targets": [{"destination": {"type": "hdca"}, "elements": elements, "collection_type": "list"}],
+                "allow_failed_collections": True,
+            }
+            self.dataset_populator.fetch(payload, assert_ok=False, wait=True)
+            hdca = self.dataset_populator.get_history_collection_details(history_id, hid=1, assert_ok=False)
+            states = {element["element_identifier"]: element["object"]["state"] for element in hdca["elements"]}
+            assert states == {"good": "ok", "bad": "error"}, states
+
+    def test_upload_collection_deferred_element_leaves_siblings(self):
+        url = "base64://MS4yLjMK"  # "1.2.3\n"
+        with self.dataset_populator.test_history() as history_id:
+            elements = [
+                {"src": "url", "url": url, "name": "deferred", "ext": "txt", "deferred": True},
+                {"src": "url", "url": url, "name": "fetched", "ext": "txt"},
+            ]
+            payload = {
+                "history_id": history_id,
+                "targets": [{"destination": {"type": "hdca"}, "elements": elements, "collection_type": "list"}],
+            }
+            self.dataset_populator.fetch(payload)
+            hdca = self.dataset_populator.get_history_collection_details(history_id, hid=1, assert_ok=False)
+            states = {element["element_identifier"]: element["object"]["state"] for element in hdca["elements"]}
+            assert states == {"deferred": "deferred", "fetched": "ok"}, states
 
     def test_upload_nested(self):
         with self.dataset_populator.test_history(require_new=False) as history_id:
@@ -1027,8 +1068,62 @@ class TestDatasetCollectionsApi(ApiTestCase):
             assert hdca["populated"] is False
             assert "bagit.txt" in hdca["populated_state_message"], hdca
 
+    def test_upload_collection_from_archive_url_validates_hash(self):
+        archive = BytesIO()
+        with zipfile.ZipFile(archive, "w") as zip_file:
+            zip_file.writestr("a.txt", "a\n")
+        content = archive.getvalue()
+        hashes = {"MD5": hashlib.md5(content).hexdigest(), "SHA-1": hashlib.sha1(content).hexdigest()}
+        for hash_name, hash_value in hashes.items():
+            hdca = self._fetch_archive_with(content, {hash_name: hash_value})
+            assert hdca["populated"] is True, hdca
+            hdca = self._fetch_archive_with(content, {hash_name: "invalidhash"})
+            assert hdca["populated"] is False, hdca
+            assert "Failed to validate upload" in hdca["populated_state_message"], hdca
+
+    def _fetch_archive_with(self, content: bytes, hash_fields: dict[str, str]):
+        with self.dataset_populator.test_history() as history_id:
+            archive = {
+                "src": "url",
+                "url": self.dataset_populator.base64_url_for_bytes(content),
+                "name": "archive",
+                "elements_from": "archive",
+                **hash_fields,
+            }
+            targets = [
+                {
+                    "destination": {"type": "hdca"},
+                    "collection_type": "list:list",
+                    "name": "from archive",
+                    "elements": [archive],
+                }
+            ]
+            payload = {"history_id": history_id, "targets": targets}
+            self.dataset_populator.fetch(payload, assert_ok=False, wait=True)
+            return assert_one_collection_created_in_history(self.dataset_populator, history_id)
+
     def test_upload_flat_sample_sheet(self):
         upload_flat_sample_sheet(self.dataset_populator)
+
+    def test_upload_collection_with_null_sample_sheet_fields(self):
+        # A claimed file landing writes rows and column_definitions out as null for every collection.
+        with self.dataset_populator.test_history() as history_id:
+            targets = [
+                {
+                    "destination": {"type": "hdca"},
+                    "collection_type": "list",
+                    "name": "null sheet fields",
+                    "column_definitions": None,
+                    "rows": None,
+                    "elements": [
+                        {"src": "url", "url": self.dataset_populator.base64_url_for_string("a\n"), "name": "a.txt"}
+                    ],
+                }
+            ]
+            self.dataset_populator.fetch({"history_id": history_id, "targets": targets}, timeout=30)
+            hdca = assert_one_collection_created_in_history(self.dataset_populator, history_id)
+            assert hdca["populated_state"] == "ok", hdca
+            assert [element["element_identifier"] for element in hdca["elements"]] == ["a.txt"], hdca
 
     def test_upload_sample_sheet_paired(self):
         column_definitions = [{"type": "int", "name": "replicate", "optional": False, "default_value": 0}]

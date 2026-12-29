@@ -1,0 +1,13 @@
+format_version: 1
+kind: security
+upstream:
+  - repo: galaxyproject/galaxy
+    pr: 1
+    merge_commit: 0123456789abcdef0123456789abcdef01234567
+# An advisory without ops: this collection has a file for the tool but doesn't change it.
+advisory:
+  fixed_in: "1.0.1"
+  vulnerable: true
+  action: upgrade
+  code: partial_fix
+  reason: Identifiers with other shell characters still reach the command.

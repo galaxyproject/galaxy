@@ -172,6 +172,14 @@ const buttonElementRef = useResolveElement(buttonRef);
 <style scoped lang="scss">
 @use "../styles/focus-ring" as *;
 
+// Text on a filled button. The pale red shade is only 4.4:1 against red-600, white is 4.7:1
+@function fill-text-color($color) {
+    @if $color == "red" {
+        @return var(--color-danger-foreground);
+    }
+    @return var(--color-#{$color}-100);
+}
+
 .g-button {
     display: inline-flex;
     gap: var(--spacing-1);
@@ -262,7 +270,7 @@ const buttonElementRef = useResolveElement(buttonRef);
         &.g-#{$color} {
             background-color: var(--color-#{$color}-600);
             border-color: var(--color-#{$color}-600);
-            color: var(--color-#{$color}-100);
+            color: fill-text-color($color);
 
             &:hover,
             &:focus-visible {
@@ -271,7 +279,7 @@ const buttonElementRef = useResolveElement(buttonRef);
 
                 &:active {
                     background-color: var(--color-#{$color}-600);
-                    color: var(--color-#{$color}-100);
+                    color: fill-text-color($color);
                 }
             }
 
@@ -299,13 +307,13 @@ const buttonElementRef = useResolveElement(buttonRef);
             &:hover {
                 background-color: var(--color-#{$color}-600);
                 border-color: var(--color-#{$color}-600);
-                color: var(--color-#{$color}-100);
+                color: fill-text-color($color);
             }
 
             &:focus-visible {
                 border-color: var(--color-#{$color}-900);
                 background-color: var(--color-#{$color}-200);
-                color: var(--color-#{$color}-600);
+                color: var(--color-#{$color}-700);
             }
         }
     }
@@ -374,6 +382,12 @@ const buttonElementRef = useResolveElement(buttonRef);
         &.g-inline {
             padding: 2px;
         }
+
+        // WCAG 2.2 target size
+        &:not(.g-inline) {
+            min-height: 24px;
+            min-width: 24px;
+        }
     }
 
     &.g-transparent:not(.g-pressed) {
@@ -394,7 +408,7 @@ const buttonElementRef = useResolveElement(buttonRef);
                 &:hover,
                 &:focus-visible {
                     background-color: var(--color-#{$color}-600);
-                    color: var(--color-#{$color}-100);
+                    color: fill-text-color($color);
                 }
             }
         }

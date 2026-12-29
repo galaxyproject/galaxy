@@ -120,3 +120,36 @@ diff --git a/dist/vue-multiselect.esm.js b/dist/vue-multiselect.esm.js
            }, null, 44 /* STYLE, PROPS, NEED_HYDRATION */, _hoisted_8))
          : createCommentVNode("v-if", true),
        ($options.isSingleLabelVisible)
+@@ -1373,6 +1397,10 @@
+           (_ctx.isOpen && $data.ready)
+             ? (openBlock(), createElementBlock("div", {
+                 key: 0,
++                // The element that scrolls is the listbox the combobox controls, not a plain box around it.
++                role: "listbox",
++                id: 'listbox-'+_ctx.id,
++                "aria-multiselectable": _ctx.multiple,
+                 class: normalizeClass(["multiselect__content-wrapper", $props.contentWrapperClass]),
+                 onFocus: _cache[12] || (_cache[12] = (...args) => (_ctx.activate && _ctx.activate(...args))),
+                 tabindex: "-1",
+@@ -1383,9 +1411,7 @@
+                 createElementVNode("ul", {
+                   class: "multiselect__content",
+                   style: normalizeStyle($options.contentStyle),
+-                  role: "listbox",
+-                  id: 'listbox-'+_ctx.id,
+-                  "aria-multiselectable": _ctx.multiple
++                  role: "none"
+                 }, [
+                   renderSlot(_ctx.$slots, "beforeList"),
+                   (_ctx.multiple && _ctx.max === _ctx.internalValue.length)
+@@ -1465,8 +1491,8 @@
+                     [vShow, $props.showNoOptions && _ctx.filteredOptions.length === 0 && !_ctx.search && !$props.loading]
+                   ]),
+                   renderSlot(_ctx.$slots, "afterList")
+-                ], 12 /* STYLE, PROPS */, _hoisted_9)
+-              ], 38 /* CLASS, STYLE, NEED_HYDRATION */))
++                ], 4 /* STYLE */)
++              ], 46 /* CLASS, STYLE, PROPS, NEED_HYDRATION */, _hoisted_9))
+             : createCommentVNode("v-if", true)
+         ]),
+         _: 3 /* FORWARDED */

@@ -726,6 +726,29 @@ steps:
         second_step = self._latest_workflow.step_by_label("random2")
         assert "num_lines" not in second_step.tool_inputs
 
+    def test_refactor_accepts_dropped_conditional_values(self):
+        for action in (
+            {"action_type": "fill_step_defaults", "step": {"order_index": 0}},
+            {"action_type": "upgrade_all_steps"},
+        ):
+            self.workflow_populator.upload_yaml_workflow(
+                """
+class: GalaxyWorkflow
+steps:
+  the_step:
+    tool_id: gx_conditional_boolean
+    state:
+      conditional_parameter:
+        integer_parameter: 5
+""",
+                client_convert=False,
+                fill_defaults=False,
+            )
+            self._refactor([action])
+            stored = self._latest_workflow.step_by_label("the_step").tool_inputs["conditional_parameter"]
+            assert stored["test_parameter"] is False
+            assert "integer_parameter" not in stored
+
     def test_refactor_fill_step_defaults_dry_run(self):
         self._load_two_random_lines_wf_with_missing_state()
         actions: ActionsJson = [

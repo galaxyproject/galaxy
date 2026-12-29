@@ -115,7 +115,7 @@ watch(
 </script>
 
 <template>
-    <div :id="props.id">
+    <div :id="props.id" role="group">
         <div
             v-for="(row, index) in rows"
             :key="row.key"

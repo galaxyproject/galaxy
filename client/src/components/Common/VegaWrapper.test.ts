@@ -45,6 +45,19 @@ describe("VegaWrapper", () => {
         expect(embed).toHaveBeenCalled();
     });
 
+    it("names the chart's actions menu", async () => {
+        const embed = (await import("vega-embed")).default;
+        const { default: realEmbed } = await vi.importActual<{ default: typeof embed }>("vega-embed");
+        vi.mocked(embed).mockImplementationOnce(realEmbed);
+
+        const wrapper = mount(VegaWrapper, {
+            global: localVue,
+            props: { spec: { ...defaultSpec, data: { values: [{ a: "x", b: 1 }] } } },
+        });
+
+        await vi.waitFor(() => expect(wrapper.get("summary").attributes("aria-label")).toBe("Chart actions"));
+    });
+
     it("should display error message when embed fails", async () => {
         const embed = (await import("vega-embed")).default;
         (embed as any).mockRejectedValueOnce(new Error("Invalid spec"));

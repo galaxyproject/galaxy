@@ -9,6 +9,10 @@ from collections.abc import (
     Callable,
     Collection,
 )
+from datetime import (
+    date,
+    datetime,
+)
 from typing import (
     Annotated,
     Any,
@@ -57,6 +61,7 @@ from galaxy import (
     model,
     util,
 )
+from galaxy.exceptions.utils import validation_error_to_message_exception
 from galaxy.files.uris import (
     stream_url_to_str,
     validate_uri_access,
@@ -114,6 +119,7 @@ from galaxy.schema.schema import (
     CuratedWorkflowsQueryPayload,
     WorkflowIndexQueryPayload,
 )
+from galaxy.schema.states import InvocationState
 from galaxy.schema.workflows import (
     SubworkflowStoredVersion,
     SubworkflowTrsVersion,
@@ -824,6 +830,9 @@ class WorkflowsManager(sharable.SharableModelManager[model.StoredWorkflow], dele
         include_nested_invocations=True,
         check_ownership=True,
         search: str | None = None,
+        date_range_min: datetime | date | None = None,
+        date_range_max: datetime | date | None = None,
+        states: list[InvocationState] | None = None,
     ) -> tuple[list, int]:
         """Get invocations owned by the current user."""
 
@@ -849,6 +858,12 @@ class WorkflowsManager(sharable.SharableModelManager[model.StoredWorkflow], dele
             stmt = stmt.where(WorkflowInvocation.history_id == history_id)
         if job_id is not None:
             stmt = stmt.join(WorkflowInvocationStep).where(WorkflowInvocationStep.job_id == job_id)
+        if date_range_min is not None:
+            stmt = stmt.where(WorkflowInvocation.create_time >= date_range_min)
+        if date_range_max is not None:
+            stmt = stmt.where(WorkflowInvocation.create_time <= date_range_max)
+        if states:
+            stmt = stmt.where(WorkflowInvocation.state.in_(states))
         if not include_terminal:
             stmt = stmt.where(WorkflowInvocation.state.in_(WorkflowInvocation.non_terminal_states))
         if not include_nested_invocations:
@@ -1024,7 +1039,11 @@ class WorkflowContentsManager(UsesAnnotations):
                 as_dict = python_to_workflow(
                     as_dict, galaxy_interface, workflow_directory=workflow_directory, import_options=import_options
                 )
-            except yaml.scanner.ScannerError as e:
+            except ValidationError as e:
+                # A ValueError, too, but one whose message can name the fields that are wrong.
+                raise validation_error_to_message_exception(e)
+            except (yaml.YAMLError, ValueError) as e:
+                log.debug("Could not convert Format 2 workflow", exc_info=True)
                 raise exceptions.MalformedContents(str(e))
         return RawWorkflowDescription(as_dict, workflow_path)
 
@@ -2597,9 +2616,13 @@ class WorkflowContentsManager(UsesAnnotations):
     ) -> model.Workflow:
         try:
             raw_workflow_description = self.normalize_workflow_format(trans, as_dict)
-        except ValidationError as e:
+        except (
+            exceptions.MalformedContents,
+            exceptions.RequestParameterInvalidException,
+            exceptions.RequestParameterMissingException,
+        ) as e:
             raise exceptions.RequestParameterInvalidException(
-                f"The file at '{url}' is not a valid Galaxy workflow: {e.errors()[0]['msg']}"
+                f"The file at '{url}' is not a valid Galaxy workflow: {e.err_msg}"
             )
         created_workflow = self.build_workflow_from_raw_description(
             trans,

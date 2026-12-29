@@ -163,7 +163,7 @@ function dismiss() {
         </div>
 
         <section class="main-content area-m">
-            <Heading h2>{{ displayedBroadcast.content.subject }}</Heading>
+            <Heading v-if="displayedBroadcast.content.subject" h2>{{ displayedBroadcast.content.subject }}</Heading>
             <div v-sanitize-html:links="renderMarkdown(displayedBroadcast.content.message)" class="message mb-1"></div>
             <div class="bottom-row">
                 <div class="action-links">

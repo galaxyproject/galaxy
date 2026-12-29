@@ -5,9 +5,11 @@ import { computed } from "vue";
 
 import type { PageRevisionDetails } from "@/api/pages";
 
-import { computeLineDiff, diffStats } from "./sectionDiffUtils";
+import { computeLineDiff } from "./sectionDiffUtils";
 
 import GButtonGroup from "../BaseComponents/GButtonGroup.vue";
+import LineDiff from "./LineDiff.vue";
+import LineDiffStats from "./LineDiffStats.vue";
 import GButton from "@/components/BaseComponents/GButton.vue";
 import Markdown from "@/components/Markdown/Markdown.vue";
 
@@ -39,17 +41,14 @@ const markdownConfig = computed(() => ({
 
 const revisionContent = computed(() => props.revision.content || "");
 const currentChanges = computed(() => computeLineDiff(revisionContent.value, props.currentContent));
-const currentStats = computed(() => diffStats(currentChanges.value));
 const hasNoCurrentChanges = computed(() => revisionContent.value === props.currentContent);
 
 const previousChanges = computed(() => computeLineDiff(props.previousContent ?? "", revisionContent.value));
-const previousStats = computed(() => diffStats(previousChanges.value));
 const hasNoPreviousChanges = computed(() => (props.previousContent ?? "") === revisionContent.value);
 
 const activeChanges = computed(() =>
     props.viewMode === "changes_current" ? currentChanges.value : previousChanges.value,
 );
-const activeStats = computed(() => (props.viewMode === "changes_current" ? currentStats.value : previousStats.value));
 const activeHasNoChanges = computed(() =>
     props.viewMode === "changes_current" ? hasNoCurrentChanges.value : hasNoPreviousChanges.value,
 );
@@ -95,12 +94,7 @@ const activeHasNoChanges = computed(() =>
                 </GButtonGroup>
 
                 <div v-if="!activeHasNoChanges" class="d-flex align-items-center px-2">
-                    <span class="diff-stats">
-                        <span class="text-success">+{{ activeStats.additions }}</span>
-                        <span class="mx-1">/</span>
-                        <span class="text-danger">-{{ activeStats.deletions }}</span>
-                        lines
-                    </span>
+                    <LineDiffStats :changes="activeChanges" />
                 </div>
             </div>
 
@@ -147,23 +141,7 @@ const activeHasNoChanges = computed(() =>
                     No changes — this revision matches the
                     {{ viewMode === "changes_current" ? "current content" : "previous revision" }}.
                 </div>
-                <template v-else>
-                    <div class="diff-content">
-                        <div v-for="(change, idx) in activeChanges" :key="idx" class="diff-block">
-                            <pre
-                                v-for="(line, li) in change.value.replace(/\n$/, '').split('\n')"
-                                :key="`${idx}-${li}`"
-                                :class="{
-                                    'diff-line': true,
-                                    'diff-added': change.added,
-                                    'diff-removed': change.removed,
-                                    'diff-context': !change.added && !change.removed,
-                                }"
-                                >{{ (change.added ? "+ " : change.removed ? "- " : "  ") + line }}</pre
-                            >
-                        </div>
-                    </div>
-                </template>
+                <LineDiff v-else class="diff-content" :changes="activeChanges" />
             </div>
         </div>
     </div>
@@ -186,29 +164,5 @@ const activeHasNoChanges = computed(() =>
 .diff-content {
     overflow: auto;
     padding: 0;
-}
-
-.diff-line {
-    margin: 0;
-    padding: 1px 8px;
-    font-family: monospace;
-    font-size: 0.8rem;
-    white-space: pre-wrap;
-    word-break: break-all;
-    line-height: 1.4;
-}
-
-.diff-added {
-    background-color: rgba(40, 167, 69, 0.15);
-    color: #1e7e34;
-}
-
-.diff-removed {
-    background-color: rgba(220, 53, 69, 0.15);
-    color: #bd2130;
-}
-
-.diff-context {
-    color: var(--text-muted, #6c757d);
 }
 </style>

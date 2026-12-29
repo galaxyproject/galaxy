@@ -58,6 +58,13 @@ describe("GDateTime.vue", () => {
         expect(timeInput.value).toBe("09:45");
     });
 
+    it("names the date and time inputs", async () => {
+        const wrapper = await mountGDateTime({ modelValue: new Date("2024-03-05T14:07:00") });
+
+        expect(wrapper.find('input[type="date"]').attributes("aria-label")).toBe("Date");
+        expect(wrapper.find('input[type="time"]').attributes("aria-label")).toBe("Time");
+    });
+
     it("keeps the time when only the date changes", async () => {
         const wrapper = await mountGDateTime({
             modelValue: new Date("2024-03-05T14:07:00"),

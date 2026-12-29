@@ -689,11 +689,15 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
 
         self._wait_on(renamed, f"current history name to become [{name}]", wait_type=WAIT_TYPES.DATABASE_OPERATION)
 
+    def history_selector_modal_select(self, history_id: str):
+        """Pick ``history_id`` in the open history selector modal and wait for it to close."""
+        self.components.history_selector_modal.item(history_id=history_id).wait_for_and_click()
+        self.components.history_selector_modal._.wait_for_absent_or_hidden()
+
     def history_panel_switch_to(self, history_id: str):
         """Make ``history_id`` current via the history panel's Switch to history modal."""
         self.components.history_panel.switch_history_button.wait_for_and_click()
-        self.components.history_selector_modal.item(history_id=history_id).wait_for_and_click()
-        self.components.history_selector_modal._.wait_for_absent_or_hidden()
+        self.history_selector_modal_select(history_id)
         self._wait_on(
             lambda driver=None: True if self.current_history_id() == history_id else None,
             f"history {history_id} to become current",
@@ -968,6 +972,22 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         return {
             key: [tag.text for tag in edit.permission_roles(permission=field).all()] for key, field in fields.items()
         }
+
+    def edit_dataset_datatype(self, datatype: str):
+        """On the dataset edit view, pick ``datatype`` as New Type on the Datatypes tab and Save."""
+        edit = self.components.edit_dataset_attributes
+        edit.datatypes_tab.wait_for_and_click()
+        self.select_set_value(edit.datatype_dropdown, datatype)
+        edit.datatype_save_button.wait_for_and_click()
+
+    def edit_dataset_convert(self, datatype: str):
+        """On the dataset edit view, pick ``datatype`` as Target datatype on the Datatypes tab and Create Dataset."""
+        edit = self.components.edit_dataset_attributes
+        edit.datatypes_tab.wait_for_and_click()
+        # Options are labelled "csv (using 'Convert tabular to CSV')", so pick by value, not by text.
+        edit.conversion_dropdown.wait_for_and_click()
+        edit.conversion_option(datatype=datatype).wait_for_and_click()
+        edit.convert_button.wait_for_and_click()
 
     def get_history_card(self, card_name):
         card_list = self.components.histories.history_cards.all()
@@ -1818,6 +1838,48 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         cleanup.confirm_enabled.wait_for_and_click()
         cleanup.success.wait_for_visible()
 
+    def navigate_to_datasets_list(self):
+        """Open the Datasets list (Activity Bar > Datasets): every dataset of the user."""
+        self.home()
+        self.components.datasets.activity.wait_for_and_click()
+        self.components.datasets.table.wait_for_visible()
+
+    def datasets_list_rows(self) -> list[dict[str, str]]:
+        """The Datasets list's rows as ``name``, ``history`` and ``extension`` texts."""
+        datasets = self.components.datasets
+        return [
+            {
+                "name": datasets.cell(field="name", index=index).wait_for_text(),
+                "history": datasets.history_name(index=index).wait_for_text(),
+                "extension": datasets.cell(field="extension", index=index).wait_for_text(),
+            }
+            for index in range(len(datasets.rows.all()))
+        ]
+
+    def datasets_list_search(self, text: str):
+        """Filter the Datasets list by name."""
+        self.components.datasets.search_input.wait_for_and_clear_and_send_keys(text)
+
+    def datasets_list_select_row(self, index: int):
+        """Tick row ``index`` of the Datasets list for its bulk actions."""
+        datasets = self.components.datasets
+        datasets.row_select(index=index).wait_for_and_click()
+        datasets.selected_row(index=index).wait_for_visible()
+
+    def datasets_list_delete_selected(self):
+        """Delete the Datasets list's selected rows with Delete Selected, confirming the dialog."""
+        self.components.datasets.bulk_delete_button.wait_for_and_click()
+        self.components.confirm_dialog.ok_button.wait_for_and_click()
+
+    def datasets_list_copy_selected_to(self, history_id: str):
+        """Copy the Datasets list's selected rows into ``history_id`` with Copy Selected."""
+        self.components.datasets.bulk_copy_button.wait_for_and_click()
+        self.history_selector_modal_select(history_id)
+
+    def datasets_list_click_history(self, index: int):
+        """Click the history link of row ``index`` of the Datasets list: switch to it and show that dataset."""
+        self.components.datasets.history_name(index=index).wait_for_and_click()
+
     def navigate_to_saved_visualizations(self):
         self.home()
         visualizations = self.components.visualization
@@ -1909,10 +1971,20 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
     def navigate_to_dataset_error(self, hid):
         """Display a dataset and click the error tab."""
         self.display_dataset(hid)
-        error_tab = self.wait_for_selector_clickable(
-            ".nav-item[title='View error information for this dataset'] > a.nav-link"
-        )
-        error_tab.click()
+        self.components.dataset_error.tab.wait_for_and_click()
+
+    def history_panel_item_show_error(self, hid):
+        """Open dataset ``hid``'s error page from its bug icon, expanding the history item if needed."""
+        item = self.history_panel_ensure_showing_item_details(hid)
+        item.error_button.wait_for_and_click()
+        self.components.dataset_error.tool_id.wait_for_visible()
+
+    def submit_email_report(self, message: str) -> str:
+        """Fill the open Issue Report form with ``message``, submit it and return the result's text."""
+        report = self.components.email_report
+        report.message.wait_for_and_send_keys(message)
+        report.submit.wait_for_and_click()
+        return report.result.wait_for_text()
 
     def galaxy_wizard_analyze(self):
         """Click the wizard analyze button and wait for the response."""
@@ -2199,9 +2271,16 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
         """Open the workflow titled ``name`` (else the only one whose title contains it) in the editor."""
         self._workflow_card_action(name, self.navigation.workflows.edit_button)
 
-    def _workflow_card_action(self, name: str, action: Target):
-        """Search the workflow list for ``name``, click ``action`` in its card and return the card."""
+    def workflow_preview_open(self, name: str, tab: Target | None = None):
+        """Open the preview of workflow ``name`` on ``tab`` (default My workflows) and return its container."""
+        self._workflow_card_action(name, self.navigation.workflows.view_button, tab=tab)
+        return self.components.workflows.workflow_preview_container.wait_for_visible()
+
+    def _workflow_card_action(self, name: str, action: Target, tab: Target | None = None):
+        """Search the workflow list (``tab``, default My workflows), click ``action`` and return its card."""
         self.workflow_index_open()
+        if tab is not None:
+            self.wait_for_and_click(tab)
         self.workflow_index_search_for(name)
 
         def click_action():
@@ -3317,6 +3396,20 @@ class NavigatesGalaxy(HasDriverProxy[WaitType]):
     def history_panel_item_delete(self, hid):
         """Delete history item ``hid`` with its trash button."""
         self.history_panel_item_component(hid=hid).delete_button.wait_for_and_click()
+
+    def history_panel_item_copy_link(self, hid) -> str:
+        """Click expanded item ``hid``'s Copy Link button; returns the copied download URL."""
+        with self.capture_clipboard() as clipboard:
+            self.history_panel_item_component(hid=hid).copy_link_button.wait_for_and_click()
+            return clipboard.wait_for_text()
+
+    def history_panel_item_show_related(self, hid):
+        """Click expanded item ``hid``'s Show Related Items button; clicking it again clears the filter."""
+        self.history_panel_item_component(hid=hid).highlight_button.wait_for_and_click()
+
+    def history_panel_filter_text(self) -> str:
+        """The history panel's filter text, e.g. ``related:1``."""
+        return self.components.history_panel.search.wait_for_value()
 
     def history_panel_item_undelete(self, hid):
         """Undelete history item ``hid`` with its Undelete button; deleted items must be shown."""

@@ -166,6 +166,10 @@ class RSpaceFilesSource(PyFilesystem2FilesSource[RSpaceFileSourceTemplateConfigu
 
         return gallery_fs
 
+    def _exists(self, path: str, context: FilesSourceRuntimeContext[RSpaceFileSourceConfiguration]) -> bool:
+        # Uploads always add a new Gallery file with its own global id, so nothing is ever overwritten.
+        return False
+
     def _write_from(
         self, target_path: str, native_path: str, context: FilesSourceRuntimeContext[RSpaceFileSourceConfiguration]
     ) -> str:

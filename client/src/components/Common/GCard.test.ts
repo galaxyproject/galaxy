@@ -24,17 +24,20 @@ vi.mock("@vueuse/core", async (importOriginal) => {
 
 const localVue = getLocalVue();
 
+const CLICK_TARGET = ".g-card-click-target";
+
 function setWidth(element: Element, property: "clientWidth" | "offsetWidth", value: number) {
     Object.defineProperty(element, property, { configurable: true, value });
 }
 
-function mountCard(propsData: object, slots: Record<string, string> = {}) {
+function mountCard(propsData: object, slots: Record<string, string> = {}, options: object = {}) {
     return mount(GCard as object, {
         propsData: { id: "card", title: "Card", ...propsData },
         slots,
         localVue,
         pinia: createTestingPinia({ createSpy: vi.fn }),
         stubs: { FontAwesomeIcon: true },
+        ...options,
     });
 }
 
@@ -72,8 +75,22 @@ describe("GCard", () => {
     describe("keyboard", () => {
         it.each([" ", "Enter"])("clicks a clickable card on %j", async (key) => {
             const wrapper = mountCard({ clickable: true });
-            await wrapper.trigger("keydown", { key });
+            await wrapper.get(CLICK_TARGET).trigger("keydown", { key });
             expect(wrapper.emitted("click")).toHaveLength(1);
+            expect(wrapper.emitted("click")![0]![0]).toBeInstanceOf(KeyboardEvent);
+        });
+
+        it("clicks a clickable card once when assistive technology presses its button", async () => {
+            const wrapper = mountCard({ clickable: true });
+            await wrapper.get(CLICK_TARGET).trigger("click");
+            expect(wrapper.emitted("click")).toHaveLength(1);
+        });
+
+        it("reports other keys pressed on a clickable card", async () => {
+            const wrapper = mountCard({ clickable: true });
+            await wrapper.get(CLICK_TARGET).trigger("keydown", { key: "ArrowDown" });
+            expect(wrapper.emitted("click")).toBeUndefined();
+            expect(wrapper.emitted("keydown")).toHaveLength(1);
         });
 
         it("does not click a card that is not clickable", async () => {
@@ -91,6 +108,62 @@ describe("GCard", () => {
 
             await checkbox.setValue(true);
             expect(wrapper.emitted("select")).toHaveLength(1);
+        });
+    });
+
+    describe("click target", () => {
+        it("does not nest the card's other controls in the button that stands for it", () => {
+            const wrapper = mountCard({
+                clickable: true,
+                selectable: true,
+                showBookmark: true,
+                primaryActions: [{ id: "edit", label: "Edit", title: "Edit", handler: vi.fn() }],
+            });
+
+            const isButton = ":is(button, [role='button'])";
+            expect(wrapper.findAll(`${isButton} :is(a, button, input, [tabindex])`)).toHaveLength(0);
+            expect(wrapper.get(CLICK_TARGET).element.matches(isButton)).toBe(true);
+        });
+
+        it.each([
+            ["a text title", "My file.txt", { title: "My file.txt" }, {}],
+            ["a clickable title", "RNA-seq", { title: { label: "RNA-seq", title: "Open", handler: vi.fn() } }, {}],
+            ["title slot content", "Slot", {}, { title: "<i>Slot</i>" }],
+            ["its whole content", "Slot", {}, { default: "<i>Slot</i>" }],
+        ])("is named after %s", (_case, name, props, slots) => {
+            const wrapper = mountCard({ clickable: true, ...props }, slots, { attachTo: document.body });
+
+            expect(wrapper.get(CLICK_TARGET).element).toHaveAccessibleName(name);
+            wrapper.unmount();
+        });
+
+        it("takes its name from a title slot that appears later", async () => {
+            const slotShown = ref(false);
+            const Consumer = () =>
+                h(
+                    GCard,
+                    { id: "card", title: "Card", clickable: true },
+                    slotShown.value ? { title: () => "Slot" } : {},
+                );
+            const wrapper = mount(Consumer as object, {
+                attachTo: document.body,
+                localVue,
+                pinia: createTestingPinia({ createSpy: vi.fn }),
+            });
+            expect(wrapper.get(CLICK_TARGET).element).toHaveAccessibleName("Card");
+
+            slotShown.value = true;
+            await wrapper.vm.$nextTick();
+            expect(wrapper.get(CLICK_TARGET).element).toHaveAccessibleName("Slot");
+            wrapper.unmount();
+        });
+
+        it("goes away when the card is disabled", async () => {
+            const wrapper = mountCard({ clickable: true });
+            expect(wrapper.find(CLICK_TARGET).exists()).toBe(true);
+
+            await wrapper.setProps({ disabled: true } as object);
+            expect(wrapper.find(CLICK_TARGET).exists()).toBe(false);
         });
     });
 
@@ -248,6 +321,15 @@ describe("GCard", () => {
 
             expect(withControls.classes()).toContain("g-card-header-line");
             expect(withoutControls.classes()).not.toContain("g-card-header-line");
+        });
+
+        it("renders a heading only when the card has something to show in it", () => {
+            const heading = "#g-card-title-card";
+
+            expect(mountCard({ title: "" }).find(heading).exists()).toBe(false);
+            expect(mountCard({}).get(heading).text()).toBe("Card");
+            expect(mountCard({ title: "", canRenameTitle: true }).find(`${heading} button`).exists()).toBe(true);
+            expect(mountCard({ title: "" }, { titleActions: "<b>Action</b>" }).get(heading).text()).toBe("Action");
         });
 
         it("omits the badges and actions groups when the card has nothing to show in them", () => {

@@ -2,8 +2,10 @@ import io
 import json
 
 import h5py
+import meteorjson
 import numpy as np
 import pytest
+from h5grove import encoders
 from h5grove.utils import get_array_stats
 
 from galaxy.datatypes.binary import (
@@ -273,3 +275,9 @@ def test_null_dataspace_stats(tmp_path):
     dataset = make_h5(tmp_path / "e.h5", lambda f: f.create_dataset("empty", dtype="f8"))
     content, _ = structured_content(dataset, "stats", path="/empty")
     assert json.loads(content) == EMPTY_STATS
+
+
+def test_h5grove_uses_meteorjson():
+    # orjson has unpatched vulnerabilities, check that it's replaced by
+    # meteorjson even if it's installed as a dependency of h5grove.
+    assert encoders.orjson is meteorjson

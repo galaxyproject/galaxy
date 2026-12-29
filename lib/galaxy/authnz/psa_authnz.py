@@ -1,6 +1,7 @@
 import json
 import logging
 import time
+from collections.abc import Sequence
 from typing import (
     Any,
     cast,
@@ -122,17 +123,17 @@ class AuthUserDeleted(AuthException):
 DEFAULTS = {"STRATEGY": "Strategy", "STORAGE": "Storage"}
 
 BACKENDS = {
-    "google": "social_core.backends.google_openidconnect.GoogleOpenIdConnect",
-    "globus": "social_core.backends.globus.GlobusOpenIdConnect",
-    "elixir": "social_core.backends.elixir.ElixirOpenIdConnect",
-    "lifescience": "social_core.backends.lifescience.LifeScienceOpenIdConnect",
-    "einfracz": "social_core.backends.einfracz.EInfraCZOpenIdConnect",
-    "cesid": "social_core.backends.cesid.CesidOpenIdConnect",
-    "nfdi": "social_core.backends.nfdi.InfraproxyOpenIdConnect",
-    "okta": "social_core.backends.okta_openidconnect.OktaOpenIdConnect",
+    "google": "galaxy.authnz.social_core_backends.GalaxyGoogleOpenIdConnect",
+    "globus": "galaxy.authnz.social_core_backends.GalaxyGlobusOpenIdConnect",
+    "elixir": "galaxy.authnz.social_core_backends.GalaxyElixirOpenIdConnect",
+    "lifescience": "galaxy.authnz.social_core_backends.GalaxyLifeScienceOpenIdConnect",
+    "einfracz": "galaxy.authnz.social_core_backends.GalaxyEInfraCZOpenIdConnect",
+    "cesid": "galaxy.authnz.social_core_backends.GalaxyCesidOpenIdConnect",
+    "nfdi": "galaxy.authnz.social_core_backends.GalaxyInfraproxyOpenIdConnect",
+    "okta": "galaxy.authnz.social_core_backends.GalaxyOktaOpenIdConnect",
     "azure": "social_core.backends.azuread_tenant.AzureADV2TenantOAuth2",
-    "egi_checkin": "social_core.backends.egi_checkin.EGICheckinOpenIdConnect",
-    "helmholtz": "social_core.backends.helmholtz.HelmholtzOpenIdConnect",
+    "egi_checkin": "galaxy.authnz.social_core_backends.GalaxyEGICheckinOpenIdConnect",
+    "helmholtz": "galaxy.authnz.social_core_backends.GalaxyHelmholtzOpenIdConnect",
     "oidc": "galaxy.authnz.oidc.GalaxyOpenIdConnect",
     "tapis": "galaxy.authnz.tapis.TapisOAuth2",
     "keycloak": "galaxy.authnz.keycloak.KeycloakOpenIdConnect",
@@ -230,7 +231,7 @@ class PSAAuthnz(IdentityProvider):
 
         self.config[setting_name("USER_MODEL")] = "models.User"
         # Use a custom auth pipeline if configured.
-        auth_pipeline = app_config.oidc_auth_pipeline or AUTH_PIPELINE
+        auth_pipeline: Sequence[str] = app_config.oidc_auth_pipeline or AUTH_PIPELINE
         # Add extra steps to the auth pipeline if configured.
         if app_config.oidc_auth_pipeline_extra:
             auth_pipeline = tuple(auth_pipeline) + tuple(app_config.oidc_auth_pipeline_extra)

@@ -105,7 +105,8 @@ class TestVisualizations(SeleniumTestCase, UsesUploadActivity):
             self.screenshot("visualization_plugin_igv_default_genome")
 
         dataset_component = self.history_panel_ensure_showing_item_details(hid)
-        dataset_component.dbkey.wait_for_and_click()
+        with self.accept_alert():
+            dataset_component.dbkey.wait_for_and_click()
         self.edit_dataset_dbkey(HG18_DBKEY_TEXT)
         self.show_dataset_visualization(hid, visualization_id="igv")
 

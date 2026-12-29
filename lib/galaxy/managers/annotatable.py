@@ -72,7 +72,7 @@ class AnnotatableManagerMixin:
         return _match_by_user(item, user)
 
     def _delete_annotation(self, item, user, flush=True):
-        returned = item.delete_item_annotation(self.session(), user, item)
+        returned = item.delete_item_annotation(self.session(), user, item, flush=flush)
         if flush:
             session = self.session()
             session.commit()

@@ -279,7 +279,7 @@ class TestElementFinding:
         """Test find_element raises exception when element not found."""
         has_driver_instance.navigate_to(f"{base_url}/basic.html")
         target = SimpleTarget(element_locator=(By.ID, "nonexistent"), description="nonexistent element")
-        with pytest.raises((NoSuchElementException, Exception)):
+        with pytest.raises((NoSuchElementException, PlaywrightTimeoutException)):
             has_driver_instance.find_element(target)
 
 

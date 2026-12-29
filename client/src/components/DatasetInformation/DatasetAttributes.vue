@@ -91,7 +91,7 @@ onMounted(async () => {
 </script>
 
 <template>
-    <div class="dataset-attributes" aria-labelledby="dataset-attributes-heading">
+    <div class="dataset-attributes p-1" aria-labelledby="dataset-attributes-heading">
         <Heading id="dataset-attributes-heading" h1 separator inline size="md">
             {{ localize("Edit Dataset Attributes") }}
         </Heading>
@@ -166,7 +166,11 @@ onMounted(async () => {
                                 @onChange="onDatatype" />
 
                             <div class="mt-2">
-                                <GButton color="blue" class="mr-1" @click="submit('datatype', 'datatype')">
+                                <GButton
+                                    id="dataset-attributes-datatype-save"
+                                    color="blue"
+                                    class="mr-1"
+                                    @click="submit('datatype', 'datatype')">
                                     <FontAwesomeIcon :icon="faSave" class="mr-1" />
                                     {{ localize("Save") }}
                                 </GButton>
@@ -200,7 +204,10 @@ onMounted(async () => {
                                 @onChange="onConversion" />
 
                             <div class="mt-2">
-                                <GButton color="blue" @click="submit('conversion', 'conversion')">
+                                <GButton
+                                    id="dataset-attributes-convert"
+                                    color="blue"
+                                    @click="submit('conversion', 'conversion')">
                                     <FontAwesomeIcon :icon="faExchangeAlt" class="mr-1" />
                                     {{ localize("Create Dataset") }}
                                 </GButton>

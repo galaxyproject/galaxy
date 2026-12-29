@@ -1,5 +1,7 @@
+import type { SampleSheetColumnValueT } from "@/api/datasetCollections";
 import type {
     AnyFetchTarget,
+    FetchDatasetHash,
     HdasUploadTarget,
     HdcaUploadTarget,
     NestedElement,
@@ -9,7 +11,11 @@ import type {
 import type { ParsedFetchWorkbookColumn, ParsedFetchWorkbookColumnType } from "@/components/Collections/wizard/types";
 import { MAPPING_TARGETS } from "@/components/RuleBuilder/rule-definitions";
 
-export type CellValueType = string | boolean | null;
+// The fetch request's own column type. The schema has a second, separately generated one that
+// TypeScript won't assign to it.
+export type FetchSampleSheetColumn = NonNullable<HdcaUploadTarget["column_definitions"]>[number];
+
+export type CellValueType = SampleSheetColumnValueT | null;
 export type RowType = Record<string, CellValueType>;
 export type RowsType = RowType[];
 
@@ -60,7 +66,25 @@ export interface FetchTable {
     rows: RowsType;
     isCollection: boolean;
     collectionType?: string;
+    collectionName?: string;
     autoDecompress?: boolean;
+    sampleSheetColumns?: FetchSampleSheetColumn[];
+}
+
+// Sample sheet columns are named by whoever built the request, so their row keys get a prefix
+// that no derived column uses (and no dot, which the grid would read as a nested field).
+export function sampleSheetColumnKey(index: number): string {
+    return `sample_sheet_column_${index}`;
+}
+
+function sampleSheetColumnKeys(columnDefinitions: FetchSampleSheetColumn[]): string[] {
+    return columnDefinitions.map((_, index) => sampleSheetColumnKey(index));
+}
+
+// A flat sample sheet is laid out like a list, one row per element. Nested sample sheets are
+// left unsupported, so they fall back to the raw request view.
+function collectionTypeParts(collectionType: string): string[] {
+    return collectionType === "sample_sheet" ? ["list"] : collectionType.split(":");
 }
 
 function collectionTypeToColumns(collectionType: string | null | undefined): DerivedColumn[] {
@@ -69,14 +93,14 @@ function collectionTypeToColumns(collectionType: string | null | undefined): Der
     // just make sure we're creating a simple type - don't let multiple paired or unpaired identifiers appear
     let pairedIdentifierCount = 0;
     if (collectionType) {
-        const collectionTypeParts = collectionType.split(":");
+        const parts = collectionTypeParts(collectionType);
         let ranksOfTypeList = 0;
-        for (const collectionTypePart of collectionTypeParts) {
+        for (const collectionTypePart of parts) {
             if (collectionTypePart === "list") {
                 ranksOfTypeList++;
             }
         }
-        for (const collectionTypePart of collectionTypeParts) {
+        for (const collectionTypePart of parts) {
             if (collectionTypePart === "list") {
                 let title = "List Identifier";
                 if (ranksOfTypeList == 2) {
@@ -107,6 +131,14 @@ function collectionTypeToColumns(collectionType: string | null | undefined): Der
     return columns;
 }
 
+type HashFunctionName = FetchDatasetHash["hash_function"];
+
+// Galaxy stores a landing's hashes as a list, so a claimed landing has `hashes` where the
+// request that created it may have had `MD5`; read both.
+function elementHash(item: UrlDataElement, hashFunction: HashFunctionName): string | null {
+    return item[hashFunction] || item.hashes?.find((hash) => hash.hash_function === hashFunction)?.hash_value || null;
+}
+
 function fetchTargetToTableColumns(
     target: AnyFetchTarget | NestedElementItem,
     isCollection: boolean = false,
@@ -131,24 +163,29 @@ function fetchTargetToTableColumns(
     }
 
     function addDataElementColumn(item: UrlDataElement) {
-        // TODO: handle deferred
         if (item.name && !isCollection) {
             addColumnIfNew(toColumn("name"));
         }
-        if (item.MD5) {
+        if (elementHash(item, "MD5")) {
             addColumnIfNew(toColumn("hash_md5"));
         }
-        if (item["SHA-1"]) {
+        if (elementHash(item, "SHA-1")) {
             addColumnIfNew(toColumn("hash_sha1"));
         }
-        if (item["SHA-256"]) {
+        if (elementHash(item, "SHA-256")) {
             addColumnIfNew(toColumn("hash_sha256"));
         }
-        if (item["SHA-512"]) {
+        if (elementHash(item, "SHA-512")) {
             addColumnIfNew(toColumn("hash_sha512"));
         }
         if (item.url) {
             addColumnIfNew(toColumn("url"));
+        }
+        if (item.deferred) {
+            addColumnIfNew(toColumn("deferred"));
+        }
+        if (item.info) {
+            addColumnIfNew(toColumn("info"));
         }
         if (item.ext) {
             addColumnIfNew(toColumn("file_type"));
@@ -242,9 +279,9 @@ export function fetchTargetToRows(
             if (column.type == "list_identifiers") {
                 row[column.key()] = parentIdentifiers[column.type_index] ?? item.name?.toString() ?? "";
             } else if (column.type === "paired_identifier") {
-                row[column.key()] = parentIdentifiers[-1] ?? item.name?.toString() ?? "";
+                row[column.key()] = item.name?.toString() ?? "";
             } else if (column.type === "paired_or_unpaired_identifier") {
-                row[column.key()] = parentIdentifiers[-1] ?? item.name?.toString() ?? "";
+                row[column.key()] = item.name?.toString() ?? "";
             } else if (column.type === "name") {
                 if (item.name) {
                     row[column.key()] = item.name.toString();
@@ -258,29 +295,13 @@ export function fetchTargetToRows(
                     throw Error("URL is required for data elements.");
                 }
             } else if (column.type === "hash_md5") {
-                if (item.MD5) {
-                    row[column.key()] = item.MD5;
-                } else {
-                    row[column.key()] = null;
-                }
+                row[column.key()] = elementHash(item, "MD5");
             } else if (column.type === "hash_sha1") {
-                if (item["SHA-1"]) {
-                    row[column.key()] = item["SHA-1"];
-                } else {
-                    row[column.key()] = null;
-                }
+                row[column.key()] = elementHash(item, "SHA-1");
             } else if (column.type === "hash_sha256") {
-                if (item["SHA-256"]) {
-                    row[column.key()] = item["SHA-256"];
-                } else {
-                    row[column.key()] = null;
-                }
+                row[column.key()] = elementHash(item, "SHA-256");
             } else if (column.type === "hash_sha512") {
-                if (item["SHA-512"]) {
-                    row[column.key()] = item["SHA-512"];
-                } else {
-                    row[column.key()] = null;
-                }
+                row[column.key()] = elementHash(item, "SHA-512");
             } else if (column.type === "file_type") {
                 if (item.ext) {
                     row[column.key()] = item.ext;
@@ -293,6 +314,10 @@ export function fetchTargetToRows(
                 } else {
                     row[column.key()] = "?";
                 }
+            } else if (column.type === "deferred") {
+                row[column.key()] = item.deferred ? true : false;
+            } else if (column.type === "info") {
+                row[column.key()] = item.info ?? null;
             } else if (column.type === "to_posix_lines") {
                 row[column.key()] = item.to_posix_lines ? true : false;
             } else if (column.type === "space_to_tab") {
@@ -360,9 +385,135 @@ export function fetchTargetToRows(
 export function fetchTargetToTable(target: AnyFetchTarget): FetchTable {
     const isCollection = "collection_type" in target;
     const collectionType: string | undefined = isCollection ? target.collection_type || undefined : undefined;
+    if (target.destination.type === "hdca" && !collectionType) {
+        throw Error("A collection target without a collection type.");
+    }
     const columns = fetchTargetToTableColumns(target, isCollection);
+    if (isCollection && "elements" in target) {
+        checkCollectionElements(target.elements as SupportedElementType[]);
+    }
     const rows: RowsType = fetchTargetToRows(target, columns, []);
-    return { columns, rows, isCollection, collectionType, autoDecompress: target.auto_decompress };
+    const collectionName = isCollection && "name" in target && target.name ? String(target.name) : undefined;
+    const table: FetchTable = {
+        columns,
+        rows,
+        isCollection,
+        collectionType,
+        collectionName,
+        autoDecompress: target.auto_decompress,
+    };
+    const sheet = sampleSheetOf(target);
+    if (sheet) {
+        const keys = sampleSheetColumnKeys(sheet.columnDefinitions);
+        table.sampleSheetColumns = sheet.columnDefinitions;
+        rows.forEach((row, rowIndex) => {
+            const values = sheet.rowsByName.get(String(cellValue(table, rowIndex, "list_identifiers")))!;
+            keys.forEach((key, index) => {
+                row[key] = values[index] ?? null;
+            });
+        });
+    }
+    return table;
+}
+
+// The element fields the rebuild writes back; anything else set on an element would be dropped on edit.
+// A nested element's collection_type is dropped too, but the fetch API only reads the target's.
+const URL_ELEMENT_TABLE_FIELDS = new Set([
+    "src",
+    "url",
+    "name",
+    "ext",
+    "dbkey",
+    "info",
+    "deferred",
+    "tags",
+    "space_to_tab",
+    "to_posix_lines",
+    "auto_decompress",
+    "MD5",
+    "SHA-1",
+    "SHA-256",
+    "SHA-512",
+    "hashes",
+    "row",
+]);
+const NESTED_ELEMENT_TABLE_FIELDS = new Set(["name", "elements", "collection_type"]);
+
+function hasFieldOutside(element: SupportedElementType, fields: Set<string>): boolean {
+    return Object.entries(element).some(([key, value]) => value !== null && value !== undefined && !fields.has(key));
+}
+
+/**
+ * Throws -- which shows the raw request instead of the table -- for a collection the rebuild after
+ * an edit would change. It finds elements by identifier, so unnamed or repeated ones would merge, and
+ * it rebuilds only the URL elements and fields the table shows.
+ */
+function checkCollectionElements(elements: SupportedElementType[]) {
+    const names = new Set<string>();
+    for (const element of elements) {
+        const name = element.name?.toString();
+        if (!name || names.has(name)) {
+            throw Error("A collection whose elements are not uniquely named.");
+        }
+        names.add(name);
+        const isNested = "elements" in element;
+        if (!isNested && (!("src" in element) || element.src !== "url")) {
+            throw Error("A collection with elements the table can't show.");
+        }
+        if (hasFieldOutside(element, isNested ? NESTED_ELEMENT_TABLE_FIELDS : URL_ELEMENT_TABLE_FIELDS)) {
+            throw Error("A collection with element fields the table can't show.");
+        }
+        if (isNested) {
+            checkCollectionElements(element.elements as SupportedElementType[]);
+        }
+    }
+}
+
+type SampleSheetRowValues = CellValueType[];
+
+/**
+ * The sample sheet a target carries, with each element's row, or undefined for a target without one.
+ * Throws -- which shows the raw request instead of the table -- for a sheet the table can't show in
+ * full, since whatever it left out would still be imported.
+ */
+function sampleSheetOf(
+    target: AnyFetchTarget,
+): { columnDefinitions: FetchSampleSheetColumn[]; rowsByName: Map<string, SampleSheetRowValues> } | undefined {
+    const columnDefinitions = "column_definitions" in target ? target.column_definitions : undefined;
+    const targetRows = ("rows" in target && target.rows) || {};
+    const isSheet = "collection_type" in target && target.collection_type === "sample_sheet";
+    if (!isSheet) {
+        if (columnDefinitions?.length || Object.keys(targetRows).length) {
+            throw Error("Sample sheet columns on a target that is not a sample sheet.");
+        }
+        return undefined;
+    }
+    if (!columnDefinitions?.length) {
+        throw Error("A sample sheet without column definitions.");
+    }
+    // Renaming an element would silently break these references, and sheet columns are read-only here.
+    if (columnDefinitions.some((column) => column.type === "element_identifier")) {
+        throw Error("Sample sheet columns that refer to other elements.");
+    }
+    const rowsByName = new Map<string, SampleSheetRowValues>();
+    const elements = ("elements" in target ? target.elements : []) as SupportedElementType[];
+    for (const element of elements) {
+        const name = element.name?.toString();
+        // The table shows only URL elements; anything else would be hidden, then dropped on edit.
+        if (!name || rowsByName.has(name) || !("src" in element) || element.src !== "url") {
+            throw Error("A sample sheet whose elements are not uniquely named URLs.");
+        }
+        // As on the server, the target's rows take precedence over an element's own.
+        const row = Object.prototype.hasOwnProperty.call(targetRows, name) ? targetRows[name] : element.row;
+        if (!row || row.length !== columnDefinitions.length) {
+            throw Error(`Sample sheet row for ${name} is missing or has the wrong number of values.`);
+        }
+        rowsByName.set(name, row);
+    }
+    if (Object.keys(targetRows).some((name) => !rowsByName.has(name))) {
+        throw Error("Sample sheet rows for elements the target doesn't have.");
+    }
+    return { columnDefinitions, rowsByName };
 }
 
 export type SupportedElementType = UrlDataElement | NestedElement;
@@ -398,25 +549,23 @@ function nestedItemWithIdentifier(elements: SupportedElementType[], identifier: 
 }
 
 function fillUrlElementForRow(element: UrlDataElement, table: FetchTable, rowIndex: number) {
+    // Collection elements are created bare by nestedItemWithIdentifier; the fetch API needs the src.
+    element.src = "url";
     for (const column of table.columns) {
         if (column.type === "name") {
             element.name = cellValue(table, rowIndex, "name") ?? undefined;
         } else if (column.type === "url") {
             element.url = cellValue(table, rowIndex, "url") as string;
-        } else if (column.type === "hash_md5") {
-            element.MD5 = cellValue(table, rowIndex, "hash_md5") as string | null;
-        } else if (column.type === "hash_sha1") {
-            element["SHA-1"] = cellValue(table, rowIndex, "hash_sha1") as string | null;
-        } else if (column.type === "hash_sha256") {
-            element["SHA-256"] = cellValue(table, rowIndex, "hash_sha256") as string | null;
-        } else if (column.type === "hash_sha512") {
-            element["SHA-512"] = cellValue(table, rowIndex, "hash_sha512") as string | null;
         } else if (column.type === "file_type") {
             element.ext = cellValue(table, rowIndex, "file_type")?.toString() || "auto";
         } else if (column.type === "dbkey") {
             element.dbkey = cellValue(table, rowIndex, "dbkey")?.toString() || "?";
         } else if (column.type === "to_posix_lines") {
             element.to_posix_lines = cellValue(table, rowIndex, "to_posix_lines") === true;
+        } else if (column.type === "deferred") {
+            element.deferred = cellValue(table, rowIndex, "deferred") === true;
+        } else if (column.type === "info") {
+            element.info = cellValue(table, rowIndex, "info")?.toString() || null;
         } else if (column.type === "space_to_tab") {
             element.space_to_tab = cellValue(table, rowIndex, "space_to_tab") === true;
         } else if (column.type === "auto_decompress") {
@@ -441,6 +590,30 @@ function fillUrlElementForRow(element: UrlDataElement, table: FetchTable, rowInd
             }
         }
     }
+    const hashes = rowHashes(table, rowIndex);
+    if (hashes.length) {
+        element.hashes = hashes;
+    }
+}
+
+const HASH_COLUMNS: [ParsedFetchWorkbookColumnType, HashFunctionName][] = [
+    ["hash_md5", "MD5"],
+    ["hash_sha1", "SHA-1"],
+    ["hash_sha256", "SHA-256"],
+    ["hash_sha512", "SHA-512"],
+];
+
+function rowHashes(table: FetchTable, rowIndex: number): FetchDatasetHash[] {
+    const hashes: FetchDatasetHash[] = [];
+    for (const [columnType, hashFunction] of HASH_COLUMNS) {
+        if (table.columns.some((column) => column.type === columnType)) {
+            const hashValue = cellValue(table, rowIndex, columnType);
+            if (hashValue) {
+                hashes.push({ hash_function: hashFunction, hash_value: String(hashValue) });
+            }
+        }
+    }
+    return hashes;
 }
 
 function fillNestedElementForRow(
@@ -455,14 +628,10 @@ function fillNestedElementForRow(
     if (collectionTypePart === "list") {
         identifier = cellValue(table, rowIndex, "list_identifiers", currentCollectionTypePartIndex) as string;
     } else if (collectionTypePart === "paired") {
-        identifier = cellValue(table, rowIndex, "paired_identifier", currentCollectionTypePartIndex) as string;
+        // A collection type has at most one paired rank, so its column is always the first of its kind.
+        identifier = cellValue(table, rowIndex, "paired_identifier") as string;
     } else if (collectionTypePart === "paired_or_unpaired") {
-        identifier = cellValue(
-            table,
-            rowIndex,
-            "paired_or_unpaired_identifier",
-            currentCollectionTypePartIndex,
-        ) as string;
+        identifier = cellValue(table, rowIndex, "paired_or_unpaired_identifier") as string;
     } else {
         throw Error(`Unsupported collection type part encountered: ${collectionTypePart}.`);
     }
@@ -487,9 +656,9 @@ function tableRowsToUrlElements(fetchTable: FetchTable): SupportedElementType[] 
     const isCollection = fetchTable.isCollection;
     if (isCollection) {
         const collectionType = fetchTable.collectionType || null;
-        const collectionTypeParts = collectionType ? collectionType.split(":") : [];
+        const parts = collectionType ? collectionTypeParts(collectionType) : [];
         for (let rowIndex = 0; rowIndex < fetchTable.rows.length; rowIndex++) {
-            fillNestedElementForRow(items, fetchTable, rowIndex, collectionTypeParts, 0);
+            fillNestedElementForRow(items, fetchTable, rowIndex, parts, 0);
         }
     } else {
         for (let rowIndex = 0; rowIndex < fetchTable.rows.length; rowIndex++) {
@@ -505,16 +674,46 @@ function tableRowsToUrlElements(fetchTable: FetchTable): SupportedElementType[] 
 
 export type SupportedRequestTarget = HdasUploadTarget | HdcaUploadTarget;
 
+/**
+ * Puts each table row's sheet values on its element. They go on the elements rather than in the target's
+ * rows, which is keyed by element name: the fetch API's request walkers rewrite dict keys like "items"
+ * and "src" wherever they occur, so an element named that way would lose its row.
+ */
+function attachSampleSheetRows(
+    fetchTable: FetchTable,
+    elements: SupportedElementType[],
+    columnDefinitions: FetchSampleSheetColumn[],
+) {
+    const keys = sampleSheetColumnKeys(columnDefinitions);
+    const rowsByName = new Map(
+        fetchTable.rows.map((row, rowIndex) => [
+            String(cellValue(fetchTable, rowIndex, "list_identifiers")),
+            keys.map((key) => row[key] ?? null),
+        ]),
+    );
+    for (const element of elements) {
+        element.row = rowsByName.get(String(element.name));
+    }
+}
+
 export function tableToRequest(fetchTable: FetchTable): SupportedRequestTarget {
     const elements = tableRowsToUrlElements(fetchTable);
     const autoDecompress = fetchTable.autoDecompress;
     if (fetchTable.isCollection) {
-        return {
+        const target = {
             collection_type: fetchTable.collectionType || null,
+            name: fetchTable.collectionName,
             elements: elements,
             auto_decompress: autoDecompress,
             destination: { type: "hdca" },
         } as HdcaUploadTarget;
+        if (fetchTable.sampleSheetColumns) {
+            target.column_definitions = fetchTable.sampleSheetColumns;
+            attachSampleSheetRows(fetchTable, elements, fetchTable.sampleSheetColumns);
+            // Rows from the original target would be keyed by names that may have changed.
+            target.rows = undefined;
+        }
+        return target;
     } else {
         return {
             destination: { type: "hdas" },
