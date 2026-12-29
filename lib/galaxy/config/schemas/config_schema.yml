@@ -2994,8 +2994,8 @@ mapping:
           "Upload from URL" dialog, http(s) and ftp URLs fetched through file sources,
           DRS servers and their access URLs, remote ZIP archives, TRS servers given
           by URL, and the servers of Invenio, Zenodo, Dataverse, eLabFTW, RSpace,
-          Onedata and Hugging Face (custom endpoint) file sources, whether a user or
-          an administrator configured them.
+          Onedata, Hugging Face (custom endpoint), BaseSpace and AnVIL file sources,
+          whether a user or an administrator configured them.
           By default, Galaxy will deny access to the local network address space, to
           prevent users making requests to services which the administrator did not
           intend to expose. Previously, you could request any network service that

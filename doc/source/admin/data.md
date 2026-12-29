@@ -295,10 +295,15 @@ for example `fetch_url_allowlist: 10.10.10.10,10.0.1.0/24`. Without the entry, l
 reading the file source fails with "Access to this address is not permitted by server
 configuration".
 
+Galaxy resolves the name of the server itself to make this check, also when it sends its
+requests through a proxy, so the Galaxy server needs a DNS that knows the name. Give a
+server with an IPv6 address by a host name: an address in brackets, as in
+`https://[fd00::5]/`, is refused.
+
 | File source type | What is checked |
 |------------------|-----------------|
 | `inveniordm`, `zenodo`, `dataverse`, `elabftw` | Every request: the configured URL, each redirect, and the address Galaxy connects to. |
-| `huggingface` (custom `endpoint`), `rspace`, `onedata` | The configured address, before each use. These types use a client library that connects on its own; redirects and the hosts the server refers the client to are not checked. |
+| `huggingface` (custom `endpoint`), `rspace`, `onedata`, `basespace` (`basespace_server`), `anvil` (`api_url`, `drs_url`) | The configured address, before each use. These types use a client library that connects on its own; redirects and the hosts the server refers the client to are not checked. |
 | `ftp`, `ssh`, `webdav`, `s3fs` (`endpoint_url`) | Not checked. Offer templates for these types only if users may reach every server that Galaxy can reach with them, or fix the address in the template instead of using a variable. |
 
 ### File Source Types
