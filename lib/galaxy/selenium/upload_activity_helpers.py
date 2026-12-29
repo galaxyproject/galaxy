@@ -68,7 +68,7 @@ RuleImportSource = Literal["pasted_table", "dataset_as_table", "remote_files", "
 CollectionType = Literal["list", "list:paired"]
 
 
-# The ${option} of navigation.yml's upload_activity.row_option_checkbox / row_option_label
+# The ${option} of navigation.yml's upload_activity row_option_* and header_option_* targets
 UploadRowOption = Literal["space-to-tab", "to-posix-lines", "deferred", "auto-decompress"]
 
 
@@ -256,6 +256,16 @@ class _UploadStaging:
     def sort_by(self, field: str) -> "_UploadStaging":
         """Click a staged-items table header to sort by that column."""
         self.components.upload_activity.table_sortable_header(field=field).wait_for_and_click()
+        return self
+
+    def toggle_all_option(self, option: UploadRowOption) -> "_UploadStaging":
+        """Click the table header's checkbox for ``option``: sets it on every staged row, or clears it if all have it."""
+        upload = self.components.upload_activity
+        self._toggle_checkbox(
+            upload.header_option_checkbox(option=option),
+            upload.header_option_label(option=option),
+            f"{option} option of the upload table header",
+        )
         return self
 
     def _row_number(self, index: int) -> int:
@@ -731,6 +741,10 @@ class BaseUploadContext:
         self._context.sort_by(field)
         return self
 
+    def toggle_all_option(self: TUploadContext, option: UploadRowOption) -> TUploadContext:
+        self._context.toggle_all_option(option)
+        return self
+
     def start_for_uploaded_hids(self) -> list[int]:
         """Start the staged uploads and return the hids they will get, without waiting on them.
 
@@ -802,7 +816,7 @@ class UrlUploadContext(BaseUploadContext):
     """An upload method that has Galaxy fetch each dataset from a URL, so its rows offer the Deferred option."""
 
     def _staged_dataset_states(self) -> list[str]:
-        # Read from the rows, since set_deferred() and sort_by() change them after staging.
+        # Read from the rows, since set_deferred(), toggle_all_option() and sort_by() change them after staging.
         rows = range(self._staged_dataset_count())
         return ["deferred" if self.is_row_option_checked(row, "deferred") else "ok" for row in rows]
 

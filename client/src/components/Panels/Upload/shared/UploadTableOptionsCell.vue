@@ -2,6 +2,8 @@
 import type { RowOptionDescriptor } from "@/composables/upload/uploadOptionBindings";
 import type { UploadOptionKey } from "@/composables/upload/uploadOptionModel";
 
+import { uploadOptionTestIds } from "./uploadOptionTestIds";
+
 import GCheckbox from "@/components/BaseComponents/GCheckbox.vue";
 
 interface Props {
@@ -18,13 +20,6 @@ const emit = defineEmits<{
 function updateOption(key: UploadOptionKey, value: boolean) {
     emit("update", { key, value });
 }
-
-const toggleTestIds: Record<UploadOptionKey, string> = {
-    spaceToTab: "space-to-tab-toggle",
-    toPosixLines: "to-posix-lines-toggle",
-    deferred: "deferred-toggle",
-    autoDecompress: "auto-decompress-toggle",
-};
 </script>
 
 <template>
@@ -34,7 +29,7 @@ const toggleTestIds: Record<UploadOptionKey, string> = {
             :key="option.key"
             v-g-tooltip.hover
             size="small"
-            :data-test-id="toggleTestIds[option.key]"
+            :data-test-id="`${uploadOptionTestIds[option.key]}-toggle`"
             :model-value="option.checked"
             :title="option.title"
             @update:model-value="updateOption(option.key, $event)">

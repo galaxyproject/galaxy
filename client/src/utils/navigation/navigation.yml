@@ -2108,6 +2108,9 @@ upload_activity:
     # ${option} is one of space-to-tab, to-posix-lines, deferred, auto-decompress
     row_option_checkbox: '[data-test-id="upload-row-${row}-options"] [data-test-id="${option}-toggle"]'
     row_option_label: '[data-test-id="upload-row-${row}-options"] [data-test-id="${option}-toggle"] + .g-checkbox-label'
+    # the staged table header's checkbox, which sets ${option} on every row
+    header_option_checkbox: '[data-test-id="${option}-toggle-all"]'
+    header_option_label: '[data-test-id="${option}-toggle-all"] + .g-checkbox-label'
     paste_content_row_toggle_button: '[data-test-id="paste-content-toggle-${row}"]'
     paste_content_row_textarea: '[data-test-id="paste-content-textarea-${row}"]'
     row_remove_button: '[data-test-id="upload-row-${row}-remove"]'
