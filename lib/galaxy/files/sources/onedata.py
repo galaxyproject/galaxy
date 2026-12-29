@@ -6,6 +6,7 @@ except ImportError:
 
 from typing import Union
 
+from galaxy.files.checked_http import check_server_address
 from galaxy.files.models import (
     BaseFileSourceConfiguration,
     BaseFileSourceTemplateConfiguration,
@@ -50,6 +51,9 @@ class OnedataFilesSource(
 
         config = context.config
         onezone_domain = remove_prefix("http://", remove_prefix("https://", config.onezone_domain))
+        # The Onedata client resolves the host again when it connects, follows redirects on its own, and goes
+        # on to the Oneprovider hosts that Onezone names: none of these is checked.
+        check_server_address(f"https://{onezone_domain}", self._file_sources_config.fetch_url_allowlist)
         alt_space_fqn_separators = [mapped_chars["@"]] if "@" in mapped_chars else None
 
         handle = OnedataRESTFS(
