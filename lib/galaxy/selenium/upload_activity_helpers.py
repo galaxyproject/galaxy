@@ -741,14 +741,22 @@ class BaseUploadContext:
         return list(range(initial_hid, initial_hid + new_item_count))
 
     def start_and_wait_for_uploaded_hids(self) -> list[int]:
-        """Start the staged uploads, wait until each is ok in the history panel, and return their hids."""
+        """Start the staged uploads, wait until each is ok (or deferred) in the history panel, and return their hids."""
+        states = self._staged_dataset_states()
+        if self._context._collection_config:
+            # a collection with any deferred element shows as deferred
+            states = ["deferred" if "deferred" in states else "ok"]
         uploaded_hids = self.start_for_uploaded_hids()
-        for hid in uploaded_hids:
-            self._context.driver_wrapper.history_panel_wait_for_hid_ok(hid)
+        for hid, state in zip(uploaded_hids, states):
+            self._context.driver_wrapper.history_panel_wait_for_hid_state(hid, state)
         return uploaded_hids
 
     def _staged_dataset_count(self) -> int:
         return self._context._item_count
+
+    def _staged_dataset_states(self) -> list[str]:
+        """The state each staged dataset should end in, in row order."""
+        return ["ok"] * self._staged_dataset_count()
 
     def activate_advanced_mode(self: TUploadContext) -> TUploadContext:
         self._context.activate_advanced_mode()
@@ -784,6 +792,11 @@ class PasteLinksContext(BaseUploadContext):
     def stage_paste_links(self, url_metadata_pairs: list[tuple[str, UploadMetadata | None]]) -> "PasteLinksContext":
         self._context.stage_paste_links(url_metadata_pairs)
         return self
+
+    def _staged_dataset_states(self) -> list[str]:
+        # Read from the rows, since set_deferred() and sort_by() change them after staging.
+        rows = range(self._staged_dataset_count())
+        return ["deferred" if self._context._row_deferred_checkbox(row).is_selected() else "ok" for row in rows]
 
 
 class RemoteFilesContext(BaseUploadContext):

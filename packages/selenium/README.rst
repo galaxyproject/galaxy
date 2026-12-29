@@ -225,7 +225,8 @@ Beyond the ``NavigatesGalaxy`` methods:
 - ``gx.components`` is the tree of selectors from ``navigation.yml``. Each leaf waits and acts on
   its own, as in ``gx.components.history_panel.new_history_button.wait_for_and_click()``.
 - ``gx.upload_context(method)`` stages and starts uploads through the Upload Activity.
-  ``start_and_wait_for_uploaded_hids()`` returns the hids of the new history items once they are ok.
+  ``start_and_wait_for_uploaded_hids()`` returns the hids of the new history items once they are ok,
+  or deferred for links staged that way.
 - ``gx.configured_driver.driver_impl.playwright_locator(target)``, on the Playwright backend, gives
   a Playwright ``Locator`` for a component or a ``(by, value)`` tuple when you need something the
   shared API lacks.

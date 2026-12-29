@@ -68,8 +68,23 @@ class TestUploadActivity(SeleniumTestCase, UsesHistoryItemAssertions):
         url = self.dataset_populator.base64_url_for_test_file("1.txt")
         item = uploader.stage_paste_link(url)
         item.set_deferred(True)
-        uploader.start()
+        assert uploader.start_and_wait_for_uploaded_hids() == [1]
         self.history_panel_wait_for_hid_deferred(1)
+
+    @selenium_test
+    @managed_history
+    def test_deferred_list_upload(self):
+        """A list with a deferred element is deferred itself"""
+        uploader = self.upload_context("paste-links")
+        uploader.stage_paste_links(
+            [
+                (self.dataset_populator.base64_url_for_string("a"), {"deferred": True}),
+                (self.dataset_populator.base64_url_for_string("b"), None),
+            ]
+        )
+        assert uploader.to_list("Deferred List").start_and_wait_for_uploaded_hids() == [1]
+        self.history_panel_wait_for_hid_deferred(1)
+        self.assert_item_name(1, "Deferred List")
 
     @selenium_test
     @managed_history
@@ -77,7 +92,7 @@ class TestUploadActivity(SeleniumTestCase, UsesHistoryItemAssertions):
         """Upload from multiple URLs with individual metadata"""
         url1 = self.dataset_populator.base64_url_for_test_file("1.txt")
         url2 = self.dataset_populator.base64_url_for_test_file("2.txt")
-        (
+        uploaded_hids = (
             self.upload_context("paste-links")
             .stage_paste_links(
                 [
@@ -85,8 +100,9 @@ class TestUploadActivity(SeleniumTestCase, UsesHistoryItemAssertions):
                     (url2, {"name": "link2", "deferred": True}),
                 ]
             )
-            .start()
+            .start_and_wait_for_uploaded_hids()
         )
+        assert uploaded_hids == [1, 2]
         self.history_panel_wait_for_hid_ok(1)
         self.history_panel_click_item_title(hid=1, wait=True)
         self.assert_item_name(1, "link1")
