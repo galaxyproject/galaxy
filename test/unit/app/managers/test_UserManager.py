@@ -224,6 +224,11 @@ class TestUserManager(BaseTestCase):
             self.user_manager.set_password(self.trans, user, changed_password, default_password)
         assert check_password(default_password, user.password)
 
+    def test_set_password_without_confirmation(self):
+        user = self.user_manager.create(**user2_data)
+        self.user_manager.set_password(self.trans, user, changed_password)
+        assert check_password(changed_password, user.password)
+
     def test_redeemed_token_cannot_be_reused(self):
         user = self.user_manager.create(**user2_data)
         _, prt = self.user_manager.get_reset_token(self.trans, user.email)

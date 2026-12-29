@@ -474,7 +474,7 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
 
     def set_password(self, trans, user, password, confirm=None) -> None:
         """Set a password for an authorized caller; raise RequestParameterInvalidException if invalid."""
-        if message := self.__set_password(trans, user, password, confirm):
+        if message := self.__set_password(trans, user, password, password if confirm is None else confirm):
             raise exceptions.RequestParameterInvalidException(message)
 
     def __set_password(self, trans, user, password, confirm):
