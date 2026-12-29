@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /**
  * Collapsible content container with animated height transition.
+ * Opens and closes without the animation when the user prefers reduced motion.
  * Replaces bootstrap-vue's BCollapse for regular (non-navbar) usage.
  *
  * Uses height: 0 / overflow: hidden for the closed state so scrollHeight
@@ -90,22 +91,45 @@ onMounted(() => {
     }
 });
 
+// Checked in script and not with a media query on the transition: without a transition there
+// is no transitionend, and only that event finishes opening and closing.
+function prefersReducedMotion() {
+    return typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+function finishOpen(el: HTMLElement) {
+    el.style.height = "auto";
+    el.style.overflow = "visible";
+    isShown.value = true;
+    emit("shown");
+}
+
+function finishClose(el: HTMLElement) {
+    el.style.display = "none";
+    el.style.height = "";
+    el.style.overflow = "";
+    contentActive.value = false;
+    emit("hidden");
+}
+
 function onTransitionEnd(e: TransitionEvent) {
     const el = contentRef.value;
     if (!el || e.target !== el) {
         return;
     }
     if (isOpen.value) {
-        el.style.height = "auto";
-        el.style.overflow = "visible";
-        isShown.value = true;
-        emit("shown");
+        finishOpen(el);
     } else {
-        el.style.display = "none";
-        el.style.height = "";
-        el.style.overflow = "";
-        contentActive.value = false;
-        emit("hidden");
+        finishClose(el);
+    }
+}
+
+let openFrame: number | undefined;
+
+function cancelOpenFrame() {
+    if (openFrame !== undefined) {
+        cancelAnimationFrame(openFrame);
+        openFrame = undefined;
     }
 }
 
@@ -126,19 +150,37 @@ watch(
                 }
                 accordionRegistry.set(props.accordion, closeSelf);
             }
+            el.style.display = "";
+            if (prefersReducedMotion()) {
+                finishOpen(el);
+                return;
+            }
             // Switch from display:none to height:0/overflow:hidden so
             // scrollHeight is readable, then animate to full height.
-            el.style.display = "";
             el.style.overflow = "hidden";
             el.style.height = "0px";
-            requestAnimationFrame(() => {
-                el.style.height = el.scrollHeight + "px";
+            cancelOpenFrame();
+            openFrame = requestAnimationFrame(() => {
+                openFrame = undefined;
+                if (el.scrollHeight > el.clientHeight) {
+                    el.style.height = el.scrollHeight + "px";
+                } else {
+                    // Empty or not rendered (hidden ancestor): no height to animate, so no transitionend
+                    finishOpen(el);
+                }
             });
         } else {
             emit("hide");
+            cancelOpenFrame();
             // Closing: start from current height, animate to 0
             el.style.overflow = "hidden";
-            el.style.height = el.offsetHeight + "px";
+            const height = el.offsetHeight;
+            // A height of 0 has nothing to animate, so no transitionend
+            if (height === 0 || prefersReducedMotion()) {
+                finishClose(el);
+                return;
+            }
+            el.style.height = height + "px";
             el.offsetHeight; // force reflow
             el.style.height = "0px";
         }
@@ -147,6 +189,7 @@ watch(
 );
 
 onBeforeUnmount(() => {
+    cancelOpenFrame();
     if (props.accordion && accordionRegistry.get(props.accordion) === closeSelf) {
         accordionRegistry.delete(props.accordion);
     }
