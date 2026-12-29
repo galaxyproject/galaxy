@@ -49,6 +49,12 @@ from whoosh.qparser import (
     MultifieldParser,
     OrGroup,
 )
+from whoosh.query import (
+    And,
+    Phrase,
+    Query,
+    Term,
+)
 from whoosh.scoring import (
     BM25F,
     Frequency,
@@ -89,6 +95,24 @@ def get_or_create_index(index_dir: "StrPath", schema: Schema) -> index.FileIndex
     shutil.rmtree(index_dir)
     os.makedirs(index_dir)
     return index.create_in(index_dir, schema=schema)
+
+
+def _phrases_as_terms_where_unpositioned(parsed: Query, schema: Schema) -> Query:
+    """Require all words of a quoted phrase in fields indexed without positions.
+
+    A quoted phrase is searched in every field, but Whoosh can only match word
+    order in fields that store positions and raises ``QueryError`` for the
+    others (the n-gram, ``ID`` and ``KEYWORD`` fields). There the phrase's
+    tokens all have to match, which is what the same words match unquoted in an
+    n-gram field. Fields with positions keep matching the exact phrase.
+    """
+
+    def rewrite(q: Query) -> Query:
+        if isinstance(q, Phrase) and q.fieldname in schema and not schema[q.fieldname].supports("positions"):
+            return And([Term(q.fieldname, word) for word in q.words], boost=q.boost).normalize()
+        return q
+
+    return parsed.accept(rewrite)
 
 
 class ToolBoxSearch:
@@ -363,7 +387,7 @@ class ToolPanelViewSearch:
             schema=self.schema,
             group=OrGroup,
         )
-        parsed_query = self.parser.parse(q)
+        parsed_query = _phrases_as_terms_where_unpositioned(self.parser.parse(q), self.schema)
         hits = self.searcher.search(
             parsed_query,
             limit=None,
