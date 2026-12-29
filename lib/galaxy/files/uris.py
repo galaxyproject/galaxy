@@ -1,3 +1,4 @@
+import http.client
 import ipaddress
 import logging
 import os
@@ -307,6 +308,66 @@ class ValidatingAdapter(HTTPAdapter):
             "http": partial(_ValidatingConnectionPool, ip_allowlist=self.ip_allowlist),
             "https": partial(_ValidatingHTTPSConnectionPool, ip_allowlist=self.ip_allowlist),
         }
+
+
+class _CheckedAddressHTTPConnection(http.client.HTTPConnection):
+    """An http.client connection to an address of its host that ``ip_allowlist`` permits."""
+
+    def __init__(self, *args, ip_allowlist: list[IpAllowedListEntryT], **kwargs):
+        super().__init__(*args, **kwargs)
+        self.ip_allowlist = ip_allowlist
+        # http.client connects with this function. Replacing it replaces its lookup of the host, so the
+        # addresses that are checked are the ones connected to.
+        self._create_connection = self._connect_to_checked_address
+
+    def _connect_to_checked_address(self, address, timeout, source_address) -> socket.socket:
+        host, port = address
+        error = None
+        for checked_address in resolve_allowed_addresses(host, port, self.ip_allowlist):
+            try:
+                return socket.create_connection((checked_address, port), timeout, source_address)
+            except OSError as e:
+                error = e
+        assert error
+        raise error
+
+
+class _CheckedAddressHTTPSConnection(_CheckedAddressHTTPConnection, http.client.HTTPSConnection):
+    """TLS is set up by http.client as usual, so the certificate is verified for the host."""
+
+
+def _sent_through_proxy(req: urllib.request.Request) -> bool:
+    # urllib marks a request for a proxy in one of these two ways, the second for an https URL.
+    return req.has_proxy() or bool(getattr(req, "_tunnel_host", None))
+
+
+class ValidatingHTTPHandler(urllib.request.HTTPHandler):
+    """A urllib HTTP handler that connects only to addresses ``ip_allowlist`` permits.
+
+    Requests sent through an outbound proxy are not covered: the proxy resolves the host.
+    """
+
+    def __init__(self, ip_allowlist: list[IpAllowedListEntryT], **kwargs):
+        super().__init__(**kwargs)
+        self.ip_allowlist = ip_allowlist
+
+    def do_open(self, http_class, req, **http_conn_args):
+        if not _sent_through_proxy(req):
+            http_class = partial(_CheckedAddressHTTPConnection, ip_allowlist=self.ip_allowlist)
+        return super().do_open(http_class, req, **http_conn_args)
+
+
+class ValidatingHTTPSHandler(urllib.request.HTTPSHandler):
+    """Like :class:`ValidatingHTTPHandler`, for https URLs."""
+
+    def __init__(self, ip_allowlist: list[IpAllowedListEntryT], **kwargs):
+        super().__init__(**kwargs)
+        self.ip_allowlist = ip_allowlist
+
+    def do_open(self, http_class, req, **http_conn_args):
+        if not _sent_through_proxy(req):
+            http_class = partial(_CheckedAddressHTTPSConnection, ip_allowlist=self.ip_allowlist)
+        return super().do_open(http_class, req, **http_conn_args)
 
 
 class ValidatingFTPHandler(urllib.request.FTPHandler):

@@ -1,4 +1,6 @@
 import ipaddress
+import ssl
+import urllib.error
 import urllib.request
 
 import pytest
@@ -12,6 +14,8 @@ from galaxy.exceptions import (
 from galaxy.files.uris import (
     validate_non_local,
     validate_uri_access,
+    ValidatingHTTPHandler,
+    ValidatingHTTPSHandler,
     ValidatingRedirectHandler,
     ValidatingSession,
 )
@@ -256,6 +260,59 @@ def test_validating_session_verifies_certificate_for_hostname(fake_dns: FakeDns,
         assert response.content == LocalServer.BODY
         with pytest.raises(requests.exceptions.SSLError):
             session.get(local_https_server.url("other.example"), verify=local_https_server.ca_path, timeout=5)
+    assert local_https_server.server_names == [TLS_HOSTNAME, "other.example"]
+    assert len(local_https_server.requests) == 1
+
+
+def _validating_opener(ip_allowlist, *handlers) -> urllib.request.OpenerDirector:
+    return urllib.request.build_opener(ValidatingHTTPHandler(ip_allowlist), *handlers)
+
+
+def test_validating_handler_connects_only_to_checked_address(fake_dns: FakeDns, local_http_server: LocalServer):
+    # The handler makes one lookup, for the connection; a second one would name a public address.
+    fake_dns.set("changing.example", [LOCAL_ADDRESS], [PUBLIC_ADDRESS])
+    with pytest.raises(ConfigDoesNotAllowException):
+        _validating_opener([]).open(local_http_server.url("changing.example"), timeout=5)
+    assert not local_http_server.requests
+
+
+def test_validating_handler_refuses_host_with_a_private_address_among_others(
+    fake_dns: FakeDns, local_http_server: LocalServer
+):
+    fake_dns.set("several.example", [PUBLIC_ADDRESS, LOCAL_ADDRESS])
+    with pytest.raises(ConfigDoesNotAllowException):
+        _validating_opener([]).open(local_http_server.url("several.example"), timeout=5)
+    assert not local_http_server.requests
+
+
+def test_validating_handler_tries_every_address_of_a_host(fake_dns: FakeDns, local_http_server: LocalServer):
+    # Nothing listens on the first address.
+    fake_dns.set("internal.example", ["::1", LOCAL_ADDRESS])
+    opener = _validating_opener([LOOPBACK_NET, ipaddress.ip_address("::1")])
+    with opener.open(local_http_server.url("internal.example"), timeout=5) as response:
+        assert response.read() == LocalServer.BODY
+    assert [request.host for request in local_http_server.requests] == [f"internal.example:{local_http_server.port}"]
+
+
+def test_validating_handler_leaves_lookup_to_outbound_proxy(fake_dns: FakeDns, local_http_server: LocalServer):
+    # The local server stands in for a proxy on a private address, which is not checked against the allowlist.
+    fake_dns.set("public.example", [PUBLIC_ADDRESS])
+    opener = _validating_opener([], urllib.request.ProxyHandler({"http": local_http_server.url(path="")}))
+    with opener.open("http://public.example/data", timeout=5) as response:
+        assert response.read() == LocalServer.BODY
+    assert [request.path for request in local_http_server.requests] == ["http://public.example/data"]
+
+
+def test_validating_handler_verifies_certificate_for_hostname(fake_dns: FakeDns, local_https_server: LocalServer):
+    fake_dns.set(TLS_HOSTNAME, [LOCAL_ADDRESS])
+    fake_dns.set("other.example", [LOCAL_ADDRESS])
+    context = ssl.create_default_context(cafile=local_https_server.ca_path)
+    opener = urllib.request.build_opener(ValidatingHTTPSHandler([LOOPBACK], context=context))
+    with opener.open(local_https_server.url(TLS_HOSTNAME), timeout=5) as response:
+        assert response.read() == LocalServer.BODY
+    # The server is the same, but its certificate is not valid for this host.
+    with pytest.raises(urllib.error.URLError, match="CERTIFICATE_VERIFY_FAILED"):
+        opener.open(local_https_server.url("other.example"), timeout=5)
     assert local_https_server.server_names == [TLS_HOSTNAME, "other.example"]
     assert len(local_https_server.requests) == 1
 
