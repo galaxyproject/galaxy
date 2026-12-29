@@ -10,6 +10,8 @@ from galaxy.util.hash_util import hmac_new
 from galaxy_test.driver import integration_util
 
 TOOL_ID = "test_data_source_async"
+# a data source that answers in the same request and has no use for the callback
+SYNCHRONOUS_TOOL_ID = "test_data_source"
 DATA = "data from the data source\n"
 TOOL_SECRET = "a configured tool secret"
 
@@ -26,18 +28,21 @@ class TestDataSourceAsyncIntegration(integration_util.IntegrationTestCase):
     def _url(self, path: str) -> str:
         return urljoin(self.url, path)
 
-    def _submit(self, session: requests.Session, data_source_url: str) -> requests.Response:
+    def _submit(self, session: requests.Session, data_source_url: str, tool_id: str = TOOL_ID) -> requests.Response:
         """Send the data source's parameters to Galaxy, as the user's browser does."""
         session.get(self.url).raise_for_status()
-        response = session.get(self._url(f"async/{TOOL_ID}"), params={"URL": data_source_url})
+        response = session.get(self._url(f"async/{tool_id}"), params={"URL": data_source_url})
         response.raise_for_status()
         return response
 
-    def _dataset(self, session: requests.Session) -> dict:
+    def _datasets(self, session: requests.Session) -> list[dict]:
         history_id = session.get(self._url("history/current_history_json")).json()["id"]
-        contents = session.get(self._url(f"api/histories/{history_id}/contents"), params={"v": "dev"}).json()
-        assert len(contents) == 1
-        return contents[0]
+        return session.get(self._url(f"api/histories/{history_id}/contents"), params={"v": "dev"}).json()
+
+    def _dataset(self, session: requests.Session) -> dict:
+        datasets = self._datasets(session)
+        assert len(datasets) == 1
+        return datasets[0]
 
     def _wait_for_state(self, session: requests.Session, state: str) -> dict:
         def dataset_in_state():
@@ -119,6 +124,27 @@ class TestDataSourceAsyncIntegration(integration_util.IntegrationTestCase):
         )
         assert callback.text == f"You do not have permission to alter data {data_id}."
         assert self._dataset(session)["state"] == "running"
+
+    def test_callback_for_another_tool_is_refused(self, httpserver):
+        session = requests.Session()
+        galaxy_url = self._submit_to_data_source(session, httpserver)
+        data_id = galaxy_url.split("/")[-2]
+        callback_url = galaxy_url.replace(f"/async/{TOOL_ID}/", f"/async/{SYNCHRONOUS_TOOL_ID}/")
+        assert callback_url != galaxy_url
+
+        for status in ("query failed", "OK"):
+            callback = requests.get(callback_url, params={"STATUS": status, "URL": httpserver.url_for("/data.txt")})
+            assert callback.text == f"You do not have permission to alter data {data_id}."
+            assert self._dataset(session)["state"] == "running"
+
+    def test_submission_for_another_tool_is_refused(self, httpserver):
+        httpserver.expect_request("/query").respond_with_data("received parameters\nOK")
+        session = requests.Session()
+        response = self._submit(session, httpserver.url_for("/query"), tool_id=SYNCHRONOUS_TOOL_ID)
+        assert response.headers["content-type"].startswith("text/plain")
+        assert response.text == f"Tool with id {SYNCHRONOUS_TOOL_ID} not found"
+        assert not httpserver.log
+        assert not self._datasets(session)
 
 
 class TestDataSourceAsyncToolSecretIntegration(TestDataSourceAsyncIntegration):
