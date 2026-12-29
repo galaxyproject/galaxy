@@ -102,6 +102,17 @@ class UploadItem:
             self.context._row_deferred_label(self.index).wait_for_and_click()
         return self
 
+    def apply_metadata(self, metadata: UploadMetadata) -> "UploadItem":
+        if "name" in metadata:
+            self.set_name(metadata["name"])
+        if "extension" in metadata:
+            self.set_extension(metadata["extension"])
+        if "dbkey" in metadata:
+            self.set_dbkey(metadata["dbkey"])
+        if "deferred" in metadata:
+            self.set_deferred(metadata["deferred"])
+        return self
+
     def set_content(self, content: str) -> "UploadItem":
         if self.context._current_method_id != "paste-content":
             raise AssertionError("Per-item content editing is only available for the paste-content method")
@@ -216,35 +227,16 @@ class _UploadStaging:
         start_index = self._item_count
         for i, (_, metadata) in enumerate(url_metadata_pairs):
             if metadata is not None:
-                item = UploadItem(start_index + i, self)
-                if "name" in metadata:
-                    item.set_name(metadata["name"])
-                if "extension" in metadata:
-                    item.set_extension(metadata["extension"])
-                if "dbkey" in metadata:
-                    item.set_dbkey(metadata["dbkey"])
-                if "deferred" in metadata:
-                    item.set_deferred(metadata["deferred"])
+                UploadItem(start_index + i, self).apply_metadata(metadata)
 
         self._item_count += len(url_metadata_pairs)
         return self
 
     def _create_item(self, item_class: type[T], metadata: UploadMetadata | None = None) -> T:
-        if metadata is None:
-            metadata = {}
-
         item = item_class(self._item_count, self)
         self._item_count += 1
-
-        if "name" in metadata:
-            item.set_name(metadata["name"])
-        if "extension" in metadata:
-            item.set_extension(metadata["extension"])
-        if "dbkey" in metadata:
-            item.set_dbkey(metadata["dbkey"])
-        if "deferred" in metadata:
-            item.set_deferred(metadata["deferred"])
-
+        if metadata is not None:
+            item.apply_metadata(metadata)
         return item
 
     def sort_by(self, field: str) -> "_UploadStaging":
