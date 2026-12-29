@@ -5,7 +5,10 @@ import ipaddress
 import os
 import urllib.request
 import urllib.response
-from typing import Any
+from typing import (
+    Any,
+    Optional,
+)
 from unittest import mock
 
 import pytest
@@ -15,6 +18,12 @@ from galaxy.files.models import (
     FileSourcePluginsConfig,
     FilesSourceOptions,
     PartialFilesSourceProperties,
+)
+from galaxy.util.unittest_utils.local_hosts import (
+    FakeDns,
+    LOCAL_ADDRESS,
+    LocalServer,
+    PUBLIC_ADDRESS,
 )
 from ._util import (
     assert_realizes_as,
@@ -30,6 +39,7 @@ FILE_SOURCES_CONF = os.path.join(SCRIPT_DIRECTORY, "http_file_sources_conf.yml")
 FILE_SOURCES_CONF_WITHOUT_STOCK = os.path.join(SCRIPT_DIRECTORY, "http_without_stock_file_sources_conf.yml")
 # localhost may resolve to either loopback address.
 LOOPBACK_ALLOWLIST = [ipaddress.ip_network("127.0.0.0/8"), ipaddress.ip_address("::1")]
+LOCALHOST_ALLOWLIST = FileSourcePluginsConfig(fetch_url_allowlist=[ipaddress.ip_network("127.0.0.0/24")])
 
 
 @pytest.mark.usefixtures("fake_public_dns")
@@ -288,6 +298,50 @@ def _realize_with_redirect(tmp_path, test_url, redirect_url, expected_exception)
                 file_source_pair.path, str(tmp_path / "realized"), user_context=user_context_fixture()
             )
     return requested
+
+
+def _realize(test_url: str, tmp_path, user_context=None, file_sources_config: Optional[FileSourcePluginsConfig] = None):
+    file_sources = configured_file_sources(FILE_SOURCES_CONF, file_sources_config=file_sources_config)
+    file_source_pair = file_sources.get_file_source_path(test_url)
+    target = tmp_path / "realized"
+    file_source_pair.file_source.realize_to(
+        file_source_pair.path, str(target), user_context=user_context or user_context_fixture()
+    )
+    return target
+
+
+def test_file_source_http_connects_only_to_checked_address(tmp_path, fake_dns: FakeDns, local_http_server: LocalServer):
+    # The lookups are those of the check of the URL, of the connection and of the check of the final URL.
+    fake_dns.set("changing.example", [PUBLIC_ADDRESS], [LOCAL_ADDRESS], [PUBLIC_ADDRESS])
+    with pytest.raises(exceptions.ConfigDoesNotAllowException):
+        _realize(local_http_server.url("changing.example"), tmp_path)
+    assert not local_http_server.requests
+
+
+def test_file_source_http_downloads_from_allowlisted_address(
+    tmp_path, fake_dns: FakeDns, local_http_server: LocalServer
+):
+    # A third lookup would name an address without a server: the connection uses the checked one.
+    fake_dns.set("internal.example", [LOCAL_ADDRESS], [LOCAL_ADDRESS], [PUBLIC_ADDRESS])
+    target = _realize(local_http_server.url("internal.example"), tmp_path, file_sources_config=LOCALHOST_ALLOWLIST)
+    assert target.read_bytes() == LocalServer.BODY
+    assert [request.host for request in local_http_server.requests] == [f"internal.example:{local_http_server.port}"]
+
+
+def test_file_source_ftp_connects_only_to_checked_address(tmp_path, fake_dns: FakeDns, ftp_server: FtpServerFixture):
+    (ftp_server.root / "data").write_text("local data")
+    fake_dns.set("changing.example", [PUBLIC_ADDRESS], [LOCAL_ADDRESS], [PUBLIC_ADDRESS])
+    with pytest.raises(exceptions.ConfigDoesNotAllowException):
+        _realize(f"ftp://changing.example:{ftp_server.port}/data", tmp_path)
+
+
+def test_file_source_ftp_downloads_from_allowlisted_address(tmp_path, fake_dns: FakeDns, ftp_server: FtpServerFixture):
+    (ftp_server.root / "data").write_text("local data")
+    fake_dns.set("internal.example", [LOCAL_ADDRESS])
+    target = _realize(
+        f"ftp://internal.example:{ftp_server.port}/data", tmp_path, file_sources_config=LOCALHOST_ALLOWLIST
+    )
+    assert target.read_text() == "local data"
 
 
 def test_file_source_http_without_stock_generic():
