@@ -6,7 +6,7 @@ import pytest
 
 from galaxy.tools.recommendations import ToolRecommendationModel
 from galaxy.util import requests
-from galaxy.util.unittest_utils import skip_if_site_down
+from galaxy.util.unittest_utils import skip_on_network_error
 
 MODEL_URL = "https://github.com/galaxyproject/galaxy-test-data/raw/master/tool_recommendation_model_v_0.2.hdf5"
 
@@ -37,7 +37,7 @@ TENSORFLOW_LOGITS = {
 }
 
 
-@skip_if_site_down(MODEL_URL)
+@skip_on_network_error
 def test_predictions_match_tensorflow(tmp_path):
     model_path = tmp_path / "tool_recommendation_model.hdf5"
     response = requests.get(MODEL_URL, timeout=60)

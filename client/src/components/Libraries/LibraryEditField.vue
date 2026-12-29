@@ -14,20 +14,22 @@
                 </span>
 
                 <span :title="text">...</span>
-                <a class="more-text-btn" href="javascript:void(0)" @click="toggleDescriptionExpand">(more) </a>
+                <GLink thin class="more-text-btn" data-description="show full text" @click="toggleDescriptionExpand">
+                    (more)
+                </GLink>
             </div>
             <!-- Regular -->
             <div v-else>
-                <div v-sanitize-html="linkify(text ?? '')"></div>
+                <div v-sanitize-html="linkify(text ?? '')" data-description="full text"></div>
 
                 <!-- hide toggle expand if text is too short -->
-                <a
+                <GLink
                     v-if="text && text.length > maxDescriptionLength"
+                    thin
                     class="more-text-btn"
-                    href="javascript:void(0)"
                     @click="toggleDescriptionExpand">
                     (less)
-                </a>
+                </GLink>
             </div>
         </div>
     </div>
@@ -40,9 +42,12 @@ import linkifyHtml from "linkify-html";
 import { MAX_DESCRIPTION_LENGTH } from "@/components/Libraries/library-utils";
 import { sanitizeHtml } from "@/directives/sanitizeHtml";
 
+import GLink from "@/components/BaseComponents/GLink.vue";
+
 export default {
     components: {
         BFormTextarea,
+        GLink,
     },
     props: {
         text: {

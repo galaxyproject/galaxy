@@ -140,6 +140,22 @@ describe("ToolCard", () => {
         }
     });
 
+    it("renders header buttons inside the tool button group", async () => {
+        const slotted = mount(ToolCard, {
+            propsData: wrapper.props(),
+            slots: {
+                "header-buttons": '<button class="slotted-header-button" />',
+            },
+            localVue,
+            router,
+            pinia: createPinia(),
+        });
+        await flushPromises();
+        const group = slotted.get(".tool-card-buttons");
+        expect(group.find(".slotted-header-button").exists()).toBe(true);
+        expect(group.find(".tool-dropdown").exists()).toBe(true);
+    });
+
     it("does not show newer version badge for the latest lineage version", async () => {
         await wrapper.setProps({
             version: "2.0",

@@ -66,6 +66,16 @@ describe("HistoryImport.vue", () => {
         expect(wrapper.vm.importReady).toBeTruthy();
     });
 
+    it.each([
+        ["externalUrl", "input[type=url]", "Archived History URL"],
+        ["upload", "input[type=file]", "Archived History File"],
+    ])("labels the %s field", async (importType, selector, label) => {
+        await wrapper.setData({ importType });
+        const id = wrapper.get(selector).attributes("id");
+        const labels = wrapper.findAll(`label[for="${id}"]`).map((element) => element.text());
+        expect(labels).toContain(label);
+    });
+
     it("should require an URI if that is the import type", async () => {
         await wrapper.setData({
             sourceURL: TEST_SOURCE_URL,

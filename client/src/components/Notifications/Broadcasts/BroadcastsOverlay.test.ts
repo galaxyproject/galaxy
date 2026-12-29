@@ -121,6 +121,16 @@ describe("BroadcastsOverlay.vue", () => {
         expect(link.text()).not.toContain("opens in a new tab");
     });
 
+    it.each([
+        ["Maintenance on Friday", true],
+        ["", false],
+    ])("shows a heading only for a subject (%j)", async (subject, shown) => {
+        const wrapper = await mountBroadcastsOverlayWith([
+            generateBroadcastNotification({ content: { category: "broadcast", subject, message: "Message" } }),
+        ]);
+        expect(wrapper.find(".broadcast-container h2").exists()).toBe(shown);
+    });
+
     it("should not render anything when there is no broadcast", async () => {
         const wrapper = await mountBroadcastsOverlayWith();
 

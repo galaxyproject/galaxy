@@ -29,7 +29,6 @@
             <GDropdownItem v-if="canPurgeSelection" data-description="purge option" @click="purgeSelected">
                 <span v-localize>Delete (permanently)</span>
             </GDropdownItem>
-            <GDropdownDivider v-if="showBuildOptions" />
             <GDropdownDivider v-if="showBuildOptionForAll" />
             <GDropdownItem v-if="showBuildOptionForAll" data-description="build list all" @click="buildDatasetListAll">
                 <span v-localize>Build Dataset List</span>

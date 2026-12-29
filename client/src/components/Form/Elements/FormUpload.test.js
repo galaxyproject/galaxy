@@ -21,6 +21,12 @@ describe("FormUpload", () => {
         expect(el.element.disabled).toBe(true);
     });
 
+    it("names the preview and gives the file input the field's id", () => {
+        const wrapper = mountFormUpload({ id: "samples", modelValue: "a,b" });
+        expect(wrapper.get("input[type='file']").attributes("id")).toBe("samples");
+        expect(wrapper.get("textarea").attributes("aria-label")).toBe("File contents");
+    });
+
     it("should not display text box if file has not been selected", async () => {
         const wrapper = mountFormUpload({ modelValue: null });
         const el = wrapper.find("textarea");

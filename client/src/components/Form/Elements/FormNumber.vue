@@ -32,6 +32,7 @@
             <BCol :sm="isRangeValid ? defaultInputSizeWithSlider : false">
                 <!-- regular dot and dot on numpad have different codes -->
                 <BFormInput
+                    :id="id"
                     v-model="currentValue"
                     class="ui-input"
                     :no-wheel="true"
@@ -45,7 +46,14 @@
                     @keypress="isNumberOrDecimal" />
             </BCol>
             <BCol v-if="isRangeValid" class="pl-0">
-                <BFormInput v-model="currentValue" class="ui-input" :min="min" :max="max" :step="step" type="range" />
+                <BFormInput
+                    v-model="currentValue"
+                    class="ui-input"
+                    :aria-label="localize('Slider')"
+                    :min="min"
+                    :max="max"
+                    :step="step"
+                    type="range" />
             </BCol>
         </BRow>
     </div>
@@ -54,6 +62,7 @@
 <script>
 import { BCol, BFormInput, BRow } from "bootstrap-vue";
 
+import localize from "@/utils/localization";
 import { isDefined } from "@/utils/validation";
 
 import GAlert from "@/components/BaseComponents/GAlert.vue";
@@ -68,6 +77,11 @@ export default {
         GProgress,
     },
     props: {
+        /** Id of the number input, for the field's `<label for>` */
+        id: {
+            type: String,
+            default: undefined,
+        },
         modelValue: {
             required: true,
         },
@@ -172,6 +186,7 @@ export default {
         },
     },
     methods: {
+        localize,
         onInputChange(value) {
             this.isEditing = false;
             this.resetAlert();

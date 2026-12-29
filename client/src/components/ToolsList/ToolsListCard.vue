@@ -192,7 +192,7 @@ const {
         :secondary-actions="toolsListCardSecondaryActions"
         @bookmark="bookmark.handler">
         <template v-slot:title>
-            <h4 class="py-1 d-flex flex-wrap text-wrap flex-gapx-1">
+            <h2 class="h4 py-1 d-flex flex-wrap text-wrap flex-gapx-1">
                 <span>
                     <FontAwesomeIcon v-if="props.local" :icon="faWrench" fixed-width />
                     <FontAwesomeIcon v-else :icon="faExternalLinkAlt" fixed-width />
@@ -205,7 +205,7 @@ const {
                     >
                 </span>
                 <span itemprop="description">{{ props.description }}</span>
-            </h4>
+            </h2>
         </template>
 
         <template v-slot:indicators>

@@ -38,6 +38,21 @@ describe("multiselect accessibility", () => {
         expect(input.attributes("aria-activedescendant")).toBeUndefined();
     });
 
+    it("scrolls the listbox itself, so the scrolling element is the popup the combobox controls", async () => {
+        wrapper = mount(Multiselect, {
+            global: getLocalVue(),
+            props: { id: "scrolling", options: ["Alpha", "Beta"], modelValue: null },
+            attachTo: document.body,
+        });
+        const input = wrapper.find("input");
+        await input.trigger("focus");
+        const scroller = wrapper.get(".multiselect__content-wrapper");
+        expect(scroller.attributes("role")).toBe("listbox");
+        expect(scroller.attributes("id")).toBe(input.attributes("aria-controls"));
+        expect(wrapper.findAll("[role='listbox']")).toHaveLength(1);
+        expect(scroller.findAll("[role='option']")).toHaveLength(2);
+    });
+
     it.each([true, false])("retains focus through tag removals (searchable=%s)", async (searchable) => {
         wrapper = mount(Multiselect, {
             global: getLocalVue(),

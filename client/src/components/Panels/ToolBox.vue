@@ -455,7 +455,11 @@ function onLabelToggle(labelId: string) {
                 @onResults="onResults" />
             <section>
                 <div v-if="hasResults && resultPanel" class="pb-2">
-                    <GButton size="small" class="w-100 d-block" @click="onToggle">
+                    <GButton
+                        size="small"
+                        class="w-100 d-block"
+                        data-description="toggle sections in tool search results"
+                        @click="onToggle">
                         <FontAwesomeIcon :icon="buttonIcon" />
                         <span class="mr-1">{{ buttonText }}</span>
                     </GButton>

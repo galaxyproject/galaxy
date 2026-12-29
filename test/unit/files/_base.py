@@ -215,6 +215,17 @@ class BaseFileSourceTestSuite(ABC):
             full_uri = f"{self.root_uri}/{file_path}"
             assert_realizes_contains(file_sources, full_uri, expected_content)
 
+    def test_exists(self) -> None:
+        file_sources = self.get_configured_file_sources()
+        file_source = self.get_file_source_instance(file_sources)
+        user_context = user_context_fixture()
+        context = file_source._get_runtime_context(user_context=user_context)
+        cases = [("/a", True), ("/dir1", True), ("/dir1/sub1/f", True), ("/dir1/missing", False), ("/missing/x", False)]
+        for path, expected in cases:
+            assert file_source.exists(path, user_context=user_context) is expected, path
+            # the default implementation, which lists the parent directory
+            assert BaseFilesSource._exists(file_source, path, context) is expected, path
+
     def test_non_recursive_listing(self) -> None:
         """Test non-recursive directory listing."""
         file_source = self.get_file_source_instance(self.get_configured_file_sources())

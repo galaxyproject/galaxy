@@ -15,6 +15,7 @@ import { useUploadOptionBindings } from "@/composables/upload/uploadOptionBindin
 import { useUploadReadyState } from "@/composables/upload/uploadReadyState";
 import { useUploadTableSorting } from "@/composables/upload/uploadTableSorting";
 import { useUploadStaging } from "@/composables/upload/useUploadStaging";
+import localize from "@/utils/localization";
 import { buildPreparedUpload } from "@/utils/upload";
 import { mapToPasteContentUpload } from "@/utils/upload/itemMappers";
 import { bytesToString } from "@/utils/utils";
@@ -285,7 +286,8 @@ const tableFields = computed<TableField[]>(() => [
     },
     {
         key: "actions",
-        label: "",
+        label: localize("Actions"),
+        hideLabel: true,
         sortable: false,
         width: "50px",
         align: "center",

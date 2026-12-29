@@ -12,7 +12,7 @@
             </div>
         </div>
         <GAlert v-else variant="warning" show>No URL-like fields found.</GAlert>
-        <FormElementLabel title="Height" help="Specify the height of the view in pixels.">
+        <FormElementLabel title="Height" label-for="vitessce-height" help="Specify the height of the view in pixels.">
             <FormNumber
                 id="vitessce-height"
                 :model-value="height"

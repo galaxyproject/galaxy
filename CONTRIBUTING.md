@@ -126,8 +126,8 @@ https://help.github.com/en/github/getting-started-with-github/git-and-github-lea
      time is limited, and this helps us understand the need behind the change.
      Using an LLM to translate or check grammar and tone is fine.
 
-   Please keep the sections of the pull request template, including when opening
-   the pull request from the command line or with an agent.
+   Please keep the sections of the pull request template that apply, including
+   when opening the pull request from the command line or with an agent.
 
 9. The pull request should pass all the continuous integration tests which are
    automatically started by GitHub.
@@ -204,7 +204,8 @@ languages:
 - [Markdown](https://myst-parser.readthedocs.io/en/latest/syntax/typography.html)
   (with MyST-Parser extensions).
 These source files are then built into HTML documentation with
-[Sphinx](https://www.sphinx-doc.org/) by running ``make docs`` and published on
+[Sphinx](https://www.sphinx-doc.org/) by running ``make docs`` (see
+[doc/README.md](doc/README.md) for instructions) and published on
 the [Galaxy Documentation website](https://docs.galaxyproject.org/).
 
 ## A Quick Note about Tools

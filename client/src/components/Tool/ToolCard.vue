@@ -203,6 +203,7 @@ onBeforeMount(() => {
                     @click="onShowObjectStoreSelect">
                     <FontAwesomeIcon :icon="faHdd" />
                 </GButton>
+                <slot name="header-buttons" />
             </GButtonGroup>
             <ToolTargetPreferredObjectStorePopover
                 v-if="allowObjectStoreSelection"
@@ -218,7 +219,6 @@ onBeforeMount(() => {
                     :tool-preferred-object-store-id="toolPreferredObjectStoreId"
                     @updated="onUpdatePreferredObjectStoreId" />
             </GModal>
-            <slot name="header-buttons" />
             <slot name="buttons" />
         </template>
 

@@ -379,6 +379,69 @@ describe("ContentItem", () => {
         expect(button.attributes("aria-expanded")).toBe("false");
     });
 
+    it("is a focusable group described by its name and state", async () => {
+        // The description is looked up in the document.
+        document.body.append(wrapper.element);
+        expect(wrapper.attributes()).toMatchObject({ role: "group", tabindex: "0" });
+        expect(wrapper.element).toHaveAccessibleName("1: name");
+        expect(wrapper.element).toHaveAccessibleDescription("Expanded");
+
+        await wrapper.setProps({ expandDataset: false, selectable: true, selected: true });
+        expect(wrapper.element).toHaveAccessibleDescription("Collapsed, Selected");
+    });
+
+    it("offers its click action as a button outside the tab order", async () => {
+        const toggle = wrapper.get("button[aria-label='Details of 1: name']");
+        expect(toggle.attributes()).toMatchObject({ "aria-expanded": "true", tabindex: "-1" });
+        await toggle.trigger("click");
+        expect(wrapper.emitted("update:expand-dataset")).toEqual([[false]]);
+
+        await wrapper.setProps({ isDataset: false, item: { ...deletedCollection, deleted: false } });
+        const view = wrapper.get("button[aria-label='View collection 1: name']");
+        expect(view.attributes("aria-expanded")).toBeUndefined();
+        await view.trigger("click");
+        expect(wrapper.emitted("view-collection")).toHaveLength(1);
+
+        await wrapper.setProps({ isPlaceholder: true });
+        expect(wrapper.find("button[aria-label='View collection 1: name']").exists()).toBe(false);
+    });
+
+    it("opens a converted item from the keyboard without opening the item around it", async () => {
+        await wrapper.setProps({ isSubItem: true });
+        await wrapper.trigger("keydown", { key: "Enter" });
+        expect(wrapper.emitted("update:expand-dataset")).toEqual([[false]]);
+
+        const subItem = document.createElement("div");
+        subItem.className = "content-item sub-item";
+        wrapper.element.append(subItem);
+        subItem.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+        expect(wrapper.emitted("update:expand-dataset")).toHaveLength(1);
+    });
+
+    it("names the selection button and exposes whether the item is selected", async () => {
+        await wrapper.setProps({ selectable: true });
+        const selector = wrapper.get(".selector");
+        expect(selector.attributes()).toMatchObject({ "aria-label": "Select 1: name", "aria-pressed": "false" });
+
+        await wrapper.setProps({ selected: true });
+        expect(wrapper.get(".selector").attributes("aria-pressed")).toBe("true");
+    });
+
+    it("deletes a collection from a menu whose button is not nested in another button", async () => {
+        await wrapper.setProps({ isDataset: false, item: { ...deletedCollection, deleted: false } });
+        const deleteButton = wrapper.get(".delete-btn");
+        expect(deleteButton.attributes()).toMatchObject({ "aria-label": "Delete", "aria-haspopup": "menu" });
+        expect(wrapper.find("button button").exists()).toBe(false);
+
+        await deleteButton.trigger("click");
+        expect(deleteButton.attributes("aria-expanded")).toBe("true");
+        await wrapper.get("[role='menu']").trigger("click");
+        expect(wrapper.emitted("view-collection")).toBeUndefined();
+
+        await wrapper.get("[title='Delete collection and elements']").trigger("click");
+        expect(wrapper.emitted("delete").map((args) => args[1])).toEqual([true]);
+    });
+
     it("check basics", async () => {
         expect(wrapper.attributes("data-hid")).toBe("1");
         expect(wrapper.find(".content-title").text()).toBe("name");

@@ -1,4 +1,9 @@
-from typing import TYPE_CHECKING
+from types import SimpleNamespace
+from typing import (
+    Any,
+    cast,
+    TYPE_CHECKING,
+)
 
 import pytest
 from mercurial import (
@@ -151,3 +156,28 @@ def test_get_file_data_from_manifest_does_not_read_files_over_max_size(tmp_path,
     assert file_reads == []
     assert get_file_data_from_manifest("images/big.png", repo, changeset_revision, max_size=1000) == b"x" * 1000
     assert file_reads
+
+
+def test_archive_repository_revision_leaves_out_large_files(tmp_path):
+    repo_path = tmp_path / "repo"
+    repo_path.mkdir()
+    hg_util.init_repository(repo_path)
+    _commit_file(repo_path, "tool.xml", "v1")
+    _commit_file(repo_path, "data/big [1].fa", "x" * 1001)
+    revision = _commit_file(repo_path, "data/small.fa", "x" * 1000)
+    _commit_file(repo_path, "tool.xml", "v2")
+    hg_repo = hg.repository(ui.ui(), str(repo_path).encode("utf-8"))
+    repository = cast(Any, SimpleNamespace(name="repo", repo_path=lambda app: str(repo_path), hg_repo=hg_repo))
+    app = cast(Any, None)
+
+    everything = tmp_path / "everything"
+    hg_util.archive_repository_revision(app, repository, everything, revision)
+    assert (everything / "tool.xml").read_text() == "v1"
+    assert (everything / "data" / "big [1].fa").exists()
+    assert not (everything / ".hg").exists()
+
+    limited = tmp_path / "limited"
+    hg_util.archive_repository_revision(app, repository, limited, revision, max_file_size=1000)
+    assert (limited / "tool.xml").read_text() == "v1"
+    assert (limited / "data" / "small.fa").exists()
+    assert not (limited / "data" / "big [1].fa").exists()

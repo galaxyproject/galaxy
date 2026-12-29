@@ -240,6 +240,7 @@ const isFirstLoad = computed(() => isLoading.value && loadedDatasetId.value !== 
             </BNavItem>
             <BNavItem
                 v-if="showError"
+                class="dataset-error-tab"
                 title="View error information for this dataset"
                 :active="tab === 'error'"
                 :to="`/datasets/${datasetId}/error`">
@@ -290,7 +291,7 @@ const isFirstLoad = computed(() => isLoading.value && loadedDatasetId.value !== 
             </div>
             <DatasetDisplay v-else :dataset-id="datasetId" :is-binary="isBinaryDataset" @load="iframeLoading = false" />
         </div>
-        <div v-else-if="tab === 'visualize'" class="tab-content-panel">
+        <div v-else-if="tab === 'visualize'" class="tab-content-panel p-1">
             <VisualizationsList :dataset-id="datasetId" />
         </div>
         <div v-else-if="tab === 'explore'" class="tab-content-panel">

@@ -87,65 +87,57 @@ function executeActivity(activity: Activity) {
 
 <template>
     <div>
-        <div v-if="foundActivities">
-            <button
-                v-for="activity in filteredActivities"
-                :key="activity.id"
-                class="activity-settings-item p-2 cursor-pointer"
-                @click="executeActivity(activity)">
-                <div class="d-flex justify-content-between align-items-start">
-                    <span class="d-flex justify-content-between w-100">
-                        <span>
-                            <FontAwesomeIcon class="mr-1" :icon="activity.icon" />
-                            <span v-localize class="font-weight-bold">{{
-                                activity.title || "No title available"
-                            }}</span>
-                        </span>
-                        <div>
-                            <GButton
-                                v-if="activity.mutable"
-                                tooltip
-                                data-description="delete activity"
-                                size="small"
-                                transparent
-                                icon-only
-                                color="blue"
-                                title="Delete Activity"
-                                @click.stop="onRemove(activity)">
-                                <FontAwesomeIcon :icon="faTrash" fa-fw />
-                            </GButton>
-                            <template v-if="activity.optional">
-                                <GButton
-                                    v-if="activity.visible"
-                                    tooltip
-                                    size="small"
-                                    transparent
-                                    icon-only
-                                    color="blue"
-                                    title="Hide in Activity Bar"
-                                    @click.stop="onFavorite(activity)">
-                                    <FontAwesomeIcon :icon="faStar" fa-fw />
-                                </GButton>
-                                <GButton
-                                    v-else
-                                    tooltip
-                                    transparent
-                                    icon-only
-                                    color="blue"
-                                    size="small"
-                                    title="Show in Activity Bar"
-                                    @click.stop="onFavorite(activity)">
-                                    <FontAwesomeIcon :icon="faStarRegular" fa-fw />
-                                </GButton>
-                            </template>
-                        </div>
+        <ul v-if="foundActivities" class="list-unstyled mb-0">
+            <li v-for="activity in filteredActivities" :key="activity.id" class="activity-settings-item">
+                <button class="activity-settings-open p-2" type="button" @click="executeActivity(activity)">
+                    <span class="activity-settings-title d-block">
+                        <FontAwesomeIcon class="mr-1" :icon="activity.icon" />
+                        <span v-localize class="font-weight-bold">{{ activity.title || "No title available" }}</span>
                     </span>
+                    <span v-localize class="d-block text-muted">
+                        {{ activity.description || "No description available" }}
+                    </span>
+                </button>
+                <div class="activity-settings-actions">
+                    <GButton
+                        v-if="activity.mutable"
+                        tooltip
+                        data-description="delete activity"
+                        size="small"
+                        transparent
+                        icon-only
+                        color="blue"
+                        title="Delete Activity"
+                        @click="onRemove(activity)">
+                        <FontAwesomeIcon :icon="faTrash" fa-fw />
+                    </GButton>
+                    <template v-if="activity.optional">
+                        <GButton
+                            v-if="activity.visible"
+                            tooltip
+                            size="small"
+                            transparent
+                            icon-only
+                            color="blue"
+                            title="Hide in Activity Bar"
+                            @click="onFavorite(activity)">
+                            <FontAwesomeIcon :icon="faStar" fa-fw />
+                        </GButton>
+                        <GButton
+                            v-else
+                            tooltip
+                            transparent
+                            icon-only
+                            color="blue"
+                            size="small"
+                            title="Show in Activity Bar"
+                            @click="onFavorite(activity)">
+                            <FontAwesomeIcon :icon="faStarRegular" fa-fw />
+                        </GButton>
+                    </template>
                 </div>
-                <div v-localize class="text-muted">
-                    {{ activity.description || "No description available" }}
-                </div>
-            </button>
-        </div>
+            </li>
+        </ul>
         <div v-else>
             <GAlert v-localize class="py-1 px-2" show> No matching activities found. </GAlert>
         </div>
@@ -156,6 +148,10 @@ function executeActivity(activity: Activity) {
 @import "@/style/scss/theme/blue.scss";
 
 .activity-settings-item {
+    position: relative;
+}
+
+.activity-settings-open {
     background: none;
     border: none;
     text-align: left;
@@ -163,7 +159,18 @@ function executeActivity(activity: Activity) {
     width: 100%;
 }
 
-.activity-settings-item:hover {
+.activity-settings-title {
+    // Room for the actions, which sit on top of the button
+    padding-right: 3.5rem;
+}
+
+.activity-settings-actions {
+    position: absolute;
+    right: 0.5rem;
+    top: 0.5rem;
+}
+
+.activity-settings-item:hover .activity-settings-open {
     background: $gray-200;
 }
 </style>

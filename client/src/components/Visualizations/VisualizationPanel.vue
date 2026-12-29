@@ -93,6 +93,7 @@ onMounted(() => {
 <template>
     <component
         :is="props.datasetId ? 'div' : ActivityPanel"
+        :class="{ 'visualization-panel-dataset': props.datasetId }"
         title="Visualizations"
         :go-to-all-title="datasetId ? undefined : 'Saved Visualizations'"
         go-to-all-data-description="visualizations show list"
@@ -129,5 +130,12 @@ onMounted(() => {
 
 .plugin-item:hover {
     background: $gray-200;
+}
+
+.visualization-panel-dataset {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-height: 15rem;
 }
 </style>

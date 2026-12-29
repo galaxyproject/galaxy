@@ -13,6 +13,8 @@ import type { View } from "vega";
 import embed, { type VisualizationSpec } from "vega-embed";
 import { nextTick, onBeforeUnmount, onMounted, ref, toRaw, watch } from "vue";
 
+import { localize } from "@/utils/localization";
+
 import GAlert from "@/components/BaseComponents/GAlert.vue";
 
 export interface VisSpec {
@@ -40,9 +42,12 @@ async function embedChart() {
         if (vegaView) {
             vegaView.finalize();
         }
-        if (chartContainer.value !== null) {
-            const result = await embed(chartContainer.value, toRaw(props.spec), { renderer: "svg" });
+        const container = chartContainer.value;
+        if (container !== null) {
+            const result = await embed(container, toRaw(props.spec), { renderer: "svg" });
             vegaView = result.view;
+            // vega-embed's actions menu opens from a bare icon
+            container.querySelector("summary")?.setAttribute("aria-label", localize("Chart actions"));
             emit("new-view", vegaView);
         }
         errorMessage.value = "";

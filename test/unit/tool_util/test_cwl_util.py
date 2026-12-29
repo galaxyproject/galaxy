@@ -46,7 +46,7 @@ def _mock_upload_func(upload_target: UploadTarget):
     return {"outputs": [{"id": dataset_id}]}
 
 
-def _mock_collection_create_func(element_identifiers, collection_type, rows=None, name=None):
+def _mock_collection_create_func(element_identifiers, collection_type, rows=None, name=None, fields=None):
     return {"id": f"collection_{collection_type}"}
 
 
@@ -167,7 +167,7 @@ def test_galactic_job_json_sample_sheet_collection_without_rows():
     """sample_sheet collection works without rows metadata."""
     created_collections = []
 
-    def collection_create_func(element_identifiers, collection_type, rows=None, name=None):
+    def collection_create_func(element_identifiers, collection_type, rows=None, name=None, fields=None):
         created_collections.append(
             {"element_identifiers": element_identifiers, "collection_type": collection_type, "rows": rows, "name": name}
         )
@@ -199,7 +199,7 @@ def test_galactic_job_json_sample_sheet_collection_with_rows():
     """sample_sheet collection passes rows metadata through."""
     created_collections = []
 
-    def collection_create_func(element_identifiers, collection_type, rows=None, name=None):
+    def collection_create_func(element_identifiers, collection_type, rows=None, name=None, fields=None):
         created_collections.append(
             {"element_identifiers": element_identifiers, "collection_type": collection_type, "rows": rows, "name": name}
         )
@@ -229,7 +229,7 @@ def test_galactic_job_json_sample_sheet_paired_collection():
     """sample_sheet:paired creates nested collection with paired sub-elements."""
     created_collections = []
 
-    def collection_create_func(element_identifiers, collection_type, rows=None, name=None):
+    def collection_create_func(element_identifiers, collection_type, rows=None, name=None, fields=None):
         created_collections.append(
             {"element_identifiers": element_identifiers, "collection_type": collection_type, "rows": rows, "name": name}
         )
@@ -455,3 +455,72 @@ def test_galactic_job_json_secondary_files_archive_is_complete_when_uploaded(tmp
     job = {"input1": {"class": "File", "path": "ref.fa", "secondaryFiles": [{"class": "File", "path": "ref.fa.fai"}]}}
     galactic_job_json(job, str(tmp_path), upload_func, _mock_collection_create_func, tool_or_workflow="tool")
     assert uploaded == [(ARCHIVED_CONTENT, {"order": ["ref.fa.fai"]})]
+
+
+def test_galactic_job_json_stages_directory_collection_elements_as_directories(tmp_path):
+    (tmp_path / "index").mkdir()
+    (tmp_path / "index" / "reference.ann").write_bytes(ARCHIVED_CONTENT)
+    uploaded = []
+
+    def upload_func(upload_target):
+        assert isinstance(upload_target, DirectoryUploadTarget)
+        uploaded.append(_archived_member(upload_target.tar_path, "./reference.ann"))
+        return _mock_upload_func(upload_target)
+
+    job = {
+        "input1": {
+            "class": "Collection",
+            "collection_type": "list",
+            "elements": [{"class": "Directory", "identifier": "el1", "path": "index"}],
+        }
+    }
+    galactic_job_json(job, str(tmp_path), upload_func, _mock_collection_create_func, tool_or_workflow="tool")
+    assert uploaded == [ARCHIVED_CONTENT]
+
+
+def test_galactic_job_json_passes_collection_fields():
+    created = []
+
+    def collection_create_func(element_identifiers, collection_type, rows=None, name=None, fields=None):
+        created.append(fields)
+        return {"id": "collection_record"}
+
+    fields = [{"name": "forward", "type": "File"}]
+    job = {
+        "input1": {
+            "class": "Collection",
+            "collection_type": "record",
+            "fields": fields,
+            "elements": [{"class": "File", "identifier": "forward", "contents": "a"}],
+        },
+        "input2": {
+            "class": "Collection",
+            "collection_type": "list",
+            "elements": [{"class": "File", "identifier": "el1", "contents": "b"}],
+        },
+    }
+    galactic_job_json(job, ".", _mock_upload_func, collection_create_func, tool_or_workflow="tool")
+    assert created == [fields, None]
+
+
+def test_galactic_job_json_uploads_equal_files_once():
+    captured_targets = []
+
+    def upload_func(upload_target):
+        captured_targets.append(upload_target)
+        return _mock_upload_func(upload_target)
+
+    reads = {"class": "File", "contents": "ACGT", "filetype": "txt"}
+    job = {
+        "input1": reads,
+        "input2": dict(reads),
+        "collection": [dict(reads)],
+        "other_type": {**reads, "filetype": "tabular"},
+    }
+    result_job, datasets = galactic_job_json(
+        job, ".", upload_func, _mock_collection_create_func, tool_or_workflow="tool"
+    )
+    assert len(captured_targets) == 2
+    assert len(datasets) == 2
+    assert result_job["input1"] == result_job["input2"]
+    assert result_job["other_type"] != result_job["input1"]

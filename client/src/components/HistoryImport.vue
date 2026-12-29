@@ -55,7 +55,7 @@
                     <GRadio value="currentHistory"> Import into the current history. </GRadio>
                 </GRadioGroup>
 
-                <BFormGroup v-if="importType === 'externalUrl'" :label="urlLabel">
+                <BFormGroup v-if="importType === 'externalUrl'" :label="urlLabel" label-for="history-import-url">
                     <GAlert v-if="showImportUrlWarning" variant="warning" show>
                         It looks like you are trying to import a published history from another galaxy instance. You can
                         only import histories via an archive URL.
@@ -65,10 +65,10 @@
                         </ExternalLink>
                     </GAlert>
 
-                    <GFormInput v-model="sourceURL" type="url" />
+                    <GFormInput id="history-import-url" v-model="sourceURL" type="url" />
                 </BFormGroup>
-                <BFormGroup v-else-if="importType === 'upload'" :label="fileLabel">
-                    <BFormFile v-model="sourceFile" />
+                <BFormGroup v-else-if="importType === 'upload'" :label="fileLabel" label-for="history-import-file">
+                    <BFormFile id="history-import-file" v-model="sourceFile" />
                 </BFormGroup>
                 <BFormGroup v-show="importType === 'remoteFilesUri'" label="Repository">
                     <!-- using v-show so we can have a persistent ref and launch dialog on select -->

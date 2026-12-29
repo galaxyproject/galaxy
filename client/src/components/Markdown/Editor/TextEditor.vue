@@ -1,5 +1,5 @@
 <template>
-    <div class="d-flex h-100 w-100">
+    <div class="text-editor d-flex h-100 w-100">
         <FlexPanel v-if="!hideToolbox" ref="markdownFlexPanel" side="left">
             <MarkdownToolBox :steps="steps" @close-panel="onClosePanel" @insert="insertMarkdown" />
         </FlexPanel>
@@ -145,6 +145,11 @@ function onDrop(_evt: DragEvent) {
 </script>
 
 <style scoped>
+.text-editor {
+    /* Room for the toolbox's narrow drag handle, so that it is hard to hit the text by mistake */
+    gap: var(--spacing-3);
+}
+
 .markdown-textarea {
     border: none;
     resize: none;

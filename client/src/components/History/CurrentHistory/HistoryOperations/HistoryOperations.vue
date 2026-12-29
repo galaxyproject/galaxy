@@ -99,7 +99,8 @@ function onUpdateOperationStatus(updateTime: number) {
 
 <style lang="scss">
 // remove borders around buttons in menu
-.content-operations .btn-group .btn {
+.content-operations .btn-group .btn,
+.content-operations .g-button-group > .g-button {
     border-color: transparent !important;
     text-decoration: none;
     border-radius: 0px;

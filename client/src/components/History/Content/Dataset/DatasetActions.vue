@@ -97,7 +97,7 @@ function onRerun() {
                 <GButton
                     v-if="showError"
                     v-g-tooltip.hover
-                    class="px-1"
+                    class="error-btn px-1"
                     title="Error"
                     size="small"
                     transparent
@@ -111,7 +111,7 @@ function onRerun() {
                 <GButton
                     v-if="showDownloads"
                     v-g-tooltip.hover
-                    class="px-1"
+                    class="copy-link-btn px-1"
                     title="Copy Link"
                     size="small"
                     transparent

@@ -20,6 +20,8 @@
 </template>
 
 <script>
+import localize from "@/utils/localization";
+
 import { deletedUnusedPaths, getDependencyUnusedPaths } from "../AdminServices";
 
 import DependencyIndexWrapper from "./DependencyIndexWrapper.vue";
@@ -39,7 +41,7 @@ export default {
             error: null,
             loading: true,
             fields: [
-                { key: "selected", label: "" },
+                { key: "selected", label: localize("Select"), hideLabel: true },
                 { key: "path", label: "Path" },
             ],
             paths: [],

@@ -406,22 +406,15 @@ defineExpose({
 
 <style scoped lang="scss">
 @use "../styles/focus-ring" as *;
+@use "../styles/visually-hidden" as *;
 
 .dropdown-toggle-no-caret::after {
     display: none !important;
 }
 
-// The split toggle's label is for screen readers only; Bootstrap's .sr-only isn't always loaded
+// The split toggle's label is for screen readers only
 .sr-only {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    padding: 0;
-    margin: -1px;
-    overflow: hidden;
-    clip: rect(0, 0, 0, 0);
-    white-space: nowrap;
-    border: 0;
+    @include visually-hidden;
 }
 
 // The halo replaces a consumer's translucent button focus shadow, which is below 3:1 against white

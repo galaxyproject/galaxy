@@ -12,6 +12,7 @@ import { computed, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 
 import type { ItemUrls } from "@/components/History/Content/Dataset/index";
+import { useUid } from "@/composables/utils/uid";
 import { useWindowAwareNavigation } from "@/composables/windowAwareNavigation";
 import { useEntryPointStore } from "@/stores/entryPointStore";
 import DATASET_STATES from "@/utils/datasetStates";
@@ -113,6 +114,26 @@ const itemIsRunningInteractiveTool = computed(() => {
 });
 
 const contentId = computed(() => props.getItemKey(props.item));
+
+const itemLabel = computed(() => `${props.id}: ${props.name}`);
+
+/** What Enter, or a click on the item, does: shown to screen readers as a button of its own */
+const activateLabel = computed(() => {
+    const action = props.isDataset ? localize("Details of") : localize("View collection");
+    return `${action} ${itemLabel.value}`;
+});
+
+const stateDescriptionId = useUid("content-item-state-");
+const stateDescription = computed(() => {
+    const states: string[] = [];
+    if (props.isDataset && !props.isPlaceholder) {
+        states.push(localize(props.expandDataset ? "Expanded" : "Collapsed"));
+    }
+    if (props.selected) {
+        states.push(localize("Selected"));
+    }
+    return states.join(", ");
+});
 
 const contentCls = computed(() => {
     const status = contentState.value && contentState.value.status;
@@ -216,8 +237,8 @@ const itemUrls = computed<ItemUrls>(() => {
 });
 
 function onKeyDown(event: KeyboardEvent) {
-    const classList = (event.target as HTMLElement)?.classList;
-    if (!classList.contains("content-item") || classList.contains("sub-item")) {
+    // Keys pressed on the item's own controls, or on a converted item inside it, are not for this item
+    if (event.target !== event.currentTarget) {
         return;
     }
 
@@ -333,6 +354,7 @@ function unexpandedClick(event: Event) {
 </script>
 
 <template>
+    <!-- A focusable group rather than a button, which could not contain the item's own buttons, links and tags -->
     <div
         :id="contentId"
         ref="contentItem"
@@ -340,18 +362,36 @@ function unexpandedClick(event: Event) {
         :data-hid="id"
         :data-state="dataState"
         tabindex="0"
-        role="button"
+        role="group"
+        :aria-label="itemLabel"
+        :aria-describedby="stateDescription ? stateDescriptionId : undefined"
         :draggable="draggable"
         @dragstart="onDragStart"
         @pointerover="onPointerOver"
         @pointerleave="pointerOnPeek = false"
         @dragend="onDragEnd"
         @keydown="onKeyDown">
+        <span :id="stateDescriptionId" hidden>{{ stateDescription }}</span>
+        <!-- Not a tab stop: the item itself is one, and already handles Enter and Space -->
+        <button
+            v-if="!isPlaceholder"
+            type="button"
+            class="sr-only"
+            tabindex="-1"
+            :aria-expanded="isDataset ? String(expandDataset) : undefined"
+            :aria-label="activateLabel"
+            @click.stop="onClick()" />
         <!-- eslint-disable-next-line vuejs-accessibility/click-events-have-key-events, vuejs-accessibility/no-static-element-interactions -->
         <div class="p-1 cursor-pointer" @click.stop="onClick">
             <div class="d-flex justify-content-between">
                 <span class="p-1" data-description="content item header info">
-                    <GButton v-if="selectable" class="selector p-0" @click.stop="onButtonSelect">
+                    <GButton
+                        v-if="selectable"
+                        icon-only
+                        class="selector p-0"
+                        :aria-label="`${localize('Select')} ${itemLabel}`"
+                        :aria-pressed="String(selected)"
+                        @click.stop="onButtonSelect">
                         <FontAwesomeIcon v-if="selected" fixed-width size="lg" :icon="faCheckSquare" />
                         <FontAwesomeIcon v-else fixed-width size="lg" :icon="faSquare" />
                     </GButton>
@@ -408,8 +448,9 @@ function unexpandedClick(event: Event) {
                         :aria-expanded="String(subItemsVisible)"
                         :aria-label="`${localize('Show converted items')} (${item.sub_items.length})`"
                         tabindex="0"
-                        class="display-btn px-1 align-items-center"
+                        class="display-btn"
                         size="small"
+                        icon-only
                         transparent
                         color="blue"
                         @click.prevent.stop="subItemsVisible = !subItemsVisible">

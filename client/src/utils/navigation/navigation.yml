@@ -223,6 +223,21 @@ citations:
     bibtex_tab: '[data-description="citations bibtex tab"]'
     reference: '${_} .formatted-reference'
 
+dataset_error:
+  selectors:
+    tab: '.dataset-error-tab > a.nav-link'
+    tool_id: '#dataset-error-tool-id'
+    job_messages: '#dataset-error-job-messages'
+    tool_stderr: '#dataset-error-tool-stderr'
+
+# Issue Report form on the dataset error page and invocation feedback
+email_report:
+  selectors:
+    _: '#email-report-form'
+    message: '#email-report-message'
+    submit: '#email-report-submit'
+    result: '.email-report-result'
+
 object_store_details:
   selectors:
     _: '[aria-labelledby="dataset-details-heading"]'
@@ -311,6 +326,7 @@ history_panel:
     selectors:
       # specific rows selectable with attributes via suffix
       _: '.history-index .content-item${suffix}'
+      select_button: '${_} .selector'
       title: '${_} .content-title'
       details: '${_} .details'
       details_expanded: '${_} > .g-collapse-shown'
@@ -329,6 +345,7 @@ history_panel:
       display_button: '${_} .display-btn'
       edit_button: '${_} .edit-btn'
       delete_button: '${_} .delete-btn'
+      delete_with_elements_option: '${_} [data-description="delete collection and elements"]'
       undelete_button: '${_} .undelete-btn'
       unhide_button: '${_} .unhide-btn'
       purged_badge: '${_} .content-purged'
@@ -340,6 +357,9 @@ history_panel:
       # Action buttons...
       download_button: '${_} .download-btn'
       info_button: '${_} .info-btn'
+      copy_link_button: '${_} .copy-link-btn'
+      # The bug icon on an error dataset
+      error_button: '${_} .error-btn'
       highlight_button: '${_} .highlight-btn'
       alltags: '${_} .stateless-tags .tag'
       tag_area_button: '${_} .stateless-tags .toggle-button'
@@ -380,6 +400,7 @@ history_panel:
       action_menu: '.list-action-menu .dropdown-menu'
       selected_content_menu: '[data-description="selected content menu"]'
       item_selector: '.content-item .selector'
+      selected_items: '#current-history-panel .content-item:has(.selector[aria-pressed="true"])'
 
     # Selection menu modals that apply one picked value to the selected items, keyed by the
     # menu item's data-description (e.g. "change data type")
@@ -534,6 +555,10 @@ edit_dataset_attributes:
     save_button: '#dataset-attributes-default-save'
     auto_detect_metadata_button: '#dataset-attributes-autodetect-metadata'
     auto_detect_datatype_button: '#dataset-attributes-autodetect-datatype'
+    datatype_save_button: '#dataset-attributes-datatype-save'
+    conversion_dropdown: '#target_type-container .multiselect'
+    conversion_option: '#target_type-container .multiselect__option [data-option-value="${datatype}"]'
+    convert_button: '#dataset-attributes-convert'
     alert: '.dataset-attributes-alert'
 
   dbkey_dropdown_results:
@@ -580,6 +605,11 @@ tool_panel:
     views_button: '.tool-panel-dropdown'
     views_menu_item: '[data-panel-id="${panel_id}"]'
     panel_labels: '.tool-panel-label'
+    recent_tools_label: '[data-label-id="recent_tools_label"]'
+    clear_recent_tools: '[data-description="clear-recent-tools"]'
+    toggle_sections_button: '[data-description="toggle sections in tool search results"]'
+    section_name: '[data-section-id="${section_id}"] .toolSectionTitle .name'
+    show_full_section: '[data-section-id="${section_id}"] [data-description="show full tool section"]'
     discover_tools_link: '[data-description="toolbox discover tools"]'
 
 tools_list:
@@ -686,13 +716,34 @@ collection_builders:
         _: '[row-index="${index}"]'
         link_button: '${_} .paired-action-icon.fa-link'
         unlink_button: '${_} .paired-action-icon.fa-unlink'
+        swap_button: '${_} .paired-action-icon.fa-undo'
+        forward_name: '${_} [data-description="forward dataset name"]'
+        reverse_name: '${_} [data-description="reverse dataset name"]'
 
 data_landing:
   selectors:
     cell: '[data-description="fetch grid"] [aria-rowindex="${row_index}"] [col-id="${column_identifier}"]'
     cell_input: '[data-description="fetch grid"] [aria-rowindex="${row_index}"] [col-id="${column_identifier}"] input'
     execute: 'button#execute'
+    modified_notice: '[data-description="fetch grid"] .alert-info'
     success: '[data-description="fetch landing success"]'
+
+datasets:
+  selectors:
+    activity: '#activity-datasets'
+    table: '#g-table-dataset-table'
+    search_input: '.dataset-list-header [data-description="filter text input"]'
+    rows: '#g-table-dataset-table tbody tr[id^="g-table-row-"]'
+    cell: '#g-table-cell-${field}-${index}-dataset-table'
+    # the history's name alone; the link's text also holds its tooltip
+    history_name: '#g-table-cell-history_id-${index}-dataset-table .history-link-name'
+    no_match: '#no-dataset-found'
+    row_select: '[data-test-id="g-table-row-${index}-dataset-table-select-label"]'
+    selected_row: '#g-table-row-${index}-dataset-table.g-table-row-selected'
+    bulk_delete_button: '#dataset-list-footer-bulk-delete-button'
+    # shown over the table while it reloads after a bulk action
+    loading_overlay: '#g-table-container-dataset-table .g-overlay'
+    bulk_copy_button: '#dataset-list-footer-bulk-copy-button'
 
 histories:
   selectors:
@@ -702,6 +753,7 @@ histories:
     advanced_search_tag_area: '#history-list-filter-advanced-filter-tag .stateless-tags button'
     advanced_search_tag_input: '#history-list-filter-advanced-filter-tag .stateless-tags input'
     history_cards: '.history-card-list .g-card'
+    selected_history_cards: '.history-card-list .g-card:has(input[id^="g-card-select-history-"]:checked)'
     history_card_title: '.history-card-list [id^="g-card-title-history-"]'
     history_card_select: 'input[id^="g-card-select-history-"]'
     import_button: '[data-description="header action import new history"]'
@@ -717,6 +769,8 @@ histories:
   history_card:
     selectors:
       _: '.history-card-list #g-card-history-${history_id}'
+      title: '${_} [id^="g-card-title-text-history-"]'
+      select: '${_} input[id^="g-card-select-history-"]'
       tags_toggle: '${_} .stateless-tags .toggle-button'
       tag: '${_} .stateless-tags .tag[data-option="${tag}"]'
   multiview:
@@ -1146,6 +1200,8 @@ workflows:
     view_button: '[id^="g-card-title-link-"]'
     workflow_preview_container: '.workflow-card-preview-modal .workflow-published .published-workflow'
     workflow_preview_information: '.workflow-information'
+    preview_run_button: '.workflow-card-preview-modal a[href*="/workflows/run?id="]'
+    preview_import_button: '.workflow-card-preview-modal [data-description="workflow import"]'
     view_external_link: "[id^='g-card-action-workflow-view-external-link-']"
     bookmark_link: '[id^="g-card-bookmark-${action}-"]'
     import_file: '.workflow-import-file'
@@ -1278,6 +1334,7 @@ workflow_run:
     # TODO: put step labels in the DOM ideally
     subworkflow_step_icon: ".portlet-title-icon.fa-sitemap"
     run_workflow: "#run-workflow"
+    import_button: '[data-description="import workflow button"]'
     run_workflow_disabled: "#run-workflow.g-disabled"
     validation_error: ".validation-error"
     expand_form_link: '.workflow-expand-form-link'
@@ -1900,6 +1957,8 @@ libraries:
     add_items_permission_input_field: '.add_library_item_role_list input'
     add_items_permission_field_text: '.add_library_item_role_list .multiselect__tag span'
     add_items_permission_option: '.add_library_item_role_list ul'
+    show_full_description: '[data-description="library description"] [data-description="show full text"]'
+    full_description: '[data-description="library description"] [data-description="full text"]'
 
   folder:
     selectors:
@@ -2149,6 +2208,8 @@ job_details:
       type: xpath
       selector: '//td[@id="galaxy-tool-id"][text()[normalize-space(.) = "${tool_id}"]]'
     tool_exit_code: '#exit-code'
+    tool_stdout: '#stdout pre'
+    tool_stderr: '#stderr pre'
 
 galaxyai:
   selectors:
@@ -2228,7 +2289,7 @@ zip_import_wizard:
     select_all_checkbox: '.list-header-select-all'
     select_file:
       type: xpath
-      selector: "//div[@role='button' and contains(@id, 'g-card-${file_path}')]"
+      selector: "//div[contains(@class, 'g-card-clickable') and contains(@id, 'g-card-${file_path}')]"
     item_card: '.zip-file-selector .g-card'
 
 file_set_wizard:
@@ -2249,4 +2310,4 @@ file_set_wizard:
     wizard_submit_button: '.wizard-actions .go-next-btn.btn-primary'
     select_file:
       type: xpath
-      selector: "//div[@role='button' and contains(@id, 'g-card-${file_path}')]"
+      selector: "//div[contains(@class, 'g-card-clickable') and contains(@id, 'g-card-${file_path}')]"

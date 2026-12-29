@@ -35,7 +35,7 @@ const props = defineProps({
         default: "Search for options",
     },
     modelValue: {
-        type: Array as PropType<SelectValue | SelectValue[]>,
+        type: [String, Number, Object, Array] as PropType<SelectValue | SelectValue[]>,
         default: null,
     },
     maintainSelectionOrder: {

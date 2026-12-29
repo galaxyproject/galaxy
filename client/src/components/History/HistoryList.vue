@@ -613,7 +613,7 @@ onMounted(async () => {
 </script>
 
 <template>
-    <div id="history-list" class="overflow-auto d-flex flex-column">
+    <div id="history-list" class="overflow-auto d-flex flex-column p-1">
         <div id="history-list-header" class="mb-2">
             <BreadcrumbHeading :items="breadcrumbItems">
                 <GButton

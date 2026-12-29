@@ -125,12 +125,16 @@ export default defineComponent({
                 <span>
                     <span class="direction">FORWARD</span>
                     <span v-if="showHid" class="dataset-hid">{{ params.value.forward.hid }}: </span>
-                    <span class="dataset-name">{{ params.value.forward.name }}</span>
+                    <span class="dataset-name" data-description="forward dataset name">{{
+                        params.value.forward.name
+                    }}</span>
                 </span>
                 <span>
                     <span class="direction">REVERSE</span>
                     <span v-if="showHid" class="dataset-hid">{{ params.value.reverse.hid }}: </span>
-                    <span class="dataset-name">{{ params.value.reverse.name }}</span>
+                    <span class="dataset-name" data-description="reverse dataset name">{{
+                        params.value.reverse.name
+                    }}</span>
                 </span>
             </div>
         </div>

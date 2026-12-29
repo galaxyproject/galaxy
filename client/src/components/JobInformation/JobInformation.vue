@@ -13,7 +13,6 @@ import { stateIsTerminal } from "@/utils/utils";
 
 import type { JobMessage } from "../../api/jobs";
 
-import DecodedId from "../DecodedId.vue";
 import CodeRow from "./CodeRow.vue";
 import JobIdChip from "./JobIdChip.vue";
 import GAlert from "@/components/BaseComponents/GAlert.vue";
@@ -228,9 +227,6 @@ function onJobInfoLeave(el: Element, done: () => void) {
         :header-icon="faInfoCircle"
         title="Job Execution Details"
         :collapsible="props.collapsible">
-        <template v-slot:header-indicators>
-            <JobIdChip v-if="job" :id="job.id" />
-        </template>
         <template v-slot:custom-content>
             <GCard :primary-actions="primaryActions">
                 <template v-slot:description>
@@ -239,7 +235,7 @@ function onJobInfoLeave(el: Element, done: () => void) {
                         @enter="onJobInfoEnter"
                         @after-enter="onJobInfoAfterEnter"
                         @leave="onJobInfoLeave">
-                        <GAlert v-if="error" variant="danger">{{ errorMessageAsString(error) }}</GAlert>
+                        <GAlert v-if="error && !job" variant="danger">{{ errorMessageAsString(error) }}</GAlert>
                         <div
                             v-else-if="!job"
                             key="skeleton"
@@ -293,7 +289,7 @@ function onJobInfoLeave(el: Element, done: () => void) {
                                     <tr v-if="job.job_messages && job.job_messages.length > 0" id="job-messages">
                                         <td>Job Messages</td>
                                         <td>
-                                            <ul v-if="Array.isArray(job.job_messages)" class="pl-2 mb-0">
+                                            <div v-if="Array.isArray(job.job_messages)" class="pl-2">
                                                 <div
                                                     v-for="(message, m) in filterMetadata(job.job_messages)"
                                                     :key="m"
@@ -301,20 +297,22 @@ function onJobInfoLeave(el: Element, done: () => void) {
                                                     <div v-if="job.job_messages.length > 1">
                                                         <u>Job Message {{ m + 1 }}:</u>
                                                     </div>
-                                                    <li v-for="(value, name, i) in message" :key="i">
-                                                        <span
-                                                            v-if="metadataDetail[name]"
-                                                            v-g-tooltip.html
-                                                            class="tooltipJobInfo"
-                                                            :title="metadataDetail[name]">
-                                                            <strong>{{ name }}:</strong>
-                                                        </span>
-                                                        <strong v-else>{{ name }}:</strong>
-                                                        {{ value }}
-                                                    </li>
+                                                    <ul class="pl-0 mb-0">
+                                                        <li v-for="(value, name, i) in message" :key="i">
+                                                            <span
+                                                                v-if="metadataDetail[name]"
+                                                                v-g-tooltip.html
+                                                                class="tooltipJobInfo"
+                                                                :title="metadataDetail[name]">
+                                                                <strong>{{ name }}:</strong>
+                                                            </span>
+                                                            <strong v-else>{{ name }}:</strong>
+                                                            {{ value }}
+                                                        </li>
+                                                    </ul>
                                                     <hr v-if="m + 1 < job.job_messages.length" />
                                                 </div>
-                                            </ul>
+                                            </div>
                                             <div v-else>
                                                 {{ job.job_messages }}
                                             </div>
@@ -323,10 +321,16 @@ function onJobInfoLeave(el: Element, done: () => void) {
 
                                     <slot name="extra-table-rows" />
 
+                                    <tr v-if="job && job.id">
+                                        <td>Job API ID</td>
+                                        <td id="encoded-job-id">
+                                            <JobIdChip :id="job.id" />
+                                        </td>
+                                    </tr>
                                     <tr v-if="job.copied_from_job_id">
                                         <td>Copied from Job API ID</td>
                                         <td id="encoded-copied-from-job-id">
-                                            {{ job.copied_from_job_id }} <DecodedId :id="job.copied_from_job_id" />
+                                            <JobIdChip :id="job.copied_from_job_id" label="Source Job API ID" />
                                         </td>
                                     </tr>
                                     <tr v-if="fetchedInvocationId">
@@ -398,7 +402,7 @@ function onJobInfoLeave(el: Element, done: () => void) {
     :deep(tr) {
         td {
             padding: 0.25rem 0.5rem;
-            vertical-align: top;
+            vertical-align: baseline;
             border-bottom: none;
         }
 

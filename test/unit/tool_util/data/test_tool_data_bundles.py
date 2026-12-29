@@ -180,6 +180,22 @@ def test_write_bundle(tdt_manager, tmp_path):
     assert "output_name" in bundle_index
 
 
+def test_write_bundle_without_extra_files(tdt_manager, tmp_path):
+    # Data managers that only record values (e.g. lineage names) write no
+    # extra files, so Galaxy never creates the output's extra files directory.
+    out_data, process_description = prepare_typical_output_and_description(tmp_path)
+    extra = tmp_path / "extra"
+    extra.rmdir()
+    tdt_manager.write_bundle(
+        out_data,
+        process_description,
+        repo_info=None,
+    )
+    with open(extra / BUNDLE_INDEX_FILE_NAME) as f:
+        bundle_index = json.load(f)
+    assert bundle_index["data_tables"]["testalpha"][0]["value"] == "newvalue"
+
+
 def test_import_bundle(tdt_manager, tmp_path):
     out_data, process_description = prepare_typical_output_and_description(tmp_path)
     tdt_manager.write_bundle(

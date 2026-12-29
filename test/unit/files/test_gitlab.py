@@ -573,3 +573,23 @@ def test_a_window_wider_than_a_gitlab_page_is_served_in_one_request(large_fake_f
     assert total == 250
     assert len(entries) == len({e.path for e in entries}) == 150, "pages must not repeat entries"
     assert [e.name for e in entries][:2] == ["group/repo100", "group/repo101"]
+
+
+@pytest.mark.parametrize("name,expected", [("README.md", True), ("missing.md", False)])
+def test_exists_finds_files_in_a_project(fake_fs, name, expected):
+    source = _gitlab_source()
+    assert source.exists(f"/group/repo1:-:/{name}", user_context=user_context_fixture()) is expected
+    assert fake_fs.closed == 1
+
+
+def test_a_failed_existence_check_is_not_a_missing_file(fake_fs):
+    fake_fs.exists_error = _response_error(500, "Internal Server Error")
+    with pytest.raises(MessageException, match="Problem checking file source path"):
+        _gitlab_source().exists("/group/repo1:-:/README.md", user_context=user_context_fixture())
+
+
+def test_an_existence_check_without_a_token_asks_for_one(fake_fs):
+    with pytest.raises(AuthenticationRequired, match="has no access token"):
+        _gitlab_source(_source_config(token=None)).exists(
+            "/group/repo1:-:/README.md", user_context=user_context_fixture()
+        )

@@ -736,6 +736,23 @@ class TestToolsApi(ApiTestCase, TestsTools):
                 else:
                     assert entry.get("map_over_type") == "paired", entry
 
+    @skip_without_tool("multi_data_param")
+    def test_build_multiple_data_options_offer_a_sample_sheet_like_a_list(self):
+        with self.dataset_populator.test_history() as history_id:
+            list_hdca = self._create_hdca(history_id, "list")
+            sheet_id = self._build_sample_sheet(
+                history_id, [{"name": "replicate", "type": "int", "optional": False}], {"s0": [1], "s1": [2]}
+            )
+            self.dataset_populator.wait_for_history(history_id, assert_ok=True)
+
+            f1 = self._build_tool_param("multi_data_param", history_id)
+
+            # Offered directly, as a list is, rather than as a collection to map over.
+            entries = {entry["id"]: entry for entry in f1["options"]["hdca"]}
+            for hdca_id in (list_hdca["id"], sheet_id):
+                assert hdca_id in entries, f1["options"]["hdca"]
+                assert "map_over_type" not in entries[hdca_id], entries[hdca_id]
+
     @skip_without_tool("collection_paired_test")
     def test_build_collection_options_pagination_preserves_interleaved_order(self):
         """Pagination must return contiguous slices of the same merged
@@ -4178,6 +4195,20 @@ class TestToolsApi(ApiTestCase, TestsTools):
             assert output1_content.strip() == "123\n456\nTestData123\nTestData123\nTestData123"
             assert output2_content.strip() == "123\n456"
 
+    @skip_without_tool("multi_data_param")
+    def test_reduce_sample_sheet_on_multi_data(self):
+        with self.dataset_populator.test_history() as history_id:
+            sheet_id = self._build_sample_sheet(
+                history_id, [{"name": "replicate", "type": "int", "optional": False}], {"s0": [1], "s1": [2]}
+            )
+            inputs = {"f1": {"src": "hdca", "id": sheet_id}, "f2": {"src": "hdca", "id": sheet_id}}
+            create = self._run("multi_data_param", history_id, inputs, assert_ok=True)
+            assert len(create["jobs"]) == 1, create["jobs"]
+            output1_content = self.dataset_populator.get_history_dataset_content(
+                history_id, dataset=create["outputs"][0]
+            )
+            assert output1_content.count("1\t2\t3") == 2, output1_content
+
     def _check_simple_reduce_job(self, history_id, inputs):
         create = self._run("multi_data_param", history_id, inputs, assert_ok=True)
         outputs = create["outputs"]
@@ -4304,6 +4335,56 @@ class TestToolsApi(ApiTestCase, TestsTools):
             history_id, dataset=run_response["outputs"][0], assert_ok=False
         )
         assert "whose directory contents cannot be listed" in output["misc_info"]
+
+    @skip_without_tool("cat1")
+    @pytest.mark.parametrize("ext", ["txt", "bam"])
+    def test_failed_deferred_dataset_fails_job(self, history_id, test_http_server, ext):
+        url = test_http_server.get_url(remote_url="https://usegalaxy.org/bla123", status=503)
+        deferred_hda = self.dataset_populator.create_deferred_hda(history_id, url, ext=ext)
+        run_response = self._run_cat1(history_id, {"input1": dataset_to_param(deferred_hda)}).json()
+        self._assert_job_failed_to_materialize_input(history_id, run_response, "503 Server Error")
+
+    @skip_without_tool("collection_paired_test")
+    def test_failed_deferred_collection_element_fails_job(self, history_id):
+        content = base64.b64encode(b"some content").decode()
+        elements = [
+            {"name": "forward", "src": "url", "url": f"base64://{content}", "deferred": True, "ext": "txt"},
+            {
+                "name": "reverse",
+                "src": "url",
+                "url": f"base64://{content}",
+                "hashes": [{"hash_function": "SHA-1", "hash_value": "invalidhash"}],
+                "info": "info of the deferred dataset",
+                "deferred": True,
+                "ext": "txt",
+            },
+        ]
+        targets = [
+            {
+                "destination": {"type": "hdca"},
+                "elements": elements,
+                "collection_type": "paired",
+                "name": "pair with an element that cannot be materialized",
+            }
+        ]
+        fetch_response = self.dataset_populator.fetch(
+            {"history_id": history_id, "targets": json.dumps(targets)}, wait=True
+        )
+        hdca = self.dataset_collection_populator.wait_for_fetched_collection(fetch_response)
+        inputs = {"f1": {"src": "hdca", "id": hdca["id"]}}
+        run_response = self._run("collection_paired_test", history_id, inputs).json()
+        self._assert_job_failed_to_materialize_input(history_id, run_response, "invalidhash")
+
+    def _assert_job_failed_to_materialize_input(self, history_id: str, run_response: dict[str, Any], reason: str):
+        job_id = run_response["jobs"][0]["id"]
+        self.dataset_populator.wait_for_job(job_id, assert_ok=False)
+        assert self.dataset_populator.get_job_details(job_id).json()["state"] == "error"
+        output = self.dataset_populator.get_history_dataset_details(
+            history_id, dataset=run_response["outputs"][0], assert_ok=False
+        )
+        assert output["state"] == "error"
+        assert "Failed to materialize deferred dataset with exception" in output["misc_info"]
+        assert reason in output["misc_info"]
 
     @skip_without_tool("pileup")
     def test_metadata_validator_on_deferred_input(self, history_id):

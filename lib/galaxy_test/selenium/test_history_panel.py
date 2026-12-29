@@ -1,3 +1,4 @@
+from galaxy.selenium.keys import Key
 from galaxy.selenium.navigates_galaxy import edit_details
 from .framework import (
     managed_history,
@@ -457,6 +458,69 @@ class TestHistoryPanel(SeleniumTestCase, UsesUploadActivity):
         self.home()
         self.history_panel_wait_for_hid_ok(count)
         return history_id
+
+    @selenium_test
+    @managed_history
+    def test_items_respond_to_the_keyboard(self):
+        self._show_history_of_datasets(3)
+
+        item = self.history_panel_item_component(hid=3)
+        self.press(Key.ENTER, element=item.wait_for_visible())
+        item.details_expanded.wait_for_present()
+        self.press(Key.SPACE)
+        item.details.wait_for_absent_or_hidden()
+
+        self.press(Key.ARROW_DOWN)
+        assert self.active_element().get_attribute("data-hid") == "2"
+        self.press(Key.ARROW_DOWN, modifiers=[Key.SHIFT])
+        assert self.active_element().get_attribute("data-hid") == "1"
+        self._assert_selected_hids(["2", "1"])
+        self.screenshot("history_panel_items_selected_with_keyboard")
+
+        # Enter on a button inside an item is the button's, and must not also expand the item.
+        self.press(Key.ENTER, element=item.select_button.wait_for_visible())
+        self._assert_selected_hids(["3", "2", "1"])
+        item.details.assert_absent_or_hidden()
+
+        self.press(Key.ENTER, element=item.wait_for_visible())
+        item.details_expanded.wait_for_present()
+        self.components.history_panel._.assert_no_axe_violations_with_impact_of_at_least(HISTORY_PANEL_AXE_IMPACT_LEVEL)
+
+    @selenium_test
+    @managed_history
+    def test_shift_click_selects_a_range(self):
+        self._show_history_of_datasets(4)
+
+        self.history_panel_item_component(hid=4).title.wait_for_and_click()
+        self.shift_click(self.history_panel_item_component(hid=2).title.wait_for_visible())
+        # The range starts after the item clicked first.
+        self._assert_selected_hids(["3", "2"])
+
+    @selenium_test
+    @managed_history
+    def test_delete_collection_with_its_elements(self):
+        history_id = self.current_history_id()
+        self.dataset_collection_populator.create_list_in_history(history_id, wait=True)
+        self.home()
+        collection = self.dataset_populator.get_history_collection_details(history_id)
+        item = self.history_panel_item_component(hid=collection["hid"])
+        item.delete_button.wait_for_and_click()
+        self.screenshot("history_panel_delete_collection_menu")
+        item.delete_with_elements_option.wait_for_and_click()
+        self.history_panel_wait_for_hid_hidden(collection["hid"])
+
+        element_ids = {element["object"]["id"] for element in collection["elements"]}
+
+        def elements_deleted():
+            contents = self.dataset_populator.get_history_contents(history_id, data={"v": "dev", "keys": "id,deleted"})
+            return element_ids <= {content["id"] for content in contents if content["deleted"]}
+
+        self._wait_on(elements_deleted, "the collection's elements to be deleted")
+
+    @retry_assertion_during_transitions
+    def _assert_selected_hids(self, expected):
+        selected = self.components.history_panel.multi_operations.selected_items.all()
+        assert [item.get_attribute("data-hid") for item in selected] == expected
 
     def _select_two_of_three_datasets(self):
         history_id = self.current_history_id()

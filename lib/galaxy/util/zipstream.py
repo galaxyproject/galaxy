@@ -1,6 +1,9 @@
 import os
 import zlib
-from collections.abc import Iterator
+from collections.abc import (
+    Iterable,
+    Iterator,
+)
 from urllib.parse import quote
 
 import zipstream
@@ -25,12 +28,17 @@ class ZipstreamWrapper:
         self.files: list[str] = []
         self.directories: set[str] = set()
         self.size = 0
+        self._deferred: list[Iterable[tuple[str, str]]] = []
 
     def response(self) -> Iterator[bytes]:
         if self.upstream_mod_zip:
             dir_lines = [f"0 0 @directory {directory}" for directory in self.directories]
             yield "\n".join(dir_lines + self.files).encode()
         else:
+            for paths in self._deferred:
+                for path, archive_name in paths:
+                    self.add_path(path, archive_name)
+                    yield from self.archive.flush()
             yield from iter(self.archive)
 
     def get_headers(self) -> dict[str, str]:
@@ -62,6 +70,20 @@ class ZipstreamWrapper:
         else:
             self.size += size
             self.archive.write(path, archive_name)
+
+    def write_deferred(self, paths: Iterable[tuple[str, str]]) -> None:
+        """Add ``(path, archive_name)`` pairs while the response streams.
+
+        Listing a large directory tree (and stat-ing every file) can take longer
+        than a proxy waits for the first byte. Files added here are only listed
+        as the zip is produced, so data flows from the start. mod_zip needs the
+        whole manifest up front, so they are added right away in that case.
+        """
+        if self.upstream_mod_zip:
+            for path, archive_name in paths:
+                self.add_path(path, archive_name)
+        else:
+            self._deferred.append(paths)
 
     def write(self, path: str, archive_name: str | None = None) -> None:
         if os.path.isdir(path):
