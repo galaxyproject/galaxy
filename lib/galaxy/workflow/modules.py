@@ -2669,9 +2669,11 @@ class ToolModule(WorkflowModule):
             param_combinations.append(execution_state.inputs)
 
         complete = False
-        # A step resumed after a capped scheduling iteration skips the jobs it already created.
+        # A step skips the jobs it already created. It has some when it resumes after a capped
+        # scheduling iteration. It also has some, and is still new, when an earlier scheduling
+        # attempt failed after committing the jobs but before committing the step as scheduled.
         recorded_job_indexes: set[int] = set()
-        if collection_info and not invocation_step.is_new:
+        if collection_info:
             implicit_collection_jobs = invocation_step.implicit_collection_jobs
             if implicit_collection_jobs is not None:
                 recorded_job_indexes = implicit_collection_jobs.recorded_order_indexes()

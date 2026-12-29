@@ -2,11 +2,14 @@
 
 import time
 from json import dumps
+from unittest.mock import patch
 
 from galaxy.model import (
     HistoryDatasetCollectionAssociation,
     WorkflowInvocation,
+    WorkflowInvocationStep,
 )
+from galaxy.workflow.modules import ToolModule
 from galaxy_test.base.populators import (
     DatasetCollectionPopulator,
     DatasetPopulator,
@@ -317,3 +320,73 @@ steps:
         (step,) = (step for step in invocation.steps if step.workflow_step.label == "cat")
         (hdca,) = {output.dataset_collection for output in step.output_dataset_collections}
         return hdca
+
+
+class TestFailedSchedulingAttempt(integration_util.IntegrationTestCase):
+    dataset_populator: DatasetPopulator
+    framework_tool_and_types = True
+
+    def setUp(self):
+        super().setUp()
+        self.dataset_populator = DatasetPopulator(self.galaxy_interactor)
+        self.workflow_populator = WorkflowPopulator(self.galaxy_interactor)
+        self.dataset_collection_populator = DatasetCollectionPopulator(self.galaxy_interactor)
+
+    def test_cached_mapped_step_scheduled_once_per_element(self):
+        # A scheduling attempt that fails in the database is rolled back and repeated. The jobs
+        # of the step scheduled just before the failure are committed by then, but the step is
+        # still new. With the job cache on, each repeated attempt created those jobs again.
+        workflow_id = self.workflow_populator.upload_yaml_workflow("""
+class: GalaxyWorkflow
+inputs:
+  input_collection:
+    type: collection
+    collection_type: list
+steps:
+  cat:
+    tool_id: cat1
+    in:
+      input1: input_collection
+  downstream:
+    tool_id: cat1
+    in:
+      input1: cat/out_file1
+""")
+        with self.dataset_populator.test_history() as history_id:
+            hdca = self.dataset_collection_populator.create_list_in_history(
+                history_id, contents=["a\n", "b\n", "c\n"], wait=True
+            ).json()["output_collections"][0]
+            self.dataset_populator.wait_for_history(history_id, assert_ok=True)
+            inputs = {"0": {"src": "hdca", "id": hdca["id"]}}
+            # Fill the job cache, so that every element of the next run is a cache hit.
+            self.workflow_populator.invoke_workflow_and_wait(workflow_id, history_id=history_id, inputs=inputs)
+            self.dataset_populator.wait_for_history(history_id, assert_ok=True)
+
+            failing_attempts = 2
+            execute = ToolModule.execute
+
+            def fail_before_downstream_step(module, trans, progress, invocation_step, **kwargs):
+                nonlocal failing_attempts
+                if failing_attempts and invocation_step.workflow_step.label == "downstream":
+                    failing_attempts -= 1
+                    # A row the database rejects, standing in for a statement timeout or a deadlock.
+                    # The failed flush leaves the session unusable, so the invocation cannot be
+                    # marked as failed either and the scheduler tries it again.
+                    trans.sa_session.add(WorkflowInvocationStep())
+                    trans.sa_session.flush()
+                return execute(module, trans, progress, invocation_step, **kwargs)
+
+            with patch.object(ToolModule, "execute", fail_before_downstream_step):
+                invocation_id = self.workflow_populator.invoke_workflow_and_wait(
+                    workflow_id, history_id=history_id, inputs=inputs, request={"use_cached_job": True}
+                ).json()["id"]
+                self.dataset_populator.wait_for_history(history_id, assert_ok=True)
+            assert failing_attempts == 0
+
+            invocation = self.workflow_populator.get_invocation(invocation_id, step_details=True)
+            (step,) = (step for step in invocation["steps"] if step["workflow_step_label"] == "cat")
+            assert len(step["jobs"]) == 3, step["jobs"]
+            # Without cache hits the already populated output elements would hide the problem.
+            for job in step["jobs"]:
+                job_details = self.dataset_populator.get_job_details(job["id"], full=True).json()
+                assert job_details["copied_from_job_id"] is not None, job_details
