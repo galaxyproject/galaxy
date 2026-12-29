@@ -162,6 +162,22 @@ class TestUploadActivity(SeleniumTestCase, UsesHistoryItemAssertions):
 
     @selenium_test
     @managed_history
+    def test_paste_links_toggle_all_deferred(self):
+        """The Deferred checkbox in the table header defers every staged link"""
+        uploader = self.upload_context("paste-links")
+        urls = [self.dataset_populator.base64_url_for_string(content) for content in ("a", "b")]
+        uploader.stage_paste_links([(url, None) for url in urls])
+        uploader.toggle_all_option("deferred")
+        for index in (0, 1):
+            assert uploader.is_row_option_checked(index, "deferred"), f"row {index + 1} is not deferred"
+        self.upload_screenshot_when_startable("upload_activity_paste_links_all_deferred")
+        uploader.start()
+        for hid in (1, 2):
+            self.history_panel_wait_for_hid_deferred(hid)
+        assert [hda["state"] for hda in self.history_contents()] == ["deferred", "deferred"]
+
+    @selenium_test
+    @managed_history
     def test_composite_file_upload(self):
         """Upload a composite datatype by filling slots with mixed source modes."""
         slot_url = self.dataset_populator.base64_url_for_string("a")
