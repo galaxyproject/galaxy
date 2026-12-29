@@ -40,7 +40,7 @@ describe("TextSummary", () => {
                 .at(0);
 
         expect(link("new").attributes()).toMatchObject({ target: "_blank", rel: "noopener noreferrer" });
-        expect(link("named").attributes()).toMatchObject({ target: "docs", rel: "nofollow noopener noreferrer" });
+        expect(link("named").attributes()).toMatchObject({ target: "docs", rel: "noopener noreferrer" });
         expect(link("self").attributes("target")).toBe("_self");
         expect(link("self").attributes("rel")).toBeUndefined();
         expect(link("plain").attributes("target")).toBeUndefined();
@@ -53,5 +53,58 @@ describe("TextSummary", () => {
 
         expect(paragraph.text()).toBe("Mapped");
         expect(paragraph.attributes()).toEqual({});
+    });
+
+    it("keeps text formatting, lists and links of an HTML description", () => {
+        const description =
+            "<h3>Mapping</h3><p>Maps <b>paired</b> and <em>single</em> reads</p>" +
+            '<ul><li>trims</li><li>maps</li></ul><a href="https://example.org/docs" title="Manual">manual</a>';
+        const paragraph = mountSummary({ description, isHtml: true }).find(".html-paragraph");
+
+        expect(paragraph.find("h3").text()).toBe("Mapping");
+        expect(paragraph.find("b").text()).toBe("paired");
+        expect(paragraph.find("em").text()).toBe("single");
+        expect(paragraph.findAll("ul li").wrappers.map((item) => item.text())).toEqual(["trims", "maps"]);
+        expect(paragraph.find("a").attributes()).toEqual({ href: "https://example.org/docs", title: "Manual" });
+    });
+
+    it("drops images, media, forms and frames from an HTML description and keeps their text", () => {
+        const description =
+            'Reads <img src="https://example.org/pixel.png" alt="pixel">' +
+            '<video src="https://example.org/clip.mp4" autoplay>clip</video>' +
+            '<audio src="https://example.org/clip.mp3"></audio>' +
+            '<svg><circle r="1"></circle></svg><math><mi>x</mi></math>' +
+            '<iframe src="https://example.org"></iframe>' +
+            '<form action="/"><input name="q"><button>go</button></form>' +
+            "<details><summary>more</summary>hidden</details> mapped";
+        const paragraph = mountSummary({ description, isHtml: true }).find(".html-paragraph");
+
+        expect(paragraph.element.children.length).toBe(0);
+        expect(paragraph.text()).toBe("Reads gomorehidden mapped");
+    });
+
+    it("drops data, aria and layout attributes from an HTML description", () => {
+        const description =
+            '<p data-toggle="modal" aria-hidden="true" align="center" width="900" name="location" lang="en">Mapped</p>';
+        const paragraph = mountSummary({ description, isHtml: true }).find(".html-paragraph p");
+
+        expect(paragraph.text()).toBe("Mapped");
+        expect(paragraph.attributes()).toEqual({});
+    });
+
+    it.each([
+        "javascript:alert(1)",
+        "JaVaScRiPt:alert(1)",
+        "&#106;avascript:alert(1)",
+        " javascript:alert(1)",
+        "java\tscript:alert(1)",
+        "data:text/html,<script>alert(1)</script>",
+        "vbscript:msgbox(1)",
+    ])("drops the link address %s", (href) => {
+        const description = `<a href="${href}">link</a>`;
+        const link = mountSummary({ description, isHtml: true }).find(".html-paragraph a");
+
+        expect(link.text()).toBe("link");
+        expect(link.attributes("href")).toBeUndefined();
     });
 });

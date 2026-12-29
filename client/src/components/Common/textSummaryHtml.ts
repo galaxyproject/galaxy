@@ -2,7 +2,6 @@ import purify from "dompurify";
 
 type Purifier = ReturnType<typeof purify>;
 
-const REQUIRED_REL = ["noopener", "noreferrer"];
 // These navigate a window that already exists, so there is no new opener to cut off.
 const SAME_WINDOW_TARGETS = ["_self", "_top", "_parent"];
 
@@ -16,14 +15,23 @@ function getSummaryPurifier(): Purifier {
         summaryPurifier.addHook("afterSanitizeAttributes", (node) => {
             const target = node.getAttribute?.("target")?.toLowerCase();
             if (target && !SAME_WINDOW_TARGETS.includes(target)) {
-                const rel = new Set((node.getAttribute("rel") || "").split(/\s+/).filter(Boolean));
-                REQUIRED_REL.forEach((value) => rel.add(value));
-                node.setAttribute("rel", Array.from(rel).join(" "));
+                node.setAttribute("rel", "noopener noreferrer");
             }
         });
     }
     return summaryPurifier;
 }
+
+// A summary is text inside a card or a header: it keeps formatting and links.
+// Everything else is removed, and the text inside a removed tag stays.
+const SUMMARY_TAGS = [
+    ...["a", "abbr", "acronym", "b", "big", "cite", "code", "del", "dfn", "em", "font", "i", "ins", "kbd", "q", "s"],
+    ...["samp", "small", "span", "strike", "strong", "sub", "sup", "tt", "u", "var"],
+    ...["blockquote", "br", "center", "div", "h1", "h2", "h3", "h4", "h5", "h6", "hr", "p", "pre"],
+    ...["dd", "dl", "dt", "li", "ol", "ul"],
+    ...["caption", "table", "tbody", "td", "tfoot", "th", "thead", "tr"],
+];
+const SUMMARY_ATTRIBUTES = ["href", "title", "target"];
 
 /**
  * Clean the HTML of a summarized description. Links keep their `target`, and
@@ -31,10 +39,9 @@ function getSummaryPurifier(): Purifier {
  */
 export function sanitizeSummaryHtml(html: string): string {
     return getSummaryPurifier().sanitize(html, {
-        USE_PROFILES: { html: true },
-        FORBID_TAGS: ["style", "form", "input", "button", "textarea", "select"],
-        // A summary is inline text: it keeps its formatting tags and leaves layout to the page.
-        FORBID_ATTR: ["style", "class", "id"],
-        ADD_ATTR: ["target"],
+        ALLOWED_TAGS: SUMMARY_TAGS,
+        ALLOWED_ATTR: SUMMARY_ATTRIBUTES,
+        ALLOW_DATA_ATTR: false,
+        ALLOW_ARIA_ATTR: false,
     });
 }
