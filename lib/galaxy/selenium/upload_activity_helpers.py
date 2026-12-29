@@ -79,6 +79,7 @@ class UploadMetadata(TypedDict, total=False):
     deferred: bool
     space_to_tab: bool
     to_posix_lines: bool
+    auto_decompress: bool
 
 
 class UploadItem:
@@ -113,6 +114,10 @@ class UploadItem:
         """Only offered in advanced mode."""
         return self._set_option("to-posix-lines", to_posix_lines)
 
+    def set_auto_decompress(self, auto_decompress: bool) -> "UploadItem":
+        """Only offered in advanced mode."""
+        return self._set_option("auto-decompress", auto_decompress)
+
     def _set_option(self, option: UploadRowOption, checked: bool) -> "UploadItem":
         """Set one of the row's option checkboxes; an option the upload method doesn't offer times out."""
         if checked != self.is_option_checked(option):
@@ -139,6 +144,8 @@ class UploadItem:
             self.set_space_to_tab(metadata["space_to_tab"])
         if "to_posix_lines" in metadata:
             self.set_to_posix_lines(metadata["to_posix_lines"])
+        if "auto_decompress" in metadata:
+            self.set_auto_decompress(metadata["auto_decompress"])
         return self
 
     def set_content(self, content: str) -> "UploadItem":
