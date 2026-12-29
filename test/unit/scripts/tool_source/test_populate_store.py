@@ -34,6 +34,7 @@ from galaxy.tool_util.unittest_utils.tool_patches import (
     security_patch,
     write_collection,
 )
+from galaxy.tools.evaluation import ToolErrorLog
 from galaxy.tools.source_store import (
     discover,
     populator,
@@ -971,6 +972,30 @@ class TestToolPatches:
         stored = store.get(after.entries["ptest_1"].source_hash)
         assert stored is not None and "echo -- 'ptest_1'" in stored.raw_source
         assert after.entries["ptest_2"] == before.entries["ptest_2"]
+
+    @pytest.mark.parametrize("partial", [False, True], ids=["full", "partial"])
+    def test_tool_whose_patch_file_became_unreadable_leaves_the_index(self, tmp_path, monkeypatch, partial):
+        cfg, collection = self._setup(tmp_path)
+        _populate_default(cfg, pattern="ptest_", incremental=True)
+        _, before = _load_default_index(cfg)
+        assert "ptest_1" in before.entries
+
+        broken = {**_command_patch("echo -- ptest_1"), "ops": [{"future_op": {"path": "command"}}]}
+        write_collection(collection, {"_local/ptest_1/1.0.yml": broken})
+        cfg = self._config(tmp_path)
+        tool_errors = ToolErrorLog()
+        monkeypatch.setattr(populator, "global_tool_errors", tool_errors)
+        path = before.entries["ptest_1"].source_path
+        scan = {"paths": [path]} if partial else {"pattern": "ptest_"}
+        result = _populate_default(cfg, incremental=True, **scan)
+
+        assert result["errors"] == 1
+        _, after = _load_default_index(cfg)
+        assert "ptest_1" not in after.entries and "ptest_1" not in after.entries_by_version
+        assert after.entries["ptest_2"] == before.entries["ptest_2"]
+        (error,) = tool_errors.error_stack
+        assert error["file"] == path
+        assert "_local/ptest_1/1.0 is not loaded: Galaxy can't read" in error["error"]
 
     def test_freshness_token_follows_collections_and_policy(self, tmp_path):
         cfg, collection = self._setup(tmp_path)

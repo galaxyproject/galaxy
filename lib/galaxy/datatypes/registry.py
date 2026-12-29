@@ -6,7 +6,10 @@ import importlib.util
 import logging
 import os
 import pkgutil
-from collections.abc import Iterable
+from collections.abc import (
+    Callable,
+    Iterable,
+)
 from functools import cached_property
 from string import Template
 from typing import (
@@ -755,6 +758,14 @@ class Registry:
     def _register_converter_tool(self, converter: "AbstractTool", source_datatype: str, target_datatype: str) -> None:
         self.converter_tools.add(converter)
         self.datatype_converters.setdefault(source_datatype, {})[target_datatype] = converter
+
+    def remove_converters(self, matches: Callable[["AbstractTool"], bool]) -> None:
+        """Forget the loaded converters that ``matches`` selects, so that no dataset is converted with them."""
+        self.converter_tools = {tool for tool in self.converter_tools if not matches(tool)}
+        for source_datatype, targets in list(self.datatype_converters.items()):
+            self.datatype_converters[source_datatype] = {t: tool for t, tool in targets.items() if not matches(tool)}
+        # Lookups made before still hold them.
+        self._converters_by_datatype.clear()
 
     def load_display_applications(self, app):
         """

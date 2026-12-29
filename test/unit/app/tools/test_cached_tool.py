@@ -8,6 +8,7 @@ from datetime import (
     timedelta,
     UTC,
 )
+from types import SimpleNamespace
 from typing import (
     Any,
     cast,
@@ -27,10 +28,12 @@ from galaxy.model.tool_shed_install import (
     ToolShedRepository,
 )
 from galaxy.tool_shed.cache import ToolShedRepositoryCache
+from galaxy.tool_util.fetcher import ToolLocationFetcher
 from galaxy.tool_util.patches import (
     load_tool_patch_database,
     PatchState,
     ToolPatchInfo,
+    UnreadableToolPatchError,
 )
 from galaxy.tool_util.toolbox.base import NullToolTagManager
 from galaxy.tool_util.toolbox.lineages.factory import CachedLineageMap
@@ -38,7 +41,10 @@ from galaxy.tool_util.toolbox.panel import (
     ToolPanelElements,
     ToolSection,
 )
-from galaxy.tool_util.unittest_utils.tool_patches import write_collection
+from galaxy.tool_util.unittest_utils.tool_patches import (
+    security_patch,
+    write_collection,
+)
 from galaxy.tools.cached_toolbox import (
     CachedTool,
     CachedToolBox,
@@ -1720,3 +1726,86 @@ def test_cached_toolbox_warns_once_about_stored_exposed_tools(tmp_path, monkeypa
             ' patches/_local/exposed_tool/1.0.yml fails "The text reaches the shell unquoted."'
         )
     ]
+
+
+def _refusing_box(tmp_path, monkeypatch):
+    """A box that indexed two versions of a local tool and another tool, before the newest one's patch file broke."""
+    monkeypatch.setattr(populator, "_ensure_datatypes_registry", lambda config: None)
+    tools_dir = tmp_path / "tools"
+    tools_dir.mkdir()
+    for name, tool_id, version in (("old", "probe", "1.0"), ("new", "probe", "2.0"), ("other", "other", "1.0")):
+        (tools_dir / f"{name}.xml").write_text(
+            f'<tool id="{tool_id}" name="{tool_id}" version="{version}"><command>echo {name}</command></tool>'
+        )
+    conf = tmp_path / "tool_conf.xml"
+    files = "".join(f'<tool file="{name}.xml"/>' for name in ("old", "new", "other"))
+    conf.write_text(f'<toolbox tool_path="{tools_dir}">{files}</toolbox>')
+    paths = [str(tools_dir / f"{name}.xml") for name in ("old", "new", "other")]
+    populator.populate_store_inline(populate_config(tmp_path, conf), paths=paths)
+
+    op = {"future_op": {"path": "command"}}
+    broken = write_collection(
+        tmp_path / "broken", {"_local/probe/2.0.yml": security_patch([op], "unusual_inputs", "Jobs run differently.")}
+    )
+    config = populate_config(tmp_path, conf)
+    config.tool_patch_paths = [str(broken)]
+    box = _registry_box()
+    box._refused_paths = set()
+    box._tools_parsed_from_file = 0
+    box.tool_location_fetcher = ToolLocationFetcher()
+    box._index_source_paths_cache = None
+    monkeypatch.setattr(config, "is_admin_user", lambda user: False, raising=False)
+    config.preserve_python_environment = "legacy_only"
+    config.use_cached_toolbox = True
+    config.galaxy_url_prefix = "/"
+    box.app.config = config
+    box.app.tool_patches = load_tool_patch_database([str(broken)])
+    box.app._toolbox_lock = threading.RLock()
+    box._store = _build_default_store(config)
+    box._tool_index = box._store.load_index()
+    for entry in list(box._tool_index.iter_entries()):
+        box._register_cached_entry(entry)
+    return box, tools_dir
+
+
+def test_refusing_a_tool_drops_its_stub_and_materialized_copies(tmp_path, monkeypatch):
+    box, tools_dir = _refusing_box(tmp_path, monkeypatch)
+    # Tools built from a stored source have no config file.
+    for tool_id, version in (("probe", "1.0"), ("probe", "2.0"), ("other", "1.0")):
+        box._tool_object_cache[(tool_id, version, "hash")] = SimpleNamespace(
+            id=tool_id, version=version, config_file=None
+        )
+    assert box._tools_by_id["probe"].version == "2.0"
+
+    # A reload of the tool indexes its file again first.
+    box.index_tool_files({str(tools_dir / "new.xml"): None})
+    with pytest.raises(UnreadableToolPatchError):
+        box.load_tool(str(tools_dir / "new.xml"))
+
+    assert set(box._cached_tools) == {("probe", "1.0"), ("other", "1.0")}
+    assert {key[:2] for key in box._tool_object_cache} == {("probe", "1.0"), ("other", "1.0")}
+    assert box._tools_by_id["probe"].version == "1.0"
+    assert set(box._tool_versions_by_id["probe"]) == {"1.0"}
+
+
+def test_new_toolbox_does_not_adopt_a_refused_data_manager(tmp_path, monkeypatch):
+    box, tools_dir = _refusing_box(tmp_path, monkeypatch)
+    old_tools = {"probe": box._tools_by_id["probe"], "other": box._tools_by_id["other"]}
+    # What a reload's populate leaves for the new toolbox.
+    box.index_tool_files({str(tools_dir / "new.xml"): None})
+
+    box.adopt_data_manager_tools(old_tools)
+
+    assert set(box.data_manager_tools) == {"other"}
+
+
+def test_loading_a_refused_tool_for_its_config_entry_does_not_index_it(tmp_path, monkeypatch):
+    box, tools_dir = _refusing_box(tmp_path, monkeypatch)
+    box.index_tool_files({str(tools_dir / "new.xml"): None})
+    eager = MagicMock()
+    monkeypatch.setattr("galaxy.tools.ToolBox.create_tool", eager)
+
+    assert box.load_tool_for_config(str(tools_dir / "new.xml"), guid=GUID) is eager.return_value
+
+    assert eager.call_args.kwargs["apply_patches"] is False
+    assert box._tool_index.get("probe", "2.0") is None and GUID not in box._tool_index.entries

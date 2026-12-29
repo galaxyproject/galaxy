@@ -299,11 +299,12 @@ class DatasetInstanceMaterializer:
             # we have checked that we don't need to regenerate metadata in the get_replacement_dataset call
             materialized_dataset_instance.metadata_deferred = False
             return materialized_dataset_instance
-        require_metadata_regeneration = (
+        # Without a file, setting metadata can raise and hide why the materialization failed.
+        require_metadata_regeneration = exception_materializing is None and (
             materialized_dataset_instance.has_metadata_files
             or materialized_dataset_instance.metadata_deferred
             # Directory metadata (e.g. the Zarr format) can only be read from the materialized files.
-            or (directory_datatype is not None and exception_materializing is None)
+            or directory_datatype is not None
         )
         if require_metadata_regeneration:
             materialized_dataset_instance.init_meta()

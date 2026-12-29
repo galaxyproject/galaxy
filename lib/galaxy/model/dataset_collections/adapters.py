@@ -1,7 +1,10 @@
 from collections import defaultdict
+from collections.abc import Sequence
 from typing import (
+    Optional,
     Self,
     TYPE_CHECKING,
+    TypeAlias,
 )
 
 from pydantic import ValidationError
@@ -23,6 +26,9 @@ if TYPE_CHECKING:
         DatasetCollectionElement,
         HistoryDatasetAssociation,
     )
+    from galaxy.tool_util_models.sample_sheet import SampleSheetColumnDefinitions
+
+    AdapterElement: TypeAlias = "DatasetCollectionElement | TransientCollectionAdapterDatasetInstanceElement"
 
 
 class CollectionAdapter:
@@ -47,7 +53,7 @@ class CollectionAdapter:
         raise NotImplementedError()
 
     @property
-    def elements(self):
+    def elements(self) -> "Sequence[AdapterElement]":
         raise NotImplementedError()
 
     def to_adapter_model(self):
@@ -71,6 +77,38 @@ class CollectionAdapter:
     @property
     def collection_type(self) -> str:
         raise NotImplementedError()
+
+    @property
+    def populated_optimized(self) -> bool:
+        # The adapted datasets are known up front, there are no elements left to discover.
+        return True
+
+    def unpopulated_collection_ids(self) -> list[int]:
+        return []
+
+    @property
+    def column_definitions(self) -> Optional["SampleSheetColumnDefinitions"]:
+        return None
+
+    @property
+    def element_count(self) -> int:
+        return len(self.elements)
+
+    @property
+    def first_dataset_element(self) -> Optional["AdapterElement"]:
+        return next(iter(self.elements), None)
+
+    def __getitem__(self, key: int | str) -> "AdapterElement":
+        # Same lookup and error message as DatasetCollection.__getitem__
+        if isinstance(key, int):
+            try:
+                return self.elements[key]
+            except IndexError:
+                raise KeyError(f"Dataset collection has no element_index with key {key}.") from None
+        for element in self.elements:
+            if element.element_identifier == key:
+                return element
+        raise KeyError(f"Dataset collection has no element_identifier with key {key}.")
 
 
 class DCECollectionAdapter(CollectionAdapter):
@@ -115,6 +153,30 @@ class DCECollectionAdapter(CollectionAdapter):
             return self._dce.child_collection.elements
         else:
             return [self._dce]
+
+    @property
+    def populated_optimized(self) -> bool:
+        if self._dce.child_collection:
+            populated: bool = self._dce.child_collection.populated_optimized
+            return populated
+        return super().populated_optimized
+
+    def unpopulated_collection_ids(self) -> list[int]:
+        if self._dce.child_collection:
+            return self._dce.child_collection.unpopulated_collection_ids()
+        return super().unpopulated_collection_ids()
+
+    @property
+    def column_definitions(self) -> Optional["SampleSheetColumnDefinitions"]:
+        if self._dce.child_collection:
+            return self._dce.child_collection.column_definitions
+        return super().column_definitions
+
+    @property
+    def first_dataset_element(self) -> Optional["AdapterElement"]:
+        if self._dce.child_collection:
+            return self._dce.child_collection.first_dataset_element
+        return super().first_dataset_element
 
     @property
     def adapting(self):

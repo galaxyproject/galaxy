@@ -839,15 +839,17 @@ class ToolBox(AbstractToolBox):
         # Deprecated method, TODO - eliminate calls to this in test/.
         return self._tools_by_id
 
-    def create_tool(self, config_file: StrPath, **kwds) -> "Tool":
+    def create_tool(self, config_file: StrPath, apply_patches: bool = True, **kwds) -> "Tool":
         # Pass guid to enable direct store lookup for shed tools
         guid = kwds.get("guid")
-        tool_source = self.get_expanded_tool_source(config_file, tool_id=guid)
+        tool_source = self.get_expanded_tool_source(config_file, tool_id=guid, apply_patches=apply_patches)
         return self._create_tool_from_source(tool_source, config_file=config_file, **kwds)
 
-    def get_expanded_tool_source(self, config_file: StrPath, tool_id: str | None = None) -> ToolSource:
+    def get_expanded_tool_source(
+        self, config_file: StrPath, tool_id: str | None = None, apply_patches: bool = True
+    ) -> ToolSource:
         # Try to load from tool source store first (pre-parsed, macro-expanded)
-        tool_source = self._get_tool_source_from_store(config_file, tool_id=tool_id)
+        tool_source = self._get_tool_source_from_store(config_file, tool_id=tool_id) if apply_patches else None
         if tool_source is not None:
             self._tools_loaded_from_store += 1
             return tool_source
@@ -860,6 +862,8 @@ class ToolBox(AbstractToolBox):
                 tool_location_fetcher=self.tool_location_fetcher,
             )
             self._tools_parsed_from_file += 1
+            if not apply_patches:
+                return tool_source
             return apply_tool_patches(self.app.tool_patches, tool_source, tool_id, config_file)
         except Exception as e:
             # capture and log parsing errors
@@ -4681,8 +4685,10 @@ class SortTool(DatabaseOperationTool):
                 try:
                     sorted_elements = [old_elements_dict[line.strip()] for line in sort_lines]
                 except KeyError:
-                    hdca_history_name = f"{hdca.hid}: {hdca.name}"
-                    message = f"List of element identifiers does not match element identifiers in collection '{hdca_history_name}'"
+                    message = "List of element identifiers does not match element identifiers in collection"
+                    if isinstance(hdca, model.HistoryDatasetCollectionAssociation):
+                        # Collection adapters have no hid and name
+                        message = f"{message} '{hdca.hid}: {hdca.name}'"
                     raise exceptions.MessageException(message)
             else:
                 message = f"Number of lines must match number of list elements ({len(elements)}), but file has {data_lines} lines"

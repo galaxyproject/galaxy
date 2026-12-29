@@ -1,4 +1,5 @@
 <tool id="select_from_url" name="select_from_url" version="0.1.0" profile="23.1">
+    <!-- Not in sample_tool_conf.xml: test/integration/test_select_from_url.py runs this tool with the URLs replaced by those of a local server. -->
     <command><![CDATA[
 echo '$url_param_value' > '$param_value' &&
 echo '$url_param_value_postprocessed' > '$param_value_postprocessed' &&
