@@ -224,6 +224,21 @@ class TestUserManager(BaseTestCase):
             self.user_manager.set_password(self.trans, user, changed_password, default_password)
         assert check_password(default_password, user.password)
 
+    def test_redeemed_token_cannot_be_reused(self):
+        user = self.user_manager.create(**user2_data)
+        _, prt = self.user_manager.get_reset_token(self.trans, user.email)
+        redeemed, _ = self.user_manager.change_password(
+            self.trans, token=prt.token, password=changed_password, confirm=changed_password
+        )
+        assert redeemed is user
+        self.trans.sa_session.expire_all()
+
+        _, message = self.user_manager.change_password(
+            self.trans, token=prt.token, password=default_password, confirm=default_password
+        )
+        assert message == "Invalid or expired password reset token, please request a new one."
+        assert check_password(changed_password, user.password)
+
     def test_set_password_expires_outstanding_reset_tokens(self):
         user = self.user_manager.create(**user2_data)
         _, prt = self.user_manager.get_reset_token(self.trans, user.email)

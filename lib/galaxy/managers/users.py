@@ -456,8 +456,6 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
             message = self.__set_password(trans, user, password, confirm)
             if message:
                 return None, message
-            token_result.expiration_time = datetime.utcnow()
-            trans.sa_session.add(token_result)
             return user, "Password has been changed. Token has been invalidated."
         else:
             if not isinstance(id, int):
