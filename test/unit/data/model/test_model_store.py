@@ -919,6 +919,33 @@ def test_export_invocation_to_ro_crate(tmp_path):
     validate_based_on(open_ro_crate(tmp_path))
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+def test_ro_crate_main_entity_is_the_exported_workflow(tmp_path, monkeypatch, reverse):
+    # The order of a directory listing is arbitrary, the main workflow must not depend on it.
+    app = _mock_app()
+    workflow_invocation = _setup_invocation(app)
+    subworkflow = _workflow_from_steps(workflow_invocation.user, [])
+    subworkflow.name = "Test Subworkflow"
+    subworkflow_step = model.WorkflowStep()
+    subworkflow_step.order_index = 2
+    subworkflow_step.type = "subworkflow"
+    subworkflow_step.subworkflow = subworkflow
+    workflow_invocation.workflow.steps.append(subworkflow_step)
+    subworkflow_invocation = workflow_invocation.create_subworkflow_invocation_for_step(subworkflow_step)
+    app.add_and_commit(subworkflow, subworkflow_step, subworkflow_invocation)
+
+    listdir = os.listdir
+    monkeypatch.setattr(os, "listdir", lambda path: sorted(listdir(path), reverse=reverse))
+    with store.ROCrateModelExportStore(tmp_path, app=app) as export_store:
+        export_store.export_workflow_invocation(workflow_invocation)
+
+    assert len(list((tmp_path / "workflows").glob("*.gxwf.yml"))) == 2
+    workflow_key = app.security.encode_id(workflow_invocation.workflow.id, kind="model_export")
+    main_entity = open_ro_crate(tmp_path).mainEntity
+    assert main_entity.id == f"workflows/{workflow_key}.gxwf.yml"
+    assert main_entity["subjectOf"].id == f"workflows/{workflow_key}.abstract.cwl"
+
+
 def test_export_simple_invocation_to_ro_crate(tmp_path):
     app = _mock_app()
     workflow_invocation = _setup_simple_invocation(app)
