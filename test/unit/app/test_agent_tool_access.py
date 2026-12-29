@@ -15,7 +15,9 @@ from galaxy.agents.tools import (  # noqa: E402
     ToolRecommendationAgent,
 )
 from galaxy.app_unittest_utils.toolbox_support import BaseToolBoxTestCase  # noqa: E402
+from galaxy.config import GalaxyAppConfiguration  # noqa: E402
 from galaxy.model import User  # noqa: E402
+from galaxy.tools.search import ToolBoxSearch  # noqa: E402
 from galaxy.work.context import WorkRequestContext  # noqa: E402
 
 ADMIN_EMAIL = "admin@example.org"
@@ -37,13 +39,27 @@ ADMIN_ONLY_TOOL_CONTENTS = """<tool id="${tool_id}" name="Admin Only Data Manage
 """
 
 
+class AllToolsSearch(ToolBoxSearch):
+    """Search that matches every tool, including the ones the real index leaves out."""
+
+    def __init__(self) -> None:
+        pass
+
+    def search(self, q: str, panel_view: str, config: GalaxyAppConfiguration) -> list[str]:
+        return [REGULAR_TOOL_ID, ADMIN_ONLY_TOOL_ID]
+
+
 class TestToolRecommendationAgentToolAccess(BaseToolBoxTestCase):
     def setUp(self):
         super().setUp()
         self.app.config.admin_users_list = [ADMIN_EMAIL]
         self._init_tool(filename="tool.xml", tool_id=REGULAR_TOOL_ID)
         self._init_tool(ADMIN_ONLY_TOOL_CONTENTS, filename="data_manager.xml", tool_id=ADMIN_ONLY_TOOL_ID)
-        self._add_config("""<toolbox><tool file="tool.xml" /><tool file="data_manager.xml" /></toolbox>""")
+        self._add_config("""<toolbox>
+    <section id="regular" name="Regular Tools"><tool file="tool.xml" /></section>
+    <section id="admin_only" name="Admin Only Tools"><tool file="data_manager.xml" /></section>
+</toolbox>""")
+        self.app.toolbox_search = AllToolsSearch()
 
     def _agent(self, email: str) -> ToolRecommendationAgent:
         user = User(email=email, username=email.split("@")[0])
@@ -59,6 +75,12 @@ class TestToolRecommendationAgentToolAccess(BaseToolBoxTestCase):
 
     def _get_tool_details(self, email: str, tool_id: str) -> dict[str, Any]:
         return asyncio.run(self._agent(email).get_tool_details(tool_id))
+
+    def _search_tools(self, email: str) -> list[str]:
+        return [tool["id"] for tool in asyncio.run(self._agent(email).search_tools("tool"))]
+
+    def _get_tool_categories(self, email: str) -> list[str]:
+        return asyncio.run(self._agent(email).get_tool_categories())
 
     def _recommend(self, email: str, tool_id: str) -> tuple[str, list[str]]:
         agent = self._agent(email)
@@ -100,3 +122,11 @@ class TestToolRecommendationAgentToolAccess(BaseToolBoxTestCase):
         content, suggested_tool_ids = self._recommend(ADMIN_EMAIL, ADMIN_ONLY_TOOL_ID)
         assert NOT_INSTALLED not in content
         assert suggested_tool_ids == [ADMIN_ONLY_TOOL_ID]
+
+    def test_search_leaves_out_admin_only_tool_for_regular_user(self):
+        assert self._search_tools(USER_EMAIL) == [REGULAR_TOOL_ID]
+        assert self._search_tools(ADMIN_EMAIL) == [REGULAR_TOOL_ID, ADMIN_ONLY_TOOL_ID]
+
+    def test_categories_leave_out_admin_only_section_for_regular_user(self):
+        assert self._get_tool_categories(USER_EMAIL) == ["Regular Tools"]
+        assert self._get_tool_categories(ADMIN_EMAIL) == ["Admin Only Tools", "Regular Tools"]
