@@ -321,6 +321,9 @@ Usage::
     driver_wrapper.click_selector("#my-button")
     driver_wrapper.wait_for_selector_visible(".result")
 
+    # and the Upload Activity helpers
+    driver_wrapper.upload_context("paste-content").stage_paste_content("chr1\t10\t20\n").start()
+
 5. **Clean up**::
 
     driver_wrapper.finish()  # Quits driver and stops virtual display

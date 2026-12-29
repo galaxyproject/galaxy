@@ -16,8 +16,8 @@ from .driver_factory import (
 from .navigates_galaxy import (
     galaxy_timeout_handler,
     galaxy_url,
-    NavigatesGalaxy,
 )
+from .upload_activity_helpers import UsesUploadActivity
 
 
 def add_selenium_arguments(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
@@ -65,7 +65,7 @@ def add_selenium_arguments(parser: argparse.ArgumentParser) -> argparse.Argument
     return parser
 
 
-class DriverWrapper(NavigatesGalaxy):
+class DriverWrapper(UsesUploadActivity):
     """Adapt argparse command-line options to a browser automation driver."""
 
     def __init__(self, args: argparse.Namespace) -> None:
