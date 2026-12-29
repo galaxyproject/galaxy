@@ -361,11 +361,17 @@ class UserManager(base.ModelManager, deletable.PurgableManagerMixin):
         Whether a login can land in an existing account by its email address alone, so that a self-chosen
         address would claim the account that someone else's first login lands in. Remote user logins look
         accounts up by email, accounts come only from external logins when local accounts are disabled, and
-        with a single OIDC provider and no other authenticators (``fixed_delegated_auth``) a first OIDC login
-        is associated with the account that has its email.
+        a first OIDC login is associated with the account that has its email when there is a single OIDC
+        provider and no other authenticators (``fixed_delegated_auth``) or when the provider is handled by
+        python-social-auth (``oidc_logins_associate_by_email``).
         """
         config = self.app.config
-        return config.use_remote_user or config.disable_local_accounts or config.fixed_delegated_auth
+        return (
+            config.use_remote_user
+            or config.disable_local_accounts
+            or config.fixed_delegated_auth
+            or config.oidc_logins_associate_by_email
+        )
 
     def admins(self, filters=None, **kwargs):
         """

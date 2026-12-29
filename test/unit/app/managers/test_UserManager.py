@@ -314,7 +314,12 @@ class TestUserManager(BaseTestCase):
 
     def test_logins_resolve_accounts_by_email(self):
         assert not self.user_manager.logins_resolve_accounts_by_email()
-        for option in ("use_remote_user", "disable_local_accounts", "fixed_delegated_auth"):
+        for option in (
+            "use_remote_user",
+            "disable_local_accounts",
+            "fixed_delegated_auth",
+            "oidc_logins_associate_by_email",
+        ):
             setattr(self.app.config, option, True)
             assert self.user_manager.logins_resolve_accounts_by_email()
             setattr(self.app.config, option, False)

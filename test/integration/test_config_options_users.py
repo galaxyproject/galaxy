@@ -204,3 +204,40 @@ class TestLocalAccountsDisabledIntegration(integration_util.IntegrationTestCase)
         self._assert_status_code_is(response, 200)
         assert self._get(f"users/{user['id']}", admin=True).json()["email"] == "changedbyadmin@bx.psu.edu"
 
+
+OIDC_BACKENDS_CONFIG = """<?xml version="1.0"?>
+<OIDC>
+    <provider name="Google">
+        <client_id>client-id</client_id>
+        <client_secret>client-secret</client_secret>
+        <redirect_uri>http://localhost:8080/authnz/google/callback</redirect_uri>
+    </provider>
+    <provider name="Globus">
+        <client_id>client-id</client_id>
+        <client_secret>client-secret</client_secret>
+        <redirect_uri>http://localhost:8080/authnz/globus/callback</redirect_uri>
+    </provider>
+</OIDC>
+"""
+
+
+class TestSocialAuthOidcProviderIntegration(integration_util.IntegrationTestCase):
+    @classmethod
+    def handle_galaxy_config_kwds(cls, config):
+        super().handle_galaxy_config_kwds(config)
+        backends_config_path = os.path.join(cls._test_driver.mkdtemp(), "oidc_backends_config.xml")
+        with open(backends_config_path, "w") as f:
+            f.write(OIDC_BACKENDS_CONFIG)
+        config["enable_oidc"] = True
+        config["oidc_config_file"] = os.path.join(os.path.dirname(__file__), "oidc", "oidc_config.xml")
+        config["oidc_backends_config_file"] = backends_config_path
+
+    def test_set_information_email_rejected_for_non_admin(self):
+        with self._different_user("socialauth-information@bx.psu.edu"):
+            user_id = self._get("users/current").json()["id"]
+            response = self._put(
+                f"users/{user_id}/information/inputs", data={"email": "socialauth-claimed@bx.psu.edu"}, json=True
+            )
+            self._assert_status_code_is(response, 403)
+            self._assert_error_code_is(response, error_codes.error_codes_by_name["CONFIG_DOES_NOT_ALLOW"])
+            assert self._get("users/current").json()["email"] == "socialauth-information@bx.psu.edu"
