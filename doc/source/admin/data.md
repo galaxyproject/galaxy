@@ -279,6 +279,28 @@ pointed to by the configuration option `file_source_templates_config_file` in `g
 Alternatively, the configuration can be placed directly into `galaxy.yml` using the
 `file_source_templates` configuration option.
 
+### Network Addresses of File Sources
+
+Several file source types talk to a server whose address is part of the configuration, and
+a template usually leaves that address to the user as a variable. Galaxy refuses to connect
+such a file source to an address on a private network (loopback, link-local and private
+ranges), unless the address is listed in the `fetch_url_allowlist` option of `galaxy.yml`.
+This is the same list that covers the "Upload from URL" dialog and other server-side URL
+fetches.
+
+The check applies to file sources created from templates and to file sources configured by
+an administrator in `file_sources_conf.yml` alike. A file source for a server on your
+internal network therefore needs the address of that server in `fetch_url_allowlist`,
+for example `fetch_url_allowlist: 10.10.10.10,10.0.1.0/24`. Without the entry, listing or
+reading the file source fails with "Access to this address is not permitted by server
+configuration".
+
+| File source type | What is checked |
+|------------------|-----------------|
+| `inveniordm`, `zenodo`, `dataverse`, `elabftw` | Every request: the configured URL, each redirect, and the address Galaxy connects to. |
+| `huggingface` (custom `endpoint`), `rspace`, `onedata` | The configured address, before each use. These types use a client library that connects on its own; redirects and the hosts the server refers the client to are not checked. |
+| `ftp`, `ssh`, `webdav`, `s3fs` (`endpoint_url`) | Not checked. Offer templates for these types only if users may reach every server that Galaxy can reach with them, or fix the address in the template instead of using a variable. |
+
 ### File Source Types
 
 #### `posix`
