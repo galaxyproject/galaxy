@@ -371,7 +371,7 @@ def test_parse_reads_xlsx_row_far_below_the_data():
     parsed = parse(ParseFetchWorkbook(content=_xlsx_base64(workbook)))
     assert [row["name"] for row in parsed.rows] == ["a", "z"]
     # The rows between are not visited, or a single cell at the bottom of a sheet would make it slow to read.
-    numbered_rows = workbook_util.load_workbook_from_base64(_xlsx_base64(workbook)).iter_numbered_rows(2)
+    numbered_rows = workbook_util.load_workbook_from_base64(_xlsx_base64(workbook)).iter_numbered_rows([0, 1])
     assert [row_number for row_number, _ in numbered_rows] == [1, 2, 100_000]
 
 
@@ -379,6 +379,25 @@ def test_parse_reads_text_row_after_many_empty_lines():
     tsv = "URI\tName\nhttps://example.org/a.bed\ta\n" + "\n" * 5000 + "https://example.org/z.bed\tz\n"
     parsed = parse(ParseFetchWorkbook(content=_text_base64(tsv)))
     assert [row["name"] for row in parsed.rows] == ["a", "z"]
+
+
+def test_parse_xlsx_with_many_unrecognized_columns_between_recognized_ones():
+    unrecognized: list[str | None] = [f"note {i}" for i in range(60)]
+    blank: list[str | None] = [None] * 60
+    rows: list[list[str | None]] = [
+        ["URI", *unrecognized, "Name"],
+        ["https://example.org/a.bed", *blank, "a"],
+        [None, *unrecognized, None],
+        ["https://example.org/b.bed", *unrecognized, "b"],
+        ["https://example.org/c.bed", *blank, None],
+    ]
+    parsed = parse(ParseFetchWorkbook(content=_fetch_workbook_base64(rows, "xlsx")))
+    assert [column.type for column in parsed.columns] == ["url", "name"]
+    assert parsed.rows == [
+        {"url": "https://example.org/a.bed", "name": "a"},
+        {"url": "https://example.org/b.bed", "name": "b"},
+        {"url": "https://example.org/c.bed", "name": None},
+    ]
 
 
 def test_parse_paired_list():
