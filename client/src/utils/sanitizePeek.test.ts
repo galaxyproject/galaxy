@@ -15,15 +15,23 @@ describe("sanitizePeek", () => {
         expect(container.textContent).toBe("1.Chrom");
     });
 
-    it("drops links, images, scripts and every attribute a table does not need", () => {
+    it("drops every attribute a table does not need", () => {
         const container = parse(
             '<table><tr><td style="position: fixed" class="c" id="i" data-x="1" aria-label="l" onclick="alert(1)">' +
-                '<a href="https://example.org">link</a><img src="https://example.org/x.png"></td></tr></table>' +
-                "<script>alert(1)</script>",
+                "cell</td></tr></table>",
         );
-        expect(container.querySelector("a, img, script")).toBeNull();
         expect(container.querySelector("td")?.attributes.length).toBe(0);
-        expect(container.textContent).toBe("link");
+        expect(container.textContent).toBe("cell");
+    });
+
+    it.each([
+        ["a", '<a href="https://example.org">link</a>'],
+        ["img", '<img src="https://example.org/x.png">'],
+        ["script", "<script>alert(1)</script>"],
+    ])("drops <%s>", (tag, markup) => {
+        const container = parse(`<table><tr><td>before ${markup} after</td></tr></table>`);
+        expect(container.querySelector(tag)).toBeNull();
+        expect(container.querySelector("td")).not.toBeNull();
     });
 
     it("returns an empty string for a missing peek", () => {

@@ -59,7 +59,7 @@ describe("HistoryDatasetDetails.vue", () => {
             ...tabularMetaData,
             name: markup,
             misc_blurb: markup,
-            peek: '<table><tr><td onclick="alert(1)" style="position: fixed">peek<img src="x"></td></tr></table><script>alert(1)</script>',
+            peek: '<table><tr><td onclick="alert(1)" style="position: fixed">peek</td></tr></table><script>alert(1)</script>',
         };
         const wrapper = await mountTarget({ datasetId: "datasetId", name: "history_dataset_name" }, dataset);
         expect(wrapper.find("pre").text()).toBe(markup);
@@ -73,11 +73,17 @@ describe("HistoryDatasetDetails.vue", () => {
         expect(wrapper.find("pre td").text()).toBe("peek");
         expect(wrapper.find("pre td").attributes("onclick")).toBeUndefined();
         expect(wrapper.find("pre td").attributes("style")).toBeUndefined();
-        expect(wrapper.find("pre img").exists()).toBe(false);
         expect(wrapper.find("pre script").exists()).toBe(false);
 
         await wrapper.setProps({ name: "history_dataset_name" });
         expect(wrapper.find("pre").text()).toBe(markup);
         expect(wrapper.find("pre").element.children.length).toBe(0);
+    });
+
+    it("drops an image from a peek", async () => {
+        const dataset = { ...tabularMetaData, peek: '<table><tr><td><img src="x">peek</td></tr></table>' };
+        const wrapper = await mountTarget({ datasetId: "datasetId", name: "history_dataset_peek" }, dataset);
+        expect(wrapper.find("pre td").text()).toBe("peek");
+        expect(wrapper.find("pre img").exists()).toBe(false);
     });
 });
