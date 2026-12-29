@@ -27,10 +27,45 @@ async function setVisible(wrapper: Wrapper, visible: boolean) {
     await nextFrame();
 }
 
-/** There is no layout in the test DOM, so every height is 0 unless set here. */
-function setContentHeight(height: number) {
-    vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(height);
+/**
+ * There is no layout in the test DOM, so every height is 0 unless set here.
+ * @param height - height of the content
+ * @param clipped - height the collapse has while its transition runs
+ */
+function setContentHeight(height: number, clipped = 0) {
+    vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(Math.max(height, clipped));
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(clipped);
     vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(height);
+}
+
+/** Reports a resize of the observed elements when the test asks for it. */
+class ManualResizeObserver {
+    static instances: ManualResizeObserver[] = [];
+    observed = new Set<Element>();
+
+    constructor(private callback: () => void) {
+        ManualResizeObserver.instances.push(this);
+    }
+
+    observe(element: Element) {
+        this.observed.add(element);
+    }
+
+    unobserve(element: Element) {
+        this.observed.delete(element);
+    }
+
+    disconnect() {
+        this.observed.clear();
+    }
+
+    static get last() {
+        return ManualResizeObserver.instances[ManualResizeObserver.instances.length - 1]!;
+    }
+
+    static resize() {
+        ManualResizeObserver.instances.filter((observer) => observer.observed.size).forEach((o) => o.callback());
+    }
 }
 
 function setReducedMotion(reduce: boolean) {
@@ -143,6 +178,117 @@ describe("GCollapse", () => {
             expect(wrapper.classes()).not.toContain("g-collapse-shown");
             expect(style(wrapper)).toEqual(HIDDEN);
             expect(events(wrapper)).toEqual(["show", "hide", "hidden"]);
+        });
+    });
+
+    describe("while the open transition runs", () => {
+        const CHILD = '<div class="child">details</div>';
+
+        beforeEach(() => {
+            ManualResizeObserver.instances = [];
+            vi.stubGlobal("ResizeObserver", ManualResizeObserver);
+            setContentHeight(190);
+        });
+
+        afterEach(() => {
+            vi.unstubAllGlobals();
+        });
+
+        async function open(slot = CHILD) {
+            const wrapper = await mountCollapse(false, slot);
+            await setVisible(wrapper, true);
+            expect(style(wrapper).height).toBe("190px");
+            return wrapper;
+        }
+
+        it("follows content that changes height", async () => {
+            const wrapper = await open();
+            expect(ManualResizeObserver.last.observed).toEqual(new Set([wrapper.get(".child").element]));
+
+            setContentHeight(168, 70);
+            ManualResizeObserver.resize();
+            expect(style(wrapper)).toEqual({ height: "168px", overflow: "hidden", display: "" });
+
+            setContentHeight(230, 120);
+            ManualResizeObserver.resize();
+            expect(style(wrapper).height).toBe("230px");
+            expect(wrapper.emitted()).not.toHaveProperty("shown");
+
+            await wrapper.trigger("transitionend");
+            expect(style(wrapper)).toEqual(SHOWN);
+            expect(wrapper.emitted("shown")).toHaveLength(1);
+        });
+
+        it("follows content that is replaced", async () => {
+            const wrapper = await open();
+
+            const loaded = document.createElement("div");
+            wrapper.element.replaceChildren(loaded);
+            setContentHeight(168, 70);
+            await flushPromises();
+            expect(style(wrapper).height).toBe("168px");
+            expect(ManualResizeObserver.last.observed).toContain(loaded);
+        });
+
+        it("is shown at once when the content got shorter than the collapse is by now", async () => {
+            const wrapper = await open();
+
+            setContentHeight(168, 180);
+            ManualResizeObserver.resize();
+            await flushPromises();
+            expect(wrapper.classes()).toContain("g-collapse-shown");
+            expect(style(wrapper)).toEqual(SHOWN);
+            expect(events(wrapper)).toEqual(["show", "shown"]);
+        });
+
+        it("stops following after the time of one transition", async () => {
+            const now = vi.spyOn(performance, "now").mockReturnValue(1000);
+            const wrapper = await open();
+
+            now.mockReturnValue(1349);
+            setContentHeight(168, 70);
+            ManualResizeObserver.resize();
+            expect(style(wrapper).height).toBe("168px");
+
+            // Content that keeps changing must not keep the transition from ending.
+            now.mockReturnValue(1350);
+            setContentHeight(230, 120);
+            ManualResizeObserver.resize();
+            expect(style(wrapper).height).toBe("168px");
+            expect(ManualResizeObserver.last.observed.size).toBe(0);
+        });
+
+        it("stops following once it is shown", async () => {
+            const wrapper = await open();
+
+            await wrapper.trigger("transitionend");
+            expect(ManualResizeObserver.last.observed.size).toBe(0);
+
+            wrapper.element.replaceChildren(document.createElement("div"));
+            await flushPromises();
+            expect(style(wrapper)).toEqual(SHOWN);
+            expect(wrapper.emitted("shown")).toHaveLength(1);
+        });
+
+        it("stops following when it closes", async () => {
+            const wrapper = await open();
+
+            await setVisible(wrapper, false);
+            expect(ManualResizeObserver.last.observed.size).toBe(0);
+
+            wrapper.element.replaceChildren(document.createElement("div"));
+            setContentHeight(230, 120);
+            await flushPromises();
+            expect(style(wrapper).height).toBe("0px");
+        });
+
+        it("does not follow with reduced motion", async () => {
+            setReducedMotion(true);
+            const wrapper = await mountCollapse(false, CHILD);
+
+            await setVisible(wrapper, true);
+            expect(style(wrapper)).toEqual(SHOWN);
+            expect(ManualResizeObserver.instances).toHaveLength(0);
         });
     });
 
