@@ -91,13 +91,14 @@ class UploadItem:
         return self
 
     def set_extension(self, extension: str) -> "UploadItem":
-        component = self.context._row_extension_select(self.index).wait_for_visible()
-        self.context.driver_wrapper.select_set_value(component, extension)
-        return self
+        return self._set_select(self.context._row_extension_select(self.index), extension)
 
     def set_dbkey(self, dbkey: str) -> "UploadItem":
-        component = self.context._row_dbkey_select(self.index).wait_for_visible()
-        self.context.driver_wrapper.select_set_value(component, dbkey)
+        return self._set_select(self.context._row_dbkey_select(self.index), dbkey)
+
+    def _set_select(self, select: SmartTarget, value: str) -> "UploadItem":
+        """Pick ``value`` in one of the row's selects, once it is enabled."""
+        self.context.driver_wrapper.select_set_value(select.wait_for_visible(), value)
         return self
 
     def set_deferred(self, deferred: bool) -> "UploadItem":

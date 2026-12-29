@@ -2105,8 +2105,9 @@ upload_activity:
       selector: '//button[normalize-space() = "Cancel"]'
     row_name_input: '[data-test-id="upload-row-${row}-name"]'
     table_sortable_header: 'th.g-table-sortable[id^="g-table-field-${field}-"]'
-    row_extension_select: '[data-test-id="upload-row-${row}-extension"] .single-item-selector'
-    row_dbkey_select: '[data-test-id="upload-row-${row}-dbkey"] .single-item-selector'
+    # only once enabled: a row's selects are disabled until the upload configuration (datatypes, genomes) has loaded
+    row_extension_select: '[data-test-id="upload-row-${row}-extension"] .single-item-selector:not(.multiselect--disabled)'
+    row_dbkey_select: '[data-test-id="upload-row-${row}-dbkey"] .single-item-selector:not(.multiselect--disabled)'
     # ${option} is one of space-to-tab, to-posix-lines, deferred, auto-decompress
     row_option_checkbox: '[data-test-id="upload-row-${row}-options"] [data-test-id="${option}-toggle"]'
     row_option_label: '[data-test-id="upload-row-${row}-options"] [data-test-id="${option}-toggle"] + .g-checkbox-label'
