@@ -146,6 +146,13 @@ class TestDisplayAs(ApiTestCase):
         assert response.headers["content-type"].startswith("text/plain")
         assert "is not implemented for this datatype (html)" in response.text
 
+    @requires_admin
+    def test_access_denied_is_plain_text_error(self, history_id):
+        dataset_id = self._new_dataset_id(history_id, "chr1\t1\t100\n", "bed")
+        response = self._display_as(id=dataset_id, display_app="ucsc", authz_method="unknown")
+        self._assert_status_code_is(response, 403)
+        assert response.headers["content-type"].startswith("text/plain")
+
     def test_unknown_dataset_is_plain_text_error(self):
         response = self._display_as(id=2147483647, display_app="ucsc")
         self._assert_status_code_is(response, 400)

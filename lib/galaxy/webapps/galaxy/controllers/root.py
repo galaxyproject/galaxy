@@ -101,6 +101,8 @@ class RootController(controller.JSAppLauncher, UsesAnnotations):
         """
         # TODO: unencoded id
         authz_method = kwd.get("authz_method", "rbac")
+        # Error messages are plain text, a served dataset sets its own content type below.
+        trans.response.set_content_type("text/plain")
         if data := trans.sa_session.query(HistoryDatasetAssociation).get(id):
             if authz_method == "rbac" and trans.app.security_agent.can_access_dataset(
                 trans.get_current_user_roles(), data.dataset
@@ -115,8 +117,8 @@ class RootController(controller.JSAppLauncher, UsesAnnotations):
                 return "You are not allowed to access this dataset."
             if display_app not in data.datatype.get_display_types():
                 trans.response.status = 400
-                trans.response.set_content_type("text/plain")
-                return f"This display type ({display_app}) is not implemented for this datatype ({data.ext})."
+                # as_display_type answers an unregistered display type with its error message
+                return data.as_display_type(display_app)
             try:
                 self.app.hda_manager.ensure_dataset_on_disk(trans, data)
             except exceptions.MessageException as e:
@@ -127,7 +129,6 @@ class RootController(controller.JSAppLauncher, UsesAnnotations):
             return data.as_display_type(display_app, **kwd)
         else:
             trans.response.status = 400
-            trans.response.set_content_type("text/plain")
             return f"No data with id={id}"
 
     @web.expose
