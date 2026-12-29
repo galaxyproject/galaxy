@@ -19,6 +19,7 @@ from galaxy import (
     web,
 )
 from galaxy.authnz.flow_state import InvalidFlow
+from galaxy.authnz.psa_authnz import SESSION_LOGIN_COOKIE_NAME
 from galaxy.util import (
     asbool,
     is_safe_local_redirect,
@@ -63,6 +64,16 @@ def login_destination(trans) -> str:
     login_next = quote(login_next, safe=URL_SAFE_CHARACTERS)
     # Only paths on this server need galaxy_url_prefix.
     return url_for(login_next) if is_safe_local_redirect(login_next) else login_next
+
+
+def remember_login(trans, provider: str, user) -> None:
+    """Record the provider and login a session was started with, so logout can end the same one."""
+    trans.set_cookie(value=provider, name=PROVIDER_COOKIE_NAME)
+    # social-core sets social_user on the user it logs in. A user created after confirmation has
+    # only one login and needs no id, but the cookie of an earlier session has to be cleared.
+    login = getattr(user, "social_user", None)
+    login_id = trans.app.security.encode_id(login.id) if login else ""
+    trans.set_cookie(value=login_id, name=SESSION_LOGIN_COOKIE_NAME)
 
 
 def json_response(trans, status: int, data: dict[str, Any]) -> str:
@@ -204,8 +215,7 @@ class OIDC(BaseUIController):
                 "contact the Galaxy instance admin."
             )
         trans.handle_user_login(user)
-        # Record which idp provider was logged into, so we can logout of it later
-        trans.set_cookie(value=provider, name=PROVIDER_COOKIE_NAME)
+        remember_login(trans, provider, user)
         # Clear the login next cookie back to default.
         trans.set_cookie(value="/", name=LOGIN_NEXT_COOKIE_NAME)
         return trans.response.send_redirect(redirect_url)
@@ -245,7 +255,7 @@ class OIDC(BaseUIController):
         except exceptions.AuthenticationFailed:
             return respond(400, {"err_msg": str(InvalidFlow())})
         trans.handle_user_login(user)
-        trans.set_cookie(value=provider, name=PROVIDER_COOKIE_NAME)
+        remember_login(trans, provider, user)
         trans.set_cookie(value="/", name=LOGIN_NEXT_COOKIE_NAME)
         return respond(200, {"redirect_uri": redirect_url or url_for("/")})
 

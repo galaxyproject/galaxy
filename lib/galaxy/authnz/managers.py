@@ -39,6 +39,7 @@ from .psa_authnz import (
     AuthUserDeleted,
     BACKENDS,
     BACKENDS_NAME,
+    get_session_login,
     PSAAuthnz,
 )
 
@@ -573,7 +574,7 @@ class AuthnzManager:
         """
         Delete one of the current user's linked logins.
 
-        This only touches Galaxy's own record, so it also works for a provider that is
+        This only touches Galaxy's own records, so it also works for a provider that is
         no longer configured.
 
         :param provider: name of the login's provider, either as configured (``google``)
@@ -591,5 +592,10 @@ class AuthnzManager:
         )
         if login is None:
             raise exceptions.ObjectNotFound("This login is not linked to your account.")
+        # The page logs the user out after disconnecting the last login.
+        if len(trans.user.social_auth) == 1 and get_session_login(trans, login.provider):
+            backend = self._get_authnz_backend(login.provider)[2]
+            if backend and self.oidc_backends_config[backend.config["provider"]]["enable_idp_logout"]:
+                backend.keep_id_token_for_logout(trans, login)
         trans.sa_session.delete(login)
         trans.sa_session.commit()
