@@ -62,6 +62,18 @@ class TestUploadActivity(SeleniumTestCase, UsesHistoryItemAssertions):
 
     @selenium_test
     @managed_history
+    def test_paste_content_without_posix_lines(self):
+        """With POSIX line conversion turned off in advanced mode, pasted content is stored as typed"""
+        upload = self.upload_context("paste-content").activate_advanced_mode()
+        upload.stage_paste_content("a", {"extension": "txt", "to_posix_lines": False})
+        self.upload_screenshot_when_startable("upload_activity_paste_content_advanced_options")
+        upload.start()
+        self.history_panel_wait_for_hid_ok(1)
+        content = self.dataset_populator.get_history_dataset_content(self.current_history_id(), hid=1)
+        assert content == "a"
+
+    @selenium_test
+    @managed_history
     def test_paste_content_spaces_to_tabs(self):
         upload = self.upload_context("paste-content")
         upload.stage_paste_content("gene start end\nORF1ab 266 21555", {"extension": "tabular", "space_to_tab": True})

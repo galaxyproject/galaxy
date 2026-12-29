@@ -78,6 +78,7 @@ class UploadMetadata(TypedDict, total=False):
     dbkey: str
     deferred: bool
     space_to_tab: bool
+    to_posix_lines: bool
 
 
 class UploadItem:
@@ -108,6 +109,10 @@ class UploadItem:
     def set_deferred(self, deferred: bool) -> "UploadItem":
         return self._set_option("deferred", deferred)
 
+    def set_to_posix_lines(self, to_posix_lines: bool) -> "UploadItem":
+        """Only offered in advanced mode."""
+        return self._set_option("to-posix-lines", to_posix_lines)
+
     def _set_option(self, option: UploadRowOption, checked: bool) -> "UploadItem":
         """Set one of the row's option checkboxes; an option the upload method doesn't offer times out."""
         if checked != self.is_option_checked(option):
@@ -132,6 +137,8 @@ class UploadItem:
             self.set_deferred(metadata["deferred"])
         if "space_to_tab" in metadata:
             self.set_space_to_tab(metadata["space_to_tab"])
+        if "to_posix_lines" in metadata:
+            self.set_to_posix_lines(metadata["to_posix_lines"])
         return self
 
     def set_content(self, content: str) -> "UploadItem":
