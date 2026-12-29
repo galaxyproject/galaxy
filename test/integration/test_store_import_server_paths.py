@@ -2,7 +2,6 @@
 
 import json
 import os
-import tempfile
 from typing import Any
 
 from galaxy.model.unittest_utils.store_fixtures import (
@@ -17,13 +16,6 @@ USER = "store-path-user@galaxy.test"
 ADMIN = "store-path-admin@galaxy.test"
 
 
-def _store_file(store_dict: dict[str, Any]) -> str:
-    path = os.path.join(tempfile.mkdtemp(), "store.json")
-    with open(path, "w") as f:
-        json.dump(store_dict, f)
-    return path
-
-
 class TestStoreImportServerPathsIntegration(integration_util.IntegrationTestCase):
     dataset_populator: DatasetPopulator
 
@@ -36,10 +28,16 @@ class TestStoreImportServerPathsIntegration(integration_util.IntegrationTestCase
         super().setUp()
         self.dataset_populator = DatasetPopulator(self.galaxy_interactor)
 
+    def _store_file(self, store_dict: dict[str, Any]) -> str:
+        path = os.path.join(self._test_driver.mkdtemp(), "store.json")
+        with open(path, "w") as f:
+            json.dump(store_dict, f)
+        return path
+
     def test_users_cannot_import_a_store_from_a_server_path(self):
-        contents_store = _store_file(one_hda_model_store_dict())
-        history_store = _store_file(history_model_store_dict())
-        library_store = _store_file(one_ld_library_model_store_dict())
+        contents_store = self._store_file(one_hda_model_store_dict())
+        history_store = self._store_file(history_model_store_dict())
+        library_store = self._store_file(one_ld_library_model_store_dict())
         with self._different_user(USER):
             history_id = self.dataset_populator.new_history()
             requests = [
@@ -85,7 +83,7 @@ class TestStoreImportServerPathsIntegration(integration_util.IntegrationTestCase
             history_id = self.dataset_populator.new_history()
             response = self._post(
                 f"histories/{history_id}/contents_from_store",
-                {"store_content_uri": _store_file(one_hda_model_store_dict())},
+                {"store_content_uri": self._store_file(one_hda_model_store_dict())},
                 json=True,
             )
         self._assert_status_code_is(response, 200)
