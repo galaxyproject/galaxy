@@ -314,6 +314,9 @@ class JobManager:
     def _is_job_owner(self, trans: ProvidesUserContext, job: Job) -> bool:
         """Whether the current user, or the current anonymous session, started the job."""
         if trans.user:
+            if job.user_id is None:
+                # An anonymous job, whose history went to the user when they logged in.
+                return job.history is not None and job.history.user_id == trans.user.id
             return job.user_id == trans.user.id
         if trans.galaxy_session:
             return job.session_id == trans.galaxy_session.id
