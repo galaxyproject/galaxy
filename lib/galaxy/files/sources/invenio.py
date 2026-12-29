@@ -37,7 +37,6 @@ from galaxy.files.sources._rdm import (
     RDMRepositoryInteractor,
 )
 from galaxy.util import (
-    DEFAULT_SOCKET_TIMEOUT,
     get_charset_from_http_headers,
     requests,
     stream_to_open_named_file,
@@ -318,7 +317,9 @@ class InvenioRepositoryInteractor(RDMRepositoryInteractor):
         }
 
         headers = self._get_request_headers(context, auth_required=True)
-        response = requests.post(self.records_url, json=create_record_request, headers=headers)
+        response = requests.post(
+            self.records_url, json=create_record_request, headers=headers, hooks=self.plugin.response_hooks
+        )
         self._ensure_response_has_expected_status_code(response, 201)
         record = response.json()
         record["title"] = self._get_record_title(record)
@@ -333,10 +334,13 @@ class InvenioRepositoryInteractor(RDMRepositoryInteractor):
     ):
         record = self._get_draft_record(record_id, context)
         upload_file_url = record["links"]["files"]
+        self.plugin.refuse_private_url(upload_file_url)
         headers = self._get_request_headers(context, auth_required=True)
 
         # Add file metadata entry
-        response = requests.post(upload_file_url, json=[{"key": filename}], headers=headers)
+        response = requests.post(
+            upload_file_url, json=[{"key": filename}], headers=headers, hooks=self.plugin.response_hooks
+        )
         self._ensure_response_has_expected_status_code(response, 201)
 
         # Upload file content
@@ -344,12 +348,16 @@ class InvenioRepositoryInteractor(RDMRepositoryInteractor):
         file_entry = next(entry for entry in entries if entry["key"] == filename)
         upload_file_content_url = file_entry["links"]["content"]
         commit_file_upload_url = file_entry["links"]["commit"]
+        self.plugin.refuse_private_url(upload_file_content_url)
+        self.plugin.refuse_private_url(commit_file_upload_url)
         with open(file_path, "rb") as file:
-            response = requests.put(upload_file_content_url, data=file, headers=headers)
+            response = requests.put(
+                upload_file_content_url, data=file, headers=headers, hooks=self.plugin.response_hooks
+            )
             self._ensure_response_has_expected_status_code(response, 200)
 
         # Commit file upload
-        response = requests.post(commit_file_upload_url, headers=headers)
+        response = requests.post(commit_file_upload_url, headers=headers, hooks=self.plugin.response_hooks)
         self._ensure_response_has_expected_status_code(response, 200)
 
     def download_file_from_container(
@@ -366,7 +374,7 @@ class InvenioRepositoryInteractor(RDMRepositoryInteractor):
             headers = self._get_request_headers(context)
         try:
             req = urllib.request.Request(download_file_content_url, headers=headers)
-            with urllib.request.urlopen(req, timeout=DEFAULT_SOCKET_TIMEOUT) as page:
+            with self.open_url(req) as page:
                 f = open(file_path, "wb")
                 return stream_to_open_named_file(
                     page, f.fileno(), file_path, source_encoding=get_charset_from_http_headers(page.headers)
@@ -406,13 +414,13 @@ class InvenioRepositoryInteractor(RDMRepositoryInteractor):
     def _is_draft_record(self, record_id: str, context: FilesSourceRuntimeContext[RDMFileSourceConfiguration]):
         request_url = self._get_draft_record_url(record_id)
         headers = self._get_request_headers(context)
-        response = requests.head(request_url, headers=headers)
+        response = requests.head(request_url, headers=headers, hooks=self.plugin.response_hooks)
         return response.status_code == 200
 
     def _is_published_record(self, record_id: str, context: FilesSourceRuntimeContext[RDMFileSourceConfiguration]):
         request_url = self._get_record_url(record_id)
         headers = self._get_request_headers(context)
-        response = requests.head(request_url, headers=headers)
+        response = requests.head(request_url, headers=headers, hooks=self.plugin.response_hooks)
         return response.status_code == 200
 
     def _is_record_content_restricted(
@@ -516,7 +524,7 @@ class InvenioRepositoryInteractor(RDMRepositoryInteractor):
         auth_required: bool = False,
     ) -> dict:
         headers = self._get_request_headers(context, auth_required)
-        response = requests.get(request_url, params=params, headers=headers)
+        response = requests.get(request_url, params=params, headers=headers, hooks=self.plugin.response_hooks)
         self._ensure_response_has_expected_status_code(response, 200)
         return response.json()
 

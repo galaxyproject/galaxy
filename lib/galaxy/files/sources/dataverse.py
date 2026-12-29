@@ -34,7 +34,6 @@ from galaxy.files.sources._rdm import (
     RDMRepositoryInteractor,
 )
 from galaxy.util import (
-    DEFAULT_SOCKET_TIMEOUT,
     get_charset_from_http_headers,
     requests,
     stream_to_path,
@@ -423,7 +422,12 @@ class DataverseRepositoryInteractor(RDMRepositoryInteractor):
         self, parent_alias: str, collection_payload: str, context: FilesSourceRuntimeContext[RDMFileSourceConfiguration]
     ) -> dict:
         headers = self._get_request_headers(context, auth_required=True)
-        response = requests.post(self.create_collection_url(parent_alias), data=collection_payload, headers=headers)
+        response = requests.post(
+            self.create_collection_url(parent_alias),
+            data=collection_payload,
+            headers=headers,
+            hooks=self.plugin.response_hooks,
+        )
         self._ensure_response_has_expected_status_code(response, 201)
         return response.json()
 
@@ -431,7 +435,12 @@ class DataverseRepositoryInteractor(RDMRepositoryInteractor):
         self, parent_alias: str, dataset_payload: str, context: FilesSourceRuntimeContext[RDMFileSourceConfiguration]
     ) -> dict:
         headers = self._get_request_headers(context, auth_required=True)
-        response = requests.post(self.create_dataset_url(parent_alias), data=dataset_payload, headers=headers)
+        response = requests.post(
+            self.create_dataset_url(parent_alias),
+            data=dataset_payload,
+            headers=headers,
+            hooks=self.plugin.response_hooks,
+        )
         self._ensure_response_has_expected_status_code(response, 201)
         return response.json()
 
@@ -461,7 +470,7 @@ class DataverseRepositoryInteractor(RDMRepositoryInteractor):
         with open(file_path, "rb") as file:
             files = {"file": (filename, file)}
             add_files_url = self.add_files_to_dataset_url(dataset_id)
-            response = requests.post(add_files_url, files=files, headers=headers)
+            response = requests.post(add_files_url, files=files, headers=headers, hooks=self.plugin.response_hooks)
             # Dataverse's message is often just "Failed to add file to dataset.", so name the file.
             self._ensure_response_has_expected_status_code(
                 response, 200, action=f"add file '{filename}' to dataset {dataset_id}"
@@ -497,7 +506,7 @@ class DataverseRepositoryInteractor(RDMRepositoryInteractor):
             headers.update(self._get_request_headers(context))
         try:
             req = urllib.request.Request(download_file_content_url, headers=headers)
-            with urllib.request.urlopen(req, timeout=DEFAULT_SOCKET_TIMEOUT) as page:
+            with self.open_url(req) as page:
                 return stream_to_path(page, file_path, source_encoding=get_charset_from_http_headers(page.headers))
         except HTTPError as e:
             if e.code == 401:
@@ -561,7 +570,7 @@ class DataverseRepositoryInteractor(RDMRepositoryInteractor):
         auth_required: bool = False,
     ) -> dict:
         headers = self._get_request_headers(context, auth_required)
-        response = requests.get(request_url, params=params, headers=headers)
+        response = requests.get(request_url, params=params, headers=headers, hooks=self.plugin.response_hooks)
         self._ensure_response_has_expected_status_code(response, 200)
         return response.json()
 

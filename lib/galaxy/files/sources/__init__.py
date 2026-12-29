@@ -10,6 +10,7 @@ from typing import (
     Optional,
     TYPE_CHECKING,
 )
+from urllib.parse import urljoin
 
 from galaxy.exceptions import (
     ConfigurationError,
@@ -40,6 +41,8 @@ from galaxy.util.bool_expressions import (
 DEFAULT_PAGE_LIMIT = 25
 
 if TYPE_CHECKING:
+    from requests import Response
+
     from galaxy.files import (
         FileSourcesUserContext,
         OptionalUserContext,
@@ -574,12 +577,30 @@ class BaseFilesSource(FilesSource, Generic[TTemplateConfig, TResolvedConfig]):
         # checked, because its address can come from the user
         if not self._from_user_template:
             return
+        config = context.config
+        self._refuse_private(
+            [getattr(config, name) for name in ADDRESS_FIELDS if isinstance(getattr(config, name, None), str)]
+        )
+
+    def _refuse_private(self, addresses: builtins.list[str]) -> None:
         # galaxy.files.uris imports galaxy.files, which imports this module
         from galaxy.files.uris import refuse_private_addresses
 
-        config = context.config
-        addresses = [getattr(config, name) for name in ADDRESS_FIELDS if isinstance(getattr(config, name, None), str)]
         refuse_private_addresses(addresses, self._file_sources_config.fetch_url_allowlist or [], self.label)
+
+    def refuse_private_url(self, url: str) -> None:
+        """Check a URL that the server of a user template source sends Galaxy on to, before it is requested."""
+        if self._from_user_template:
+            self._refuse_private([url])
+
+    def refuse_private_redirect(self, response: "Response", *args, **kwargs) -> None:
+        """A requests response hook that checks where a redirect leads before requests follows it."""
+        if response.is_redirect:
+            self.refuse_private_url(urljoin(response.url, response.headers["location"]))
+
+    @property
+    def response_hooks(self) -> dict[str, Any]:
+        return {"response": self.refuse_private_redirect}
 
     def _check_user_access(self, user_context):
         """Raises an exception if the given user doesn't have the rights to access this file source.

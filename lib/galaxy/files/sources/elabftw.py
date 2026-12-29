@@ -213,20 +213,31 @@ class eLabFTWFilesSource(BaseFilesSource[eLabFTWFileSourceTemplateConfiguration,
         """
         Create a Galaxy ``requests`` session.
         """
-        return requests.Session(
+        session = requests.Session(
             headers=self._get_session_headers(config),  # type: ignore[call-arg]
         )
+        session.hooks["response"].append(self.refuse_private_redirect)
+        return session
 
     def _create_session_async(self, config: eLabFTWFileSourceConfiguration) -> aiohttp.ClientSession:
         """
         Create an ``aiohttp`` session.
         """
         connector = aiohttp.TCPConnector(limit=MAX_CONCURRENT_REQUESTS)
+        trace_config = aiohttp.TraceConfig()
+        trace_config.on_request_redirect.append(self._refuse_private_redirect_async)
         return aiohttp.ClientSession(
             connector=connector,
+            trace_configs=[trace_config],
             raise_for_status=True,
             headers=self._get_session_headers(config),
         )
+
+    async def _refuse_private_redirect_async(
+        self, session: aiohttp.ClientSession, context, params: aiohttp.TraceRequestRedirectParams
+    ) -> None:
+        if location := params.response.headers.get("Location"):
+            self.refuse_private_url(urljoin(str(params.url), location))
 
     def _get_session_headers(self, config: eLabFTWFileSourceConfiguration) -> dict:
         """

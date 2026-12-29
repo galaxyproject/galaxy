@@ -1,6 +1,8 @@
 import logging
+import urllib.request
 from typing import (
     Any,
+    Callable,
     NamedTuple,
     Optional,
     Union,
@@ -17,6 +19,7 @@ from galaxy.files.sources import (
     BaseFilesSource,
     PluginKind,
 )
+from galaxy.util import DEFAULT_SOCKET_TIMEOUT
 from galaxy.util.config_templates import TemplateExpansion
 
 log = logging.getLogger(__name__)
@@ -39,6 +42,17 @@ class ContainerAndFileIdentifier(NamedTuple):
     file_identifier: str
 
 
+class CheckedRedirects(urllib.request.HTTPRedirectHandler):
+    """Follows a redirect only after ``check_url`` has accepted its target."""
+
+    def __init__(self, check_url: Callable[[str], None]):
+        self._check_url = check_url
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        self._check_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 class RDMRepositoryInteractor:
     """Base class for interacting with an external RDM repository.
 
@@ -58,6 +72,11 @@ class RDMRepositoryInteractor:
     def plugin(self) -> "RDMFilesSource":
         """Returns the plugin associated with this repository interactor."""
         return self._plugin
+
+    def open_url(self, request: urllib.request.Request):
+        """Open ``request``, letting the plugin check the target of every redirect."""
+        opener = urllib.request.build_opener(CheckedRedirects(self.plugin.refuse_private_url))
+        return opener.open(request, timeout=DEFAULT_SOCKET_TIMEOUT)
 
     @property
     def repository_url(self) -> str:
