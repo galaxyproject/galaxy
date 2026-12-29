@@ -4053,6 +4053,10 @@
     user could not normally access it. It should be a comma-separated
     list of IP addresses or IP address/mask, e.g.
     10.10.10.10,10.0.1.0/24,fd00::/8
+    Data source tools are covered as well: the URL a data source sends
+    back is fetched by the job, so it is checked on the node that runs
+    the job, with the name lookup of that node. A data source on a
+    private address needs that address in this list.
 :Default: ``None``
 :Type: str
 
