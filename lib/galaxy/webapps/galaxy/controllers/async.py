@@ -229,6 +229,7 @@ class ASync(BaseUIController):
                 data.state = data.blurb = data.states.RUNNING
             except Exception as e:
                 data.info = unicodify(e)
+                data.set_size()
                 data.state = data.blurb = data.states.ERROR
 
             trans.sa_session.commit()
