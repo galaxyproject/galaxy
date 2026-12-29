@@ -50,6 +50,30 @@ def _get_search_filter(options, params):
     return _get_subs(options, "search-filter", {k: str(v).translate(literal) for k, v in params.items()})
 
 
+def _get_dn(options, k, params):
+    """Format a distinguished name, with each value matched literally (see RFC 4514 for the syntax)."""
+    # {dn} is the distinguished name the search returned, so it stays as it is
+    literal = {name: _dn_literal(v) if isinstance(v, str) and name != "dn" else v for name, v in params.items()}
+    return _get_subs(options, k, literal)
+
+
+def _dn_literal(value):
+    literal = value.translate(str.maketrans({c: f"\\{ord(c):02x}" for c in '\\,+"<>;=\0'}))
+    if literal.endswith(" "):
+        literal = f"{literal[:-1]}\\20"
+    if literal.startswith((" ", "#")):
+        literal = f"\\{ord(literal[0]):02x}{literal[1:]}"
+    return literal
+
+
+def _get_bind_user(options, params):
+    # A bind user is either a DN built from values (uid={username},ou=People,dc=example,dc=com)
+    # or a name the directory resolves ({dn}, {sAMAccountName}@example.com, {email}).
+    if "=" in str(options.get("bind-user") or ""):
+        return _get_dn(options, "bind-user", params)
+    return _get_subs(options, "bind-user", params)
+
+
 def _parse_ldap_options(options_unparsed):
     # Tag is defined in the XML but is empty
     if not options_unparsed:
@@ -191,7 +215,7 @@ class LDAP(AuthProvider):
                 if "search-memberof-filter" in options:
                     attributes.add("memberOf")
                 suser = conn.search_ext_s(
-                    _get_subs(options, "search-base", params),
+                    _get_dn(options, "search-base", params),
                     ldap.SCOPE_SUBTREE,
                     _get_search_filter(options, params),
                     attributes,
@@ -271,7 +295,7 @@ class LDAP(AuthProvider):
         try:
             conn = ldap.initialize(_get_subs(options, "server", params))
             conn.protocol_version = 3
-            bind_user = _get_subs(options, "bind-user", params)
+            bind_user = _get_bind_user(options, params)
             bind_password = _get_subs(options, "bind-password", params)
         except Exception:
             log.exception("LDAP authenticate: initialize exception")
@@ -373,7 +397,7 @@ class LDAP3(LDAP):
                 if "search-memberof-filter" in options:
                     attributes.add("memberOf")
                 conn.search(
-                    search_base=_get_subs(options, "search-base", params),
+                    search_base=_get_dn(options, "search-base", params),
                     search_scope=ldap3.SUBTREE,
                     search_filter=_get_search_filter(options, params),
                     attributes=attributes,
@@ -425,7 +449,7 @@ class LDAP3(LDAP):
             self.get_server(options, params)
             conn = ldap3.Connection(
                 self.server,
-                user=_get_subs(options, "bind-user", params),
+                user=_get_bind_user(options, params),
                 password=_get_subs(options, "bind-password", params),
                 auto_bind=self.auto_bind,
             )
