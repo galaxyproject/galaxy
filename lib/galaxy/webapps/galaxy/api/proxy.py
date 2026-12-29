@@ -135,6 +135,7 @@ class FastAPIProxy:
         # Requests that go through an outbound proxy use other transports of the client: the proxy resolves their hosts.
         client._transport = ValidatingTransport(trans.app.config.fetch_url_allowlist_ips, client._transport)
         response = None
+        streaming = False
         try:
             response = await self._handle_redirects_validation(request, url, trans, headers, client)
 
@@ -152,11 +153,13 @@ class FastAPIProxy:
                         await client.aclose()
 
                 # StreamingResponse will handle chunked transfer encoding automatically
-                return StreamingResponse(
+                streaming_response = StreamingResponse(
                     stream_with_cleanup(),
                     status_code=response.status_code,
                     headers=filtered_headers,
                 )
+                streaming = True
+                return streaming_response
             else:
                 # For HEAD requests, return immediately and cleanup in finally block
                 return Response(
@@ -170,8 +173,8 @@ class FastAPIProxy:
         except httpx.RequestError as e:
             raise Exception(f"Request error: {e}")
         finally:
-            # Only cleanup for non-GET requests (GET cleanup happens in the stream generator)
-            if request.method != "GET":
+            # A response that is being streamed is cleaned up by the stream generator
+            if not streaming:
                 if response is not None:
                     await response.aclose()
                 await client.aclose()
@@ -184,30 +187,33 @@ class FastAPIProxy:
         headers: dict[str, str],
         client: httpx.AsyncClient,
     ) -> httpx.Response:
-        """Handle redirects manually to validate each redirect URL."""
+        """Handle redirects manually to validate each redirect URL.
+
+        The body of the returned response has not been read: the caller streams it, or closes the response.
+        """
         response = None
         current_url = url
         redirect_count = 0
 
         while redirect_count <= MAX_REDIRECTS:
-            response = await client.request(
-                method=request.method, url=current_url, headers=headers, follow_redirects=False
-            )
+            upstream_request = client.build_request(method=request.method, url=current_url, headers=headers)
+            response = await client.send(upstream_request, stream=True, follow_redirects=False)
 
             if self._is_redirect_response(response):
-                redirect_count += 1
-                if redirect_count > MAX_REDIRECTS:
-                    raise RequestParameterInvalidException("Too many redirects")
+                try:
+                    redirect_count += 1
+                    if redirect_count > MAX_REDIRECTS:
+                        raise RequestParameterInvalidException("Too many redirects")
 
-                redirect_location = response.headers["location"]
+                    redirect_location = response.headers["location"]
 
-                # Handle relative URLs by resolving them against the current URL
-                redirect_url = urljoin(current_url, redirect_location)
+                    # Handle relative URLs by resolving them against the current URL
+                    redirect_url = urljoin(current_url, redirect_location)
 
-                self._validate_url_and_access(redirect_url, trans)
-
-                # Close current response and follow the validated redirect
-                await response.aclose()
+                    self._validate_url_and_access(redirect_url, trans)
+                finally:
+                    # Close current response, whether the redirect is followed or refused
+                    await response.aclose()
                 current_url = redirect_url
             else:
                 # Not a redirect, we have our final response
