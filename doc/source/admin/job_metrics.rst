@@ -74,6 +74,31 @@ panel of older jobs rather than shown as zero. The state history it counts is re
 regardless, so the same question can still be asked of those jobs by querying
 ``job_state_history`` directly.
 
+The core plugin also records ``galaxy_requested_gpus``, the number of GPUs requested for the
+job, from ``$GALAXY_REQUESTED_GPUS`` in the job environment. It is a request, not a count of
+devices, and may be fractional (``0.25`` for a share of a GPU); ``0`` means no GPUs were
+requested. When the variable is unset, or not a non-negative number, nothing is recorded, so the
+request is unknown rather than zero. Multiplied by ``runtime_seconds``, it gives GPU-equivalent
+time for usage reporting. A recorded zero is not displayed in the job metrics panel.
+
+Total Perspective Vortex releases that support it set the variable from each job's evaluated
+``gpus`` value. Without TPV, set it on GPU destinations in the job configuration, or in a dynamic
+rule's ``JobDestination``:
+
+.. code-block:: yaml
+
+   execution:
+     environments:
+       gpu:
+         runner: slurm
+         env:
+           - name: GALAXY_REQUESTED_GPUS
+             value: "1"
+
+For jobs run through Pulsar, the variable is recorded once the ``galaxy-job-metrics`` package that
+instruments the job script includes it: on the Pulsar server, or in the Pulsar container image for
+coexecution runners such as Kubernetes, TES and GCP Batch.
+
 cpuinfo
 ~~~~~~~
 
