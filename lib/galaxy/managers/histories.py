@@ -19,6 +19,7 @@ from typing import (
 
 from sqlalchemy import (
     asc,
+    case,
     desc,
     exists,
     false,
@@ -27,10 +28,7 @@ from sqlalchemy import (
     select,
     true,
 )
-from sqlalchemy.orm import (
-    aliased,
-    selectinload,
-)
+from sqlalchemy.orm import aliased
 from typing_extensions import Literal
 
 from galaxy import model
@@ -774,19 +772,15 @@ class HistoryExportManager:
         """
         requester_id = trans.user.id if trans.user else None
         requester_session_id = trans.galaxy_session.id if trans.galaxy_session else None
-        datasets: Optional[list[model.Dataset]] = None
         readable_since: dict[Optional[int], datetime] = {}
 
         def everything_readable_since(user_id: Optional[int]) -> datetime:
-            nonlocal datasets
             if user_id not in readable_since:
                 user = self.app.user_manager.by_id(user_id) if user_id is not None else None
                 if user and self.app.user_manager.is_admin(user):
                     readable_since[user_id] = datetime.min
                 else:
-                    if datasets is None:
-                        datasets = self._datasets_with_permissions(trans, history)
-                    readable_since[user_id] = self._everything_readable_since(datasets, user)
+                    readable_since[user_id] = self._everything_readable_since(trans, history, user)
             return readable_since[user_id]
 
         def may_use(created: datetime, user_id: Optional[int], session_id: Optional[int] = None) -> bool:
@@ -808,30 +802,51 @@ class HistoryExportManager:
 
         return may_use
 
-    def _datasets_with_permissions(self, trans, history: model.History) -> list[model.Dataset]:
-        in_history = select(model.HistoryDatasetAssociation.dataset_id).where(
-            model.HistoryDatasetAssociation.history_id == history.id
-        )
-        stmt = (
-            select(model.Dataset).where(model.Dataset.id.in_(in_history)).options(selectinload(model.Dataset.actions))
-        )
-        return list(trans.sa_session.scalars(stmt))
-
-    def _everything_readable_since(self, datasets: list[model.Dataset], user: Optional[model.User]) -> datetime:
+    def _everything_readable_since(self, trans, history: model.History, user: Optional[model.User]) -> datetime:
         """
-        Returns the time from which exports of these datasets hold only what the user (None if
-        anonymous) can read: ``datetime.min`` if they can read all of them, ``datetime.max`` if
+        Returns the time from which exports of the history hold only what the user (None if
+        anonymous) can read: ``datetime.min`` if they can read every dataset, ``datetime.max`` if
         they cannot read one that still exists. One that is purged can only be in exports made
         before it was purged.
+
+        The datasets of a history are those of its HDAs and of the elements of its collections,
+        which may be HDAs of another history.
         """
-        dataset_manager = self.app.hda_manager.dataset_manager
-        since = datetime.min
-        for dataset in datasets:
-            if not dataset_manager.is_accessible(dataset, user):
-                if not dataset.purged or dataset.update_time is None:
-                    return datetime.max
-                since = max(since, dataset.update_time)
-        return since
+        hda = model.HistoryDatasetAssociation
+        element = model.DatasetCollectionElement
+        permission = model.DatasetPermissions
+        collections = (
+            select(model.HistoryDatasetCollectionAssociation.collection_id.label("id"))
+            .where(model.HistoryDatasetCollectionAssociation.history_id == history.id)
+            .cte("history_collections", recursive=True)
+        )
+        collections = collections.union(
+            select(element.child_collection_id).where(
+                element.dataset_collection_id == collections.c.id, element.child_collection_id.is_not(None)
+            )
+        )
+        in_history = select(hda.dataset_id).where(hda.history_id == history.id)
+        in_collections = (
+            select(hda.dataset_id)
+            .join(element, element.hda_id == hda.id)
+            .where(element.dataset_collection_id.in_(select(collections.c.id)))
+        )
+        # As in GalaxyRBACAgent.can_access_dataset: reading a dataset takes every role it restricts access to.
+        role_ids = [role.id for role in user.all_roles_exploiting_cache()] if user else []
+        access = self.app.security_agent.permitted_actions.DATASET_ACCESS.action
+        unreadable = (
+            exists()
+            .where(permission.dataset_id == model.Dataset.id, permission.action == access)
+            .where(or_(permission.role_id.is_(None), permission.role_id.not_in(role_ids)))
+        )
+        still_exists = or_(model.Dataset.purged.is_not(true()), model.Dataset.update_time.is_(None))
+        stmt = select(func.count(case((still_exists, 1))), func.max(model.Dataset.update_time)).where(
+            model.Dataset.id.in_(in_history.union(in_collections)), unreadable
+        )
+        existing, last_purged = trans.sa_session.execute(stmt).one()
+        if existing:
+            return datetime.max
+        return last_purged or datetime.min
 
     def _task_export_user_id(self, export: model.StoreExportAssociation, history: model.History) -> Optional[int]:
         """Returns the user a task-based export was created for."""

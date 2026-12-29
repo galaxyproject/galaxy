@@ -172,6 +172,36 @@ class TestExportDatasetAccessIntegration(integration_util.IntegrationTestCase):
         self._assert_status_code_is(external, 200)
         assert READABLE in _tar_text(external.content)
 
+    def test_export_is_kept_from_users_who_cannot_read_a_collection_element_from_another_history(self):
+        source_history_id = self.dataset_populator.new_history()
+        element = self.dataset_populator.new_dataset(source_history_id, content=f"{UNREADABLE_ELEMENT}\n", wait=True)
+        self.dataset_populator.make_private(source_history_id, element["id"])
+        history_id = self.dataset_populator.new_history()
+        self.dataset_populator.new_dataset(history_id, content=f"{READABLE}\n", wait=True)
+        self.dataset_populator.make_public(history_id)
+        payload = {
+            "history_id": history_id,
+            "instance_type": "history",
+            "collection_type": "list:list",
+            "name": "from another history",
+            "element_identifiers": [
+                {
+                    "name": "inner",
+                    "src": "new_collection",
+                    "collection_type": "list",
+                    "element_identifiers": [{"name": "unreadable", "src": "hda", "id": element["id"]}],
+                }
+            ],
+            "copy_elements": False,
+        }
+        self._post("dataset_collections", payload, json=True).raise_for_status()
+        assert UNREADABLE_ELEMENT in self._job_export(history_id)
+        (owner_export_url,) = self._job_export_urls(history_id)
+        with self._different_user(OTHER_USER):
+            self._assert_status_code_is(self._get(owner_export_url), 404)
+            assert self._job_export_urls(history_id) == []
+            assert UNREADABLE_ELEMENT not in self._job_export(history_id)
+
     def _history_shared_without_dataset_access(self) -> tuple[str, str]:
         history_id = self.dataset_populator.new_history()
         self.dataset_populator.new_dataset(history_id, content=f"{READABLE}\n", wait=True)
