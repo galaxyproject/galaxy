@@ -491,7 +491,9 @@ class TestHistoryPanel(SeleniumTestCase, UsesUploadActivity):
     def test_shift_click_selects_a_range(self):
         self._show_history_of_datasets(4)
 
-        self.history_panel_item_component(hid=4).title.wait_for_and_click()
+        # The click expands the item, which moves the items below it. Only Playwright's click waits for
+        # a moving target, so wait for the end of the expansion.
+        self.history_panel_click_item_title(hid=4, wait=True)
         self.shift_click(self.history_panel_item_component(hid=2).title.wait_for_visible())
         # The range starts after the item clicked first.
         self._assert_selected_hids(["3", "2"])
