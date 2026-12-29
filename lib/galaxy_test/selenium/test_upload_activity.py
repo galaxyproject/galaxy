@@ -193,7 +193,7 @@ class TestUploadActivityDataLibrary(SeleniumTestCase, UsesHistoryItemAssertions)
         library_name = self._create_and_populate_library()
 
         item = self.upload_context("data-library").stage_data_library_dataset(library_name, "1.bed")
-        self._screenshot_when_startable("upload_activity_data_library_staged")
+        self.upload_screenshot_when_startable("upload_activity_data_library_staged")
         item.start()
 
         self.history_panel_wait_for_hid_ok(1)
@@ -239,7 +239,7 @@ class TestUploadActivityDataLibrary(SeleniumTestCase, UsesHistoryItemAssertions)
         # focus returns to the change link when the selector closes; that must not pop its tooltip
         self.components._.tooltip_balloon_with_text(text="Change target history for this upload").assert_absent()
         # collection config is applied by start(), so this shows the staged items and target history
-        self._screenshot_when_startable("upload_activity_data_library_target_history_staged")
+        self.upload_screenshot_when_startable("upload_activity_data_library_target_history_staged")
         context.start()
 
         self._wait_on(
@@ -268,12 +268,6 @@ class TestUploadActivityDataLibrary(SeleniumTestCase, UsesHistoryItemAssertions)
             link,
         )
         assert overflow <= 0, f"target history change link overflows the banner by {overflow}px"
-
-    def _screenshot_when_startable(self, label):
-        self.components.upload_activity.start_button_enabled.wait_for_visible()
-        # let the button's enable color transition finish so the screenshot doesn't show it greyed out
-        self.sleep_for(self.wait_types.UX_RENDER)
-        self.screenshot(label)
 
     @selenium_test
     @requires_admin

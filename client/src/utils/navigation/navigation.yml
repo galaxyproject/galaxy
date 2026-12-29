@@ -2096,6 +2096,8 @@ upload_activity:
     composite_type_option_by_id_visible: '#composite-type-selector .single-item-selector.multiselect--active [data-test-id="single-item-selector-option"][data-id="${id}"]'
     composite_type_options_visible: '#composite-type-selector .single-item-selector.multiselect--active [data-test-id="single-item-selector-option"]'
     composite_first_slot: '.composite-file-upload .composite-slot-row:nth-of-type(1)'
+    # the current method's name in the upload view's heading: plain text, with no tooltip or hover style
+    method_heading: '.upload-method-view .breadcrumb-heading-header-inactive'
     start_button: '[data-test-id="start-upload"]'
     start_button_enabled: '[data-test-id="start-upload"]:not([aria-disabled])'
     cancel_button:

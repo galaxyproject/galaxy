@@ -1105,6 +1105,16 @@ class UsesUploadActivity(NavigatesGalaxy):
         context_class = _CONTEXT_CLASS_MAP[method_id]
         return context_class(base_context)  # type: ignore[return-value]
 
+    def upload_screenshot_when_startable(self, label: str) -> None:
+        """Screenshot the Upload Activity's staged items once its Start button is enabled."""
+        self.components.upload_activity.start_button_enabled.wait_for_visible()
+        # the pointer is still on the last control clicked, whose tooltip would cover the rows next to it;
+        # rest it on the heading, which unlike most of the staged table's controls has no tooltip
+        self.clear_tooltips(self.components.upload_activity.method_heading.selector)
+        # let the button's enable color transition finish so the screenshot doesn't show it greyed out
+        self.sleep_for(self.wait_types.UX_RENDER)
+        self.screenshot(label)
+
     def assert_label_within_its_column(self, label: WebElementProtocol, what: str) -> None:
         """Assert browser row ``label`` doesn't run past the right edge of its table cell."""
         overflow = self.execute_script(
