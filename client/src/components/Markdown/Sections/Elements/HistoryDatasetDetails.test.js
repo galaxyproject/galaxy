@@ -59,7 +59,7 @@ describe("HistoryDatasetDetails.vue", () => {
             ...tabularMetaData,
             name: markup,
             misc_blurb: markup,
-            peek: '<table><tr><td onclick="alert(1)">peek</td></tr></table><script>alert(1)</script>',
+            peek: '<table><tr><td onclick="alert(1)" style="position: fixed">peek<img src="x"></td></tr></table><script>alert(1)</script>',
         };
         const wrapper = await mountTarget({ datasetId: "datasetId", name: "history_dataset_name" }, dataset);
         expect(wrapper.find("pre").text()).toBe(markup);
@@ -72,6 +72,8 @@ describe("HistoryDatasetDetails.vue", () => {
         await wrapper.setProps({ name: "history_dataset_peek" });
         expect(wrapper.find("pre td").text()).toBe("peek");
         expect(wrapper.find("pre td").attributes("onclick")).toBeUndefined();
+        expect(wrapper.find("pre td").attributes("style")).toBeUndefined();
+        expect(wrapper.find("pre img").exists()).toBe(false);
         expect(wrapper.find("pre script").exists()).toBe(false);
 
         await wrapper.setProps({ name: "history_dataset_name" });

@@ -13,7 +13,7 @@
 </template>
 
 <script>
-import purify from "dompurify";
+import { sanitizePeek } from "@/utils/sanitizePeek";
 
 export default {
     name: "CollectionNode",
@@ -38,11 +38,8 @@ export default {
             return this.node && this.node.object && this.node.object.peek;
         },
         sanitizedPeek() {
-            // A peek is an HTML table, so it keeps its markup but not styles, scripts or form controls.
-            return purify.sanitize(this.peek, {
-                USE_PROFILES: { html: true },
-                FORBID_TAGS: ["style", "form", "input", "button", "textarea", "select"],
-            });
+            // A peek is an HTML table, so it keeps its table and text markup.
+            return sanitizePeek(this.peek);
         },
         url() {
             return this.node && this.node.object && this.node.object.url;

@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { BAlert } from "bootstrap-vue";
-import purify from "dompurify";
 import { computed } from "vue";
 
 import { useDatasetStore } from "@/stores/datasetStore";
+import { sanitizePeek } from "@/utils/sanitizePeek";
 
 type AttributeType = "name" | "misc_blurb" | "peek" | "extension";
 
@@ -38,13 +38,8 @@ const attributeValue = computed(() => {
     return "";
 });
 
-// A peek is an HTML table, so it keeps its markup but not styles, scripts or form controls.
-const sanitizedPeek = computed(() =>
-    purify.sanitize(attributeValue.value, {
-        USE_PROFILES: { html: true },
-        FORBID_TAGS: ["style", "form", "input", "button", "textarea", "select"],
-    }),
-);
+// A peek is an HTML table, so it keeps its table and text markup.
+const sanitizedPeek = computed(() => sanitizePeek(attributeValue.value));
 
 const dataset = computed(() => getDataset(props.datasetId) as Dataset);
 const error = computed(() => getDatasetError(props.datasetId));

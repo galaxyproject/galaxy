@@ -6,7 +6,8 @@ import CollectionTree from "./CollectionTree.vue";
 describe("CollectionTree", () => {
     it("shows element info as text and renders a sanitized peek", () => {
         const markup = '<img src="x" onerror="alert(1)"><i>info</i>';
-        const peek = '<table><tr><td onclick="alert(1)">row</td></tr></table><script>alert(1)</script>';
+        const peek =
+            '<table><tr><td onclick="alert(1)" style="position: fixed">row<img src="x"></td></tr></table><script>alert(1)</script>';
         const wrapper = mount(CollectionTree, {
             localVue: getLocalVue(),
             propsData: {
@@ -23,6 +24,8 @@ describe("CollectionTree", () => {
         expect(info.element.children.length).toBe(0);
         expect(peekBlock.find("td").text()).toBe("row");
         expect(peekBlock.find("td").attributes("onclick")).toBeUndefined();
+        expect(peekBlock.find("td").attributes("style")).toBeUndefined();
+        expect(peekBlock.find("img").exists()).toBe(false);
         expect(peekBlock.find("script").exists()).toBe(false);
     });
 });
