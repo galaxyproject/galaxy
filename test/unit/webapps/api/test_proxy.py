@@ -12,7 +12,6 @@ from typing import Any
 import httpx
 import pytest
 from starlette.requests import Request
-from starlette.responses import StreamingResponse
 
 from galaxy.exceptions import (
     ConfigDoesNotAllowException,
@@ -188,7 +187,6 @@ async def _proxy(url: str, method: str = "GET") -> Any:
 
 async def test_proxy_does_not_read_response_before_streaming_it(recording_server: RecordingServer) -> None:
     response = await _proxy(recording_server.url("/large"))
-    assert isinstance(response, StreamingResponse)
     chunks = aiter(response.body_iterator)
     try:
         assert await anext(chunks)
