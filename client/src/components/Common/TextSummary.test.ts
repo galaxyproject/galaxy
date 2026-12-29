@@ -25,4 +25,25 @@ describe("TextSummary", () => {
         expect(paragraph.find("script").exists()).toBe(false);
         expect(paragraph.text()).toBe("Trimmed paired reads");
     });
+
+    it("keeps the target of a link and stops a new window from reaching its opener", () => {
+        const description =
+            '<a id="new" href="https://example.org" target="_blank">new</a>' +
+            '<a id="named" href="https://example.org" target="docs" rel="nofollow">named</a>' +
+            '<a id="self" href="https://example.org" target="_self">self</a>' +
+            '<a id="plain" href="https://example.org">plain</a>';
+        const paragraph = mountSummary({ description, isHtml: true }).find(".html-paragraph");
+        const link = (text: string) =>
+            paragraph
+                .findAll("a")
+                .filter((a) => a.text() === text)
+                .at(0);
+
+        expect(link("new").attributes()).toMatchObject({ target: "_blank", rel: "noopener noreferrer" });
+        expect(link("named").attributes()).toMatchObject({ target: "docs", rel: "nofollow noopener noreferrer" });
+        expect(link("self").attributes("target")).toBe("_self");
+        expect(link("self").attributes("rel")).toBeUndefined();
+        expect(link("plain").attributes("target")).toBeUndefined();
+        expect(link("plain").attributes("rel")).toBeUndefined();
+    });
 });

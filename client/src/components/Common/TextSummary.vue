@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { faChevronDown, faChevronUp } from "@fortawesome/free-solid-svg-icons";
 import { FontAwesomeIcon } from "@fortawesome/vue-fontawesome";
-import purify from "dompurify";
 import { computed, ref } from "vue";
+
+import { sanitizeSummaryHtml } from "./textSummaryHtml";
 
 interface Props {
     /** The maximum length of the unexpanded text / summary */
@@ -41,12 +42,7 @@ const textTooLong = computed(() => {
     }
 });
 
-const sanitizedDescription = computed(() =>
-    purify.sanitize(props.description, {
-        USE_PROFILES: { html: true },
-        FORBID_TAGS: ["style", "form", "input", "button", "textarea", "select"],
-    }),
-);
+const sanitizedDescription = computed(() => sanitizeSummaryHtml(props.description));
 </script>
 
 <template>
