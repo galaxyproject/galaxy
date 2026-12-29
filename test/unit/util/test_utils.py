@@ -291,6 +291,33 @@ def test_to_content_disposition(target, expected_substring, disposition):
 
 
 @pytest.mark.parametrize(
+    "target,expected",
+    [
+        # A dataset extension outside latin-1, e.g. taken from the name of a discovered file
+        (
+            "Galaxy7-[reads].\u30c7\u30fc\u30bf",
+            "filename=\"Galaxy7-[reads].___\"; filename*=UTF-8''Galaxy7-%5Breads%5D.%E3%83%87%E3%83%BC%E3%82%BF",
+        ),
+        (
+            "Galaxy7-[\u30c7\u30fc\u30bf].t\u00e9xt",
+            "filename=\"Galaxy7-[___].t_xt\"; filename*=UTF-8''Galaxy7-%5B%E3%83%87%E3%83%BC%E3%82%BF%5D.t%C3%A9xt",
+        ),
+        # Characters that would end the quoted string or the header line
+        (
+            'Galaxy7-[reads].t"x\r\nt',
+            "filename=\"Galaxy7-[reads].t_x__t\"; filename*=UTF-8''Galaxy7-%5Breads%5D.t_x%0D%0At",
+        ),
+    ],
+)
+@pytest.mark.parametrize("disposition", ["attachment", "inline"])
+def test_to_content_disposition_sanitizes_extension(target, expected, disposition):
+    result = util.to_content_disposition(target, disposition=disposition)
+    assert result == f"{disposition}; {expected}"
+    # WSGI and ASGI servers encode header values as latin-1
+    result.encode("latin-1")
+
+
+@pytest.mark.parametrize(
     "url,expected",
     [
         ("https://user:secret@example.org/a.bed", "https://example.org/a.bed"),
